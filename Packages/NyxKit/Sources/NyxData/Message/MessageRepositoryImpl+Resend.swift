@@ -372,10 +372,13 @@ extension MessageRepositoryImpl {
   }
 
   /// `message`, left `sending` for the other side, with its row written again so that an open chat
-  /// reads it anew (`asShown(_:)`).
+  /// reads it anew (`asShown(_:)`). A lifetime starts at this send, not when the message finally
+  /// goes out: past its time the row is hidden and kept until it has gone out, then the sweep
+  /// deletes it.
   func leaveWaiting(_ message: Message) async throws -> Message {
     _ = try await messageStore.transitionStatus(
       messageId: message.id, from: Self.settleFrom, to: MessageStatus.sending.rawValue)
+    try await messageStore.startClockWhileWaiting(messageId: message.id)
     return try await getMessage(messageId: message.id) ?? message
   }
 
