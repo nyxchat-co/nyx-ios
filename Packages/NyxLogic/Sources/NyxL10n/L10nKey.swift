@@ -1013,6 +1013,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case paywallRenewalNote = "paywall_renewal_note"
   case paywallRestore = "paywall_restore"
   case paywallStartTrial = "paywall_start_trial"
+  case paywallStoreUnavailableMessage = "paywall_store_unavailable_message"
+  case paywallStoreUnavailableTitle = "paywall_store_unavailable_title"
   case paywallSubscribe = "paywall_subscribe"
   case paywallTermsLink = "paywall_terms_link"
   case paywallTitle = "paywall_title"

@@ -177,6 +177,7 @@ struct SubscriptionViewModelTests {
     viewModel.onAppear()
     while viewModel.state.notice != .unavailable { await Task.yield() }
     #expect(!viewModel.state.isDone)
+    #expect(viewModel.showsStoreUnavailable)
     #expect(shown == 0)
 
     service.update { $0.offers = [Self.yearly] }
@@ -185,18 +186,31 @@ struct SubscriptionViewModelTests {
 
     #expect(!viewModel.state.isDone)
     #expect(viewModel.state.notice == nil)
+    #expect(!viewModel.showsStoreUnavailable)
     #expect(shown == 1)
   }
 
-  @Test("leaving the screen stops asking the store again")
-  func retryStopsOnDisappear() async throws {
+  @Test("Settings says the store is out of reach in the screen, with no modal")
+  func settingsHasNoStoreModal() async {
+    let viewModel = SubscriptionViewModel(service: FakeSubscriptionService(status: Self.free))
+    viewModel.onAppear()
+    await settle(viewModel)
+    viewModel.onLeave()
+
+    #expect(viewModel.state.notice == .unavailable)
+    #expect(!viewModel.showsStoreUnavailable)
+  }
+
+  @Test(
+    "leaving the screen, or Continue, stops asking the store again", arguments: [false, true])
+  func retryStopsOnLeaving(continues: Bool) async throws {
     let service = FakeSubscriptionService(status: Self.free)
     let viewModel = SubscriptionViewModel(
       service: service, reason: .setup, offersRetry: .milliseconds(1))
     viewModel.onAppear()
     while service.offersAsked < 3 { await Task.yield() }
 
-    viewModel.onDisappear()
+    if continues { viewModel.onContinueFree() } else { viewModel.onDisappear() }
     try await Task.sleep(for: .milliseconds(20))
     let asked = service.offersAsked
     try await Task.sleep(for: .milliseconds(50))

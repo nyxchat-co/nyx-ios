@@ -80,6 +80,13 @@ public final class SubscriptionViewModel: BaseViewModel {
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
   }
 
+  /// The setup step with the store out of reach: a modal over the screen says so. Only the plans
+  /// arriving or Continue close it; Settings says it in the screen.
+  public var showsStoreUnavailable: Bool {
+    reason == .setup && state.notice == .unavailable && state.offers.isEmpty
+      && state.status?.isLinked != true && !state.isDone
+  }
+
   /// The screen has appeared: reads the status and what is sold within the deadline, and keeps
   /// asking for the keys until they are held, without holding the screen back.
   public func onAppear() {

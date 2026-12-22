@@ -50,7 +50,22 @@ public struct SubscriptionScreen: View {
         }
       }
       .floatingBottomAction(isVisible: showsBuy(state) || canContinueFree) { actions(state) }
-      .modalBlur(isRedeeming || state.answer != nil)
+      .modalBlur(isRedeeming || state.answer != nil || viewModel.showsStoreUnavailable)
+
+      // Nothing closes it but Continue, or the plans the store sends meanwhile
+      if viewModel.showsStoreUnavailable {
+        InfoModal(
+          isVisible: true,
+          title: L10n.string(.paywallStoreUnavailableTitle),
+          message: L10n.string(.paywallStoreUnavailableMessage, "App Store"),
+          primaryButtonText: L10n.string(.pinEntryContinue),
+          onPrimaryClick: {
+            viewModel.onContinueFree()
+            onBack()
+          },
+          onDismiss: {}, isDismissible: false,
+          icon: .infoCircle, iconUsesContentColor: true)
+      }
 
       if let answer = state.answer {
         InfoModal(
