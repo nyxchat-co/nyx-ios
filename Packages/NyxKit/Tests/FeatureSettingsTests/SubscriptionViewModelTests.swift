@@ -188,6 +188,22 @@ struct SubscriptionViewModelTests {
     #expect(shown == 1)
   }
 
+  @Test("leaving the screen stops asking the store again")
+  func retryStopsOnDisappear() async throws {
+    let service = FakeSubscriptionService(status: Self.free)
+    let viewModel = SubscriptionViewModel(
+      service: service, reason: .setup, offersRetry: .milliseconds(1))
+    viewModel.onAppear()
+    while service.offersAsked < 3 { await Task.yield() }
+
+    viewModel.onDisappear()
+    try await Task.sleep(for: .milliseconds(20))
+    let asked = service.offersAsked
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(service.offersAsked == asked)
+  }
+
   @Test("Continue free with the store out of reach leaves the offer for Home")
   func continueFreeWithoutStore() async {
     var seen = 0

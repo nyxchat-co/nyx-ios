@@ -247,15 +247,24 @@ public final class SubscriptionViewModel: BaseViewModel {
   }
 
   /// The store told no plans, or not in time: it is asked again now and then while the screen
-  /// shows, so the plans appear once it answers. A status that comes late may close the screen.
+  /// shows, so the plans appear once it answers. Each try has the deadline of the first load, so
+  /// a store call that hangs does not stop the later ones. A status that comes late may close the
+  /// screen, and a linked device buys nothing, so the asking ends there.
   private func askForOffersAgain() {
     offersJob?.cancel()
     offersJob = Task { [weak self, offersRetry] in
       while !Task.isCancelled {
         guard (try? await Task.sleep(for: offersRetry)) != nil, let self, !self.isClosed
         else { return }
-        await self.reload()
-        guard !self.isClosed, !self.state.isDone else { return }
+        let loaded = await self.loadWithinDeadline()
+        guard !Task.isCancelled, !self.isClosed else { return }
+        guard let (status, offers) = loaded else { continue }
+        self.apply(status: status, offers: offers)
+        if self.state.isDone { return }
+        if status.isLinked {
+          self.state.notice = nil
+          return
+        }
         if !self.state.offers.isEmpty {
           self.markSeenWhenDrawn()
           return
