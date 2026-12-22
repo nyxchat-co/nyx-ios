@@ -32,11 +32,11 @@ struct MessageStoreLifetimeTests {
   private func record(
     _ id: String, conversation: String = conversationId, status: String = "DELIVERED",
     ttlSecs: Int? = nil, expiresAt: Int64? = nil, viewOnce: Bool = false, viewedAt: Int64? = nil,
-    wireId: String? = nil
+    wireId: String? = nil, timestamp: Int64 = 1_000
   ) -> MessageRecord {
     MessageRecord(
       id: id, wireId: wireId ?? id, conversationId: conversation, senderId: Self.peer,
-      content: "text", timestamp: 1_000, status: status, type: "TEXT", ttlSecs: ttlSecs,
+      content: "text", timestamp: timestamp, status: status, type: "TEXT", ttlSecs: ttlSecs,
       expiresAt: expiresAt, viewOnce: viewOnce, viewedAt: viewedAt)
   }
 
@@ -125,6 +125,16 @@ struct MessageStoreLifetimeTests {
 
   // MARK: Waiting for the other side
 
+  /// A waiting row of 60 s lifetime that was sent at 0 ran out at 60 s and is given up 30 days
+  /// after its send.
+  private static let giveUp: Int64 = 30 * 86_400_000
+
+  private func waiting(_ id: String, status: String = "SENDING", timestamp: Int64 = 1_000)
+    -> MessageRecord
+  {
+    record(id, status: status, ttlSecs: 60, expiresAt: 60_000, timestamp: timestamp)
+  }
+
   @Test("leaving a message waiting starts its clock at the send, once, and only with a lifetime")
   func waitingStartsTheClock() async throws {
     try await messages.insertNewMessage(record("m1", status: "SENDING", ttlSecs: 3_600))
@@ -146,16 +156,22 @@ struct MessageStoreLifetimeTests {
 
   @Test("a waiting message past its time is hidden from the preview and left unswept")
   func waitingPastItsTimeIsHiddenNotSwept() async throws {
-    try await messages.insertNewMessage(record("old", status: "SENT"))
+    try await messages.insertNewMessage(record("old", status: "SENT", timestamp: 500))
     try await messages.insertNewMessage(
-      record("wait", status: "SENDING", ttlSecs: 60, expiresAt: 1))
+      record("wait", status: "SENDING", ttlSecs: 60, expiresAt: 1, timestamp: 2_000))
 
     #expect(try await messages.getLatestMessageForConversation(Self.conversationId)?.id == "old")
     #expect(try await messages.getDueMessages(now: 5_000, limit: 10).isEmpty)
     #expect(try await messages.countHeldBack(now: 5_000) == 0)
+  }
+
+  @Test("the next expiry of a waiting message is its give-up time")
+  func waitingNextExpiryIsTheGiveUp() async throws {
+    try await messages.insertNewMessage(waiting("wait"))
     var iterator = messages.observeNextExpiry().makeAsyncIterator()
-    let giveUp: Int64 = 1_000 + 30 * 86_400_000
-    #expect(try await next(&iterator, where: { $0 == giveUp }) == .some(giveUp))
+
+    #expect(
+      try await next(&iterator, where: { $0 == Self.giveUp }) == .some(Self.giveUp))
   }
 
   @Test("a hidden message that has gone out is due on the next pass and stays hidden meanwhile")
@@ -171,20 +187,52 @@ struct MessageStoreLifetimeTests {
 
   @Test("a hidden message that never goes out is due 30 days after its send, not before")
   func neverGoneOutIsDueAfterThirtyDays() async throws {
-    try await messages.insertNewMessage(
-      record("wait", status: "SENDING", ttlSecs: 60, expiresAt: 1))
-    let giveUp: Int64 = 1_000 + 30 * 86_400_000
+    try await messages.insertNewMessage(waiting("wait"))
 
-    #expect(try await messages.getDueMessages(now: giveUp - 1, limit: 10).isEmpty)
-    #expect(try await messages.getDueMessages(now: giveUp, limit: 10).map(\.id) == ["wait"])
+    #expect(try await messages.getDueMessages(now: Self.giveUp - 1, limit: 10).isEmpty)
+    #expect(try await messages.getDueMessages(now: Self.giveUp, limit: 10).map(\.id) == ["wait"])
   }
 
   @Test("a row that is not waiting is due at its own time")
   func notWaitingIsDueAtItsTime() async throws {
     try await messages.insertNewMessage(record("sent", status: "SENT", expiresAt: 2_000))
-    try await messages.insertNewMessage(record("failed", status: "FAILED", expiresAt: 2_000))
 
-    #expect(try await messages.getDueMessages(now: 5_000, limit: 10).count == 2)
+    #expect(try await messages.getDueMessages(now: 5_000, limit: 10).count == 1)
+  }
+
+  @Test("a failed message and a group message with a copy awaiting a session wait as well")
+  func failedAndAwaitingCopiesWait() async throws {
+    try await messages.insertNewMessage(waiting("failed", status: "FAILED"))
+    try await messages.insertNewMessage(waiting("group", status: "SENT"))
+    try await storage.database.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO message_recipients (message_id, recipient_did, status, updated_at) \
+          VALUES ('group', 'did:peer:2.Member', 'AWAITING_SESSION', 1)
+          """)
+    }
+
+    #expect(try await messages.getDueMessages(now: 5_000, limit: 10).isEmpty)
+    #expect(try await messages.getDueMessages(now: Self.giveUp, limit: 10).count == 2)
+  }
+
+  @Test("a message sent again as a new one keeps the give-up time of the send")
+  func sentAgainKeepsTheGiveUp() async throws {
+    try await messages.insertNewMessage(waiting("again", timestamp: Self.giveUp))
+
+    #expect(try await messages.getDueMessages(now: Self.giveUp - 1, limit: 10).isEmpty)
+    #expect(try await messages.getDueMessages(now: Self.giveUp, limit: 10).map(\.id) == ["again"])
+  }
+
+  @Test("a pinned message past its time is no pin")
+  func pinnedPastItsTimeIsHidden() async throws {
+    try await messages.insertNewMessage(
+      record("pinned", status: "SENDING", ttlSecs: 60, expiresAt: 1))
+    try await storage.database.write { db in
+      try db.execute(sql: "UPDATE messages SET pinned_at = 1, pinned_until = 0 WHERE id = 'pinned'")
+    }
+
+    #expect(try await messages.activePins(conversationId: Self.conversationId, now: 5_000).isEmpty)
   }
 
   // MARK: Tombstones

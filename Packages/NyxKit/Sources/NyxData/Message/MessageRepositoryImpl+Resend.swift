@@ -382,6 +382,13 @@ extension MessageRepositoryImpl {
     return try await getMessage(messageId: message.id) ?? message
   }
 
+  /// Whether the row of `message` is gone: the sweep deletes a message that waited 30 days to go
+  /// out. Only a message with a clock can be one the sweep took, so no other is looked up.
+  func isGone(_ message: Message) async throws -> Bool {
+    guard message.expiresAt != nil else { return false }
+    return try await messageStore.isGone(message.id)
+  }
+
   /// Whether `conversationId` is a whistle whose accept has not bound its thread DID yet.
   func isPendingWhistle(_ conversationId: String) async throws -> Bool {
     guard let conversation = try await conversationStore.getConversationById(conversationId)

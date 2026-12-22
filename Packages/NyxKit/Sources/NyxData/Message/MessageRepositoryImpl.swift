@@ -160,7 +160,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
   ///
   /// A count rather than a set: an attempt that registers and then finds the row already claimed
   /// backs out, and its exit leaves the registration of the attempt that is still sending intact.
-  let inFlight = OSAllocatedUnfairLock(initialState: [CodeUnitKey: Int]())
+  let inFlight: SendsInFlight
 
   /// The messages whose first send is running now (`sendToConversation`). Only these are held
   /// `sending` when the socket is down (`holdOrFail`); a replay of a `failed` row that finds the
@@ -233,7 +233,8 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
     followers: @escaping @Sendable () -> (any PeerFrameFollower)? = { nil },
     devices: DeviceDirectory? = nil,
     clock: any NyxClock = SystemClock(),
-    sleeper: any Clock<Duration> = ContinuousClock()
+    sleeper: any Clock<Duration> = ContinuousClock(),
+    inFlight: SendsInFlight = SendsInFlight()
   ) {
     self.init(
       messageStore: messageStore, conversationStore: conversationStore,
@@ -246,7 +247,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
       mediatorAuthAdvertiser: mediatorAuthAdvertiser, whistleWire: whistleWire,
       outgoingAttachments: outgoingAttachments, payFunding: payFunding,
       mailboxCloser: mailboxCloser, paymentNotices: paymentNotices, followers: followers,
-      devices: devices, clock: clock, sleeper: sleeper, log: NyxLog(.chat))
+      devices: devices, clock: clock, sleeper: sleeper, inFlight: inFlight, log: NyxLog(.chat))
   }
 
   init(
@@ -272,6 +273,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
     devices: DeviceDirectory? = nil,
     clock: any NyxClock,
     sleeper: any Clock<Duration> = ContinuousClock(),
+    inFlight: SendsInFlight = SendsInFlight(),
     log: NyxLog
   ) {
     self.messageStore = messageStore
@@ -296,6 +298,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
     self.devices = devices
     self.clock = clock
     self.sleeper = sleeper
+    self.inFlight = inFlight
     self.log = log
   }
 
@@ -320,13 +323,65 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
   private func withLastMessages(
     _ rows: AsyncThrowingStream<[ConversationStore.Nicknamed], any Error>
   ) -> AsyncThrowingStream<[Conversation], any Error> {
-    mapStreamAsync(rows) { [self] entities in
+    let ticked = combineLatest([
+      mapStream(rows) { Tick.rows($0) },
+      mapStream(expiryTicks()) { _ in Tick.time },
+    ])
+    return mapStreamAsync(ticked) { [self] sources in
+      var entities: [ConversationStore.Nicknamed] = []
+      for case .rows(let value) in sources { entities = value }
       var conversations: [Conversation] = []
       for row in entities {
         conversations.append(try await withLastMessage(row.record, nickname: row.nickname))
       }
       return conversations
     }
+  }
+
+  private enum Tick: Sendable {
+    case rows([ConversationStore.Nicknamed])
+    case time
+  }
+
+  /// Yields at once, and again each time a message runs out of time, so that a preview of a
+  /// message that the chat hides (its row stays until the sweep takes it) is read anew when its
+  /// time comes.
+  private func expiryTicks() -> AsyncThrowingStream<Int, any Error> {
+    let (stream, continuation) = AsyncThrowingStream.makeStream(
+      of: Int.self, throwing: (any Error).self, bufferingPolicy: .bufferingNewest(1))
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    let tick: @Sendable () -> Void = {
+      continuation.yield(
+        count.withLock { value in
+          value += 1
+          return value
+        })
+    }
+    let watching = Task { [messageStore, clock] in
+      var wake: Task<Void, Never>?
+      defer { wake?.cancel() }
+      do {
+        for try await _ in distinctUntilChanged(messageStore.observeNextClock()) {
+          wake?.cancel()
+          tick()
+          wake = Task {
+            while let next = try? await messageStore.nextClock(after: clock.currentTimeMillis) {
+              while clock.currentTimeMillis < next {
+                let remaining = next - clock.currentTimeMillis
+                try? await Task.sleep(for: .milliseconds(min(remaining, 30_000)))
+                if Task.isCancelled { return }
+              }
+              tick()
+            }
+          }
+        }
+        continuation.finish()
+      } catch {
+        continuation.finish(throwing: error)
+      }
+    }
+    continuation.onTermination = { _ in watching.cancel() }
+    return stream
   }
 
   /// `conversations` with the newest call of each direct chat laid over where it is newer than the

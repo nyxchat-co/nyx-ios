@@ -72,6 +72,7 @@ extension MessageRepositoryImpl {
       }
       let copies = try await packChunk()
       if copies.isEmpty { continue }
+      if try await isGone(message) { break }
 
       // One backup copy is enough: the plaintext is identical across recipients, and the Navia
       // store is keyed by message id.
