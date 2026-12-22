@@ -52,6 +52,8 @@ public final class SubscriptionViewModel: BaseViewModel {
 
   private let service: any SubscriptionService
   private let offerSeen: @MainActor () -> Void
+
+  private let storeMissed: @MainActor () -> Void
   private let loadDeadline: Duration
   private let keysRetry: Duration
   private let keysWait: Duration
@@ -68,6 +70,7 @@ public final class SubscriptionViewModel: BaseViewModel {
     loadDeadline: Duration = .seconds(8), keysRetry: Duration = .seconds(5),
     keysWait: Duration = .seconds(170), offersRetry: Duration = .seconds(10),
     offerSeen: @escaping @MainActor () -> Void = {},
+    storeMissed: @escaping @MainActor () -> Void = {},
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.service = service
@@ -77,6 +80,7 @@ public final class SubscriptionViewModel: BaseViewModel {
     self.keysWait = keysWait
     self.offersRetry = offersRetry
     self.offerSeen = offerSeen
+    self.storeMissed = storeMissed
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
   }
 
@@ -85,6 +89,13 @@ public final class SubscriptionViewModel: BaseViewModel {
   public var showsStoreUnavailable: Bool {
     reason == .setup && state.notice == .unavailable && state.offers.isEmpty
       && state.status?.isLinked != true && !state.isDone
+  }
+
+  /// The store out of reach on the screen opened after setup: a card at the top says so while the
+  /// store is asked again.
+  public var showsStoreUnavailableCard: Bool {
+    reason != .setup && state.notice == .unavailable && state.offers.isEmpty
+      && state.status?.isLinked != true
   }
 
   /// The screen has appeared: reads the status and what is sold within the deadline, and keeps
@@ -99,6 +110,7 @@ public final class SubscriptionViewModel: BaseViewModel {
       guard let (status, offers) = loaded else {
         state.notice = .unavailable
         askForOffersAgain()
+        if showsStoreUnavailableCard { storeMissed() }
         return
       }
       apply(status: status, offers: offers)
@@ -106,6 +118,7 @@ public final class SubscriptionViewModel: BaseViewModel {
         state.notice = .unavailable
         askForOffersAgain()
       }
+      if showsStoreUnavailableCard { storeMissed() }
       markSeenWhenDrawn()
     }
     keysJob = launchWithErrorHandling { [self] in
@@ -133,7 +146,7 @@ public final class SubscriptionViewModel: BaseViewModel {
   /// "Continue free" answers the offer, even before the plans were drawn: Home does not ask again.
   /// With the store out of reach there was nothing to answer, so Home offers the plans later.
   public func onContinueFree() {
-    if state.notice != .unavailable { offerSeen() }
+    if state.notice != .unavailable { offerSeen() } else { storeMissed() }
     onLeave()
   }
 

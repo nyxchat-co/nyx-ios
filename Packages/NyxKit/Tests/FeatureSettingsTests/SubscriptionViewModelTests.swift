@@ -190,15 +190,23 @@ struct SubscriptionViewModelTests {
     #expect(shown == 1)
   }
 
-  @Test("Settings says the store is out of reach in the screen, with no modal")
-  func settingsHasNoStoreModal() async {
-    let viewModel = SubscriptionViewModel(service: FakeSubscriptionService(status: Self.free))
+  @Test("Settings says the store is out of reach in a card, with no modal, until the plans come")
+  func settingsShowsStoreCard() async {
+    let service = FakeSubscriptionService(status: Self.free)
+    var missed = 0
+    let viewModel = SubscriptionViewModel(
+      service: service, offersRetry: .milliseconds(1), storeMissed: { missed += 1 })
     viewModel.onAppear()
-    await settle(viewModel)
+    while viewModel.state.notice != .unavailable { await Task.yield() }
+    #expect(viewModel.showsStoreUnavailableCard)
+    #expect(!viewModel.showsStoreUnavailable)
+    #expect(missed == 1)
+
+    service.update { $0.offers = [Self.yearly] }
+    while viewModel.state.offers.isEmpty { await Task.yield() }
     viewModel.onLeave()
 
-    #expect(viewModel.state.notice == .unavailable)
-    #expect(!viewModel.showsStoreUnavailable)
+    #expect(!viewModel.showsStoreUnavailableCard)
   }
 
   @Test(
@@ -218,12 +226,13 @@ struct SubscriptionViewModelTests {
     #expect(service.offersAsked == asked)
   }
 
-  @Test("Continue free with the store out of reach leaves the offer for Home")
+  @Test("Continue with the store out of reach leaves the plans to the banner")
   func continueFreeWithoutStore() async {
     var seen = 0
+    var missed = 0
     let viewModel = SubscriptionViewModel(
       service: FakeSubscriptionService(status: Self.free), reason: .setup,
-      offerSeen: { seen += 1 })
+      offerSeen: { seen += 1 }, storeMissed: { missed += 1 })
     viewModel.onAppear()
     await settle(viewModel)
 
@@ -231,6 +240,7 @@ struct SubscriptionViewModelTests {
 
     #expect(viewModel.state.notice == .unavailable)
     #expect(seen == 0)
+    #expect(missed == 1)
   }
 
   @Test("Continue free answers the offer while the plans still load")

@@ -87901,6 +87901,89 @@
         }
       }
     },
+    "paywall_store_unavailable_card" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاشتراكات غير متاحة الآن. ستظهر الخطط هنا فور استجابة %1$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abos sind gerade nicht verfügbar. Die Tarife erscheinen hier, sobald %1$@ antwortet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions aren't available right now. Plans appear here as soon as %1$@ answers."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las suscripciones no están disponibles ahora. Los planes aparecerán aquí en cuanto %1$@ responda."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اشتراک‌ها اکنون در دسترس نیستند. به‌محض پاسخ %1$@، طرح‌ها اینجا نمایش داده می‌شوند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les abonnements ne sont pas disponibles pour le moment. Les formules s'afficheront ici dès que %1$@ répondra."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli abbonamenti non sono disponibili ora. I piani compariranno qui appena %1$@ risponde."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在サブスクリプションは利用できません。%1$@ が応答するとすぐにここにプランが表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 구독을 이용할 수 없습니다. %1$@에서 응답하는 즉시 여기에 요금제가 표시됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As assinaturas não estão disponíveis neste momento. Os planos aparecem aqui assim que %1$@ responder."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подписки сейчас недоступны. Тарифы появятся здесь, как только %1$@ ответит."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretplate trenutno nisu dostupne. Paketi će se pojaviti ovde čim %1$@ odgovori."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "订阅目前不可用。%1$@ 一有响应，套餐就会显示在这里。"
+          }
+        }
+      }
+    },
     "paywall_store_unavailable_message" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -90885,6 +90968,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "输入您的PIN"
+          }
+        }
+      }
+    },
+    "plans_back_banner" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاشتراكات متاحة الآن"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abos sind jetzt verfügbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions are available now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las suscripciones ya están disponibles"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اشتراک‌ها اکنون در دسترس هستند"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les abonnements sont maintenant disponibles"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gli abbonamenti sono ora disponibili"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブスクリプションが利用できるようになりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이제 구독을 이용할 수 있습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As assinaturas já estão disponíveis"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подписки теперь доступны"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pretplate su sada dostupne"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在可以订阅了"
           }
         }
       }

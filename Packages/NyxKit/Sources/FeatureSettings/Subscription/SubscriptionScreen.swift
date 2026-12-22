@@ -28,10 +28,11 @@ public struct SubscriptionScreen: View {
     let arrow: (() -> Void)? = viewModel.reason == .setup ? nil : { leave() }
     ZStack {
       BackupScaffold(title: L10n.string(.paywallTitle), onBack: arrow) {
+        if viewModel.showsStoreUnavailableCard { storeUnavailableCard }
         Text(SubscriptionCopy.reason(state.status?.isLinked == true ? .linked : viewModel.reason))
           .settingsTextStyle(NyxTypography.bodyLarge)
           .foregroundStyle(theme.colorScheme.onBackground)
-        if let notice = state.notice {
+        if let notice = state.notice, !viewModel.showsStoreUnavailableCard {
           note(SubscriptionCopy.notice(notice), NyxTypography.bodyMedium, alpha: 0.75)
         }
         if !state.isLoaded || state.waitsForKeys {
@@ -130,6 +131,21 @@ public struct SubscriptionScreen: View {
           onBack()
         }
       }
+    }
+  }
+
+  private var storeUnavailableCard: some View {
+    SettingsCard {
+      HStack(alignment: .top, spacing: NyxDimensions.spacingMedium) {
+        NyxIconView(icon: .infoCircle)
+          .foregroundStyle(theme.colorScheme.onBackground)
+        Text(L10n.string(.paywallStoreUnavailableCard, "App Store"))
+          .settingsTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colorScheme.onBackground)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(NyxDimensions.paddingMedium)
+      .accessibilityElement(children: .combine)
     }
   }
 
