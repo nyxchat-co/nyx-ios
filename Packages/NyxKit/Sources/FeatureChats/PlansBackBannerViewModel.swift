@@ -42,7 +42,11 @@ public final class PlansBackBannerViewModel: BaseViewModel {
       onDismissed()
       return
     }
-    let found = current.wantsOffer && !(await offers()).isEmpty
+    guard current.wantsOffer else {
+      isShown = false
+      return
+    }
+    let found = !(await offers()).isEmpty
     isShown = found && isMissed()
   }
 
