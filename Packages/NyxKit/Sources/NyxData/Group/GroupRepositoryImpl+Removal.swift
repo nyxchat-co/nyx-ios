@@ -1,0 +1,596 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxNetwork
+import NyxPersistence
+import NyxProtocol
+
+/// Removing a member from a group, being removed, and the keys of ended memberships.
+extension GroupRepositoryImpl {
+  public func recordMemberRemoved(
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+  ) async -> AppResult<GroupRemoveOutcome> {
+    do {
+      try Task.checkCancellation()
+      let removedAt = clock.currentTimeMillis
+      // The checks share the transaction with the writes they guard, as a leave's do
+      let applied = try await rosterLock.withLock {
+        try await transaction {
+          try await applyMemberRemoval(
+            groupId: groupId, senderGroupDid: senderGroupDid, removedDid: removedGroupDid,
+            removedAt: removedAt, lineAt: receivedAt ?? removedAt)
+        }
+      }
+      // Nothing receives on the DID we were removed from any more: its one closing advertise, as
+      // after our own leave, then the leave owed to the members who joined through us
+      if let closedGroupDid = applied.closedGroupDid {
+        mediatorAuthAdvertiser.advertiseLater(closedGroupDid)
+      }
+      if applied.leaveOwed { _ = try await deliverLeave(groupId: groupId) }
+      // The group is closed for us: its DID's marks are not renewed any more
+      if let closedGroupDid = applied.closedGroupDid {
+        await endGroupDid(closedGroupDid, memberDids: [])
+      }
+      return .success(applied.outcome)
+    } catch let cancellation as CancellationError {
+      return Self.cancelled(cancellation)
+    } catch {
+      log.error("Recording a group-remove failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// What `applyMemberRemoval` did, the group DID of ours it closed, if it closed the group, and
+  /// whether that left a `group-leave` queued. Its description names no DID.
+  struct RemovalApplied: CustomStringConvertible {
+    let outcome: GroupRemoveOutcome
+    var closedGroupDid: String?
+    var leaveOwed = false
+
+    var description: String {
+      "RemovalApplied(\(outcome.rawValue), closed=\(closedGroupDid != nil), leaveOwed=\(leaveOwed))"
+    }
+  }
+
+  /// The body of `recordMemberRemoved`'s transaction. The caller holds `rosterLock`.
+  ///
+  /// Only the creator may remove a member, and the creator is the group DID our own row records
+  /// for the group: from the invite we accepted, or from a roster of the member we joined through.
+  /// Nothing a removal carries can change who that is. While our row records no creator, the
+  /// removal is kept for later (`keepUntilCreatorKnown`).
+  private func applyMemberRemoval(
+    groupId: String,
+    senderGroupDid: String,
+    removedDid: String,
+    removedAt: Int64,
+    lineAt: Int64
+  ) async throws -> RemovalApplied {
+    // A member who moved to a new DID is removed through the DID they moved to
+    let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
+    guard let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId) else {
+      return RemovalApplied(outcome: .notOurGroup)
+    }
+    let ourGroupDids = try await groupMemberStore.getAllOurGroupDids()
+    if Self.containsText(ourGroupDids, senderGroupDid) {
+      return RemovalApplied(outcome: .ourOwnDid)
+    }
+
+    guard let creatorDid = ourRow.adminDid else {
+      return RemovalApplied(
+        outcome: try await keepUntilCreatorKnown(
+          groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids,
+          senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid, receivedAt: removedAt))
+    }
+    if !KotlinText.equals(senderGroupDid, creatorDid) {
+      return RemovalApplied(outcome: .notCreator)
+    }
+    return try await applyCreatorRemoval(
+      groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
+      removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt)
+  }
+
+  /// Keeps a removal that arrived while `ourRow` records no creator, inside `applyMemberRemoval`'s
+  /// transaction (`docs/protocols/groups.md`, "Leaving and removal"). The creator's outbox lets go
+  /// of a removal once its frame reaches the socket, so dropping it here would lose it for good.
+  ///
+  /// Only what can be told without the creator is checked now, and a frame that fails it is not
+  /// kept: a sender who left the group can never be its creator, a removal naming its own sender
+  /// would name the creator, and a member who is already gone or another of our own group DIDs
+  /// leaves nothing to remove. The rest, the sender above all, is checked once a roster names the
+  /// creator (`settlePendingRemovals`).
+  ///
+  /// Any authenticated DID can send one, so the kept rows are bounded per sender, not per group: a
+  /// bound per group would let a flood from anybody who knows the group id push out the creator's
+  /// removal, the one row that counts. A sender who is a current member keeps at most
+  /// `AppConstants.Group.maxPendingRemovalsPerMember` removals, and a new one pushes out their own
+  /// oldest. Every other sender, a DID the group has no row for yet, shares
+  /// `AppConstants.Group.maxPendingRemovalsFromNonMembers` with the rest of them, and pushes out
+  /// only their oldest. The creator is almost always a member we know by the time its removal
+  /// arrives: the roster of the member we joined through names it.
+  private func keepUntilCreatorKnown(
+    groupId: String,
+    ourRow: GroupMemberRecord,
+    ourGroupDids: [String],
+    senderGroupDid: String,
+    removedGroupDid: String,
+    receivedAt: Int64
+  ) async throws -> GroupRemoveOutcome {
+    let sender = try await groupMemberStore.getMember(groupId: groupId, groupDid: senderGroupDid)
+    if let sender, sender.isSelf || sender.leftAt != nil { return .notCreator }
+    if KotlinText.equals(removedGroupDid, senderGroupDid) { return .namesCreator }
+    if !KotlinText.equals(removedGroupDid, ourRow.groupDid),
+      Self.containsText(ourGroupDids, removedGroupDid)
+    {
+      return .didInUse
+    }
+    if try await groupMemberStore.getMember(groupId: groupId, groupDid: removedGroupDid)?.leftAt
+      != nil
+    {
+      return .alreadyGone
+    }
+
+    try await groupPendingRemovalStore.insert(
+      GroupPendingRemovalRecord(
+        groupId: groupId, senderDid: senderGroupDid, removedDid: removedGroupDid,
+        receivedAt: receivedAt))
+    // A sender with a row here is a current member: those who left were refused above
+    let pushedOut =
+      sender != nil
+      ? try await groupPendingRemovalStore.trimSender(
+        groupId: groupId, senderDid: senderGroupDid,
+        keep: AppConstants.Group.maxPendingRemovalsPerMember)
+      : try await groupPendingRemovalStore.trimNonMemberSenders(
+        groupId: groupId, keep: AppConstants.Group.maxPendingRemovalsFromNonMembers)
+    if pushedOut > 0 {
+      log.warning(
+        "Too many removals kept from one source for a group whose creator we do not know; "
+          + "dropped the oldest \(pushedOut)")
+    }
+    return .pendingCreator
+  }
+
+  /// Settles the removals kept while `groupId`'s creator was unknown, inside the transaction of
+  /// the roster that just recorded it (`applyMemberRoster`); the caller holds `rosterLock`.
+  ///
+  /// Every kept row goes. Those from the creator are applied oldest first, with every check a
+  /// removal from the creator gets (`applyCreatorRemoval`); those from anybody else are discarded,
+  /// as they would have been had the creator been known when they arrived. One that removes us
+  /// closes the group, and nothing after it applies.
+  ///
+  /// - Returns: what the removal that closed the group left owed, or nil when the group is still
+  ///   open.
+  func settlePendingRemovals(groupId: String, at: Int64) async throws -> RemovalApplied? {
+    let kept = try await groupPendingRemovalStore.getForGroup(groupId: groupId)
+    if kept.isEmpty { return nil }
+    try await groupPendingRemovalStore.clearGroup(groupId: groupId)
+
+    guard let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId),
+      let creatorDid = ourRow.adminDid
+    else { return nil }
+    let ourGroupDids = try await groupMemberStore.getAllOurGroupDids()
+
+    var applied = 0
+    var closed: RemovalApplied?
+    for row in kept where KotlinText.equals(row.senderDid, creatorDid) {
+      let result = try await applyCreatorRemoval(
+        groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
+        removedDid: row.removedDid, removedAt: at, lineAt: at)
+      if Self.writtenRemovals.contains(result.outcome) { applied += 1 }
+      if result.closedGroupDid != nil {
+        closed = result
+        break
+      }
+    }
+    let discarded = kept.count(where: { !KotlinText.equals($0.senderDid, creatorDid) })
+    log.info(
+      "Settled \(kept.count) kept removal(s) once the creator was known: \(applied) applied, "
+        + "\(discarded) from somebody else discarded")
+    return closed
+  }
+
+  /// Applies a removal from `creatorDid`, the creator `ourRow` records, inside the caller's
+  /// transaction; the caller holds `rosterLock`.
+  ///
+  /// A creator who left removes nobody, and the frame cannot name the creator. A creator we hold
+  /// no row for yet is not one who left: we joined through somebody else, and the roster that
+  /// names the creator is still on its way.
+  ///
+  /// A DID the group has no row for gets a removal's tombstone, unless this device holds it
+  /// elsewhere (`isDidClaimedElsewhere`): it is a member we have not heard of yet, and a roster
+  /// that still lists it, sent before its sender applied the removal, then finds the tombstone and
+  /// does not add it.
+  private func applyCreatorRemoval(
+    groupId: String,
+    ourRow: GroupMemberRecord,
+    ourGroupDids: [String],
+    creatorDid: String,
+    removedDid: String,
+    removedAt: Int64,
+    lineAt: Int64
+  ) async throws -> RemovalApplied {
+    let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
+    let sender = try await groupMemberStore.getMember(groupId: groupId, groupDid: creatorDid)
+    if let sender, sender.isSelf || sender.leftAt != nil {
+      return RemovalApplied(outcome: .notCreator)
+    }
+    if KotlinText.equals(removedGroupDid, creatorDid) {
+      return RemovalApplied(outcome: .namesCreator)
+    }
+
+    if KotlinText.equals(removedGroupDid, ourRow.groupDid) {
+      let leaveOwed = try await closeGroupWeWereRemovedFrom(
+        groupId: groupId, ourGroupDid: ourRow.groupDid, removedAt: removedAt)
+      return RemovalApplied(
+        outcome: .removedUs, closedGroupDid: ourRow.groupDid, leaveOwed: leaveOwed)
+    }
+    // Our own DID in another group is not a member of this one
+    if Self.containsText(ourGroupDids, removedGroupDid) {
+      return RemovalApplied(outcome: .didInUse)
+    }
+
+    guard
+      let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: removedGroupDid)
+    else {
+      if try await isDidClaimedElsewhere(removedGroupDid, groupId: groupId) {
+        return RemovalApplied(outcome: .didInUse)
+      }
+      try await groupMemberStore.insertMember(
+        GroupMemberRecord(
+          groupId: groupId, groupDid: removedGroupDid,
+          // Nobody has named them to us, and nothing of theirs will reach the group
+          displayName: "", isSelf: false, addedAt: removedAt, leftAt: removedAt,
+          leftReason: GroupMemberLeftReason.removed.rawValue))
+      return RemovalApplied(outcome: .removedUnknown)
+    }
+    if member.leftAt != nil { return RemovalApplied(outcome: .alreadyGone) }
+
+    try await tombstoneMember(
+      groupId: groupId, memberGroupDid: removedGroupDid, at: removedAt, reason: .removed)
+    try await writeMemberLine(
+      groupId: groupId, event: .removed, memberDid: removedGroupDid, byDid: creatorDid, at: lineAt)
+    return RemovalApplied(outcome: .removed)
+  }
+
+  /// Closes a group whose creator removed us, inside the transaction of that removal
+  /// (`applyCreatorRemoval`): what our own leave writes (`applyOwnLeave`), except that the
+  /// `group-leave` is owed only to the current members who joined through our invites. The
+  /// creator told every member it knew, and a member who joined through us may not be one of them
+  /// yet: telling the group about them was our roster's job, and that queue goes with the group.
+  /// A member who already applied the removal changes nothing on our leave.
+  ///
+  /// The membership is recorded as ended by a removal, which is what the chat and the chat list
+  /// show, and its DID's keys are deleted later, once nothing is owed from it
+  /// (`deleteKeysOfEndedMemberships`): the leave goes first.
+  ///
+  /// - Returns: whether a `group-leave` was queued.
+  private func closeGroupWeWereRemovedFrom(groupId: String, ourGroupDid: String, removedAt: Int64)
+    async throws -> Bool
+  {
+    let invitees = try await groupMemberStore.getOtherMemberDidsAddedBy(
+      groupId: groupId, addedByDid: ourGroupDid)
+    if !invitees.isEmpty {
+      try await groupLeaveOutboxStore.enqueue(
+        invitees.map {
+          GroupLeaveOutboxRecord(
+            groupId: groupId, recipientDid: $0, ourGroupDid: ourGroupDid, queuedAt: removedAt)
+        })
+    }
+
+    try await recordEndedMembership(
+      groupId: groupId, ourGroupDid: ourGroupDid, reason: .removed, endedAt: removedAt)
+    try await clearGroupQueuesAndMembers(groupId: groupId)
+    return !invitees.isEmpty
+  }
+
+  /// What our own leave and a removal of us both write after the leave is queued: the group's
+  /// roster queue, the invite answers it still owes, the removals it kept for an unknown creator
+  /// and the frames it kept for senders its roster did not name go, its pending outgoing invites
+  /// become CANCELLED, every current member row goes, ours included, and the conversation is
+  /// CLOSED.
+  func clearGroupQueuesAndMembers(groupId: String) async throws {
+    try await groupRosterOutboxStore.clearGroup(groupId: groupId)
+    try await groupInviteAnswerOutboxStore.clearGroup(groupId: groupId)
+    try await groupPendingRemovalStore.clearGroup(groupId: groupId)
+    try await groupPendingFrameStore.clearGroup(groupId: groupId)
+    try await groupInviteStore.cancelPendingInvitesForGroup(groupId: groupId)
+    try await groupMemberStore.deleteCurrentMembersForGroup(groupId: groupId)
+    try await conversationStore.updateStatus(
+      conversationId: groupId, status: ConversationStatus.closed.rawValue)
+  }
+
+  func recordEndedMembership(
+    groupId: String, ourGroupDid: String, reason: GroupMemberLeftReason, endedAt: Int64
+  ) async throws {
+    try await endedGroupMembershipStore.record(
+      EndedGroupMembershipRecord(
+        ourGroupDid: ourGroupDid, groupId: groupId, reason: reason.rawValue, endedAt: endedAt))
+  }
+
+  public func removeMember(groupId: String, memberGroupDid: String) async -> AppResult<
+    GroupFanOutResult
+  > {
+    // A task of its own, which the caller's cancellation does not reach, for the reason leaveGroup
+    // gives: once the removal commits, its first delivery has to follow, and the caller is a
+    // screen's task.
+    let result = await Task {
+      await self.reportingCancellation {
+        do {
+          return try await self.removeAndTell(groupId: groupId, memberGroupDid: memberGroupDid)
+        } catch let cancellation as CancellationError {
+          throw cancellation
+        } catch {
+          self.log.error("Removing a group member failed: \(errorTypeName(error))")
+          return .error(Self.appError(error))
+        }
+      }
+    }.value
+    if case .success = result {
+      await recordGroupAction(
+        groupId: groupId, type: .groupRemove,
+        body: GroupRemoveBody(groupId: groupId, did: memberGroupDid).encoded())
+    }
+    return result
+  }
+
+  /// The body of `removeMember`: the removal's transaction, then its first delivery.
+  private func removeAndTell(groupId: String, memberGroupDid: String) async throws -> AppResult<
+    GroupFanOutResult
+  > {
+    let removedAt = clock.currentTimeMillis
+    let recipients = try await rosterLock.withLock {
+      try await transaction {
+        try await applyRemovalAsCreator(
+          groupId: groupId, memberGroupDid: memberGroupDid, removedAt: removedAt)
+      }
+    }
+
+    guard let recipients else {
+      log.warning(
+        "Refusing to remove a member: not a current member of an active group we created")
+      return .error(GroupFailure.memberNotRemovable.appError)
+    }
+
+    log.info("Removed a group member; telling \(recipients) member(s)")
+    // The removal has committed whatever this delivery does: a failure leaves the rows queued for
+    // the reconnect sweep
+    let delivered = try await deliverRemove(groupId: groupId).value
+    await payFunding?.forgetMarks(of: [memberGroupDid])
+    return .success(delivered ?? GroupFanOutResult(sent: 0, queued: recipients))
+  }
+
+  /// The body of `removeMember`'s transaction. The caller holds `rosterLock`.
+  ///
+  /// - Only an ACTIVE group whose creator our own row says we are, and only a current member other
+  ///   than us.
+  /// - The members owed the removal are read before the member's row changes: every current
+  ///   member other than us, the removed member included, who would otherwise keep sending to the
+  ///   group and never learn why nothing comes back. A member a roster adds later is queued for it
+  ///   then (`queueOurRemovalsFor`).
+  /// - The member's row becomes a tombstone with reason `REMOVED`, as a receiver writes it.
+  ///
+  /// - Returns: how many members are owed the removal, or nil when nothing was written.
+  private func applyRemovalAsCreator(groupId: String, memberGroupDid: String, removedAt: Int64)
+    async throws -> Int?
+  {
+    guard let conversation = try await conversationStore.getConversationById(groupId),
+      conversation.type == ConversationType.group.rawValue,
+      conversation.status == ConversationStatus.active.rawValue,
+      let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId),
+      Self.isCreator(ourRow),
+      let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberGroupDid),
+      !member.isSelf, member.leftAt == nil
+    else { return nil }
+
+    let recipients = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
+    try await groupRemoveOutboxStore.enqueue(
+      recipients.map {
+        GroupRemoveOutboxRecord(
+          groupId: groupId, removedDid: memberGroupDid, recipientDid: $0,
+          ourGroupDid: ourRow.groupDid, queuedAt: removedAt)
+      })
+    try await tombstoneMember(
+      groupId: groupId, memberGroupDid: memberGroupDid, at: removedAt, reason: .removed,
+      keepSession: true)
+    try await writeMemberLine(
+      groupId: groupId, event: .removed, memberDid: memberGroupDid, byDid: ourRow.groupDid,
+      at: removedAt)
+    return recipients.count
+  }
+
+  /// Queues every removal we made in `groupId` for `newMemberDids`, members a roster just added,
+  /// when `ourRow` says we created the group. Runs inside `applyMemberRoster`'s transaction; the
+  /// caller holds `rosterLock`.
+  ///
+  /// A removal goes to the members current when it was made. A member who joined through somebody
+  /// else afterwards got that member's roster, which still lists whoever its sender has not seen
+  /// removed yet, and nobody else would ever tell them. Every tombstone with reason `REMOVED` in a
+  /// group we created is a removal of ours: a removal is taken only from the creator, and never
+  /// from one of our own DIDs.
+  ///
+  /// - Returns: how many rows were queued.
+  func queueOurRemovalsFor(
+    groupId: String, ourRow: GroupMemberRecord, newMemberDids: [String], queuedAt: Int64
+  ) async throws -> Int {
+    if newMemberDids.isEmpty || !Self.isCreator(ourRow) { return 0 }
+    let removedDids = try await groupMemberStore.getRemovedMemberDids(groupId: groupId)
+    if removedDids.isEmpty { return 0 }
+
+    let rows = removedDids.flatMap { removedDid in
+      newMemberDids.map { recipientDid in
+        GroupRemoveOutboxRecord(
+          groupId: groupId, removedDid: removedDid, recipientDid: recipientDid,
+          ourGroupDid: ourRow.groupDid, queuedAt: queuedAt)
+      }
+    }
+    try await groupRemoveOutboxStore.enqueue(rows)
+    log.info(
+      "Queued \(removedDids.count) earlier removal(s) for \(newMemberDids.count) member(s) a "
+        + "roster added")
+    return rows.count
+  }
+
+  public func getGroupsWithPendingRemove() async throws -> [String] {
+    try await groupRemoveOutboxStore.getGroupsWithQueuedRemove()
+  }
+
+  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await reportingCancellation { try await self.deliverRemove(groupId: groupId) }
+  }
+
+  /// Works through `groupId`'s remove outbox under `rosterLock`.
+  ///
+  /// - Throws: `CancellationError` only.
+  func deliverRemove(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+    do {
+      try Task.checkCancellation()
+      return .success(
+        try await rosterLock.withLock { try await deliverQueuedRemove(groupId: groupId) })
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      log.error("Remove delivery failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// Sends `group-remove` to every member still queued for `groupId`. The caller holds
+  /// `rosterLock`.
+  ///
+  /// As `deliverQueuedLeave` does: one envelope per removed member and group DID of ours, under a
+  /// fresh message id, addressed to every member it is still owed to, and a row removed only once
+  /// its frame has been ACKed by the mediator. A second removal at a member who already applied one
+  /// changes nothing there.
+  private func deliverQueuedRemove(groupId: String) async throws -> GroupFanOutResult {
+    let pending = try await groupRemoveOutboxStore.getQueued(groupId: groupId)
+    if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: 0) }
+
+    if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {
+      log.warning("Socket not connected; removal stays queued for \(pending.count) member(s)")
+      return GroupFanOutResult(sent: 0, queued: pending.count)
+    }
+
+    var sent = 0
+    deliveries: for rows in Self.grouped(pending, by: { [$0.ourGroupDid, $0.removedDid] }) {
+      let ourGroupDid = rows[0].ourGroupDid
+      let removedDid = rows[0].removedDid
+      let envelope = Self.envelope(
+        type: .groupRemove, from: ourGroupDid, to: rows.map(\.recipientDid),
+        body: GroupRemoveBody(groupId: groupId, did: removedDid).encoded())
+      for row in rows {
+        try Task.checkCancellation()
+        let viaMailbox = try await sentOnMailbox(
+          envelope, from: ourGroupDid, to: row.recipientDid)
+        if viaMailbox == false { continue }
+        if viaMailbox == nil {
+          // Packed through NaviaManager for the reason deliverQueuedRoster gives
+          let packed: RoutedFrame
+          do {
+            packed = try await naviaManager.packRouted(
+              envelope, from: ourGroupDid, to: row.recipientDid)
+          } catch let cancellation as CancellationError {
+            throw cancellation
+          } catch {
+            log.error("Failed to pack a group removal: \(errorTypeName(error))")
+            continue
+          }
+
+          do {
+            try await webSocketRepository.sendPaid(
+              packed, with: payFunding, queued: rows.map(\.recipientDid))
+          } catch let cancellation as CancellationError {
+            throw cancellation
+          } catch {
+            log.warning("Socket refused a group removal: \(errorTypeName(error))")
+            if !webSocketRepository.isConnected { break deliveries }
+            continue
+          }
+          if try await !copyToDevices(envelope, from: ourGroupDid, root: row.recipientDid) {
+            continue
+          }
+        }
+        try await groupRemoveOutboxStore.remove(
+          groupId: groupId, removedDid: removedDid, recipientDid: row.recipientDid)
+        // The removed member has been told: nothing more is sent it, so its session and its mark go
+        if KotlinText.equals(row.recipientDid, removedDid) {
+          let removedDevices = try await devices.linkedOf(removedDid)
+          await naviaRepository.ratchetPeersRemoved(
+            ourGroupDid: ourGroupDid, memberDids: [removedDid] + removedDevices)
+          await payFunding?.forgetMarks(of: [removedDid])
+        }
+        sent += 1
+      }
+    }
+
+    if sent < pending.count {
+      log.warning("Removal reached \(sent) of \(pending.count) queued member(s)")
+    }
+    return GroupFanOutResult(sent: sent, queued: pending.count - sent)
+  }
+
+  public func deleteKeysOfEndedMemberships(endedBefore: Int64) async -> AppResult<Int> {
+    do {
+      try Task.checkCancellation()
+      var deleted = 0
+      for membership in try await endedGroupMembershipStore.getWithKeysEndedBefore(
+        endedBefore: endedBefore)
+      {
+        try Task.checkCancellation()
+        let outcome: Bool
+        do {
+          outcome = try await rosterLock.withLock {
+            try await deleteKeysIfNothingOwed(membership)
+          }
+        } catch let cancellation as CancellationError {
+          throw cancellation
+        } catch is NaviaClosedError {
+          // The app lock closed Navia: every DID after this one would fail the same way
+          log.info("Navia is closed; the keys of ended memberships wait for a later pass")
+          break
+        } catch {
+          // One DID whose keys cannot be deleted does not hold up the rest
+          log.warning("Could not delete the keys of an ended membership: \(errorTypeName(error))")
+          outcome = false
+        }
+        if outcome { deleted += 1 }
+      }
+      let forgotten = try await endedGroupMembershipStore.deleteSettledOfDeletedGroups()
+      if deleted > 0 || forgotten > 0 {
+        log.info(
+          "Deleted the keys of \(deleted) ended membership(s); forgot \(forgotten) of deleted "
+            + "groups")
+      }
+      return .success(deleted)
+    } catch let cancellation as CancellationError {
+      return Self.cancelled(cancellation)
+    } catch {
+      log.error("Deleting the keys of ended memberships failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// Deletes the keys of `membership`'s group DID when nothing needs them any more. The caller
+  /// holds `rosterLock`, so no delivery packs from the DID and no late accept queues a leave from
+  /// it between the check and the deletion.
+  ///
+  /// The keys stay while a `group-leave` or a `group-remove` is still queued from the DID, while
+  /// one of our member rows holds it, and while we are in the group again under another DID: a
+  /// group we joined again keeps them until that membership ends too. They are recorded as deleted
+  /// only after Navia removed them, so a crash in between deletes them again on the next pass.
+  ///
+  /// - Returns: whether the keys were deleted.
+  private func deleteKeysIfNothingOwed(_ membership: EndedGroupMembershipRecord) async throws
+    -> Bool
+  {
+    let did = membership.ourGroupDid
+    if try await groupLeaveOutboxStore.hasQueuedFrom(ourGroupDid: did) { return false }
+    if try await groupRemoveOutboxStore.hasQueuedFrom(ourGroupDid: did) { return false }
+    if Self.containsText(try await groupMemberStore.getAllOurGroupDids(), did) { return false }
+    if try await groupMemberStore.getSelfMember(groupId: membership.groupId) != nil { return false }
+
+    try await naviaManager.removeDidKeysIfOpen(did)
+    try await endedGroupMembershipStore.markKeysDeleted(
+      ourGroupDid: did, deletedAt: clock.currentTimeMillis)
+    return true
+  }
+}

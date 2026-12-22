@@ -1,0 +1,42 @@
+{
+  "originHash" : "64dfe9385471542ebe74a1d3d72b5944059a6d3287ed789c27b4870041912aef",
+  "pins" : [
+    {
+      "identity" : "client-sdk-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/livekit/client-sdk-swift.git",
+      "state" : {
+        "revision" : "d7fa66c27009e15b04ccec7807fbd928a2e473ff",
+        "version" : "2.21.0"
+      }
+    },
+    {
+      "identity" : "livekit-ffi-xcframework",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/livekit/livekit-ffi-xcframework.git",
+      "state" : {
+        "revision" : "e26f5ea129b7dd6f63e6887e845494a24cb1cd32",
+        "version" : "0.13.4"
+      }
+    },
+    {
+      "identity" : "sqlcipher.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sqlcipher/SQLCipher.swift.git",
+      "state" : {
+        "revision" : "e7415c5e6b4fd9b78874bb956aad8a42b08e9966",
+        "version" : "4.20.0"
+      }
+    },
+    {
+      "identity" : "webrtc-xcframework",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/livekit/webrtc-xcframework.git",
+      "state" : {
+        "revision" : "0aeab84526aa1ab982ecf67378a3b4ef967b8fbe",
+        "version" : "150.7871.10"
+      }
+    }
+  ],
+  "version" : 3
+}

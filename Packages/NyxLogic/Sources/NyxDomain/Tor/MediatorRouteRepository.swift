@@ -1,0 +1,38 @@
+/// The person's `PrivacyLevel`, and with it how the main account reaches the mediator.
+public protocol MediatorRouteRepository: Sendable {
+  /// The level in force now.
+  var privacyLevel: PrivacyLevel { get }
+
+  /// The level in force, the current value first and then each change.
+  func observePrivacyLevel() -> AsyncStream<PrivacyLevel>
+
+  /// Whether all chats go through Tor, the current value first and then each change: every level
+  /// above `.standard`.
+  func torForAll() -> AsyncStream<Bool>
+
+  /// Whether all chats go through Tor now.
+  var isTorForAll: Bool { get }
+
+  /// Whether a level has been picked. Until then `privacyLevel` reads as `.maximum`, and the socket
+  /// and Tor wait.
+  var isLevelChosen: Bool { get }
+
+  /// Stores the first choice of a level, which `setPrivacyLevel(_:)` does not for the level an
+  /// unchosen account already reads as. Nothing is running yet that has to move with it.
+  ///
+  /// - Returns: whether the choice is stored.
+  func chooseInitialLevel(_ level: PrivacyLevel) -> Bool
+
+  /// Whether this build can offer the levels above standard: it carries a mediator onion address.
+  /// Without one the setting is hidden.
+  var isAvailable: Bool { get }
+
+  /// Moves to `level`: stores it, then moves the socket to the new route at once when the route
+  /// changes. Leaving the clearnet stops every clearnet request of the app first. Chats that
+  /// already have a mailbox stay on it whatever the level.
+  ///
+  /// - Returns: whether the choice was stored. False leaves the level as it was for an unavailable
+  ///   build (it cannot go up) and for a lowering that could not be written; a raise that could
+  ///   not be written holds for this run of the app all the same, and a restart would not keep it.
+  func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool
+}

@@ -1,0 +1,117 @@
+import NyxDesignSystem
+import NyxDomain
+import NyxL10n
+import SwiftUI
+
+/// Onboarding, after the PIN: "This is a linked device". Shows the code the main device scans,
+/// then the waiting states. Once the account is arriving, Back does nothing: leaving would abandon
+/// a half-filed account.
+public struct LinkJoinScreen: View {
+  /// The QR's side, 260 dp.
+  static let qrSide: CGFloat = .ui(260)
+
+  @State private var viewModel: LinkJoinViewModel
+  private let onHome: () -> Void
+  private let onWelcome: () -> Void
+
+  @Environment(\.nyxTheme) private var theme
+
+  public init(
+    viewModel: LinkJoinViewModel, onHome: @escaping () -> Void, onWelcome: @escaping () -> Void
+  ) {
+    _viewModel = State(initialValue: viewModel)
+    self.onHome = onHome
+    self.onWelcome = onWelcome
+  }
+
+  static func isBusy(_ step: JoinStep) -> Bool {
+    switch step {
+    case .receiving, .importing, .minting, .done: true
+    case .idle, .showingCode, .paired, .failed, .refused: false
+    }
+  }
+
+  /// What the main device's refusal means for the device that showed the code.
+  static func message(of reason: LinkRefusal) -> L10nKey {
+    switch reason {
+    case .noSubscription: .linkJoinRefusedNoSubscription
+    case .levelBelow: .linkJoinRefusedLevel
+    case .limit: .linkJoinRefusedLimit
+    case .alreadyLinked: .linkedDevicesRefusalAlready
+    case .notMain: .linkedDevicesRefusalNotMain
+    }
+  }
+
+  public var body: some View {
+    let state = viewModel.state
+    let busy = Self.isBusy(state.step)
+    BackupScaffold(
+      title: L10n.string(.linkJoinTitle),
+      subtitle: state.step == .showingCode ? L10n.string(.linkJoinScanHint) : nil,
+      onBack: busy ? nil : { viewModel.onCancelClicked() }
+    ) {
+      content(state)
+      if !busy {
+        FlatButton(
+          L10n.string(.backupActionCancel), size: .medium, fillsWidth: true,
+          action: viewModel.onCancelClicked)
+      }
+    }
+    .keepScreenOn(true)
+    .onAppear { viewModel.start() }
+    .task {
+      for await event in viewModel.events.stream {
+        switch event {
+        case .goHome: onHome()
+        case .goWelcome: onWelcome()
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func content(_ state: LinkJoinUiState) -> some View {
+    if state.codeFailed {
+      retry(L10n.string(.linkJoinCodeFailed))
+    } else if state.step == .failed {
+      retry(L10n.string(.linkJoinFailed))
+    } else if case .refused(let reason) = state.step {
+      retry(L10n.string(Self.message(of: reason)))
+    } else {
+      switch state.step {
+      case .paired: ProgressPanel(message: L10n.string(.linkJoinWaitingMain))
+      case .receiving: ProgressPanel(message: L10n.string(.linkJoinReceiving))
+      case .importing: ProgressPanel(message: L10n.string(.linkJoinImporting))
+      case .minting, .done: ProgressPanel(message: L10n.string(.linkJoinMinting))
+      case .idle, .showingCode, .failed, .refused:
+        if let qr = state.qr {
+          Image(uiImage: UIImage(cgImage: qr))
+            .interpolation(.none)
+            .resizable()
+            .accessibilityLabel(L10n.string(.linkJoinQrContentDesc))
+            .frame(width: Self.qrSide, height: Self.qrSide)
+            .padding(NyxDimensions.spacingSmall)
+            .background(theme.colors.paper.color)
+            .clipShape(RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusXLarge))
+            .frame(maxWidth: .infinity)
+          Text(L10n.string(.linkJoinWaitingMain))
+            .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+            .foregroundStyle(
+              theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha)
+            )
+            .frame(maxWidth: .infinity)
+        } else {
+          ProgressPanel(message: L10n.string(.linkJoinWaitingMain))
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func retry(_ message: String) -> some View {
+    ErrorLine(message)
+    GlassButton(
+      L10n.string(.linkJoinTryAgain), size: .medium, fillsWidth: true,
+      action: viewModel.showCode)
+  }
+}

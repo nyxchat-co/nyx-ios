@@ -1,0 +1,469 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+
+/// Linking, unlinking and asking the main device: the main device's use cases over a fake link
+/// transport and a scripted wire.
+@Suite(.timeLimit(.minutes(1)))
+struct LinkDevicesTests {
+  private static let nonce = String(repeating: "ab", count: 16)
+
+  private let storage: TestDatabase
+  private let wire = ScriptedControlWire()
+  private let transport = FakeDeviceLinkTransport()
+  private let store: DeviceStore
+  private let directory: DeviceDirectory
+  private let outbox: SyncOutbox
+
+  init() throws {
+    storage = try TestDatabase()
+    store = storage.deviceStore
+    directory = DeviceDirectory(store: store)
+    outbox = SyncOutbox(
+      store: SyncStore(database: storage.database), devices: store,
+      conversations: storage.conversations, contacts: ContactStore(database: storage.database),
+      wire: wire, clock: ManualClock(wallMillis: 1_000))
+  }
+
+  private func code(level: PrivacyLevel = .standard) -> LinkCode {
+    LinkCode(
+      did: "did:peer:new", nonce: Self.nonce, level: level, platform: "ios",
+      keys: InviteKeys(
+        ik: Data(repeating: 1, count: 32), otk: Data(repeating: 2, count: 32), caps: 1,
+        kh: Data(repeating: 3, count: 32)))
+  }
+
+  private func linker(subscribed: Bool = true) -> LinkDeviceUseCase {
+    LinkDeviceUseCase(
+      env: FakeLinkEnvironment(subscribed: subscribed), transport: transport, store: store,
+      directory: directory, snapshots: SnapshotSender(archive: EmptyLinkArchive(), outbox: outbox),
+      outbox: outbox,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport))
+  }
+
+  @Test("a link code is refused without a subscription and no pair is stored for it")
+  func refusedWithoutSubscription() async throws {
+    let use = linker(subscribed: false)
+    let outcome = await use.link(code())
+    await use.refusal?.value
+
+    #expect(outcome == .refused(.noSubscription))
+    // The one DID minted is the short-lived pair that tells the device why, retired at once
+    #expect(transport.minted == 1 && transport.retired == ["did:peer:new"])
+    #expect(try await store.ownDevices().isEmpty)
+  }
+
+  @Test("linking stores the pair first and sends link on it")
+  func linksAPair() async throws {
+    let outcome = await linker().link(code())
+
+    #expect(outcome == .linked)
+    let device = try #require(try await store.ownDevice(id: Self.nonce))
+    #expect(device.linkPeerDid == "did:peer:new" && !device.main && device.name.isEmpty)
+    #expect(wire.sent.isEmpty)
+    #expect(transport.sentEnvelopes.count == 1)
+    #expect(transport.sentEnvelopes[0].contains("/link"))
+  }
+
+  @Test("a link that cannot be sent leaves no pair behind")
+  func failedLinkLeavesNothing() async throws {
+    transport.sendResult = .refused
+
+    #expect(await linker().link(code()) == .failed)
+    #expect(try await store.ownDevices().isEmpty)
+    #expect(transport.retired == ["did:peer:new"])
+  }
+
+  @Test("a link-accept names the pending device")
+  func acceptNamesTheDevice() async throws {
+    let use = linker()
+    _ = await use.link(code())
+    await use.accepted(
+      peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Tablet", platform: "ios"))
+
+    #expect(try await store.ownDevice(id: Self.nonce)?.name == "Tablet")
+  }
+
+  @Test("a link-accept for a pair that no running link owns names nothing")
+  func acceptOfADroppedLinkIsIgnored() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: Self.nonce, name: "", platform: "ios", main: false, linkOurDid: "did:peer:ours",
+        linkPeerDid: "did:peer:new"))
+
+    await linker().accepted(
+      peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Tablet", platform: "ios"))
+
+    #expect(try await store.ownDevice(id: Self.nonce)?.name == "")
+    #expect(try await SyncStore(database: storage.database).pending(deviceId: Self.nonce).isEmpty)
+  }
+
+  @Test("removing a device queues unlink, forgets the pair and retires its DIDs")
+  func unlinks() async throws {
+    _ = await linker().link(code())
+    let lists = OwnDeviceLists(
+      store: store,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      spares: { _, _ in nil }, usedLocally: { _ in false })
+    let unlink = UnlinkDeviceUseCase(
+      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport)
+
+    let outcome = await unlink(Self.nonce)
+
+    #expect(outcome != .refused)
+    #expect(try await store.ownDevice(id: Self.nonce) == nil)
+    #expect(transport.retired.contains("did:peer:new"))
+  }
+
+  @Test("a linked device that says it left is taken off the lists and the device list")
+  func leftDeviceIsRemoved() async throws {
+    _ = await linker().link(code())
+    try await store.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:2.EzRoot", deviceDid: "did:mb:tablet", ik: Data(repeating: 4, count: 32),
+        ownerDeviceId: Self.nonce))
+
+    await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)
+      .left(ownDeviceId: Self.nonce)
+
+    #expect(try await store.ownDevice(id: Self.nonce) == nil)
+    #expect(try await store.devices(ownedBy: Self.nonce).isEmpty)
+    #expect(transport.retired.contains("did:peer:new"))
+    #expect(transport.sentEnvelopes.count == 1)
+  }
+
+  @Test(
+    "a code refused for want of a subscription is told to the device that showed it, once, after the PIN, over a pair that is then retired"
+  )
+  func refusalIsTold() async throws {
+    let use = linker(subscribed: false)
+    let text = LinkCodec.encode(code())
+
+    guard case .ok(let read) = await use.check(text) else {
+      Issue.record("The camera read refused the code")
+      return
+    }
+    #expect(await use.refusal == nil && transport.sentEnvelopes.isEmpty)
+    #expect(await use.link(read) == .refused(.noSubscription))
+    #expect(await use.link(read) == .refused(.noSubscription))
+    await use.refusal?.value
+
+    #expect(transport.sentEnvelopes.count == 1)
+    let envelope = try #require(transport.sentEnvelopes.first)
+    #expect(envelope.contains("link-refused") && envelope.contains("no-subscription"))
+    #expect(envelope.contains(Self.nonce))
+    #expect(transport.retired == ["did:peer:new"])
+    #expect(try await store.ownDevices().isEmpty)
+  }
+
+  @Test("a refusal ends the joining device's code and keeps the reason; another code's is dropped")
+  func joinerTakesTheRefusal() async throws {
+    let progress = JoinProgress()
+    let join = JoinAccountUseCase(
+      env: FakeLinkEnvironment(subscribed: true), transport: transport, store: store,
+      archive: EmptyLinkArchive(),
+      minter: DeviceMinter(
+        roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+        transport: transport, store: store, outbox: outbox, directory: directory),
+      signer: FakeLinkSigner(), ratchet: { fatalError("no session here") }, progress: progress,
+      rootMover: NoRootMover())
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: Self.nonce, name: "", platform: "", main: true, linkOurDid: "did:peer:ours",
+        linkPeerDid: ""))
+    progress.set(.showingCode)
+
+    await join.onRefused(ourDid: "did:peer:ours", LinkRefusedBody(nonce: "other", reason: "limit"))
+    #expect(progress.step == .showingCode)
+
+    await join.onRefused(
+      ourDid: "did:peer:ours", LinkRefusedBody(nonce: Self.nonce, reason: "limit"))
+
+    #expect(progress.step == .refused(.limit))
+    #expect(try await store.ownDevices().isEmpty)
+  }
+
+  @Test("a removed device that was not reached keeps its unlink owed until the mediator takes it")
+  func unreachedUnlinkIsRetried() async throws {
+    _ = await linker().link(code())
+    let lists = OwnDeviceLists(
+      store: store,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      spares: { _, _ in nil }, usedLocally: { _ in false })
+    wire.answer(.unconfirmed)
+    let outcome = await UnlinkDeviceUseCase(
+      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport
+    )(Self.nonce)
+
+    #expect(outcome == .removedUnreached)
+    #expect(try await store.ownDevice(id: Self.nonce) == nil)
+    #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
+    #expect(!transport.retired.contains("did:peer:new"))
+
+    let owed = OwedUnlinks(store: store, transport: transport)
+    transport.sendResult = .unconfirmed
+    await owed.run()
+    #expect(try await store.owedUnlinks().count == 1)
+    #expect(!transport.retired.contains("did:peer:new"))
+
+    transport.sendResult = .acked
+    await owed.run()
+    #expect(try await store.owedUnlinks().isEmpty)
+    #expect(transport.retired.contains("did:peer:new"))
+  }
+
+  @Test("an owed unlink is retried when its pair's link mailbox authenticates, not another's")
+  func unlinkRetriedOnItsMailbox() async throws {
+    try await store.oweUnlink(
+      OwnDeviceRecord(
+        id: Self.nonce, name: "", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: "did:peer:new"))
+    let owed = OwedUnlinks(store: store, transport: transport)
+
+    await owed.run(onLink: "did:mb:other")
+    #expect(transport.sentEnvelopes.isEmpty)
+
+    await owed.run(onLink: "did:mb:link")
+    #expect(transport.sentEnvelopes.count == 1)
+    #expect(try await store.owedUnlinks().isEmpty)
+  }
+
+  @Test("a peer with no spare to hand over gets the list at once, and a removed device's list too")
+  func noSpareReleasesTheList() async throws {
+    let root = "did:peer:2.EzRoot"
+    let peer = "did:peer:2.EzAna"
+    try await storage.insert(
+      conversationRecord(
+        id: "c1",
+        participants: [
+          participant(root, "Me", isCurrentUser: true),
+          participant(peer, "Ana", isCurrentUser: false),
+        ]))
+    _ = await linker().link(code())
+    let device = try #require(try await store.ownDevice(id: Self.nonce))
+    let released = OSAllocatedUnfairLock(initialState: [String]())
+    let lists = OwnDeviceLists(
+      store: store,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      spares: { _, _ in nil }, usedLocally: { _ in false },
+      release: { _, recipient in released.withLock { $0.append(recipient) } })
+    let spare = SpareBundle(
+      otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
+    let keys = DeviceKeys(
+      root: root, did: "did:peer:2.EzDevice", ik: Data(repeating: 9, count: 32),
+      bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
+
+    try await lists.takeKeys(from: device, keys)
+    #expect(released.withLock { $0 } == [peer])
+
+    try await lists.withdraw(ownDeviceId: device.id)
+    #expect(released.withLock { $0 } == [peer, peer])
+  }
+
+  @Test("an ask with no main device to ask is answered at once")
+  func askWithoutMain() async throws {
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+
+    #expect(await requests.ask(Ask.showCode) == .noMainDevice)
+  }
+
+  @Test("an answer nobody asked for ages out instead of piling up")
+  func earlyAnswersAgeOut() async throws {
+    let clock = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
+      now: { clock.withLock { $0 } })
+
+    await requests.onAnswer(Answer(id: "a1", ok: true, result: JSONObject()))
+    clock.withLock { $0 += .seconds(61) }
+    await requests.onAnswer(Answer(id: "a2", ok: true, result: JSONObject()))
+
+    #expect(await requests.earlyCount == 1)
+  }
+
+  @Test("an ask the main device does not answer in time times out")
+  func askTimesOut() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+
+    #expect(await requests.ask(Ask.showCode, timeout: .milliseconds(50)) == .timedOut)
+  }
+
+  @Test("the main device answers an ask from a linked device with its own use case")
+  func mainAnswersAsk() async throws {
+    let device = OwnDeviceRecord(
+      id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "o2", linkPeerDid: "p2")
+    try await store.putOwnDevice(device)
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+
+    await requests.take(from: device, Ask(id: "a1", op: Ask.showCode, args: JSONObject()))
+
+    #expect(wire.sent.count == 1 && wire.sent[0].to == "p2")
+  }
+
+  @Test("the main device takes the code a linked device typed and answers with the chat it made")
+  func mainTakesTheCode() async throws {
+    let device = try await linkedDevice()
+    let args = JSONObject(["code": .string("good words")])
+
+    await requests().take(from: device, Ask(id: "a2", op: Ask.takeCode, args: args))
+    await requests().take(
+      from: device,
+      Ask(id: "a3", op: Ask.takeCode, args: JSONObject(["code": .string("bad words")])))
+
+    #expect(wire.sent.count == 2)
+    #expect(wire.sent[0].envelope.contains("conv-1"))
+    #expect(!wire.sent[1].envelope.contains("conv-1"))
+    #expect(wire.sent[1].envelope.contains("failed"))
+  }
+
+  @Test(
+    "a code the main device does not take is answered with why: known, invalid or failed",
+    arguments: [("known code", "known"), ("no code", "invalid"), ("other", "failed")])
+  func mainAnswersWhyACodeWasNotTaken(code: String, error: String) async throws {
+    let device = try await linkedDevice()
+
+    await requests().take(
+      from: device,
+      Ask(id: "a5", op: Ask.takeCode, args: JSONObject(["code": .string(code)])))
+
+    #expect(wire.sent.count == 1)
+    #expect(wire.sent[0].envelope.contains(error))
+  }
+
+  @Test("the main device answers a history ask with the QR text of the LAN transfer")
+  func mainAnswersHistory() async throws {
+    let device = try await linkedDevice()
+
+    await requests().take(from: device, Ask(id: "a4", op: Ask.history, args: JSONObject()))
+
+    #expect(wire.sent.count == 1 && wire.sent[0].envelope.contains("lan-qr"))
+  }
+
+  private func linkedDevice() async throws -> OwnDeviceRecord {
+    let device = OwnDeviceRecord(
+      id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "o2", linkPeerDid: "p2")
+    try await store.putOwnDevice(device)
+    return device
+  }
+
+  private func requests() -> RootRequests {
+    RootRequests(store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+  }
+}
+
+struct FakeLinkEnvironment: LinkEnvironment {
+  let subscribed: Bool
+  func level() async -> PrivacyLevel { .standard }
+  func subscribed() async -> Bool { subscribed }
+  func deviceName() -> String { "Main" }
+  func platform() -> String { "ios" }
+}
+
+struct EmptyLinkArchive: LinkArchive {
+  func createLink(key: [UInt8]) async -> BackupResult<Data> { .success(Data(count: 10)) }
+  func restoreLink(_ archive: Data, key: [UInt8]) async -> BackupResult<BackupSummary> {
+    .failed(.io(cause: nil))
+  }
+  func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
+    BackupSummary
+  > { .failed(.io(cause: nil)) }
+  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+    BackupSummary
+  > { .failed(.io(cause: nil)) }
+}
+
+struct FakeLinkSigner: ListSigner {
+  func sign(root: String, version: UInt32, devices: [(did: String, ik: Data)]) async throws
+    -> SignedList
+  { SignedList(blob: Data(), tag: "t") }
+  func tag(of blob: Data) async throws -> String { "t" }
+}
+
+private struct FakeRootOps: RootOps {
+  func showCode() async -> String? { "code" }
+  func takeCode(_ code: String) async -> TakeCodeOutcome {
+    switch code {
+    case "good words": .sent("conv-1")
+    case "known code": .known
+    case "no code": .invalid
+    default: .failed
+    }
+  }
+  func createGroup(name: String, members: [String]) async -> String? { nil }
+  func acceptGroup(_ groupId: String) async -> Bool { false }
+  func history() async -> String? { "lan-qr" }
+}
+
+struct NoRootMover: LinkedRootMover {
+  func move(old: String, new: String) async throws {}
+}
+
+final class FakeDeviceLinkTransport: DeviceLinkTransport {
+  private struct State {
+    var minted = 0
+    var sent: [String] = []
+    var retired: [String] = []
+    var sendResult: WireResult = .acked
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  var minted: Int { state.withLock { $0.minted } }
+  var sentEnvelopes: [String] { state.withLock { $0.sent } }
+  var retired: [String] { state.withLock { $0.retired } }
+  var sendResult: WireResult {
+    get { state.withLock { $0.sendResult } }
+    set { state.withLock { $0.sendResult = newValue } }
+  }
+
+  func mintLinkDid() async -> String? {
+    state.withLock { $0.minted += 1 }
+    return "did:peer:ours"
+  }
+  func advertiseLink(_ did: String) async -> Bool { true }
+  func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
+  func mintDeviceDid(conversation: String) async -> String? { nil }
+  func mintBundle(ourDid: String) async -> PeerBundle? { nil }
+  func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
+  func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult {
+    state.withLock {
+      $0.sent.append(envelope)
+      return $0.sendResult
+    }
+  }
+  func retire(ourDid: String, peerDid: String) async {
+    state.withLock { $0.retired.append(peerDid) }
+  }
+}
+
+/// The removal of a device, over the fakes of the link tests.
+func unlinkUseCase(
+  storage: TestDatabase, outbox: SyncOutbox, transport: FakeDeviceLinkTransport
+) -> UnlinkDeviceUseCase {
+  let lists = OwnDeviceLists(
+    store: storage.deviceStore,
+    roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+    signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
+    usedLocally: { _ in false })
+  return UnlinkDeviceUseCase(
+    store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
+    lists: lists, outbox: outbox, transport: transport)
+}

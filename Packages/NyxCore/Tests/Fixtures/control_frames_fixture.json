@@ -1,0 +1,2948 @@
+{
+  "spec": "nyx-android whistles-protocol.md section 3, control frames",
+  "generator": "nyx-android app/src/test/resources/control_frames_fixture_generator.py",
+  "notes": [
+    "fingerprints: fp, pair_fp, digits and link_payload are fixed by the DIDs alone; digits and pair_fp do not depend on the order of the two DIDs, link_payload does.",
+    "verification: known_tag for one nonce and one pair, confirm_proof for the same nonce, pair and the scanner's fresh DID for that scan (scan_did); a receiver tests only the pairs it is in and the scans it holds.",
+    "known: an INVITE body's known array; parses to the listed tag count, or to nothing when valid is false.",
+    "frames: each body is a frame body as the ratchet inner message carries it. valid says whether a receiver reads it; expect is what it reads.",
+    "message-delete: expect.ids is what a receiver reads, in order. An entry that is not a string or breaks the message id rule is skipped, the rest are capped at 100 and only then de-duplicated; a frame with nothing left is dropped.",
+    "reaction emoji: valid and invalid code point strings of the table in whistles-protocol.md. With at most 12 code points the 48-byte bound cannot be broken alone (a code point is at most 4 bytes), so the bounds are pinned by 12 code points at 48 bytes (valid) and 13 of 3 bytes (invalid).",
+    "message_timer: the timer member of a chat body or an attachment descriptor. expect is what a receiver reads (secs clamped), null when the whole timer is absent; the message is stored either way.",
+    "invite_timer: the timer member of a group-invite body: the message reading, and absent when rev is over 2147483648.",
+    "view_once: an attachment descriptor body as the ratchet inner message carries it, in the thread kind named. valid says whether the descriptor is read at all (otherwise it is dropped whole); view_once is the flag read, thumb_kept whether the item's thumbnail survives.",
+    "shown: an INVITE-ACCEPT body; expect is whether the code is read as never exported. Only the boolean true counts.",
+    "seen: an INVITE or contact-probe body; expect is whether the scanner read the code with its camera. Only the boolean true counts.",
+    "probe_result: a contact-probe-result body; valid says whether it is read, and the nonce and match (unpadded base64url of exactly 8 bytes) are what it reads. A tag of another length, a padded or non-canonical tag, or a member of another type is not read."
+  ],
+  "fingerprints": [
+    {
+      "did_a": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+      "did_b": "did:peer:2.Ez6LSBobKeyAgreement.Vz6MkBobSigning",
+      "fp_a": "4773b03b16d3291d79e23adee5cd01670875a916127fceeda70d71ea83086d74",
+      "fp_b": "82701c52df1d3320979dafcb0000daff3417a9f1c79d5a6e54d002754789f347",
+      "pair_fp": "cbaef0c66d61c81428a03c68b7cea63fcc30467e2ae6e1bba81e5c9bf4aabf86",
+      "digits": "073189705805345602147901569224528952556551866265454130038025",
+      "link_payload_a_b": "AUdzsDsW0ykdeeI63uXNAWcIdakWEn_O7acNceqDCG10gnAcUt8dMyCXna_LAADa_zQXqfHHnVpuVNACdUeJ80c",
+      "link_payload_b_a": "AYJwHFLfHTMgl52vywAA2v80F6nxx51ablTQAnVHifNHR3OwOxbTKR154jre5c0BZwh1qRYSf87tpw1x6oMIbXQ"
+    }
+  ],
+  "verification": {
+    "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+    "did_a": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+    "did_b": "did:peer:2.Ez6LSBobKeyAgreement.Vz6MkBobSigning",
+    "known_tag": "KobZV2Mxy4U",
+    "scan_did": "did:peer:2.Ez6LSScanFreshKeyAgreement.Vz6MkScanFreshSigning",
+    "other_scan_did": "did:peer:2.Ez6LSOtherScanKeyAgreement.Vz6MkOtherScanSigning",
+    "confirm_proof": "FDZ39TbvM-CrX9-y3CVHcJ4nWhleqWA_NMpH-hVYxO8",
+    "other_pair_known_tag": "N1uEFBNfzio",
+    "other_pair_confirm_proof": "JZZ5xLiOB7wum7KTLTx2qUN60fr8nRMEdB2Ik1bwj6A",
+    "other_scan_did_confirm_proof": "hxSkojRFk6_4e7z2iCu3QEMNUddxwEWdbSjdJ4m4rG0"
+  },
+  "known": [
+    {
+      "name": "32 tags",
+      "valid": true,
+      "count": 32,
+      "tags": [
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4",
+        "Hx8fHx8fHx8"
+      ]
+    },
+    {
+      "name": "31 tags is not a multiple of 32",
+      "valid": false,
+      "tags": [
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4"
+      ]
+    },
+    {
+      "name": "a tag of 7 bytes",
+      "valid": false,
+      "tags": [
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4",
+        "AQEBAQEBAQ"
+      ]
+    },
+    {
+      "name": "an empty array",
+      "valid": false,
+      "tags": []
+    },
+    {
+      "name": "544 tags is over the cap of 512",
+      "valid": false,
+      "tags": [
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4",
+        "Hx8fHx8fHx8",
+        "ICAgICAgICA",
+        "ISEhISEhISE",
+        "IiIiIiIiIiI",
+        "IyMjIyMjIyM",
+        "JCQkJCQkJCQ",
+        "JSUlJSUlJSU",
+        "JiYmJiYmJiY",
+        "JycnJycnJyc",
+        "KCgoKCgoKCg",
+        "KSkpKSkpKSk",
+        "KioqKioqKio",
+        "KysrKysrKys",
+        "LCwsLCwsLCw",
+        "LS0tLS0tLS0",
+        "Li4uLi4uLi4",
+        "Ly8vLy8vLy8",
+        "MDAwMDAwMDA",
+        "MTExMTExMTE",
+        "MjIyMjIyMjI",
+        "MzMzMzMzMzM",
+        "NDQ0NDQ0NDQ",
+        "NTU1NTU1NTU",
+        "NjY2NjY2NjY",
+        "Nzc3Nzc3Nzc",
+        "ODg4ODg4ODg",
+        "OTk5OTk5OTk",
+        "Ojo6Ojo6Ojo",
+        "Ozs7Ozs7Ozs",
+        "PDw8PDw8PDw",
+        "PT09PT09PT0",
+        "Pj4-Pj4-Pj4",
+        "Pz8_Pz8_Pz8",
+        "QEBAQEBAQEA",
+        "QUFBQUFBQUE",
+        "QkJCQkJCQkI",
+        "Q0NDQ0NDQ0M",
+        "REREREREREQ",
+        "RUVFRUVFRUU",
+        "RkZGRkZGRkY",
+        "R0dHR0dHR0c",
+        "SEhISEhISEg",
+        "SUlJSUlJSUk",
+        "SkpKSkpKSko",
+        "S0tLS0tLS0s",
+        "TExMTExMTEw",
+        "TU1NTU1NTU0",
+        "Tk5OTk5OTk4",
+        "T09PT09PT08",
+        "UFBQUFBQUFA",
+        "UVFRUVFRUVE",
+        "UlJSUlJSUlI",
+        "U1NTU1NTU1M",
+        "VFRUVFRUVFQ",
+        "VVVVVVVVVVU",
+        "VlZWVlZWVlY",
+        "V1dXV1dXV1c",
+        "WFhYWFhYWFg",
+        "WVlZWVlZWVk",
+        "WlpaWlpaWlo",
+        "W1tbW1tbW1s",
+        "XFxcXFxcXFw",
+        "XV1dXV1dXV0",
+        "Xl5eXl5eXl4",
+        "X19fX19fX18",
+        "YGBgYGBgYGA",
+        "YWFhYWFhYWE",
+        "YmJiYmJiYmI",
+        "Y2NjY2NjY2M",
+        "ZGRkZGRkZGQ",
+        "ZWVlZWVlZWU",
+        "ZmZmZmZmZmY",
+        "Z2dnZ2dnZ2c",
+        "aGhoaGhoaGg",
+        "aWlpaWlpaWk",
+        "ampqampqamo",
+        "a2tra2tra2s",
+        "bGxsbGxsbGw",
+        "bW1tbW1tbW0",
+        "bm5ubm5ubm4",
+        "b29vb29vb28",
+        "cHBwcHBwcHA",
+        "cXFxcXFxcXE",
+        "cnJycnJycnI",
+        "c3Nzc3Nzc3M",
+        "dHR0dHR0dHQ",
+        "dXV1dXV1dXU",
+        "dnZ2dnZ2dnY",
+        "d3d3d3d3d3c",
+        "eHh4eHh4eHg",
+        "eXl5eXl5eXk",
+        "enp6enp6eno",
+        "e3t7e3t7e3s",
+        "fHx8fHx8fHw",
+        "fX19fX19fX0",
+        "fn5-fn5-fn4",
+        "f39_f39_f38",
+        "gICAgICAgIA",
+        "gYGBgYGBgYE",
+        "goKCgoKCgoI",
+        "g4ODg4ODg4M",
+        "hISEhISEhIQ",
+        "hYWFhYWFhYU",
+        "hoaGhoaGhoY",
+        "h4eHh4eHh4c",
+        "iIiIiIiIiIg",
+        "iYmJiYmJiYk",
+        "ioqKioqKioo",
+        "i4uLi4uLi4s",
+        "jIyMjIyMjIw",
+        "jY2NjY2NjY0",
+        "jo6Ojo6Ojo4",
+        "j4-Pj4-Pj48",
+        "kJCQkJCQkJA",
+        "kZGRkZGRkZE",
+        "kpKSkpKSkpI",
+        "k5OTk5OTk5M",
+        "lJSUlJSUlJQ",
+        "lZWVlZWVlZU",
+        "lpaWlpaWlpY",
+        "l5eXl5eXl5c",
+        "mJiYmJiYmJg",
+        "mZmZmZmZmZk",
+        "mpqampqampo",
+        "m5ubm5ubm5s",
+        "nJycnJycnJw",
+        "nZ2dnZ2dnZ0",
+        "np6enp6enp4",
+        "n5-fn5-fn58",
+        "oKCgoKCgoKA",
+        "oaGhoaGhoaE",
+        "oqKioqKioqI",
+        "o6Ojo6Ojo6M",
+        "pKSkpKSkpKQ",
+        "paWlpaWlpaU",
+        "pqampqampqY",
+        "p6enp6enp6c",
+        "qKioqKioqKg",
+        "qampqampqak",
+        "qqqqqqqqqqo",
+        "q6urq6urq6s",
+        "rKysrKysrKw",
+        "ra2tra2tra0",
+        "rq6urq6urq4",
+        "r6-vr6-vr68",
+        "sLCwsLCwsLA",
+        "sbGxsbGxsbE",
+        "srKysrKysrI",
+        "s7Ozs7Ozs7M",
+        "tLS0tLS0tLQ",
+        "tbW1tbW1tbU",
+        "tra2tra2trY",
+        "t7e3t7e3t7c",
+        "uLi4uLi4uLg",
+        "ubm5ubm5ubk",
+        "urq6urq6uro",
+        "u7u7u7u7u7s",
+        "vLy8vLy8vLw",
+        "vb29vb29vb0",
+        "vr6-vr6-vr4",
+        "v7-_v7-_v78",
+        "wMDAwMDAwMA",
+        "wcHBwcHBwcE",
+        "wsLCwsLCwsI",
+        "w8PDw8PDw8M",
+        "xMTExMTExMQ",
+        "xcXFxcXFxcU",
+        "xsbGxsbGxsY",
+        "x8fHx8fHx8c",
+        "yMjIyMjIyMg",
+        "ycnJycnJyck",
+        "ysrKysrKyso",
+        "y8vLy8vLy8s",
+        "zMzMzMzMzMw",
+        "zc3Nzc3Nzc0",
+        "zs7Ozs7Ozs4",
+        "z8_Pz8_Pz88",
+        "0NDQ0NDQ0NA",
+        "0dHR0dHR0dE",
+        "0tLS0tLS0tI",
+        "09PT09PT09M",
+        "1NTU1NTU1NQ",
+        "1dXV1dXV1dU",
+        "1tbW1tbW1tY",
+        "19fX19fX19c",
+        "2NjY2NjY2Ng",
+        "2dnZ2dnZ2dk",
+        "2tra2tra2to",
+        "29vb29vb29s",
+        "3Nzc3Nzc3Nw",
+        "3d3d3d3d3d0",
+        "3t7e3t7e3t4",
+        "39_f39_f398",
+        "4ODg4ODg4OA",
+        "4eHh4eHh4eE",
+        "4uLi4uLi4uI",
+        "4-Pj4-Pj4-M",
+        "5OTk5OTk5OQ",
+        "5eXl5eXl5eU",
+        "5ubm5ubm5uY",
+        "5-fn5-fn5-c",
+        "6Ojo6Ojo6Og",
+        "6enp6enp6ek",
+        "6urq6urq6uo",
+        "6-vr6-vr6-s",
+        "7Ozs7Ozs7Ow",
+        "7e3t7e3t7e0",
+        "7u7u7u7u7u4",
+        "7-_v7-_v7-8",
+        "8PDw8PDw8PA",
+        "8fHx8fHx8fE",
+        "8vLy8vLy8vI",
+        "8_Pz8_Pz8_M",
+        "9PT09PT09PQ",
+        "9fX19fX19fU",
+        "9vb29vb29vY",
+        "9_f39_f39_c",
+        "-Pj4-Pj4-Pg",
+        "-fn5-fn5-fk",
+        "-vr6-vr6-vo",
+        "-_v7-_v7-_s",
+        "_Pz8_Pz8_Pw",
+        "_f39_f39_f0",
+        "_v7-_v7-_v4",
+        "__________8",
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4",
+        "Hx8fHx8fHx8",
+        "ICAgICAgICA",
+        "ISEhISEhISE",
+        "IiIiIiIiIiI",
+        "IyMjIyMjIyM",
+        "JCQkJCQkJCQ",
+        "JSUlJSUlJSU",
+        "JiYmJiYmJiY",
+        "JycnJycnJyc",
+        "KCgoKCgoKCg",
+        "KSkpKSkpKSk",
+        "KioqKioqKio",
+        "KysrKysrKys",
+        "LCwsLCwsLCw",
+        "LS0tLS0tLS0",
+        "Li4uLi4uLi4",
+        "Ly8vLy8vLy8",
+        "MDAwMDAwMDA",
+        "MTExMTExMTE",
+        "MjIyMjIyMjI",
+        "MzMzMzMzMzM",
+        "NDQ0NDQ0NDQ",
+        "NTU1NTU1NTU",
+        "NjY2NjY2NjY",
+        "Nzc3Nzc3Nzc",
+        "ODg4ODg4ODg",
+        "OTk5OTk5OTk",
+        "Ojo6Ojo6Ojo",
+        "Ozs7Ozs7Ozs",
+        "PDw8PDw8PDw",
+        "PT09PT09PT0",
+        "Pj4-Pj4-Pj4",
+        "Pz8_Pz8_Pz8",
+        "QEBAQEBAQEA",
+        "QUFBQUFBQUE",
+        "QkJCQkJCQkI",
+        "Q0NDQ0NDQ0M",
+        "REREREREREQ",
+        "RUVFRUVFRUU",
+        "RkZGRkZGRkY",
+        "R0dHR0dHR0c",
+        "SEhISEhISEg",
+        "SUlJSUlJSUk",
+        "SkpKSkpKSko",
+        "S0tLS0tLS0s",
+        "TExMTExMTEw",
+        "TU1NTU1NTU0",
+        "Tk5OTk5OTk4",
+        "T09PT09PT08",
+        "UFBQUFBQUFA",
+        "UVFRUVFRUVE",
+        "UlJSUlJSUlI",
+        "U1NTU1NTU1M",
+        "VFRUVFRUVFQ",
+        "VVVVVVVVVVU",
+        "VlZWVlZWVlY",
+        "V1dXV1dXV1c",
+        "WFhYWFhYWFg",
+        "WVlZWVlZWVk",
+        "WlpaWlpaWlo",
+        "W1tbW1tbW1s",
+        "XFxcXFxcXFw",
+        "XV1dXV1dXV0",
+        "Xl5eXl5eXl4",
+        "X19fX19fX18",
+        "YGBgYGBgYGA",
+        "YWFhYWFhYWE",
+        "YmJiYmJiYmI",
+        "Y2NjY2NjY2M",
+        "ZGRkZGRkZGQ",
+        "ZWVlZWVlZWU",
+        "ZmZmZmZmZmY",
+        "Z2dnZ2dnZ2c",
+        "aGhoaGhoaGg",
+        "aWlpaWlpaWk",
+        "ampqampqamo",
+        "a2tra2tra2s",
+        "bGxsbGxsbGw",
+        "bW1tbW1tbW0",
+        "bm5ubm5ubm4",
+        "b29vb29vb28",
+        "cHBwcHBwcHA",
+        "cXFxcXFxcXE",
+        "cnJycnJycnI",
+        "c3Nzc3Nzc3M",
+        "dHR0dHR0dHQ",
+        "dXV1dXV1dXU",
+        "dnZ2dnZ2dnY",
+        "d3d3d3d3d3c",
+        "eHh4eHh4eHg",
+        "eXl5eXl5eXk",
+        "enp6enp6eno",
+        "e3t7e3t7e3s",
+        "fHx8fHx8fHw",
+        "fX19fX19fX0",
+        "fn5-fn5-fn4",
+        "f39_f39_f38",
+        "gICAgICAgIA",
+        "gYGBgYGBgYE",
+        "goKCgoKCgoI",
+        "g4ODg4ODg4M",
+        "hISEhISEhIQ",
+        "hYWFhYWFhYU",
+        "hoaGhoaGhoY",
+        "h4eHh4eHh4c",
+        "iIiIiIiIiIg",
+        "iYmJiYmJiYk",
+        "ioqKioqKioo",
+        "i4uLi4uLi4s",
+        "jIyMjIyMjIw",
+        "jY2NjY2NjY0",
+        "jo6Ojo6Ojo4",
+        "j4-Pj4-Pj48",
+        "kJCQkJCQkJA",
+        "kZGRkZGRkZE",
+        "kpKSkpKSkpI",
+        "k5OTk5OTk5M",
+        "lJSUlJSUlJQ",
+        "lZWVlZWVlZU",
+        "lpaWlpaWlpY",
+        "l5eXl5eXl5c",
+        "mJiYmJiYmJg",
+        "mZmZmZmZmZk",
+        "mpqampqampo",
+        "m5ubm5ubm5s",
+        "nJycnJycnJw",
+        "nZ2dnZ2dnZ0",
+        "np6enp6enp4",
+        "n5-fn5-fn58",
+        "oKCgoKCgoKA",
+        "oaGhoaGhoaE",
+        "oqKioqKioqI",
+        "o6Ojo6Ojo6M",
+        "pKSkpKSkpKQ",
+        "paWlpaWlpaU",
+        "pqampqampqY",
+        "p6enp6enp6c",
+        "qKioqKioqKg",
+        "qampqampqak",
+        "qqqqqqqqqqo",
+        "q6urq6urq6s",
+        "rKysrKysrKw",
+        "ra2tra2tra0",
+        "rq6urq6urq4",
+        "r6-vr6-vr68",
+        "sLCwsLCwsLA",
+        "sbGxsbGxsbE",
+        "srKysrKysrI",
+        "s7Ozs7Ozs7M",
+        "tLS0tLS0tLQ",
+        "tbW1tbW1tbU",
+        "tra2tra2trY",
+        "t7e3t7e3t7c",
+        "uLi4uLi4uLg",
+        "ubm5ubm5ubk",
+        "urq6urq6uro",
+        "u7u7u7u7u7s",
+        "vLy8vLy8vLw",
+        "vb29vb29vb0",
+        "vr6-vr6-vr4",
+        "v7-_v7-_v78",
+        "wMDAwMDAwMA",
+        "wcHBwcHBwcE",
+        "wsLCwsLCwsI",
+        "w8PDw8PDw8M",
+        "xMTExMTExMQ",
+        "xcXFxcXFxcU",
+        "xsbGxsbGxsY",
+        "x8fHx8fHx8c",
+        "yMjIyMjIyMg",
+        "ycnJycnJyck",
+        "ysrKysrKyso",
+        "y8vLy8vLy8s",
+        "zMzMzMzMzMw",
+        "zc3Nzc3Nzc0",
+        "zs7Ozs7Ozs4",
+        "z8_Pz8_Pz88",
+        "0NDQ0NDQ0NA",
+        "0dHR0dHR0dE",
+        "0tLS0tLS0tI",
+        "09PT09PT09M",
+        "1NTU1NTU1NQ",
+        "1dXV1dXV1dU",
+        "1tbW1tbW1tY",
+        "19fX19fX19c",
+        "2NjY2NjY2Ng",
+        "2dnZ2dnZ2dk",
+        "2tra2tra2to",
+        "29vb29vb29s",
+        "3Nzc3Nzc3Nw",
+        "3d3d3d3d3d0",
+        "3t7e3t7e3t4",
+        "39_f39_f398",
+        "4ODg4ODg4OA",
+        "4eHh4eHh4eE",
+        "4uLi4uLi4uI",
+        "4-Pj4-Pj4-M",
+        "5OTk5OTk5OQ",
+        "5eXl5eXl5eU",
+        "5ubm5ubm5uY",
+        "5-fn5-fn5-c",
+        "6Ojo6Ojo6Og",
+        "6enp6enp6ek",
+        "6urq6urq6uo",
+        "6-vr6-vr6-s",
+        "7Ozs7Ozs7Ow",
+        "7e3t7e3t7e0",
+        "7u7u7u7u7u4",
+        "7-_v7-_v7-8",
+        "8PDw8PDw8PA",
+        "8fHx8fHx8fE",
+        "8vLy8vLy8vI",
+        "8_Pz8_Pz8_M",
+        "9PT09PT09PQ",
+        "9fX19fX19fU",
+        "9vb29vb29vY",
+        "9_f39_f39_c",
+        "-Pj4-Pj4-Pg",
+        "-fn5-fn5-fk",
+        "-vr6-vr6-vo",
+        "-_v7-_v7-_s",
+        "_Pz8_Pz8_Pw",
+        "_f39_f39_f0",
+        "_v7-_v7-_v4",
+        "__________8",
+        "AAAAAAAAAAA",
+        "AQEBAQEBAQE",
+        "AgICAgICAgI",
+        "AwMDAwMDAwM",
+        "BAQEBAQEBAQ",
+        "BQUFBQUFBQU",
+        "BgYGBgYGBgY",
+        "BwcHBwcHBwc",
+        "CAgICAgICAg",
+        "CQkJCQkJCQk",
+        "CgoKCgoKCgo",
+        "CwsLCwsLCws",
+        "DAwMDAwMDAw",
+        "DQ0NDQ0NDQ0",
+        "Dg4ODg4ODg4",
+        "Dw8PDw8PDw8",
+        "EBAQEBAQEBA",
+        "ERERERERERE",
+        "EhISEhISEhI",
+        "ExMTExMTExM",
+        "FBQUFBQUFBQ",
+        "FRUVFRUVFRU",
+        "FhYWFhYWFhY",
+        "FxcXFxcXFxc",
+        "GBgYGBgYGBg",
+        "GRkZGRkZGRk",
+        "GhoaGhoaGho",
+        "GxsbGxsbGxs",
+        "HBwcHBwcHBw",
+        "HR0dHR0dHR0",
+        "Hh4eHh4eHh4",
+        "Hx8fHx8fHx8"
+      ]
+    }
+  ],
+  "emoji": {
+    "valid": [
+      "\ud83d\udc4d",
+      "\u2764\ufe0f",
+      "1\ufe0f\u20e3",
+      "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+      "\ud83c\udff3\ufe0f\u200d\ud83c\udf08",
+      "1\u20e3",
+      "#\ufe0f\u20e3",
+      "*\ufe0f\u20e3",
+      "*\u20e3",
+      "0\u20e3",
+      "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d",
+      "\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764"
+    ],
+    "invalid": [
+      "a",
+      "ab",
+      "hello",
+      "1",
+      "#",
+      "*",
+      "1\ufe0f",
+      "a\u20e3",
+      "\ud83d\udc4d1",
+      "\u00a9",
+      "\u00a9\ufe0f",
+      "https://example.org",
+      "\ud83d\udc4d text",
+      "\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d\ud83d\udc4d",
+      "\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764\u2764"
+    ]
+  },
+  "message_timer": [
+    {
+      "name": "one day",
+      "member": {
+        "secs": 86400,
+        "rev": 3
+      },
+      "expect": {
+        "secs": 86400,
+        "rev": 3
+      }
+    },
+    {
+      "name": "off",
+      "member": {
+        "secs": 0,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 0,
+        "rev": 1
+      }
+    },
+    {
+      "name": "a negative value reads as off",
+      "member": {
+        "secs": -5,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 0,
+        "rev": 1
+      }
+    },
+    {
+      "name": "1 reads as 30",
+      "member": {
+        "secs": 1,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 30,
+        "rev": 1
+      }
+    },
+    {
+      "name": "29 reads as 30",
+      "member": {
+        "secs": 29,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 30,
+        "rev": 1
+      }
+    },
+    {
+      "name": "30 is kept",
+      "member": {
+        "secs": 30,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 30,
+        "rev": 1
+      }
+    },
+    {
+      "name": "the maximum is kept",
+      "member": {
+        "secs": 2419200,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 2419200,
+        "rev": 1
+      }
+    },
+    {
+      "name": "above the maximum reads as the maximum",
+      "member": {
+        "secs": 2419201,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 2419200,
+        "rev": 1
+      }
+    },
+    {
+      "name": "a huge value reads as the maximum",
+      "member": {
+        "secs": 4611686018427387904,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 2419200,
+        "rev": 1
+      }
+    },
+    {
+      "name": "rev past Int.MAX_VALUE",
+      "member": {
+        "secs": 60,
+        "rev": 2147483648
+      },
+      "expect": {
+        "secs": 60,
+        "rev": 2147483648
+      }
+    },
+    {
+      "name": "rev at the ceiling",
+      "member": {
+        "secs": 60,
+        "rev": 9007199254740991
+      },
+      "expect": {
+        "secs": 60,
+        "rev": 9007199254740991
+      }
+    },
+    {
+      "name": "rev over the ceiling makes the timer absent",
+      "member": {
+        "secs": 60,
+        "rev": 9007199254740992
+      },
+      "expect": null
+    },
+    {
+      "name": "rev zero makes the timer absent",
+      "member": {
+        "secs": 60,
+        "rev": 0
+      },
+      "expect": null
+    },
+    {
+      "name": "rev negative makes the timer absent",
+      "member": {
+        "secs": 60,
+        "rev": -1
+      },
+      "expect": null
+    },
+    {
+      "name": "rev a fraction makes the timer absent",
+      "member": {
+        "secs": 60,
+        "rev": 1.5
+      },
+      "expect": null
+    },
+    {
+      "name": "rev a string makes the timer absent",
+      "member": {
+        "secs": 60,
+        "rev": "1"
+      },
+      "expect": null
+    },
+    {
+      "name": "rev missing makes the timer absent",
+      "member": {
+        "secs": 60
+      },
+      "expect": null
+    },
+    {
+      "name": "secs a fraction makes the timer absent",
+      "member": {
+        "secs": 60.5,
+        "rev": 1
+      },
+      "expect": null
+    },
+    {
+      "name": "secs a string makes the timer absent",
+      "member": {
+        "secs": "60",
+        "rev": 1
+      },
+      "expect": null
+    },
+    {
+      "name": "secs a boolean makes the timer absent",
+      "member": {
+        "secs": true,
+        "rev": 1
+      },
+      "expect": null
+    },
+    {
+      "name": "secs missing makes the timer absent",
+      "member": {
+        "rev": 1
+      },
+      "expect": null
+    },
+    {
+      "name": "a member that is not an object is absent",
+      "member": "60",
+      "expect": null
+    }
+  ],
+  "invite_timer": [
+    {
+      "name": "a seed of 1",
+      "member": {
+        "secs": 3600,
+        "rev": 1
+      },
+      "expect": {
+        "secs": 3600,
+        "rev": 1
+      }
+    },
+    {
+      "name": "a seed at 2^31",
+      "member": {
+        "secs": 3600,
+        "rev": 2147483648
+      },
+      "expect": {
+        "secs": 3600,
+        "rev": 2147483648
+      }
+    },
+    {
+      "name": "a seed past 2^31 is absent",
+      "member": {
+        "secs": 3600,
+        "rev": 2147483649
+      },
+      "expect": null
+    },
+    {
+      "name": "a seed at the ceiling is absent",
+      "member": {
+        "secs": 3600,
+        "rev": 9007199254740991
+      },
+      "expect": null
+    },
+    {
+      "name": "secs is clamped as a message's is",
+      "member": {
+        "secs": 5,
+        "rev": 2
+      },
+      "expect": {
+        "secs": 30,
+        "rev": 2
+      }
+    }
+  ],
+  "view_once": [
+    {
+      "name": "a view-once image keeps no thumbnail",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": true,
+      "view_once": true,
+      "thumb_kept": false
+    },
+    {
+      "name": "a view-once video",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "video",
+            "media_type": "video/mp4",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 9000000,
+            "padded_size": 9175040,
+            "width": 1280,
+            "height": 720,
+            "duration_ms": 95000
+          }
+        ],
+        "view_once": true
+      },
+      "valid": true,
+      "view_once": true,
+      "thumb_kept": false
+    },
+    {
+      "name": "view_once false is a normal message and keeps its thumbnail",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": false
+      },
+      "valid": true,
+      "view_once": false,
+      "thumb_kept": true
+    },
+    {
+      "name": "no view_once member is a normal message",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ]
+      },
+      "valid": true,
+      "view_once": false,
+      "thumb_kept": true
+    },
+    {
+      "name": "two items",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          },
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": false
+    },
+    {
+      "name": "a caption",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "text": "caption",
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": false
+    },
+    {
+      "name": "a file",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "file",
+            "media_type": "application/pdf",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 30000,
+            "padded_size": 30720,
+            "filename": "Q3 report.pdf"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": false
+    },
+    {
+      "name": "a voice note",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "voice",
+            "media_type": "audio/mp4",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 29600,
+            "padded_size": 30720,
+            "duration_ms": 7400,
+            "waveform": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-Pw"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": false
+    },
+    {
+      "name": "a number is not a boolean",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "a string is not a boolean",
+      "thread": "chat",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": "true"
+      },
+      "valid": false
+    },
+    {
+      "name": "true in a whistle thread",
+      "thread": "whistle",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": true
+      },
+      "valid": false
+    },
+    {
+      "name": "false in a whistle thread is a normal message",
+      "thread": "whistle",
+      "body": {
+        "v": 1,
+        "items": [
+          {
+            "kind": "image",
+            "media_type": "image/jpeg",
+            "blob": "0m2JeFP9JgrI1NtrYYWwSg",
+            "alg": "nyx-blob-1",
+            "key": "IbGtcPcjVvHvyEq8xfIIUx4tg0igtWQRKUkVQk8K1Cc",
+            "digest": "0EzqLI0KSMAXuh09IQHD1nDfY5H7837mUxm8pQ0jLzc",
+            "size": 482113,
+            "padded_size": 483328,
+            "width": 1920,
+            "height": 1440,
+            "thumb": "_9j_4AAQSkZJRgABAQAAAQABAAD_2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH_wAALCABgAIABAREA_9oACAEBAAA_ABI0_9k"
+          }
+        ],
+        "view_once": false
+      },
+      "valid": true,
+      "view_once": false,
+      "thumb_kept": true
+    }
+  ],
+  "shown": [
+    {
+      "name": "true",
+      "body": {
+        "shown": true
+      },
+      "expect": true
+    },
+    {
+      "name": "false",
+      "body": {
+        "shown": false
+      },
+      "expect": false
+    },
+    {
+      "name": "a string",
+      "body": {
+        "shown": "true"
+      },
+      "expect": false
+    },
+    {
+      "name": "a number",
+      "body": {
+        "shown": 1
+      },
+      "expect": false
+    },
+    {
+      "name": "null",
+      "body": {
+        "shown": null
+      },
+      "expect": false
+    },
+    {
+      "name": "absent",
+      "body": {},
+      "expect": false
+    }
+  ],
+  "seen": [
+    {
+      "name": "true",
+      "body": {
+        "seen": true
+      },
+      "expect": true
+    },
+    {
+      "name": "false",
+      "body": {
+        "seen": false
+      },
+      "expect": false
+    },
+    {
+      "name": "a string",
+      "body": {
+        "seen": "true"
+      },
+      "expect": false
+    },
+    {
+      "name": "a number",
+      "body": {
+        "seen": 1
+      },
+      "expect": false
+    },
+    {
+      "name": "null",
+      "body": {
+        "seen": null
+      },
+      "expect": false
+    },
+    {
+      "name": "absent",
+      "body": {},
+      "expect": false
+    }
+  ],
+  "probe_result": [
+    {
+      "name": "a matched tag",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "KobZV2Mxy4U"
+      },
+      "valid": true,
+      "expect": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "KobZV2Mxy4U"
+      }
+    },
+    {
+      "name": "random bytes in place of a tag",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "AAECAwQFBgc"
+      },
+      "valid": true,
+      "expect": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "AAECAwQFBgc"
+      }
+    },
+    {
+      "name": "a tag of 7 bytes",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "AAAAAAAAAA"
+      },
+      "valid": false
+    },
+    {
+      "name": "a tag of 9 bytes",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "AAAAAAAAAAAA"
+      },
+      "valid": false
+    },
+    {
+      "name": "a padded tag is not canonical",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "KobZV2Mxy4U="
+      },
+      "valid": false
+    },
+    {
+      "name": "a tag with the standard alphabet",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": "+/+/+/+/+/+"
+      },
+      "valid": false
+    },
+    {
+      "name": "a tag that is not a string",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f",
+        "match": 7
+      },
+      "valid": false
+    },
+    {
+      "name": "no match member",
+      "body": {
+        "nonce": "d2f1c0b7-5a3e-4c1d-9e8f-0a1b2c3d4e5f"
+      },
+      "valid": false
+    },
+    {
+      "name": "no nonce",
+      "body": {
+        "match": "KobZV2Mxy4U"
+      },
+      "valid": false
+    },
+    {
+      "name": "a blank nonce",
+      "body": {
+        "nonce": " ",
+        "match": "KobZV2Mxy4U"
+      },
+      "valid": false
+    },
+    {
+      "name": "a nonce that is not a string",
+      "body": {
+        "nonce": 1,
+        "match": "KobZV2Mxy4U"
+      },
+      "valid": false
+    }
+  ],
+  "frames": [
+    {
+      "name": "chat-timer one day",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 86400,
+        "rev": 3
+      },
+      "valid": true,
+      "expect": {
+        "secs": 86400,
+        "rev": 3
+      }
+    },
+    {
+      "name": "chat-timer off",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 0,
+        "rev": 4
+      },
+      "valid": true,
+      "expect": {
+        "secs": 0,
+        "rev": 4
+      }
+    },
+    {
+      "name": "chat-timer minimum",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 30,
+        "rev": 1
+      },
+      "valid": true,
+      "expect": {
+        "secs": 30,
+        "rev": 1
+      }
+    },
+    {
+      "name": "chat-timer maximum",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 2419200,
+        "rev": 1
+      },
+      "valid": true,
+      "expect": {
+        "secs": 2419200,
+        "rev": 1
+      }
+    },
+    {
+      "name": "chat-timer below the minimum",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 29,
+        "rev": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer above the maximum",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 2419201,
+        "rev": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer rev zero",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer secs a string",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": "60",
+        "rev": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer secs a fraction",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60.5,
+        "rev": 1
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer missing rev",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer rev past Int.MAX_VALUE",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": 2147483648
+      },
+      "valid": true,
+      "expect": {
+        "secs": 60,
+        "rev": 2147483648
+      }
+    },
+    {
+      "name": "chat-timer rev at the ceiling 2^53 - 1",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": 9007199254740991
+      },
+      "valid": true,
+      "expect": {
+        "secs": 60,
+        "rev": 9007199254740991
+      }
+    },
+    {
+      "name": "chat-timer rev over the ceiling",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": 9007199254740992
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer rev a fraction",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": 1.5
+      },
+      "valid": false
+    },
+    {
+      "name": "chat-timer rev negative",
+      "type": "https://didcomm.org/navia/1.0/chat-timer",
+      "body": {
+        "secs": 60,
+        "rev": -1
+      },
+      "valid": false
+    },
+    {
+      "name": "reaction add",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "\ud83d\udc4d",
+        "at": 5
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "\ud83d\udc4d",
+        "at": 5
+      }
+    },
+    {
+      "name": "reaction removal by an absent emoji",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "at": 6
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": null,
+        "at": 6
+      }
+    },
+    {
+      "name": "reaction removal by an empty emoji",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "",
+        "at": 7
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": null,
+        "at": 7
+      }
+    },
+    {
+      "name": "reaction with text",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "ok",
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "reaction at zero",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "\ud83d\udc4d",
+        "at": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "reaction with a blank from",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": " ",
+        "emoji": "\ud83d\udc4d",
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "reaction id with a space",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "a b",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": "\ud83d\udc4d",
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "reaction emoji not a string",
+      "type": "https://didcomm.org/navia/1.0/reaction",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "emoji": 5,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin until a time",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 1800000000000,
+        "at": 5
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 1800000000000,
+        "at": 5
+      }
+    },
+    {
+      "name": "pin forever",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 6
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 6
+      }
+    },
+    {
+      "name": "unpin without until",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": false,
+        "at": 7
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": false,
+        "until": 0,
+        "at": 7
+      }
+    },
+    {
+      "name": "unpin ignores an until",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": false,
+        "until": "soon",
+        "at": 8
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": false,
+        "until": 0,
+        "at": 8
+      }
+    },
+    {
+      "name": "pin ignores extra fields",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 9,
+        "colour": "red"
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 9
+      }
+    },
+    {
+      "name": "pin that is not a bool",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": "true",
+        "until": 0,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin missing",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "until": 0,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin without until",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin until negative",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": -1,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin until a fraction",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 1.5,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin until a string",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": "0",
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin at zero",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "pin with a blank from",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "msg-0001",
+        "from": " ",
+        "pin": true,
+        "until": 0,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "pin id with a space",
+      "type": "https://didcomm.org/navia/1.0/pin",
+      "body": {
+        "id": "a b",
+        "from": "did:peer:2.Ez6LSAliceKeyAgreement.Vz6MkAliceSigning",
+        "pin": true,
+        "until": 0,
+        "at": 5
+      },
+      "valid": false
+    },
+    {
+      "name": "message-edit text",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "msg-0001",
+        "at": 2,
+        "text": "edited"
+      },
+      "valid": true,
+      "expect": {
+        "id": "msg-0001",
+        "at": 2,
+        "text": "edited"
+      }
+    },
+    {
+      "name": "message-edit at zero",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "msg-0001",
+        "at": 0,
+        "text": "edited"
+      },
+      "valid": false
+    },
+    {
+      "name": "message-edit with no text",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "msg-0001",
+        "at": 2
+      },
+      "valid": false
+    },
+    {
+      "name": "message-edit with an empty text",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "msg-0001",
+        "at": 2,
+        "text": ""
+      },
+      "valid": false
+    },
+    {
+      "name": "message-edit with a NUL",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "msg-0001",
+        "at": 2,
+        "text": "a\u0000b"
+      },
+      "valid": false
+    },
+    {
+      "name": "message-edit with a bad id",
+      "type": "https://didcomm.org/navia/1.0/message-edit",
+      "body": {
+        "id": "",
+        "at": 2,
+        "text": "edited"
+      },
+      "valid": false
+    },
+    {
+      "name": "message-delete one id",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001"
+        ]
+      }
+    },
+    {
+      "name": "message-delete two ids",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "msg-0002"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001",
+          "msg-0002"
+        ]
+      }
+    },
+    {
+      "name": "message-delete an id of 128 characters",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      }
+    },
+    {
+      "name": "message-delete 100 ids",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100"
+        ]
+      }
+    },
+    {
+      "name": "message-delete 101 ids reads the first 100",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100",
+          "msg-0101"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100"
+        ]
+      }
+    },
+    {
+      "name": "message-delete duplicates collapse",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "msg-0001",
+          "msg-0002"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001",
+          "msg-0002"
+        ]
+      }
+    },
+    {
+      "name": "message-delete the cap is taken before duplicates collapse",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0001",
+          "msg-0002"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001"
+        ]
+      }
+    },
+    {
+      "name": "message-delete an invalid id is skipped",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "msg-0001",
+          "a b",
+          ""
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001"
+        ]
+      }
+    },
+    {
+      "name": "message-delete invalid ids do not count against the cap",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "a b",
+          "a b",
+          "a b",
+          "a b",
+          "a b",
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001",
+          "msg-0002",
+          "msg-0003",
+          "msg-0004",
+          "msg-0005",
+          "msg-0006",
+          "msg-0007",
+          "msg-0008",
+          "msg-0009",
+          "msg-0010",
+          "msg-0011",
+          "msg-0012",
+          "msg-0013",
+          "msg-0014",
+          "msg-0015",
+          "msg-0016",
+          "msg-0017",
+          "msg-0018",
+          "msg-0019",
+          "msg-0020",
+          "msg-0021",
+          "msg-0022",
+          "msg-0023",
+          "msg-0024",
+          "msg-0025",
+          "msg-0026",
+          "msg-0027",
+          "msg-0028",
+          "msg-0029",
+          "msg-0030",
+          "msg-0031",
+          "msg-0032",
+          "msg-0033",
+          "msg-0034",
+          "msg-0035",
+          "msg-0036",
+          "msg-0037",
+          "msg-0038",
+          "msg-0039",
+          "msg-0040",
+          "msg-0041",
+          "msg-0042",
+          "msg-0043",
+          "msg-0044",
+          "msg-0045",
+          "msg-0046",
+          "msg-0047",
+          "msg-0048",
+          "msg-0049",
+          "msg-0050",
+          "msg-0051",
+          "msg-0052",
+          "msg-0053",
+          "msg-0054",
+          "msg-0055",
+          "msg-0056",
+          "msg-0057",
+          "msg-0058",
+          "msg-0059",
+          "msg-0060",
+          "msg-0061",
+          "msg-0062",
+          "msg-0063",
+          "msg-0064",
+          "msg-0065",
+          "msg-0066",
+          "msg-0067",
+          "msg-0068",
+          "msg-0069",
+          "msg-0070",
+          "msg-0071",
+          "msg-0072",
+          "msg-0073",
+          "msg-0074",
+          "msg-0075",
+          "msg-0076",
+          "msg-0077",
+          "msg-0078",
+          "msg-0079",
+          "msg-0080",
+          "msg-0081",
+          "msg-0082",
+          "msg-0083",
+          "msg-0084",
+          "msg-0085",
+          "msg-0086",
+          "msg-0087",
+          "msg-0088",
+          "msg-0089",
+          "msg-0090",
+          "msg-0091",
+          "msg-0092",
+          "msg-0093",
+          "msg-0094",
+          "msg-0095",
+          "msg-0096",
+          "msg-0097",
+          "msg-0098",
+          "msg-0099",
+          "msg-0100"
+        ]
+      }
+    },
+    {
+      "name": "message-delete a number is skipped",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          5,
+          "msg-0001"
+        ]
+      },
+      "valid": true,
+      "expect": {
+        "ids": [
+          "msg-0001"
+        ]
+      }
+    },
+    {
+      "name": "message-delete with no ids",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {},
+      "valid": false
+    },
+    {
+      "name": "message-delete with an empty array",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "name": "message-delete ids not an array",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": "msg-0001"
+      },
+      "valid": false
+    },
+    {
+      "name": "message-delete only invalid ids",
+      "type": "https://didcomm.org/navia/1.0/message-delete",
+      "body": {
+        "ids": [
+          "a b",
+          "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "contact-confirm proof",
+      "type": "https://didcomm.org/navia/1.0/contact-confirm",
+      "body": {
+        "proof": "FDZ39TbvM-CrX9-y3CVHcJ4nWhleqWA_NMpH-hVYxO8"
+      },
+      "valid": true,
+      "expect": {
+        "proof": "FDZ39TbvM-CrX9-y3CVHcJ4nWhleqWA_NMpH-hVYxO8"
+      }
+    },
+    {
+      "name": "contact-confirm proof of 31 bytes",
+      "type": "https://didcomm.org/navia/1.0/contact-confirm",
+      "body": {
+        "proof": "FDZ39TbvM-CrX9-y3CVHcJ4nWhleqWA_NMpH-hVYxA"
+      },
+      "valid": false
+    },
+    {
+      "name": "contact-confirm padded proof",
+      "type": "https://didcomm.org/navia/1.0/contact-confirm",
+      "body": {
+        "proof": "FDZ39TbvM-CrX9-y3CVHcJ4nWhleqWA_NMpH-hVYxO8="
+      },
+      "valid": false
+    },
+    {
+      "name": "contact-confirm with no proof",
+      "type": "https://didcomm.org/navia/1.0/contact-confirm",
+      "body": {},
+      "valid": false
+    }
+  ]
+}

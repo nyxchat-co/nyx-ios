@@ -1,0 +1,498 @@
+import FeatureBackup
+import FeatureChat
+import FeatureChats
+import FeatureContacts
+import FeatureLock
+import NyxAttachments
+import NyxDesignSystem
+import NyxDomain
+import NyxFoundation
+import NyxL10n
+import SwiftUI
+
+/// The root of the app's scene: nyx-android's `AppContent`, the banner over the navigation, and
+/// the security warning over everything, with the app blurred behind it.
+///
+/// The banner shows an error while one is up, and otherwise the network's state: no connection,
+/// a poor one, a wrong clock on this phone, or a newer version while connected. While the mediator
+/// asks for a newer build than this one, "Update Nyx to keep sending" takes the whole window until the
+/// user dismisses it to read. The warning shows while the device is
+/// insecure and the user has not acknowledged it; the integrity check runs as the root appears.
+/// The privacy cover hides the scene while it is not active or is being captured, while the
+/// "Screen security" switch is on, which it is by default in every build, as Android's
+/// `FLAG_SECURE` follows the same switch.
+public struct AppRootView: View {
+  let shell: AppShell
+
+  @State private var appearance: AppearanceViewModel
+
+  public init(shell: AppShell) {
+    self.shell = shell
+    _appearance = State(
+      initialValue: AppearanceViewModel(store: shell.container.themeModeStore))
+  }
+
+  /// Whether the app is blurred: while a security warning shows over it, whatever its risk.
+  static func isBlurredBehind(warning: DeviceIntegrity?) -> Bool {
+    warning != nil
+  }
+
+  /// The content reads the palette from its environment, so the theme is applied above it. The
+  /// first frame takes the stored choice, and a change redraws the app in place.
+  public var body: some View {
+    let direction = AppLayoutDirection(L10n.language)
+    return AppRootContent(shell: shell)
+      // The layout follows the language picked in the app, which the system's does not tell. The
+      // views UIKit draws (the navigation bar, sheets, the notice window) take it from the
+      // semantic attribute, and the root is made again so that no view keeps the old direction.
+      .environment(\.layoutDirection, direction.swiftUI)
+      .id(direction)
+      .onChange(of: direction, initial: true) { _, direction in direction.applyToUIKit() }
+      .nyxTheme(appearance.mode)
+      .task { await appearance.observe() }
+  }
+}
+
+/// The layout direction of the app language, which the system's language does not decide.
+enum AppLayoutDirection: Hashable {
+  case leftToRight
+  case rightToLeft
+
+  init(_ language: AppLanguage) {
+    self = language.isRightToLeft ? .rightToLeft : .leftToRight
+  }
+
+  var swiftUI: LayoutDirection { self == .rightToLeft ? .rightToLeft : .leftToRight }
+
+  var semanticContentAttribute: UISemanticContentAttribute {
+    self == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
+  }
+
+  /// Sets the attribute for the views made from now on and for the windows that are open.
+  @MainActor func applyToUIKit() {
+    UIView.appearance().semanticContentAttribute = semanticContentAttribute
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      for window in windowScene.windows {
+        window.semanticContentAttribute = semanticContentAttribute
+      }
+    }
+  }
+}
+
+private struct AppRootContent: View {
+  let shell: AppShell
+
+  /// The app's one notifier: the banner above everything, sheets included, shows what reaches it.
+  @State private var notifier = InAppNotifier()
+
+  /// The call screen's state, over the app while a call is up.
+  @State private var call: CallScreenModel
+  @State private var callPin: LogInViewModel
+  /// The group call screen and the in-app ring of a group call.
+  @State private var groupCall: GroupCallScreenModel
+  @State private var groupRing: GroupCallRingModel
+  /// The "Screen security" switch, which the privacy cover follows.
+  @State private var screenSecurity: ScreenSecurityModel
+
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.nyxTheme) private var theme
+
+  init(shell: AppShell) {
+    self.shell = shell
+    _call = State(
+      initialValue: CallScreenModel(
+        calls: shell.container.callsService,
+        onNeedsSubscription: {
+          shell.container.openPaywall(.call)
+        }))
+    _groupCall = State(
+      initialValue: GroupCallScreenModel(
+        calls: shell.container.groupCallsService,
+        groupName: { [container = shell.container] in await container.groupName($0) },
+        locked: shell.container.authenticationStateManager.observeIsLocked(),
+        onNeedsSubscription: { shell.container.openPaywall(.call) }))
+    _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
+    _callPin = State(initialValue: shell.callPinViewModel())
+    _screenSecurity = State(
+      initialValue: ScreenSecurityModel(store: shell.container.screenSecurityStore))
+  }
+
+  /// A call answered while the session was parked waits at its PIN step, or for the PIN of "end
+  /// and answer": a resume of the session is that step.
+  private func answerAtTheResume() async {
+    let session = shell.container.authenticationStateManager
+    var wasParked = session.isParked
+    for await parked in session.observeIsParked() {
+      if wasParked, !parked, session.isAuthenticated, !session.isLocked { call.pinSucceeded() }
+      wasParked = parked
+    }
+  }
+
+  /// Below the gates that block the app: a superseded or outdated phone shows no call over them.
+  private var showsCall: Bool {
+    call.isVisible && !shell.superseded.isSuperseded && !shell.updateRequired.showsFullScreen
+  }
+
+  private var showsGroupCall: Bool {
+    groupCall.isVisible && !showsCall && !shell.superseded.isSuperseded
+      && !shell.updateRequired.showsFullScreen
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      AppBannerView(viewModel: shell.banner)
+      // A phone whose account moved to another one is blocked until it is erased (close 4001)
+      if shell.superseded.isSuperseded {
+        SupersededScreen(viewModel: shell.superseded)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else if shell.updateRequired.showsFullScreen {
+        UpdateRequiredScreen(viewModel: shell.updateRequired)
+      } else {
+        if shell.updateRequired.showsReadOnlyStrip && shell.router.isPastOnboarding {
+          UpdateReadOnlyBanner(
+            offersUpdate: shell.updateRequired.offersUpdate,
+            onUpdate: shell.updateRequired.onUpdateClicked)
+        }
+        // The rest of the app-wide bars, over the signed-in app only
+        if shell.router.isPastOnboarding, let root = shell.router.stack?.entries.first,
+          let lowSpace = shell.lowSpaceBannerViewModel(root),
+          let update = shell.updateBannerViewModel(root),
+          let subscription = shell.subscriptionBannerViewModel(root)
+        {
+          AppTopBars(
+            lowSpaceBannerViewModel: lowSpace, updateBannerViewModel: update,
+            subscriptionBannerViewModel: subscription,
+            onOpenStorage: { shell.container.navigationHandler.send(ScreenNavigation.storage) },
+            onOpenSubscription: { shell.container.openPaywall(.settings) })
+        }
+        MainNavigationView(shell: shell, router: shell.router)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
+    // dims it.
+    .modalBlur(AppRootView.isBlurredBehind(warning: shell.securityWarning.warningToShow))
+    .background(theme.colorScheme.background.color.ignoresSafeArea())
+    .overlay {
+      if let warning = shell.securityWarning.warningToShow {
+        SecurityWarningDialog(
+          securityState: warning,
+          onAcknowledge: { shell.securityWarning.acknowledgeSecurityRisk() },
+          onDismiss: { shell.securityWarning.dismissSecurityWarning() },
+          // Android finishes the activity; an iOS app cannot close itself, so a high-risk
+          // warning has no button and stays until the user leaves the app (see parity.md,
+          // Platform differences).
+          onExitApp: nil
+        )
+      }
+    }
+    .overlay {
+      if showsCall {
+        CallScreen(
+          model: call,
+          pin: {
+            AnyView(
+              LoginView(
+                viewModel: callPin,
+                onLoginSuccess: {
+                  shell.container.navigationHandler.send(ScreenNavigation.loginSucceeded)
+                  call.pinSucceeded()
+                }))
+          })
+      }
+    }
+    .overlay {
+      if showsGroupCall { GroupCallScreen(model: groupCall) }
+    }
+    .overlay(alignment: .top) {
+      GroupCallRingBanner(model: groupRing) {
+        Task { _ = await groupRing.join() }
+      }
+    }
+    .overlay {
+      if groupRing.asksIpWarning {
+        GroupConfirmationModal(
+          texts: .callIp,
+          onConfirm: { Task { await groupRing.confirmIpWarning() } },
+          onDismiss: { groupRing.cancelIpWarning() })
+      }
+    }
+    .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)
+    .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
+    .task { await call.observe() }
+    .task { await answerAtTheResume() }
+    .task { await groupCall.observe() }
+    .task { await groupRing.observe() }
+    .task {
+      for await _ in shell.container.presenceCheck.uncountedUnlocks {
+        notifier.show(.error, .presenceUnlockNotCounted)
+      }
+    }
+    .task {
+      for await isLocked in shell.container.authenticationStateManager.observeIsLocked() {
+        notifier.isLocked = isLocked
+      }
+    }
+    .task { await shell.banner.collectStatus() }
+    .task { await shell.superseded.observe() }
+    .task { await shell.updateRequired.observe() }
+    .onAppear {
+      shell.start()
+      shell.securityWarning.checkSecurity()
+    }
+    .onChange(of: scenePhase, initial: true) { _, phase in
+      if phase == .active { shell.sceneBecameActive() }
+    }
+    // The attachment pictures' loader and the export launcher of every screen: the app's one
+    // of each, over the objects the lock's cleanup empties
+    .environment(\.attachmentImageLoader, shell.container.attachmentImageLoader)
+    .environment(\.attachmentExportLauncher, shell.container.attachmentExportLauncher)
+    // The one policy the keyboards of other apps are answered with, which the composers that must
+    // not show their text to one take their blocks from
+    .environment(\.thirdPartyKeyboardPolicy, shell.container.thirdPartyKeyboardPolicy)
+    // What loads an avatar or an organisation logo: the mediator's origin alone
+    .environment(\.remoteImageLoader, shell.container.remoteImageLoader)
+    // An invite link from another app: a Universal Link arrives as a URL and as a browsing
+    // activity, and the entry drops the repeat. One tapped inside the app takes the same way,
+    // since the system would not hand it back
+    .onOpenURL { shell.inviteLinks.open($0) }
+    .environment(
+      \.openURL,
+      OpenURLAction { url in
+        guard InviteLinkEntry.routesIntoApp(url) else { return .systemAction }
+        shell.inviteLinks.open(url)
+        return .handled
+      }
+    )
+    .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { shell.inviteLinks.open($0.webpageURL) }
+    .inAppNotices(notifier)
+    .task { await screenSecurity.observe() }
+    .privacyCover(isEnabled: screenSecurity.isEnabled)
+  }
+}
+
+/// The banner slot at the top of the app: Android's `AppContent` banners with their precedence.
+struct AppBannerView: View {
+  let viewModel: AppBannerViewModel
+
+  var body: some View {
+    switch viewModel.banner {
+    case .error(let message):
+      ErrorBanner(
+        message: message.resolve(), actionLabel: viewModel.errorAction?.label,
+        onAction: viewModel.errorAction == nil ? nil : { viewModel.onErrorActionClicked() }
+      )
+      .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
+      .padding(.vertical, NyxDimensions.spacingSmall)
+    case .connection(let strip):
+      WhistleBanner(message: L10n.string(strip.messageKey)) {
+        if strip.offersTorSettings {
+          WhistleBannerAction(
+            label: L10n.string(.torForAllBannerAction), onClick: viewModel.onOpenTorSettings)
+        }
+      }
+    case .clockFault:
+      ClockFaultBanner()
+    case nil:
+      EmptyView()
+    }
+  }
+}
+
+/// The back stack and the app-wide modals above it.
+///
+/// Nothing shows until the start destination is known. The stack's bottom entry is the root of a
+/// `NavigationStack`, and the entries above it its path; each screen draws its own header, so the
+/// system's navigation bar is hidden. The modals draw over every screen past onboarding and the
+/// lock, as they name people, and blur the screens behind them; one that is open when the app
+/// locks comes back after the PIN. The modal host's confirmations show as a notice while the
+/// scene is active.
+struct MainNavigationView: View {
+  let shell: AppShell
+  @Bindable var router: AppRouter
+
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.nyxTheme) private var theme
+  @Environment(\.inAppNotifier) private var notifier
+
+  var body: some View {
+    let modals = shell.globalModalManager
+    let isPastOnboarding = router.isPastOnboarding
+    let verifyLink =
+      isPastOnboarding ? router.stack?.current.flatMap(shell.verifyLinkViewModel) : nil
+    let isVerifyLinkVisible = verifyLink.map { $0.state != .idle } ?? false
+    let isAnyGlobalModalVisible =
+      isVerifyLinkVisible || shell.inviteQuestion != nil
+      || (isPastOnboarding && modals.isAnyModalVisible)
+    ZStack {
+      if let root = router.stack?.entries.first {
+        NavigationStack(path: $router.path) {
+          DestinationView(shell: shell, entry: root)
+            .id(root.id)
+            .navigationDestination(for: BackStackEntry.self) { entry in
+              DestinationView(shell: shell, entry: entry)
+            }
+        }
+        .background(theme.colorScheme.background.color.ignoresSafeArea())
+        .blur(radius: isAnyGlobalModalVisible ? ModalBlur.hazeRadius : 0)
+
+        if isPastOnboarding { GlobalModalsView(manager: modals) }
+
+        // An invite link opened from outside, or read from a QR code, asks "Add <name>?" over
+        // whatever screen is up, past the PIN only
+        if isPastOnboarding, let root = router.stack?.entries.first,
+          let flow = shell.inviteLinkFlowViewModel(root)
+        {
+          InviteLinkHost(
+            link: shell.inviteQuestion, flow: flow, confirmation: shell.inviteConfirmation,
+            isAppLocked: shell.isAppLocked,
+            showInviteModal: { name, onInvite in
+              modals.showQrScanInviteModal(contactName: name, onInvite: onInvite)
+            },
+            onInviteSent: { modals.showTransientMessage(.qrScanInviteSent) },
+            onError: { shell.container.qrErrorProvider.showQrError(.resource($0.messageKey)) })
+        }
+
+        // A verification link opened from outside asks before it verifies, past the PIN only
+        if let top = router.stack?.current, let verifyLink {
+          VerifyLinkSheet(viewModel: verifyLink)
+            .id(top.id)
+        }
+      }
+    }
+    // A waiting share opens its picker once the user is past the PIN, and again when the screen on
+    // top changes under them
+    .onChange(of: router.stack?.current?.id, initial: true) {
+      shell.openShareTargetIfNeeded()
+    }
+    // RESUMED in Android: a confirmation raised while the app is away is dropped rather than
+    // shown late.
+    .task(id: scenePhase == .active) {
+      guard scenePhase == .active else { return }
+      for await message in modals.transientMessages() {
+        notifier?.show(message)
+      }
+    }
+    // A chat deleted with the box ticked: the other side was asked to erase its copy
+    .task(id: scenePhase == .active) {
+      guard scenePhase == .active else { return }
+      for await name in modals.deleteAsked() {
+        notifier?.show(
+          Notice(
+            tone: .success, title: L10n.string(.deleteBothSidesAskedToErase, name),
+            isPastPinOnly: true))
+      }
+    }
+  }
+}
+
+/// The app-wide modals, in Android's order: invite, accept invitation, create group, join group.
+struct GlobalModalsView: View {
+  let manager: GlobalModalManager
+
+  var body: some View {
+    let invite = manager.inviteModalState
+    if invite.isVisible {
+      InviteConnectionModal(
+        contactName: invite.contactName,
+        isLoading: invite.isLoading,
+        error: invite.error,
+        errorAttempts: invite.errorAttempts,
+        onContactNameChange: { manager.updateContactName($0) },
+        onCancel: { manager.hideInviteModal() },
+        onInvite: { manager.generateInviteQrCode() })
+    }
+
+    let contactExists = manager.contactExistsModalState
+    // Unlogged on purpose, like the accept sheet: the name is a contact's.
+    if contactExists.isVisible {
+      InfoModal(
+        isVisible: true,
+        title: L10n.string(.contactExistsTitle),
+        message: L10n.string(.contactExistsMessage, contactExists.contactName),
+        primaryButtonText: L10n.string(.contactExistsOpenChat),
+        secondaryButtonText: contactExists.canVerify
+          ? L10n.string(.contactExistsVerifiedInPerson) : L10n.string(.buttonClose),
+        onPrimaryClick: { manager.openExistingChat() },
+        onSecondaryClick: {
+          if contactExists.canVerify {
+            manager.confirmVerifiedInPerson()
+          } else {
+            manager.hideContactExistsModal()
+          }
+        },
+        onDismiss: { manager.hideContactExistsModal() },
+        icon: .userCheck,
+        iconUsesContentColor: true)
+    }
+
+    let accept = manager.acceptInvitationModalState
+    // Unlogged on purpose: the invitation carries the inviter's name and DID.
+    if accept.isVisible, let invitation = accept.invitation {
+      AcceptInvitationModal(
+        contactName: invitation.senderName,
+        note: invitation.note,
+        fromCode: invitation.fromCode,
+        isLoading: accept.isLoading,
+        error: accept.error,
+        onIgnore: { manager.ignoreInvitation() },
+        onAccept: { manager.acceptInvitation() })
+    }
+
+    let createGroup = manager.createGroupModalState
+    if createGroup.isVisible {
+      CreateGroupModal(
+        groupName: createGroup.groupName,
+        profileInitials: createGroup.profileInitials,
+        picture: createGroup.pictureJpeg,
+        isLoading: createGroup.isLoading,
+        error: createGroup.error,
+        onGroupNameChange: { manager.updateGroupName($0) },
+        onPictureChosen: { photo in
+          Task {
+            if let jpeg = await Task.detached(operation: { AvatarMaker().avatar(of: photo) }).value
+            {
+              manager.updateGroupPicture(jpeg)
+            }
+          }
+        },
+        onCancel: { manager.hideCreateGroupModal() },
+        onCreate: { manager.createGroup() })
+    }
+
+    let groupInvite = manager.groupInviteModalState
+    if groupInvite.isVisible, let invite = groupInvite.invite {
+      GroupInviteModal(
+        inviterName: invite.inviterName,
+        groupName: invite.groupName,
+        isLoading: groupInvite.isLoading,
+        error: groupInvite.error,
+        onIgnore: { manager.rejectGroupInvite() },
+        onDismiss: { manager.dismissGroupInvite() },
+        // The name shared with the group is resolved inside the use case.
+        onJoin: { manager.acceptGroupInvite() })
+    }
+  }
+}
+
+/// What the app shows in a process that made no shell, the Keychain an earlier install left not
+/// emptied (`NyxAppDelegate`): the generic error over the background, and nothing to tap, so no
+/// screen sets anything up. The next launch tries the reset again.
+public struct AppStartFailedView: View {
+  @Environment(\.nyxTheme) private var theme
+
+  public init() {}
+
+  public var body: some View {
+    Text(L10n.string(.errorGeneralSomethingWrong))
+      .nyxTextStyle(NyxTypography.bodyLarge)
+      .foregroundStyle(theme.colorScheme.onBackground)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, NyxDimensions.paddingXLarge)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(theme.colorScheme.background.color.ignoresSafeArea())
+      .privacyCover()
+      .nyxTheme()
+  }
+}

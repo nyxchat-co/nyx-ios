@@ -1,0 +1,891 @@
+import Foundation
+import NyxCallCore
+import NyxCallProtocol
+import NyxDomain
+import Testing
+import os
+
+@testable import NyxCall
+
+private let peer = CallPeer(
+  conversationID: "c1", ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs", displayName: "Ana")
+private let grant = IceServersGrant(
+  servers: [TurnServer(urls: ["turn:t.example:3478"], username: "u", credential: "p")],
+  ttlSeconds: 600)
+
+private actor Recorder {
+  var relayed: [CallSignal] = []
+  var released: [[String]] = []
+  var grantsAsked: [String?] = []
+  var releasedFrom: [String?] = []
+  var incoming: [UUID] = []
+  var outgoing: [UUID] = []
+  var ended: [(UUID, CallSystemEndReason)] = []
+  var endRequests: [UUID] = []
+  var filed: [CallLogEntry] = []
+  var offersCreated = 0
+  var notices: [Bool] = []
+  var confirmNotices: [Bool] = []
+  var connecting: [UUID] = []
+  var missed = 0
+  var audio: [Bool] = []
+  var microphone: [Bool] = []
+
+  func relayed(_ signal: CallSignal) { relayed.append(signal) }
+  func released(_ names: [String]) { released.append(names) }
+  func asked(_ ourDid: String?) { grantsAsked.append(ourDid) }
+  func releasedOn(_ ourDid: String?) { releasedFrom.append(ourDid) }
+  func incoming(_ uuid: UUID) { incoming.append(uuid) }
+  func outgoing(_ uuid: UUID) { outgoing.append(uuid) }
+  func ended(_ uuid: UUID, _ reason: CallSystemEndReason) { ended.append((uuid, reason)) }
+  func endRequested(_ uuid: UUID) { endRequests.append(uuid) }
+  func filed(_ entry: CallLogEntry) { filed.append(entry) }
+  func offerCreated() { offersCreated += 1 }
+  func notice(_ shown: Bool) { notices.append(shown) }
+  func connectingReported(_ uuid: UUID) { connecting.append(uuid) }
+  func confirmNotice(_ shown: Bool) { confirmNotices.append(shown) }
+  func missedPosted() { missed += 1 }
+  func audio(_ enabled: Bool) { audio.append(enabled) }
+  func microphone(muted: Bool) { microphone.append(muted) }
+}
+
+private struct FakeSignaling: CallSignaling {
+  let recorder: Recorder
+  /// When set, a grant request waits for the test to let it through, as a mailbox link's
+  /// bring-up does.
+  var grantGate: AsyncStream<Void>?
+  func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    await recorder.relayed(signal)
+    return .acked
+  }
+  func requestIceServers(from ourDid: String?) async -> CallGrantResult {
+    await recorder.asked(ourDid)
+    if let grantGate { for await _ in grantGate { break } }
+    return .granted(grant)
+  }
+  func release(usernames: [String], from ourDid: String?) async {
+    await recorder.released(usernames)
+    await recorder.releasedOn(ourDid)
+  }
+}
+
+private final class FakeEngine: CallMediaEngine, @unchecked Sendable {
+  let events = AsyncStream<CallMediaEvent> { _ in }
+  let recorder: Recorder
+  init(recorder: Recorder) { self.recorder = recorder }
+
+  func createOffer(media: Set<CallMedia>, cameraEnabled: Bool, grant: IceServersGrant) async throws
+    -> String
+  {
+    await recorder.offerCreated()
+    return "v=0 offer"
+  }
+  func createAnswer(
+    offerSdp: String, media: Set<CallMedia>, cameraEnabled: Bool, grant: IceServersGrant
+  ) async throws -> String { "v=0 answer" }
+  func applyRemoteAnswer(sdp: String) async throws {}
+  func applyRenegotiation(sdp: String) async throws -> String { "v=0 answer" }
+  func createRenegotiation(reason: RenegotiateReason, media: Set<CallMedia>) async throws -> String
+  {
+    "v=0 offer"
+  }
+  func rollbackLocalDescription() async {}
+  func addRemoteCandidates(ufrag: String, candidates: [CallCandidate], complete: Bool) async {}
+  func updateTurnServers(_ grant: IceServersGrant) async -> Bool { true }
+  func relayGuardPasses() async -> Bool { true }
+  func setMuted(_ muted: Bool) async { await recorder.microphone(muted: muted) }
+  func setCameraEnabled(_ enabled: Bool) async {}
+  func flipCamera() async {}
+  func setAudioEnabled(_ enabled: Bool) async { await recorder.audio(enabled) }
+  func close() async {}
+}
+
+private struct FakeEngines: CallMediaEngineFactory {
+  let recorder: Recorder
+  func make() -> any CallMediaEngine { FakeEngine(recorder: recorder) }
+  func setAudioEnabled(_ enabled: Bool) async { await recorder.audio(enabled) }
+}
+
+private final class FakeSystem: CallSystem, @unchecked Sendable {
+  let events: AsyncStream<CallSystemEvent>
+  /// What CallKit tells the controller, for a test that plays it.
+  let callKit: AsyncStream<CallSystemEvent>.Continuation
+  let recorder: Recorder
+  let reportFailure: (any Error)?
+  init(recorder: Recorder, reportFailure: (any Error)? = nil) {
+    self.recorder = recorder
+    self.reportFailure = reportFailure
+    (events, callKit) = AsyncStream.makeStream(of: CallSystemEvent.self)
+  }
+
+  func reportIncoming(uuid: UUID, hasVideo: Bool) async throws {
+    if let reportFailure { throw reportFailure }
+    await recorder.incoming(uuid)
+  }
+  func reportOutgoingStarted(uuid: UUID, hasVideo: Bool) async { await recorder.outgoing(uuid) }
+  func reportConnected(uuid: UUID) async {}
+  func reportEnded(uuid: UUID, reason: CallSystemEndReason) async {
+    await recorder.ended(uuid, reason)
+  }
+  func reportMuted(uuid: UUID, muted: Bool) async {}
+  func requestAnswer(uuid: UUID) async {}
+  func requestEnd(uuid: UUID) async { await recorder.endRequested(uuid) }
+  func reportConnecting(uuid: UUID) async { await recorder.connectingReported(uuid) }
+}
+
+private struct FakeStore: CallStore {
+  let recorder: Recorder
+  var muted = false
+  func isMuted(conversationID: String) async -> Bool { muted }
+  func file(_ entry: CallLogEntry) async throws { await recorder.filed(entry) }
+  func observeLog() -> AsyncStream<[CallLogEntry]> { AsyncStream { $0.finish() } }
+  func log(conversationID: String) async throws -> [CallLogEntry] { [] }
+  func markSeen(callID: String, ended: Bool) async throws {}
+  func seen() async throws -> [String: Bool] { [:] }
+  func inProgress() async throws -> [CallLogEntry] { [] }
+  func callPeer(conversationID: String) async throws -> CallPeer? { nil }
+  func prune() async throws {}
+}
+
+private struct FakeEnvironment: CallEnvironment {
+  let recorder: Recorder
+  func requestPin() async -> Bool { true }
+  func dialAndDrain() async {}
+  func redial() async {}
+  func notifyMissed(media: Set<CallMedia>) async { await recorder.missedPosted() }
+  func showSilentIncoming(_ shown: Bool) async { await recorder.notice(shown) }
+  func showConfirmNeeded(_ shown: Bool) async { await recorder.confirmNotice(shown) }
+  func wallClockMs() -> Int64 { 1_000_000 }
+}
+
+private struct FrozenClock: CallClock {
+  func nowMs() -> Int64 { 0 }
+  func sleep(ms: Int64) async throws { try await Task.sleep(for: .seconds(3_600)) }
+}
+
+/// Only the wait for the IP warning's confirmation ends at once; the ring's own deadline never comes.
+private struct HastyClock: CallClock {
+  func nowMs() -> Int64 { 0 }
+  func sleep(ms: Int64) async throws {
+    if ms != CallController.heldAnswerMs { try await Task.sleep(for: .seconds(3_600)) }
+  }
+}
+
+/// A clock that moves only when the test advances it: a sleep ends once its deadline is reached.
+private final class ScriptedCallClock: CallClock {
+  private let state = OSAllocatedUnfairLock(
+    initialState: (
+      now: Int64(0), sleepers: [(deadline: Int64, wake: CheckedContinuation<Void, Never>)]()
+    ))
+
+  func nowMs() -> Int64 { state.withLock { $0.now } }
+
+  func sleep(ms: Int64) async throws {
+    await withCheckedContinuation { continuation in
+      let due = state.withLock { state -> Bool in
+        let deadline = state.now + ms
+        if deadline <= state.now { return true }
+        state.sleepers.append((deadline, continuation))
+        return false
+      }
+      if due { continuation.resume() }
+    }
+  }
+
+  func advance(ms: Int64) {
+    let due = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+      state.now += ms
+      let due = state.sleepers.filter { $0.deadline <= state.now }.map(\.wake)
+      state.sleepers.removeAll { $0.deadline <= state.now }
+      return due
+    }
+    for continuation in due { continuation.resume() }
+  }
+}
+
+/// A clock whose sleeps end only when the test says so, and then only the ones already waiting.
+private final class ManualCallClock: CallClock {
+  private let waiters = OSAllocatedUnfairLock(initialState: [CheckedContinuation<Void, Never>]())
+  private let now = OSAllocatedUnfairLock(initialState: Int64(0))
+
+  func nowMs() -> Int64 { now.withLock { $0 } }
+
+  func sleep(ms: Int64) async throws {
+    await withCheckedContinuation { continuation in waiters.withLock { $0.append(continuation) } }
+  }
+
+  var sleeping: Int { waiters.withLock { $0.count } }
+
+  func pass(ms: Int64) { now.withLock { $0 += ms } }
+
+  func fire() {
+    // What fires has waited its whole time: a minute is past
+    pass(ms: 60_000)
+    let ended = waiters.withLock { held -> [CheckedContinuation<Void, Never>] in
+      defer { held = [] }
+      return held
+    }
+    for continuation in ended { continuation.resume() }
+  }
+}
+
+private actor Foreground {
+  var active: Bool
+  init(_ active: Bool) { self.active = active }
+  func set(_ active: Bool) { self.active = active }
+}
+
+private let callID = "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"
+private let ringingOffer = CallSignal(
+  callId: callID, seq: 1, payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+
+private struct ReportRefused: Error {}
+
+private func makeController(
+  _ recorder: Recorder, foreground: Foreground? = nil, reportFailure: (any Error)? = nil,
+  muted: Bool = false, mailboxes: Set<String> = [], hasty: Bool = false,
+  clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
+  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil
+) -> CallController {
+  CallController(
+    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate),
+    engines: FakeEngines(recorder: recorder),
+    system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
+    store: FakeStore(recorder: recorder, muted: muted),
+    environment: FakeEnvironment(recorder: recorder),
+    clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
+    isAppActive: { await foreground?.active ?? false },
+    isMailbox: { mailboxes.contains($0) },
+    holdLink: { did, held in holds?.record(held ? "hold:\(did)" : "release:\(did)") },
+    leavesTor: { _ in leavesTor })
+}
+
+/// The holds and releases of a mailbox link the controller asked for, in order.
+private final class LinkHolds: Sendable {
+  private let lines = OSAllocatedUnfairLock(initialState: [String]())
+  func record(_ line: String) { lines.withLock { $0.append(line) } }
+  var all: [String] { lines.withLock { $0 } }
+}
+
+/// Waits until `condition` holds, as the controller runs its effects on lanes of their own.
+private func eventually(_ condition: () async -> Bool) async -> Bool {
+  for _ in 0..<200 {
+    if await condition() { return true }
+    try? await Task.sleep(for: .milliseconds(10))
+  }
+  return false
+}
+
+@Suite struct CallControllerTests {
+  @Test("an outgoing call asks for TURN, builds the offer and relays it, and shows as outgoing")
+  func outgoingCall() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+
+    await controller.handle(.start(peer: peer, media: [.audio]))
+
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    #expect(await recorder.offersCreated == 1)
+    #expect(await recorder.outgoing.count == 1)
+  }
+
+  @Test("hanging up an outgoing call ends it on the system, relays end, and files the call")
+  func hangUp() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
+    #expect(await eventually { await !recorder.endRequests.isEmpty })
+    #expect(await eventually { await !recorder.filed.isEmpty })
+    #expect(await eventually { await recorder.released.first == ["u"] })
+  }
+
+  @Test("a call hung up before an answer turns the call audio off when CallKit deactivates it")
+  func audioOffAfterUnansweredEnd() async {
+    let recorder = Recorder()
+    let system = FakeSystem(recorder: recorder)
+    let controller = makeController(recorder, system: system)
+    await controller.bind()
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    system.callKit.yield(.audioSession(active: true))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    #expect(await eventually { await recorder.audio.last == true })
+
+    await controller.handle(.hangUp)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
+    system.callKit.yield(.audioSession(active: false))
+
+    #expect(await eventually { await recorder.audio.last == false })
+  }
+
+  @Test(
+    "a mute before the grant reaches the engine when it is made, and the next call starts unmuted")
+  func muteBeforeTheGrant() async {
+    let recorder = Recorder()
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    let controller = makeController(recorder, grantGate: gate)
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.grantsAsked.count == 1 })
+    await controller.setMuted(true)
+    release.yield()
+    #expect(await eventually { await recorder.offersCreated == 1 })
+    #expect(await eventually { await recorder.microphone == [true] })
+
+    await controller.handle(.hangUp)
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.grantsAsked.count == 2 })
+    release.yield()
+
+    #expect(await eventually { await recorder.offersCreated == 2 })
+    #expect(await eventually { await recorder.microphone.last == false })
+  }
+
+  @Test("a ring wake reports a generic call to the system before anything else")
+  func ringWake() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+
+    #expect(await recorder.incoming.count == 1)
+    #expect(await controller.state.phase == .pendingUnlock)
+  }
+
+  @Test(
+    "an unmuted offer on the open socket is reported to CallKit, whether the app is active or not",
+    arguments: [true, false])
+  func socketOffer(active: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(active))
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await controller.state.phase == .ringing)
+    #expect(await recorder.incoming.count == 1)
+    #expect(await recorder.notices.isEmpty)
+  }
+
+  @Test(
+    "a refused report leaves the call on the in-app screen and is not tried again",
+    arguments: [
+      CallSystemReportError.filtered as any Error, ReportRefused() as any Error,
+    ])
+  func refusedReport(failure: any Error) async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), reportFailure: failure)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await controller.state.phase == .ringing)
+    #expect(await recorder.incoming.isEmpty)
+  }
+
+  @Test("a call the system already shows counts as reported")
+  func alreadyReported() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), reportFailure: CallSystemReportError.alreadyReported)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await controller.state.phase == .ringing)
+    #expect(await !controller.adoptReportedCall(UUID()))
+  }
+
+  @Test("a muted chat's call in the active app shows, answerable, with no report and no notice")
+  func mutedCallInForeground() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), muted: true)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await controller.state.phase == .ringing)
+    #expect(await recorder.incoming.isEmpty)
+    #expect(await recorder.notices.isEmpty)
+  }
+
+  @Test("a muted chat's call is not reported to CallKit when the app goes to the background")
+  func mutedCallInBackground() async {
+    let recorder = Recorder()
+    let foreground = Foreground(true)
+    let controller = makeController(recorder, foreground: foreground, muted: true)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await foreground.set(false)
+    await controller.appDidEnterBackground()
+    await controller.appDidEnterBackground()
+
+    #expect(await recorder.incoming.isEmpty)
+    #expect(await recorder.notices == [true])
+  }
+
+  @Test(
+    "a missed call posts a banner unless its chat is muted", arguments: [(false, 1), (true, 0)])
+  func missedBanner(muted: Bool, banners: Int) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), muted: muted)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 50_000))
+
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(await recorder.missed == banners)
+  }
+
+  @Test("a VoIP push report is not adopted while the call already rings")
+  func voipPushWhileRinging() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await !controller.adoptReportedCall(UUID()))
+  }
+
+  @Test(
+    "a VoIP push ring is on the system whether or not the app is active", arguments: [true, false])
+  func voipRing(active: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(active))
+    #expect(await controller.adoptReportedCall(UUID()))
+
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+
+    #expect(await controller.state.phase == .pendingUnlock)
+    #expect(await recorder.incoming.isEmpty)
+  }
+
+  @Test("answering a muted call that only rang in the app registers it as started here")
+  func answerMutedInApp() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), muted: true)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.accept(media: [.audio]))
+
+    #expect(await recorder.incoming.isEmpty)
+    #expect(await recorder.outgoing.count == 1)
+  }
+
+  @Test("a call on a mailbox DID neither starts nor asks for TURN before its warning is accepted")
+  func mailboxStartNeedsTheWarning() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid])
+
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await controller.state.phase == .idle)
+    #expect(await recorder.grantsAsked.isEmpty)
+
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.grantsAsked == [peer.ourDid] })
+  }
+
+  @Test(
+    "a call whose media leaves Tor on a main DID starts only after the warning and holds no link")
+  func torLevelStartNeedsTheWarning() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, holds: holds, leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await controller.state.phase == .idle)
+    #expect(await recorder.grantsAsked.isEmpty)
+
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.grantsAsked == [peer.ourDid] })
+    #expect(holds.all.isEmpty)
+  }
+
+  @Test(
+    "answering a call whose media leaves Tor on a main DID is held until the warning is accepted")
+  func torLevelAnswerNeedsTheWarning() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), holds: holds, leavesTor: true)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    #expect(await controller.incomingNeedsMailboxWarning())
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await recorder.grantsAsked.isEmpty)
+
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await !recorder.grantsAsked.isEmpty })
+    #expect(holds.all.isEmpty)
+  }
+
+  @Test("a call on a mailbox DID holds its link from the start until end and release are out")
+  func mailboxCallHoldsItsLink() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    #expect(holds.all == ["hold:\(peer.ourDid)"])
+
+    await controller.handle(.hangUp)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
+    #expect(await eventually { await recorder.released.first == ["u"] })
+    #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
+  }
+
+  @Test("a call on a main-socket DID holds no mailbox link")
+  func mainSocketCallHoldsNothing() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, holds: holds)
+
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+
+    #expect(holds.all.isEmpty)
+  }
+
+  @Test("a ring wake after a finished mailbox call holds no link")
+  func ringWakeHoldsNothing() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    await controller.handle(.hangUp)
+    #expect(await eventually { holds.all.count == 2 })
+
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+
+    #expect(await controller.state.phase == .pendingUnlock)
+    #expect(holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"])
+  }
+
+  @Test(
+    "a waiting mailbox call is held at once and, once answered, keeps its link while the old one is released"
+  )
+  func promotedWaitingCallMovesTheHold() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let other = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.mailbox", peerDid: "did:peer:2.theirs2",
+      displayName: "Boris")
+    let controller = makeController(
+      recorder, mailboxes: [peer.ourDid, other.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    await controller.handle(
+      .offerReceived(
+        peer: other,
+        signal: CallSignal(
+          callId: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e", seq: 1,
+          payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer")), ageMs: 100))
+    #expect(holds.all == ["hold:\(peer.ourDid)", "hold:\(other.ourDid)"])
+
+    await controller.confirmMailboxWarning(callID: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e")
+    await controller.handle(.endAndAnswerWaiting)
+
+    #expect(await controller.state.peer == other)
+    #expect(await eventually { holds.all.contains("release:\(peer.ourDid)") })
+    #expect(!holds.all.contains("release:\(other.ourDid)"))
+  }
+
+  @Test("answering a mailbox call needs the warning, and no TURN is asked before it")
+  func mailboxAnswerNeedsTheWarning() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    #expect(await controller.incomingNeedsMailboxWarning())
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await recorder.grantsAsked.isEmpty)
+
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    #expect(await !controller.incomingNeedsMailboxWarning())
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await !recorder.grantsAsked.isEmpty })
+  }
+
+  @Test("the release of a call goes on the DID the call asked on, not on a later offer's")
+  func releaseKeepsItsOwnDid() async {
+    let recorder = Recorder()
+    let other = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.other", peerDid: "did:peer:2.theirs2",
+      displayName: "Boris")
+    let controller = makeController(recorder)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+
+    // A second offer arrives during the call
+    await controller.handle(
+      .offerReceived(
+        peer: other,
+        signal: CallSignal(
+          callId: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e", seq: 1,
+          payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer")), ageMs: 100))
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { await !recorder.releasedFrom.isEmpty })
+    #expect(await recorder.releasedFrom.allSatisfy { $0 == peer.ourDid })
+  }
+
+  @Test("a system answer of a mailbox call is held: no TURN, no answer, a notice on a locked phone")
+  func systemAnswerIsHeld() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(false), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.accept(media: [.audio]))
+
+    #expect(await controller.heldAnswerMedia() == [.audio])
+    #expect(await recorder.grantsAsked.isEmpty)
+    #expect(await controller.state.phase == .ringing)
+    #expect(await eventually { await recorder.confirmNotices == [true] })
+  }
+
+  @Test("the system's own Answer on a mailbox ring is held for the warning like the button's")
+  func systemAnswerTappedIsHeld() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(false), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.answerTapped)
+
+    #expect(await controller.heldAnswerMedia() == [.audio])
+    #expect(await recorder.grantsAsked.isEmpty)
+    #expect(await eventually { await recorder.confirmNotices == [true] })
+  }
+
+  @Test("Call anyway on a held answer asks for TURN and answers")
+  func confirmingTheHeldAnswer() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(.accept(media: [.audio]))
+
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    await controller.handle(.accept(media: [.audio]))
+
+    #expect(await controller.heldAnswerMedia() == nil)
+    #expect(await eventually { await !recorder.grantsAsked.isEmpty })
+  }
+
+  @Test("a held answer confirmed late waits out a slow link's bring-up instead of failing no grant")
+  func confirmedHeldAnswerOutlastsTheBringUp() async {
+    let recorder = Recorder()
+    let clock = ScriptedCallClock()
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid], clock: clock,
+      grantGate: gate)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await controller.heldAnswerMedia() != nil)
+    clock.advance(ms: 20_000)
+
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await !recorder.grantsAsked.isEmpty })
+    clock.advance(ms: 40_000)
+    release.yield()
+
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .answer } })
+    #expect(await controller.state.failure == nil)
+    #expect(await controller.state.phase != .ended)
+  }
+
+  @Test("Cancel on a held answer declines the call and asks for nothing")
+  func cancellingTheHeldAnswer() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(.accept(media: [.audio]))
+
+    await controller.declineHeldAnswer()
+
+    #expect(await controller.heldAnswerMedia() == nil)
+    #expect(await controller.state.outcome == .declined)
+    #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  @Test("a held answer nobody confirms is declined after the wait")
+  func heldAnswerTimesOut() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid], hasty: true)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.accept(media: [.audio]))
+
+    #expect(await eventually { await controller.state.outcome == .declined })
+    #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  @Test("a held answer shows the system call as connecting, and a cancel ends it as declined")
+  func heldAnswerKeepsTheSystemCall() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(false), mailboxes: [peer.ourDid])
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    let reported = await recorder.incoming
+    #expect(reported.count == 1)
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await recorder.connecting == reported)
+    #expect(await recorder.relayed.isEmpty)
+
+    await controller.declineHeldAnswer()
+    #expect(await eventually { await recorder.endRequests == reported })
+    #expect(await controller.state.outcome == .declined)
+    // The system ended the call itself, so nothing is reported to it a second time
+    #expect(await recorder.ended.isEmpty)
+  }
+
+  @Test("ending the running call and answering a waiting mailbox call needs that chat's warning")
+  func waitingMailboxCallNeedsTheWarning() async {
+    let recorder = Recorder()
+    let other = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.mailbox", peerDid: "did:peer:2.theirs2",
+      displayName: "Boris")
+    let controller = makeController(recorder, mailboxes: [other.ourDid])
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    await controller.handle(
+      .offerReceived(
+        peer: other,
+        signal: CallSignal(
+          callId: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e", seq: 1,
+          payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer")), ageMs: 100))
+    #expect(await controller.waitingNeedsMailboxWarning())
+
+    await controller.handle(.endAndAnswerWaiting)
+
+    #expect(await controller.state.waiting?.peer == other)
+    #expect(await controller.state.peer == peer)
+
+    await controller.confirmMailboxWarning(callID: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e")
+    #expect(await !controller.waitingNeedsMailboxWarning())
+    await controller.handle(.endAndAnswerWaiting)
+    #expect(await eventually { await recorder.grantsAsked.contains(other.ourDid) })
+  }
+
+  @Test("a call that ends by its timer takes the accepted warning with it")
+  func timerEndForgetsTheWarning() async {
+    let recorder = Recorder()
+    let clock = ManualCallClock()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid], clock: clock)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    #expect(await !controller.incomingNeedsMailboxWarning())
+    #expect(await eventually { clock.sleeping > 0 })
+
+    clock.fire()
+    #expect(await eventually { await controller.state.phase == .ended })
+    // The next call is sent after the first one ended, not queued behind it
+    clock.pass(ms: 5_000)
+
+    let next = CallSignal(
+      callId: "8b2d3b8f-4caf-4d62-8b1f-2e3a4c5d6e7f", seq: 1,
+      payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+    await controller.handle(.offerReceived(peer: peer, signal: next, ageMs: 100))
+    #expect(await controller.state.phase == .ringing)
+    #expect(await controller.incomingNeedsMailboxWarning())
+  }
+
+  @Test(
+    "a push ring answered before its offer arrives asks for no TURN until the warning is accepted")
+  func ringWakeAnswerWaitsForTheWarning() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await controller.state.phase == .fetching)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await eventually { await controller.heldAnswerMedia() != nil })
+    #expect(await recorder.grantsAsked.isEmpty)
+
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    #expect(await eventually { await recorder.grantsAsked == [peer.ourDid] })
+    #expect(await controller.heldAnswerMedia() == nil)
+  }
+
+  @Test("a push ring answered through the PIN asks for no TURN until the warning is accepted")
+  func ringWakePinAnswerWaitsForTheWarning() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    await controller.handle(.answerTapped)
+    #expect(await controller.state.phase == .unlocking)
+    await controller.handle(.pinSucceeded)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await eventually { await controller.heldAnswerMedia() != nil })
+    #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  @Test("a held answer that is never confirmed declines the call and asks for nothing")
+  func unconfirmedHeldGrantDeclines() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    await controller.handle(.accept(media: [.audio]))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    #expect(await eventually { await controller.heldAnswerMedia() != nil })
+
+    await controller.declineHeldAnswer()
+
+    #expect(await controller.state.phase == .ended)
+    #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  @Test("the warning of a call that is over gives the next call from the same chat no consent")
+  func consentEndsWithItsCall() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.grantsAsked == [peer.ourDid] })
+    await controller.handle(.hangUp)
+    #expect(await eventually { await controller.state.phase == .ended })
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await controller.incomingNeedsMailboxWarning())
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await controller.heldAnswerMedia() != nil)
+    #expect(await recorder.grantsAsked == [peer.ourDid])
+  }
+
+  @Test("a confirmation for another call's ID gives the ringing call no consent")
+  func consentIsPerCall() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.confirmMailboxWarning(callID: "8b2d3b8f-4caf-4d62-8b1f-2e3a4c5d6e7f")
+
+    #expect(await controller.incomingNeedsMailboxWarning())
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await recorder.grantsAsked.isEmpty)
+  }
+}

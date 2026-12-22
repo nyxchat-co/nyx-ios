@@ -1,0 +1,1 @@
+{"org_id":"org_demo_news","nonce":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","thread_id":"wh_01J","thread_did":"did:peer:2.Ez6LSthread","org_name":"Demo News","auto_reply":"Thanks - a journalist will read this within 2 working days.","features":["attachments/1"],"attachments":{"send":["image"],"receive":["image","voice","file"],"max_bytes":104857600}}

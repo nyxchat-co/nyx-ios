@@ -1,0 +1,2 @@
+# Test fixtures pin byte-exact contracts shared with nyx-android: never convert line endings.
+Packages/NyxCore/Tests/Fixtures/** -text

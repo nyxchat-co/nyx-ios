@@ -1,0 +1,334 @@
+import Foundation
+import Network
+import NyxCall
+import NyxCallCore
+import NyxData
+import NyxDomain
+import NyxFoundation
+import NyxL10n
+import NyxNetwork
+import NyxPay
+import NyxPersistence
+import NyxPushCore
+import UIKit
+import notify
+import os
+
+/// Calls (`docs/protocols/calls.md`): the controller over the mediator's control plane and the call
+/// lane, the CallKit surface, PushKit rings, and the facade the screens use.
+extension AppContainer {
+  /// How far back the cancelled rings in the push state still count, for a cancel that arrived while
+  /// the app was not running.
+  private static let cancelledRingLookbackMs: Int64 = 60_000
+
+  /// The one use case that changes the privacy level: its lock serializes every change, so it is
+  /// shared by every screen that asks for one.
+  public var setPrivacyLevel: SetPrivacyLevelUseCase {
+    single {
+      let useCase = SetPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
+      useCase.setSyncRecorder(SessionSyncRecorder { [unowned self] in session().syncOutbox })
+      useCase.setFloor { [unowned self] in
+        let session = session()
+        guard (try? await session.deviceDirectory.isMain()) == false,
+          let index = try? await session.deviceStore.levelFloor(),
+          PrivacyLevel.allCases.indices.contains(index)
+        else { return nil }
+        return PrivacyLevel.allCases[index]
+      }
+      return useCase
+    }
+  }
+
+  /// The first choice of a level, which onboarding asks for before the account goes to the network.
+  public var chooseInitialPrivacyLevel: ChooseInitialPrivacyLevelUseCase {
+    single {
+      ChooseInitialPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
+    }
+  }
+
+  var callPathMonitor: NWPathMonitor { single { NWPathMonitor() } }
+
+  var callKitSystem: CallKitSystem { single { CallKitSystem() } }
+
+  var callSignaling: MediatorCallSignaling {
+    single {
+      MediatorCallSignaling(
+        client: mediatorControlClient, packer: naviaManager,
+        ringAuthority: DeviceRingAuthority(
+          navia: naviaManager, directory: { [unowned self] in session().deviceDirectory },
+          store: { [unowned self] in session().deviceStore }),
+        funding: SessionPayFunding(funder: { [unowned self] in session().pay.funder }),
+        isPayEnforced: { [unowned self] in session().pay.engine.isEnforced },
+        isMailbox: { [unowned self] in try await accountLinks.carries($0) },
+        mailboxControl: mailboxLinks, mailboxPacker: naviaManager,
+        bringUpMailbox: { [unowned self] in
+          await mailboxLinks.awaitUp($0, timeout: AppConstants.Mailbox.bringUpTimeout)
+        },
+        devices: SessionCallDevices(directory: { [unowned self] in session().deviceDirectory }))
+    }
+  }
+
+  var callController: CallController {
+    single {
+      let controller = CallController(
+        signaling: callSignaling, engines: WebRtcMediaEngineFactory(), system: callKitSystem,
+        store: SessionCallStoreAdapter(store: { [unowned self] in session().callStore }),
+        environment: AppCallEnvironment(
+          authenticated: { [unowned self] in authenticationStateManager.observeIsAuthenticated() },
+          connect: { [unowned self] in try? await webSocketRepository.connect() },
+          missedTitle: { L10n.string(.callLogMissed) },
+          incomingTitle: { L10n.string(.notificationIncomingCall) },
+          confirmTitle: { L10n.string(.callConfirmNeeded) },
+          clock: { SystemClock().currentTimeMillis },
+          ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) }),
+        clock: ContinuousCallClock(),
+        isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+        isMailbox: { [unowned self] in try await accountLinks.carries($0) },
+        holdLink: { [unowned self] did, held in
+          if held {
+            // Only a mailbox gets a link of its own; a main or whistle DID never dials as one
+            guard (try? await mailboxLinks.carries(did)) == true else { return }
+            mailboxLinks.holdForCall(did)
+          } else {
+            mailboxLinks.releaseForCall(did)
+          }
+        },
+        leavesTor: { [unowned self] _ in mediatorRouteRepository.isTorForAll })
+      Task { await controller.bind() }
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { _ in
+        // The report to CallKit must finish before the process suspends.
+        let task = BackgroundTask()
+        MainActor.assumeIsolated { task.begin(UIApplication.shared) }
+        Task {
+          await controller.appDidEnterBackground()
+          await MainActor.run { task.end() }
+        }
+      }
+      return controller
+    }
+  }
+
+  /// The facade of the screens, which also resolves the peer of a call-lane message.
+  public var callsService: CallsService {
+    single {
+      CallsService(
+        controller: callController, signaling: callSignaling,
+        store: { [unowned self] in session().callStore },
+        torForAll: { [unowned self] in mediatorRouteRepository.torForAll() },
+        isMailbox: { [unowned self] id in
+          (try? await session().mailboxRepository.mailboxDid(conversationId: id)) != nil
+        },
+        pinMailbox: { [unowned self] id, open in
+          guard let did = try? await session().mailboxRepository.mailboxDid(conversationId: id)
+          else { return }
+          if open {
+            mailboxLinks.pin(did)
+            await mailboxScheduler.pin(did)
+          } else {
+            mailboxLinks.unpin(did)
+            await mailboxScheduler.pin(nil)
+          }
+        },
+        rootOf: { [unowned self] in (try? await session().deviceDirectory.rootOf($0)) ?? $0 })
+    }
+  }
+
+  /// The PushKit registry; it must exist from launch for a woken process to receive its push.
+  var voipPushRegistry: VoipPushRegistry {
+    single {
+      let controller = callController
+      let appLock = appLockObserver
+      return VoipPushRegistry(
+        handler: RingPushHandler(
+          reporter: CallKitRingReporter(system: callKitSystem),
+          verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
+          onRing: { [unowned self] uuid, age, id in
+            guard await controller.adoptReportedCall(uuid) else {
+              // A ring that waits answers for this push too; this push's own call is ended.
+              await controller.ringWake(pushAgeMs: age, id: id)
+              await endCancelledRings()
+              return false
+            }
+            // A resume past the deadline locks before the ring reads the session.
+            _ = appLock.checkLockDeadline()
+            await controller.ringWake(pushAgeMs: age, id: id)
+            // A cancel may have landed between the verdict and the ring
+            await endCancelledRings()
+            watchCancelledRings()
+            return true
+          }),
+        allowed: mediatorRouteStore.knownPushAllowed,
+        onToken: { [unowned self] token in
+          Task { await pushRegistrar.setVoipToken(token) }
+        })
+    }
+  }
+
+  /// Hands the call engine every ring the extension recorded as cancelled, with its age.
+  private func endCancelledRings() async {
+    let controller = callController
+    for ring in pushWakeHandler.cancelledRings(withinMs: Self.cancelledRingLookbackMs) {
+      await controller.handle(.ringCancelled(id: ring.id, ageMs: ring.ageMs))
+    }
+  }
+
+  /// Reads the cancelled rings once a second while the ring waits on the PIN, in case the
+  /// Darwin notification of the extension did not reach this process.
+  private func watchCancelledRings() {
+    Task { [self] in
+      repeat {
+        try? await Task.sleep(for: .seconds(1))
+        await endCancelledRings()
+      } while await callController.ringWaitsOnPin()
+    }
+  }
+
+  /// Starts everything calls need at launch: PushKit, the call lane and the follow of the
+  /// session. Safe to call more than once.
+  public func startCalls() {
+    _ = single("startCalls") { () -> Bool in
+      WebRtcMediaEngine.prepare()
+      let controller = callController
+      let groupCalls = groupCallManager
+      let signaling = callSignaling
+      let inbox = CallInbox(
+        resolver: callsService, target: controller,
+        inGroupCall: { await groupCalls.isInCall },
+        refuse: { peer, signal in _ = await signaling.relay(signal, to: peer) },
+        routing: signaling,
+        // The ring waits for its start; the lane goes on meanwhile
+        groupRing: { [ring = groupPushRing] delivery in Task { await ring.received(delivery) } })
+      webSocketManager.setCallHandler { await inbox.receive($0) }
+      let voip = voipPushRegistry
+      // The extension cannot reach the call engine: it records a cancelled ring and posts a Darwin
+      // notification, and a cancel that came while the process was away is read now.
+      var cancelToken: Int32 = 0
+      notify_register_dispatch(PushWakeHandler.ringCancelled, &cancelToken, .main) {
+        [unowned self] _ in
+        Task { await endCancelledRings() }
+      }
+      Task { await endCancelledRings() }
+      Task { @MainActor [self] in
+        for await allowed in mediatorRouteStore.observePushAllowed() {
+          voip.setAllowed(allowed)
+        }
+      }
+      // The session is usable for a call when the app is unlocked and the device is too: inside
+      // the app lock's grace period a locked phone still shows only the generic ring. One stream
+      // carries the changes, so two of them never reach the controller out of order.
+      let (usableChanges, usableSink) = AsyncStream.makeStream(
+        of: Bool.self, bufferingPolicy: .unbounded)
+      let usable = OSAllocatedUnfairLock(
+        initialState: (authenticated: false, locked: false, protected: true))
+      let apply: @Sendable (Bool?, Bool?, Bool?) -> Void = {
+        authenticated, locked, deviceUnlocked in
+        usable.withLock { state in
+          if let authenticated { state.authenticated = authenticated }
+          if let locked { state.locked = locked }
+          if let deviceUnlocked { state.protected = deviceUnlocked }
+          usableSink.yield(state.authenticated && !state.locked && state.protected)
+        }
+      }
+      Task {
+        for await now in usableChanges { await controller.handle(.sessionUsable(now)) }
+      }
+      Task { @MainActor in
+        let protectedData = UIKitProtectedData()
+        apply(nil, nil, protectedData.isAvailable)
+        protectedData.observe { apply(nil, nil, $0) }
+      }
+      Task { [self] in
+        for await authenticated in authenticationStateManager.observeIsAuthenticated() {
+          apply(authenticated, nil, nil)
+          if authenticated {
+            await controller.loadSeen()
+            try? await session().callStore.prune()
+          }
+        }
+      }
+      Task { [self] in
+        for await locked in authenticationStateManager.observeIsLocked() { apply(nil, locked, nil) }
+      }
+      Task { [self] in
+        var held = false
+        for await wantsHold in await controller.observeHold() where wantsHold != held {
+          held = wantsHold
+          if wantsHold { backupWorkHold.acquire() } else { backupWorkHold.release() }
+        }
+      }
+      // A change of network under an active call restarts its ICE (`docs/protocols/calls.md`,
+      // "Media")
+      let monitor = callPathMonitor
+      let path = OSAllocatedUnfairLock(initialState: [NWInterface.InterfaceType]?.none)
+      monitor.pathUpdateHandler = { update in
+        let interfaces = update.status == .satisfied ? update.availableInterfaces.map(\.type) : []
+        let changed = path.withLock { last -> Bool in
+          defer { last = interfaces }
+          return last != nil && last != interfaces
+        }
+        if changed { Task { await controller.handle(.networkChanged) } }
+      }
+      monitor.start(queue: DispatchQueue(label: "chat.nyx.calls.path"))
+      Task { [self] in
+        for await connected in webSocketManager.observeIsConnected() where connected {
+          await controller.handle(.socketAuthenticated)
+          await controller.endInterruptedCalls()
+        }
+      }
+      return true
+    }
+  }
+}
+
+/// `CallDevices` over the session's device directory, which exists only once the session does.
+struct SessionCallDevices: CallDevices {
+  let directory: @Sendable () -> DeviceDirectory
+
+  func ourDid(_ root: String) async -> String {
+    (try? await directory().ourDeviceDid(root)) ?? root
+  }
+
+  func peerDids(_ root: String) async -> [String] {
+    [root] + ((try? await directory().peerDevices(root)) ?? [])
+  }
+}
+
+/// `CallStore` over the session's database, which exists only once the session does.
+struct SessionCallStoreAdapter: CallStore {
+  let store: @Sendable () -> GRDBCallStore
+
+  func file(_ entry: CallLogEntry) async throws { try await store().file(entry) }
+  func observeLog() -> AsyncStream<[CallLogEntry]> { store().observeLog() }
+  func log(conversationID: String) async throws -> [CallLogEntry] {
+    try await store().log(conversationID: conversationID)
+  }
+  func markSeen(callID: String, ended: Bool) async throws {
+    try await store().markSeen(callID: callID, ended: ended)
+  }
+  func seen() async throws -> [String: Bool] { try await store().seen() }
+  func inProgress() async throws -> [CallLogEntry] { try await store().inProgress() }
+  func callPeer(conversationID: String) async throws -> CallPeer? {
+    try await store().callPeer(conversationID: conversationID)
+  }
+  func isMuted(conversationID: String) async -> Bool {
+    await store().isMuted(conversationID: conversationID)
+  }
+  func prune() async throws { try await store().prune() }
+}
+
+/// A `UIApplication` background task, ended once: by the work or by the system's expiry.
+@MainActor private final class BackgroundTask {
+  private var id = UIBackgroundTaskIdentifier.invalid
+
+  func begin(_ app: UIApplication) {
+    id = app.beginBackgroundTask(withName: "call-report") { [self] in end() }
+  }
+
+  func end() {
+    guard id != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(id)
+    id = .invalid
+  }
+}

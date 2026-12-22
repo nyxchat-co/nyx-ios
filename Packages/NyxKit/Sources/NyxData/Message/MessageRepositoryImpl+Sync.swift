@@ -1,0 +1,50 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxProtocol
+
+/// What the repository tells the other devices of the account (`SyncRecording`).
+extension MessageRepositoryImpl {
+  public func setSyncRecorder(_ recorder: any SyncRecording) {
+    syncRecorder.withLock { $0 = recorder }
+  }
+
+  /// A text or attachment message of ours the mediator took: the other devices file it as sent.
+  /// One message is told once, whatever the number of recipients that took it.
+  func recordSent(_ message: Message) async {
+    guard let recorder = syncRecorder.withLock({ $0 }),
+      let envelope = await syncEnvelope(message),
+      let inner = SyncInner.of(envelope: envelope, createdTime: message.timestamp)?.serialized()
+    else { return }
+    await recorder.sent(conversationId: message.conversationId, inner: inner)
+  }
+
+  /// The envelope the other devices are told of `message`: its text, or the descriptor of its
+  /// uploaded items.
+  private func syncEnvelope(_ message: Message) async -> String? {
+    switch message.type {
+    case .text:
+      return try? await chatEnvelope(message)
+    case .image, .video, .audio, .file:
+      guard
+        let entity = try? await conversationStore.getConversationById(message.conversationId),
+        let type = ConversationType(rawValue: entity.type),
+        let payload = try? await attachmentPayloadOf(
+          message, recipientDids: [], conversationType: type)
+      else { return nil }
+      return try? await attachmentEnvelope(message, payload)
+    case .location, .system:
+      return nil
+    }
+  }
+
+  func recordConversations(_ conversationIds: [String]) async {
+    guard let recorder = syncRecorder.withLock({ $0 }) else { return }
+    for conversationId in conversationIds { await recorder.conversationChanged(conversationId) }
+  }
+
+  func recordRead(_ conversationId: String) async {
+    await syncRecorder.withLock { $0 }?.read(
+      conversationId: conversationId, until: clock.currentTimeMillis)
+  }
+}

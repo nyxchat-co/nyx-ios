@@ -1,0 +1,299 @@
+import Foundation
+import NyxData
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxNetwork
+import NyxPersistence
+import NyxProtocol
+import UIKit
+
+/// The linked devices of the account: what nyx-android's `LinkModule` provides.
+extension SessionContainer {
+  var ownRoots: OwnRoots {
+    single { OwnRoots(conversations: conversationStore, groupMembers: groupMemberStore) }
+  }
+
+  var linkEnvironment: AccountLinkEnvironment {
+    single {
+      AccountLinkEnvironment(
+        level: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
+        subscribed: { [unowned self] in
+          let status = await app.subscription.status()
+          return !(status.enforced && status.tier != .active)
+        },
+        deviceName: { UIDevice.current.name })
+    }
+  }
+
+  var linkTransport: NaviaLinkTransport {
+    single {
+      NaviaLinkTransport(
+        navia: app.naviaRepository, origin: app.mediatorOrigin, mediatorDID: app.mediatorDID,
+        advertiser: app.mediatorAuthAdvertiser, keyDirectory: inviteKeyDirectory,
+        wire: controlWire, account: accountStore, socket: app.webSocketRepository,
+        ratchet: { [unowned self] in ratchetService }, receiveDids: receiveDidFactory,
+        anonymity: app.maximumAnonymity, mailboxes: mailboxStore, closer: mailboxCloser)
+    }
+  }
+
+  var deviceMinter: DeviceMinter {
+    single {
+      DeviceMinter(
+        roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
+        directory: deviceDirectory)
+    }
+  }
+
+  var ownDeviceLists: OwnDeviceLists {
+    single {
+      OwnDeviceLists(
+        store: deviceStore, roots: ownRoots, signer: NaviaListSigner(navia: app.naviaManager),
+        outbox: syncOutbox,
+        oweList: { [unowned self] conversationId, recipient, list in
+          try await controlOutboxRepository.oweDevices(
+            conversationId: conversationId, recipient: recipient, body: list)
+        },
+        spares: { [unowned self] root, peer in
+          guard let ik = try await ratchetService.pinnedKey(ourDid: root, peerDid: peer),
+            let spare = try await deviceDirectory.takeSpare(ourDid: root, peerDid: peer),
+            let otk = Base64Url.decode(spare.otk), let kem = Base64Url.decode(spare.kem)
+          else { return nil }
+          return SpareHandOver(
+            root: root, peer: peer, ik: ik,
+            spare: SpareBundle(otk: otk, kem: kem, caps: UInt8(truncatingIfNeeded: spare.caps)))
+        },
+        usedLocally: { [unowned self] did in
+          try await !conversationStore.findAnyConversationCandidates(did).isEmpty
+        },
+        release: { [unowned self] conversationId, recipient in
+          // At Maximum a frame sent to every chat at once would tie the mailboxes together in time:
+          // the row waits for a frame of its chat
+          if await !syncRoutes.perConversation() {
+            await controlOutboxRepository.releaseDevices(
+              conversationId: conversationId, recipient: recipient)
+          }
+        },
+        clock: app.systemClock)
+    }
+  }
+
+  var snapshotSender: SnapshotSender {
+    single { SnapshotSender(archive: app.backupArchiveImpl, outbox: syncOutbox) }
+  }
+
+  var linkDeviceUseCase: LinkDeviceUseCase {
+    single {
+      LinkDeviceUseCase(
+        env: linkEnvironment, transport: linkTransport, store: deviceStore,
+        directory: deviceDirectory, snapshots: snapshotSender, outbox: syncOutbox, roots: ownRoots,
+        unlink: unlinkDeviceUseCase)
+    }
+  }
+
+  var unlinkDeviceUseCase: UnlinkDeviceUseCase {
+    single {
+      UnlinkDeviceUseCase(
+        store: deviceStore, directory: deviceDirectory, lists: ownDeviceLists, outbox: syncOutbox,
+        transport: linkTransport)
+    }
+  }
+
+  var owedUnlinks: OwedUnlinks {
+    single { OwedUnlinks(store: deviceStore, transport: linkTransport) }
+  }
+
+  var linkedDevices: LinkedDevicesServiceImpl {
+    single {
+      LinkedDevicesServiceImpl(
+        link: linkDeviceUseCase, unlink: unlinkDeviceUseCase, store: deviceStore,
+        directory: deviceDirectory)
+    }
+  }
+
+  var joinProgress: JoinProgress { single { JoinProgress() } }
+
+  var joinAccount: JoinAccountUseCase {
+    single {
+      JoinAccountUseCase(
+        env: linkEnvironment, transport: linkTransport, store: deviceStore,
+        archive: app.backupArchiveImpl,
+        minter: deviceMinter,
+        signer: NaviaListSigner(navia: app.naviaManager),
+        ratchet: { [unowned self] in ratchetService }, progress: joinProgress,
+        rootMover: LinkedRootMove(
+          store: deviceStore, conversations: conversationStore, messages: messageStore,
+          groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock))
+    }
+  }
+
+  var rootRequests: RootRequests {
+    single {
+      RootRequests(
+        store: deviceStore, directory: deviceDirectory, outbox: syncOutbox,
+        ops: AccountRootOps(
+          invites: inviteRepository, users: app.userRepository,
+          createGroup: CreateGroupUseCase(
+            groupRepository: groupRepository, requireConnection: app.requireConnection,
+            defaultTimer: applyDefaultChatTimerUseCase),
+          sendInvite: SendGroupInviteUseCase(
+            groupRepository: groupRepository, requireConnection: app.requireConnection),
+          acceptInvite: AcceptGroupInviteUseCase(
+            groupRepository: groupRepository, userRepository: app.userRepository,
+            requireConnection: app.requireConnection),
+          messages: messageRepository, requestWithCode: requestWithCode,
+          requestWithScan: requestWithScan, historyServer: historyServer))
+    }
+  }
+
+  /// A contact's one-time word code taken without a screen, for a linked device that entered it.
+  var requestWithCode: RequestWithCodeUseCase {
+    single {
+      RequestWithCodeUseCase(
+        wordCode: WordCode(words: Bip39Wordlist.english),
+        endpoint: GetMediatorServiceEndpointUseCase(
+          mediatorEndpointRepository: app.mediatorEndpointRepository),
+        generateDid: GeneratePairwiseDidUseCase(naviaRepository: app.naviaRepository),
+        mediatorDid: app.mediatorDID,
+        sendAuth: SendAuthMessageUseCase(inviteRepository: inviteRepository),
+        take: TakeInviteCodeUseCase(inviteRepository: inviteRepository),
+        createConversation: CreateConversationUseCase(messageRepository: messageRepository),
+        deleteConversation: { [unowned self] id in
+          let delete = DeleteConversationUseCase(
+            messageRepository: messageRepository, groupRepository: groupRepository,
+            whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
+            flush: flushControlOutboxUseCase)
+          _ = try? await delete(id)
+        },
+        sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
+    }
+  }
+
+  /// The invite QR code a linked device scanned, taken without a screen.
+  var requestWithScan: RequestWithScanUseCase {
+    single {
+      RequestWithScanUseCase(
+        validate: ValidateConnectionCodeUseCase(qrScanRepository: app.qrScanRepository),
+        endpoint: GetMediatorServiceEndpointUseCase(
+          mediatorEndpointRepository: app.mediatorEndpointRepository),
+        generateDid: GeneratePairwiseDidUseCase(naviaRepository: app.naviaRepository),
+        mediatorDid: app.mediatorDID,
+        sendAuth: SendAuthMessageUseCase(inviteRepository: inviteRepository),
+        recognise: RecogniseCodeUseCase(
+          verification: contactVerificationRepository, inviteRepository: inviteRepository),
+        prepareVerification: PrepareScanVerificationUseCase(
+          verification: contactVerificationRepository),
+        take: TakeInviteCodeUseCase(inviteRepository: inviteRepository),
+        createConversation: CreateConversationUseCase(messageRepository: messageRepository),
+        deleteConversation: { [unowned self] id in
+          let delete = DeleteConversationUseCase(
+            messageRepository: messageRepository, groupRepository: groupRepository,
+            whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
+            flush: flushControlOutboxUseCase)
+          _ = try? await delete(id)
+        },
+        sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
+    }
+  }
+
+  /// The main device's side of the history transfer to a linked device.
+  var historyServer: HistoryServer {
+    single {
+      HistoryServer(
+        sessions: app.transferSessions, archive: app.backupArchiveImpl, directory: deviceDirectory)
+    }
+  }
+
+  /// The linked device's side: asks the main device for the history, over the LAN.
+  var fetchHistory: FetchHistoryUseCase {
+    single {
+      FetchHistoryUseCase(
+        requests: rootRequests, sessions: app.transferSessions, archive: app.backupArchiveImpl)
+    }
+  }
+
+  /// How a linked device hands a typed word code to the main device.
+  var codeRelay: MainDeviceCodeRelay {
+    single { MainDeviceCodeRelay(requests: rootRequests, directory: deviceDirectory) }
+  }
+
+  var linkSyncItems: LinkSyncItems {
+    single {
+      LinkSyncItems(
+        join: { [unowned self] in joinAccount }, lists: { [unowned self] in ownDeviceLists },
+        requests: rootRequests,
+        tokens: DeviceGifts(
+          store: deviceStore, takeTokens: { [unowned self] in await pay.engine.take($0) }),
+        leaver: accountLeaver,
+        deviceListed: { [unowned self] in
+          await ringTokenSync.give()
+          await pay.engine.giveToDevices()
+        },
+        deviceReady: { [unowned self] in await linkDeviceUseCase.deviceReady($0) },
+        left: { [unowned self] in await unlinkDeviceUseCase.left(ownDeviceId: $0) },
+        contacts: app.backupArchiveImpl,
+        contactsFiled: { [unowned self] in
+          // The new chats get a DID of this device each, as the chats of the snapshot did
+          let limit =
+            await linkEnvironment.level() == .maximum
+            ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
+          _ = try? await deviceMinter.mintAll(limit: limit)
+        })
+    }
+  }
+
+  /// How a linked device closes its accounts and wipes when it leaves the account.
+  var accountLeaver: LeaveAccount {
+    single {
+      LeaveAccount(
+        delete: { [unowned self] in await deleteAccountUseCase() },
+        eraseOnly: { [retire = app.retireDevice()] in try await retire(notice: false) })
+    }
+  }
+
+  /// What a linked device asks of the person when the main device's identity key changed.
+  var mainReplacement: MainReplacement {
+    single { MainReplacement(store: deviceStore, leaver: accountLeaver) }
+  }
+
+  /// The ring tokens the main device gives its linked devices.
+  var ringTokenSync: RingTokenSync {
+    single {
+      RingTokenSync(
+        store: deviceStore, directory: deviceDirectory, roots: ownRoots, outbox: syncOutbox,
+        derive: { [naviaManager = app.naviaManager] ours, callee in
+          try await naviaManager.ringToken(ownDid: ours, peerDid: callee)
+        })
+    }
+  }
+
+  /// A chat made after linking, told to the linked devices.
+  var contactSync: ContactSync {
+    single {
+      ContactSync(
+        store: deviceStore, directory: deviceDirectory, source: app.backupArchiveImpl,
+        outbox: syncOutbox)
+    }
+  }
+
+  /// What is told of a direct chat that has just become active and of a group we created or joined.
+  var newContactHooks: NewContactHooks {
+    single { NewContactHooks([ringTokenSync, contactSync]) }
+  }
+
+  var linkFrameTaker: LinkFrameTaker {
+    single {
+      LinkFrameTaker(
+        join: { [unowned self] in joinAccount }, link: { [unowned self] in linkDeviceUseCase })
+    }
+  }
+
+  var accountDeleteSync: AccountDeleteSync {
+    single { AccountDeleteSync(store: deviceStore, directory: deviceDirectory, outbox: syncOutbox) }
+  }
+}
+
+extension AppContainer {
+  /// What a linked device asks of the person when its main device's identity key changed.
+  public var mainReplacement: MainReplacement { session().mainReplacement }
+}

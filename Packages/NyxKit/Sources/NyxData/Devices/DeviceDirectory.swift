@@ -1,0 +1,133 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+
+/// Who a DID belongs to, for an account that runs on several devices (navia's `docs/protocol.md`,
+/// 2.7): nyx-android's `DeviceDirectory`.
+///
+/// Everything above the wire names the root, the DID a peer pinned for a chat. The directory maps
+/// a device DID back to its root on the way in, and a root to the DIDs of its devices on the way
+/// out. An account with one device has no list, so every DID is its own root and nothing here
+/// changes what a caller sees.
+public struct DeviceDirectory: Sendable {
+  private let store: DeviceStore
+  private let clock: any NyxClock
+
+  public init(store: DeviceStore, clock: any NyxClock = SystemClock()) {
+    self.store = store
+    self.clock = clock
+  }
+
+  /// The root `did` is a device of, or `did` itself when no current list names it. A device the
+  /// root removed has no root any more, so what it sends comes from no known peer.
+  public func rootOf(_ did: String) async throws -> String {
+    guard let device = try await store.device(did), device.retiredAt == nil else { return did }
+    return device.rootDid
+  }
+
+  /// The DIDs of the linked devices `root`'s list names, oldest first. The root itself is always
+  /// a device too and is not among them.
+  public func peerDevices(_ root: String) async throws -> [String] {
+    try await store.devices(root: root).map(\.deviceDid)
+  }
+
+  /// Each of `roots`, in order, followed by its live linked devices: the DIDs a copy has to go to.
+  /// An account of one device answers with `roots` alone. A DID that two roots list is kept once,
+  /// under the first.
+  public func fanOut(_ roots: [String]) async throws -> [DeviceTarget] {
+    let linked = Dictionary(grouping: try await store.devices(roots: roots), by: \.rootDid)
+    var seen = Set<String>()
+    var targets: [DeviceTarget] = []
+    for root in roots {
+      for did in [root] + (linked[root] ?? []).map(\.deviceDid) where seen.insert(did).inserted {
+        targets.append(DeviceTarget(did: did, root: root))
+      }
+    }
+    return targets
+  }
+
+  /// The DID this device uses for our root `root`: its own device DID on a linked device, `root`
+  /// on the main device.
+  public func ourDeviceDid(_ root: String) async throws -> String {
+    try await store.thisDevice(root: root) ?? root
+  }
+
+  /// Whether this device is the main one. An account with one device has it as its main device.
+  public func isMain() async throws -> Bool {
+    try await !store.ownDevices().contains { $0.main }
+  }
+
+  /// The tag of `root`'s list, the `dl` of a message sent to it, or nil when none is known.
+  public func listTag(_ root: String) async throws -> String? {
+    try await store.list(root: root)?.tag
+  }
+
+  /// The signed list of our own root `root`, as the main device signed it, or nil when it has none.
+  public func ownList(_ root: String) async throws -> Data? {
+    try await store.list(root: root).flatMap { $0.own ? $0.blob : nil }
+  }
+
+  /// Whether `did` is a root of this account. A linked device names its roots in its own device
+  /// rows; the main device has none, and holds the signed list of each root it owns.
+  public func isOwnRoot(_ did: String) async throws -> Bool {
+    if try await store.thisDevices().contains(where: { $0.rootDid == did }) { return true }
+    return try await store.list(root: did)?.own == true
+  }
+
+  /// The tag of the list of the root `did` belongs to, the `dl` of a message sent to `did`.
+  public func listTag(forPeer did: String) async throws -> String? {
+    try await listTag(rootOf(did))
+  }
+
+  /// The spare bundle `peerDid` parked with our `ourDid`, taken out of the store, or nil when it
+  /// parked none.
+  public func takeSpare(ourDid: String, peerDid: String) async throws -> SpareInRecord? {
+    try await store.takeSpareIn(peerDid: peerDid, ourDid: ourDid)
+  }
+
+  /// Whether `ourDid` and `peerDid` are the two ends of a link pair to another device of ours. A
+  /// device that showed a link code takes the first frame from whichever DID the main device made,
+  /// so a pair whose other end is not known yet takes any.
+  public func isLinkPair(ourDid: String, peerDid: String) async throws -> Bool {
+    try await store.expireCodes(
+      now: clock.currentTimeMillis, validity: LinkCodec.validity.wholeMilliseconds)
+    return try await store.ownDevices().contains {
+      $0.linkOurDid == ourDid && ($0.linkPeerDid == peerDid || $0.linkPeerDid.isEmpty)
+    }
+  }
+
+  /// Whether the list of `root` retired `did`.
+  public func isRetired(_ did: String) async throws -> Bool {
+    try await store.device(did)?.retiredAt != nil
+  }
+}
+
+/// A DID a copy is sent to, with the root of the chat it is a device of.
+public struct DeviceTarget: Sendable, Hashable {
+  public let did: String
+  public let root: String
+}
+
+extension DeviceDirectory? {
+  /// `DeviceDirectory.fanOut(_:)`, or `roots` themselves where there is no directory.
+  func fanOut(_ roots: [String]) async throws -> [DeviceTarget] {
+    if let self { return try await self.fanOut(roots) }
+    return roots.map { DeviceTarget(did: $0, root: $0) }
+  }
+
+  func linkedOf(_ root: String) async throws -> [String] {
+    if let self { return try await self.peerDevices(root) }
+    return []
+  }
+
+  func rootOf(_ did: String) async throws -> String {
+    if let self { return try await self.rootOf(did) }
+    return did
+  }
+
+  func ourDeviceDid(_ root: String) async throws -> String {
+    if let self { return try await self.ourDeviceDid(root) }
+    return root
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "identifier" : "6E1F2A40",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "DEU",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21490001",
+      "localizations" : [],
+      "name" : "Nyx",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "24.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6E1F2A41",
+          "localizations" : [
+            {
+              "description" : "Nyx Yearly",
+              "displayName" : "Nyx Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.nyx.nyxchat.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Nyx Yearly",
+          "subscriptionGroupID" : "21490001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [],
+          "introductoryOffer" : {
+            "internalID" : "6E1F2A49",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1M"
+          }
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "2.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6E1F2A42",
+          "localizations" : [
+            {
+              "description" : "Nyx Monthly",
+              "displayName" : "Nyx Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.nyx.nyxchat.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Nyx Monthly",
+          "subscriptionGroupID" : "21490001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [],
+          "introductoryOffer" : {
+            "internalID" : "6E1F2A49",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1M"
+          }
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "39.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6E1F2A43",
+          "localizations" : [
+            {
+              "description" : "Nyx Family",
+              "displayName" : "Nyx Family",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.nyx.nyxchat.family",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Nyx Family",
+          "subscriptionGroupID" : "21490001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

@@ -1,0 +1,1528 @@
+{
+  "generator": "scripts/tokens/gen_tokens.py",
+  "sources": [
+    "app/src/main/java/com/nyx/nyxchat/ui/theme/Color.kt",
+    "app/src/main/java/com/nyx/nyxchat/ui/theme/NyxColors.kt",
+    "app/src/main/java/com/nyx/nyxchat/ui/theme/Dimensions.kt",
+    "app/src/main/java/com/nyx/nyxchat/ui/theme/Type.kt",
+    "app/src/main/java/com/nyx/nyxchat/ui/theme/Theme.kt",
+    "app/src/main/res/font/*.ttf"
+  ],
+  "colors": [
+    {
+      "name": "GlyphInk",
+      "argb": "0xFF000000"
+    }
+  ],
+  "palettes": {
+    "dark": [
+      {
+        "name": "isDark",
+        "flag": true
+      },
+      {
+        "name": "background",
+        "argb": "0xFF090C10"
+      },
+      {
+        "name": "content",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "contentSecondary",
+        "argb": "0xBFFFFFFF"
+      },
+      {
+        "name": "contentHint",
+        "argb": "0x80FFFFFF"
+      },
+      {
+        "name": "onContent",
+        "argb": "0xFF090C10"
+      },
+      {
+        "name": "accent",
+        "argb": "0xFF80AAFF"
+      },
+      {
+        "name": "accentStops",
+        "argbs": [
+          "0x4080AAFF",
+          "0x4085A5FF",
+          "0x408CB6FF"
+        ]
+      },
+      {
+        "name": "glassRimStops",
+        "argbs": [
+          "0x66FFFFFF",
+          "0x1AFFFFFF",
+          "0x00FFFFFF",
+          "0x26FFFFFF"
+        ]
+      },
+      {
+        "name": "scrim",
+        "argb": "0x80090C10"
+      },
+      {
+        "name": "sheetGlass",
+        "argb": "0x80121821"
+      },
+      {
+        "name": "sheetGlassStrong",
+        "argb": "0x801C2531"
+      },
+      {
+        "name": "actionBar",
+        "argb": "0xF2121821"
+      },
+      {
+        "name": "placeholder",
+        "argb": "0xFF2A2D3A"
+      },
+      {
+        "name": "errorText",
+        "argb": "0xFFEF4444"
+      },
+      {
+        "name": "danger",
+        "argb": "0xFFE22B1F"
+      },
+      {
+        "name": "errorTextSoft",
+        "argb": "0xFFFF8A80"
+      },
+      {
+        "name": "onlineGreen",
+        "argb": "0xFF84D25D"
+      },
+      {
+        "name": "groupAccent",
+        "argb": "0xFF85FFB0"
+      },
+      {
+        "name": "pastelBlue",
+        "argb": "0xFF85ADFF"
+      },
+      {
+        "name": "onPastel",
+        "argb": "0xFF090C10"
+      },
+      {
+        "name": "pinIdle",
+        "argb": "0xFF4B5563"
+      },
+      {
+        "name": "bannerError",
+        "argb": "0x40D96463"
+      },
+      {
+        "name": "bannerWarning",
+        "argb": "0x40FFC107"
+      },
+      {
+        "name": "bannerUpdate",
+        "argb": "0xFF2F5BD9"
+      },
+      {
+        "name": "onSolid",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "mist",
+        "argb": "0xFF80AAFF"
+      },
+      {
+        "name": "glowStops",
+        "argbs": [
+          "0xFF80AAFF",
+          "0xFF85A5FF",
+          "0xFF80B4FF"
+        ]
+      },
+      {
+        "name": "avatarPalette",
+        "argbs": [
+          "0xFF3D5C93",
+          "0xFF2F4087",
+          "0xFF802F45",
+          "0xFF34594D",
+          "0xFF5E4A2A",
+          "0xFF41522E",
+          "0xFF522E41",
+          "0xFF2E4152",
+          "0xFF553D2F",
+          "0xFF3D552F",
+          "0xFF2F3D55",
+          "0xFF552F3D"
+        ]
+      },
+      {
+        "name": "mediaScrim",
+        "argb": "0xFF000000"
+      },
+      {
+        "name": "onMedia",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "shadow",
+        "argb": "0xFF000000"
+      },
+      {
+        "name": "paper",
+        "argb": "0xFFFFFFFF"
+      }
+    ],
+    "light": [
+      {
+        "name": "isDark",
+        "flag": false
+      },
+      {
+        "name": "background",
+        "argb": "0xFFF7F8FC"
+      },
+      {
+        "name": "content",
+        "argb": "0xFF090C10"
+      },
+      {
+        "name": "contentSecondary",
+        "argb": "0xBF090C10"
+      },
+      {
+        "name": "contentHint",
+        "argb": "0x9E090C10"
+      },
+      {
+        "name": "onContent",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "accent",
+        "argb": "0xFF2F5BD9"
+      },
+      {
+        "name": "accentStops",
+        "argbs": [
+          "0x6680AAFF",
+          "0x6685A5FF",
+          "0x668CB6FF"
+        ]
+      },
+      {
+        "name": "glassRimStops",
+        "argbs": [
+          "0x2E090C10",
+          "0x0D090C10",
+          "0x00090C10",
+          "0x14090C10"
+        ]
+      },
+      {
+        "name": "scrim",
+        "argb": "0x80090C10"
+      },
+      {
+        "name": "sheetGlass",
+        "argb": "0xB3FFFFFF"
+      },
+      {
+        "name": "sheetGlassStrong",
+        "argb": "0xB3FFFFFF"
+      },
+      {
+        "name": "actionBar",
+        "argb": "0xF2FFFFFF"
+      },
+      {
+        "name": "placeholder",
+        "argb": "0xFFDDE2EE"
+      },
+      {
+        "name": "errorText",
+        "argb": "0xFFC62828"
+      },
+      {
+        "name": "danger",
+        "argb": "0xFFC62828"
+      },
+      {
+        "name": "errorTextSoft",
+        "argb": "0xFFC62828"
+      },
+      {
+        "name": "onlineGreen",
+        "argb": "0xFF2E7D32"
+      },
+      {
+        "name": "groupAccent",
+        "argb": "0xFF15803D"
+      },
+      {
+        "name": "pastelBlue",
+        "argb": "0xFF85ADFF"
+      },
+      {
+        "name": "onPastel",
+        "argb": "0xFF090C10"
+      },
+      {
+        "name": "pinIdle",
+        "argb": "0xFF6B7280"
+      },
+      {
+        "name": "bannerError",
+        "argb": "0x40D96463"
+      },
+      {
+        "name": "bannerWarning",
+        "argb": "0x40FFC107"
+      },
+      {
+        "name": "bannerUpdate",
+        "argb": "0xFF2F5BD9"
+      },
+      {
+        "name": "onSolid",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "mist",
+        "argb": "0xFF80AAFF"
+      },
+      {
+        "name": "glowStops",
+        "argbs": [
+          "0xFF80AAFF",
+          "0xFF85A5FF",
+          "0xFF80B4FF"
+        ]
+      },
+      {
+        "name": "avatarPalette",
+        "argbs": [
+          "0xFF3D5C93",
+          "0xFF2F4087",
+          "0xFF802F45",
+          "0xFF34594D",
+          "0xFF5E4A2A",
+          "0xFF41522E",
+          "0xFF522E41",
+          "0xFF2E4152",
+          "0xFF553D2F",
+          "0xFF3D552F",
+          "0xFF2F3D55",
+          "0xFF552F3D"
+        ]
+      },
+      {
+        "name": "mediaScrim",
+        "argb": "0xFF000000"
+      },
+      {
+        "name": "onMedia",
+        "argb": "0xFFFFFFFF"
+      },
+      {
+        "name": "shadow",
+        "argb": "0x00000000"
+      },
+      {
+        "name": "paper",
+        "argb": "0xFFFFFFFF"
+      }
+    ]
+  },
+  "dimensions": [
+    {
+      "name": "spacingXSmall",
+      "dp": 4
+    },
+    {
+      "name": "spacingSmall",
+      "dp": 8
+    },
+    {
+      "name": "spacingMedium",
+      "dp": 16
+    },
+    {
+      "name": "spacingLarge",
+      "dp": 24
+    },
+    {
+      "name": "spacingXLarge",
+      "dp": 32
+    },
+    {
+      "name": "textGapTight",
+      "dp": 4
+    },
+    {
+      "name": "textGap",
+      "dp": 8
+    },
+    {
+      "name": "paragraphGap",
+      "dp": 12
+    },
+    {
+      "name": "sectionGap",
+      "dp": 24
+    },
+    {
+      "name": "bottomActionHorizontal",
+      "dp": 40
+    },
+    {
+      "name": "bottomActionBottom",
+      "dp": 24
+    },
+    {
+      "name": "paddingSmall",
+      "dp": 8
+    },
+    {
+      "name": "paddingMedium",
+      "dp": 16
+    },
+    {
+      "name": "paddingLarge",
+      "dp": 24
+    },
+    {
+      "name": "paddingXLarge",
+      "dp": 32
+    },
+    {
+      "name": "screenPaddingHorizontal",
+      "dp": 30
+    },
+    {
+      "name": "iconSizeInline",
+      "dp": 12
+    },
+    {
+      "name": "iconSizeSmall",
+      "dp": 20
+    },
+    {
+      "name": "iconSizeMedium",
+      "dp": 24
+    },
+    {
+      "name": "iconSizeLarge",
+      "dp": 48
+    },
+    {
+      "name": "cornerRadiusSmall",
+      "dp": 4
+    },
+    {
+      "name": "cornerRadiusMedium",
+      "dp": 8
+    },
+    {
+      "name": "cornerRadiusLarge",
+      "dp": 10
+    },
+    {
+      "name": "cornerRadiusXLarge",
+      "dp": 16
+    },
+    {
+      "name": "borderWidthThin",
+      "dp": 1,
+      "unscaled": true
+    },
+    {
+      "name": "borderWidthMedium",
+      "dp": 2,
+      "unscaled": true
+    },
+    {
+      "name": "borderWidthThick",
+      "dp": 3,
+      "unscaled": true
+    },
+    {
+      "name": "avatarSizeMedium",
+      "dp": 60
+    },
+    {
+      "name": "avatarSizeLarge",
+      "dp": 80
+    },
+    {
+      "name": "messageBubbleMaxWidth",
+      "dp": 280
+    },
+    {
+      "name": "bubbleOppositeGutter",
+      "dp": 48
+    },
+    {
+      "name": "bubbleMaxWidthCap",
+      "dp": 480
+    },
+    {
+      "name": "messageBubblePadding",
+      "dp": 12
+    },
+    {
+      "name": "compactBubbleInsetY",
+      "dp": 0
+    },
+    {
+      "name": "messageRowSpacing",
+      "dp": 4
+    },
+    {
+      "name": "reactionChipHeight",
+      "dp": 20
+    },
+    {
+      "name": "reactionChipPadding",
+      "dp": 6
+    },
+    {
+      "name": "reactionStripInset",
+      "dp": 8
+    },
+    {
+      "name": "reactionChipHitHeight",
+      "dp": 44,
+      "androidDp": 48,
+      "reason": "iOS keeps the 44 point touch target of the Human Interface Guidelines, Android 48 dp."
+    },
+    {
+      "name": "reactionRowScreenMargin",
+      "dp": 16
+    },
+    {
+      "name": "messageRunGap",
+      "dp": 8,
+      "androidDp": 12,
+      "reason": "iOS adds it to messageRowSpacing (4), which makes the 12 between two runs that Android has in this one token."
+    },
+    {
+      "name": "messageGroupSpacing",
+      "dp": 16
+    },
+    {
+      "name": "messageSystemHorizontalPadding",
+      "dp": 40
+    },
+    {
+      "name": "chatListTopPadding",
+      "dp": 20
+    },
+    {
+      "name": "chatListBottomPadding",
+      "dp": 100
+    },
+    {
+      "name": "composerAttachInset",
+      "dp": 14
+    },
+    {
+      "name": "composerRecordingDotSize",
+      "dp": 8
+    },
+    {
+      "name": "composerVoiceCancelDistance",
+      "dp": 96
+    },
+    {
+      "name": "composerVoiceLockDistance",
+      "dp": 80
+    },
+    {
+      "name": "composerVoiceLockPillWidth",
+      "dp": 30
+    },
+    {
+      "name": "composerVoiceLockPillHeight",
+      "dp": 110
+    },
+    {
+      "name": "attachmentChipLabelMaxWidth",
+      "dp": 160
+    },
+    {
+      "name": "cameraShutterSize",
+      "dp": 72
+    },
+    {
+      "name": "cameraShutterInnerSize",
+      "dp": 60
+    },
+    {
+      "name": "cameraControlsBottomPadding",
+      "dp": 40
+    },
+    {
+      "name": "cameraRecordStopSize",
+      "dp": 28
+    },
+    {
+      "name": "cameraRecordingDotSize",
+      "dp": 8
+    },
+    {
+      "name": "attachmentTileCornerRadius",
+      "dp": 12
+    },
+    {
+      "name": "attachmentAlbumGap",
+      "dp": 2
+    },
+    {
+      "name": "attachmentMediaMaxHeight",
+      "dp": 360
+    },
+    {
+      "name": "attachmentAlbumDotSize",
+      "dp": 6
+    },
+    {
+      "name": "attachmentOverlayIconSize",
+      "dp": 32
+    },
+    {
+      "name": "attachmentThumbnailBlur",
+      "dp": 8
+    },
+    {
+      "name": "attachmentProgressSize",
+      "dp": 40
+    },
+    {
+      "name": "attachmentProgressStroke",
+      "dp": 3
+    },
+    {
+      "name": "attachmentFileIconTile",
+      "dp": 40
+    },
+    {
+      "name": "attachmentFileIconSize",
+      "dp": 22
+    },
+    {
+      "name": "attachmentVoiceTrackHeight",
+      "dp": 4
+    },
+    {
+      "name": "attachmentVoiceMinWidth",
+      "dp": 200
+    },
+    {
+      "name": "attachmentWaveformHeight",
+      "dp": 24
+    },
+    {
+      "name": "attachmentWaveformBarWidth",
+      "dp": 3
+    },
+    {
+      "name": "attachmentWaveformBarMinHeight",
+      "dp": 2
+    },
+    {
+      "name": "bottomNavHeight",
+      "dp": 68
+    },
+    {
+      "name": "bottomBarContentSpacing",
+      "dp": 20
+    },
+    {
+      "name": "bottomBarFabSpacing",
+      "dp": 30
+    },
+    {
+      "name": "minTouchTarget",
+      "dp": 48
+    },
+    {
+      "name": "contentPaddingHorizontal",
+      "dp": 20
+    },
+    {
+      "name": "listItemVerticalPadding",
+      "dp": 12
+    },
+    {
+      "name": "listItemSpacing",
+      "dp": 16
+    },
+    {
+      "name": "avatarSizeListItem",
+      "dp": 48
+    },
+    {
+      "name": "avatarCornerRadiusListItem",
+      "dp": 15
+    },
+    {
+      "name": "modalCornerRadius",
+      "dp": 20
+    },
+    {
+      "name": "avatarSizeChatHeader",
+      "dp": 36
+    },
+    {
+      "name": "avatarCornerRadiusChatHeader",
+      "dp": 12
+    },
+    {
+      "name": "sheetListMaxHeight",
+      "dp": 320
+    },
+    {
+      "name": "statusIconSize",
+      "dp": 14
+    },
+    {
+      "name": "tabHeaderVerticalPadding",
+      "dp": 20
+    },
+    {
+      "name": "tabHeaderVerticalPaddingCompact",
+      "dp": 10
+    },
+    {
+      "name": "tabListTopPadding",
+      "dp": 10
+    },
+    {
+      "name": "emptyStatePadding",
+      "dp": 40
+    },
+    {
+      "name": "emptyStateSpacing",
+      "dp": 12
+    },
+    {
+      "name": "settingsSectionHeaderSpacing",
+      "dp": 10
+    },
+    {
+      "name": "settingsRowMinHeight",
+      "dp": 56
+    },
+    {
+      "name": "settingsRowVerticalPadding",
+      "dp": 12
+    },
+    {
+      "name": "settingsRowHorizontalPadding",
+      "dp": 16
+    },
+    {
+      "name": "settingsProfileAvatarSize",
+      "dp": 72
+    },
+    {
+      "name": "settingsRowTrailingIconSize",
+      "dp": 18
+    },
+    {
+      "name": "settingsProgressTrackHeight",
+      "dp": 4
+    },
+    {
+      "name": "orgLogoSize",
+      "dp": 48
+    },
+    {
+      "name": "orgLogoSizeLarge",
+      "dp": 72
+    },
+    {
+      "name": "orgVerifiedBadgeSize",
+      "dp": 16
+    },
+    {
+      "name": "chipHeight",
+      "dp": 32
+    },
+    {
+      "name": "chipHorizontalPadding",
+      "dp": 12
+    },
+    {
+      "name": "chipVerticalPadding",
+      "dp": 6
+    },
+    {
+      "name": "chipSpacing",
+      "dp": 8
+    },
+    {
+      "name": "bannerMinHeight",
+      "dp": 36
+    },
+    {
+      "name": "bannerHorizontalPadding",
+      "dp": 16
+    },
+    {
+      "name": "statusChipHorizontalPadding",
+      "dp": 8
+    },
+    {
+      "name": "statusChipVerticalPadding",
+      "dp": 2
+    },
+    {
+      "name": "pinScreenGutter",
+      "dp": 40
+    },
+    {
+      "name": "pinScreenTopPadding",
+      "dp": 20
+    },
+    {
+      "name": "pinScreenBottomPadding",
+      "dp": 40
+    },
+    {
+      "name": "pinTitleSubtitleGap",
+      "dp": 10
+    },
+    {
+      "name": "pinSubtitleInputGap",
+      "dp": 40
+    },
+    {
+      "name": "pinKeyMaxSize",
+      "dp": 72
+    },
+    {
+      "name": "pinKeyGap",
+      "dp": 25
+    },
+    {
+      "name": "contentMaxWidth",
+      "dp": 600
+    },
+    {
+      "name": "qrSquareMaxWidth",
+      "dp": 380
+    },
+    {
+      "name": "qrSquareHorizontalPadding",
+      "dp": 32
+    },
+    {
+      "name": "qrSquareCornerRadius",
+      "dp": 24
+    },
+    {
+      "name": "buttonHeightLarge",
+      "dp": 62
+    },
+    {
+      "name": "buttonHeightMedium",
+      "dp": 56
+    },
+    {
+      "name": "buttonHeightSmall",
+      "dp": 48
+    },
+    {
+      "name": "buttonPaddingHorizontalLarge",
+      "dp": 28
+    },
+    {
+      "name": "buttonPaddingHorizontalMedium",
+      "dp": 20
+    },
+    {
+      "name": "buttonPaddingHorizontalSmall",
+      "dp": 16
+    },
+    {
+      "name": "buttonPaddingVerticalLarge",
+      "dp": 9
+    },
+    {
+      "name": "buttonPaddingVerticalMedium",
+      "dp": 12
+    },
+    {
+      "name": "buttonPaddingVerticalSmall",
+      "dp": 10
+    },
+    {
+      "name": "buttonRingInset",
+      "dp": 4
+    },
+    {
+      "name": "buttonIconGap",
+      "dp": 10
+    },
+    {
+      "name": "buttonGap",
+      "dp": 12
+    },
+    {
+      "name": "reactionChipInset",
+      "dp": 8,
+      "iosOnly": true,
+      "reason": "Android names the same inset reactionStripInset since the e2e pass."
+    },
+    {
+      "name": "reactionChipEmojiSize",
+      "dp": 12,
+      "iosOnly": true,
+      "reason": "Android sizes the emoji of a chip in its own composable."
+    },
+    {
+      "name": "messageJoinedCornerRadius",
+      "dp": 4,
+      "iosOnly": true,
+      "reason": "The corner of a bubble that joins its neighbour in a run, which Android draws in place."
+    },
+    {
+      "name": "composerControlSize",
+      "dp": 48,
+      "iosOnly": true,
+      "reason": "The composer's field pill is at least this tall and its round Send and mic buttons, glass ring included, are this wide, so the three line up; Android sizes them in place."
+    },
+    {
+      "name": "selectionIndicatorSize",
+      "dp": 22,
+      "iosOnly": true,
+      "reason": "The selection checkbox of the group member picker."
+    },
+    {
+      "name": "selectionCheckSize",
+      "dp": 14,
+      "iosOnly": true,
+      "reason": "The check inside that checkbox."
+    },
+    {
+      "name": "settingsSectionSpacing",
+      "dp": 28,
+      "iosOnly": true,
+      "reason": "The gap between two settings sections (Profile, Security, Language, About)."
+    },
+    {
+      "name": "settingsInlineFieldCornerRadius",
+      "dp": 12,
+      "iosOnly": true,
+      "reason": "The text field of the inline display-name edit."
+    },
+    {
+      "name": "whistleMessageFieldMinHeight",
+      "dp": 160,
+      "iosOnly": true,
+      "reason": "The multiline first-message field of the start-a-whistle screen, tall enough to read as 'write what happened' and not as a search box."
+    },
+    {
+      "name": "torBridgeFieldMinHeight",
+      "dp": 120,
+      "iosOnly": true,
+      "reason": "The multiline field for pasted bridge lines on the Tor settings screen, a few lines high and wide enough for a line to wrap."
+    }
+  ],
+  "fonts": [
+    {
+      "file": "bricolage_grotesque_bold.ttf",
+      "postScriptName": "BricolageGrotesque-Bold",
+      "weight": 700
+    },
+    {
+      "file": "bricolage_grotesque_medium.ttf",
+      "postScriptName": "BricolageGrotesque-Medium",
+      "weight": 500
+    },
+    {
+      "file": "bricolage_grotesque_regular.ttf",
+      "postScriptName": "BricolageGrotesque-Regular",
+      "weight": 400
+    },
+    {
+      "file": "bricolage_grotesque_semibold.ttf",
+      "postScriptName": "BricolageGrotesque-SemiBold",
+      "weight": 600
+    },
+    {
+      "file": "inter_bold.ttf",
+      "postScriptName": "Inter18pt-Bold",
+      "weight": 700
+    },
+    {
+      "file": "inter_medium.ttf",
+      "postScriptName": "Inter18pt-Medium",
+      "weight": 500
+    },
+    {
+      "file": "inter_regular.ttf",
+      "postScriptName": "Inter18pt-Regular",
+      "weight": 400
+    },
+    {
+      "file": "inter_semibold.ttf",
+      "postScriptName": "Inter18pt-SemiBold",
+      "weight": 600
+    }
+  ],
+  "fontFamilies": [
+    {
+      "name": "BricolageGrotesque",
+      "faces": [
+        {
+          "weight": 400,
+          "font": "bricolage_grotesque_regular",
+          "postScriptName": "BricolageGrotesque-Regular"
+        },
+        {
+          "weight": 500,
+          "font": "bricolage_grotesque_medium",
+          "postScriptName": "BricolageGrotesque-Medium"
+        }
+      ]
+    },
+    {
+      "name": "Inter",
+      "faces": [
+        {
+          "weight": 400,
+          "font": "inter_regular",
+          "postScriptName": "Inter18pt-Regular"
+        }
+      ]
+    },
+    {
+      "name": "FontFamily.Default",
+      "faces": []
+    }
+  ],
+  "textSizes": [
+    {
+      "name": "ChatTextSize",
+      "sp": 17,
+      "androidSp": 14.5,
+      "reason": "iOS sets the chat text at 17 pt, the Human Interface Guidelines body size, Android 14.5 sp."
+    },
+    {
+      "name": "ButtonLabelMinSize",
+      "sp": 14
+    },
+    {
+      "name": "ChipLabelMinSize",
+      "sp": 11
+    }
+  ],
+  "textStyles": [
+    {
+      "name": "displayLarge",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 48,
+      "lineHeight": 56,
+      "letterSpacing": -2.4
+    },
+    {
+      "name": "displayMedium",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 36,
+      "lineHeight": 40,
+      "letterSpacing": -1.8
+    },
+    {
+      "name": "headlineLarge",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 35,
+      "lineHeight": 42,
+      "letterSpacing": 0
+    },
+    {
+      "name": "headlineMedium",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 500,
+      "fontSize": 28,
+      "lineHeight": 36,
+      "letterSpacing": -1.4
+    },
+    {
+      "name": "titleLarge",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 24,
+      "lineHeight": 30,
+      "letterSpacing": -1.2
+    },
+    {
+      "name": "titleMedium",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 17,
+      "lineHeight": 21,
+      "letterSpacing": -0.8,
+      "androidFontSize": 16,
+      "androidLineHeight": 20,
+      "reason": "iOS sets list row names at 17 pt, Android 16 sp."
+    },
+    {
+      "name": "bodyLarge",
+      "fontFamily": "Inter",
+      "fontWeight": 400,
+      "fontSize": 17,
+      "lineHeight": 26,
+      "letterSpacing": 0,
+      "androidFontSize": 16,
+      "androidLineHeight": 24,
+      "reason": "iOS sets body text at 17 pt, the Human Interface Guidelines size, Android 16 sp."
+    },
+    {
+      "name": "bodyMedium",
+      "fontFamily": "Inter",
+      "fontWeight": 400,
+      "fontSize": 15,
+      "lineHeight": 21,
+      "letterSpacing": 0,
+      "androidFontSize": 14,
+      "androidLineHeight": 20,
+      "reason": "iOS sets previews at 15 pt, Android 14 sp."
+    },
+    {
+      "name": "bodySmall",
+      "fontFamily": "Inter",
+      "fontWeight": 400,
+      "fontSize": 13,
+      "lineHeight": 22,
+      "letterSpacing": 0,
+      "androidFontSize": 12,
+      "androidLineHeight": 20,
+      "reason": "iOS sets timestamps and small text at 13 pt, Android 12 sp."
+    },
+    {
+      "name": "titleSmall",
+      "fontFamily": "Inter",
+      "fontWeight": 400,
+      "fontSize": 16,
+      "lineHeight": 20,
+      "letterSpacing": 0
+    },
+    {
+      "name": "labelLarge",
+      "fontFamily": "FontFamily.Default",
+      "fontWeight": 600,
+      "fontSize": 17,
+      "lineHeight": 22,
+      "letterSpacing": -0.408
+    },
+    {
+      "name": "ChatMessageBody",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 400,
+      "fontSize": 17,
+      "lineHeight": 22,
+      "letterSpacing": 0,
+      "androidFontSize": 14.5,
+      "androidLineHeight": 19,
+      "reason": "iOS sets the chat text at 17 pt, the Human Interface Guidelines body size, Android 14.5 sp."
+    },
+    {
+      "name": "ButtonLabelLarge",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 500,
+      "fontSize": 28,
+      "lineHeight": 36,
+      "letterSpacing": -1.4
+    },
+    {
+      "name": "ButtonLabelMedium",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 500,
+      "fontSize": 20,
+      "lineHeight": 24,
+      "letterSpacing": -1
+    },
+    {
+      "name": "ButtonLabelSmall",
+      "fontFamily": "BricolageGrotesque",
+      "fontWeight": 500,
+      "fontSize": 16,
+      "lineHeight": 20,
+      "letterSpacing": -0.8
+    }
+  ],
+  "colorSchemes": {
+    "dark": [
+      {
+        "slot": "primary",
+        "argb": "0xFF80AAFF",
+        "color": "NyxDarkColors.accent"
+      },
+      {
+        "slot": "onPrimary",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.onContent"
+      },
+      {
+        "slot": "primaryContainer",
+        "argb": "0xFF212C40",
+        "expression": "solid(accent, 0.2f)"
+      },
+      {
+        "slot": "onPrimaryContainer",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "inversePrimary",
+        "argb": "0xFF80AAFF",
+        "color": "NyxDarkColors.accent"
+      },
+      {
+        "slot": "secondary",
+        "argb": "0xBFFFFFFF",
+        "color": "NyxDarkColors.contentSecondary"
+      },
+      {
+        "slot": "onSecondary",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.onContent"
+      },
+      {
+        "slot": "secondaryContainer",
+        "argb": "0xFF1D1F23",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "onSecondaryContainer",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "tertiary",
+        "argb": "0xFF80AAFF",
+        "color": "NyxDarkColors.accent"
+      },
+      {
+        "slot": "onTertiary",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.onContent"
+      },
+      {
+        "slot": "tertiaryContainer",
+        "argb": "0xFF212C40",
+        "expression": "solid(accent, 0.2f)"
+      },
+      {
+        "slot": "onTertiaryContainer",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "background",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.background"
+      },
+      {
+        "slot": "onBackground",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "surface",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.background"
+      },
+      {
+        "slot": "onSurface",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "surfaceVariant",
+        "argb": "0xFF1D1F23",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "onSurfaceVariant",
+        "argb": "0xBFFFFFFF",
+        "color": "NyxDarkColors.contentSecondary"
+      },
+      {
+        "slot": "surfaceTint",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.background"
+      },
+      {
+        "slot": "inverseSurface",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxDarkColors.content"
+      },
+      {
+        "slot": "inverseOnSurface",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.onContent"
+      },
+      {
+        "slot": "error",
+        "argb": "0xFFEF4444",
+        "color": "NyxDarkColors.errorText"
+      },
+      {
+        "slot": "onError",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.onContent"
+      },
+      {
+        "slot": "errorContainer",
+        "argb": "0xFF37171A",
+        "expression": "solid(errorText, 0.2f)"
+      },
+      {
+        "slot": "onErrorContainer",
+        "argb": "0xFFFF8A80",
+        "color": "NyxDarkColors.errorTextSoft"
+      },
+      {
+        "slot": "outline",
+        "argb": "0x80FFFFFF",
+        "color": "NyxDarkColors.contentHint"
+      },
+      {
+        "slot": "outlineVariant",
+        "argb": "0xFF3A3D40",
+        "expression": "solid(content, 0.2f)"
+      },
+      {
+        "slot": "scrim",
+        "argb": "0xFF090C10",
+        "expression": "Ink"
+      },
+      {
+        "slot": "surfaceBright",
+        "argb": "0xFF222428",
+        "expression": "solid(content, 0.1f)"
+      },
+      {
+        "slot": "surfaceDim",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.background"
+      },
+      {
+        "slot": "surfaceContainerLowest",
+        "argb": "0xFF090C10",
+        "color": "NyxDarkColors.background"
+      },
+      {
+        "slot": "surfaceContainerLow",
+        "argb": "0xFF13161A",
+        "expression": "solid(content, 0.04f)"
+      },
+      {
+        "slot": "surfaceContainer",
+        "argb": "0xFF181B1E",
+        "expression": "solid(content, 0.06f)"
+      },
+      {
+        "slot": "surfaceContainerHigh",
+        "argb": "0xFF1D1F23",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "surfaceContainerHighest",
+        "argb": "0xFF222428",
+        "expression": "solid(content, 0.1f)"
+      }
+    ],
+    "light": [
+      {
+        "slot": "primary",
+        "argb": "0xFF2F5BD9",
+        "color": "NyxLightColors.accent"
+      },
+      {
+        "slot": "onPrimary",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxLightColors.onContent"
+      },
+      {
+        "slot": "primaryContainer",
+        "argb": "0xFFCFD9F5",
+        "expression": "solid(accent, 0.2f)"
+      },
+      {
+        "slot": "onPrimaryContainer",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "inversePrimary",
+        "argb": "0xFF2F5BD9",
+        "color": "NyxLightColors.accent"
+      },
+      {
+        "slot": "secondary",
+        "argb": "0xBF090C10",
+        "color": "NyxLightColors.contentSecondary"
+      },
+      {
+        "slot": "onSecondary",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxLightColors.onContent"
+      },
+      {
+        "slot": "secondaryContainer",
+        "argb": "0xFFE4E5E9",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "onSecondaryContainer",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "tertiary",
+        "argb": "0xFF2F5BD9",
+        "color": "NyxLightColors.accent"
+      },
+      {
+        "slot": "onTertiary",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxLightColors.onContent"
+      },
+      {
+        "slot": "tertiaryContainer",
+        "argb": "0xFFCFD9F5",
+        "expression": "solid(accent, 0.2f)"
+      },
+      {
+        "slot": "onTertiaryContainer",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "background",
+        "argb": "0xFFF7F8FC",
+        "color": "NyxLightColors.background"
+      },
+      {
+        "slot": "onBackground",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "surface",
+        "argb": "0xFFF7F8FC",
+        "color": "NyxLightColors.background"
+      },
+      {
+        "slot": "onSurface",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "surfaceVariant",
+        "argb": "0xFFE4E5E9",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "onSurfaceVariant",
+        "argb": "0xBF090C10",
+        "color": "NyxLightColors.contentSecondary"
+      },
+      {
+        "slot": "surfaceTint",
+        "argb": "0xFFF7F8FC",
+        "color": "NyxLightColors.background"
+      },
+      {
+        "slot": "inverseSurface",
+        "argb": "0xFF090C10",
+        "color": "NyxLightColors.content"
+      },
+      {
+        "slot": "inverseOnSurface",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxLightColors.onContent"
+      },
+      {
+        "slot": "error",
+        "argb": "0xFFC62828",
+        "color": "NyxLightColors.errorText"
+      },
+      {
+        "slot": "onError",
+        "argb": "0xFFFFFFFF",
+        "color": "NyxLightColors.onContent"
+      },
+      {
+        "slot": "errorContainer",
+        "argb": "0xFFEDCED2",
+        "expression": "solid(errorText, 0.2f)"
+      },
+      {
+        "slot": "onErrorContainer",
+        "argb": "0xFFC62828",
+        "color": "NyxLightColors.errorTextSoft"
+      },
+      {
+        "slot": "outline",
+        "argb": "0x9E090C10",
+        "color": "NyxLightColors.contentHint"
+      },
+      {
+        "slot": "outlineVariant",
+        "argb": "0xFFC7C9CD",
+        "expression": "solid(content, 0.2f)"
+      },
+      {
+        "slot": "scrim",
+        "argb": "0xFF090C10",
+        "expression": "Ink"
+      },
+      {
+        "slot": "surfaceBright",
+        "argb": "0xFFDFE0E4",
+        "expression": "solid(content, 0.1f)"
+      },
+      {
+        "slot": "surfaceDim",
+        "argb": "0xFFF7F8FC",
+        "color": "NyxLightColors.background"
+      },
+      {
+        "slot": "surfaceContainerLowest",
+        "argb": "0xFFF7F8FC",
+        "color": "NyxLightColors.background"
+      },
+      {
+        "slot": "surfaceContainerLow",
+        "argb": "0xFFEDEFF3",
+        "expression": "solid(content, 0.04f)"
+      },
+      {
+        "slot": "surfaceContainer",
+        "argb": "0xFFE9EAEE",
+        "expression": "solid(content, 0.06f)"
+      },
+      {
+        "slot": "surfaceContainerHigh",
+        "argb": "0xFFE4E5E9",
+        "expression": "solid(content, 0.08f)"
+      },
+      {
+        "slot": "surfaceContainerHighest",
+        "argb": "0xFFDFE0E4",
+        "expression": "solid(content, 0.1f)"
+      }
+    ]
+  }
+}

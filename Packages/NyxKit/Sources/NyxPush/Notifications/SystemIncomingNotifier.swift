@@ -1,0 +1,272 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPushCore
+import os
+
+/// `IncomingNotifier` over the system's notifications (`docs/protocols/push.md`, "What a woken app
+/// does"), the `WakeNotifier` of push wakes, and the `IncomingNotificationsClearer` that takes them
+/// back.
+///
+/// Each `NotificationKind` has one local notification of its own, under a fixed identifier and a
+/// thread of its own, with one fixed text in the app's language (`WakeTexts`) as its body and
+/// nothing else: no sender, no conversation, no organisation, no count. A new arrival of a kind
+/// replaces that kind's notification, so Notification Center holds at most one per kind. It
+/// alerts when it appears, and an update alerts again at most once per `realertInterval`; in
+/// between it updates passively, without a sound. Its `userInfo` names the kind
+/// (`SystemUserNotificationCenter.kindKey`), for the app's tap handling to route by, as Android
+/// routes it: the chat list for a chat message, a connection or the neutral "New message", the
+/// Whistles tab for a whistle message. The notifications stay until they are tapped, the user
+/// swipes them away, or `clearIncoming(_:)` runs for their kind.
+///
+/// A stored arrival posts nothing while the app is in the foreground; a wake posts there too,
+/// passively (`notifyWake(_:)`). Nothing is posted while the user does not allow notifications.
+///
+/// iOS shows a push wake as an alert of the notification service extension, which this type does
+/// not post: the extension coalesces the kinds of every wake into one alert (plan O3) and records
+/// them in the push state (`PushState.kindsShown`). Clearing a kind also takes it out of that
+/// record, so the next wake alert drops it, and takes off the screen every wake alert that shows
+/// only cleared kinds; one that shows another kind too stays, since an alert cannot be edited.
+///
+/// The protocols' calls return at once and never throw. The work runs after them, one call at a
+/// time in the order they were made, since the system's center answers asynchronously, where
+/// Android's answers at once. Safe from any thread.
+public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
+  IncomingNotificationsClearer
+{
+  /// An update to a kind's notification on screen alerts at most once in this long.
+  public static let realertInterval: Duration = .seconds(30 * 60)
+
+  /// The prefix of each kind's thread identifier, Android's group key.
+  static let threadPrefix = "com.nyx.nyxchat.notification."
+
+  private let worker: Worker
+  private let jobs: AsyncStream<Job>.Continuation
+  private let isInForeground: @Sendable () -> Bool
+
+  /// The notifier of `center`, recording what it clears in `pushState` (the app group's push
+  /// state, or nil without one), with the texts of `texts`, and `visibility` saying whether the
+  /// app is in the foreground. Constructing it asks the system nothing.
+  public convenience init(
+    center: any UserNotificationCenter,
+    pushState: PushStateStore?,
+    visibility: any AppVisibility,
+    texts: WakeTexts = WakeTexts()
+  ) {
+    self.init(
+      center: center, pushState: pushState, texts: texts,
+      isInForeground: { visibility.isVisible() }, clock: SystemClock(), log: NyxLog(.push))
+  }
+
+  init(
+    center: any UserNotificationCenter,
+    pushState: PushStateStore?,
+    texts: WakeTexts,
+    isInForeground: @escaping @Sendable () -> Bool,
+    clock: any NyxClock,
+    log: NyxLog
+  ) {
+    let worker = Worker(
+      center: center, pushState: pushState, texts: texts, clock: clock, log: log)
+    let (stream, jobs) = AsyncStream.makeStream(of: Job.self)
+    self.worker = worker
+    self.jobs = jobs
+    self.isInForeground = isInForeground
+    Task {
+      for await job in stream {
+        await worker.run(job)
+      }
+    }
+  }
+
+  deinit {
+    jobs.finish()
+  }
+
+  /// The identifier of `kind`'s notification: one fixed identifier per kind. It never leaves the
+  /// app, so each kind keeps its own and is replaced and cleared on its own.
+  public static func identifier(for kind: NotificationKind) -> String {
+    switch kind {
+    case .chat: "nyx.kind.chat"
+    case .whistle: "nyx.kind.whistle"
+    case .connection: "nyx.kind.connection"
+    case .message: "nyx.kind.message"
+    case .reaction: "nyx.kind.reaction"
+    case .missedCall: "nyx.kind.missedCall"
+    case .callEnded: "nyx.kind.callEnded"
+    }
+  }
+
+  /// The thread of `kind`'s notification, Android's notification group. The lock screen stacks
+  /// by thread, so a chat, a whistle and an unreadable wake, which all say "New message", share
+  /// one: nothing tells a whistle from a chat.
+  static func threadIdentifier(for kind: NotificationKind) -> String {
+    switch kind {
+    case .chat, .whistle, .message: threadPrefix + "chat"
+    case .connection: threadPrefix + "connection"
+    case .reaction: threadPrefix + "reaction"
+    case .missedCall, .callEnded: threadPrefix + "call"
+    }
+  }
+
+  public func notifyIncoming(_ kind: NotificationKind) {
+    guard !isInForeground() else { return }
+    jobs.yield(.incoming(kind))
+  }
+
+  /// Posts the notification of each of `kinds`, every time, duplicates included, in the
+  /// order of `NotificationKind.allCases`. In the foreground each posts passively and leaves the
+  /// alert interval as it is; outside it, each alerts as a stored arrival of its kind does.
+  public func notifyWake(_ kinds: Set<NotificationKind>) {
+    jobs.yield(.wake(kinds, foreground: isInForeground()))
+  }
+
+  /// Notifications allowed, and their alerts on, where every wake shows.
+  public func canShowMessageWakes() async -> Bool {
+    await worker.center.settings().showsNotifications
+  }
+
+  /// Takes off the screen the notifications of `kinds` only, and the wake alerts that show only
+  /// those kinds, and takes `kinds` out of the push state's `kindsShown`.
+  public func clearIncoming(_ kinds: Set<NotificationKind>) {
+    jobs.yield(.clear(kinds))
+  }
+
+  public func forgetAlerts() {
+    jobs.yield(.forgetAlerts)
+  }
+
+  /// Returns once every call made before it has run: for the tests, which read the center after,
+  /// and for a background task, which must not end before its notifications are posted.
+  public func idle() async {
+    await withCheckedContinuation { continuation in
+      jobs.yield(.barrier(continuation))
+    }
+  }
+
+  // MARK: - The work
+
+  /// One call, as it is queued.
+  private enum Job: Sendable {
+    case incoming(NotificationKind)
+    case wake(Set<NotificationKind>, foreground: Bool)
+    case clear(Set<NotificationKind>)
+    case forgetAlerts
+    case barrier(CheckedContinuation<Void, Never>)
+  }
+
+  /// Runs the calls one at a time. Only its job loop calls `run(_:)`, so the alert times are read
+  /// and written by one job at a time, as Android's are under their lock.
+  private final class Worker: Sendable {
+    let center: any UserNotificationCenter
+    private let pushState: PushStateStore?
+    private let texts: WakeTexts
+    private let clock: any NyxClock
+    private let log: NyxLog
+
+    /// When each kind last alerted, on the monotonic clock. Memory only, like the token.
+    private let lastAlertAt = OSAllocatedUnfairLock<[NotificationKind: ContinuousClock.Instant]>(
+      initialState: [:])
+
+    init(
+      center: any UserNotificationCenter, pushState: PushStateStore?, texts: WakeTexts,
+      clock: any NyxClock, log: NyxLog
+    ) {
+      self.center = center
+      self.pushState = pushState
+      self.texts = texts
+      self.clock = clock
+      self.log = log
+    }
+
+    func run(_ job: Job) async {
+      switch job {
+      case .incoming(let kind):
+        await notifyIncoming(kind)
+      case .wake(let kinds, let foreground):
+        await notifyWake(kinds, foreground: foreground)
+      case .clear(let kinds):
+        await clearIncoming(kinds)
+      case .forgetAlerts:
+        lastAlertAt.withLock { $0.removeAll() }
+      case .barrier(let continuation):
+        continuation.resume()
+      }
+    }
+
+    private func notifyIncoming(_ kind: NotificationKind) async {
+      guard await center.settings().allowsNotifications else { return }
+      let alerts = await shouldAlert(kind)
+      do {
+        try await center.add(notification(of: kind, alerts: alerts))
+      } catch {
+        // The inbound handler that called this went on to its receipt either way. The type only.
+        log.warning("Notification not posted: \(errorTypeName(error))")
+      }
+    }
+
+    private func notifyWake(_ kinds: Set<NotificationKind>, foreground: Bool) async {
+      guard await center.settings().allowsNotifications else { return }
+      for kind in WakeTexts.ordered(kinds) {
+        var alerts = false
+        if !foreground { alerts = await shouldAlert(kind) }
+        do {
+          try await center.add(notification(of: kind, alerts: alerts))
+        } catch {
+          log.warning("Wake notification not posted: \(errorTypeName(error))")
+          return
+        }
+      }
+    }
+
+    private func clearIncoming(_ kinds: Set<NotificationKind>) async {
+      let ordered = WakeTexts.ordered(kinds)
+      center.removeNotifications(withIdentifiers: ordered.map(SystemIncomingNotifier.identifier))
+      lastAlertAt.withLock { times in
+        for kind in ordered { times[kind] = nil }
+      }
+      do {
+        try pushState?.update { state in
+          var next = state
+          next.kindsShown.subtract(kinds)
+          return next
+        }
+      } catch {
+        log.warning("Wake kinds not cleared: \(errorTypeName(error))")
+      }
+      let wakeAlerts = await center.deliveredNotifications().filter { delivered in
+        guard case .kinds(let shown, _) = delivered.wakeAlert else { return false }
+        return Set(shown).isSubset(of: kinds)
+      }
+      if !wakeAlerts.isEmpty {
+        center.removeNotifications(withIdentifiers: wakeAlerts.map(\.identifier))
+      }
+    }
+
+    /// Whether this post of `kind` alerts. A kind whose notification is not on screen alerts in
+    /// any case; one that is alerts again only once `realertInterval` has passed since it last
+    /// did, or when nothing is known of its last alert (`forgetAlerts()`).
+    private func shouldAlert(_ kind: NotificationKind) async -> Bool {
+      let now = clock.monotonicNow
+      let identifier = SystemIncomingNotifier.identifier(for: kind)
+      let showing = await center.deliveredNotifications().contains { $0.identifier == identifier }
+      return lastAlertAt.withLock { times in
+        let alert =
+          !showing
+          || times[kind].map { $0.duration(to: now) >= SystemIncomingNotifier.realertInterval }
+            ?? true
+        if alert { times[kind] = now }
+        return alert
+      }
+    }
+
+    private func notification(of kind: NotificationKind, alerts: Bool) -> LocalNotification {
+      LocalNotification(
+        identifier: SystemIncomingNotifier.identifier(for: kind),
+        kind: kind,
+        body: texts.text(for: kind),
+        threadIdentifier: SystemIncomingNotifier.threadIdentifier(for: kind),
+        alerts: alerts)
+    }
+  }
+}

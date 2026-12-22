@@ -1,0 +1,1135 @@
+import NyxCallProtocol
+import NyxDomain
+
+/// The call state machine of the device (`docs/protocols/calls.md`, "State machine"): one call at a
+/// time, events in and effects out. It reads no clock (every event takes `now`, a monotonic time in
+/// milliseconds), opens no socket and holds no WebRTC object, so every row of the transition table
+/// is a test.
+///
+/// At most one call is non-terminal. A second valid offer becomes `CallState.waiting`.
+public struct CallMachine: Sendable {
+  public private(set) var state = CallState()
+
+  private struct Held {
+    var peer: CallPeer
+    var signal: CallSignal
+    var sdp: String
+    var media: Set<CallMedia>
+    var receivedAtMs: Int64
+    var ageMs: Int64
+  }
+
+  private enum OpPurpose: Equatable {
+    case offer
+    case answer
+    case renegotiation(reason: RenegotiateReason)
+    case renegotiationAnswer(rev: Int64)
+  }
+
+  private struct Remembered {
+    var outcome: CallOutcome
+    var atMs: Int64
+    /// The cancelled ring this entry stands for, so a cancel read twice makes one.
+    var ringId: String?
+  }
+
+  private static let rememberedCapacity = 64
+
+  private var seen: [String: Bool]
+  private var sessionUsable = false
+  private var sentSeq: Int64 = 0
+  private var localRev: Int64 = 1
+  private var remoteRev: Int64 = 0
+  /// The newest screen message of the peer: the mediator may deliver them out of order.
+  private var remoteScreenSeq: Int64 = -1
+  private var pendingLocalRev: Int64?
+  private var grant: IceServersGrant?
+  private var minted: [String] = []
+  private var mediaCreated = false
+  private var held: Held?
+  /// The PIN step began with a tap on Answer, so a correct PIN answers the call
+  /// (`docs/protocols/calls.md`, "On the device").
+  private var answerOnPin = false
+  private var remoteSeqs: [Int64] = []
+  private var remoteUfrag: String?
+  private var hasRemoteDescription = false
+  private var pendingIce: [(ufrag: String, candidates: [CallCandidate], complete: Bool)] = []
+  private var isPolite = false
+  private var restarts: [Int64] = []
+  private var nextToken = 1
+  private var nextOp = 1
+  private var grantToken: Int?
+  private var refreshToken: Int?
+  private var offerToken: Int?
+  private var answerToken: Int?
+  private var ops: [Int: OpPurpose] = [:]
+  private var cameraEnabled = false
+  /// Whether our side of the call sends video: the video line is `sendrecv`, not `recvonly` or
+  /// `inactive`.
+  private var videoSending = false
+  private var cameraAfterAnswer = false
+  private var offerMayBeQueued = false
+  /// The outcomes given to rings no offer was matched to yet. An offer queued before one belongs
+  /// to it, and an entry is kept for the offers' lifetime rather than used up by a match: every
+  /// offer queued before it was covered by that ring.
+  private var remembered: [Remembered] = []
+  /// The ids of the rings the pushes woke that this ring answers for, until it ends: a cancel ends
+  /// the ring when none is left.
+  private var ringIds: Set<String> = []
+  private var ringTimes: [String: [Int64]] = [:]
+  private var resendRenegotiation: RenegotiateReason?
+  private var waitingHeld: Held?
+  /// What an ended call and the offers filed while the session was closed still owe the log: the
+  /// rows and the dedupe entries, written at the next `sessionUsable(true)`
+  /// (`docs/protocols/calls.md`, "State machine").
+  private var deferredStore: [CallEffect] = []
+  private var startedAtMs: Int64 = 0
+  private var needsGuardAfterRestart = false
+  private var refreshPending = false
+  private let makeCallID: @Sendable () -> String
+
+  /// Adds `loaded`, the stored dedupe set, to what the machine knows; a call in progress keeps
+  /// its state.
+  public mutating func merge(seen loaded: [String: Bool]) {
+    for (id, ended) in loaded { seen[id] = (seen[id] ?? false) || ended }
+  }
+
+  /// A machine that mints call ids with `makeCallID` and starts out knowing `seen`, the call ids
+  /// the dedupe set holds with their `ended` flag.
+  public init(
+    seen: [String: Bool] = [:], makeCallID: @escaping @Sendable () -> String = CallId.make
+  ) {
+    self.seen = seen
+    self.makeCallID = makeCallID
+  }
+
+  /// Applies `event` at the monotonic time `now` and returns what to do about it, in order.
+  public mutating func handle(_ event: CallEvent, now: Int64) -> [CallEffect] {
+    var effects: [CallEffect] = []
+    switch event {
+    case .start(let peer, let media): start(peer, media, now, &effects)
+    case .accept(let media): accept(media, now, &effects)
+    case .answerTapped: answerTapped(&effects)
+    case .decline: decline(busy: false, now, &effects)
+    case .declineBusy: decline(busy: true, now, &effects)
+    case .hangUp: hangUp(now, &effects)
+    case .endAndAnswerWaiting: endAndAnswerWaiting(now, &effects)
+    case .declineWaiting: declineWaiting(&effects)
+    case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
+    case .pinSucceeded: pinSucceeded(&effects)
+    case .ringWake(let deadline, let id): ringWake(deadline, id, &effects)
+    case .ringCancelled(let id, let ageMs): ringCancelled(id, ageMs, now, &effects)
+    case .ringTaken: ringTaken(&effects)
+    case .sessionUsable(let usable): sessionChanged(usable, &effects)
+    case .socketAuthenticated: socketAuthenticated(&effects)
+    case .timerFired(let timer): timerFired(timer, now, &effects)
+    case .grantReceived(let token, let grant): grantReceived(token, grant, now, &effects)
+    case .grantRefused(let token, let failure): grantRefused(token, failure, now, &effects)
+    case .localDescriptionReady(let op, let sdp): localDescriptionReady(op, sdp, &effects)
+    case .mediaFailed(let op): mediaFailed(op, now, &effects)
+    case .relayAcked(let token): relayAcked(token, &effects)
+    case .relayFailed(let token, let failure, let queued):
+      relayFailed(token, failure, queued, now, &effects)
+    case .offerReceived(let peer, let signal, let age):
+      offerReceived(peer, signal, age, now, &effects)
+    case .signalReceived(let peer, let signal): signalReceived(peer, signal, now, &effects)
+    case .iceState(let ice): iceState(ice, now, &effects)
+    case .networkChanged: networkChanged(now, &effects)
+    case .statsGuard(let passed): statsGuard(passed, now, &effects)
+    case .remoteVideoChanged(let video): remoteVideoChanged(video, &effects)
+    case .localCandidates(let ufrag, let candidates, let complete):
+      localCandidates(ufrag, candidates, complete, &effects)
+    case .turnServersRejected: refreshFailed(&effects)
+    }
+    return effects
+  }
+
+  // MARK: - The user
+
+  private mutating func start(
+    _ peer: CallPeer, _ media: Set<CallMedia>, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    guard state.phase == .idle || state.phase == .ended else { return }
+    reset()
+    startedAtMs = now
+    let callID = makeCallID()
+    state.phase = .preparing
+    state.callID = callID
+    state.direction = .outgoing
+    state.peer = peer
+    state.media = media.union([.audio])
+    state.isNamed = true
+    cameraEnabled = media.contains(.video)
+    videoSending = cameraEnabled
+    isPolite = false
+    seen[callID] = false
+    store(.markSeen(callID: callID, ended: false), &fx)
+    fileInProgress(&fx)
+    requestGrant(&fx)
+  }
+
+  /// The row of a call that has begun: it stays `IN_PROGRESS` until the call ends and files its
+  /// outcome, so a process death leaves a call the next launch can end for the peer.
+  private mutating func fileInProgress(connected: Bool = false, _ fx: inout [CallEffect]) {
+    guard let callID = state.callID, let peer = state.peer else { return }
+    store(
+      .file(
+        CallRecord(
+          callID: callID, peer: peer, direction: state.direction, media: state.media,
+          outcome: .inProgress, connectedDurationMs: connected ? 0 : nil,
+          startedAtMs: startedAtMs)),
+      &fx)
+  }
+
+  private mutating func cameraToggled(_ enabled: Bool, _ fx: inout [CallEffect]) {
+    guard state.isEngaged || state.phase == .offered else { return }
+    cameraEnabled = enabled
+    if !enabled {
+      cameraAfterAnswer = false
+      fx.append(.setCameraEnabled(false))
+    } else if videoSending {
+      fx.append(.setCameraEnabled(true))
+    } else if state.phase == .active || state.phase == .reconnecting {
+      // Audio to video: a direction change, renegotiated like any other change of media
+      state.media.insert(.video)
+      cameraAfterAnswer = true
+      let op = mintOp()
+      ops[op] = .renegotiation(reason: .media)
+      fx.append(.createRenegotiation(op: op, reason: .media, media: state.media))
+    }
+  }
+
+  private mutating func requestGrant(_ fx: inout [CallEffect]) {
+    let token = mintToken()
+    grantToken = token
+    fx.append(.requestIceServers(token: token))
+    fx.append(.startTimer(.grant, afterMs: CallConstants.grantWaitMs))
+  }
+
+  private mutating func accept(_ media: Set<CallMedia>, _ now: Int64, _ fx: inout [CallEffect]) {
+    if !state.isNamed {
+      answerTapped(&fx)
+      return
+    }
+    guard state.phase == .ringing, held != nil else { return }
+    beginAnswer(media.union([.audio]), &fx)
+  }
+
+  /// Accepting: a grant, then the answer.
+  private mutating func beginAnswer(_ media: Set<CallMedia>, _ fx: inout [CallEffect]) {
+    state.phase = .accepting
+    cameraEnabled = media.contains(.video)
+    videoSending = cameraEnabled
+    fx.append(.cancelTimer(.ringDeadline))
+    fileInProgress(&fx)
+    requestGrant(&fx)
+  }
+
+  /// Answer on the call screen or CallKit's own Answer: both answer the call with audio, through
+  /// the PIN and the fetch when the ring needs them. The camera never turns on by itself.
+  private mutating func answerTapped(_ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .pendingUnlock:
+      fx.append(.cancelTimer(.redial))
+      if sessionUsable {
+        answerOnPin = true
+        state.phase = .fetching
+        fx.append(.drain)
+        fx.append(.startTimer(.fetching, afterMs: CallConstants.fetchingWaitMs))
+      } else {
+        state.phase = .unlocking
+        answerOnPin = true
+        fx.append(.requestPin)
+      }
+    case .ringing where !state.isNamed:
+      if sessionUsable {
+        state.isNamed = true
+        if held != nil { beginAnswer([.audio], &fx) }
+      } else {
+        state.phase = .unlocking
+        answerOnPin = true
+        fx.append(.requestPin)
+      }
+    default:
+      break
+    }
+  }
+
+  private mutating func pinSucceeded(_ fx: inout [CallEffect]) {
+    guard state.phase == .unlocking else { return }
+    sessionUsable = true
+    flushDeferredStore(&fx)
+    if held != nil {
+      state.phase = .ringing
+      state.isNamed = true
+      applyHeld()
+      answerAfterPin(&fx)
+    } else {
+      state.phase = .fetching
+      fx.append(.drain)
+      fx.append(.startTimer(.fetching, afterMs: CallConstants.fetchingWaitMs))
+    }
+  }
+
+  private mutating func answerAfterPin(_ fx: inout [CallEffect]) {
+    let answers = answerOnPin
+    answerOnPin = false
+    if answers, state.phase == .ringing, held != nil { beginAnswer([.audio], &fx) }
+  }
+
+  private mutating func decline(busy: Bool, _ now: Int64, _ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .pendingUnlock, .unlocking:
+      end(.declined, reason: nil, send: nil, now, &fx)
+    case .ringing:
+      let reason: EndReason = busy ? .busy : .declined
+      end(busy ? .busy : .declined, reason: reason, send: sessionUsable ? reason : nil, now, &fx)
+    case .fetching:
+      end(.declined, reason: nil, send: nil, now, &fx)
+    case .accepting where state.direction == .incoming:
+      // An answer held for the IP warning, whose grant was never asked for
+      end(.declined, reason: .declined, send: .declined, now, &fx)
+    default:
+      break
+    }
+  }
+
+  private mutating func hangUp(_ now: Int64, _ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .preparing:
+      end(.cancelled, reason: .cancelled, send: offerMayBeQueued ? .cancelled : nil, now, &fx)
+    case .offered:
+      end(.cancelled, reason: .cancelled, send: .cancelled, now, &fx)
+    case .accepting, .connecting:
+      end(.cancelled, reason: .cancelled, send: .cancelled, now, &fx)
+    case .active, .reconnecting:
+      end(.answered, reason: .hangup, send: .hangup, now, &fx)
+    case .ringing, .pendingUnlock, .unlocking, .fetching:
+      decline(busy: false, now, &fx)
+    default:
+      break
+    }
+  }
+
+  private mutating func endAndAnswerWaiting(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard let waiting = waitingHeld, state.isEngaged || state.phase == .offered else { return }
+    hangUp(now, &fx)
+    reset()
+    ring(waiting, &fx)
+    beginAnswer([.audio], &fx)
+  }
+
+  private mutating func declineWaiting(_ fx: inout [CallEffect]) {
+    guard let waiting = waitingHeld else { return }
+    waitingHeld = nil
+    state.waiting = nil
+    if sessionUsable {
+      let signal = CallSignal(callId: waiting.signal.callId, seq: 1, payload: .end(.declined))
+      fx.append(.send(token: mintToken(), peer: waiting.peer, signal: signal))
+    }
+    seen[waiting.signal.callId] = true
+    store(.markSeen(callID: waiting.signal.callId, ended: true), &fx)
+    store(file(waiting, .declined), &fx)
+  }
+
+  // MARK: - System
+
+  private mutating func ringWake(_ deadlineMs: Int64, _ id: String?, _ fx: inout [CallEffect]) {
+    guard state.phase == .idle || state.phase == .ended else {
+      // A second push for a ring that still waits: its caller may still call when the first
+      // one's cancel comes.
+      if ringsGenerically, let id { ringIds.insert(id) }
+      return
+    }
+    reset()
+    if let id { ringIds = [id] }
+    state.phase = .pendingUnlock
+    state.direction = .incoming
+    state.isNamed = false
+    fx.append(.startTimer(.ringDeadline, afterMs: deadlineMs))
+    if sessionUsable { fx.append(.startTimer(.redial, afterMs: CallConstants.foregroundRedialMs)) }
+  }
+
+  /// A cancel wake for the ring `id`, `ageMs` old. The ring that waits on the PIN, and holds no
+  /// offer, ends as the deadline would end it once every push it answers for is cancelled, but the
+  /// alert the wake showed is the notice. While the offer is fetched or rings, its own `end`
+  /// decides. With no call in progress, the cancelled call's offer is still queued for the next
+  /// connection: it is filed missed, with no second notice.
+  private mutating func ringCancelled(
+    _ id: String, _ ageMs: Int64, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    switch state.phase {
+    case .idle, .ended:
+      guard !remembered.contains(where: { $0.ringId == id }) else { return }
+      remember(.missed, atMs: now - ageMs, ringId: id)
+    case .pendingUnlock, .unlocking:
+      guard held == nil, ringIds.remove(id) != nil, ringIds.isEmpty else { return }
+      fx.append(.ringFinished(id: id))
+      end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+      remembered[remembered.count - 1].ringId = id
+    default:
+      break
+    }
+  }
+
+  private mutating func remember(_ outcome: CallOutcome, atMs: Int64, ringId: String? = nil) {
+    remembered.append(Remembered(outcome: outcome, atMs: atMs, ringId: ringId))
+    if remembered.count > Self.rememberedCapacity { remembered.removeFirst() }
+  }
+
+  /// Whether the ring a push woke waits on the PIN with no offer: the one state a cancel ends.
+  public var ringWaitsOnPin: Bool {
+    state.direction == .incoming && held == nil
+      && [.pendingUnlock, .unlocking].contains(state.phase)
+  }
+
+  /// Only a ring that holds no offer is a push's generic ring that something else can take.
+  public var ringsGenerically: Bool {
+    state.direction == .incoming && held == nil
+      && [.pendingUnlock, .unlocking, .fetching].contains(state.phase)
+  }
+
+  private mutating func ringTaken(_ fx: inout [CallEffect]) {
+    guard ringsGenerically else { return }
+    fx.append(contentsOf: [
+      .cancelTimer(.ringDeadline), .cancelTimer(.redial), .cancelTimer(.fetching),
+    ])
+    reset()
+  }
+
+  private mutating func sessionChanged(_ usable: Bool, _ fx: inout [CallEffect]) {
+    sessionUsable = usable
+    guard !usable else {
+      // Our own call names its peer again once the keys are back; a generic ring waits for the
+      // user's Answer
+      if state.isNonTerminal, state.direction == .outgoing || state.isEngaged {
+        state.isNamed = true
+      }
+      flushDeferredStore(&fx)
+      return
+    }
+    // The session closes: a ringing call drops to the generic ring and keeps its offer in memory;
+    // any other call goes on, shown as generic.
+    answerOnPin = false
+    if state.phase == .ringing {
+      state.phase = .pendingUnlock
+      state.isNamed = false
+    } else if state.isNonTerminal {
+      state.isNamed = false
+    }
+  }
+
+  private mutating func socketAuthenticated(_ fx: inout [CallEffect]) {
+    if state.phase == .fetching {
+      fx.append(.startTimer(.fetching, afterMs: CallConstants.fetchingWaitMs))
+    }
+    // A refresh of the TURN credentials that failed waits for a socket: try it again at once.
+    if refreshPending, state.isEngaged {
+      fx.append(.cancelTimer(.turnRefresh))
+      requestRefresh(&fx)
+    }
+  }
+
+  /// Asks for fresh TURN credentials of an engaged call. One request at a time: the retry timer
+  /// and the socket coming back may both ask.
+  private mutating func requestRefresh(_ fx: inout [CallEffect]) {
+    guard state.isEngaged, refreshToken == nil else { return }
+    refreshPending = false
+    let token = mintToken()
+    refreshToken = token
+    fx.append(.requestIceServers(token: token))
+  }
+
+  private mutating func refreshFailed(_ fx: inout [CallEffect]) {
+    guard state.isEngaged else { return }
+    refreshPending = true
+    fx.append(.startTimer(.turnRefresh, afterMs: CallConstants.turnRefreshRetryMs))
+  }
+
+  // MARK: - Timers
+
+  private mutating func timerFired(_ timer: CallTimerID, _ now: Int64, _ fx: inout [CallEffect]) {
+    switch (timer, state.phase) {
+    case (.grant, .preparing), (.grant, .accepting):
+      grantToken = nil
+      state.failure = .noGrant
+      end(.failed, reason: .failed, send: nil, now, &fx)
+    case (.ring, .offered):
+      end(.missed, reason: .timeout, send: .timeout, now, &fx, outcomeOverride: .missed)
+    case (.connect, .connecting):
+      end(.failed, reason: .failed, send: .failed, now, &fx)
+    case (.ringDeadline, .pendingUnlock), (.ringDeadline, .unlocking), (.ringDeadline, .ringing):
+      end(.missed, reason: nil, send: nil, now, &fx, notify: true)
+    case (.fetching, .fetching):
+      end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+    case (.disconnected, .active):
+      beginReconnect(now, &fx)
+    case (.reconnecting, .reconnecting):
+      state.failure = .mediaFailed
+      end(.failed, reason: .failed, send: .failed, now, &fx)
+    case (.turnRefresh, _) where state.isEngaged:
+      requestRefresh(&fx)
+    case (.redial, .pendingUnlock) where sessionUsable:
+      fx.append(.redial)
+    default:
+      break
+    }
+  }
+
+  // MARK: - Effect results
+
+  private mutating func grantReceived(
+    _ token: Int, _ grant: IceServersGrant, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    if token == refreshToken {
+      refreshToken = nil
+      refreshPending = false
+      let old = minted
+      self.grant = grant
+      minted.append(contentsOf: grant.usernames)
+      fx.append(.updateTurnServers(grant))
+      restartIce(now, &fx, reason: .iceRestart)
+      if !old.isEmpty {
+        minted.removeAll { old.contains($0) }
+        fx.append(.releaseIceServers(usernames: old))
+      }
+      fx.append(.startTimer(.turnRefresh, afterMs: grant.refreshAfterSeconds * 1_000))
+      return
+    }
+    guard token == grantToken, let callID = state.callID else {
+      fx.append(.releaseIceServers(usernames: grant.usernames))
+      return
+    }
+    grantToken = nil
+    fx.append(.cancelTimer(.grant))
+    self.grant = grant
+    minted.append(contentsOf: grant.usernames)
+    fx.append(.startTimer(.turnRefresh, afterMs: grant.refreshAfterSeconds * 1_000))
+    let op = mintOp()
+    mediaCreated = true
+    switch state.phase {
+    case .preparing:
+      ops[op] = .offer
+      fx.append(
+        .createOffer(
+          callID: callID, op: op, media: state.media, cameraEnabled: cameraEnabled, grant: grant))
+    case .accepting:
+      guard let held else { return }
+      ops[op] = .answer
+      fx.append(
+        .createAnswer(
+          callID: callID, op: op, offerSdp: held.sdp, media: state.media,
+          cameraEnabled: cameraEnabled, grant: grant))
+      hasRemoteDescription = true
+      remoteUfrag = SdpRelayFilter.iceUfrag(of: held.sdp)
+      flushPendingIce(&fx)
+    default:
+      break
+    }
+  }
+
+  private mutating func grantRefused(
+    _ token: Int, _ failure: CallFailure, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    if token == refreshToken {
+      refreshToken = nil
+      refreshFailed(&fx)
+      return
+    }
+    guard token == grantToken else { return }
+    grantToken = nil
+    state.failure = failure
+    end(.failed, reason: .failed, send: nil, now, &fx)
+  }
+
+  private mutating func localDescriptionReady(_ op: Int, _ sdp: String, _ fx: inout [CallEffect]) {
+    guard let purpose = ops.removeValue(forKey: op), let callID = state.callID,
+      let peer = state.peer
+    else { return }
+    switch purpose {
+    case .offer:
+      guard state.phase == .preparing else { return }
+      state.phase = .offered
+      offerMayBeQueued = true
+      let token = mintToken()
+      offerToken = token
+      fx.append(
+        .send(
+          token: token, peer: peer,
+          signal: signal(callID, .offer(rev: 1, media: state.media, sdp: sdp))))
+      fx.append(.startTimer(.ring, afterMs: CallConstants.ringTimeoutMs))
+    case .answer:
+      guard state.phase == .accepting else { return }
+      let token = mintToken()
+      answerToken = token
+      fx.append(
+        .send(
+          token: token, peer: peer,
+          signal: signal(callID, .answer(rev: 1, media: answerMedia(), sdp: sdp))))
+    case .renegotiation(let reason):
+      let rev = localRev + 1
+      pendingLocalRev = rev
+      fx.append(
+        .send(
+          token: mintToken(), peer: peer,
+          signal: signal(
+            callID, .renegotiate(rev: rev, reason: reason, media: state.media, sdp: sdp))))
+    case .renegotiationAnswer(let rev):
+      fx.append(
+        .send(
+          token: mintToken(), peer: peer,
+          signal: signal(callID, .answer(rev: rev, media: answerMedia(), sdp: sdp))))
+      if let reason = resendRenegotiation {
+        resendRenegotiation = nil
+        let next = mintOp()
+        ops[next] = .renegotiation(reason: reason)
+        fx.append(.createRenegotiation(op: next, reason: reason, media: state.media))
+      }
+    }
+  }
+
+  private mutating func mediaFailed(_ op: Int, _ now: Int64, _ fx: inout [CallEffect]) {
+    guard ops.removeValue(forKey: op) != nil else { return }
+    state.failure = .mediaFailed
+    end(.failed, reason: .failed, send: offerMayBeQueued ? .failed : nil, now, &fx)
+  }
+
+  private mutating func relayAcked(_ token: Int, _ fx: inout [CallEffect]) {
+    if token == answerToken, state.phase == .accepting {
+      answerToken = nil
+      state.phase = .connecting
+      fx.append(.startTimer(.connect, afterMs: CallConstants.connectTimeoutMs))
+    }
+  }
+
+  private mutating func relayFailed(
+    _ token: Int, _ failure: CallFailure, _ queued: Bool, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    if token == offerToken, state.phase == .offered {
+      offerToken = nil
+      state.failure = failure
+      offerMayBeQueued = queued
+      end(.failed, reason: .failed, send: queued ? .cancelled : nil, now, &fx)
+    } else if token == answerToken, state.phase == .accepting {
+      answerToken = nil
+      state.failure = failure
+      end(.failed, reason: .failed, send: nil, now, &fx)
+    }
+  }
+
+  // MARK: - The wire
+
+  private mutating func offerReceived(
+    _ peer: CallPeer, _ signal: CallSignal, _ ageMs: Int64, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    guard case .offer(_, let media, let sdp) = signal.payload else { return }
+    let callID = signal.callId
+    guard seen[callID] == nil else { return }
+    let heldOffer = Held(
+      peer: peer, signal: signal, sdp: sdp, media: media.union([.audio]), receivedAtMs: now,
+      ageMs: ageMs)
+
+    // An offer queued before the user's outcome on a generic ring, drained after the PIN: filed
+    // with that outcome and never rung. Both sides of the comparison are durations.
+    remembered.removeAll { now - $0.atMs > CallConstants.longTtlSeconds * 1_000 }
+    if let match = remembered.first(where: { now - ageMs <= $0.atMs }),
+      state.phase == .fetching || state.phase == .idle || state.phase == .ended
+    {
+      // Filed, not rung; a ring that waits for its live offer keeps waiting.
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+      store(file(heldOffer, match.outcome), &fx)
+      return
+    }
+
+    guard ageMs < CallConstants.answerableAgeMs else {
+      missed(heldOffer, now, &fx)
+      endGenericRing(now, &fx)
+      return
+    }
+
+    // Spam: more than three rings from one peer in two minutes are silent missed calls.
+    var times = (ringTimes[peer.peerDid] ?? []).filter { now - $0 < CallConstants.ringSpamWindowMs }
+    if times.count >= CallConstants.ringSpamLimit {
+      ringTimes[peer.peerDid] = times
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+      store(file(heldOffer, .missed), &fx)
+      endGenericRing(now, &fx)
+      return
+    }
+    times.append(now)
+    ringTimes[peer.peerDid] = times
+
+    switch state.phase {
+    case .idle, .ended:
+      reset()
+      ring(heldOffer, &fx)
+    case .pendingUnlock:
+      // The generic ring gets its offer over a live socket: the ring continues.
+      adopt(heldOffer)
+      state.phase = .ringing
+      state.isNamed = sessionUsable
+      fx.append(.cancelTimer(.redial))
+      fx.append(
+        .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
+    case .fetching:
+      adopt(heldOffer)
+      state.phase = .ringing
+      state.isNamed = true
+      fx.append(.cancelTimer(.fetching))
+      fx.append(
+        .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
+      answerAfterPin(&fx)
+    case .unlocking:
+      if held == nil { adopt(heldOffer) } else { waitOn(heldOffer, &fx) }
+    case .preparing, .offered:
+      if peer.peerDid == state.peer?.peerDid {
+        glare(heldOffer, now, &fx)
+      } else {
+        waitOn(heldOffer, &fx)
+      }
+    case .connecting, .active, .reconnecting:
+      if peer.peerDid == state.peer?.peerDid {
+        // The peer lost its call state: end the old call, ring the new one.
+        end(.failed, reason: .failed, send: .failed, now, &fx)
+        reset()
+        ring(heldOffer, &fx)
+      } else {
+        waitOn(heldOffer, &fx)
+      }
+    case .ringing, .accepting:
+      waitOn(heldOffer, &fx)
+    }
+  }
+
+  /// The offer a push-woken ring was waiting for is stale or spam, so no call will ever ring: the
+  /// generic ring ends now and CallKit is told. The offer was filed (and announced) on its own,
+  /// so the ring files and announces nothing more.
+  private mutating func endGenericRing(_ now: Int64, _ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .pendingUnlock, .unlocking, .fetching:
+      guard held == nil else { return }
+      end(.missed, reason: nil, send: nil, now, &fx, notify: false, fileRecord: false)
+    case .ringing where !state.isNamed:
+      // A generic ring that already holds an offer: its call is the one that rang, so a stale or
+      // spam offer after it means the ring is over (`docs/protocols/calls.md`). Its own missed row
+      // is filed here, once, and the offer that triggered this was filed by its caller.
+      end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+    default:
+      break
+    }
+  }
+
+  private mutating func ring(_ offer: Held, _ fx: inout [CallEffect]) {
+    adopt(offer)
+    state.phase = .ringing
+    state.isNamed = sessionUsable
+    fx.append(
+      .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - offer.ageMs)))
+  }
+
+  private mutating func adopt(_ offer: Held) {
+    held = offer
+    startedAtMs = offer.receivedAtMs
+    state.callID = offer.signal.callId
+    state.direction = .incoming
+    state.peer = offer.peer
+    state.media = offer.media
+    isPolite = true
+    remoteRev = 1
+    remoteSeqs = [offer.signal.seq]
+    seen[offer.signal.callId] = false
+  }
+
+  private mutating func applyHeld() {
+    if let held {
+      state.media = held.media
+      state.peer = held.peer
+    }
+  }
+
+  private mutating func waitOn(_ offer: Held, _ fx: inout [CallEffect]) {
+    guard waitingHeld == nil else {
+      // A third offer while one waits: filed as missed, nothing sent.
+      missed(offer, offer.receivedAtMs, &fx)
+      return
+    }
+    waitingHeld = offer
+    state.waiting = WaitingCall(callID: offer.signal.callId, peer: offer.peer, media: offer.media)
+    seen[offer.signal.callId] = false
+    store(.markSeen(callID: offer.signal.callId, ended: false), &fx)
+  }
+
+  private mutating func glare(_ theirs: Held, _ now: Int64, _ fx: inout [CallEffect]) {
+    guard let ours = state.callID else { return }
+    seen[theirs.signal.callId] = true
+    store(.markSeen(callID: theirs.signal.callId, ended: true), &fx)
+    guard CallId.loses(ours, against: theirs.signal.callId) else { return }
+    // We lose: end our own offer, answer theirs at once with the media our user chose.
+    let chosen = state.media
+    let usernames = minted
+    if let peer = state.peer, offerMayBeQueued {
+      fx.append(.send(token: mintToken(), peer: peer, signal: signal(ours, .end(.glare))))
+    }
+    fx.append(contentsOf: teardownMedia(release: usernames))
+    seen[ours] = true
+    store(.markSeen(callID: ours, ended: true), &fx)
+    reset()
+    adopt(theirs)
+    state.media = chosen.union(theirs.media.intersection([.audio]))
+    seen[theirs.signal.callId] = false
+    store(.markSeen(callID: theirs.signal.callId, ended: false), &fx)
+    isPolite = true
+    state.isNamed = true
+    beginAnswer(chosen, &fx)
+  }
+
+  private mutating func signalReceived(
+    _ peer: CallPeer, _ signal: CallSignal, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    let callID = signal.callId
+    guard callID == state.callID else {
+      // Not our call. An end for another call is remembered as ended, so a late offer with that
+      // id never rings; one for the waiting call withdraws it.
+      if case .end = signal.payload {
+        if callID == waitingHeld?.signal.callId {
+          waitingHeld = nil
+          state.waiting = nil
+        }
+        if seen[callID] != true {
+          seen[callID] = true
+          store(.markSeen(callID: callID, ended: true), &fx)
+        }
+      }
+      return
+    }
+    guard state.peer == nil || peer.peerDid == state.peer?.peerDid else { return }
+    guard !remoteSeqs.contains(signal.seq) else { return }
+    remoteSeqs.append(signal.seq)
+    if remoteSeqs.count > CallConstants.seqWindow { remoteSeqs.removeFirst() }
+
+    switch signal.payload {
+    case .answer(let rev, let media, let sdp):
+      if rev == 1, state.phase == .offered {
+        fx.append(.cancelTimer(.ring))
+        state.phase = .connecting
+        // The answer's media is what the callee sends: an answer by voice leaves our camera on
+        state.remoteVideo = media.contains(.video)
+        hasRemoteDescription = true
+        remoteUfrag = SdpRelayFilter.iceUfrag(of: sdp)
+        fx.append(.applyRemoteAnswer(sdp: sdp))
+        flushPendingIce(&fx)
+        fx.append(.startTimer(.connect, afterMs: CallConstants.connectTimeoutMs))
+      } else if let pending = pendingLocalRev, rev == pending, state.isEngaged {
+        localRev = rev
+        pendingLocalRev = nil
+        fx.append(.applyRemoteAnswer(sdp: sdp))
+        // The upgrade to video is answered: the camera starts now
+        if cameraAfterAnswer {
+          cameraAfterAnswer = false
+          videoSending = true
+          fx.append(.setCameraEnabled(true))
+        }
+      }
+    case .ice(let ufrag, let candidates, let complete):
+      guard hasRemoteDescription else {
+        pendingIce.append((ufrag, candidates, complete))
+        return
+      }
+      guard ufrag == remoteUfrag else { return }
+      fx.append(.addRemoteCandidates(ufrag: ufrag, candidates: candidates, complete: complete))
+    case .renegotiate(let rev, _, let media, let sdp):
+      guard state.isEngaged, rev > remoteRev else { return }
+      if pendingLocalRev != nil {
+        guard isPolite else { return }
+        fx.append(.rollbackLocalDescription)
+        resendRenegotiation = .iceRestart
+        pendingLocalRev = nil
+      }
+      remoteRev = rev
+      remoteUfrag = SdpRelayFilter.iceUfrag(of: sdp)
+      state.remoteVideo = media.contains(.video)
+      if state.remoteVideo { state.media.insert(.video) }
+      let op = mintOp()
+      ops[op] = .renegotiationAnswer(rev: rev)
+      fx.append(.applyRenegotiation(op: op, sdp: sdp))
+    case .end(let reason):
+      remoteEnded(reason, now, &fx)
+    case .screenShare(let sharing):
+      guard state.isEngaged, signal.seq > remoteScreenSeq else { return }
+      remoteScreenSeq = signal.seq
+      state.remoteScreenSharing = sharing
+    case .ringing, .offer:
+      break
+    }
+  }
+
+  private mutating func remoteEnded(_ reason: EndReason, _ now: Int64, _ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .offered:
+      switch reason {
+      case .declined: end(.declined, reason: reason, send: nil, now, &fx)
+      case .busy: end(.busy, reason: reason, send: nil, now, &fx)
+      default: end(.failed, reason: reason, send: nil, now, &fx)
+      }
+    case .ringing, .pendingUnlock, .unlocking, .fetching:
+      if reason == .elsewhere {
+        // Answered on another device of ours: nothing was missed, so nothing is filed or posted
+        end(.cancelled, reason: reason, send: nil, now, &fx, fileRecord: false)
+      } else {
+        end(.missed, reason: reason, send: nil, now, &fx, notify: true)
+      }
+    case .preparing, .accepting, .connecting, .active, .reconnecting:
+      end(
+        state.connectedAtMs != nil ? .answered : outcome(for: reason), reason: reason, send: nil,
+        now, &fx)
+    default:
+      break
+    }
+  }
+
+  private func outcome(for reason: EndReason) -> CallOutcome {
+    switch reason {
+    case .declined: .declined
+    case .busy: .busy
+    case .hangup: .answered
+    case .cancelled, .timeout, .glare: .missed
+    case .failed: .failed
+    case .elsewhere: .cancelled
+    }
+  }
+
+  // MARK: - The media
+
+  private mutating func iceState(_ ice: CallIceState, _ now: Int64, _ fx: inout [CallEffect]) {
+    switch (ice, state.phase) {
+    case (.connected, .connecting):
+      state.phase = .active
+      state.connectedAtMs = now
+      // So that a process death from here on files the call as answered
+      fileInProgress(connected: true, &fx)
+      fx.append(.cancelTimer(.connect))
+      fx.append(.runStatsGuard)
+    case (.connected, .reconnecting):
+      state.phase = .active
+      needsGuardAfterRestart = false
+      fx.append(.cancelTimer(.reconnecting))
+      fx.append(.runStatsGuard)
+    case (.disconnected, .active):
+      fx.append(.startTimer(.disconnected, afterMs: CallConstants.disconnectedRestartMs))
+    case (.failed, .active):
+      beginReconnect(now, &fx)
+    case (.connected, .active):
+      fx.append(.cancelTimer(.disconnected))
+      // An ICE restart that did not pass through `reconnecting` (a TURN refresh) re-checks the pair
+      if needsGuardAfterRestart {
+        needsGuardAfterRestart = false
+        fx.append(.runStatsGuard)
+      }
+    case (.failed, .connecting):
+      end(.failed, reason: .failed, send: .failed, now, &fx)
+    default:
+      break
+    }
+  }
+
+  private mutating func networkChanged(_ now: Int64, _ fx: inout [CallEffect]) {
+    if state.phase == .active { beginReconnect(now, &fx) }
+  }
+
+  private mutating func beginReconnect(_ now: Int64, _ fx: inout [CallEffect]) {
+    restarts = restarts.filter { now - $0 < CallConstants.restartWindowMs }
+    if restarts.count >= CallConstants.maxRestarts {
+      state.failure = .mediaFailed
+      end(.failed, reason: .failed, send: .failed, now, &fx)
+      return
+    }
+    restarts.append(now)
+    state.phase = .reconnecting
+    fx.append(.cancelTimer(.disconnected))
+    fx.append(.startTimer(.reconnecting, afterMs: CallConstants.giveUpReconnectingMs))
+    restartIce(now, &fx, reason: .iceRestart)
+  }
+
+  private mutating func restartIce(
+    _ now: Int64, _ fx: inout [CallEffect], reason: RenegotiateReason
+  ) {
+    guard state.isEngaged else { return }
+    if reason == .iceRestart { needsGuardAfterRestart = true }
+    let op = mintOp()
+    ops[op] = .renegotiation(reason: reason)
+    fx.append(.createRenegotiation(op: op, reason: reason, media: state.media))
+  }
+
+  private mutating func statsGuard(_ passed: Bool, _ now: Int64, _ fx: inout [CallEffect]) {
+    guard !passed, state.isEngaged else { return }
+    state.failure = .mediaFailed
+    end(.failed, reason: .failed, send: .failed, now, &fx)
+  }
+
+  private mutating func localCandidates(
+    _ ufrag: String, _ candidates: [CallCandidate], _ complete: Bool, _ fx: inout [CallEffect]
+  ) {
+    switch state.phase {
+    case .offered, .accepting, .connecting, .active, .reconnecting:
+      guard let callID = state.callID, let peer = state.peer else { return }
+      fx.append(
+        .send(
+          token: mintToken(), peer: peer,
+          signal: signal(callID, .ice(ufrag: ufrag, candidates: candidates, complete: complete))))
+    default:
+      break
+    }
+  }
+
+  private mutating func remoteVideoChanged(_ video: Bool, _ fx: inout [CallEffect]) {
+    state.remoteVideo = video
+  }
+
+  // MARK: - Ending
+
+  private mutating func end(
+    _ outcome: CallOutcome, reason: EndReason?, send: EndReason?, _ now: Int64,
+    _ fx: inout [CallEffect], notify: Bool = false,
+    fileRecord: Bool = true, outcomeOverride: CallOutcome? = nil
+  ) {
+    let callID = state.callID
+    let peer = state.peer
+    let connected = state.connectedAtMs
+    let direction = state.direction
+    let media = state.media
+    let finalOutcome = outcomeOverride ?? outcome
+
+    if let send, let callID, let peer {
+      fx.append(.send(token: mintToken(), peer: peer, signal: signal(callID, .end(send))))
+    }
+    fx.append(contentsOf: teardownMedia(release: minted))
+    for timer in CallTimerID.allCases { fx.append(.cancelTimer(timer)) }
+
+    for id in ringIds.sorted() { fx.append(.ringFinished(id: id)) }
+    ringIds = []
+    if let callID {
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+    }
+    if fileRecord, let callID, let peer {
+      store(
+        .file(
+          CallRecord(
+            callID: callID, peer: peer, direction: direction, media: media, outcome: finalOutcome,
+            connectedDurationMs: connected.map { max(0, now - $0) }, startedAtMs: startedAtMs)),
+        &fx)
+    }
+    if !sessionUsable || callID == nil, finalOutcome == .declined || finalOutcome == .missed {
+      remember(finalOutcome, atMs: now)
+    }
+    if finalOutcome == .missed, notify { fx.append(.notifyMissed(media: media)) }
+
+    state.phase = .ended
+    state.outcome = finalOutcome
+    state.endReason = reason
+    state.waiting = nil
+    clearCallContext()
+  }
+
+  private mutating func missed(_ offer: Held, _ now: Int64, _ fx: inout [CallEffect]) {
+    seen[offer.signal.callId] = true
+    store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
+    store(file(offer, .missed), &fx)
+    fx.append(.notifyMissed(media: offer.media))
+  }
+
+  private func file(_ offer: Held, _ outcome: CallOutcome) -> CallEffect {
+    .file(
+      CallRecord(
+        callID: offer.signal.callId, peer: offer.peer, direction: .incoming, media: offer.media,
+        outcome: outcome, connectedDurationMs: nil, startedAtMs: offer.receivedAtMs))
+  }
+
+  /// A write to the log or the dedupe set: it needs the keys, so while the session is closed it
+  /// waits for the next `sessionUsable(true)` (`docs/protocols/calls.md`, "State machine").
+  private mutating func store(_ effect: CallEffect, _ fx: inout [CallEffect]) {
+    if sessionUsable { fx.append(effect) } else { deferredStore.append(effect) }
+  }
+
+  private mutating func flushDeferredStore(_ fx: inout [CallEffect]) {
+    fx.append(contentsOf: deferredStore)
+    deferredStore = []
+  }
+
+  private func teardownMedia(release usernames: [String]) -> [CallEffect] {
+    var effects: [CallEffect] = []
+    if mediaCreated { effects.append(.closeMedia) }
+    if !usernames.isEmpty { effects.append(.releaseIceServers(usernames: usernames)) }
+    return effects
+  }
+
+  // MARK: - Helpers
+
+  private mutating func signal(_ callID: String, _ payload: CallSignal.Payload) -> CallSignal {
+    sentSeq += 1
+    return CallSignal(callId: callID, seq: sentSeq, payload: payload)
+  }
+
+  private func answerMedia() -> Set<CallMedia> {
+    cameraEnabled ? state.media : state.media.subtracting([.video])
+  }
+
+  private mutating func mintToken() -> Int {
+    defer { nextToken += 1 }
+    return nextToken
+  }
+
+  private mutating func mintOp() -> Int {
+    defer { nextOp += 1 }
+    return nextOp
+  }
+
+  private mutating func flushPendingIce(_ fx: inout [CallEffect]) {
+    for batch in pendingIce where batch.ufrag == remoteUfrag {
+      fx.append(
+        .addRemoteCandidates(
+          ufrag: batch.ufrag, candidates: batch.candidates, complete: batch.complete))
+    }
+    pendingIce = []
+  }
+
+  private mutating func reset() {
+    state = CallState()
+    ringIds = []
+    clearCallContext()
+    held = nil
+    waitingHeld = nil
+    startedAtMs = 0
+  }
+
+  private mutating func clearCallContext() {
+    answerOnPin = false
+    sentSeq = 0
+    localRev = 1
+    remoteRev = 0
+    remoteScreenSeq = -1
+    pendingLocalRev = nil
+    grant = nil
+    minted = []
+    mediaCreated = false
+    remoteSeqs = []
+    remoteUfrag = nil
+    hasRemoteDescription = false
+    pendingIce = []
+    restarts = []
+    grantToken = nil
+    refreshToken = nil
+    offerToken = nil
+    answerToken = nil
+    ops = [:]
+    cameraEnabled = false
+    videoSending = false
+    cameraAfterAnswer = false
+    offerMayBeQueued = false
+    resendRenegotiation = nil
+    needsGuardAfterRestart = false
+    refreshPending = false
+  }
+}

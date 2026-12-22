@@ -1,0 +1,226 @@
+import Foundation
+import NyxCallProtocol
+import NyxDomain
+import Testing
+import os
+
+@testable import NyxGroupCall
+
+/// What the manager does around the room: the start is announced once we are in it, and a hang-up
+/// before that announces nothing.
+@Suite(.timeLimit(.minutes(1)))
+struct GroupCallManagerTests {
+  private static let mailbox = "did:me"
+  private static let grantBody = """
+    {"sfu":"wss://sfu.example","token":"jwt","ice_transport_policy":"relay","ttl_s":600,\
+    "ice_servers":[{"urls":["turns:turn.example:443?transport=tcp"],"username":"1:ab",\
+    "credential":"c"}]}
+    """
+
+  private let log = OSAllocatedUnfairLock(initialState: [String]())
+  private let connectEntered = AsyncStream.makeStream(of: Void.self)
+  private let connectRelease = AsyncStream.makeStream(of: Void.self)
+  private let roster = AsyncStream.makeStream(of: Set<String>.self)
+  private let rows = AsyncStream.makeStream(of: [GroupCall].self)
+  private static let now: Int64 = 1_800_000_000_000
+
+  private func manager(blockConnect: Bool) -> (GroupCallManager, StubMedia) {
+    let log = log
+    let media = StubMedia(
+      log: log, entered: connectEntered.continuation,
+      release: blockConnect ? connectRelease.stream : nil)
+    let gate = scriptedGate(
+      control: ScriptedControl([.acked]), isMailbox: { _ in true },
+      clearnet: ScriptedRoute(
+        reply: .success(GroupCallJoinReply(status: 200, body: Data(Self.grantBody.utf8))),
+        hits: OSAllocatedUnfairLock(initialState: 0)),
+      onion: ScriptedRoute(
+        reply: .success(GroupCallJoinReply(status: 404, body: Data())),
+        hits: OSAllocatedUnfairLock(initialState: 0)))
+    let members = roster.stream
+    let manager = GroupCallManager(
+      gate: gate, store: StubStore(log: log, rows: rows.stream), outbox: StubOutbox(log: log),
+      context: { _ in
+        GroupCallContext(
+          ourDid: Self.mailbox,
+          members: [
+            Self.mailbox: GroupCallMemberInfo(name: "Me", avatar: nil),
+            "did:a": GroupCallMemberInfo(name: "Ana", avatar: nil),
+          ])
+      },
+      members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
+      system: StubSystem(log: log), leavesTor: { false }, nowMs: { Self.now })
+    return (manager, media)
+  }
+
+  @Test("the start is announced after the room is connected, once")
+  func announcedAfterConnect() async {
+    let (manager, _) = manager(blockConnect: false)
+
+    let entry = await manager.start(groupId: "g", video: false, warned: false)
+
+    #expect(entry.callId != nil)
+    let events = log.withLock { $0 }
+    let connect = events.firstIndex(of: "connect")
+    let insert = events.firstIndex(of: "insert")
+    let owe = events.firstIndex(of: "oweStart")
+    #expect(connect != nil && insert != nil && owe != nil)
+    #expect(connect! < insert! && insert! < owe!)
+    #expect(events.filter { $0 == "oweStart" }.count == 1)
+    await manager.hangUp()
+  }
+
+  @Test("a hang-up while joining announces neither a start nor an end")
+  func hangUpBeforeConnect() async {
+    let (manager, _) = manager(blockConnect: true)
+    let starting = Task { await manager.start(groupId: "g", video: false, warned: false) }
+    for await _ in connectEntered.stream { break }
+
+    await manager.hangUp()
+    connectRelease.continuation.yield()
+    _ = await starting.value
+
+    let events = log.withLock { $0 }
+    #expect(!events.contains("insert"))
+    #expect(!events.contains("oweStart"))
+    #expect(!events.contains("oweEnd"))
+  }
+
+  @Test(
+    "a call started at the same time with a lower id is joined instead of ours, only then",
+    arguments: [
+      ("00000000-0000-4000-8000-000000000000", now, true),
+      ("00000000-0000-4000-8000-000000000000", now - 1, false),
+      ("ffffffff-ffff-4fff-bfff-ffffffffffff", now, false),
+    ])
+  func yieldsToTheLowerCall(other: String, storedAt: Int64, yields: Bool) async throws {
+    let (manager, _) = manager(blockConnect: false)
+    let ours = try #require(await manager.start(groupId: "g", video: false, warned: false).callId)
+    func row(_ id: String, at: Int64, ended: Bool = false) -> GroupCall {
+      GroupCall(
+        callId: id, groupId: "g", starterDid: "did:a",
+        secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
+        startedAt: at, endedAt: ended ? at : nil, own: id == ours)
+    }
+
+    rows.continuation.yield([row(other, at: storedAt)])
+    if !yields { rows.continuation.yield([row(ours, at: Self.now, ended: true)]) }
+    for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
+    for _ in 0..<400 where yields && !log.withLock({ $0.contains("lookup \(other)") }) {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+
+    #expect(log.withLock { $0.contains("lookup \(other)") } == yields)
+  }
+
+  @Test("our own removal from the group ends the call and announces nothing")
+  func removedFromTheGroup() async {
+    let (manager, _) = manager(blockConnect: false)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    roster.continuation.yield([Self.mailbox, "did:a"])
+
+    roster.continuation.yield(["did:a"])
+    for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
+
+    #expect(await !manager.isInCall)
+    #expect(!log.withLock { $0 }.contains("oweEnd"))
+    #expect(log.withLock { $0 }.contains("reportEnded"))
+  }
+}
+
+extension GroupCallEntry {
+  fileprivate var callId: String? {
+    if case .started(let id) = self { id } else { nil }
+  }
+}
+
+final class StubMedia: GroupCallMedia, @unchecked Sendable {
+  let events = AsyncStream<GroupCallMediaEvent> { _ in }
+  private let log: OSAllocatedUnfairLock<[String]>
+  private let entered: AsyncStream<Void>.Continuation
+  private let release: AsyncStream<Void>?
+
+  init(
+    log: OSAllocatedUnfairLock<[String]>, entered: AsyncStream<Void>.Continuation,
+    release: AsyncStream<Void>?
+  ) {
+    self.log = log
+    self.entered = entered
+    self.release = release
+  }
+
+  func prepare(callId: String, pid: String) async {}
+  func connect(grant: GroupCallJoinGrant) async throws {
+    entered.yield()
+    if let release { for await _ in release { break } }
+    log.withLock { $0.append("connect") }
+  }
+  func disconnect() async {}
+  func setMicrophone(enabled: Bool) async {}
+  func setCamera(enabled: Bool) async {}
+  func flipCamera() async {}
+  func send(_ payload: Data, to pid: String) async throws {}
+  func makeOwnKey(at index: Int) async -> Data? { Data(repeating: 1, count: 32) }
+  func ownKey(at index: Int) async -> Data? { Data(repeating: 1, count: 32) }
+  func pendingOwnKey() async -> Data? { nil }
+  func ratchetOwnKey() async -> (index: Int, key: Data)? { nil }
+  func activateOwnKey(at index: Int) async {}
+  func setKey(_ key: Data, of pid: String, at index: Int) async {}
+  func dropKeys(of pid: String) async {}
+  func setProven(_ pids: Set<String>) async {}
+}
+
+private struct IdentityChannel: GroupCallKeyChannel {
+  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { plaintext }
+  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { ciphertext }
+}
+
+private struct StubStore: GroupCallStore {
+  let log: OSAllocatedUnfairLock<[String]>
+  /// The rows of the first call's watch; every later one sees none.
+  let rows: OSAllocatedUnfairLock<AsyncStream<[GroupCall]>?>
+
+  init(log: OSAllocatedUnfairLock<[String]>, rows: AsyncStream<[GroupCall]>) {
+    self.log = log
+    self.rows = OSAllocatedUnfairLock(initialState: rows)
+  }
+
+  func insertIfAbsent(_ call: GroupCall) async throws -> Bool {
+    log.withLock { $0.append("insert") }
+    return true
+  }
+  func call(callId: String) async throws -> GroupCall? {
+    log.withLock { $0.append("lookup \(callId)") }
+    return nil
+  }
+  func live(groupId: String) async throws -> [GroupCall] { [] }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
+    rows.withLock { rows in
+      defer { rows = nil }
+      return rows ?? AsyncStream { _ in }
+    }
+  }
+  func end(callId: String, at: Int64) async throws -> Bool {
+    log.withLock { $0.append("end") }
+    return true
+  }
+  func expire(startedBefore before: Int64, at: Int64) async throws {}
+}
+
+private struct StubOutbox: GroupCallOutbox {
+  let log: OSAllocatedUnfairLock<[String]>
+  func oweGroupCallStart(_ start: GroupCallStartBody) async throws {
+    log.withLock { $0.append("oweStart") }
+  }
+  func oweGroupCallEnd(groupId: String, callId: String) async throws {
+    log.withLock { $0.append("oweEnd") }
+  }
+  func flushGroupCalls() async {}
+}
+
+private struct StubSystem: GroupCallSystem {
+  let log: OSAllocatedUnfairLock<[String]>
+  func reportStarted(uuid: UUID, hasVideo: Bool) async {}
+  func reportConnected(uuid: UUID) async {}
+  func reportEnded(uuid: UUID, failed: Bool) async { log.withLock { $0.append("reportEnded") } }
+}

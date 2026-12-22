@@ -1,0 +1,11 @@
+{
+  "type": "https://didcomm.org/navia/1.0/slot",
+  "from": "did:peer:2.Ez6LSmediator",
+  "to": [
+    "did:peer:2.Ez6LSsocket"
+  ],
+  "body": {
+    "request_id": "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0010",
+    "id": "AAECAwQFBgcICQoLDA0ODw"
+  }
+}

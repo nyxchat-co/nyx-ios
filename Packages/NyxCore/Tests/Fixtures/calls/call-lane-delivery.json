@@ -1,0 +1,19 @@
+{
+  "delivery_id": "6c2f8d1e-1b7a-4f0e-8a54-0000000000d1",
+  "lane": "call",
+  "age_ms": 1840,
+  "json": {
+    "protected": "eyJhbGciOiJFQ0RILTFQVStBMjU2S1ciLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0",
+    "recipients": [
+      {
+        "header": {
+          "kid": "did:peer:2.Ez6LSpeer#key-1"
+        },
+        "encrypted_key": "AAAA"
+      }
+    ],
+    "iv": "BBBB",
+    "ciphertext": "CCCC",
+    "tag": "DDDD"
+  }
+}

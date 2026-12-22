@@ -1,0 +1,30 @@
+{
+  "chat_delete": {
+    "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e01",
+    "type": "https://didcomm.org/navia/1.0/chat-delete",
+    "from": "did:key:zAliceChatDid",
+    "to": ["did:key:zBobChatDid"],
+    "body": {}
+  },
+  "group_leave_plain": {
+    "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e02",
+    "type": "https://didcomm.org/navia/1.0/group-leave",
+    "from": "did:key:zAliceGroupDid",
+    "to": ["did:key:zBobGroupDid"],
+    "body": {"group_id": "group-0001"}
+  },
+  "group_leave_erase": {
+    "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e03",
+    "type": "https://didcomm.org/navia/1.0/group-leave",
+    "from": "did:key:zAliceGroupDid",
+    "to": ["did:key:zBobGroupDid"],
+    "body": {"group_id": "group-0001", "erase": true}
+  },
+  "whistle_erase": {
+    "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e04",
+    "type": "https://didcomm.org/navia-whistle/1.0/erase",
+    "from": "did:peer:2.zWhistleSourceDid",
+    "to": ["did:key:zOrgOpenerDid"],
+    "body": {}
+  }
+}

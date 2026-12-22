@@ -1,0 +1,17 @@
+# The Navia build pinned by scripts/navia/fetch.sh, which writes this file.
+# navia_core_swift_sha256 and navia_tor_swift_sha256 are the build's navia_core.swift and
+# navia_tor.swift, before the script adds its swift-format-ignore-file line. The zip
+# checksums are the zips of the build named by source; a rebuild of navia_commit has the same
+# Swift files and other checksums.
+navia_commit=4072ee5cf27e8f0e3baaf4625e5959c27c42f598
+source=release:6.8.0
+xcframework_zip_checksum=4a26e9714b1b1f18f5f7b421b8b3bafa18a2b5460cc131f028045bf4f66aff11
+navia_core_swift_sha256=a07bc8ee1adfecb7bec0fa5310baeb9332322c30de99d4bc2a43cd2b9753d388
+uniffi_version=0.28.3
+uniffi_contract_version=26
+tor_xcframework_zip_checksum=02f061f3c58007cf7892c83db97bbab066c6cdfd406dc3a01d1a007e0f7bb5b8
+navia_tor_swift_sha256=064e38bf2378947160bbf9e43cf48492b0fbe0976d0fb4062b961c4383a408ec
+tor_uniffi_version=0.28.3
+tor_uniffi_contract_version=26
+pt_xcframework_zip_checksum=2d4e6f7e94deba59c0254fb5bb7a09e20c1b51059b8b8b5f44a961fa0b6c5193
+date=2026-12-18

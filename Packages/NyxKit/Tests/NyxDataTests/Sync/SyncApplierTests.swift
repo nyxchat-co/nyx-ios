@@ -1,0 +1,379 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// `SyncApplier`: what each kind of `sync` item changes here (navia's `docs/protocol.md`, 7.7).
+@Suite(.timeLimit(.minutes(1)))
+struct SyncApplierTests {
+  private static let chat = "did:peer:2.EzPeer"
+  private static let ours = "did:peer:2.EzOurs"
+  private static let peer = "did:peer:2.EzPeer"
+  private static let linkOurs = "link-ours"
+  private static let linkPeer = "link-peer"
+
+  private static let leaveBody = #"{"group_id":"\#(chat)","erase":true}"#
+  private static let removeBody = #"{"group_id":"\#(chat)","did":"m1"}"#
+
+  private let db: TestDatabase
+  private let effects = EffectLog()
+  private let applier: SyncApplier
+  private let store: SyncStore
+
+  init() async throws {
+    db = try TestDatabase()
+    store = SyncStore(database: db.database)
+    let clock = ManualClock(wallMillis: 10_000)
+    let transaction = GRDBTransactionRunner(database: db.database)
+    let control = MessageControlRepositoryImpl(
+      messageStore: db.messages, conversationStore: db.conversations,
+      groupPendingFrameStore: GroupPendingFrameStore(database: db.database),
+      contactStore: db.contacts, groupMemberStore: db.groupMembers, transaction: transaction,
+      clock: clock)
+    let deletion = MessageDeletionRepositoryImpl(
+      messageStore: db.messages, attachmentStore: db.attachments,
+      conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      outgoingAttachments: FakeOutgoingAttachments(), transaction: transaction, clock: clock,
+      deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+      log: RecordingLogSink().log(.persistence))
+    let outbox = SyncOutbox(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
+    let relay = StaleListRelay(
+      devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
+      outbox: outbox, oweList: { _, _, _ in }, clock: clock)
+    let log = effects
+    applier = SyncApplier(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,
+      transaction: transaction, control: control, deletion: deletion,
+      effects: SyncEffects(
+        readvertise: { log.add("readvertise \($0)") },
+        inbound: { log.add("inbound \($0)") },
+        currentLevel: { .tor },
+        applySettings: { name, level in
+          log.add("settings \(name ?? "-") \(level?.rawValue ?? "-")")
+        },
+        linking: { item, _ in
+          if case .linking(let kind, _) = item { log.add("linking \(kind.rawValue)") }
+        },
+        deleteChat: { log.add("deleteChat \($0)") },
+        leaveGroup: { log.add("leaveGroup \($0) erase=\($1)") },
+        removeMember: { log.add("removeMember \($0) \($1)") },
+        storeAttachment: { conv, did, wireId, _, bytes, _ in
+          log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
+        },
+        readElsewhere: { log.add("readElsewhere") },
+        noteToSelf: { "note-1" }),
+      relay: relay, clock: clock)
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: Self.linkOurs,
+        linkPeerDid: Self.linkPeer))
+    try await db.insert(
+      conversationRecord(
+        id: Self.chat,
+        participants: [
+          participant(Self.ours, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.peer, "Ana", isCurrentUser: false),
+        ], unreadCount: 2, timestamp: 100))
+  }
+
+  private func apply(_ items: [SyncItem], from: String = linkPeer) async throws {
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf(items, from: from, to: Self.linkOurs))
+  }
+
+  private func inner(_ id: String, _ type: DIDCommType, _ body: String, at: Int64 = 500)
+    -> JSONObject
+  {
+    SyncInner.inner(id: id, type: type.rawValue, body: body, createdTime: at)
+  }
+
+  private func incoming(_ id: String, at: Int64) async throws {
+    try await db.store(message(id, in: Self.chat, from: Self.peer, at: at, status: .delivered))
+  }
+
+  @Test("a note's sent text is filed in this device's own note, and its delete removes it")
+  func noteSentAndDeleted() async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "note-1", type: .noteToSelf,
+        participants: [participant(Conversation.noteToSelfUserId, "", isCurrentUser: true)]))
+    try await apply([
+      .sent(conv: Conversation.noteToSelfSyncId, inner: inner("w1", .basicMessage, "milk", at: 900))
+    ])
+
+    let row = try #require(
+      try await db.messages.findBySenderAndWireId(
+        senderDid: Conversation.noteToSelfUserId, wireId: "w1"))
+    #expect(row.conversationId == "note-1" && row.content == "milk" && row.fromSync)
+
+    try await apply([.localDelete(conv: Conversation.noteToSelfSyncId, ids: ["w1"])])
+    #expect(
+      try await db.messages.findBySenderAndWireId(
+        senderDid: Conversation.noteToSelfUserId, wireId: "w1") == nil)
+  }
+
+  @Test("a sent text is filed as ours and sent, with no unread")
+  func sentText() async throws {
+    let item = SyncItem.sent(
+      conv: Self.chat, inner: inner("w1", .basicMessage, "hello", at: 900))
+    try await apply([item])
+    try await apply([item])
+
+    let row = try #require(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1"))
+    #expect(row.status == MessageStatus.sent.rawValue && row.content == "hello")
+    #expect(row.timestamp == 900)
+    #expect(try await db.conversations.getConversationById(Self.chat)?.unreadCount == 2)
+  }
+
+  @Test("a sent text filed here is marked as copied, so what it writes itself is told apart")
+  func sentCopyIsMarked() async throws {
+    try await apply([
+      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, "hello", at: 900))
+    ])
+
+    let row = try #require(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1"))
+    #expect(row.fromSync)
+    #expect(
+      try await db.messages.getOwnMessagesSince(
+        conversationId: Self.chat, peerDid: Self.peer, statuses: ["sent"], after: 0, leftAfter: 0,
+        heldStatuses: [], heldAfter: 0, limit: 10
+      ).isEmpty)
+  }
+
+  @Test("a sent frame of the chat, a group action or an attachment reaches its own effect")
+  func sentOtherTypes() async throws {
+    try await apply([
+      .sent(conv: Self.chat, inner: inner("c1", .chatDelete, "{}")),
+      .sent(conv: Self.chat, inner: inner("a1", .attachment, #"{"items":[]}"#)),
+      .sent(conv: Self.chat, inner: inner("g1", .groupLeave, Self.leaveBody)),
+      .sent(conv: Self.chat, inner: inner("g3", .groupLeave, #"{"group_id":"other"}"#)),
+    ])
+
+    #expect(
+      effects.events == [
+        "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true",
+        "leaveGroup \(Self.chat) erase=true",
+      ])
+  }
+
+  @Test("a group-remove is applied only when our main device sent it")
+  func groupRemoveMainOnly() async throws {
+    let removal = SyncItem.sent(conv: Self.chat, inner: inner("g2", .groupRemove, Self.removeBody))
+    try await apply([removal])
+    #expect(effects.events.isEmpty)
+
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
+        linkPeerDid: "m-peer"))
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf([removal], from: "m-peer", to: "m-ours"))
+    #expect(effects.events == ["removeMember \(Self.chat) m1"])
+  }
+
+  @Test("a sent reaction is applied as ours")
+  func sentReaction() async throws {
+    try await incoming("m1", at: 400)
+    let body =
+      #"{"id":"m1","from":"\#(Self.peer)","emoji":"👍","at":600}"#
+    try await apply([.sent(conv: Self.chat, inner: inner("r1", .reaction, body))])
+
+    let reaction = try await db.messages.getReaction(messageId: "m1", reactorDid: Self.ours)
+    #expect(reaction?.emoji == "👍")
+  }
+
+  @Test("a read marker marks the incoming messages up to it and recounts the chat")
+  func read() async throws {
+    try await incoming("m1", at: 400)
+    try await incoming("m2", at: 800)
+    try await apply([.read(conv: Self.chat, until: 500)])
+
+    #expect(try await db.messages.getMessageById("m1")?.status == MessageStatus.read.rawValue)
+    #expect(try await db.messages.getMessageById("m2")?.status == MessageStatus.delivered.rawValue)
+    #expect(try await db.conversations.getConversationById(Self.chat)?.unreadCount == 1)
+    #expect(effects.events == ["readElsewhere"])
+  }
+
+  @Test("a conv state with a higher rev wins and one that is not higher changes nothing")
+  func conv() async throws {
+    try await apply([
+      .conv(
+        SyncConversationState(
+          conv: Self.chat, rev: 5, muteUntil: .max, pinned: true, blocked: false, nickname: "Ani"))
+    ])
+    var row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.mutedUntil == .max && row.isPinned)
+    #expect(effects.events == ["readvertise \(Self.chat)"])
+
+    try await apply([.conv(SyncConversationState(conv: Self.chat, rev: 5, muteUntil: 0))])
+    try await apply([.conv(SyncConversationState(conv: Self.chat, rev: 4, muteUntil: 0))])
+    row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.mutedUntil == .max && row.isPinned)
+
+    try await apply([
+      .conv(SyncConversationState(conv: Self.chat, rev: 6, archived: true, blocked: true))
+    ])
+    row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.isArchived && !row.isPinned && row.blocked && row.mutedUntil == nil)
+  }
+
+  @Test("settings take the name and a raised level, never a lower one")
+  func settings() async throws {
+    try await apply([.settings(SyncSettingsState(rev: 3, name: "Ana", level: "maximum"))])
+    try await apply([.settings(SyncSettingsState(rev: 4, name: "Bo", level: "standard"))])
+    try await apply([.settings(SyncSettingsState(rev: 4, name: "Cy", level: "maximum"))])
+    try await apply([.settings(SyncSettingsState(rev: 5, name: "  ", level: nil))])
+
+    #expect(effects.events == ["settings Ana maximum", "settings Bo -"])
+  }
+
+  @Test("local-delete removes the messages here and nothing else")
+  func localDelete() async throws {
+    try await db.store(
+      message("m1", in: Self.chat, from: Self.peer, at: 400, status: .delivered).with(wireId: "w1"))
+    try await db.store(
+      message("m2", in: Self.chat, from: Self.peer, at: 410, status: .delivered).with(wireId: "w2"))
+    try await apply([.localDelete(conv: Self.chat, ids: ["w1", "missing"])])
+
+    #expect(try await db.messages.getMessageById("m1") == nil)
+    #expect(try await db.messages.getMessageById("m2") != nil)
+  }
+
+  @Test("a recv of a peer message goes through the handlers; a stranger's does not")
+  func recv() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
+        linkPeerDid: "m-peer"))
+    let relayed = inner("m1", .basicMessage, "hi", at: 700)
+    let recv = SyncItem.recv(conv: Self.chat, from: Self.peer, receivedAt: 700, inner: relayed)
+    let stranger = SyncItem.recv(
+      conv: Self.chat, from: "did:peer:2.EzNobody", receivedAt: 700, inner: relayed)
+    let kind = SyncItem.recv(
+      conv: Self.chat, from: Self.peer, receivedAt: 700, inner: inner("m2", .groupLeave, "{}"))
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf([recv, stranger, kind], from: "m-peer", to: "m-ours"))
+
+    #expect(effects.events.count == 1)
+    #expect(effects.events.first?.hasPrefix("inbound ") == true)
+    #expect(effects.events.first?.contains(Self.peer) == true)
+  }
+
+  @Test("a frame from a DID that is no own device changes nothing")
+  func strangerFrame() async throws {
+    try await apply(
+      [.sent(conv: Self.chat, inner: inner("w1", .basicMessage, "hello"))], from: "somebody")
+
+    #expect(try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1") == nil)
+  }
+
+  // MARK: - Main device replaced
+
+  private static let mainOurs = "main-ours"
+  private static let mainPeer = "main-peer"
+
+  /// This device is a linked one: its main device is `m1`, which sends over its own link pair.
+  private func givenMainReplaced() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "m1", name: "phone", platform: "android", main: true, linkOurDid: Self.mainOurs,
+        linkPeerDid: Self.mainPeer))
+    #expect(
+      try await db.deviceStore.markMainReplaced(
+        ourLinkDid: Self.mainOurs, mainLinkDid: Self.mainPeer))
+  }
+
+  private func fromMain(_ items: [SyncItem]) async throws {
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf(items, from: Self.mainPeer, to: Self.mainOurs))
+  }
+
+  @Test("a replaced main device is read for nothing, unlink and account-delete included")
+  func replacedMainIsDropped() async throws {
+    try await givenMainReplaced()
+
+    try await fromMain([
+      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, "hello", at: 900)),
+      LinkItems.bare(.unlink), LinkItems.bare(.accountDelete),
+    ])
+
+    #expect(effects.events.isEmpty)
+    #expect(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1") == nil)
+  }
+
+  @Test("once the person confirms, the main device is read again")
+  func confirmedMainIsRead() async throws {
+    try await givenMainReplaced()
+    let leaver = RecordingLeaver()
+    let replacement = MainReplacement(store: db.deviceStore, leaver: leaver)
+    #expect(await replacement.isPending())
+
+    await replacement.confirm()
+    try await fromMain([LinkItems.bare(.unlink)])
+
+    #expect(!(await replacement.isPending()))
+    #expect(effects.events == ["linking unlink"])
+    #expect(leaver.count == 0)
+  }
+
+  @Test("leaving from the prompt closes this device's accounts")
+  func leavingFromThePrompt() async throws {
+    try await givenMainReplaced()
+    let leaver = RecordingLeaver()
+
+    await MainReplacement(store: db.deviceStore, leaver: leaver).unlink()
+
+    #expect(leaver.count == 1)
+  }
+
+  @Test("an item this sender may not send is dropped and the rest of the frame is applied")
+  func mayNotSend() async throws {
+    try await apply([
+      .recv(
+        conv: Self.chat, from: Self.peer, receivedAt: 1, inner: inner("m1", .basicMessage, "x")),
+      .read(conv: Self.chat, until: 1_000),
+    ])
+
+    #expect(effects.events == ["readElsewhere"])
+  }
+}
+
+/// A `DeviceLeaver` that counts the times it was asked to leave.
+final class RecordingLeaver: DeviceLeaver {
+  private let times = OSAllocatedUnfairLock(initialState: 0)
+
+  var count: Int { times.withLock { $0 } }
+
+  func leave() async { times.withLock { $0 += 1 } }
+}
+
+/// What the effects of a `SyncApplier` were asked to do.
+final class EffectLog: Sendable {
+  private let lines = OSAllocatedUnfairLock(initialState: [String]())
+
+  func add(_ line: String) { lines.withLock { $0.append(line) } }
+
+  var events: [String] { lines.withLock { $0 } }
+}
+
+extension Message {
+  fileprivate func with(wireId: String) -> Message {
+    var copy = self
+    copy.wireId = wireId
+    return copy
+  }
+}

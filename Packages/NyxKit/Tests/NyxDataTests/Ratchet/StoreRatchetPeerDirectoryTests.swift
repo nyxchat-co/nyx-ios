@@ -1,0 +1,177 @@
+import Foundation
+import GRDB
+import NyxDomain
+import NyxProtocol
+import NyxSecurity
+import Testing
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// `StoreRatchetPeerDirectory.haveUntil()`: the `have_until` of a restore is the reach of the
+/// archive that was restored, recorded once (`RestoredHistory`), and no live value that later
+/// sends and receipts advance: nyx-android's `RoomRatchetPeerDirectory` after e7b37cf.
+@Suite(.timeLimit(.minutes(1)))
+struct StoreRatchetPeerDirectoryTests {
+  private let storage: TestDatabase
+
+  init() throws {
+    storage = try TestDatabase()
+  }
+
+  private func directory(_ history: FixedRestoredHistory) -> StoreRatchetPeerDirectory {
+    StoreRatchetPeerDirectory(
+      conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+      messageStore: MessageStore(database: storage.database), history: history,
+      devices: storage.devices)
+  }
+
+  @Test("the have_until is the archive's reach, whatever the newest message is now")
+  func haveUntilIsTheArchivesReach() async throws {
+    // A message sent after the restore is newer than the archive: told so, a peer would never
+    // resend what the lost phone missed
+    try await storage.insert(
+      conversationRecord(
+        id: "c-1",
+        participants: [
+          participant("did:peer:2.Me", "Me", isCurrentUser: true),
+          participant("did:peer:2.Bob", "Bob", isCurrentUser: false),
+        ]))
+    try await MessageStore(database: storage.database).insertNewMessage(
+      MessageRecord(
+        id: "after", wireId: "after", conversationId: "c-1", senderId: "did:peer:2.Me",
+        content: "sent after the restore", timestamp: 9_000, status: "SENT", type: "TEXT"))
+
+    #expect(try await directory(FixedRestoredHistory(2_000)).haveUntil() == 2_000)
+  }
+
+  @Test(
+    "an archive that held no message says so with zero, and a device that never restored with nil")
+  func zeroAndNil() async throws {
+    #expect(try await directory(FixedRestoredHistory(0)).haveUntil() == 0)
+    #expect(try await directory(FixedRestoredHistory(nil)).haveUntil() == nil)
+  }
+
+  @Test("a history that cannot be read throws, and is never nil")
+  func unreadableHistoryThrows() async throws {
+    let history = FixedRestoredHistory(2_000)
+    history.makeUnreadable()
+
+    await #expect(throws: (any Error).self) { try await directory(history).haveUntil() }
+  }
+
+  @Test("our root and a device of ours are a known pair, our root and a stranger are not")
+  func ownDeviceMailboxPairIsKnown() async throws {
+    _ = try await storage.deviceStore.apply(
+      DeviceListRecord(rootDid: "did:peer:2.Me", own: true, version: 1, tag: "t", blob: Data()),
+      devices: [
+        DeviceRecord(
+          rootDid: "did:peer:2.Me", deviceDid: "did:peer:2.MeLaptop",
+          ik: Data(repeating: 1, count: 32))
+      ], now: 1)
+    let directory = directory(FixedRestoredHistory(nil))
+
+    #expect(
+      try await directory.isKnownPeer(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.MeLaptop"))
+    #expect(
+      try await directory.isKnownPeer(ourDid: "did:peer:2.MeLaptop", peerDid: "did:peer:2.Me"))
+    #expect(
+      try await !directory.isKnownPeer(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Stranger"))
+  }
+
+  @Test("the main device has no device row: its own root pairs with itself once it holds its list")
+  func mainDeviceOwnRootPair() async throws {
+    let directory = directory(FixedRestoredHistory(nil))
+    #expect(try await !directory.isKnownPeer(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Me"))
+
+    _ = try await storage.deviceStore.apply(
+      DeviceListRecord(rootDid: "did:peer:2.Me", own: true, version: 1, tag: "t", blob: Data()),
+      devices: [], now: 1)
+
+    #expect(try await directory.isKnownPeer(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Me"))
+    #expect(
+      try await !directory.isKnownPeer(ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Stranger"))
+  }
+
+  @Test("a peer that restored its device gets a line in its chat and loses the verified flag")
+  func peerRestoredDevice() async throws {
+    try await storage.insert(
+      conversationRecord(
+        id: "c-1",
+        participants: [
+          participant("did:peer:2.Me", "Me", isCurrentUser: true),
+          participant("did:peer:2.Bob", "Bob", isCurrentUser: false),
+        ]))
+    _ = try await storage.conversations.markVerified(conversationId: "c-1", via: "scan", at: 1)
+
+    try await directory(FixedRestoredHistory(nil)).peerRestoredDevice(
+      ourDid: "did:peer:2.Me", peerDid: "did:peer:2.Bob", at: 5_000)
+
+    let record = try #require(try await storage.conversations.getConversationById("c-1"))
+    #expect(record.verifiedVia == nil)
+    let messages = try await storage.database.read { db in try MessageRecord.fetchAll(db) }
+    #expect(messages.map(\.content) == [SystemLineCodec.restoredContent(did: "did:peer:2.Bob")])
+    #expect(messages.first?.type == "SYSTEM")
+  }
+
+  @Test(
+    "a device DID of the peer or of ours is a known peer through its root, a retired one is not")
+  func knownPeerThroughTheDevices() async throws {
+    try await storage.insert(
+      conversationRecord(
+        id: "c-1",
+        participants: [
+          participant("did:peer:2.Me", "Me", isCurrentUser: true),
+          participant("did:peer:2.Bob", "Bob", isCurrentUser: false),
+        ]))
+    let ik = Data(repeating: 9, count: 32)
+    let list = DeviceListRecord(
+      rootDid: "did:peer:2.Bob", own: false, version: 5, tag: "t", blob: Data())
+    _ = try await storage.deviceStore.apply(
+      list,
+      devices: [DeviceRecord(rootDid: "did:peer:2.Bob", deviceDid: "did:peer:2.BobPhone2", ik: ik)],
+      now: 1)
+    let ours = DeviceListRecord(
+      rootDid: "did:peer:2.Me", own: true, version: 1, tag: "u", blob: Data())
+    _ = try await storage.deviceStore.apply(
+      ours,
+      devices: [
+        DeviceRecord(
+          rootDid: "did:peer:2.Me", deviceDid: "did:peer:2.MeLinked", ik: ik, thisDevice: true)
+      ], now: 1)
+    let peers = directory(FixedRestoredHistory(nil))
+
+    #expect(
+      try await peers.isKnownPeer(ourDid: "did:peer:2.MeLinked", peerDid: "did:peer:2.BobPhone2"))
+
+    let removed = DeviceListRecord(
+      rootDid: "did:peer:2.Bob", own: false, version: 6, tag: "t2", blob: Data())
+    _ = try await storage.deviceStore.apply(removed, devices: [], now: 2)
+
+    #expect(
+      try await !peers.isKnownPeer(ourDid: "did:peer:2.MeLinked", peerDid: "did:peer:2.BobPhone2"))
+  }
+
+  @Test("a pair begins at its oldest message, and a chat with a lifetime counts as old")
+  func pairAge() async throws {
+    for id in ["plain", "timed"] {
+      try await storage.insert(
+        conversationRecord(
+          id: id,
+          participants: [
+            participant("did:peer:2.Me\(id)", "Me", isCurrentUser: true),
+            participant("did:peer:2.Bob\(id)", "Bob", isCurrentUser: false),
+          ], timestamp: 9_000))
+      try await MessageStore(database: storage.database).insertNewMessage(
+        MessageRecord(
+          id: "m-\(id)", wireId: "m-\(id)", conversationId: id, senderId: "did:peer:2.Me\(id)",
+          content: "hi", timestamp: 4_000, status: "SENT", type: "TEXT"))
+    }
+    try await storage.execute("UPDATE conversations SET disappear_secs = 3600 WHERE id = 'timed'")
+
+    let since = try await directory(FixedRestoredHistory(nil)).allPeers()
+      .reduce(into: [String: Int64]()) { $0[$1.pair.peerDid] = $1.since }
+
+    #expect(since == ["did:peer:2.Bobplain": 4_000, "did:peer:2.Bobtimed": 0])
+  }
+}

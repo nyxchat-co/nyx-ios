@@ -1,0 +1,312 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+
+@testable import NyxData
+
+/// `sync` at Maximum: a chat's items travel between that chat's own mailboxes of the two devices,
+/// one chat to a frame, and the link pair carries nothing of any chat.
+@Suite(.timeLimit(.minutes(1)))
+struct MailboxSyncTests {
+  private static let ourLink = "did:peer:link-ours"
+  private static let peerLink = "did:peer:link-theirs"
+  private static let inner =
+    #"{"id":"m1","type":"https://didcomm.org/basicmessage/2.0/message","body":{"content":"hi"},"created_time":5}"#
+
+  /// The mailbox pair of each chat that has one, and our root of a chat when a frame names it.
+  private struct Routes: SyncRoutes {
+    var pairs: [String: (our: String, peer: String)] = [:]
+    var roots: [String: String] = [:]
+    var peers: [String: String] = [:]
+
+    func perConversation() async -> Bool { true }
+
+    func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
+      our: String, peer: String
+    )? { pairs[conversationId] }
+
+    func conversation(from: String, to: String) async -> String? {
+      from == to ? roots[from] : nil
+    }
+
+    func conversation(ofPeer peerDid: String) async -> String? { peers[peerDid] }
+  }
+
+  private let db: TestDatabase
+  private let wire = ScriptedControlWire()
+  private let store: SyncStore
+  private let clock = ManualClock(wallMillis: 10_000)
+
+  init() throws {
+    db = try TestDatabase()
+    store = SyncStore(database: db.database)
+  }
+
+  private func outbox(_ routes: any SyncRoutes) -> SyncOutbox {
+    SyncOutbox(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      contacts: db.contacts, wire: wire, routes: routes, clock: clock)
+  }
+
+  private func pairWith(main: Bool) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: main, linkOurDid: Self.ourLink,
+        linkPeerDid: Self.peerLink))
+  }
+
+  private func chat(_ id: String, ours: String = "did:peer:2.EzMe") async throws {
+    try await db.insert(
+      conversationRecord(
+        id: id,
+        participants: [
+          participant(ours, "Me", isCurrentUser: true),
+          participant("did:peer:2.Ez\(id)", "Ana", isCurrentUser: false),
+        ]))
+  }
+
+  /// Waits for the send a recording kicks off in the background.
+  private func settled(_ done: () -> Bool) async {
+    for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+  }
+
+  private func listsOf(_ roots: [String]) -> SyncItem {
+    LinkItems.lists(
+      OwnLists(lists: roots.map { OwnList(root: $0, blob: Data([1, 2, 3])) }, spares: []))
+  }
+
+  @Test("a chat's items leave on that chat's own mailboxes, one chat to a frame")
+  func oneChatToAFrame() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    try await chat("c2")
+    let outbox = outbox(
+      Routes(pairs: [
+        "c1": ("did:mb:ours1", "did:mb:theirs1"), "c2": ("did:mb:ours2", "did:mb:theirs2"),
+      ]))
+
+    await outbox.sent(conversationId: "c1", inner: Self.inner)
+    await settled { wire.sent.count == 1 }
+    await outbox.read(conversationId: "c2", until: 5)
+    await outbox.flush()
+    await settled { wire.sent.count == 2 }
+
+    let frames = wire.sent
+    #expect(frames.map(\.from) == ["did:mb:ours1", "did:mb:ours2"])
+    #expect(frames.map(\.to) == ["did:mb:theirs1", "did:mb:theirs2"])
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("a frame to a peer releases the items of its chat only, and the pass at connect all")
+  func aFrameReleasesItsOwnChat() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    try await chat("c2")
+    let outbox = outbox(
+      Routes(
+        pairs: [
+          "c1": ("did:mb:ours1", "did:mb:theirs1"), "c2": ("did:mb:ours2", "did:mb:theirs2"),
+        ], peers: ["did:peer:2.Ezc1": "c1", "did:peer:2.Ezc2": "c2"]))
+    await outbox.read(conversationId: "c1", until: 5)
+    await outbox.read(conversationId: "c2", until: 6)
+    await outbox.localDelete(conversationId: "c2", wireIds: ["m1"])
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(wire.sent.isEmpty, "nothing leaves without a frame of the person")
+
+    outbox.frameWent(to: "did:peer:2.Ezc1")
+    await settled { wire.sent.count == 1 }
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(wire.sent.map(\.from) == ["did:mb:ours1"])
+    #expect(try await store.pending(deviceId: "d1").map(\.conversationId) == ["c2", "c2"])
+
+    await outbox.flush()
+    #expect(wire.sent.map(\.from) == ["did:mb:ours1", "did:mb:ours2"])
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("a frame to a DID no chat has releases nothing at Maximum")
+  func aStrangerFrameReleasesNothing() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+    await outbox.read(conversationId: "c1", until: 5)
+
+    outbox.frameWent(to: "did:peer:2.Ezstranger")
+    try await Task.sleep(for: .milliseconds(200))
+
+    #expect(wire.sent.isEmpty)
+  }
+
+  @Test("an item of a chat with no mailbox pair yet waits, and a relayed message is dropped")
+  func waitsForTheMailboxes() async throws {
+    try await pairWith(main: true)
+    try await chat("c1")
+    let outbox = outbox(Routes())
+
+    await outbox.sent(conversationId: "c1", inner: Self.inner)
+    await outbox.relay(
+      conversationId: "c1", from: "did:peer:2.Ezc1", receivedAt: 2,
+      inner: try JSONObject(parsing: Self.inner))
+    try await Task.sleep(for: .milliseconds(300))
+    await outbox.flush()
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["sent"])
+  }
+
+  @Test("the lists of two roots go as one frame each on the link pair")
+  func listsSplitPerRoot() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes())
+
+    await outbox.queueLinking(listsOf(["did:peer:r1", "did:peer:r2"]))
+
+    #expect(wire.sent.count == 2)
+    #expect(wire.sent.allSatisfy { $0.from == Self.ourLink && $0.to == Self.peerLink })
+    #expect(
+      wire.sent[0].envelope.contains("did:peer:r1")
+        && !wire.sent[0].envelope.contains("did:peer:r2"))
+    #expect(
+      wire.sent[1].envelope.contains("did:peer:r2")
+        && !wire.sent[1].envelope.contains("did:peer:r1"))
+  }
+
+  // MARK: - Applying
+
+  private func applier(_ routes: any SyncRoutes, log: EffectLog) -> SyncApplier {
+    let transaction = GRDBTransactionRunner(database: db.database)
+    let control = MessageControlRepositoryImpl(
+      messageStore: db.messages, conversationStore: db.conversations,
+      groupPendingFrameStore: GroupPendingFrameStore(database: db.database),
+      contactStore: db.contacts, groupMemberStore: db.groupMembers, transaction: transaction,
+      clock: clock)
+    let deletion = MessageDeletionRepositoryImpl(
+      messageStore: db.messages, attachmentStore: db.attachments,
+      conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      outgoingAttachments: FakeOutgoingAttachments(), transaction: transaction, clock: clock,
+      deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+      log: RecordingLogSink().log(.persistence))
+    let relay = StaleListRelay(
+      devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
+      outbox: outbox(routes), oweList: { _, _, _ in }, clock: clock)
+    return SyncApplier(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,
+      transaction: transaction, control: control, deletion: deletion,
+      effects: SyncEffects(
+        readvertise: { _ in }, inbound: { _ in }, currentLevel: { .tor },
+        applySettings: { name, _ in log.add("settings \(name ?? "-")") },
+        readElsewhere: { log.add("read") }),
+      relay: relay, routes: routes, clock: clock)
+  }
+
+  private func frame(_ items: [SyncItem], from: String, to: String) -> String {
+    SyncBody.frameOf(items, from: from, to: to)
+  }
+
+  @Test("a frame between our devices in a chat applies that chat's items only")
+  func appliesThatChatOnly() async throws {
+    try await chat("c1", ours: "did:peer:root1")
+    try await chat("c2")
+    let log = EffectLog()
+    let applier = applier(Routes(roots: ["did:peer:root1": "c1"]), log: log)
+
+    try await applier.applySync(
+      messageJson: frame(
+        [
+          .read(conv: "c1", until: 9), .read(conv: "c2", until: 9),
+          .settings(SyncSettingsState(rev: 1, name: "x")),
+        ], from: "did:peer:root1", to: "did:peer:root1"))
+
+    #expect(log.events == ["read"])
+  }
+
+  @Test("a frame on a chat's mailboxes from a replaced main device applies nothing")
+  func replacedMainIsDroppedOnAMailbox() async throws {
+    try await pairWith(main: true)
+    #expect(
+      try await db.deviceStore.markMainReplaced(
+        ourLinkDid: Self.ourLink, mainLinkDid: Self.peerLink))
+    try await chat("c1", ours: "did:peer:root1")
+    let log = EffectLog()
+    let applier = applier(Routes(roots: ["did:peer:root1": "c1"]), log: log)
+
+    try await applier.applySync(
+      messageJson: frame(
+        [.read(conv: "c1", until: 9)], from: "did:peer:root1", to: "did:peer:root1"))
+
+    #expect(log.events.isEmpty)
+  }
+
+  @Test("a frame from a DID that is neither a link pair nor our own root in a chat applies nothing")
+  func appliesNothingFromStrangers() async throws {
+    try await chat("c1", ours: "did:peer:root1")
+    let log = EffectLog()
+    let applier = applier(Routes(roots: ["did:peer:root1": "c1"]), log: log)
+
+    try await applier.applySync(
+      messageJson: frame(
+        [.read(conv: "c1", until: 9)], from: "did:peer:stranger", to: "did:peer:stranger"))
+    try await applier.applySync(
+      messageJson: frame(
+        [.read(conv: "c1", until: 9)], from: "did:peer:root1", to: "did:peer:other"))
+
+    #expect(log.events.isEmpty)
+  }
+
+  // MARK: - The routes of the app
+
+  @Test("the main device speaks as the root to the device DID the other device minted for it")
+  func mainDevicePair() async throws {
+    try await chat("c1", ours: "did:peer:root1")
+    try await pairWith(main: false)
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:root1", deviceDid: "did:mb:phone1", ik: Data(count: 32),
+        ownerDeviceId: "d1"))
+    let routes = MailboxSyncRoutes(
+      anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+    let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
+
+    let pair = try await routes.pair(of: device, conversationId: "c1")
+
+    #expect(pair?.our == "did:peer:root1" && pair?.peer == "did:mb:phone1")
+    #expect(try await routes.pair(of: device, conversationId: "none") == nil)
+    #expect(await routes.conversation(from: "did:peer:root1", to: "did:peer:root1") == "c1")
+  }
+
+  @Test("a linked device speaks as its own DID of the chat to the root")
+  func linkedDevicePair() async throws {
+    try await chat("c1", ours: "did:peer:root1")
+    try await pairWith(main: true)
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:root1", deviceDid: "did:mb:phone1", ik: Data(count: 32),
+        thisDevice: true))
+    let routes = MailboxSyncRoutes(
+      anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+    let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
+
+    let pair = try await routes.pair(of: device, conversationId: "c1")
+
+    #expect(pair?.our == "did:mb:phone1" && pair?.peer == "did:peer:root1")
+  }
+
+  @Test("with the mode off nothing travels per chat")
+  func modeOff() async {
+    let routes = MailboxSyncRoutes(
+      anonymity: FixedAnonymity(isOn: false), store: db.deviceStore,
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+
+    #expect(await !routes.perConversation())
+    #expect(await routes.conversation(from: "a", to: "a") == nil)
+  }
+}

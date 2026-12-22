@@ -1,0 +1,32 @@
+# Xcode
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xcresult
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Python
+__pycache__/
+
+# Navia: scripts/navia/fetch.sh installs the XCFrameworks and the Swift bindings of one build and
+# records them in Vendor/Navia/navia.installed, none of which is committed, and pins the build in
+# Vendor/Navia/navia.lock, which is committed.
+/Vendor/Navia/*
+!/Vendor/Navia/navia.lock
+/Packages/NaviaBindings/Sources/Navia/navia_core.swift
+/Packages/NaviaBindings/Sources/NaviaTor/navia_tor.swift
+
+*.xcframework
+*.xcframework.zip
+
+# macOS
+.DS_Store
+
+# The mediator of this checkout's builds, which Config/Base.xcconfig includes; see
+# Config/Mediator.xcconfig.example.
+/Config/Mediator.xcconfig

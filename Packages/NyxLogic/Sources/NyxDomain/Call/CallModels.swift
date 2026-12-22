@@ -1,0 +1,328 @@
+import NyxCallProtocol
+import NyxL10n
+
+/// The other side of a call: the `ACTIVE` `DIRECT` conversation it runs in, with the two pairwise
+/// DIDs the signals travel between (`docs/protocols/calls.md`, "The call protocol
+/// `navia-call/1.0`").
+public struct CallPeer: Sendable, Hashable {
+  public let conversationID: String
+  /// Our DID in the conversation: `from` of what we send, `to[0]` of what we receive.
+  public let ourDid: String
+  /// The peer's DID: `next` of a relay, `from` of what we receive.
+  public let peerDid: String
+  /// The contact's name, for the screens; never on the wire.
+  public let displayName: String
+  /// The picture the contact set, nil when there is none.
+  public let picture: AttachmentImageRef?
+
+  public init(
+    conversationID: String, ourDid: String, peerDid: String, displayName: String,
+    picture: AttachmentImageRef? = nil
+  ) {
+    self.conversationID = conversationID
+    self.ourDid = ourDid
+    self.peerDid = peerDid
+    self.displayName = displayName
+    self.picture = picture
+  }
+}
+
+public enum CallDirection: String, Sendable, Hashable {
+  case outgoing = "OUTGOING"
+  case incoming = "INCOMING"
+}
+
+/// How a call ended, as the log files it (`docs/protocols/calls.md`, "On the device").
+public enum CallOutcome: String, Sendable, Hashable, CaseIterable {
+  case inProgress = "IN_PROGRESS"
+  case answered = "ANSWERED"
+  case missed = "MISSED"
+  case declined = "DECLINED"
+  case cancelled = "CANCELLED"
+  case failed = "FAILED"
+  case busy = "BUSY"
+
+  /// The outcome `rawValue` names; an unknown text reads as `failed`.
+  public static func read(_ rawValue: String) -> CallOutcome {
+    CallOutcome(rawValue: rawValue) ?? .failed
+  }
+
+  /// The text the call log shows, as Signal does: a call nobody took, or one that failed or was
+  /// cancelled, reads "Unanswered" when we placed it and "Missed call" when it rang here. The
+  /// end-of-call screen keeps the specific reason.
+  public func logKey(direction: CallDirection) -> L10nKey {
+    switch self {
+    case .declined: .callLogDeclined
+    case .busy: .callLogBusy
+    case .missed, .cancelled, .failed: direction == .incoming ? .callLogMissed : .callLogUnanswered
+    case .answered, .inProgress: direction == .incoming ? .callLogIncoming : .callLogOutgoing
+    }
+  }
+}
+
+/// Where a call is (`docs/protocols/calls.md`, "State machine").
+public enum CallPhase: Sendable, Hashable {
+  case idle
+  /// Outgoing: waiting for the TURN grant and the local description.
+  case preparing
+  /// Outgoing: the offer is relayed and the ring timer runs.
+  case offered
+  /// A push-woken generic ring: no keys, nothing known about the caller.
+  case pendingUnlock
+  /// The PIN is being asked for.
+  case unlocking
+  /// Keys are open, the socket is dialled and the call lane is being drained.
+  case fetching
+  /// An offer is held and rings; generic or named (`CallState.isNamed`).
+  case ringing
+  /// Accepted: grant, answer and the relay of the answer.
+  case accepting
+  case connecting
+  case active
+  case reconnecting
+  /// Terminal; the outcome and the reason are in `CallState`.
+  case ended
+}
+
+/// A second valid offer while a call is not terminal (`docs/protocols/calls.md`, "State machine"):
+/// shown with Decline and End and answer, and never answered or declined on its own.
+public struct WaitingCall: Sendable, Hashable {
+  public let callID: String
+  public let peer: CallPeer
+  public let media: Set<CallMedia>
+
+  public init(callID: String, peer: CallPeer, media: Set<CallMedia>) {
+    self.callID = callID
+    self.peer = peer
+    self.media = media
+  }
+}
+
+/// What the call screens and the system call surface read: the one call of the device.
+public struct CallState: Sendable, Hashable {
+  public var phase: CallPhase = .idle
+  public var callID: String?
+  public var direction: CallDirection = .outgoing
+  /// Nil on a generic ring, which names no one.
+  public var peer: CallPeer?
+  /// What the call carries; audio at least.
+  public var media: Set<CallMedia> = [.audio]
+  /// False on a generic ring: the screen and the system surface show "Nyx" and no one else.
+  public var isNamed = false
+  /// Set once the call is `ended`.
+  public var outcome: CallOutcome?
+  public var endReason: EndReason?
+  /// Why a call could not start or continue, for the ended screen.
+  public var failure: CallFailure?
+  /// The monotonic time (ms) the call connected, for the duration.
+  public var connectedAtMs: Int64?
+  public var waiting: WaitingCall?
+  /// True once the remote side sends video.
+  public var remoteVideo = false
+  /// True while the peer says its picture is a screen, which is then drawn whole and can be zoomed.
+  public var remoteScreenSharing = false
+
+  public init() {}
+
+  public var isNonTerminal: Bool { phase != .idle && phase != .ended }
+
+  /// The peer of this call when it is not over and its DIDs are `peerDid` and `ourDid`. The signals
+  /// of a live call keep the DIDs it started with, which no chat names once either end has moved.
+  public func liveCall(from peerDid: String, to ourDid: String) -> CallPeer? {
+    guard isNonTerminal, let peer, peer.peerDid == peerDid, peer.ourDid == ourDid else {
+      return nil
+    }
+    return peer
+  }
+
+  /// Whether the call keeps the app lock's close of the session back (`docs/protocols/calls.md`,
+  /// "On the device"): the engaged phases, which are also `preparing` and `offered`. A ringing
+  /// call, one that waits for the PIN and an ended one hold nothing.
+  public var holdsLockClose: Bool {
+    switch phase {
+    case .preparing, .offered: true
+    default: isEngaged
+    }
+  }
+
+  public var isEngaged: Bool {
+    switch phase {
+    case .accepting, .connecting, .active, .reconnecting: true
+    default: false
+    }
+  }
+}
+
+/// One row of the visible call log (`docs/protocols/calls.md`, "On the device").
+public struct CallLogEntry: Sendable, Hashable, Identifiable {
+  public let callID: String
+  public let conversationID: String
+  public let direction: CallDirection
+  public let media: Set<CallMedia>
+  public let outcome: CallOutcome
+  /// Local wall clock, display and pruning only, never on the wire.
+  public let createdAt: Int64
+  public let connectedAt: Int64?
+  public let endedAt: Int64?
+
+  public var id: String { callID }
+
+  public init(
+    callID: String, conversationID: String, direction: CallDirection, media: Set<CallMedia>,
+    outcome: CallOutcome, createdAt: Int64, connectedAt: Int64?, endedAt: Int64?
+  ) {
+    self.callID = callID
+    self.conversationID = conversationID
+    self.direction = direction
+    self.media = media
+    self.outcome = outcome
+    self.createdAt = createdAt
+    self.connectedAt = connectedAt
+    self.endedAt = endedAt
+  }
+}
+
+/// The call log and the dedupe set (`docs/protocols/calls.md`, "State machine"): the `calls` and
+/// `call_seen` tables.
+public protocol CallStore: Sendable {
+  /// Writes or replaces the row of `entry.callID`.
+  func file(_ entry: CallLogEntry) async throws
+
+  /// The visible log, newest first, for the Calls tab.
+  func observeLog() -> AsyncStream<[CallLogEntry]>
+
+  /// The log of one conversation, newest first, for its thread.
+  func log(conversationID: String) async throws -> [CallLogEntry]
+
+  /// Remembers `callID` for 30 days; `ended` once an end, a glare loss or a local terminal state
+  /// is recorded.
+  func markSeen(callID: String, ended: Bool) async throws
+
+  /// The call ids seen and not expired, with their `ended` flag.
+  func seen() async throws -> [String: Bool]
+
+  /// The calls a process death left `IN_PROGRESS`: the rows an engaged call writes when it begins
+  /// and replaces when it ends.
+  func inProgress() async throws -> [CallLogEntry]
+
+  /// The peer of an `ACTIVE` `DIRECT` conversation to send a signal to, or nil for any other.
+  func callPeer(conversationID: String) async throws -> CallPeer?
+
+  /// Whether the conversation is muted now, always or for a time that has not run out.
+  func isMuted(conversationID: String) async -> Bool
+
+  /// Drops visible rows older than 90 days and `call_seen` rows past their expiry.
+  func prune() async throws
+}
+
+/// What the UI asks of the call engine of the app, and what it observes (`docs/protocols/calls.md`,
+/// "On the device").
+public protocol CallsFacade: Sendable {
+  /// The state of the call, the current one first.
+  func observeState() -> AsyncStream<CallState>
+
+  /// Whether a call to `conversationID` can be placed now: `call/2` and `ice-servers/1` listed,
+  /// the conversation `ACTIVE`, `DIRECT` and not blocked, nothing else going on.
+  func observeCallable(conversationID: String) -> AsyncStream<CallAvailability>
+
+  /// Whether `conversationID` is a chat on a mailbox of the maximum anonymity mode.
+  func isMailboxChat(conversationID: String) async -> Bool
+
+  /// The call log, newest first, each with the name of its conversation.
+  func observeLog() -> AsyncStream<[CallLogRow]>
+
+  /// The calls of one conversation, newest first, for its thread.
+  func observeConversationLog(conversationID: String) -> AsyncStream<[CallLogEntry]>
+
+  /// Removes the calls `callIDs` from this device's log; the peer is not told.
+  func deleteCalls(callIDs: [String]) async throws
+  /// Removes every call with `conversationID` from this device's log.
+  func deleteLog(conversationID: String) async throws
+  /// Removes every call the Calls tab lists from this device's log.
+  func clearLog() async throws
+
+  /// `warned` is the person's confirmation of the IP warning for this one start.
+  func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async
+
+  func answer(media: Set<CallMedia>) async
+  /// Whether the call that rings leaves Tor and its IP warning is not accepted yet.
+  func incomingNeedsMailboxWarning() async -> Bool
+  /// Whether the waiting call leaves Tor and its IP warning is not accepted yet.
+  func waitingNeedsMailboxWarning() async -> Bool
+  /// The person accepted the IP warning of the incoming call `callID`, for that call only.
+  func confirmMailboxWarning(callID: String) async
+  /// A chat on a mailbox is on screen or not: its link stays open, and is the one never closed to
+  /// make room, while it is.
+  func setMailboxChatOpen(conversationID: String, open: Bool) async
+  /// The media of an answer the system took for a call whose IP warning waits, or nil.
+  func heldMailboxAnswer() async -> Set<CallMedia>?
+  /// The person cancelled the warning of the held answer: the call is declined.
+  func declineHeldMailboxAnswer() async
+  func decline() async
+  /// The PIN of the call's own step was accepted.
+  func pinEntered() async
+  func declineBusy() async
+  func hangUp() async
+  /// Ends the call, ringing or live, that is with `conversationID`; nothing otherwise.
+  func endCall(withConversation conversationID: String) async
+  func endAndAnswerWaiting() async
+  func declineWaiting() async
+
+  func setMuted(_ muted: Bool) async
+  func setCameraEnabled(_ enabled: Bool) async
+  func flipCamera() async
+  func setSpeaker(_ on: Bool) async
+}
+
+/// Whether the call buttons of a conversation work, and why not (`docs/protocols/calls.md`, "On the
+/// device").
+public enum CallAvailability: Sendable, Hashable {
+  case available
+  /// The mediator lists no `call/2` or `ice-servers/1`: no button.
+  case notOffered
+  /// Not a `DIRECT` and `ACTIVE` conversation: no button.
+  case notCallable
+  /// Another call is going on.
+  case busy
+
+  /// The call's media leaves Tor, on a mailbox or at a level that uses Tor: it works once the
+  /// person accepts, for this call only, that it shows their IP address to the call server.
+  case ipWarning
+
+  /// The button does something when tapped, rather than saying why it cannot.
+  public var buttonWorks: Bool { self == .available || self == .ipWarning }
+}
+
+/// One row of the call log with the name of its conversation.
+public struct CallLogRow: Sendable, Hashable, Identifiable {
+  public let entry: CallLogEntry
+  public let displayName: String
+  /// The conversation is a live direct chat that is not blocked: a call back can be placed.
+  public let isCallable: Bool
+  /// The picture the contact set, nil when there is none.
+  public let picture: AttachmentImageRef?
+
+  public var id: String { entry.callID }
+
+  public init(
+    entry: CallLogEntry, displayName: String, isCallable: Bool, picture: AttachmentImageRef? = nil
+  ) {
+    self.entry = entry
+    self.displayName = displayName
+    self.isCallable = isCallable
+    self.picture = picture
+  }
+}
+
+extension CallsFacade {
+  public func isMailboxChat(conversationID: String) async -> Bool { false }
+  public func incomingNeedsMailboxWarning() async -> Bool { false }
+  public func waitingNeedsMailboxWarning() async -> Bool { false }
+  public func confirmMailboxWarning(callID: String) async {}
+  public func start(conversationID: String, media: Set<CallMedia>) async {
+    await start(conversationID: conversationID, media: media, warned: false)
+  }
+  public func setMailboxChatOpen(conversationID: String, open: Bool) async {}
+  public func heldMailboxAnswer() async -> Set<CallMedia>? { nil }
+  public func declineHeldMailboxAnswer() async {}
+}

@@ -1,0 +1,468 @@
+import CryptoKit
+import Foundation
+import NyxFoundation
+import NyxProtocol
+import os
+
+/// What the main device knows about its account when a link code is read.
+public protocol LinkEnvironment: Sendable {
+  /// The privacy level of the account.
+  func level() async -> PrivacyLevel
+
+  /// Whether the account may have linked devices: it has a subscription, or none is enforced.
+  func subscribed() async -> Bool
+
+  /// The name of this device, which the other end shows.
+  func deviceName() -> String
+
+  /// The platform of this device, as a link code names it.
+  func platform() -> String
+}
+
+/// The wire work of a link pair: its DIDs, its session and its frames.
+public protocol DeviceLinkTransport: Sendable {
+  /// A new DID of ours for a link pair, not yet advertised, or nil when it could not be made. At
+  /// Maximum it is a mailbox of its own, bound to no chat.
+  func mintLinkDid() async -> String?
+
+  /// Advertises `did` as a link DID (`wake: []`), once the row of its pair is stored. False when
+  /// the mediator did not take it. A mailbox is never advertised, and answers true.
+  func advertiseLink(_ did: String) async -> Bool
+
+  /// The pre-key bundle of `ourDid`, its ML-KEM key parked with the mediator for a device that
+  /// scanned the code to start a session from. Nil when it could not be made.
+  func mintLinkBundle(ourDid: String) async -> PeerBundle?
+
+  /// A new DID of ours for the chat `conversation`, advertised as a chat DID, or nil when it could
+  /// not be made or advertised. At Maximum it is a mailbox of that chat, which advertises nothing
+  /// and has no push.
+  func mintDeviceDid(conversation: String) async -> String?
+
+  /// A pre-key bundle of `ourDid` for one peer to start a session from, or nil. Each call is a
+  /// bundle of its own.
+  func mintBundle(ourDid: String) async -> PeerBundle?
+
+  /// Starts the session from `ourDid` to `peerDid` out of `keys` and the ML-KEM key the mediator
+  /// holds for `peerDid`. False when the key is gone, does not match or the session did not start.
+  func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool
+
+  /// Sends the DIDComm document `envelope` over a link pair.
+  func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult
+
+  /// Takes a link DID out of service: no more frames from or to it. A mailbox is closed on the
+  /// mediator later, at its own pace.
+  func retire(ourDid: String, peerDid: String) async
+}
+
+/// The key of the snapshot archive. The archive crosses a ratchet session already, so the key only
+/// has to be the one both ends can make.
+public enum LinkKeys {
+  public static func snapshotKey(nonce: String) -> [UInt8] {
+    Array(SHA256.hash(data: Data("nyx-link-snapshot/v1\u{0}\(nonce)".utf8)))
+  }
+}
+
+/// A list as the core signed it: the blob that travels and its `dl` tag.
+public struct SignedList: Sendable, Equatable, CustomStringConvertible {
+  public let blob: Data
+  public let tag: String
+
+  public init(blob: Data, tag: String) {
+    self.blob = blob
+    self.tag = tag
+  }
+
+  public var description: String { "SignedList([REDACTED])" }
+}
+
+/// The signature of the device lists of our roots, which only the main device holds the keys for.
+public protocol ListSigner: Sendable {
+  /// The list of `root` at `version` naming `devices` (DID and identity key), signed with the
+  /// root's key.
+  func sign(root: String, version: UInt32, devices: [(did: String, ik: Data)]) async throws
+    -> SignedList
+
+  /// The `dl` tag of `blob`.
+  func tag(of blob: Data) async throws -> String
+}
+
+/// What the sync items that belong to calls and payments carry, handed on as they arrive: only the
+/// plumbing is here, the engines that use them come with calls and pay.
+public protocol DeviceTokenHooks: Sendable {
+  /// `tokens` (protocol 7.7): the main device's payment tokens.
+  func tokens(_ body: JSONObject) async
+
+  /// `ring`: the call ring tokens of the main device.
+  func ring(_ body: JSONObject) async
+}
+
+/// Hooks that take nothing, for an install whose calls and payments do not read these items yet.
+public struct NoDeviceTokenHooks: DeviceTokenHooks {
+  public init() {}
+
+  public func tokens(_ body: JSONObject) async {}
+
+  public func ring(_ body: JSONObject) async {}
+}
+
+/// Takes this install out of its account after `unlink` or `account-delete`: closes its own
+/// accounts and wipes.
+public protocol DeviceLeaver: Sendable {
+  func leave() async
+}
+
+/// Takes the `link` and `link-accept` frames of a link pair (protocol 7.6), which arrive beside the
+/// `sync` frames on the same pair.
+public protocol LinkFrameHandler: Sendable {
+  /// `type` is the DIDComm type of the frame, `from` and `to` its DIDs.
+  func take(type: String, from: String, to: String, body: JSONValue?) async throws
+}
+
+/// Tells the other devices of the account that it is being deleted (`sync account-delete`,
+/// protocol 7.7). Only the main device has any to tell.
+public protocol AccountDeleteNotice: Sendable {
+  func send() async
+}
+
+/// What a linked device files when the main device moves a root to a new DID (navia's
+/// `docs/protocol.md`, 7.6, `did-rebind`): the devices, the chat and the lists follow the new root.
+public protocol LinkedRootMover: Sendable {
+  func move(old: String, new: String) async throws
+}
+
+/// How a `take-code` ended on the main device (protocol 7.7, `ask`): the id of the chat it made,
+/// or why it made none.
+public enum TakeCodeOutcome: Sendable, Equatable {
+  case sent(String)
+  /// The text is not a contact's code.
+  case invalid
+  /// A chat with the code's owner exists already; nothing was sent.
+  case known
+  case failed
+}
+
+/// What a linked device may ask the main device to do with a root (protocol 7.7, `ask`). Each
+/// answers nil (or false) when it did not work.
+public protocol RootOps: Sendable {
+  /// A new code to show: the invite a contact scans, as the main device made it.
+  func showCode() async -> String?
+
+  /// Takes the code a contact showed, as a word code or as the text of a QR code or invite link.
+  func takeCode(_ code: String) async -> TakeCodeOutcome
+
+  /// A new group called `name` with the contacts `members` (their roots) invited; its id.
+  func createGroup(name: String, members: [String]) async -> String?
+
+  /// Accepts the invite of the group `groupId`.
+  func acceptGroup(_ groupId: String) async -> Bool
+
+  /// The QR text of a LAN transfer of the history, in link mode, or nil when this device cannot
+  /// listen or is serving one already.
+  func history() async -> String?
+}
+
+/// A direct chat has just become ACTIVE on this device. The main device gives its linked devices
+/// the ring tokens of the new contact's devices, so they can call it (navia's `docs/protocol.md`,
+/// 7.7, `ring`); any other device does nothing.
+public protocol NewContactRings: Sendable {
+  func contactActive(conversationId: String) async
+}
+
+/// The rows of a chat made after linking, as the `contact` item carries them (navia's
+/// `docs/protocol.md`, 7.7): read on the device that made the chat, filed on the other. No secret
+/// of the chat travels: the pairing secret, the scan intake and nonce and the draft are blank.
+public protocol ContactRowSource: Sendable {
+  /// The rows of the direct chat or group `conversationId`, or nil when this device has no such
+  /// chat.
+  func contactRow(of conversationId: String) async -> ContactRow?
+
+  /// Files each chat of `rows` this device does not hold yet; a chat it holds, or whose rows are
+  /// not the shape of its kind, is left as it is. The ids of the chats it filed.
+  func file(_ rows: [ContactRow]) async -> [String]
+}
+
+/// What a linked device's request for the history of its account led to.
+public enum HistoryFetchOutcome: Sendable, Equatable {
+  case done
+  /// This device has no main device to ask.
+  case noMainDevice
+  /// The main device did not answer.
+  case mainAway
+  /// The main device could not listen, or this device could not reach it: not on the same network.
+  case notOnNetwork
+  /// The transfer broke off, or what came could not be filed.
+  case failed
+}
+
+/// The linked device's side of the optional history transfer: asks the main device for the
+/// messages the link snapshot left out, over the LAN.
+public protocol HistoryFetcher: Sendable {
+  func fetch() async -> HistoryFetchOutcome
+}
+
+/// How a linked device takes a contact's one-time word code: it holds no root key, so the main
+/// device takes it (`ask` with `take-code`).
+public protocol CodeRelay: Sendable {
+  /// Whether this device is a linked one, whose codes the main device takes.
+  func isLinked() async -> Bool
+
+  /// Asks the main device to take the code written as `words`, and waits for its answer.
+  func take(words: String) async -> CodeRelayAnswer
+
+  /// Asks the main device for a new invite code to show: the text its QR code carries.
+  func showCode() async -> String?
+
+  /// Asks the main device to take the invite a QR code or link carried, as `text`.
+  func scan(text: String) async -> CodeRelayAnswer
+
+  /// Asks the main device to make a group called `name`.
+  func createGroup(name: String) async -> CodeRelayAnswer
+
+  /// Asks the main device to accept the invite of the group `id`.
+  func acceptGroup(id: String) async -> CodeRelayAnswer
+}
+
+/// A linked device holds no root key: what it does not override, the main device refuses.
+extension CodeRelay {
+  public func showCode() async -> String? { nil }
+  public func scan(text: String) async -> CodeRelayAnswer { .refused }
+  public func createGroup(name: String) async -> CodeRelayAnswer { .refused }
+  public func acceptGroup(id: String) async -> CodeRelayAnswer { .refused }
+}
+
+public enum CodeRelayAnswer: Sendable, Equatable {
+  /// The main device took the code and sent the invite.
+  case taken
+  /// The main device is off or out of reach.
+  case mainAway
+  /// The text is not a contact's code.
+  case invalid
+  /// A chat with the code's owner exists already.
+  case known
+  /// The main device did not take it.
+  case refused
+}
+
+/// The archive of the snapshot that links a device (protocol 7.7), under a 32-byte key both ends
+/// derive from the link nonce. Its scope is the contacts, chats, groups and device directory of the
+/// account, with no message, no attachment and no secret. The restore goes onto a fresh install
+/// whose PIN is set, as a backup's does, and keeps that install's own mediator account and privacy
+/// level.
+public protocol LinkArchive: Sendable {
+  func createLink(key: [UInt8]) async -> BackupResult<Data>
+
+  func restoreLink(_ archive: Data, key: [UInt8]) async -> BackupResult<BackupSummary>
+
+  /// The messages and files the snapshot left out, for a linked device on the same network, written
+  /// to `output` under `key`: no secret and no setting.
+  func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
+    BackupSummary
+  >
+
+  /// Files that history into this device, which is set up already: a message it holds or one of a
+  /// chat it does not know is left out, and nothing else it holds changes.
+  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+    BackupSummary
+  >
+}
+
+/// How far a new device has got in joining an account; the "Waiting for your main device" screen
+/// reads it.
+public enum JoinStep: Sendable, Equatable {
+  case idle
+  /// The code is on the screen, waiting for the main device to scan it.
+  case showingCode
+  /// The main device scanned the code and the pair is made; the snapshot is on its way.
+  case paired
+  /// The snapshot is arriving.
+  case receiving
+  /// The snapshot is being filed.
+  case importing
+  /// The device is making its own DID for each chat.
+  case minting
+  case done
+  /// The snapshot did not arrive intact or could not be filed; the join starts over from the code.
+  case failed
+  /// The main device read the code and will not link this device, for this reason.
+  case refused(LinkRefusal)
+}
+
+/// What runs when the connection comes up to deliver the `unlink` of removed devices that have not
+/// taken it yet.
+public protocol UnlinkRetry: Sendable {
+  func run() async
+}
+
+public struct NoUnlinkRetry: UnlinkRetry {
+  public init() {}
+
+  public func run() async {}
+}
+
+/// The step of the join in progress, which the join writes and the screen follows. A step that
+/// does not follow in time (the main device cancelled or gave up, or the snapshot stopped) ends the
+/// join as `failed`; every `set` of a step restarts that clock, so a snapshot that keeps arriving
+/// is not cut off. The import has no clock of its own: the join bounds it.
+///
+/// A join that ended (`failed`, `done` or `refused`) takes no step but a new start, `idle` or
+/// `showingCode`, and a clock that has run out fails only the step that armed it.
+public final class JoinProgress: Sendable {
+  private struct Arming {
+    var generation = 0
+    var watchdog: Task<Void, Never>?
+  }
+
+  private let cell = StateCell<JoinStep>(.idle)
+  private let arming = OSAllocatedUnfairLock(initialState: Arming())
+  private let sleeper: any Clock<Duration>
+
+  public init(sleeper: any Clock<Duration> = ContinuousClock()) {
+    self.sleeper = sleeper
+  }
+
+  public var step: JoinStep { cell.value }
+
+  public func observe() -> AsyncStream<JoinStep> { cell.observe() }
+
+  public func set(_ step: JoinStep) {
+    arming.withLock { arm(step, &$0) }
+  }
+
+  /// Moves to `next` only if the join is at `step` still; false when it is not.
+  @discardableResult
+  public func advance(from step: JoinStep, to next: JoinStep) -> Bool {
+    arming.withLock { arming in
+      guard cell.value == step else { return false }
+      arm(next, &arming)
+      return true
+    }
+  }
+
+  private func arm(_ step: JoinStep, _ arming: inout Arming) {
+    switch cell.value {
+    case .failed, .done, .refused:
+      guard step == .idle || step == .showingCode else { return }
+    default: break
+    }
+    cell.value = step
+    arming.generation += 1
+    arming.watchdog?.cancel()
+    let limit: Duration? =
+      switch step {
+      case .paired, .receiving: LinkCodec.joinStall
+      default: nil
+      }
+    let generation = arming.generation
+    arming.watchdog = limit.map { limit in
+      Task { [weak self, sleeper] in
+        guard (try? await sleeper.sleep(for: limit)) != nil else { return }
+        self?.expire(generation)
+      }
+    }
+  }
+
+  private func expire(_ generation: Int) {
+    arming.withLock { arming in
+      guard arming.generation == generation else { return }
+      cell.value = .failed
+      arming.watchdog = nil
+    }
+  }
+}
+
+/// Where a link the main device started has got to. The Linked devices screen shows a spinner and
+/// Cancel while it is `active`.
+public enum LinkStage: Sendable, Equatable {
+  case idle
+  /// `link` is on its way or sent; the new device has not answered.
+  case waiting
+  /// The new device answered and the snapshot is being made.
+  case preparing
+  /// The snapshot is queued and leaving.
+  case sending
+  /// The snapshot is out; the new device is filing it and making its DIDs.
+  case settling
+  /// The link made no progress and was undone; the screen says so once.
+  case failed
+
+  public var active: Bool { self != .idle && self != .failed }
+}
+
+/// What the onboarding screen "This is a linked device" reads and does.
+public protocol JoinFlow: Sendable {
+  /// The code to show, or nil when a link DID could not be made.
+  func showCode() async -> String?
+
+  /// Gives up the join: nothing of the code is left to answer.
+  func cancel() async
+}
+
+/// One linked device in the list. `pending` is a device that has been scanned and has not answered
+/// yet.
+public struct LinkedDeviceRow: Sendable, Hashable, Identifiable {
+  public let id: String
+  public let name: String
+  public let platform: String
+  public let pending: Bool
+
+  public init(id: String, name: String, platform: String, pending: Bool) {
+    self.id = id
+    self.name = name
+    self.platform = platform
+    self.pending = pending
+  }
+}
+
+/// What reading a link code on the Linked devices screen led to.
+public enum LinkCheck: Sendable, Equatable {
+  /// The text is no link code.
+  case notACode
+  case refused(LinkRefusal)
+  case ok(LinkCode)
+}
+
+/// What linking a device led to.
+public enum LinkOutcome: Sendable, Equatable {
+  case linked
+  case refused(LinkRefusal)
+  /// The new device could not be reached; nothing is left of the attempt.
+  case failed
+}
+
+/// What removing a linked device led to.
+public enum UnlinkOutcome: Sendable, Equatable {
+  /// The device was told and is gone.
+  case removed
+  /// The device was removed, but it was not reached: it wipes itself only if it hears of the
+  /// unlink.
+  case removedUnreached
+  /// This device is not the main one, or the device is not one of the account's.
+  case refused
+}
+
+/// What the Linked devices screen reads and does, on the main device.
+public protocol LinkedDevicesService: Sendable {
+  /// Whether this device is the main one.
+  func isMain() async -> Bool
+
+  /// The linked devices of the account, oldest first.
+  func devices() async -> [LinkedDeviceRow]
+
+  func check(_ text: String) async -> LinkCheck
+
+  func link(_ code: LinkCode) async -> LinkOutcome
+
+  func unlink(_ id: String) async -> UnlinkOutcome
+
+  /// Where the link the main device started has got to.
+  func linkStage() async -> LinkStage
+
+  /// Ends the link by hand: the snapshot stops and the pair is dropped.
+  func cancelLink() async
+
+  /// The screen showed the failure of a link.
+  func failureShown() async
+
+  /// Drops a pair that was scanned and never answered, left behind by a process that ended mid-link.
+  func dropStale() async
+}

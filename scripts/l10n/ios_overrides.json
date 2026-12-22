@@ -1,0 +1,380 @@
+{
+  "clear_app_data_message": {
+    "comment": "iOS wording: iOS keeps an app's data in the app, so the old data goes when Nyx is deleted and installed again; Android clears it in its system settings, under Apps.",
+    "text": {
+      "ar": "تعذّر على Nyx مسح البيانات القديمة على هذا الهاتف. احذف Nyx من هذا الهاتف ثم ثبّته من جديد.",
+      "de": "Nyx konnte die alten Daten auf diesem Telefon nicht löschen. Lösche Nyx von diesem Telefon und installiere es dann erneut.",
+      "en": "Nyx could not erase the old data on this phone. Delete Nyx from this phone, then install it again.",
+      "es": "Nyx no pudo borrar los datos antiguos de este teléfono. Elimina Nyx de este teléfono y vuelve a instalar la aplicación.",
+      "fa": "Nyx نتوانست داده‌های قدیمی این گوشی را پاک کند. Nyx را از این گوشی حذف کنید و دوباره نصب کنید.",
+      "fr": "Nyx n'a pas pu effacer les anciennes données de ce téléphone. Supprimez Nyx de ce téléphone, puis installez-le de nouveau.",
+      "it": "Nyx non è riuscita a cancellare i vecchi dati di questo telefono. Elimina Nyx da questo telefono e poi installala di nuovo.",
+      "ja": "このスマートフォンの古いデータを Nyx が消去できませんでした。このスマートフォンから Nyx を削除し、もう一度インストールしてください。",
+      "ko": "Nyx가 이 휴대전화의 이전 데이터를 지우지 못했습니다. 이 휴대전화에서 Nyx를 삭제한 다음 다시 설치하세요.",
+      "pt": "O Nyx não conseguiu apagar os dados antigos deste telefone. Exclua o Nyx deste telefone e instale-o novamente.",
+      "ru": "Nyx не удалось стереть старые данные на этом телефоне. Удалите Nyx с этого телефона и установите его заново.",
+      "sr-Latn": "Nyx nije uspeo da obriše stare podatke na ovom telefonu. Obrišite Nyx sa ovog telefona, pa ga ponovo instalirajte.",
+      "zh-Hans": "Nyx 无法清除这台手机上的旧数据。请从这台手机上删除 Nyx，然后重新安装。"
+    }
+  },
+  "duress_pin_biometric_note": {
+    "comment": "iOS wording: Face ID and Touch ID, where Android names fingerprint or face unlock.",
+    "text": {
+      "ar": "يفتح Face ID وTouch ID تطبيق Nyx دون PIN، فيتجاوزان PIN الإكراه. أوقفهما من الإعدادات إذا كنت تريد أن يكون PIN الإكراه الطريقة الوحيدة للدخول.",
+      "de": "Face ID und Touch ID öffnen Nyx ohne PIN und überspringen daher die Zwangs-PIN. Schalten Sie sie in den Einstellungen aus, wenn die Zwangs-PIN der einzige Zugang sein soll.",
+      "en": "Face ID and Touch ID open Nyx without a PIN, so they skip the duress PIN. Turn them off in Settings if the duress PIN should be the only way in.",
+      "es": "Face ID y Touch ID abren Nyx sin PIN, así que se saltan el PIN de coacción. Desactívalos en Ajustes si el PIN de coacción debe ser la única entrada.",
+      "fa": "Face ID و Touch ID بدون PIN، Nyx را باز می‌کنند و PIN اجبار را دور می‌زنند. اگر می‌خواهید PIN اجبار تنها راه ورود باشد، آن‌ها را در تنظیمات خاموش کنید.",
+      "fr": "Face ID et Touch ID ouvrent Nyx sans code PIN et contournent donc le code PIN de contrainte. Désactivez-les dans les réglages si le code PIN de contrainte doit être le seul accès.",
+      "it": "Face ID e Touch ID aprono Nyx senza PIN, quindi saltano il PIN di coercizione. Disattivali nelle impostazioni se il PIN di coercizione deve essere l'unico accesso.",
+      "ja": "Face ID と Touch ID は PIN なしで Nyx を開くため、脅迫時用 PIN は使われません。脅迫時用 PIN だけを入口にしたい場合は、設定でオフにしてください。",
+      "ko": "Face ID와 Touch ID는 PIN 없이 Nyx를 열기 때문에 강압 PIN을 거치지 않습니다. 강압 PIN만 유일한 입구로 쓰려면 설정에서 끄세요.",
+      "pt": "Face ID e Touch ID abrem o Nyx sem PIN, então ignoram o PIN de coação. Desative-os nos Ajustes se o PIN de coação deve ser a única entrada.",
+      "ru": "Face ID и Touch ID открывают Nyx без PIN-кода, поэтому они обходят PIN-код принуждения. Отключите их в настройках, если PIN-код принуждения должен быть единственным входом.",
+      "sr-Latn": "Face ID i Touch ID otvaraju Nyx bez PIN-a, pa zaobilaze PIN pod prinudom. Isključite ih u podešavanjima ako PIN pod prinudom treba da bude jedini ulaz.",
+      "zh-Hans": "Face ID 和 Touch ID 无需 PIN 码即可打开 Nyx,因此会跳过胁迫 PIN 码。如果希望胁迫 PIN 码成为唯一入口,请在设置中关闭它们。"
+    }
+  },
+  "login_touch_fingerprint_instruction": {
+    "comment": "iOS wording: iOS unlocks with Face ID or Touch ID, so there is no fingerprint sensor to touch; the fingerprint icon at the bottom of the screen starts the system's prompt. The button above it is Use PIN instead, so the text names the icon, not a button.",
+    "text": {
+      "ar": "انقر على الأيقونة في الأسفل\nلفتح القفل باستخدام Face ID أو Touch ID.",
+      "de": "Tippe unten auf das Symbol,\num mit Face ID oder Touch ID zu entsperren.",
+      "en": "Tap the icon at the bottom\nto unlock with Face ID or Touch ID.",
+      "es": "Toca el icono de abajo\npara desbloquear con Face ID o Touch ID.",
+      "fa": "برای باز کردن قفل با Face ID یا Touch ID،\nروی نماد پایین ضربه بزنید.",
+      "fr": "Touchez l'icône en bas\npour déverrouiller avec Face ID ou Touch ID.",
+      "it": "Tocca l'icona in basso\nper sbloccare con Face ID o Touch ID.",
+      "ja": "下のアイコンをタップして\nFace ID または Touch ID で解除してください。",
+      "ko": "아래 아이콘을 눌러\nFace ID 또는 Touch ID로 잠금을 해제해 주세요.",
+      "pt": "Toque no ícone abaixo\npara desbloquear com Face ID ou Touch ID.",
+      "ru": "Нажмите на значок внизу,\nчтобы разблокировать с помощью Face ID или Touch ID.",
+      "sr-Latn": "Dodirnite ikonu pri dnu\nda otključate pomoću Face ID-a ili Touch ID-a.",
+      "zh-Hans": "请点按下方图标\n通过 Face ID 或 Touch ID 解锁。"
+    }
+  },
+  "modal_account_locked_message": {
+    "comment": "iOS wording: an iOS app cannot quit itself, so the lockout modal does not say that the app closes; Android ends the process. %@ is the time left.",
+    "text": {
+      "ar": "تم قفل التطبيق بسبب كثرة محاولات إدخال رمز المرور الخاطئة. حاول مرة أخرى بعد %@.",
+      "de": "Die App wurde aufgrund zu vieler falscher Zugangscode-Versuche gesperrt. Versuche es erneut in %@.",
+      "en": "The app has been locked due to too many incorrect passcode attempts. Try again in %@.",
+      "es": "La aplicación ha sido bloqueada debido a demasiados intentos incorrectos de código de acceso. Inténtalo de nuevo en %@.",
+      "fa": "به‌دلیل وارد کردن چندبارهٔ رمز اشتباه، برنامه قفل شد. %@ دیگر دوباره تلاش کنید.",
+      "fr": "L'application a été verrouillée en raison de trop de tentatives de code d'accès incorrectes. Réessayez dans %@.",
+      "it": "L'app è stata bloccata a causa di troppi tentativi di codice di accesso errati. Riprova tra %@.",
+      "ja": "パスコードの入力ミスが多すぎるため、アプリがロックされました。%@後に再試行してください。",
+      "ko": "암호를 너무 많이 잘못 입력하여 앱이 잠겼습니다. %@ 후에 다시 시도하세요.",
+      "pt": "O aplicativo foi bloqueado devido a muitas tentativas incorretas de senha. Tente novamente em %@.",
+      "ru": "Приложение было заблокировано из-за слишком большого количества неверных попыток ввода кода доступа. Попробуйте снова через %@.",
+      "sr-Latn": "Aplikacija je zaključana zbog previše netačnih unosa šifre. Pokušajte ponovo za %@.",
+      "zh-Hans": "由于密码错误次数过多，应用已被锁定。请在%@后重试。"
+    }
+  },
+  "paywall_pending": {
+    "comment": "iOS wording: the App Store, not Google, confirms a payment that waits for approval.",
+    "text": {
+      "ar": "بانتظار الموافقة. يبدأ اشتراكك عندما يؤكد App Store ذلك.",
+      "de": "Warte auf Freigabe. Dein Abo startet, sobald der App Store es bestätigt.",
+      "en": "Waiting for approval. Your subscription starts when the App Store confirms.",
+      "es": "Esperando aprobación. Tu suscripción empieza cuando la App Store lo confirme.",
+      "fa": "در انتظار تأیید. اشتراک شما با تأیید App Store آغاز می‌شود.",
+      "fr": "En attente d'approbation. Votre abonnement démarre quand l'App Store le confirme.",
+      "it": "In attesa di approvazione. L'abbonamento parte quando l'App Store conferma.",
+      "ja": "承認待ちです。App Store が確認するとサブスクリプションが始まります。",
+      "ko": "승인을 기다리는 중입니다. App Store가 확인하면 구독이 시작됩니다.",
+      "pt": "A aguardar aprovação. A subscrição começa quando a App Store confirmar.",
+      "ru": "Ожидается одобрение. Подписка начнётся, когда App Store подтвердит покупку.",
+      "sr-Latn": "Čeka se odobrenje. Pretplata počinje kada App Store potvrdi.",
+      "zh-Hans": "正在等待批准。App Store 确认后订阅即开始。"
+    }
+  },
+  "paywall_reason_change": {
+    "comment": "iOS wording: the App Store confirms the purchase, not Google Play.",
+    "text": {
+      "ar": "اختر خطة جديدة. يعرض App Store ما ستدفعه قبل أن تؤكد.",
+      "de": "Wähle einen neuen Tarif. Der App Store zeigt dir, was du zahlst, bevor du bestätigst.",
+      "en": "Pick a new plan. The App Store shows what you pay before you confirm.",
+      "es": "Elige un plan nuevo. La App Store te muestra lo que pagas antes de confirmar.",
+      "fa": "یک طرح جدید انتخاب کنید. App Store پیش از تأیید شما، مبلغ پرداختی را نشان می‌دهد.",
+      "fr": "Choisissez une nouvelle formule. L'App Store affiche ce que vous payez avant que vous confirmiez.",
+      "it": "Scegli un nuovo piano. L'App Store mostra quanto paghi prima che tu confermi.",
+      "ja": "新しいプランを選んでください。確定する前に、App Store で支払い額が表示されます。",
+      "ko": "새 요금제를 선택하세요. 확인하기 전에 App Store에서 결제 금액을 보여 줍니다.",
+      "pt": "Escolha um novo plano. A App Store mostra o que você paga antes de confirmar.",
+      "ru": "Выберите новый тариф. App Store покажет, сколько вы заплатите, прежде чем вы подтвердите.",
+      "sr-Latn": "Izaberite novi paket. App Store prikazuje koliko plaćate pre nego što potvrdite.",
+      "zh-Hans": "选择新套餐。确认前，App Store 会显示你要支付的金额。"
+    }
+  },
+  "paywall_renewal_note": {
+    "comment": "iOS wording: the subscription renews through the App Store, not Google Play.",
+    "text": {
+      "ar": "يتجدد الاشتراك حتى تلغيه من App Store. يمكنك الإلغاء في أي وقت.",
+      "de": "Das Abo verlängert sich, bis du es im App Store kündigst. Du kannst jederzeit kündigen.",
+      "en": "The subscription renews until you cancel it in the App Store. You can cancel any time.",
+      "es": "La suscripción se renueva hasta que la canceles en la App Store. Puedes cancelar cuando quieras.",
+      "fa": "اشتراک تا زمانی که در App Store لغو نکنید تمدید می‌شود. هر زمان می‌توانید لغو کنید.",
+      "fr": "L'abonnement se renouvelle jusqu'à ce que vous le résiliez dans l'App Store. Vous pouvez annuler à tout moment.",
+      "it": "L'abbonamento si rinnova finché non lo annulli nell'App Store. Puoi annullare quando vuoi.",
+      "ja": "サブスクリプションは、App Store で解約するまで自動的に更新されます。いつでも解約できます。",
+      "ko": "App Store에서 취소할 때까지 구독이 갱신됩니다. 언제든지 취소할 수 있습니다.",
+      "pt": "A subscrição renova até a cancelar na App Store. Você pode cancelar quando quiser.",
+      "ru": "Подписка продлевается, пока вы не отмените её в App Store. Отменить можно в любой момент.",
+      "sr-Latn": "Pretplata se obnavlja dok je ne otkažeš u App Store-u. Možete otkazati u bilo kom trenutku.",
+      "zh-Hans": "订阅将持续续订，直到你在 App Store 中取消。可随时取消。"
+    }
+  },
+  "presence_limit_running": {
+    "comment": "iOS wording: iOS, not the user, decides when the app runs in the background, and a swiped-away app is not run until it is opened; Android names Force stop and battery savers.",
+    "text": {
+      "ar": "يقرر iOS متى يُسمح للتطبيقات بالعمل في الخلفية. يمسح Nyx نفسه عندما يسمح له iOS بالعمل بعد انتهاء المدة، وفي أبعد حد لحظة يفتحه أي شخص. إذا أغلقت Nyx من مبدّل التطبيقات، فلن يشغّله iOS حتى يُفتح.",
+      "de": "iOS entscheidet, wann Apps im Hintergrund laufen dürfen. Nyx löscht sich selbst, sobald iOS es nach Ablauf der Zeit ausführen lässt, spätestens aber in dem Moment, in dem jemand es öffnet. Wenn Sie Nyx im App-Umschalter wegwischen, führt iOS es erst wieder aus, wenn es geöffnet wird.",
+      "en": "iOS decides when apps may run in the background. Nyx erases itself when iOS lets it run after the time is up, and at the latest the moment anyone opens it. If you swipe Nyx away in the app switcher, iOS won't run it until it is opened.",
+      "es": "iOS decide cuándo las apps pueden ejecutarse en segundo plano. Nyx se borra solo cuando iOS le permite ejecutarse después de que se acabe el tiempo, y como muy tarde en el momento en que alguien lo abre. Si cierra Nyx deslizándola en el selector de apps, iOS no la ejecutará hasta que se abra.",
+      "fa": "iOS تصمیم می‌گیرد برنامه‌ها چه زمانی در پس‌زمینه اجرا شوند. Nyx وقتی iOS پس از پایان مهلت اجازهٔ اجرا بدهد خودش را پاک می‌کند، و حداکثر در لحظه‌ای که کسی آن را باز کند. اگر Nyx را از نمای برنامه‌های اخیر کنار بزنید، iOS آن را اجرا نمی‌کند تا زمانی که باز شود.",
+      "fr": "iOS décide quand les apps peuvent s'exécuter en arrière-plan. Nyx s'efface dès qu'iOS le laisse s'exécuter après l'échéance, et au plus tard au moment où quelqu'un l'ouvre. Si vous faites glisser Nyx hors du sélecteur d'apps, iOS ne l'exécutera plus avant qu'elle soit ouverte.",
+      "it": "iOS decide quando le app possono funzionare in background. Nyx si cancella da sola quando iOS la fa partire dopo la scadenza e, al più tardi, nel momento in cui qualcuno la apre. Se chiude Nyx dal selettore di app, iOS non la avvierà finché non verrà aperta.",
+      "ja": "バックグラウンドでアプリをいつ実行するかは iOS が決めます。Nyx は、期限が過ぎたあとに iOS が実行を許可した時点で自分を消去し、遅くとも誰かが開いた瞬間に消去します。アプリスイッチャーで Nyx を上にスワイプして終了すると、開かれるまで iOS は Nyx を実行しません。",
+      "ko": "앱이 백그라운드에서 언제 실행될 수 있는지는 iOS가 결정합니다. Nyx는 시간이 지난 뒤 iOS가 실행을 허용하면 스스로 지워지며, 늦어도 누군가 앱을 여는 순간 지워집니다. 앱 전환기에서 Nyx를 위로 밀어 종료하면 앱이 열릴 때까지 iOS가 Nyx를 실행하지 않습니다.",
+      "pt": "O iOS decide quando os apps podem ser executados em segundo plano. O Nyx se apaga sozinho quando o iOS o deixa ser executado depois que o tempo acaba e, o mais tardar, no momento em que alguém o abre. Se você deslizar o Nyx para fora no seletor de apps, o iOS não o executará até que seja aberto.",
+      "ru": "iOS сам решает, когда приложениям можно работать в фоне. Nyx стирает себя, когда iOS разрешает ему запуститься после истечения срока, и не позднее чем в тот момент, когда кто-то его откроет. Если смахнуть Nyx в переключателе приложений, iOS не запустит его, пока его не откроют.",
+      "sr-Latn": "iOS odlučuje kada aplikacije smeju da rade u pozadini. Nyx briše sam sebe kada mu iOS dozvoli da se pokrene nakon isteka vremena, a najkasnije u trenutku kada ga neko otvori. Ako Nyx zatvorite prevlačenjem u prebacivaču aplikacija, iOS ga neće pokretati dok se ne otvori.",
+      "zh-Hans": "iOS 决定应用何时可以在后台运行。时间到期后，一旦 iOS 允许 Nyx 运行，它就会自行抹除；最迟在有人打开它的那一刻抹除。如果你在应用切换器中把 Nyx 划掉，iOS 在它被打开之前不会运行它。"
+    }
+  },
+  "privacy_level_maximum_description": {
+    "comment": "iOS wording: no push at Maximum, messages arrive while Nyx is open.",
+    "text": {
+      "ar": "كل ما في المستوى المتوسط، إضافةً إلى صندوق بريد منفصل لكل جهة اتصال، فلا يستطيع الخادم ربط من يتحدث مع من. بلا إشعارات دفع: تصل الرسائل أثناء فتح Nyx فقط. وبسرعة أقل.",
+      "de": "Alles aus Mittel, plus ein eigenes Postfach für jeden Kontakt, damit der Server nicht verknüpfen kann, wer mit wem spricht. Keine Push-Benachrichtigungen: Nachrichten kommen an, solange Nyx geöffnet ist. Langsamer.",
+      "en": "Everything in Medium, plus a separate mailbox for each contact, so the server cannot link who talks to whom. No push notifications: messages arrive while Nyx is open. Slower.",
+      "es": "Todo lo de Medio, más un buzón independiente para cada contacto, de modo que el servidor no pueda vincular quién habla con quién. Sin notificaciones push: los mensajes llegan mientras Nyx está abierto. Más lento.",
+      "fa": "همهٔ امکانات سطح متوسط، به‌علاوهٔ یک صندوق پست جداگانه برای هر مخاطب، تا سرور نتواند بفهمد چه کسی با چه کسی گفتگو می‌کند. بدون اعلان پوش: پیام‌ها فقط زمانی می‌رسند که Nyx باز باشد. کندتر.",
+      "fr": "Tout ce que fait Moyen, plus une boîte aux lettres distincte pour chaque contact, afin que le serveur ne puisse pas relier qui parle à qui. Pas de notifications push : les messages arrivent lorsque Nyx est ouvert. Plus lent.",
+      "it": "Tutto ciò che offre Medio, più una casella separata per ogni contatto, così il server non può collegare chi parla con chi. Nessuna notifica push: i messaggi arrivano mentre Nyx è aperto. Più lento.",
+      "ja": "「中」のすべてに加え、連絡先ごとに専用のメールボックスを使うため、サーバーは誰が誰と話しているかを結び付けられません。プッシュ通知はなく、メッセージは Nyx を開いている間に届きます。動作も遅くなります。",
+      "ko": "‘중간’의 모든 기능에 더해 연락처마다 별도의 메일함을 사용하므로, 서버가 누가 누구와 대화하는지 연결할 수 없습니다. 푸시 알림이 없으며 Nyx가 열려 있을 때 메시지가 도착합니다. 더 느립니다.",
+      "pt": "Tudo do Médio, mais uma caixa de correio separada para cada contato, para que o servidor não consiga ligar quem fala com quem. Sem notificações push: as mensagens chegam enquanto o Nyx está aberto. Mais lento.",
+      "ru": "Всё, что есть на среднем уровне, плюс отдельный почтовый ящик для каждого контакта, чтобы сервер не мог связать, кто с кем общается. Без push-уведомлений: сообщения приходят, пока Nyx открыт. Медленнее.",
+      "sr-Latn": "Sve što nudi srednji nivo, plus poseban sandučić za svaki kontakt, pa server ne može da poveže ko s kim razgovara. Bez push obaveštenja: poruke stižu dok je Nyx otvoren. Sporije.",
+      "zh-Hans": "包含“中等”的全部功能，并为每位联系人使用独立邮箱，服务器无法关联谁在和谁交谈。无推送通知：消息会在 Nyx 打开时送达。速度更慢。"
+    }
+  },
+  "privacy_level_standard_description": {
+    "comment": "iOS wording: push comes from Apple, and iOS has no calls to ask about.",
+    "text": {
+      "en": "Fastest, with push notifications. Nyx servers see your IP address.",
+      "ar": "الأسرع، مع إشعارات الدفع. ترى خوادم Nyx عنوان IP الخاص بك.",
+      "de": "Am schnellsten, mit Push-Benachrichtigungen. Die Nyx-Server sehen deine IP-Adresse.",
+      "es": "Lo más rápido, con notificaciones push. Los servidores de Nyx ven tu dirección IP.",
+      "fa": "سریع‌ترین حالت، با اعلان‌های پوش. سرورهای Nyx نشانی IP شما را می‌بینند.",
+      "fr": "Le plus rapide, avec les notifications push. Les serveurs de Nyx voient votre adresse IP.",
+      "it": "Il più veloce, con notifiche push. I server di Nyx vedono il tuo indirizzo IP.",
+      "ja": "最速で、プッシュ通知も使えます。Nyxのサーバーにはあなたの IP アドレスが見えます。",
+      "ko": "가장 빠르며 푸시 알림을 사용합니다. Nyx 서버가 내 IP 주소를 볼 수 있습니다.",
+      "pt": "O mais rápido, com notificações push. Os servidores do Nyx veem seu endereço IP.",
+      "ru": "Быстрее всего, с push-уведомлениями. Серверы Nyx видят ваш IP-адрес.",
+      "sr-Latn": "Najbrže, sa push obaveštenjima. Nyx serveri vide tvoju IP adresu.",
+      "zh-Hans": "速度最快，支持推送通知。Nyx 服务器能看到你的 IP 地址。"
+    }
+  },
+  "privacy_level_tor_description": {
+    "comment": "iOS wording: Medium keeps Apple push, which carries no message content.",
+    "text": {
+      "en": "Your messages and contacts go over Tor. Notifications still wake the phone through Apple; they carry no message content.",
+      "ar": "تمر رسائلك وجهات اتصالك عبر Tor. ما زالت الإشعارات توقظ الهاتف عبر Apple، ولا تحمل أي محتوى من الرسائل.",
+      "de": "Deine Nachrichten und Kontakte laufen über Tor. Benachrichtigungen wecken das Telefon weiterhin über Apple; sie enthalten keinen Nachrichteninhalt.",
+      "es": "Tus mensajes y contactos pasan por Tor. Las notificaciones siguen despertando el teléfono a través de Apple; no llevan contenido de mensajes.",
+      "fa": "پیام‌ها و مخاطبان شما از طریق Tor عبور می‌کنند. اعلان‌ها همچنان از طریق Apple گوشی را بیدار می‌کنند؛ هیچ محتوای پیامی در آن‌ها نیست.",
+      "fr": "Vos messages et vos contacts passent par Tor. Les notifications réveillent toujours le téléphone via Apple ; elles ne contiennent aucun contenu de message.",
+      "it": "I tuoi messaggi e i tuoi contatti passano da Tor. Le notifiche svegliano comunque il telefono tramite Apple; non contengono il contenuto dei messaggi.",
+      "ja": "メッセージと連絡先はTor経由になります。通知は引き続きApple経由で端末を起こしますが、メッセージの内容は含まれません。",
+      "ko": "메시지와 연락처가 Tor를 거칩니다. 알림은 여전히 Apple을 통해 휴대폰을 깨우지만 메시지 내용은 담지 않습니다.",
+      "pt": "Suas mensagens e contatos passam pelo Tor. As notificações ainda acordam o telefone pela Apple; elas não levam o conteúdo das mensagens.",
+      "ru": "Ваши сообщения и контакты идут через Tor. Уведомления по-прежнему будят телефон через Apple; в них нет содержимого сообщений.",
+      "sr-Latn": "Tvoje poruke i kontakti idu preko Tora. Obaveštenja i dalje bude telefon preko Applea; ne nose sadržaj poruka.",
+      "zh-Hans": "你的消息和联系人都经由 Tor。通知仍会通过 Apple 唤醒手机，但不含任何消息内容。"
+    }
+  },
+  "security_msg_app_changed": {
+    "comment": "iOS wording: Nyx is installed from the App Store, not from nyxchat.co.",
+    "text": {
+      "ar": "غيّر شخصٌ ما هذا التطبيق. احذفه ثم ثبّت Nyx من جديد من App Store.",
+      "de": "Jemand hat diese App verändert. Lösche sie und installiere Nyx erneut aus dem App Store.",
+      "en": "Someone has changed this app. Delete it and install Nyx again from the App Store.",
+      "es": "Alguien ha modificado esta app. Bórrala e instala Nyx de nuevo desde la App Store.",
+      "fa": "کسی این برنامه را تغییر داده است. آن را پاک کنید و Nyx را دوباره از App Store نصب کنید.",
+      "fr": "Quelqu'un a modifié cette appli. Supprimez-la et réinstallez Nyx depuis l'App Store.",
+      "it": "Qualcuno ha modificato questa app. Eliminala e installa di nuovo Nyx dall'App Store.",
+      "ja": "誰かがこのアプリを改変しました。削除して、App StoreからNyxをもう一度インストールしてください。",
+      "ko": "누군가 이 앱을 변경했습니다. 삭제하고 App Store에서 Nyx를 다시 설치하세요.",
+      "pt": "Alguém alterou esta app. Apague-a e instale o Nyx de novo a partir da App Store.",
+      "ru": "Кто-то изменил это приложение. Удалите его и установите Nyx заново из App Store.",
+      "sr-Latn": "Neko je izmenio ovu aplikaciju. Obrišite je i ponovo instalirajte Nyx iz App Store-a.",
+      "zh-Hans": "有人修改了这个应用。请将其删除，并从 App Store 重新安装 Nyx。"
+    }
+  },
+  "security_msg_phone_blocked": {
+    "comment": "iOS wording: an iPhone is jailbroken, not rooted.",
+    "text": {
+      "ar": "الهاتف مكسور الحماية (جيلبريك)، لذا قد تقرأ تطبيقات أخرى رسائلك في Nyx.",
+      "de": "Das Handy ist gejailbreakt, daher könnten andere Apps deine Nachrichten in Nyx lesen.",
+      "en": "The phone is jailbroken, so other apps could read your messages in Nyx.",
+      "es": "El teléfono tiene jailbreak, así que otras apps podrían leer tus mensajes en Nyx.",
+      "fa": "گوشی جیلبریک شده است، پس برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند.",
+      "fr": "Le téléphone est jailbreaké, donc d'autres applis pourraient lire vos messages dans Nyx.",
+      "it": "Il telefono ha il jailbreak, quindi altre app potrebbero leggere i tuoi messaggi in Nyx.",
+      "ja": "このスマートフォンは脱獄されています。他のアプリがNyx内のメッセージを読める可能性があります。",
+      "ko": "이 휴대폰은 탈옥되어 있어서, 다른 앱이 Nyx의 메시지를 읽을 수 있습니다.",
+      "pt": "O telemóvel tem jailbreak, por isso outras apps podem ler as suas mensagens no Nyx.",
+      "ru": "На телефоне сделан джейлбрейк, поэтому другие приложения могут читать ваши сообщения в Nyx.",
+      "sr-Latn": "Telefon je jailbreak-ovan, pa druge aplikacije mogu da čitaju poruke u aplikaciji Nyx.",
+      "zh-Hans": "这部手机已越狱，其他应用可能会读取您在 Nyx 中的消息。"
+    }
+  },
+  "security_msg_phone_rooted": {
+    "comment": "iOS wording: an iPhone is jailbroken, not rooted.",
+    "text": {
+      "ar": "يبدو أن الهاتف مكسور الحماية (جيلبريك)، لذا قد تقرأ تطبيقات أخرى رسائلك في Nyx.",
+      "de": "Es sieht gejailbreakt aus, daher könnten andere Apps deine Nachrichten in Nyx lesen.",
+      "en": "It looks jailbroken, so other apps could read your messages in Nyx.",
+      "es": "Parece tener jailbreak, así que otras apps podrían leer tus mensajes en Nyx.",
+      "fa": "به نظر می‌رسد جیلبریک شده است، پس برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند.",
+      "fr": "Il semble jailbreaké, donc d'autres applis pourraient lire vos messages dans Nyx.",
+      "it": "Sembra avere il jailbreak, quindi altre app potrebbero leggere i tuoi messaggi in Nyx.",
+      "ja": "脱獄されているようです。他のアプリがNyx内のメッセージを読める可能性があります。",
+      "ko": "탈옥된 것으로 보여서, 다른 앱이 Nyx의 메시지를 읽을 수 있습니다.",
+      "pt": "Parece ter jailbreak, por isso outras apps podem ler as suas mensagens no Nyx.",
+      "ru": "Похоже, на нём сделан джейлбрейк, поэтому другие приложения могут читать ваши сообщения в Nyx.",
+      "sr-Latn": "Izgleda da je jailbreak-ovan, pa druge aplikacije mogu da čitaju poruke u aplikaciji Nyx.",
+      "zh-Hans": "它似乎已越狱，其他应用可能会读取您在 Nyx 中的消息。"
+    }
+  },
+  "settings_privacy_allow_full_screen_description": {
+    "comment": "iOS wording: the row that shows this text never appears on iOS, which has no calls, and iOS has no setting that allows a call on the full screen, so the text points to none.",
+    "text": {
+      "ar": "يعتمد ظهور المكالمة الواردة بملء الشاشة أثناء قفل هاتفك على iOS.",
+      "de": "Ob ein eingehender Anruf bei gesperrtem Telefon den ganzen Bildschirm einnimmt, entscheidet iOS.",
+      "en": "Whether an incoming call fills the screen while your phone is locked is up to iOS.",
+      "es": "Que una llamada entrante ocupe toda la pantalla con el teléfono bloqueado lo decide iOS.",
+      "fa": "اینکه تماس ورودی هنگام قفل بودن گوشی تمام‌صفحه نمایش داده شود یا نه، به iOS بستگی دارد.",
+      "fr": "C'est iOS qui décide si un appel entrant occupe tout l'écran quand votre téléphone est verrouillé.",
+      "it": "È iOS a decidere se una chiamata in arrivo occupa tutto lo schermo quando il telefono è bloccato.",
+      "ja": "スマートフォンのロック中に着信を全画面で表示するかどうかは、iOS が決めます。",
+      "ko": "휴대전화가 잠겨 있을 때 수신 전화를 전체 화면으로 표시할지는 iOS가 결정합니다.",
+      "pt": "É o iOS que decide se uma chamada recebida ocupa a tela inteira com o telefone bloqueado.",
+      "ru": "Будет ли входящий звонок занимать весь экран при заблокированном телефоне, решает iOS.",
+      "sr-Latn": "iOS odlučuje da li dolazni poziv zauzima ceo ekran dok je telefon zaključan.",
+      "zh-Hans": "手机锁定时来电是否全屏显示，由 iOS 决定。"
+    }
+  },
+  "settings_privacy_allow_notifications_description": {
+    "comment": "iOS wording: notifications are allowed in the iOS Settings app, not in Android settings.",
+    "text": {
+      "ar": "الإشعارات متوقفة لـ Nyx، لذا لا يستطيع إخبارك بوصول رسالة. اسمح بها من إعدادات iOS.",
+      "de": "Benachrichtigungen sind für Nyx ausgeschaltet, daher kann Nyx Ihnen nicht melden, wenn eine Nachricht eintrifft. Erlauben Sie sie in den iOS-Einstellungen.",
+      "en": "Notifications are off for Nyx, so it cannot tell you when a message arrives. Allow them in iOS Settings.",
+      "es": "Las notificaciones de Nyx están desactivadas, así que no puede avisarle cuando llega un mensaje. Permítalas en los Ajustes de iOS.",
+      "fa": "اعلان‌ها برای Nyx خاموش است و نمی‌تواند رسیدن پیام را به شما اطلاع دهد. آن‌ها را در تنظیمات iOS مجاز کنید.",
+      "fr": "Les notifications de Nyx sont désactivées, Nyx ne peut donc pas vous prévenir quand un message arrive. Autorisez-les dans les Réglages d'iOS.",
+      "it": "Le notifiche di Nyx sono disattivate, quindi Nyx non può segnalarle l'arrivo di un messaggio. Le attivi nelle Impostazioni di iOS.",
+      "ja": "Nyx の通知がオフになっているため、メッセージが届いてもお知らせできません。iOS の設定で許可してください。",
+      "ko": "Nyx 알림이 꺼져 있어 메시지가 도착해도 알려 드릴 수 없습니다. iOS 설정에서 허용하세요.",
+      "pt": "As notificações do Nyx estão desativadas, por isso ele não pode avisar quando chega uma mensagem. Permita-as nos Ajustes do iOS.",
+      "ru": "Уведомления Nyx отключены, поэтому приложение не может сообщить о новом сообщении. Разрешите их в настройках iOS.",
+      "sr-Latn": "Obaveštenja za Nyx su isključena, pa vas Nyx ne može obavestiti kada stigne poruka. Dozvolite ih u iOS podešavanjima.",
+      "zh-Hans": "Nyx 的通知已关闭，因此收到消息时无法提醒您。请在 iOS 设置中允许通知。"
+    }
+  },
+  "settings_privacy_incognito_keyboard_description": {
+    "comment": "iOS wording: iOS cannot ask a keyboard not to learn, so the switch blocks the keyboards of other apps in chats, which only the keyboard that comes with the phone can then read; a whistle always blocks them.",
+    "text": {
+      "ar": "تُستخدم في المحادثات لوحة المفاتيح المرفقة بهاتفك فقط، فلا تستطيع لوحة مفاتيح من تطبيق آخر رؤية ما تكتبه. في Whistles يكون هذا دائمًا.",
+      "de": "In Chats wird nur die mitgelieferte Tastatur Ihres Telefons verwendet, sodass die Tastatur einer anderen App nicht sieht, was Sie tippen. In Hinweisen ist das immer so.",
+      "en": "Only the keyboard that comes with your phone is used in chats, so a keyboard from another app cannot see what you type. In whistles this is always so.",
+      "es": "En los chats solo se usa el teclado que trae su teléfono, así que el teclado de otra app no puede ver lo que escribe. En los reportes siempre es así.",
+      "fa": "در گفتگوها فقط صفحه‌کلید خود گوشی استفاده می‌شود، پس صفحه‌کلید برنامه‌ای دیگر نمی‌تواند ببیند چه تایپ می‌کنید. در Whistles همیشه چنین است.",
+      "fr": "Dans les conversations, seul le clavier fourni avec votre téléphone est utilisé : le clavier d'une autre application ne voit donc pas ce que vous écrivez. Dans les signalements, c'est toujours le cas.",
+      "it": "Nelle chat si usa solo la tastiera fornita con il telefono, quindi la tastiera di un'altra app non può vedere ciò che scrive. Nelle segnalazioni è sempre così.",
+      "ja": "チャットでは、スマートフォンに標準のキーボードだけが使われるため、ほかのアプリのキーボードに入力内容を見られることはありません。通報では常にこの状態です。",
+      "ko": "채팅에서는 휴대전화에 기본으로 들어 있는 키보드만 사용하므로, 다른 앱의 키보드는 입력한 내용을 볼 수 없습니다. 신고에서는 항상 이렇게 됩니다.",
+      "pt": "Nas conversas só se usa o teclado que vem com o seu telefone, por isso o teclado de outra app não vê o que escreve. Nas denúncias é sempre assim.",
+      "ru": "В чатах используется только клавиатура, встроенная в телефон, поэтому клавиатура другого приложения не видит, что вы вводите. В сообщениях так всегда.",
+      "sr-Latn": "U razgovorima se koristi samo tastatura koja dolazi uz telefon, pa tastatura iz druge aplikacije ne vidi šta kucate. U prijavama je to uvek tako.",
+      "zh-Hans": "聊天中只使用手机自带的键盘，因此其他应用的键盘看不到您输入的内容。在举报中始终如此。"
+    }
+  },
+  "settings_privacy_screen_security_description": {
+    "comment": "iOS wording: iOS cannot block a screenshot, so the switch covers the app in the app switcher and blanks screen recordings and mirroring; Android blocks screenshots and recording and hides the app in recent apps.",
+    "text": {
+      "ar": "يُخفي Nyx في مبدّل التطبيقات ويجعل تسجيلات الشاشة فارغة.",
+      "de": "Blendet Nyx in der App-Übersicht aus und macht Bildschirmaufnahmen leer.",
+      "en": "Hides Nyx in the app switcher and blanks screen recordings.",
+      "es": "Oculta Nyx en el selector de apps y deja en blanco las grabaciones de pantalla.",
+      "fa": "Nyx را در جابه‌جاکنندهٔ برنامه‌ها پنهان می‌کند و ضبط صفحه را خالی می‌کند.",
+      "fr": "Masque Nyx dans le sélecteur d'apps et rend vierges les enregistrements d'écran.",
+      "it": "Nasconde Nyx nel selettore app e oscura le registrazioni dello schermo.",
+      "ja": "Appスイッチャーで Nyx を隠し、画面収録を空白にします。",
+      "ko": "앱 전환기에서 Nyx를 숨기고 화면 녹화를 빈 화면으로 처리합니다.",
+      "pt": "Oculta o Nyx no seletor de apps e deixa em branco as gravações de ecrã.",
+      "ru": "Скрывает Nyx в переключателе приложений и делает запись экрана пустой.",
+      "sr-Latn": "Sakriva Nyx u prebacivaču aplikacija i prazni snimanja ekrana.",
+      "zh-Hans": "在应用切换器中隐藏 Nyx，并让屏幕录制显示空白。"
+    }
+  },
+  "settings_security_no_screen_lock_description": {
+    "comment": "iOS wording: iOS has a passcode, not a PIN, pattern or password on a lock screen, and sets it in the Settings app.",
+    "text": {
+      "ar": "لا يحتوي هذا الهاتف على رمز مرور، لذا يمكن لأي شخص يحمله فتحه. عيّن واحدًا في تطبيق إعدادات هاتفك.",
+      "de": "Dieses Telefon hat keinen Code, sodass jeder es öffnen kann, der es in die Hand nimmt. Richten Sie in der Einstellungen-App des Telefons einen ein.",
+      "en": "This phone has no passcode, so anyone who picks it up can open it. Set one in your phone's Settings app.",
+      "es": "Este teléfono no tiene código, así que cualquiera que lo coja puede abrirlo. Configure uno en la app Ajustes del teléfono.",
+      "fa": "این گوشی رمز عبور ندارد، پس هر کسی که آن را بردارد می‌تواند بازش کند. یکی را در برنامهٔ تنظیمات گوشی تعیین کنید.",
+      "fr": "Ce téléphone n'a pas de code, donc quiconque le prend peut l'ouvrir. Définissez-en un dans l'app Réglages du téléphone.",
+      "it": "Questo telefono non ha un codice, quindi chiunque lo prenda può aprirlo. Ne imposti uno nell'app Impostazioni del telefono.",
+      "ja": "このスマートフォンにはパスコードが設定されていないため、手に取った人は誰でも開けます。スマートフォンの設定アプリでパスコードを設定してください。",
+      "ko": "이 휴대전화에는 암호가 설정되어 있지 않아서 휴대전화를 집어 든 사람은 누구나 열 수 있습니다. 휴대전화의 설정 앱에서 암호를 설정하세요.",
+      "pt": "Este telefone não tem código, por isso qualquer pessoa que lhe pegue pode abri-lo. Defina um na app Definições do telefone.",
+      "ru": "На этом телефоне не задан код-пароль, поэтому открыть его может любой, кто возьмёт его в руки. Задайте его в приложении «Настройки» на телефоне.",
+      "sr-Latn": "Ovaj telefon nema kôd za otključavanje, pa ga svako ko ga uzme u ruke može otvoriti. Podesite ga u aplikaciji Podešavanja na telefonu.",
+      "zh-Hans": "此手机未设置密码，任何拿到手机的人都可以打开它。请在手机的“设置”应用中设置密码。"
+    }
+  },
+  "storage_auto_delete_description": {
+    "comment": "iOS wording: iOS runs the daily clean-up as a background processing task when the phone is idle and charging, and Nyx runs the one that is due when it is opened, where Android runs it every day.",
+    "text": {
+      "ar": "مرة واحدة تقريبًا في اليوم، يزيل الوسائط القديمة ثم الرسائل القديمة من هذا الهاتف، أثناء عدم الاستخدام والشحن أو عند فتح Nyx.",
+      "de": "Entfernt etwa einmal am Tag alte Medien und danach alte Nachrichten von diesem Telefon, wenn es ungenutzt lädt oder wenn du Nyx öffnest.",
+      "en": "About once a day, removes old media and then old messages from this phone, while it is idle and charging or when you open Nyx.",
+      "es": "Aproximadamente una vez al día quita de este teléfono los archivos antiguos y después los mensajes antiguos, cuando está inactivo y cargando o cuando abres Nyx.",
+      "fa": "تقریباً روزی یک بار، رسانه‌های قدیمی و سپس پیام‌های قدیمی را از این گوشی حذف می‌کند؛ زمانی که گوشی بی‌کار و در حال شارژ است یا وقتی Nyx را باز می‌کنید.",
+      "fr": "Environ une fois par jour, supprime de ce téléphone les anciens médias, puis les anciens messages, lorsqu'il est inactif et en charge ou quand vous ouvrez Nyx.",
+      "it": "Circa una volta al giorno rimuove da questo telefono prima i contenuti vecchi e poi i messaggi vecchi, quando è inattivo e in carica o quando apri Nyx.",
+      "ja": "1日に1回ほど、スマートフォンが使われておらず充電中のとき、またはNyxを開いたときに、古いメディア、続いて古いメッセージをこのスマートフォンから削除します。",
+      "ko": "하루에 한 번 정도, 휴대폰을 사용하지 않고 충전 중이거나 Nyx를 열 때 이 휴대폰에서 오래된 미디어를 먼저, 그다음 오래된 메시지를 삭제합니다.",
+      "pt": "Cerca de uma vez por dia, remove deste telemóvel a multimédia antiga e, depois, as mensagens antigas, quando está inativo e a carregar ou quando abre o Nyx.",
+      "ru": "Примерно раз в день удаляет с этого телефона старые медиафайлы, а затем старые сообщения, когда телефон не используется и заряжается или когда вы открываете Nyx.",
+      "sr-Latn": "Otprilike jednom dnevno uklanja sa ovog telefona stare medije, a zatim stare poruke, kada telefon miruje i puni se ili kada otvorite Nyx.",
+      "zh-Hans": "大约每天一次，在手机闲置并充电时或打开 Nyx 时，先删除这部手机上的旧媒体，再删除旧消息。"
+    }
+  },
+  "subscription_manage": {
+    "comment": "iOS wording: the subscription is managed in the App Store, not Google Play.",
+    "text": {
+      "ar": "إدارة الاشتراك",
+      "de": "Abo verwalten",
+      "en": "Manage subscription",
+      "es": "Gestionar suscripción",
+      "fa": "مدیریت اشتراک",
+      "fr": "Gérer l'abonnement",
+      "it": "Gestisci abbonamento",
+      "ja": "サブスクリプションを管理",
+      "ko": "구독 관리",
+      "pt": "Gerir subscrição",
+      "ru": "Управление подпиской",
+      "sr-Latn": "Upravljaj pretplatom",
+      "zh-Hans": "管理订阅"
+    }
+  }
+}

@@ -1,0 +1,468 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+
+/// What applying a `sync` item needs beyond the stores: the parts of the app that act on a chat or
+/// the account. Each closure is the app's own way of doing what the item says.
+public struct SyncEffects: Sendable {
+  /// Advertises our DID in the chat again, as a mute or a block does.
+  public var readvertise: @Sendable (_ conversationId: String) async throws -> Void
+  /// Hands the handler document of a message a peer sent through the handlers of the socket, as if
+  /// it had arrived here.
+  public var inbound: @Sendable (_ document: String) async throws -> Void
+  /// The privacy level this device runs at.
+  public var currentLevel: @Sendable () async -> PrivacyLevel
+  /// Sets the account's name here, and raises the level, without telling the peers or the other
+  /// devices.
+  public var applySettings: @Sendable (_ name: String?, _ level: PrivacyLevel?) async throws -> Void
+  /// An item that linking owns, from the device `device` that may send it.
+  public var linking: @Sendable (_ item: SyncItem, _ device: OwnDeviceRecord) async throws -> Void
+  /// Deletes the direct chat the way a `chat-delete` of its peer does, without telling anyone.
+  public var deleteChat: @Sendable (_ conversationId: String) async throws -> Void
+  /// Leaves the group as the other device did, `erase` asking the members to delete what we wrote.
+  public var leaveGroup: @Sendable (_ groupId: String, _ erase: Bool) async throws -> Void
+  /// Removes the member `memberDid` of a group we created, as the other device did.
+  public var removeMember: @Sendable (_ groupId: String, _ memberDid: String) async throws -> Void
+  /// Files the descriptor of an attachment message the other device sent, as ours and sent: its
+  /// items wait to be downloaded. `body` is the descriptor and `bodyBytes` its size on the wire.
+  public var storeAttachment:
+    @Sendable (
+      _ conversationId: String, _ ourDid: String, _ wireId: String, _ body: JSONObject,
+      _ bodyBytes: Int, _ at: Int64
+    ) async throws -> Void
+  /// A chat was read on another device: the notification of unread messages goes when none is left.
+  public var readElsewhere: @Sendable () async -> Void
+  /// The id of the note to self of this device, which it makes when there is none.
+  public var noteToSelf: @Sendable () async throws -> String
+
+  public init(
+    readvertise: @escaping @Sendable (String) async throws -> Void,
+    inbound: @escaping @Sendable (String) async throws -> Void,
+    currentLevel: @escaping @Sendable () async -> PrivacyLevel,
+    applySettings: @escaping @Sendable (String?, PrivacyLevel?) async throws -> Void,
+    linking: @escaping @Sendable (SyncItem, OwnDeviceRecord) async throws -> Void = { _, _ in },
+    deleteChat: @escaping @Sendable (String) async throws -> Void = { _ in },
+    leaveGroup: @escaping @Sendable (String, Bool) async throws -> Void = { _, _ in },
+    removeMember: @escaping @Sendable (String, String) async throws -> Void = { _, _ in },
+    storeAttachment:
+      @escaping @Sendable (String, String, String, JSONObject, Int, Int64) async throws -> Void = {
+        _, _, _, _, _, _ in
+      },
+    readElsewhere: @escaping @Sendable () async -> Void = {},
+    noteToSelf: @escaping @Sendable () async throws -> String = { throw CancellationError() }
+  ) {
+    self.readvertise = readvertise
+    self.inbound = inbound
+    self.currentLevel = currentLevel
+    self.applySettings = applySettings
+    self.linking = linking
+    self.deleteChat = deleteChat
+    self.leaveGroup = leaveGroup
+    self.removeMember = removeMember
+    self.storeAttachment = storeAttachment
+    self.readElsewhere = readElsewhere
+    self.noteToSelf = noteToSelf
+  }
+}
+
+/// Applies the `sync` frames of the account's other devices (navia's `docs/protocol.md`, 7.7):
+/// nyx-android's `SyncApplier`.
+///
+/// ## Who may send what
+/// A frame is read only when it arrives on a link pair of an own device (`own_devices`). Of its
+/// items, the receiver keeps those that kind of sender may send (`SyncKind.sender`) and drops the
+/// rest: only the main device sends `recv`, `lists`, `snapshot`, `tokens`, `ring`, `answer`,
+/// `unlink` and `account-delete`; only a linked device sends `device-keys` and `ask`, and only to
+/// the main device. An item of `settings` never lowers the privacy level. A frame of a main device
+/// whose identity key changed is dropped whole until the person confirms it.
+///
+/// ## What an item changes
+/// - `sent` is a message or control frame the other device wrote, applied as the sender, in the
+///   chat: no unread, no notification, no receipt.
+/// - `recv` is a message of a peer that a stale sender did not fan out to this device; it goes
+///   through the handlers as if it had arrived, and they dedupe it on (root, id).
+/// - `read` marks the chat read up to `until`; a lifetime that starts at read starts there.
+/// - `conv` and `settings` carry the state with a `rev`; the highest `rev` seen wins, and one that
+///   is not higher changes nothing.
+/// - `local-delete` removes the messages here only.
+/// - what linking owns goes to `SyncEffects.linking`.
+///
+/// Everything a frame changes runs with `SyncOutbox.applyingRemote` set, so the change is not told
+/// back to the device that made it.
+public final class SyncApplier: SyncFramesRepository {
+  private let store: SyncStore
+  private let devices: DeviceStore
+  private let conversations: ConversationStore
+  private let messages: MessageStore
+  private let contacts: ContactStore
+  private let groupMembers: GroupMemberStore
+  private let transaction: any DatabaseTransactionRunner
+  private let control: any MessageControlRepository
+  private let deletion: any MessageDeletionRepository
+  private let effects: SyncEffects
+  private let relay: StaleListRelay
+  private let routes: any SyncRoutes
+  private let clock: any NyxClock
+  private let log = NyxLog(.chat)
+
+  public init(
+    store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
+    messages: MessageStore, contacts: ContactStore, groupMembers: GroupMemberStore,
+    transaction: any DatabaseTransactionRunner, control: any MessageControlRepository,
+    deletion: any MessageDeletionRepository, effects: SyncEffects, relay: StaleListRelay,
+    routes: any SyncRoutes = LinkPairSyncRoutes(), clock: any NyxClock = SystemClock()
+  ) {
+    self.routes = routes
+    self.store = store
+    self.devices = devices
+    self.conversations = conversations
+    self.messages = messages
+    self.contacts = contacts
+    self.groupMembers = groupMembers
+    self.transaction = transaction
+    self.control = control
+    self.deletion = deletion
+    self.effects = effects
+    self.relay = relay
+    self.clock = clock
+  }
+
+  /// Whether an item of `kind` from a device that is the main one, or is not, is read by a device
+  /// that is the main one, or is not.
+  static func allows(_ kind: SyncKind, senderIsMain: Bool, receiverIsMain: Bool) -> Bool {
+    switch kind.sender {
+    case .any: true
+    case .main: senderIsMain
+    case .linked: !senderIsMain && receiverIsMain
+    }
+  }
+
+  public func checkStaleList(messageJson: String) async throws {
+    try await relay.check(messageJson: messageJson)
+  }
+
+  public func applySync(messageJson: String) async throws {
+    guard let frame = Frame(messageJson) else {
+      log.debug("Unreadable sync frame dropped")
+      return
+    }
+    let own = try await devices.ownDevices()
+    let receiverIsMain = !own.contains { $0.main }
+    guard
+      let sender = own.first(where: { $0.linkPeerDid == frame.from && $0.linkOurDid == frame.to })
+    else {
+      guard let conversation = await routes.conversation(from: frame.from, to: frame.to) else {
+        log.debug("A sync frame from a DID that is no device of ours dropped")
+        return
+      }
+      // On a mailbox pair the sender is the main device when we are not: the same stop applies
+      if let main = own.first(where: { $0.main }),
+        try await devices.isMainReplaced(ownDeviceId: main.id)
+      {
+        log.warning("A sync frame of a replaced main device dropped")
+        return
+      }
+      try await applyInConversation(
+        conversation, body: frame.body, receiverIsMain: receiverIsMain)
+      return
+    }
+    // The main device behind this pair has a new identity key and the person has not confirmed it
+    // yet: nothing of it is taken, `unlink` and `account-delete` included (navia's
+    // `docs/protocol.md`, 7.6)
+    if sender.main, try await devices.isMainReplaced(ownDeviceId: sender.id) {
+      log.warning("A sync frame of a replaced main device dropped")
+      return
+    }
+    try await SyncOutbox.$applyingRemote.withValue(true) {
+      for item in SyncBody.decode(frame.body) {
+        guard
+          Self.allows(item.kind, senderIsMain: sender.main, receiverIsMain: receiverIsMain)
+        else {
+          log.warning(
+            "A sync item that this device may not send was dropped: \(item.kind.rawValue)")
+          continue
+        }
+        try await apply(item, from: sender)
+      }
+    }
+  }
+
+  /// A frame between our two devices on the mailboxes of `conversation` (Maximum). It carries items
+  /// of that chat only: a linking item or a setting, and an item of any other chat, is dropped, so
+  /// a chat's mailbox never does what the link pair does.
+  private func applyInConversation(
+    _ conversation: String, body: JSONValue?, receiverIsMain: Bool
+  ) async throws {
+    try await SyncOutbox.$applyingRemote.withValue(true) {
+      for item in SyncBody.decode(body) {
+        let ofChat: Bool
+        switch item.kind {
+        case .sent, .recv, .read, .conv, .localDelete: ofChat = item.conversationId == conversation
+        default: ofChat = false
+        }
+        guard ofChat,
+          Self.allows(item.kind, senderIsMain: !receiverIsMain, receiverIsMain: receiverIsMain)
+        else {
+          log.debug("A sync item that does not belong on this chat's mailboxes was dropped")
+          continue
+        }
+        try await apply(item, senderIsMain: !receiverIsMain)
+      }
+    }
+  }
+
+  private func apply(_ item: SyncItem, from sender: OwnDeviceRecord) async throws {
+    if case .linking = item {
+      try await effects.linking(item, sender)
+      return
+    }
+    try await apply(item, senderIsMain: sender.main)
+  }
+
+  private func apply(_ item: SyncItem, senderIsMain: Bool) async throws {
+    switch item {
+    case .sent(let conv, let inner):
+      try await applySent(conv: conv, inner: inner, senderIsMain: senderIsMain)
+    case .recv(let conv, let from, let receivedAt, let inner):
+      try await applyRecv(conv: conv, from: from, receivedAt: receivedAt, inner: inner)
+    case .read(let conv, let until):
+      try await applyRead(conv: conv, until: until)
+    case .conv(let state):
+      try await applyConv(state)
+    case .localDelete(let conv, let ids):
+      try await applyLocalDelete(conv: conv, wireIds: ids)
+    case .settings(let state):
+      try await applySettings(state)
+    case .linking:
+      break
+    }
+  }
+
+  // MARK: - Messages
+
+  /// The chat of this device that `conv`, as an item names it, is: its one note to self for the
+  /// note's sync id.
+  private func localChat(_ conv: String) async throws -> String {
+    conv == Conversation.noteToSelfSyncId ? try await effects.noteToSelf() : conv
+  }
+
+  private func applySent(conv named: String, inner: JSONObject, senderIsMain: Bool) async throws {
+    let conv = try await localChat(named)
+    guard let record = try await conversations.getConversationById(conv),
+      let ourDid = try await ourDid(in: record), let id = inner.optNonEmptyString("id"),
+      let type = inner.optNonEmptyString("type"), case .string(let text)? = inner.opt("body")
+    else {
+      log.debug("A synced message of a chat this device does not hold dropped")
+      return
+    }
+    let created =
+      inner.has("created_time") ? inner.optLong("created_time") : clock.currentTimeMillis
+    let body = InboundMessageJson.bodyValue(text)
+    let payload = SyncInner.document(inner, from: ourDid, to: [], receivedAt: created) ?? ""
+    switch type {
+    case DIDCommType.basicMessage.rawValue:
+      try await storeSent(record, ourDid: ourDid, wireId: id, text: text, at: created)
+    case DIDCommType.reaction.rawValue:
+      guard let reaction = ReactionBody.decode(body) else { return }
+      _ = try await control.applyReaction(
+        conversationId: conv, reactorDid: ourDid, body: reaction, payload: payload)
+    case DIDCommType.pin.rawValue:
+      guard let pin = PinBody.decode(body) else { return }
+      _ = try await control.applyPin(
+        conversationId: conv, actorDid: ourDid, body: pin, payload: payload)
+    case DIDCommType.messageEdit.rawValue:
+      guard let edit = MessageEditBody.decode(body) else { return }
+      _ = try await control.applyEdit(
+        conversationId: conv, authorDid: ourDid, body: edit, payload: payload)
+    case DIDCommType.messageDelete.rawValue:
+      guard let delete = MessageDeleteBody.decode(body) else { return }
+      _ = try await deletion.applyDelete(
+        conversationId: conv, authorDid: ourDid, wireIds: delete.ids)
+    case DIDCommType.chatTimer.rawValue:
+      guard let timer = ChatTimerCodec.ofFrame(body) else { return }
+      _ = try await control.applyChatTimer(
+        conversationId: conv, byDid: ourDid, timer: timer, receivedAt: created)
+    case DIDCommType.attachment.rawValue:
+      guard let body = try? JSONObject(parsing: text) else { return }
+      try await effects.storeAttachment(
+        conv, ourDid, id, body, text.utf8.count, created)
+      try await messages.markFromSync(senderDid: ourDid, wireId: id)
+    case DIDCommType.chatDelete.rawValue:
+      guard record.type == ConversationType.direct.rawValue else { return }
+      try await effects.deleteChat(conv)
+    case DIDCommType.groupLeave.rawValue:
+      guard let leave = GroupLeaveBody.decode(body), leave.groupId == conv else { return }
+      try await effects.leaveGroup(leave.groupId, leave.erase)
+    case DIDCommType.groupRemove.rawValue:
+      // Removing a member is a root operation: only our main device makes one
+      guard senderIsMain, let removal = GroupRemoveBody.decode(body), removal.groupId == conv
+      else { return }
+      try await effects.removeMember(removal.groupId, removal.did)
+    default:
+      log.debug("A synced frame of a type this build does not apply dropped")
+    }
+  }
+
+  /// The message another device of ours wrote, filed as ours and sent: the unread count, the
+  /// notifier and the receipt queue are not touched.
+  private func storeSent(
+    _ record: ConversationRecord, ourDid: String, wireId: String, text: String, at time: Int64
+  ) async throws {
+    let isGroup = record.type == ConversationType.group.rawValue
+    let split = ReplyToCodec.splitBody(text, isWhistle: false, isGroup: isGroup)
+    var message = Message.createTextMessage(
+      conversationId: record.id, senderId: ourDid, content: split.text, clock: clock)
+    message.replyTo = split.replyTo
+    message.linkPreview = split.linkPreview
+    message.mentions = split.mentions
+    message.ttlSecs = split.timer.flatMap { $0.secs > 0 ? $0.secs : nil }
+    message.wireId = wireId
+    message.timestamp = time
+    message.status = .sent
+    let thumb = message.linkPreview?.thumb.map {
+      LinkPreviewThumbRecord(messageId: message.id, thumb: Data($0))
+    }
+    let stored = message
+    let messages = messages
+    let conversations = conversations
+    let now = clock.currentTimeMillis
+    try await transaction {
+      if try await messages.findBySenderAndWireId(senderDid: ourDid, wireId: wireId) != nil {
+        return
+      }
+      if try await messages.isTombstoned(senderDid: ourDid, wireId: wireId, now: now) { return }
+      var withQuote = stored
+      withQuote.replyTo = try await MessageControlOps.quoteAsStored(
+        messageStore: messages, reply: stored.replyTo, now: now)
+      var row = MessageMapper.toEntity(withQuote)
+      row.fromSync = true
+      try await messages.insertNewMessage(row)
+      if let thumb { try await messages.insertThumb(thumb) }
+      try await MessageControlOps.applyParked(messageStore: messages, stored: row, now: now)
+      if let timer = split.timer {
+        _ = try await MessageControlOps.adoptTimer(
+          messageStore: messages, conversationStore: conversations, conversationId: record.id,
+          timer: timer, byDid: nil, lineAt: stored.timestamp - 1)
+      }
+      try await conversations.updateTimestamp(
+        conversationId: record.id, timestamp: stored.timestamp, now: now)
+    }
+  }
+
+  private func applyRecv(conv: String, from: String, receivedAt: Int64, inner: JSONObject)
+    async throws
+  {
+    guard let type = inner.optNonEmptyString("type"), SyncInner.relayed.contains(type),
+      let record = try await conversations.getConversationById(conv),
+      let ourDid = try await ourDid(in: record),
+      try await isPeer(from, in: record),
+      let document = SyncInner.document(inner, from: from, to: [ourDid], receivedAt: receivedAt)
+    else {
+      log.debug("A relayed message that names no peer of the chat dropped")
+      return
+    }
+    try await effects.inbound(document)
+  }
+
+  /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct
+  /// chat, or a member of a group.
+  private func isPeer(_ did: String, in record: ConversationRecord) async throws -> Bool {
+    let conversation = ConversationMapper.toDomainModel(record)
+    switch conversation.type {
+    case .direct:
+      return conversation.participants.contains { !$0.isCurrentUser && $0.userId == did }
+    case .group:
+      return try await groupMembers.findAllRowsByGroupDid(did)
+        .contains { $0.groupId == record.id && !$0.isSelf && $0.leftAt == nil }
+    default:
+      return false
+    }
+  }
+
+  /// The DID this device speaks as in `record`, or nil for a chat nothing is sent in.
+  private func ourDid(in record: ConversationRecord) async throws -> String? {
+    let conversation = ConversationMapper.toDomainModel(record)
+    switch conversation.type {
+    case .group: return try await groupMembers.getOurGroupDid(groupId: record.id)
+    case .direct, .noteToSelf:
+      return conversation.participants.first(where: \.isCurrentUser)?.userId
+    default: return nil
+    }
+  }
+
+  // MARK: - State
+
+  private func applyRead(conv named: String, until: Int64) async throws {
+    let conv = try await localChat(named)
+    guard let record = try await conversations.getConversationById(conv),
+      let own = ConversationMapper.toDomainModel(record).participants.first(where: \.isCurrentUser)
+    else { return }
+    try await conversations.setMarkedUnread(ids: [conv], marked: false)
+    _ = try await messages.markIncomingAsRead(
+      conversationId: conv, currentUserId: own.userId, until: until)
+    try await conversations.recountUnread(conversationId: conv, currentUserId: own.userId)
+    await effects.readElsewhere()
+  }
+
+  private func applyConv(_ state: SyncConversationState) async throws {
+    let conv = try await localChat(state.conv)
+    guard let before = try await conversations.getConversationById(conv),
+      try await store.raiseRev("conv:\(conv)", to: state.rev)
+    else { return }
+    let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
+    let ids = [conv]
+    try await conversations.setMuted(ids: ids, mutedUntil: mutedUntil)
+    try await conversations.setArchived(ids: ids, archived: state.archived)
+    try await conversations.setPinned(ids: ids, pinned: state.pinned && !state.archived)
+    try await conversations.setBlocked(conversationId: conv, blocked: state.blocked)
+    if try await contacts.getContactById(conv) != nil {
+      try await contacts.setNickname(contactId: conv, nickname: state.nickname)
+    }
+    let flipsAlways = (before.mutedUntil == .max) != (mutedUntil == .max)
+    if flipsAlways || before.blocked != state.blocked {
+      try await effects.readvertise(conv)
+    }
+  }
+
+  private func applyLocalDelete(conv named: String, wireIds: [String]) async throws {
+    let conv = try await localChat(named)
+    let rows = try await messages.resolveWireIds(conversationId: conv, wireIds: wireIds)
+    if rows.isEmpty { return }
+    _ = try await deletion.deleteForMe(conversationId: conv, messageIds: rows.map(\.id))
+  }
+
+  private func applySettings(_ state: SyncSettingsState) async throws {
+    guard try await store.raiseRev("settings", to: state.rev) else { return }
+    var raised: PrivacyLevel?
+    if let named = state.level.flatMap(PrivacyLevel.init(backupName:)),
+      named > (await effects.currentLevel())
+    {
+      raised = named
+    }
+    let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    if name == nil && raised == nil { return }
+    try await effects.applySettings(name, raised)
+    if let raised, let index = PrivacyLevel.allCases.firstIndex(of: raised) {
+      try await devices.raiseLevelFloor(to: index)
+    }
+  }
+
+  /// The parts of a handler document a `sync` frame is read by.
+  private struct Frame {
+    let from: String
+    let to: String
+    let body: JSONValue?
+
+    init?(_ messageJson: String) {
+      guard let json = try? JSONObject(parsing: messageJson),
+        let from = json.optNonEmptyString("from"),
+        let to = json.optJSONArray("to")?.optNonEmptyString(0)
+      else { return nil }
+      self.from = from
+      self.to = to
+      body = json.opt("body")
+    }
+  }
+}

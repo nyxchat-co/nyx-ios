@@ -1,0 +1,621 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxProtocol
+import NyxPushCore
+import os
+
+/// The push registrar of `docs/protocols/push.md`, "Registration": what this install tells the
+/// mediator with `push-register` and `push-unregister`.
+///
+/// **When it registers.** On each authenticated connection whose session lists `push/1`
+/// (`syncOnConnection()`), while the privacy level allows push, when pending-register is set, the
+/// computed `wakes` differ from the registered ones, or the last registration is 7 days old or
+/// more (a clock that went back counts as old). Standard and Medium allow push, so the first such
+/// connection after the PIN registers; Maximum never does. Nothing goes to a mediator that does
+/// not list `push/1`, an old one and today's production included, and no token is fetched for it.
+/// The same goes for one that does not list `apns/1`, which it lists only when APNs is configured
+/// on it: the connection's features are read afresh at each sync, so a server that gains the
+/// feature is registered with at its next connection.
+///
+/// **What it registers.** `platform` `apns`, the APNs device token as hex
+/// (`PushTokens.tokenForRegistration()`, which replaces the install's token first at the
+/// install's first registration, `docs/protocols/push.md`, "What a woken app does"), a fresh device
+/// push key in the slot that is not current, and `wakes`: `["message"]` while message notifications
+/// can show (`WakeNotifier.canShowMessageWakes()`), never `ring`. When `wakes` would be empty it
+/// sends `push-unregister "apns"` instead, if a registration exists.
+///
+/// **Its answer.** An ACK makes the key current, deletes the previous one, and records the day and
+/// the `wakes`; it clears pending-register unless a new request came in while the frame was out.
+/// `forbidden` (the token is registered under another account) and `invalid` unregister the
+/// install, fetch the token again and register that, once per connection. APNs hands an install
+/// the same token again more often than not: when the token it hands back is the refused one,
+/// nothing more is sent and the registration stays owed, and until the next logout a refusal of
+/// that token is not answered with another replacement, so a later connection sends its
+/// registration once and leaves the install registered with APNs. `rate_limited`, and
+/// `unavailable` with `retry_after_s`, leave the registration owed to a later connection.
+/// `unavailable` without `retry_after_s` means a later push frame of the account decides:
+/// the frame is not sent again and its key does not become current; what a later connection sends
+/// is built from the intent as it stands then. Every other answer, no answer within the control
+/// client's 10 s, a lost connection and a frame that was never written leave it owed to a later
+/// connection too, its key never current. The registration is recorded as owed before its frame
+/// goes out, so a process that dies waiting registers at the next connection.
+///
+/// **One push frame at a time.** A frame goes out only once the previous one is answered, and it
+/// is built at send time from the intent: the level, the token and the computed `wakes`.
+/// Pending-register and pending-unregister are never both set; the later action clears the other,
+/// so a level that loses push and gets it back before an answer leaves only the latest to send.
+///
+/// **No push at the level** (`pushAllowanceChanged(to:)`, and any sync at Maximum):
+/// `push-unregister "*"` now, or at the next connection that lists `push/1`, then the install is
+/// unregistered from APNs and both device push keys are deleted, whatever the answer. APNs is
+/// contacted only when the install may hold a token (`PushState.apnsContacted`, a token on record,
+/// or `PushTokenClient.isRegistered()`), so withdrawing registers nothing.
+///
+/// **Logout** (`removeRegistration()`): `push-unregister "*"` while the socket is up, then the
+/// same deletions and the push state, whether or not it was answered. It waits at most
+/// `logoutUnregisterWait` for the unregister and `logoutTokenWait` for the token's deletion, so a
+/// sync stuck on a frame or a token fetch cannot hold up the logout. When the token cannot be
+/// deleted, or not within that wait, the state that replaces the account's records the deletion
+/// as owed (`PushState.pendingLogoutCleanUp`): the next sync, which comes after the next PIN,
+/// makes it before anything else, whatever the level says, and registers nothing until it went
+/// through.
+///
+/// Every frame goes out through `PushControl` (the mediator's control client), which packs on an
+/// open Navia only. Neither a token nor a device push key reaches a log line. Every call blocks on
+/// the push state file and the Keychain, so none runs on the main actor's thread unless its
+/// caller is there.
+public final class PushRegistrar: PushRegistrationRepository {
+  static let platformAPNs = "apns"
+  static let platformAll = "*"
+  static let platformAPNsVoip = "apns-voip"
+
+  /// A registration this many days old is refreshed; the mediator purges after 30.
+  static let refreshDays: Int64 = 7
+
+  /// At most this many push frames on one connection: an unregister a withdrawn level left owed, a
+  /// registration, and the registration of the token that replaced a refused one.
+  static let maxFramesPerSync = 4
+  /// How long a logout waits for the frame in flight and its own unregister.
+  static let logoutUnregisterWait = AppConstants.Mediator.controlReplyTimeout * 2
+
+  /// How long a logout waits for the token's deletion: for a token fetch in flight, which holds
+  /// `PushTokens`' lock, and the deletion itself.
+  static let logoutTokenWait = AppConstants.Mediator.controlReplyTimeout * 2
+
+  /// The refusals that say the token itself is the problem.
+  private static let tokenRefusals: Set<NackCode> = [.forbidden, .invalid]
+
+  private let control: any PushControl
+  private let store: PushStateStore
+  private let keys: DevicePushKeys
+  private let tokens: PushTokens
+  private let wakeNotifier: any WakeNotifier
+  private let resumedSignal: PushResumedSignal
+  private let today: @Sendable () -> Int64
+  private let newID: @Sendable () -> String
+  private let clock: any Clock<Duration>
+  private let log: NyxLog
+
+  /// Whether the privacy level lets Apple's push service wake the phone. The maximum level does
+  /// not.
+  private let pushAllowed: @Sendable () -> Bool?
+
+  /// The PushKit token, once PushKit has handed one over; registered as `apns-voip` with the
+  /// `ring` wake beside the `apns` registration, under the same device push key
+  /// (`docs/protocols/calls.md`).
+  private let voipToken = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+  /// Told when the mediator ACKed a withdrawal of every registration, so a socket kept open only
+  /// to carry it can close.
+  private let withdrawn: @Sendable () async -> Void
+
+  /// One push frame at a time.
+  private let sendLock = AsyncLock()
+
+  /// Bumped by each logout, so a sync that waited behind one sends nothing afterwards.
+  private let epoch = OSAllocatedUnfairLock(initialState: 0)
+
+  /// The syncs the level change launched and that have not ended, by the order they were launched.
+  private let launched = OSAllocatedUnfairLock(
+    initialState: (next: 0, tasks: [Int: Task<Void, Never>]()))
+
+  /// How many syncs have read the epoch they run in.
+  private let syncsStarted = OSAllocatedUnfairLock(initialState: 0)
+
+  /// The token APNs handed back unchanged when it replaced a refused one, with the epoch of that
+  /// refusal: until a logout, a refusal of that token is not answered with another replacement.
+  private let unchangedRefusal = OSAllocatedUnfairLock<(epoch: Int, token: String)?>(
+    initialState: nil)
+
+  /// The registrar of the app: frames through `control`, the push state `store`, the device push
+  /// keys `keys`, the token through `tokens`, wakes as `wakeNotifier` can show them, and the level's
+  /// push through `pushAllowed`, and `withdrawn` told once a withdrawal is ACKed.
+  public convenience init(
+    control: any PushControl,
+    store: PushStateStore,
+    keys: DevicePushKeys,
+    tokens: PushTokens,
+    wakeNotifier: any WakeNotifier,
+    pushAllowed: @escaping @Sendable () -> Bool?,
+    withdrawn: @escaping @Sendable () async -> Void = {}
+  ) {
+    let wall = SystemClock()
+    self.init(
+      control: control, store: store, keys: keys, tokens: tokens,
+      wakeNotifier: wakeNotifier, resumedSignal: PushResumedSignal(),
+      today: { PushRegistrar.epochDay(millis: wall.currentTimeMillis) },
+      newID: WireLimits.newID, clock: ContinuousClock(), log: NyxLog(.push),
+      pushAllowed: pushAllowed, withdrawn: withdrawn)
+  }
+
+  init(
+    control: any PushControl,
+    store: PushStateStore,
+    keys: DevicePushKeys,
+    tokens: PushTokens,
+    wakeNotifier: any WakeNotifier,
+    resumedSignal: PushResumedSignal,
+    today: @escaping @Sendable () -> Int64,
+    newID: @escaping @Sendable () -> String,
+    clock: any Clock<Duration>,
+    log: NyxLog,
+    pushAllowed: @escaping @Sendable () -> Bool?,
+    withdrawn: @escaping @Sendable () async -> Void = {}
+  ) {
+    self.control = control
+    self.store = store
+    self.keys = keys
+    self.tokens = tokens
+    self.wakeNotifier = wakeNotifier
+    self.resumedSignal = resumedSignal
+    self.today = today
+    self.newID = newID
+    self.clock = clock
+    self.log = log
+    self.pushAllowed = pushAllowed
+    self.withdrawn = withdrawn
+  }
+
+  /// The epoch day of `millis` since 1970, as Kotlin's `TimeUnit.MILLISECONDS.toDays` gives it:
+  /// rounded toward zero.
+  static func epochDay(millis: Int64) -> Int64 {
+    millis / 86_400_000
+  }
+
+  /// What one push frame says.
+  private enum Frame {
+    case register(Set<PushWakeType>)
+    case unregister(platform: String)
+  }
+
+  public func syncOnConnection() async throws {
+    let started = epoch.withLock { $0 }
+    syncsStarted.withLock { $0 += 1 }
+    do {
+      guard try await finishLogoutCleanUp() else { return }
+      try await sendLock.withLock { try await sendOwedFrames(started: started) }
+      try await cleanUpWithoutPush()
+      await syncVoip()
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      // The type only: an error can carry what it was given.
+      log.warning("Push registration not brought up to date: \(errorTypeName(error))")
+    }
+  }
+
+  /// Takes the PushKit token and registers it, when the level allows push and a device push key is
+  /// current. A registration the mediator refuses is dropped silently: rings then come over the
+  /// foreground socket only.
+  public func setVoipToken(_ token: String?) async {
+    voipToken.withLock { $0 = token }
+    await syncVoip()
+  }
+
+  private func syncVoip() async {
+    guard control.listsApns(), let token = voipToken.withLock({ $0 }) else { return }
+    let state = store.read()
+    guard pushAllowed() == true, state.currentKey != nil else { return }
+    do {
+      try await sendLock.withLock {
+        // The level and the key are read again here: a withdrawal may have run while this waited.
+        let state = store.read()
+        guard pushAllowed() == true, !state.pendingUnregister, let slot = state.currentKey,
+          let key = keys.existing(in: slot)
+        else { return }
+        var body = Self.platform(Self.platformAPNsVoip)
+        body.put("token", token)
+        body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
+        body.put("wakes", JSONArray(["ring"]))
+        let result = try await control.send(
+          MediatorPlaintext.typePushRegister, members: body, id: newID())
+        if result != .acked { log.warning("VoIP push registration not acknowledged") }
+      }
+    } catch {
+      log.warning("VoIP push registration not sent: \(errorTypeName(error))")
+    }
+  }
+
+  public var resumed: AsyncStream<Void> { resumedSignal.resumed }
+
+  /// Moving to a level with push also signals `resumed`, once the state is written, so an
+  /// authenticated connection's re-advertise pass runs once more.
+  public func pushAllowanceChanged(to allowed: Bool) async throws {
+    try store.update { state in
+      if allowed { return state.requestingRegister() }
+      var next = state
+      next.pendingRegister = false
+      next.pendingUnregister = true
+      return next
+    }
+    log.info("Push \(allowed ? "allowed" : "withdrawn") by the privacy level")
+    if allowed { resumedSignal.signalResumed() }
+    launchSync()
+  }
+
+  public func removeRegistration() async {
+    epoch.withLock { $0 += 1 }
+    // Run to the end whatever happens to the caller, as Android's `NonCancellable` does.
+    await Task { await removeRegistrationToTheEnd() }.value
+  }
+
+  // MARK: - Logout
+
+  private func removeRegistrationToTheEnd() async {
+    let answered = await withTaskGroup(of: Bool.self) { group in
+      group.addTask { [self] in
+        try? await sendLock.withLock {
+          guard control.listsPush() else { return }
+          let result = try await control.send(
+            MediatorPlaintext.typePushUnregister, members: Self.platform(Self.platformAll),
+            id: newID())
+          log.info("Push unregister at logout: \(result)")
+        }
+        return true
+      }
+      group.addTask { [clock] in
+        try? await clock.sleep(for: Self.logoutUnregisterWait)
+        return false
+      }
+      let first = await group.next() ?? false
+      group.cancelAll()
+      return first
+    }
+    if !answered { log.warning("Push unregister at logout not answered in time") }
+    let tokenCleared = await deleteTokenAndKeysAtLogout()
+    do {
+      // A token left registered keeps waking this install for the account that logged out, so
+      // its deletion stays owed (PushState.pendingLogoutCleanUp).
+      if tokenCleared {
+        try store.clear()
+      } else {
+        try store.update { _ in PushState.loggedOutCleanUpOwed }
+      }
+    } catch {
+      log.warning("Push state not cleared at logout: \(errorTypeName(error))")
+    }
+  }
+
+  /// `deleteTokenAndKeys()` with the token's deletion given at most `logoutTokenWait`. A deletion
+  /// still waiting by then, as behind a token fetch APNs does not answer, stops waiting and is
+  /// reported as not made, so the logout ends and the deletion stays owed; both device push keys
+  /// are deleted either way.
+  private func deleteTokenAndKeysAtLogout() async -> Bool {
+    let (cleared, timedOut) = await withTaskGroup(of: Bool?.self) { group in
+      // A cancellation here is the timer's, which stopped the wait for the lock.
+      group.addTask { [self] in (try? await deleteToken()) ?? false }
+      group.addTask { [clock] in
+        try? await clock.sleep(for: Self.logoutTokenWait)
+        return nil
+      }
+      // Whichever ends first stops the other: the deletion its timer, the timer the deletion's
+      // wait for the lock. Nil is the timer's, and means the wait ran out only while the deletion
+      // has no answer yet.
+      var cleared: Bool?
+      var timedOut = false
+      while let result = await group.next() {
+        group.cancelAll()
+        if let result { cleared = result } else { timedOut = cleared == nil }
+      }
+      return (cleared ?? false, timedOut)
+    }
+    if timedOut && !cleared { log.warning("APNs token not deleted at logout in time") }
+    deleteKeys()
+    return cleared
+  }
+
+  // MARK: - The sync
+
+  /// Deletes the token that a logout could not (`PushState.pendingLogoutCleanUp`), and both device
+  /// push keys with it. True when nothing is owed, or nothing is any more; false while the
+  /// deletion still fails, and the caller then registers nothing.
+  ///
+  /// - Throws: `CancellationError` when the calling task is cancelled before the deletion went
+  ///   through, which then stays owed; what the push state throws.
+  private func finishLogoutCleanUp() async throws -> Bool {
+    guard store.read().pendingLogoutCleanUp else { return true }
+    guard try await deleteTokenAndKeys() else { return false }
+    try store.update { state in
+      var next = state
+      next.pendingLogoutCleanUp = false
+      return next
+    }
+    log.info("APNs token left by the last logout deleted")
+    return true
+  }
+
+  /// Sends what the intent owes the mediator, one frame after the other, until nothing is owed, a
+  /// frame is not ACKed, or a logout came after `started`, the epoch the sync began in.
+  private func sendOwedFrames(started: Int) async throws {
+    var tokenReplaced = false
+    for _ in 0..<Self.maxFramesPerSync {
+      if epoch.withLock({ $0 }) != started { return }
+      guard let frame = await nextFrame(store.read()) else { return }
+      let proceed: Bool
+      switch frame {
+      case .register(let wakes):
+        // Nil: the level lost push while the token was fetched; the intent is read again.
+        guard let attempt = try await register(wakes) else { continue }
+        if case .nacked(let code, _) = attempt.result, Self.tokenRefusals.contains(code),
+          !tokenReplaced
+        {
+          tokenReplaced = true
+          proceed = try await replaceRefused(attempt.token, code: code, started: started)
+        } else {
+          proceed = attempt.result == .acked
+        }
+      case .unregister(let platform):
+        proceed = try await unregister(platform)
+      }
+      if !proceed { return }
+    }
+  }
+
+  /// The frame the intent owes the mediator on the current connection, or nil for none.
+  private func nextFrame(_ state: PushState) async -> Frame? {
+    guard control.listsPush() else { return nil }
+    // A level not read yet decides nothing: no unregister, no register.
+    guard let allowed = pushAllowed() else { return nil }
+    // The maximum level has no push: a registration still held there, because the level moved
+    // before the unregister was written, is taken off. An unanswered frame is sent again on the
+    // next connection.
+    if state.pendingUnregister || (!allowed && state.registeredDay != nil) {
+      return .unregister(platform: Self.platformAll)
+    }
+    guard allowed, control.listsApns() else { return nil }
+    let wakes = await computedWakes()
+    if wakes.isEmpty {
+      return state.registeredWakes.isEmpty ? nil : .unregister(platform: Self.platformAPNs)
+    }
+    let due =
+      state.pendingRegister || state.currentKey == nil || state.registeredWakes != wakes
+      || isStale(state.registeredDay)
+    return due ? .register(wakes) : nil
+  }
+
+  /// Whether a registration of `registeredDay` is due its refresh: none, `refreshDays` old or
+  /// more, or of a day after today. A day so late that the refresh day overflows counts as stale,
+  /// as Kotlin's wrapped range is empty.
+  private func isStale(_ registeredDay: Int64?) -> Bool {
+    guard let registeredDay else { return true }
+    let (refreshDay, overflow) = registeredDay.addingReportingOverflow(Self.refreshDays)
+    if overflow { return true }
+    return !(registeredDay..<refreshDay).contains(today())
+  }
+
+  /// Answers a `forbidden` or `invalid` registration of `refused` in the epoch `started`:
+  /// replaces the token, and returns true when the replacement differs, so it is registered on
+  /// the same connection. When APNs hands back the refused token it returns false, since another
+  /// frame would be refused too, and records the token, so a later refusal of it in the same
+  /// epoch returns false without another replacement: replacing it would only unregister and
+  /// register the install with APNs again.
+  private func replaceRefused(_ refused: String, code: NackCode, started: Int) async throws
+    -> Bool
+  {
+    let handedBackBefore = unchangedRefusal.withLock { recorded in
+      guard let recorded, recorded.epoch == started else { return false }
+      return Array(recorded.token.utf8) == Array(refused.utf8)
+    }
+    if handedBackBefore {
+      log.warning(
+        "Push registration refused (\(code.rawValue)); APNs has no other token, left for later")
+      return false
+    }
+    log.warning("Push registration refused (\(code.rawValue)); registering a fresh token")
+    let fresh = try await tokens.replaceToken()
+    guard Array(fresh.utf8) != Array(refused.utf8) else {
+      unchangedRefusal.withLock { $0 = (epoch: started, token: fresh) }
+      log.warning("APNs handed back the refused token; registration left for later")
+      return false
+    }
+    return true
+  }
+
+  /// `message` while a message wake can show; never `ring`, which needs calls.
+  private func computedWakes() async -> Set<PushWakeType> {
+    await wakeNotifier.canShowMessageWakes() ? [.message] : []
+  }
+
+  /// One `push-register` sent: the token it carried and its answer.
+  private struct Attempt {
+    let token: String
+    let result: ControlResult
+  }
+
+  /// Sends one `push-register` for `wakes` and applies its answer, which it returns with the token
+  /// it carried; nil when the level lost push before the frame was built, which then sends
+  /// nothing. The registration is recorded as owed first; an ACK makes its key current, unless the
+  /// level lost push while the frame was out.
+  private func register(_ wakes: Set<PushWakeType>) async throws -> Attempt? {
+    let token = try await tokens.tokenForRegistration()
+    guard pushAllowed() == true else { return nil }
+    let owed = try store.update { state in
+      var next = state
+      if !state.pendingUnregister { next.pendingRegister = true }
+      return next
+    }
+    guard !owed.pendingUnregister else { return nil }
+    let slot = owed.currentKey?.other ?? .a
+    let members: JSONObject
+    do {
+      // CryptoKit wipes the key's bytes once this last copy is released.
+      let key = try keys.create(in: slot)
+      var body = Self.platform(Self.platformAPNs)
+      body.put("token", token)
+      body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
+      body.put("wakes", JSONArray(wakes.map(\.wire).sorted()))
+      members = body
+    }
+
+    let result = try await control.send(
+      MediatorPlaintext.typePushRegister, members: members, id: newID())
+    Diag.event(.pushToken, (.provider, Diag.providerAPNs), (.ok, result == .acked ? 1 : 0))
+    guard result == .acked else {
+      log.warning("Push registration not acknowledged: \(result)")
+      if pushAllowed() == false { try oweUnregister() }
+      return Attempt(token: token, result: result)
+    }
+    var current = false
+    try store.update { state in
+      guard pushAllowed() != false else {
+        // The mediator may now hold a row the level has no push for.
+        var next = state
+        next.pendingRegister = false
+        next.pendingUnregister = true
+        return next
+      }
+      current = true
+      var next = state
+      next.currentKey = slot
+      next.registeredDay = today()
+      next.registeredWakes = wakes
+      next.pendingRegister =
+        state.pendingRegister && state.registerRequests != owed.registerRequests
+      return next
+    }
+    if current { try keys.delete(slot.other) }
+    log.info("Push registration acknowledged")
+    return Attempt(token: token, result: result)
+  }
+
+  /// Records a withdrawal as owed: a register that was out when the level lost push may have been
+  /// kept by the mediator.
+  private func oweUnregister() throws {
+    try store.update { state in
+      var next = state
+      next.pendingRegister = false
+      next.pendingUnregister = true
+      return next
+    }
+  }
+
+  /// Sends one `push-unregister` for `platform`; true when it was ACKed, which leaves the mediator
+  /// holding no registration.
+  private func unregister(_ platform: String) async throws -> Bool {
+    let result = try await control.send(
+      MediatorPlaintext.typePushUnregister, members: Self.platform(platform), id: newID())
+    guard result == .acked else {
+      log.warning("Push unregister not acknowledged: \(result)")
+      return false
+    }
+    try store.update { state in
+      var next = state
+      if Array(platform.utf8) == Array(Self.platformAll.utf8) { next.pendingUnregister = false }
+      next.registeredDay = nil
+      next.registeredWakes = []
+      next.currentKey = nil
+      return next
+    }
+    try keys.deleteAll()
+    log.info("Push unregister acknowledged")
+    if Array(platform.utf8) == Array(Self.platformAll.utf8) {
+      // Apart from this sync: the socket's closing ends the syncs that run on it.
+      Task { [withdrawn] in await withdrawn() }
+    }
+    return true
+  }
+
+  /// Where the level has no push, deletes what APNs and the Keychain still hold of it.
+  ///
+  /// - Throws: `CancellationError` when the calling task is cancelled before the token's deletion
+  ///   went through.
+  private func cleanUpWithoutPush() async throws {
+    guard pushAllowed() == false else { return }
+    _ = try await deleteTokenAndKeys()
+  }
+
+  /// Unregisters the install from APNs when it may hold a token, and deletes both device push
+  /// keys. True when APNs holds nothing of this install any more; false when its deletion failed.
+  ///
+  /// - Throws: `CancellationError` only, when the calling task is cancelled before the token's
+  ///   deletion went through, as while it waits for a token fetch to end; the keys are then left
+  ///   as they are, as on Android.
+  private func deleteTokenAndKeys() async throws -> Bool {
+    let tokenCleared = try await deleteToken()
+    deleteKeys()
+    return tokenCleared
+  }
+
+  /// Unregisters the install from APNs when it may hold a token: true when APNs holds nothing of
+  /// this install any more; false when its deletion failed.
+  ///
+  /// - Throws: `CancellationError` only, when the calling task is cancelled first.
+  private func deleteToken() async throws -> Bool {
+    do {
+      try await tokens.deleteAll()
+      return true
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      log.warning("APNs token not deleted; trying again later: \(errorTypeName(error))")
+      return false
+    }
+  }
+
+  /// Deletes both device push keys. Never throws.
+  private func deleteKeys() {
+    do {
+      try keys.deleteAll()
+    } catch {
+      log.warning("Device push keys not deleted: \(errorTypeName(error))")
+    }
+  }
+
+  /// The body `{"platform": platform}`.
+  private static func platform(_ platform: String) -> JSONObject {
+    var members = JSONObject()
+    members.put("platform", platform)
+    return members
+  }
+
+  // MARK: - The level's syncs
+
+  /// Runs `syncOnConnection()` on its own, as Android launches it on the app's socket scope.
+  private func launchSync() {
+    launched.withLock { launched in
+      let id = launched.next
+      launched.next += 1
+      launched.tasks[id] = Task { [self] in
+        try? await syncOnConnection()
+        _ = self.launched.withLock { $0.tasks.removeValue(forKey: id) }
+      }
+    }
+  }
+
+  /// Returns once every sync the level change launched has ended, those launched meanwhile included:
+  /// Android's `advanceUntilIdle()` over the app scope, for the tests.
+  func waitForLaunchedSyncs() async {
+    while let task = launched.withLock({ $0.tasks.min { $0.key < $1.key }?.value }) {
+      await task.value
+    }
+  }
+
+  /// How many syncs have read the epoch they run in, for the tests that start a logout behind
+  /// one.
+  var startedSyncCount: Int { syncsStarted.withLock { $0 } }
+
+  /// How many logouts have begun, for the tests that answer a frame once one has.
+  var currentEpoch: Int { epoch.withLock { $0 } }
+}

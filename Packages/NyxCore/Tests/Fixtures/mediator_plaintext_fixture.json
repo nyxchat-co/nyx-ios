@@ -1,0 +1,230 @@
+{
+  "mediatorDid": "did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0",
+  "connectionAuth": [
+    {
+      "id": "0a7c9e43-6d54-4e3f-9a0e-8f6b2c1d4e5f",
+      "from": "did:peer:2.EzSocketDid",
+      "challenge": "yB3_hQ0xk-2pLm9Wq7TzAg",
+      "platform": "ios",
+      "build": 42,
+      "deviceEpoch": null,
+      "plaintext": "{\"id\":\"0a7c9e43-6d54-4e3f-9a0e-8f6b2c1d4e5f\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"yB3_hQ0xk-2pLm9Wq7TzAg\",\"client\":{\"platform\":\"ios\",\"build\":42}}}"
+    },
+    {
+      "id": "a\/b",
+      "from": "did:x\/y",
+      "challenge": "yB3_hQ0xk-2pLm9Wq7TzAg",
+      "platform": "ios",
+      "build": 42,
+      "deviceEpoch": null,
+      "plaintext": "{\"id\":\"a\\\/b\",\"from\":\"did:x\\\/y\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"yB3_hQ0xk-2pLm9Wq7TzAg\",\"client\":{\"platform\":\"ios\",\"build\":42}}}"
+    },
+    {
+      "id": "é",
+      "from": "did:peer:2.Ez\u0001",
+      "challenge": "yB3_hQ0xk-2pLm9Wq7TzAg",
+      "platform": "ios",
+      "build": 42,
+      "deviceEpoch": null,
+      "plaintext": "{\"id\":\"é\",\"from\":\"did:peer:2.Ez\\u0001\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"yB3_hQ0xk-2pLm9Wq7TzAg\",\"client\":{\"platform\":\"ios\",\"build\":42}}}"
+    },
+    {
+      "id": "auth-epoch",
+      "from": "did:peer:2.EzSocketDid",
+      "challenge": "yB3_hQ0xk-2pLm9Wq7TzAg",
+      "platform": "ios",
+      "build": 7,
+      "deviceEpoch": 1700000000123,
+      "plaintext": "{\"id\":\"auth-epoch\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"yB3_hQ0xk-2pLm9Wq7TzAg\",\"client\":{\"platform\":\"ios\",\"build\":7},\"device_epoch\":1700000000123}}"
+    },
+    {
+      "id": "auth-epoch-max",
+      "from": "did:peer:2.EzSocketDid",
+      "challenge": "yB3_hQ0xk-2pLm9Wq7TzAg",
+      "platform": "ios",
+      "build": 7,
+      "deviceEpoch": 9223372036854775807,
+      "plaintext": "{\"id\":\"auth-epoch-max\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"yB3_hQ0xk-2pLm9Wq7TzAg\",\"client\":{\"platform\":\"ios\",\"build\":7},\"device_epoch\":9223372036854775807}}"
+    },
+    {
+      "id": "auth-android",
+      "from": "did:peer:2.EzSocketDid",
+      "challenge": "a-_Z09",
+      "platform": "android",
+      "build": 4294967295,
+      "deviceEpoch": null,
+      "plaintext": "{\"id\":\"auth-android\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"body\":{\"challenge\":\"a-_Z09\",\"client\":{\"platform\":\"android\",\"build\":4294967295}}}"
+    }
+  ],
+  "ack": [
+    {
+      "id": "ack-1",
+      "from": "did:peer:2.EzSocketDid",
+      "ids": [],
+      "plaintext": "{\"id\":\"ack-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/ack\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"ids\":[]}}"
+    },
+    {
+      "id": "ack-1",
+      "from": "did:peer:2.EzSocketDid",
+      "ids": [
+        "delivery-1"
+      ],
+      "plaintext": "{\"id\":\"ack-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/ack\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"ids\":[\"delivery-1\"]}}"
+    },
+    {
+      "id": "ack-1",
+      "from": "did:peer:2.EzSocketDid",
+      "ids": [
+        "a",
+        "b"
+      ],
+      "plaintext": "{\"id\":\"ack-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/ack\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"ids\":[\"a\",\"b\"]}}"
+    },
+    {
+      "id": "ack-1",
+      "from": "did:peer:2.EzSocketDid",
+      "ids": [
+        "a\/b",
+        "š😀",
+        "\u0000"
+      ],
+      "plaintext": "{\"id\":\"ack-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/ack\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"ids\":[\"a\\\/b\",\"š😀\",\"\\u0000\"]}}"
+    }
+  ],
+  "advertiseMembers": [
+    {
+      "didClass": "chat",
+      "wake": [
+        "message"
+      ],
+      "backgroundDeliveryOn": true,
+      "members": "{\"class\":\"chat\",\"wake\":[\"message\"]}"
+    },
+    {
+      "didClass": "chat",
+      "wake": [
+        "message"
+      ],
+      "backgroundDeliveryOn": false,
+      "members": "{\"class\":\"chat\",\"wake\":[]}"
+    },
+    {
+      "didClass": "chat",
+      "wake": [],
+      "backgroundDeliveryOn": true,
+      "members": "{\"class\":\"chat\",\"wake\":[]}"
+    },
+    {
+      "didClass": "chat",
+      "wake": [],
+      "backgroundDeliveryOn": false,
+      "members": "{\"class\":\"chat\",\"wake\":[]}"
+    },
+    {
+      "didClass": "connection",
+      "wake": [
+        "message"
+      ],
+      "backgroundDeliveryOn": true,
+      "members": "{\"class\":\"connection\",\"wake\":[\"message\"]}"
+    },
+    {
+      "didClass": "connection",
+      "wake": [
+        "message"
+      ],
+      "backgroundDeliveryOn": false,
+      "members": "{\"class\":\"connection\",\"wake\":[]}"
+    },
+    {
+      "didClass": "connection",
+      "wake": [],
+      "backgroundDeliveryOn": true,
+      "members": "{\"class\":\"connection\",\"wake\":[]}"
+    },
+    {
+      "didClass": "connection",
+      "wake": [],
+      "backgroundDeliveryOn": false,
+      "members": "{\"class\":\"connection\",\"wake\":[]}"
+    },
+    {
+      "didClass": null,
+      "wake": [],
+      "backgroundDeliveryOn": true,
+      "members": "{\"wake\":[]}"
+    },
+    {
+      "didClass": null,
+      "wake": [],
+      "backgroundDeliveryOn": false,
+      "members": "{\"wake\":[]}"
+    }
+  ],
+  "control": [
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/push-register",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"token\":\"fcm-token\",\"wakes\":[\"message\"]}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/push-register\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"token\":\"fcm-token\",\"wakes\":[\"message\"],\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/push-register",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"session\":\"a-stale-nonce\"}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/push-register\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/push-register",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/push-register\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/auth",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"class\":\"connection\",\"wake\":[\"message\"]}",
+      "id": "req-1",
+      "from": "did:peer:2.Ez6LSadvertisedDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"from\":\"did:peer:2.Ez6LSadvertisedDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"class\":\"connection\",\"wake\":[\"message\"],\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/auth",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"wake\":[]}",
+      "id": "req-1",
+      "from": "did:peer:2.Ez6LSadvertisedDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/auth\",\"from\":\"did:peer:2.Ez6LSadvertisedDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"wake\":[],\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/blob-upload-grant-request",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"n\":1.5,\"m\":1e5,\"big\":1e20,\"s\":\"a\/b\",\"list\":[1,,2],\"nested\":{\"k\":true}}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/blob-upload-grant-request\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"n\":1.5,\"m\":100000,\"big\":1.0E20,\"s\":\"a\\\/b\",\"list\":[1,null,2],\"nested\":{\"k\":true},\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\"}}"
+    },
+    {
+      "type": "https:\/\/didcomm.org\/navia\/1.0\/x",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{a:b,\"session\":1,\"z\":null}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": "{\"id\":\"req-1\",\"type\":\"https:\\\/\\\/didcomm.org\\\/navia\\\/1.0\\\/x\",\"from\":\"did:peer:2.EzSocketDid\",\"to\":[\"did:peer:2.Ez6LSmediatorDid.Vz6MkmediatorDid.SeyJ0IjoiZG0iLCJzIjp7InVyaSI6IndzczovL25hdmlhLmV4YW1wbGUvd3MifX0\"],\"body\":{\"a\":\"b\",\"session\":\"nxOV5L-Q5IU1RQVVwZqaVg\",\"z\":null}}"
+    },
+    {
+      "type": "t",
+      "nonce": "nxOV5L-Q5IU1RQVVwZqaVg",
+      "members": "{\"x\":[NaN]}",
+      "id": "req-1",
+      "from": "did:peer:2.EzSocketDid",
+      "plaintext": null
+    }
+  ]
+}

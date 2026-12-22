@@ -1,0 +1,164 @@
+import NyxFoundation
+import NyxLogicTestSupport
+import Testing
+import os
+
+@testable import NyxDomain
+
+/// `PrivacyLevel` and `SetPrivacyLevelUseCase`: what each level means to the code that reads it,
+/// what each move runs (the route and the push registration), and that a level whose side effect
+/// fails is put back.
+@Suite(.timeLimit(.minutes(1)))
+struct SetPrivacyLevelUseCaseTests {
+  private let routes = FakeMediatorRouteRepository()
+  private let registration = FakePushRegistrationRepository()
+
+  private func useCase(_ routes: FakeMediatorRouteRepository) -> SetPrivacyLevelUseCase {
+    SetPrivacyLevelUseCase(routes: routes, push: registration)
+  }
+
+  @Test("each level maps to the flags its consumers read")
+  func flags() {
+    let table: [(PrivacyLevel, tor: Bool, maximum: Bool, push: Bool)] = [
+      (.standard, false, false, true), (.tor, true, false, true), (.maximum, true, true, false),
+    ]
+    for row in table {
+      #expect(row.0.torForAll == row.tor)
+      #expect(row.0.maxAnonymity == row.maximum)
+      #expect(row.0.pushAllowed == row.push)
+    }
+  }
+
+  @Test("each move runs the route and the push registration")
+  func moves() async {
+    let table: [(from: PrivacyLevel, to: PrivacyLevel, push: Bool?)] = [
+      (.standard, .tor, nil), (.standard, .maximum, false), (.tor, .maximum, false),
+      (.maximum, .tor, true), (.maximum, .standard, true), (.tor, .standard, nil),
+    ]
+    for move in table {
+      let routes = FakeMediatorRouteRepository(level: move.from)
+      let registration = FakePushRegistrationRepository()
+      let useCase = SetPrivacyLevelUseCase(routes: routes, push: registration)
+
+      let result = await useCase(move.to)
+
+      #expect(result == .applied, "\(move)")
+      #expect(routes.calls == [move.to], "\(move)")
+      #expect(
+        registration.calls == (move.push.map { [.pushAllowanceChanged($0)] } ?? []), "\(move)")
+    }
+  }
+
+  @Test("a push that cannot be moved puts the level back")
+  func failedPush() async {
+    registration.stub { $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") } }
+    let routes = FakeMediatorRouteRepository(level: .tor)
+
+    #expect(await useCase(routes)(.maximum) == .failed)
+
+    #expect(routes.privacyLevel == .tor)
+    #expect(routes.calls == [.maximum, .tor])
+  }
+
+  @Test("a lowering the route refuses runs nothing else")
+  func refusedLowering() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    routes.lowerFails(true)
+
+    #expect(await useCase(routes)(.standard) == .notChanged)
+
+    #expect(registration.calls.isEmpty)
+    #expect(routes.privacyLevel == .maximum)
+  }
+
+  @Test("a raise that could not be stored is in force, says so, and still moves the push")
+  func unstoredRaise() async {
+    let routes = FakeMediatorRouteRepository()
+    routes.raiseUnstored(true)
+
+    #expect(await useCase(routes)(.maximum) == .notSaved)
+
+    #expect(routes.privacyLevel == .maximum)
+    #expect(registration.calls == [.pushAllowanceChanged(false)])
+  }
+
+  @Test("a linked device cannot go below the floor of its account, and can go to it or above")
+  func floor() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let useCase = useCase(routes)
+    useCase.setFloor { .tor }
+
+    #expect(await useCase(.standard) == .notChanged)
+    #expect(routes.calls.isEmpty)
+    #expect(await useCase(.tor) == .applied)
+    #expect(routes.calls == [.tor])
+  }
+
+  @Test("the same level again does nothing")
+  func sameLevel() async {
+    let routes = FakeMediatorRouteRepository(level: .tor)
+
+    #expect(await useCase(routes)(.tor) == .applied)
+
+    #expect(routes.calls.isEmpty)
+  }
+
+  @Test("two changes at once run one after the other, each from the level the one before left")
+  func serialized() async {
+    let routes = FakeMediatorRouteRepository()
+    let gate = AsyncLock()
+    try? await gate.lock()
+    registration.stub { $0.pushAllowanceChanged = { _ in try await gate.withLock {} } }
+    let useCase = useCase(routes)
+
+    let first = Task { await useCase(.maximum) }
+    #expect(await waitUntil { routes.calls == [.maximum] })
+    let second = Task { await useCase(.tor) }
+    var busy = false
+    for await value in useCase.switching() {
+      busy = value
+      break
+    }
+    // The second has had every chance to run: it must still wait
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(routes.calls == [.maximum])
+    #expect(busy)
+
+    gate.unlock()
+    _ = await first.value
+    _ = await second.value
+
+    #expect(routes.calls == [.maximum, .tor])
+    #expect(routes.privacyLevel == .tor)
+  }
+
+  @Test("a level the person chose is told to the other devices once; the same level is not")
+  func toldToTheOtherDevices() async {
+    let sync = LevelSyncLog()
+    let routes = FakeMediatorRouteRepository(level: .standard)
+    let useCase = useCase(routes)
+    useCase.setSyncRecorder(sync)
+
+    _ = await useCase(.tor)
+    _ = await useCase(.tor)
+
+    #expect(sync.levels == ["medium"])
+  }
+}
+
+/// A `SyncRecording` that keeps the levels it was told.
+private final class LevelSyncLog: SyncRecording {
+  private let told = OSAllocatedUnfairLock(initialState: [String]())
+  var levels: [String] { told.withLock { $0 } }
+
+  func settingsChanged(name: String?, level: String?) async {
+    if let level { told.withLock { $0.append(level) } }
+  }
+
+  func sent(conversationId: String, inner: String) async {}
+  func read(conversationId: String, until: Int64) async {}
+  func conversationChanged(_ conversationId: String) async {}
+  func localDelete(conversationId: String, wireIds: [String]) async {}
+  func chatDeleted(conversationId: String) async {}
+  func flush() async {}
+}

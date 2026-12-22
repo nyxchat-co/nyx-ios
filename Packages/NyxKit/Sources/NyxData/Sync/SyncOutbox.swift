@@ -1,0 +1,487 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import os
+
+/// The queue of `sync` items owed to the other devices of the account, and what sends it
+/// (navia's `docs/protocol.md`, 7.7): nyx-android's `SyncOutbox`.
+///
+/// The user's own actions call the `SyncRecording` methods, which write one row per other device
+/// into `sync_outbox` and return; an account with one device has no other device, so nothing is
+/// written. Rows leave over the link pair of each device, as a `sync` frame sealed in the pair's
+/// ratchet session, when:
+/// - a frame the person wrote went to a peer (`frameWent(to:)`), or
+/// - the connection comes up (`flush()`).
+/// Nothing else starts a send, so an item never leaves behind a frame the person did not write.
+/// At Maximum a frame to a peer releases the items of that peer's chat only, so no two chats are
+/// tied together in time; the items of linking are the exception, as the person links a device
+/// on purpose (`queueFor`).
+///
+/// A row is removed when the mediator took the frame, or refused it for good. A frame that found no
+/// session, or no connection, leaves its rows, and the next pass sends them. A `read`, `conv` or
+/// `settings` row replaces the older one of its chat, as only the last state matters.
+public final class SyncOutbox: SyncRecording, PeerFrameFollower {
+  /// What one frame's items add up to, as text, at most: a frame is sealed and padded, and the
+  /// onion limit is 262,144 bytes.
+  static let maxFrameBytes = 24 * 1024
+
+  /// Set while the applier of a `sync` frame runs: a change it makes is what another device
+  /// already told us, and is never told back.
+  @TaskLocal static var applyingRemote = false
+
+  /// How many ids of recorded `sent` messages are remembered, so a message that several recipients
+  /// acknowledge is queued once.
+  private static let rememberedIds = 512
+
+  private let store: SyncStore
+  private let devices: DeviceStore
+  private let conversations: ConversationStore
+  private let contacts: ContactStore
+  private let wire: any ControlWire
+  private let routes: any SyncRoutes
+  private let clock: any NyxClock
+  private let sleeper: any Clock<Duration>
+  private let log: NyxLog
+
+  /// How long the items that wait for a frame wait below Maximum: one pass sends what came in meanwhile.
+  static let flushDebounce: Duration = .seconds(2)
+
+  /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
+  /// the scope does not narrow it.
+  enum Scope: Sendable, Hashable {
+    case all
+    case conversation(String)
+    case linking
+  }
+
+  private struct State: Sendable {
+    var running = false
+    var requested: Set<Scope> = []
+    var recorded: [String] = []
+    var soon: Task<Void, Never>?
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  public init(
+    store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
+    contacts: ContactStore, wire: any ControlWire, routes: any SyncRoutes = LinkPairSyncRoutes(),
+    clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.sleeper = sleeper
+    self.routes = routes
+    self.store = store
+    self.devices = devices
+    self.conversations = conversations
+    self.contacts = contacts
+    self.wire = wire
+    self.clock = clock
+    log = NyxLog(.chat)
+  }
+
+  // MARK: - SyncRecording
+
+  public func sent(conversationId: String, inner: String) async {
+    guard !Self.applyingRemote, let json = try? JSONObject(parsing: inner),
+      let id = json.optNonEmptyString("id"), isFirstRecord(id)
+    else { return }
+    guard let record = try? await conversations.getConversationById(conversationId),
+      record.type == ConversationType.direct.rawValue
+        || record.type == ConversationType.group.rawValue
+        || record.type == ConversationType.noteToSelf.rawValue
+    else { return }
+    let conv = syncId(of: record)
+    await queue(.sent(conv: conv, inner: json), replacing: false, sends: .conversation(conv))
+  }
+
+  /// The chat as an item names it: the note to self goes by one id on every device.
+  private func syncId(of record: ConversationRecord) -> String {
+    record.type == ConversationType.noteToSelf.rawValue
+      ? Conversation.noteToSelfSyncId : record.id
+  }
+
+  private func syncId(ofChat id: String) async -> String {
+    (try? await conversations.getConversationById(id)).map(syncId) ?? id
+  }
+
+  public func read(conversationId: String, until: Int64) async {
+    guard !Self.applyingRemote else { return }
+    await queue(.read(conv: await syncId(ofChat: conversationId), until: until), replacing: true)
+  }
+
+  public func conversationChanged(_ conversationId: String) async {
+    guard !Self.applyingRemote, !(await ownDevices()).isEmpty,
+      let record = try? await conversations.getConversationById(conversationId)
+    else { return }
+    let nickname = try? await contacts.getContactById(conversationId)?.nickname
+    let conv = syncId(of: record)
+    let key = "conv:\(conv)"
+    guard let rev = try? await store.nextRev(key, now: clock.currentTimeMillis) else { return }
+    let state = SyncConversationState(
+      conv: conv, rev: rev, muteUntil: record.mutedUntil ?? 0, pinned: record.isPinned,
+      archived: record.isArchived, blocked: record.blocked, nickname: nickname)
+    await queue(.conv(state), replacing: true)
+  }
+
+  public func localDelete(conversationId: String, wireIds: [String]) async {
+    guard !Self.applyingRemote, !wireIds.isEmpty else { return }
+    let conv = await syncId(ofChat: conversationId)
+    for ids in stride(from: 0, to: wireIds.count, by: SyncBody.maxIds) {
+      let chunk = Array(wireIds[ids..<min(ids + SyncBody.maxIds, wireIds.count)])
+      await queue(.localDelete(conv: conv, ids: chunk), replacing: false)
+    }
+  }
+
+  public func chatDeleted(conversationId: String) async {
+    guard !Self.applyingRemote else { return }
+    let inner = SyncInner.inner(
+      id: WireLimits.newID(), type: DIDCommType.chatDelete.rawValue, body: "{}",
+      createdTime: clock.currentTimeMillis)
+    await queue(
+      .sent(conv: conversationId, inner: inner), replacing: false,
+      sends: .conversation(conversationId))
+  }
+
+  public func settingsChanged(name: String?, level: String?) async {
+    guard !Self.applyingRemote, name != nil || level != nil, !(await ownDevices()).isEmpty,
+      let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
+    else { return }
+    await queue(.settings(SyncSettingsState(rev: rev, name: name, level: level)), replacing: true)
+  }
+
+  /// Queues a message of a peer the sender did not fan out to the devices of ours, for them to
+  /// apply as if it had arrived. Only the main device relays. The item waits for a frame of the
+  /// person in that chat: the message that brought it is no such frame.
+  func relay(conversationId: String, from: String, receivedAt: Int64, inner: JSONObject) async {
+    await queue(
+      .recv(conv: conversationId, from: from, receivedAt: receivedAt, inner: inner),
+      replacing: false)
+  }
+
+  // MARK: - Linking items
+
+  /// An item of linking, calls or payments, owed to every device that may take it, and sent now.
+  public func queueLinking(_ item: SyncItem) async {
+    let own = await ownDevices()
+    let main = !own.contains { $0.main }
+    for device in own
+    where SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: !device.main) {
+      await queueFor(deviceId: device.id, items: [item])
+    }
+  }
+
+  /// `items`, in order, owed to the one device `deviceId` only, and sent now: the snapshot of a new
+  /// device is for it alone. An item the device may not take, and one already queued for it, is
+  /// left out. `flushNow` is false inside a transaction: the rows wait for the next pass. True
+  /// when every item is queued or was before.
+  @discardableResult
+  public func queueFor(deviceId: String, items: [SyncItem], flushNow: Bool = true) async -> Bool {
+    let own = await ownDevices()
+    guard let device = own.first(where: { $0.id == deviceId }) else { return false }
+    let main = !own.contains { $0.main }
+    let now = clock.currentTimeMillis
+    do {
+      for item in await pieces(of: items) {
+        guard SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: device.main),
+          let body = item.encoded().serialized(),
+          try await !store.holds(deviceId: device.id, body: body)
+        else { continue }
+        try await store.enqueue(
+          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+          body: body, now: now, replacing: false)
+      }
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+      return false
+    }
+    if flushNow { await flush(.linking) }
+    return true
+  }
+
+  /// At Maximum a `lists` item is cut into one per root, so no frame names two chats.
+  private func pieces(of items: [SyncItem]) async -> [SyncItem] {
+    guard await routes.perConversation() else { return items }
+    return items.flatMap { item -> [SyncItem] in
+      guard item.kind == .lists, let lists = LinkItems.lists(of: item), lists.lists.count > 1
+      else { return [item] }
+      return lists.lists.map { list in
+        LinkItems.lists(
+          OwnLists(lists: [list], spares: lists.spares.filter { $0.root == list.root }))
+      }
+    }
+  }
+
+  /// How many items of linking are still owed to `deviceId`. A chat's item is no part of it: at
+  /// Maximum it waits for a mailbox of its chat that the device may not have made yet, and a link
+  /// does not wait on that.
+  public func owedCount(deviceId: String) async -> Int {
+    ((try? await store.pending(deviceId: deviceId)) ?? []).filter { $0.conversationId == nil }.count
+  }
+
+  /// Drops what is owed to `deviceId`: a device that is going has no use for it, and it would only
+  /// hold up the `unlink` behind it.
+  public func forget(deviceId: String) async {
+    try? await store.clear(deviceId: deviceId)
+  }
+
+  /// Whether the mediator has taken every item of linking owed to `deviceId`.
+  public func nothingOwedTo(deviceId: String) async -> Bool {
+    await owedCount(deviceId: deviceId) == 0
+  }
+
+  // MARK: - Queueing
+
+  private func ownDevices() async -> [OwnDeviceRecord] {
+    (try? await devices.ownDevices()) ?? []
+  }
+
+  private func isFirstRecord(_ id: String) -> Bool {
+    state.withLock { state in
+      if state.recorded.contains(id) { return false }
+      state.recorded.append(id)
+      if state.recorded.count > Self.rememberedIds { state.recorded.removeFirst() }
+      return true
+    }
+  }
+
+  /// Queues `item` for each other device. `sends` is what goes out at once, behind the frame of the
+  /// person that the item reports; nil for an item that waits for the next frame.
+  private func queue(_ item: SyncItem, replacing: Bool, sends: Scope? = nil) async {
+    let targets = await ownDevices()
+    if targets.isEmpty { return }
+    let now = clock.currentTimeMillis
+    do {
+      for device in targets {
+        guard let merged = try await merged(item, for: device),
+          let body = merged.encoded().serialized()
+        else { continue }
+        try await store.enqueue(
+          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+          body: body, now: now, replacing: replacing)
+      }
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+      return
+    }
+    if let sends {
+      Task { [self] in await flush(sends) }
+    } else {
+      await flushSoon()
+    }
+  }
+
+  /// Below Maximum the items that wait for a frame leave after `flushDebounce`, one pass for all
+  /// that came in meanwhile: the other devices should not be a whole conversation behind. At Maximum
+  /// they wait for a frame of their chat, since a frame of their own would tell the mediator when a
+  /// chat was opened or muted.
+  private func flushSoon() async {
+    if await routes.perConversation() { return }
+    state.withLock { held in
+      if held.soon != nil { return }
+      held.soon = Task { [self, sleeper] in
+        try? await sleeper.sleep(for: Self.flushDebounce)
+        state.withLock { $0.soon = nil }
+        if !Task.isCancelled { await flush() }
+      }
+    }
+  }
+
+  /// `item` as it is queued for `device`: a `read` keeps the later `until` of the one queued, a
+  /// `settings` keeps the members the queued one holds and this one does not; nil when the queued
+  /// item already says it.
+  private func merged(_ item: SyncItem, for device: OwnDeviceRecord) async throws -> SyncItem? {
+    switch item {
+    case .read(let conv, let until):
+      guard
+        let queued = try await store.queued(
+          deviceId: device.id, kind: "read", conversationId: conv),
+        let existing = decode(queued), case .read(_, let before) = existing
+      else { return item }
+      return before >= until ? nil : item
+    case .settings(let state):
+      guard
+        let queued = try await store.queued(
+          deviceId: device.id, kind: "settings", conversationId: nil),
+        let existing = decode(queued), case .settings(let before) = existing
+      else { return item }
+      return .settings(
+        SyncSettingsState(
+          rev: state.rev, name: state.name ?? before.name, level: state.level ?? before.level))
+    default:
+      return item
+    }
+  }
+
+  private func decode(_ row: SyncOutboxRecord) -> SyncItem? {
+    (try? JSONObject(parsing: row.body)).flatMap(SyncItem.decode)
+  }
+
+  // MARK: - Sending
+
+  /// A frame the person wrote went to `peerDid`: the items owed to the other devices go behind it,
+  /// and at Maximum only those of the chat the frame belongs to. The frames to our own devices are
+  /// no such frame.
+  public func frameWent(to peerDid: String) {
+    Task { [self] in
+      let own = await ownDevices()
+      if own.isEmpty || own.contains(where: { $0.linkPeerDid == peerDid }) { return }
+      guard await routes.perConversation() else {
+        await flush()
+        return
+      }
+      if let conversation = await routes.conversation(ofPeer: peerDid) {
+        await flush(.conversation(conversation))
+      }
+    }
+  }
+
+  /// Sends everything that is queued, oldest first: the pass at connect.
+  public func flush() async {
+    await flush(.all)
+  }
+
+  /// Sends what is queued to each device within `scope`. A pass that finds another running leaves
+  /// its request to that one.
+  func flush(_ scope: Scope) async {
+    let mine = state.withLock { state -> Bool in
+      if state.running {
+        state.requested.insert(scope)
+        return false
+      }
+      state.running = true
+      state.requested = [scope]
+      return true
+    }
+    if !mine { return }
+    while true {
+      let scopes = state.withLock { state -> Set<Scope> in
+        defer { state.requested = [] }
+        return state.requested
+      }
+      for scope in scopes { await pass(scope) }
+      let again = state.withLock { state -> Bool in
+        if !state.requested.isEmpty { return true }
+        state.running = false
+        return false
+      }
+      if !again { break }
+    }
+  }
+
+  private func pass(_ scope: Scope) async {
+    for device in await ownDevices() where !device.linkPeerDid.isEmpty {
+      guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
+        continue
+      }
+      switch await deliver(rows, to: device, within: scope) {
+      case .held: return
+      case .moveOn: continue
+      }
+    }
+  }
+
+  private enum Outcome { case moveOn, held }
+
+  /// At Maximum the rows of each chat go between that chat's mailboxes of the two devices, one chat
+  /// to a frame; the rest goes on the link pair, one root to a frame.
+  private func deliver(
+    _ rows: [SyncOutboxRecord], to device: OwnDeviceRecord, within allowed: Scope
+  ) async -> Outcome {
+    guard await routes.perConversation() else {
+      return await send(rows, from: device.linkOurDid, to: device.linkPeerDid)
+    }
+    var scopes: [String] = []
+    var grouped: [String: [SyncOutboxRecord]] = [:]
+    for row in rows {
+      let key = scope(of: row)
+      if grouped[key] == nil { scopes.append(key) }
+      grouped[key, default: []].append(row)
+    }
+    for key in scopes where Self.admits(allowed, key: key) {
+      let group = grouped[key] ?? []
+      var route = (our: device.linkOurDid, peer: device.linkPeerDid)
+      // The note is no chat's mailbox: its items go on the link pair, behind a frame of their own
+      if let conversation = group.first?.conversationId,
+        conversation != Conversation.noteToSelfSyncId
+      {
+        guard let pair = try? await routes.pair(of: device, conversationId: conversation) else {
+          // A message a stale sender missed is not relayed before the chat's mailbox exists; the
+          // rest waits for it
+          let relayed = group.filter { $0.kind == SyncKind.recv.rawValue }.compactMap(\.id)
+          try? await store.remove(ids: relayed)
+          continue
+        }
+        route = pair
+      }
+      if await send(group, from: route.our, to: route.peer) == .held { return .held }
+    }
+    return .moveOn
+  }
+
+  /// Whether a pass of `scope` sends the rows under `key`: all of them, those of the one chat, or
+  /// those of linking.
+  private static func admits(_ scope: Scope, key: String) -> Bool {
+    switch scope {
+    case .all: true
+    case .conversation(let id): key == "conv:\(id)"
+    case .linking: !key.hasPrefix("conv:")
+    }
+  }
+
+  /// What one frame may carry at Maximum: the items of one chat, or the linking items of one root,
+  /// or the rest.
+  private func scope(of row: SyncOutboxRecord) -> String {
+    if let conversation = row.conversationId { return "conv:\(conversation)" }
+    guard let body = try? JSONObject(parsing: row.body) else { return "other" }
+    let root =
+      body.optNonEmptyString("root")
+      ?? body.optJSONArray("lists")?.optJSONObject(0)?.optNonEmptyString("root")
+      ?? body.optJSONArray("spares")?.optJSONObject(0)?.optNonEmptyString("root")
+    return "root:\(root ?? "")"
+  }
+
+  private func send(_ rows: [SyncOutboxRecord], from ourDid: String, to peerDid: String) async
+    -> Outcome
+  {
+    var undecodable: [Int64] = []
+    var frames: [(ids: [Int64], items: [SyncItem])] = []
+    var current: (ids: [Int64], items: [SyncItem], bytes: Int) = ([], [], 0)
+    for row in rows {
+      guard let id = row.id else { continue }
+      guard let item = decode(row) else {
+        undecodable.append(id)
+        continue
+      }
+      if !current.items.isEmpty && current.bytes + row.body.utf8.count > Self.maxFrameBytes {
+        frames.append((current.ids, current.items))
+        current = ([], [], 0)
+      }
+      current.ids.append(id)
+      current.items.append(item)
+      current.bytes += row.body.utf8.count
+    }
+    if !current.items.isEmpty { frames.append((current.ids, current.items)) }
+    try? await store.remove(ids: undecodable)
+
+    for frame in frames {
+      let envelope = SyncBody.frameOf(frame.items, from: ourDid, to: peerDid)
+      let result: WireResult
+      do {
+        result = try await wire.send(envelope: envelope, from: ourDid, to: peerDid)
+      } catch {
+        return .held
+      }
+      switch result {
+      case .acked, .refused:
+        try? await store.remove(ids: frame.ids)
+      case .noSession, .unconfirmed:
+        return .moveOn
+      case .held:
+        return .held
+      }
+    }
+    return .moveOn
+  }
+}

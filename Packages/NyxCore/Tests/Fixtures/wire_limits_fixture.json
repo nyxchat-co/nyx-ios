@@ -1,0 +1,115 @@
+{
+  "frameTooLarge": [
+    {
+      "frameBytes": 786433,
+      "limitBytes": 786432,
+      "message": "Frame of 786,433 bytes is over the 786,432-byte budget"
+    },
+    {
+      "frameBytes": 1,
+      "limitBytes": 0,
+      "message": "Frame of 1 bytes is over the 0-byte budget"
+    },
+    {
+      "frameBytes": 999,
+      "limitBytes": 998,
+      "message": "Frame of 999 bytes is over the 998-byte budget"
+    },
+    {
+      "frameBytes": 1000,
+      "limitBytes": 999,
+      "message": "Frame of 1,000 bytes is over the 999-byte budget"
+    },
+    {
+      "frameBytes": 1234567890123,
+      "limitBytes": 786432,
+      "message": "Frame of 1,234,567,890,123 bytes is over the 786,432-byte budget"
+    },
+    {
+      "frameBytes": 0,
+      "limitBytes": -1,
+      "message": "Frame of 0 bytes is over the -1-byte budget"
+    },
+    {
+      "frameBytes": -5,
+      "limitBytes": -1234567,
+      "message": "Frame of -5 bytes is over the -1,234,567-byte budget"
+    }
+  ],
+  "utf8Size": [
+    {
+      "text": "",
+      "utf8Size": 0
+    },
+    {
+      "text": "a",
+      "utf8Size": 1
+    },
+    {
+      "text": "š",
+      "utf8Size": 2
+    },
+    {
+      "text": "€",
+      "utf8Size": 3
+    },
+    {
+      "text": "😀",
+      "utf8Size": 4
+    },
+    {
+      "text": "a\u0000b",
+      "utf8Size": 3
+    },
+    {
+      "text": "Zdravo šefe 😀 €",
+      "utf8Size": 21
+    },
+    {
+      "text": "߿ࠀ￿",
+      "utf8Size": 11
+    }
+  ],
+  "withoutNul": [
+    {
+      "text": "a\u0000b",
+      "withoutNul": "ab"
+    },
+    {
+      "text": "\u0000lead",
+      "withoutNul": "lead"
+    },
+    {
+      "text": "trail\u0000",
+      "withoutNul": "trail"
+    },
+    {
+      "text": "\u0000a\u0000\u0000b\u0000",
+      "withoutNul": "ab"
+    },
+    {
+      "text": "\u0000\u0000\u0000",
+      "withoutNul": ""
+    },
+    {
+      "text": "There is something you should know.",
+      "withoutNul": "There is something you should know."
+    },
+    {
+      "text": "",
+      "withoutNul": ""
+    },
+    {
+      "text": "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f ​‏ ﻿🙂é中文 עברית",
+      "withoutNul": "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f ​‏ ﻿🙂é中文 עברית"
+    },
+    {
+      "text": "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f ​‏ ﻿🙂é中文 עברית\u0000",
+      "withoutNul": "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f ​‏ ﻿🙂é中文 עברית"
+    },
+    {
+      "text": "\u0000́",
+      "withoutNul": "́"
+    }
+  ]
+}

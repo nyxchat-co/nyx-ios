@@ -1,0 +1,299 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import os
+
+/// The way the main account's traffic goes to the mediator.
+public enum MediatorRoute: Sendable, Equatable {
+  /// The pinned clearnet host: today's route.
+  case clearnet
+
+  /// The mediator's onion service through Tor, "Use Tor for all chats"
+  /// (`docs/protocols/whistles.md`, "Transport: one socket over Tor per whistle").
+  case onion
+}
+
+/// The person's `PrivacyLevel`, from which the route of the main account follows, kept in the
+/// encrypted preferences under `keyPrivacyLevel`, and whether this account has authenticated over
+/// the onion route before (`keyOnionEstablished`).
+///
+/// Both are read when the store is made and moved by every write, so a request asks `isTor` at
+/// once, from any thread, with no Keychain read on its path once the choice is known. Until a
+/// choice is stored the level reads as `.maximum` and `isLevelChosen` is false: onboarding asks
+/// the person (`chooseInitialLevel(_:)`), and the socket and Tor wait for the answer.
+///
+/// **Fails closed.** A stored value that is no level (a text this build does not know) reads as
+/// `.maximum`, for the rest of the process: the route never falls back to the clearnet because a
+/// file could not be understood. Only `setLevel(_:)` with a lower level moves it down, and the only
+/// caller of that is the person's own action (`MediatorRouteController`).
+///
+/// A value the Keychain will not hand over yet is not a choice. The process can start with the
+/// phone locked (a background task), when the Keychain refuses every read; the level reads as
+/// `.maximum` meanwhile, and `isTor` and `observeTorForAll()` read again until one read answers, so
+/// the first ask after the unlock gets the person's own choice.
+///
+/// `onionEstablished` picks the proof of work of an onion AUTH: the cheap one once the mediator has
+/// accepted this account over the onion route, the dearer one before that or after it said
+/// `pow_required`. An unreadable value reads as not established.
+public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, PrivacyLevelHolder {
+  /// The preferences key of the level.
+  public static let keyPrivacyLevel = "privacy_level"
+
+  /// The preferences key of the mark that the onion route accepted this account.
+  public static let keyOnionEstablished = "main_onion_established"
+
+  private static let on = "true"
+  private static let off = "false"
+
+  private struct State {
+    var established: Bool
+    /// What the Keychain holds of `established`, as far as this process knows.
+    var stored: Bool
+    /// The choice is known: it was read, or written by this process.
+    var resolved: Bool
+    /// A level is stored, or was chosen in this process.
+    var chosen: Bool
+    /// The last raising of the level could not be written, so it holds in memory but a restart
+    /// would read the old one.
+    var unwritten = false
+  }
+
+  private let preferences: any AutoDownloadPreferences
+  private let log: NyxLog
+  private let level: StateBroadcast<PrivacyLevel>
+  private let torForAll: StateBroadcast<Bool>
+  private let maximum: StateBroadcast<Bool>
+  private let state: OSAllocatedUnfairLock<State>
+  private let pushMirror: (any PushAllowedMirror)?
+  /// Whether the level lets Apple's push service wake the phone; nil while the level is not read
+  /// and no mirror is left, which is no decision.
+  private let pushDecision: StateBroadcast<Bool?>
+
+  public init(
+    preferences: any AutoDownloadPreferences, pushMirror: (any PushAllowedMirror)? = nil,
+    log: NyxLog = NyxLog(.whistles)
+  ) {
+    self.preferences = preferences
+    self.pushMirror = pushMirror
+    self.log = log
+    let stored = Self.readLevel(preferences, log: log)
+    let established = (try? preferences.getString(Self.keyOnionEstablished)) == Self.on
+    let initial = stored?.level ?? .maximum
+    level = StateBroadcast(initial)
+    torForAll = StateBroadcast(initial.torForAll)
+    maximum = StateBroadcast(initial.maxAnonymity)
+    if let stored {
+      pushDecision = StateBroadcast(stored.level.pushAllowed)
+      pushMirror?.save(stored.level.pushAllowed)
+    } else {
+      pushDecision = StateBroadcast(pushMirror?.current())
+    }
+    state = OSAllocatedUnfairLock(
+      initialState: State(
+        established: established, stored: established,
+        resolved: stored != nil, chosen: stored?.chosen ?? false))
+  }
+
+  /// The level in force now.
+  public var privacyLevel: PrivacyLevel {
+    resolve()
+    return level.value
+  }
+
+  /// `privacyLevel`, the current value first and then each change.
+  public func observePrivacyLevel() -> AsyncStream<PrivacyLevel> {
+    resolve()
+    return level.stream()
+  }
+
+  /// Whether the level allows push, or nil while the Keychain has not handed the level over and no
+  /// mirror of the last known answer exists. A caller that starts or stops a push registration
+  /// leaves it alone on nil: the Maximum that an unread level reads as is not a decision.
+  public var knownPushAllowed: Bool? {
+    resolve()
+    return pushDecision.value
+  }
+
+  /// `knownPushAllowed`, the current value first and then each change; nil is skipped by the
+  /// caller.
+  public func observePushAllowed() -> AsyncStream<Bool?> {
+    resolve()
+    return pushDecision.stream()
+  }
+
+  /// Whether the person, or a restored archive, has picked a level.
+  public var isLevelChosen: Bool {
+    resolve()
+    return state.withLock { $0.chosen }
+  }
+
+  /// Whether the main account's traffic goes over Tor now.
+  public var isTor: Bool { privacyLevel.torForAll }
+
+  /// The route a dial or a transfer takes now.
+  public var route: MediatorRoute { isTor ? .onion : .clearnet }
+
+  /// `isTor`, the current value first and then each change.
+  public func observeTorForAll() -> AsyncStream<Bool> {
+    resolve()
+    return torForAll.stream()
+  }
+
+  /// Whether each new contact gets a mailbox of its own now: the `.maximum` level.
+  public var isOn: Bool { privacyLevel.maxAnonymity }
+
+  /// `isOn`, the current value first and then each change.
+  public func observe() -> AsyncStream<Bool> {
+    resolve()
+    return maximum.stream()
+  }
+
+  /// Whether the mediator accepted this account over the onion route and has not asked for the
+  /// dearer proof since.
+  public var onionEstablished: Bool { state.withLock { $0.established } }
+
+  /// Stores the level. Raising it takes effect at once, whether or not the write reached the
+  /// Keychain, since more privacy is the safe side; lowering it takes effect only once it is stored,
+  /// so an unwritten lowering never leaves a phone on a level that the next start puts back up.
+  ///
+  /// A raise that was not written is written again with the next `setOnionEstablished(_:)`, which
+  /// is what an onion AUTH that the mediator accepted calls.
+  ///
+  /// - Returns: whether the choice is stored.
+  @discardableResult
+  public func setLevel(_ new: PrivacyLevel) -> Bool {
+    let raising = new > level.value
+    if raising {
+      state.withLock {
+        $0.resolved = true
+        $0.chosen = true
+      }
+      publish(new)
+    }
+    let written = write(Self.keyPrivacyLevel, new.rawValue)
+    if raising {
+      state.withLock { $0.unwritten = !written }
+    } else if written {
+      state.withLock {
+        $0.resolved = true
+        $0.chosen = true
+        $0.unwritten = false
+      }
+      publish(new)
+    }
+    return written
+  }
+
+  /// Stores the first choice of a level, whatever the level reads as now: `setLevel(_:)` stores
+  /// nothing new for the level that an unchosen account already reads as.
+  ///
+  /// - Returns: whether the choice is stored; nothing changes when it is not.
+  @discardableResult
+  public func chooseInitialLevel(_ new: PrivacyLevel) -> Bool {
+    guard write(Self.keyPrivacyLevel, new.rawValue) else { return false }
+    state.withLock {
+      $0.resolved = true
+      $0.chosen = true
+      $0.unwritten = false
+    }
+    publish(new)
+    return true
+  }
+
+  /// Records that the mediator accepted (or, with `false`, asked again for the dearer proof of) an
+  /// onion AUTH of this account.
+  public func setOnionEstablished(_ value: Bool) {
+    if markOnionEstablished(value) { persistOnionEstablished() }
+  }
+
+  /// Sets the mark in memory only, which is what the next AUTH reads, and says whether the
+  /// Keychain has to be written (`persistOnionEstablished()`): the value changed, an earlier write
+  /// did not land, or a turning on is still unwritten. For a caller that holds a lock a Keychain
+  /// write must not run under.
+  public func markOnionEstablished(_ value: Bool) -> Bool {
+    state.withLock { state in
+      state.established = value
+      return state.established != state.stored || state.unwritten
+    }
+  }
+
+  /// Writes the mark as it stands now, and a turning on that was not written.
+  public func persistOnionEstablished() {
+    let (value, retry) = state.withLock { ($0.established, $0.unwritten) }
+    if write(Self.keyOnionEstablished, value) { state.withLock { $0.stored = value } }
+    // A raise that was not written is tried again here, over a connection that works
+    if retry, write(Self.keyPrivacyLevel, level.value.rawValue) {
+      state.withLock { $0.unwritten = false }
+    }
+  }
+
+  /// The phone was wiped: the next account has chosen no level yet and has never been accepted
+  /// over the onion route. What the Keychain held went with the erase, so nothing is read or
+  /// written here.
+  public func reset() {
+    state.withLock {
+      $0 = State(
+        established: false, stored: false, resolved: true, chosen: false)
+    }
+    publish(.maximum)
+  }
+
+  /// Reads the choice again while it is not known.
+  private func resolve() {
+    guard !state.withLock({ $0.resolved }), let stored = Self.readLevel(preferences, log: log)
+    else { return }
+    let first = state.withLock { state in
+      let first = !state.resolved
+      state.resolved = true
+      state.chosen = stored.chosen
+      return first
+    }
+    if first { publish(stored.level) }
+  }
+
+  /// Moves the level and what is read from it, together.
+  private func publish(_ new: PrivacyLevel) {
+    level.set(new)
+    torForAll.set(new.torForAll)
+    maximum.set(new.maxAnonymity)
+    // The mirror first: a phone that is locked when the process dies still reads this answer
+    pushMirror?.save(new.pushAllowed)
+    pushDecision.set(new.pushAllowed)
+  }
+
+  @discardableResult
+  private func write(_ key: String, _ value: Bool) -> Bool {
+    write(key, value ? Self.on : Self.off)
+  }
+
+  @discardableResult
+  private func write(_ key: String, _ value: String) -> Bool {
+    do {
+      try preferences.putString(key, value)
+      return true
+    } catch {
+      log.warning("The route state was not stored: \(errorTypeName(error))")
+      return false
+    }
+  }
+
+  /// The stored level and whether one is stored, or nil when the Keychain does not hand it over.
+  /// Nothing stored reads as an unchosen `.maximum`.
+  private static func readLevel(_ preferences: any AutoDownloadPreferences, log: NyxLog)
+    -> (level: PrivacyLevel, chosen: Bool)?
+  {
+    do {
+      guard let stored = try preferences.getString(keyPrivacyLevel) else {
+        return (.maximum, false)
+      }
+      guard let level = PrivacyLevel(rawValue: stored) else {
+        log.warning("The privacy level is not one this build knows - Tor and mailboxes stay on")
+        return (.maximum, true)
+      }
+      return (level, true)
+    } catch {
+      log.warning("The privacy level cannot be read (\(errorTypeName(error)))")
+      return nil
+    }
+  }
+}

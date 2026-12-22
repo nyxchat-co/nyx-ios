@@ -1,0 +1,74 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+
+/// Removes a linked device from the account, from the main device (navia's `docs/protocol.md`,
+/// 7.6, "Removing a device"): nyx-android's `UnlinkDeviceUseCase`.
+///
+/// The device is told to leave (`sync unlink`: it closes its own accounts and wipes through the
+/// retire path) and the lists are signed anew without it. The peers get the new lists quietly,
+/// behind the next frame to each of them, so two contacts never see the change at the same moment.
+/// Removal stops new messages to the device; it cannot erase what the device already holds. A
+/// device that cannot be reached still goes: it is gone from the account either way, and the
+/// `unlink` stays owed over its pair until the mediator takes it (`OwedUnlinks`).
+public final class UnlinkDeviceUseCase: Sendable {
+  private let store: DeviceStore
+  private let directory: DeviceDirectory
+  private let lists: OwnDeviceLists
+  private let outbox: SyncOutbox
+  private let transport: any DeviceLinkTransport
+  private let log = NyxLog(.chat)
+
+  public init(
+    store: DeviceStore, directory: DeviceDirectory, lists: OwnDeviceLists, outbox: SyncOutbox,
+    transport: any DeviceLinkTransport
+  ) {
+    self.store = store
+    self.directory = directory
+    self.lists = lists
+    self.outbox = outbox
+    self.transport = transport
+  }
+
+  public func callAsFunction(_ ownDeviceId: String) async -> UnlinkOutcome {
+    guard let device = try? await store.ownDevice(id: ownDeviceId), !device.main,
+      (try? await directory.isMain()) == true
+    else { return .refused }
+    await outbox.forget(deviceId: device.id)
+    await outbox.queueFor(deviceId: device.id, items: [LinkItems.bare(.unlink)])
+    let reached = await outbox.nothingOwedTo(deviceId: device.id)
+    // The lists first: they need the device's rows, which the removal retires
+    do {
+      try await lists.withdraw(ownDeviceId: device.id)
+      if !reached { try await store.oweUnlink(device) }
+      try await store.deleteOwnDevice(id: device.id)
+    } catch {
+      log.warning("A device could not be removed: \(errorTypeName(error))")
+      return .refused
+    }
+    if reached {
+      await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
+    } else {
+      log.debug("A removed device was not told")
+    }
+    return reached ? .removed : .removedUnreached
+  }
+
+  /// The linked device `ownDeviceId` left of its own choice and said so: it comes off the lists
+  /// and the device list, and its pair is retired. Nothing is sent to it.
+  public func left(ownDeviceId: String) async {
+    guard let device = try? await store.ownDevice(id: ownDeviceId), !device.main,
+      (try? await directory.isMain()) == true
+    else { return }
+    do {
+      try await lists.withdraw(ownDeviceId: device.id)
+      try await store.deleteOwnDevice(id: device.id)
+    } catch {
+      log.warning("A device that left could not be removed: \(errorTypeName(error))")
+      return
+    }
+    await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
+  }
+}

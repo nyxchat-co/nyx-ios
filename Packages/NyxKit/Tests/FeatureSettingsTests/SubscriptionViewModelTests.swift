@@ -1,0 +1,307 @@
+import NyxDomain
+import NyxL10n
+import NyxTestSupport
+import Testing
+
+@testable import FeatureSettings
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct SubscriptionViewModelTests {
+  private nonisolated static let monthly = SubscriptionOffer(
+    id: "m", plan: .monthly, displayPrice: "€2.99", trialEligible: true)
+  private nonisolated static let yearly = SubscriptionOffer(
+    id: "y", plan: .yearly, displayPrice: "€24.99", trialEligible: true)
+  private nonisolated static let free = SubscriptionStatus(
+    enforced: true, tier: .free, canBuy: true)
+  private nonisolated static let active = SubscriptionStatus(
+    enforced: true, tier: .active, plan: .yearly, autoRenews: true, tokensLeft: 40, canBuy: true)
+
+  private func makeViewModel() -> (SubscriptionViewModel, FakeSubscriptionService) {
+    let service = FakeSubscriptionService(status: Self.free, offers: [Self.yearly, Self.monthly])
+    return (SubscriptionViewModel(service: service), service)
+  }
+
+  private func settle(_ viewModel: SubscriptionViewModel) async {
+    while viewModel.runningJobCount > 0 { await Task.yield() }
+  }
+
+  @Test("opening prepares the keys, reads the plans and starts on the yearly one")
+  func appears() async {
+    let (viewModel, service) = makeViewModel()
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(service.calls == ["prepare"])
+    #expect(viewModel.state.offers.count == 2)
+    #expect(viewModel.state.selectedOfferId == "y")
+    #expect(viewModel.state.isLoaded)
+  }
+
+  @Test("changing the plan lists only the others, and closes when nothing renews")
+  func changesPlan() async {
+    let service = FakeSubscriptionService(status: Self.active, offers: [Self.yearly, Self.monthly])
+    let changing = SubscriptionViewModel(service: service, reason: .change)
+    changing.onAppear()
+    await settle(changing)
+
+    #expect(changing.state.offers == [Self.monthly])
+    #expect(changing.state.selectedOfferId == "m")
+    #expect(!changing.state.isDone)
+
+    let cancelled = SubscriptionStatus(
+      enforced: true, tier: .active, plan: .yearly, autoRenews: false, canBuy: true)
+    let ended = SubscriptionViewModel(
+      service: FakeSubscriptionService(status: cancelled, offers: [Self.monthly]), reason: .change)
+    ended.onAppear()
+    await settle(ended)
+
+    #expect(ended.state.isDone)
+  }
+
+  @Test("a purchase closes the screen")
+  func purchased() async {
+    let (viewModel, service) = makeViewModel()
+    viewModel.onAppear()
+    await settle(viewModel)
+    viewModel.onOfferSelected("m")
+
+    viewModel.onBuy()
+    await settle(viewModel)
+
+    #expect(service.calls.contains("purchase:m"))
+    #expect(viewModel.state.isDone)
+    #expect(!viewModel.state.isWorking)
+  }
+
+  @Test(
+    "a purchase that waits or fails says so and stays",
+    arguments: [
+      (SubscriptionPurchaseResult.pending, SubscriptionNotice.pending as SubscriptionNotice?),
+      (.failed, .failed),
+      (.cancelled, nil),
+    ])
+  func notPurchased(result: SubscriptionPurchaseResult, notice: SubscriptionNotice?) async {
+    let (viewModel, service) = makeViewModel()
+    service.update { $0.purchaseResult = result }
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onBuy()
+    await settle(viewModel)
+
+    #expect((viewModel.state.answer ?? viewModel.state.notice) == notice)
+    #expect(!viewModel.state.isDone)
+  }
+
+  @Test("a restore that finds nothing says so, one that finds a plan closes the screen")
+  func restore() async {
+    let (viewModel, service) = makeViewModel()
+    service.update { $0.restoreResult = .nothing }
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onRestore()
+    await settle(viewModel)
+    #expect(viewModel.state.answer == .nothingToRestore)
+    #expect(viewModel.state.notice == nil)
+    #expect(!viewModel.state.isDone)
+
+    service.update { $0.restoreResult = .unreachable }
+    viewModel.onRestore()
+    await settle(viewModel)
+    #expect(viewModel.state.answer == .unavailable)
+    viewModel.onAnswerDismissed()
+    service.update { $0.restoreResult = .restored }
+
+    service.update { $0.restoredStatus = Self.active }
+    viewModel.onRestore()
+    await settle(viewModel)
+    #expect(viewModel.state.answer == nil)
+    #expect(viewModel.state.isDone)
+  }
+
+  @Test("an approval that arrives while the paywall waits for it closes the paywall")
+  func approved() async {
+    let (viewModel, service) = makeViewModel()
+    viewModel.onAppear()
+    await settle(viewModel)
+    service.update { $0.status = Self.active }
+
+    service.change.yield()
+    service.change.finish()
+    await viewModel.followSubscription()
+
+    #expect(viewModel.state.isDone)
+  }
+
+  @Test("drawing the plans marks the offer seen, a linked device draws none")
+  func offersShown() async {
+    var shown = 0
+    let service = FakeSubscriptionService(status: Self.free, offers: [Self.yearly])
+    let marking = SubscriptionViewModel(service: service, offerSeen: { shown += 1 })
+    marking.onAppear()
+    await settle(marking)
+    #expect(shown == 1)
+
+    shown = 0
+    service.update { $0.status = SubscriptionStatus(enforced: true, tier: .free, isLinked: true) }
+    let linked = SubscriptionViewModel(service: service, offerSeen: { shown += 1 })
+    linked.onAppear()
+    await settle(linked)
+    #expect(shown == 0)
+  }
+
+  @Test(
+    "the setup step leaves unmarked with no plans, and for a person who holds one",
+    arguments: [(false, false), (true, true)])
+  func setupLeaves(plans: Bool, holdsPlan: Bool) async {
+    let service = FakeSubscriptionService(
+      status: holdsPlan ? Self.active : Self.free, offers: plans ? [Self.yearly] : [])
+    var shown = 0
+    let viewModel = SubscriptionViewModel(
+      service: service, reason: .setup, offerSeen: { shown += 1 })
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isDone)
+    #expect(shown == 0)
+  }
+
+  @Test("Continue free answers the offer while the plans still load")
+  func continueFreeWhileLoading() async {
+    var seen = 0
+    let service = FakeSubscriptionService(status: Self.free, offers: [Self.yearly])
+    let viewModel = SubscriptionViewModel(
+      service: service, reason: .setup, offerSeen: { seen += 1 })
+
+    viewModel.onAppear()
+    viewModel.onContinueFree()
+    await settle(viewModel)
+
+    #expect(seen == 1)
+    #expect(!viewModel.state.isDone)
+  }
+
+  @Test("a tap on buy with no keys in time says so and buys nothing")
+  func buyWithoutKeys() async {
+    let service = FakeSubscriptionService(
+      status: SubscriptionStatus(enforced: true, tier: .free, canBuy: false),
+      offers: [Self.yearly])
+    let viewModel = SubscriptionViewModel(service: service, keysWait: .milliseconds(5))
+    viewModel.onAppear()
+    while !viewModel.state.isLoaded { await Task.yield() }
+
+    viewModel.onBuy()
+    while viewModel.state.answer == nil { await Task.yield() }
+    viewModel.onLeave()
+
+    #expect(viewModel.state.answer == .failed)
+    #expect(!service.calls.contains { $0.hasPrefix("purchase") })
+  }
+
+  @Test("the keys are asked for again until they are held")
+  func keysRetry() async {
+    let service = FakeSubscriptionService(
+      status: SubscriptionStatus(enforced: true, tier: .free, canBuy: false),
+      offers: [Self.yearly])
+    let viewModel = SubscriptionViewModel(service: service, keysRetry: .milliseconds(5))
+    viewModel.onAppear()
+    while service.calls.filter({ $0 == "prepare" }).count < 3 { await Task.yield() }
+
+    service.update { $0.status = Self.free }
+    await settle(viewModel)
+
+    #expect(viewModel.state.holdsKeys)
+  }
+
+  @Test("a purchase that waits for approval disables buying")
+  func pendingDisablesBuy() async {
+    let (viewModel, service) = makeViewModel()
+    service.update { $0.purchaseResult = .pending }
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onBuy()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isPending)
+  }
+
+  @Test("a store that tells no plans is said to be out of reach")
+  func noOffers() async {
+    let service = FakeSubscriptionService(status: Self.free)
+    let viewModel = SubscriptionViewModel(service: service)
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(viewModel.state.notice == .unavailable)
+  }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct RedeemCodeViewModelTests {
+  @Test(
+    "the App Store build asks with a family code, the other with any",
+    arguments: [
+      (false, RedeemResult.accepted, "redeem:family: Ab-1 "),
+      (true, .refused, "redeem:code: Ab-1 "),
+    ])
+  func redeem(takesActivation: Bool, result: RedeemResult, call: String) async {
+    let service = FakeSubscriptionService(status: SubscriptionStatus(enforced: true, tier: .free))
+    service.update { $0.redeemResult = result }
+    let viewModel = RedeemCodeViewModel(service: service, takesActivation: takesActivation)
+    viewModel.draft = " Ab-1 "
+
+    var told: RedeemResult?
+    viewModel.onRedeem { told = $0 }
+    while viewModel.runningJobCount > 0 { await Task.yield() }
+
+    #expect(told == result)
+    #expect(service.calls == [call])
+  }
+}
+
+struct SubscriptionCopyTests {
+  @Test(
+    "the plans have the names Android gives them",
+    arguments: [
+      (SubscriptionPlan.monthly as SubscriptionPlan?, L10nKey.subscriptionPlanSolo),
+      (.yearly, .subscriptionPlanSolo), (.family, .subscriptionPlanFamily),
+      (.familyMember, .subscriptionPlanFamily), (.activation, .subscriptionPlanSolo),
+      (nil, .subscriptionPlanFree),
+    ])
+  func planName(plan: SubscriptionPlan?, expected: L10nKey) {
+    #expect(SubscriptionCopy.planName(plan) == L10n.string(expected))
+  }
+
+  @Test(
+    "the plan row reads Free once the status has ended",
+    arguments: [
+      (
+        SubscriptionTier.active, SubscriptionPlan.yearly as SubscriptionPlan?,
+        L10nKey.subscriptionPlanSolo
+      ),
+      (.ended, .yearly, .subscriptionPlanFree), (.free, nil, .subscriptionPlanFree),
+    ])
+  func planRow(tier: SubscriptionTier, plan: SubscriptionPlan?, expected: L10nKey) {
+    let status = SubscriptionStatus(enforced: true, tier: tier, plan: plan, canBuy: true)
+
+    #expect(SubscriptionCopy.plan(status) == L10n.string(expected))
+  }
+
+  @Test(
+    "the buy button names the free month first, then a renewal, then a first purchase",
+    arguments: [
+      (true, true, L10nKey.paywallStartTrial), (false, true, .subscriptionRenew),
+      (false, false, .paywallSubscribe),
+    ])
+  func buyLabel(trial: Bool, boughtBefore: Bool, expected: L10nKey) {
+    #expect(
+      SubscriptionCopy.buyLabel(trial: trial, boughtBefore: boughtBefore) == L10n.string(expected))
+  }
+}

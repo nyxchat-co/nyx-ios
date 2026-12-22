@@ -1,0 +1,32 @@
+// The mediator the build names, as nyx-android's .env does (BASE_URL_WEBSOCKET and
+// FIXED_MEDIATOR_DID). Copy this file to Config/Mediator.xcconfig, which is not committed, and fill
+// in both values; Config/Base.xcconfig includes it. A CI build writes that file before it builds.
+//
+// In an xcconfig file `//` starts a comment, so write the URL's `//` as `/$()/`:
+//   BASE_URL_WEBSOCKET = wss:/$()/mediator.nyxchat.co/ws
+// The DID is the mediator's SERVER_DID, a did:peer:2 DID, on one line.
+//
+// The app pins mediator.nyxchat.co, that exact host, to the Let's Encrypt roots (CertificatePins and
+// the NSPinnedDomains of App/Info.plist). A build that names another host talks to it with the
+// system trust store alone, and mints its DIDs with that host's https origin as their service
+// endpoint.
+//
+// MEDIATOR_ONION_HOSTS is the mediator's onion service for anonymous whistles, as nyx-android's
+// MEDIATOR_ONION_HOSTS: version 3 addresses (56 characters and .onion), comma separated, the live
+// address first and the cold spare after it, one to eight, no repeats. They are baked into the
+// build (Info.plist, NyxMediatorOnionHosts) and are the only hosts Tor dials; the build also
+// allows cleartext HTTP to exactly those hosts under App Transport Security
+// (scripts/tor/onion_hosts.py), since the onion address and Tor's circuit authenticate and encrypt
+// the stream. A list that is not valid fails the build; an empty one means no whistle can start
+// Tor.
+
+// PAY_ISSUER_URL is the payment issuer's own https origin, a separate host from the mediator; it
+// defaults to https://pay.nyxchat.co in Base.xcconfig, so set it here only to point a build at
+// another issuer (`PAY_ISSUER_URL = https:/$()/pay.example.org`). The keys document is still the
+// mediator's.
+// Over Tor the issuing goes through the mediator's own onion service (/pay/v1/issue), so the
+// issuer has no onion address of its own.
+
+BASE_URL_WEBSOCKET =
+FIXED_MEDIATOR_DID =
+MEDIATOR_ONION_HOSTS =

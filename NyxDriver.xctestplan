@@ -1,0 +1,25 @@
+{
+  "configurations" : [
+    {
+      "id" : "9B6E2C8A-3F41-4D7B-8E15-6A0C5D2F7E31",
+      "name" : "Driver",
+      "options" : {
+
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "preferredScreenCaptureFormat" : "screenshot",
+    "uiTestingScreenshotsLifetime" : "keepNever"
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:Nyx.xcodeproj",
+        "identifier" : "4E5958000000000000000032",
+        "name" : "NyxUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

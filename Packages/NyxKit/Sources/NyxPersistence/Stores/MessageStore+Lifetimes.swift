@@ -1,0 +1,213 @@
+import Foundation
+import GRDB
+import NyxFoundation
+
+/// Message lifetimes: expiry and view once.
+extension MessageStore {
+  /// The earliest time any message of a direct or group chat is due to go, or nil when no clock
+  /// runs. It emits again whenever a message row changes, so a clock that starts (a send settles, a
+  /// chat is read) moves the next sweep.
+  public func observeNextExpiry() -> AsyncThrowingStream<Int64?, any Error> {
+    database.observe { db in
+      try Int64.fetchOne(
+        db,
+        sql: """
+          SELECT MIN(expires_at) FROM messages WHERE expires_at IS NOT NULL \
+          AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP'))
+          """)
+    }
+  }
+
+  /// The messages of direct and group chats whose time ran out at `now`, oldest first, at most
+  /// `limit`: not a whistle thread's or a note's, and not one with an item still in transfer,
+  /// which the next sweep takes once the transfer ends.
+  public func getDueMessages(now: Int64, limit: Int) async throws -> [MessageRecord] {
+    try await database.read { db in
+      try MessageRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM messages WHERE expires_at IS NOT NULL AND expires_at <= :now \
+          AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP')) \
+          AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id \
+          AND attachments.transfer_state IN \(Self.inTransfer)) \
+          ORDER BY expires_at ASC LIMIT :limit
+          """,
+        arguments: ["now": now, "limit": limit])
+    }
+  }
+
+  /// How many messages are past their time at `now` and held back by an item in transfer.
+  public func countHeldBack(now: Int64) async throws -> Int {
+    try await database.read { db in
+      try Int.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*) FROM messages WHERE expires_at IS NOT NULL AND expires_at <= :now \
+          AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP')) \
+          AND EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id \
+          AND attachments.transfer_state IN \(Self.inTransfer))
+          """,
+        arguments: ["now": now]) ?? 0
+    }
+  }
+
+  /// Deletes the row of `messageId`; its items, previews, recipients, thumbnail and reactions go
+  /// with it by foreign key.
+  @discardableResult
+  public func deleteMessageById(_ messageId: String) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM messages WHERE id = :messageId", arguments: ["messageId": messageId])
+      return db.changesCount
+    }
+  }
+
+  /// Removes the control-outbox rows that name the message `senderDid` sent as `wireId`, except
+  /// the `DELETE` rows: those ask the peers to remove a message of ours, and stay owed until the
+  /// mediator ACKed them, whether or not the placeholder of that message is still here.
+  @discardableResult
+  public func deleteControlOutboxExceptDeletesFor(senderDid: String, wireId: String) async throws
+    -> Int
+  {
+    try await change(
+      """
+      DELETE FROM message_control_outbox WHERE target_sender_did = :senderDid \
+      AND target_wire_id = :wireId AND kind <> 'DELETE'
+      """,
+      ["senderDid": senderDid, "wireId": wireId])
+  }
+
+  /// Erases `messageId` in place and stamps it deleted at `deletedAt`, while it is not deleted
+  /// yet: the content, link preview, quote, reply reference and attachment references are cleared,
+  /// and every other column stays, the status, time, sender and lifetime above all. The row stays
+  /// as the placeholder of a message deleted for everyone.
+  ///
+  /// - Returns: 1 when this call erased the row, 0 when it is gone or was erased before.
+  @discardableResult
+  public func markErased(messageId: String, deletedAt: Int64) async throws -> Int {
+    try await change(
+      """
+      UPDATE messages SET content = '', deleted_at = :deletedAt, link_preview = NULL, \
+      mentions = NULL, reply_quote = NULL, reply_to_message_id = NULL, attachment_references = NULL \
+      WHERE id = :messageId AND deleted_at IS NULL
+      """,
+      ["messageId": messageId, "deletedAt": deletedAt])
+  }
+
+  /// The rows of `conversationId` with one of `messageIds`, in no particular order; an id with no
+  /// such row is absent. The caller keeps the list under SQLite's limit on bound variables.
+  public func getMessagesByIds(conversationId: String, messageIds: [String]) async throws
+    -> [MessageRecord]
+  {
+    try await database.read { db in
+      let list = SQLListParameter("messageId", messageIds)
+      return try MessageRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM messages WHERE conversation_id = :conversationId \
+          AND id IN (\(list.placeholders))
+          """,
+        arguments: ["conversationId": conversationId] &+ list.arguments)
+    }
+  }
+
+  /// The ids among `messageIds` of `conversationId` that hold a whistle blob still owed a delete
+  /// on the mediator, at `now`: an item whose gateway reported `fetched` and whose `blob-delete`
+  /// is not answered (`peer_delete_state` `PENDING`), or one the organisation can still fetch
+  /// (`whistleBlobFetchable`). The row carries that debt, so a delete for me keeps it.
+  public func getIdsHoldingBlobDebt(conversationId: String, messageIds: [String], now: Int64)
+    async throws -> [String]
+  {
+    try await database.read { db in
+      let list = SQLListParameter("messageId", messageIds)
+      return try String.fetchAll(
+        db,
+        sql: """
+          SELECT messages.id FROM messages WHERE messages.conversation_id = :conversationId \
+          AND messages.id IN (\(list.placeholders)) \
+          AND EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id \
+          AND (attachments.peer_delete_state = 'PENDING' OR (\(Self.whistleBlobFetchable))))
+          """,
+        arguments: ["conversationId": conversationId, "now": now] &+ list.arguments)
+    }
+  }
+
+  /// Sets `viewedAt` on a received view-once message, once: the compare-and-set that decides who
+  /// opens it. A message of our own never opens (it has the local id it travels under, which a
+  /// received one never has), and neither does a deleted one.
+  ///
+  /// - Returns: 1 when this call is the open, 0 for a second open or a row that cannot open.
+  public func markViewed(messageId: String, viewedAt: Int64) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE messages SET viewed_at = :viewedAt WHERE id = :messageId AND view_once = 1 \
+          AND viewed_at IS NULL AND deleted_at IS NULL AND wire_id <> id
+          """,
+        arguments: ["messageId": messageId, "viewedAt": viewedAt])
+      return db.changesCount
+    }
+  }
+
+  /// The received view-once messages that were opened and still hold an item, none of them
+  /// downloading: what a close that never ran left behind.
+  public func getOpenedViewOnceWithItems() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db, sql: "SELECT id FROM messages WHERE \(Self.viewOnceOpenedWithItems)")
+    }
+  }
+
+  /// Our own view-once messages of direct and group chats whose item has no use any more: the
+  /// mediator took the message and no recipient copy is owed or waits for a session. A received
+  /// item is never `UPLOADED`, which is what tells our message from one we were sent.
+  public func getSentViewOnceReadyToConsume() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db, sql: "SELECT id FROM messages WHERE \(Self.viewOnceSentAndDone)")
+    }
+  }
+
+  /// How many view-once messages hold an item that `getOpenedViewOnceWithItems()` or
+  /// `getSentViewOnceReadyToConsume()` would name; emits again as it moves.
+  public func observeViewOnceBacklog() -> AsyncThrowingStream<Int, any Error> {
+    database.observe { db in
+      try Int.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*) FROM messages WHERE (\(Self.viewOnceOpenedWithItems)) \
+          OR (\(Self.viewOnceSentAndDone))
+          """) ?? 0
+    }
+  }
+
+  /// Clears the content of `messageId`, a view-once message whose item was consumed: the row stays
+  /// as the "Opened" line.
+  @discardableResult
+  public func clearViewOnceContent(_ messageId: String) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE messages SET content = '' WHERE id = :messageId AND view_once = 1",
+        arguments: ["messageId": messageId])
+      return db.changesCount
+    }
+  }
+
+  /// Stamps the lifetime `ttlSecs` on `messageId` while its clock has not started and it has not
+  /// gone out, so a send that is built after the chat's setting changed carries the setting it
+  /// goes out with. A row that went out keeps the lifetime it went out with, none included: it
+  /// never starts a clock after that, so a lifetime written now would only make the peer's copy
+  /// run one that ours does not.
+  @discardableResult
+  public func stampLifetime(messageId: String, ttlSecs: Int?) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE messages SET ttl_secs = :ttlSecs WHERE id = :messageId AND expires_at IS NULL \
+          AND status NOT IN ('SENT', 'DELIVERED', 'READ')
+          """,
+        arguments: ["messageId": messageId, "ttlSecs": ttlSecs])
+      return db.changesCount
+    }
+  }
+}

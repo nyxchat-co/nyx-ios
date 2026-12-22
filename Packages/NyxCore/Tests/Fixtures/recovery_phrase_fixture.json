@@ -1,0 +1,52 @@
+{
+  "wordlist_sha256": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
+  "argon2": {
+    "salt": "000102030405060708090a0b0c0d0e0f",
+    "m_kib": 65536,
+    "t": 3,
+    "p": 1
+  },
+  "vectors": [
+    {
+      "entropy": "00000000000000000000000000000000",
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "key": "db0bcb355dfb05bb193b94066f4669bad6c69b6e021dd4e1de3e770ebb773972"
+    },
+    {
+      "entropy": "7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f",
+      "phrase": "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "key": "5e23b8be0f1216d46c4e17ad733b62bb9f2ec3cef8cfaaecf04fe4a77d959f9f"
+    },
+    {
+      "entropy": "80808080808080808080808080808080",
+      "phrase": "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+      "key": "961fe623cd8cad7d9e3e007097e3f89a550741d1b925ec71f0fe97a01739ed95"
+    },
+    {
+      "entropy": "ffffffffffffffffffffffffffffffff",
+      "phrase": "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong",
+      "key": "a3890debd1f31fd14bdb00027d4ced303bd539f0b982bd71b1fda99ecb44d89a"
+    }
+  ],
+  "rejects": [
+    {
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon",
+      "problem": "checksum"
+    },
+    {
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "problem": "word_count"
+    },
+    {
+      "phrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abouz",
+      "problem": "unknown_word",
+      "position": 12
+    }
+  ],
+  "accepts": [
+    {
+      "phrase": "  Legal WINNER\tthank year wave sausage worth useful legal winner thank\nyellow ",
+      "canonical": "legal winner thank year wave sausage worth useful legal winner thank yellow"
+    }
+  ]
+}

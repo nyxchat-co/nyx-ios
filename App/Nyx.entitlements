@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<!--
+		Universal Links: the invite link https://invite.nyxchat.co/i#<payload> opens the app once
+		the domain serves an apple-app-site-association file for the app's team and bundle id.
+	-->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:invite.nyxchat.co</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.nyx.nyxchat</string>
+	</array>
+	<!--
+		The first group is the default for every Keychain item added without kSecAttrAccessGroup,
+		so it is the app's private group: the session keys, the database secret and the PIN
+		verifier stay out of the notification service extension's reach. Only an item added with
+		kSecAttrAccessGroup set to the shared group (the push key) is readable by the extension.
+	-->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)com.nyx.nyxchat</string>
+		<string>$(AppIdentifierPrefix)com.nyx.nyxchat.shared</string>
+	</array>
+</dict>
+</plist>

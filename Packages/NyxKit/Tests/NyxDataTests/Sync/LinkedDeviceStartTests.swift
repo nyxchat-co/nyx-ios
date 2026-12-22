@@ -1,0 +1,290 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxLogicTestSupport
+import NyxNavia
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+
+/// How a session with a linked device of a peer starts (navia's `docs/protocol.md`, 7.6): from the
+/// spare bundle the device parked, with no `init`; the spare we park with a peer's root; a DID
+/// rebind that reaches the devices that hold a session; and the main device's relay of what a stale
+/// sender missed.
+@Suite(.timeLimit(.minutes(2)))
+struct LinkedDeviceStartTests {
+  private static let bobRoot = "did:peer:2.EzBob"
+  private static let phoneDid = "did:peer:2.EzBobPhone"
+  let clock = ManualClock(wallMillis: 1_800_000_000_000)
+
+  private func peers() throws -> (alice: RatchetPeer, phone: RatchetPeer) {
+    (
+      try RatchetPeer(did: "did:peer:2.EzAlice", clock: clock, seed: 1),
+      try RatchetPeer(did: Self.phoneDid, clock: clock, seed: 3)
+    )
+  }
+
+  private func sealer(for peer: RatchetPeer) -> RatchetSealer {
+    RatchetSealer(service: { peer.service }, devices: { peer.storage.devices }, clock: clock)
+  }
+
+  /// The phone's identity key pinned at Alice, and its bundle parked with her as a spare.
+  private func parkedSpare(_ alice: RatchetPeer, _ phone: RatchetPeer, pinned: Bool = true)
+    async throws
+  {
+    let bundle = try await phone.service.mintBundle(ourDid: phone.did)
+    if pinned {
+      try await alice.storage.ratchet.putPeer(
+        RatchetPeerRecord(
+          ourDid: alice.did, peerDid: phone.did, peerIk: bundle.ik, lastInitTime: 0, initSentAt: 0))
+    }
+    try await alice.storage.deviceStore.putSpareIn(
+      SpareInRecord(
+        peerDid: phone.did, ourDid: alice.did, otk: Base64Url.encode(bundle.otk),
+        kem: Base64Url.encode(bundle.kem), caps: Int64(bundle.caps), receivedAt: 1))
+  }
+
+  @Test("a device with a spare is reached from it: no init leaves, and the spare is spent")
+  func spareStartsTheSession() async throws {
+    let (alice, phone) = try peers()
+    try await parkedSpare(alice, phone)
+
+    let outer = try await sealer(for: alice).seal(
+      RatchetOutbound(id: "m-1", type: RatchetPeer.chatType, body: "hello"), from: alice.did,
+      to: phone.did)
+
+    #expect(alice.initSender.all.isEmpty)
+    #expect(try await alice.service.hasSession(ourDid: alice.did, peerDid: phone.did))
+    let spent = try await alice.storage.deviceStore.takeSpareIn(
+      peerDid: phone.did, ourDid: alice.did)
+    #expect(spent == nil)
+    let ct = try #require(RatchetWire.ct(ofOuterBody: outer.body))
+    #expect(try await phone.receive(ct, from: alice).row?.messageId == "m-1")
+  }
+
+  @Test("a spare whose device has no pinned key is not used, and the peer is asked for a session")
+  func spareWithoutPinnedKey() async throws {
+    let (alice, phone) = try peers()
+    try await parkedSpare(alice, phone, pinned: false)
+
+    await #expect(throws: RatchetNoSessionError.self) {
+      _ = try await sealer(for: alice).seal(
+        RatchetOutbound(id: "m-1", type: RatchetPeer.chatType, body: "hello"), from: alice.did,
+        to: phone.did)
+    }
+
+    #expect(alice.initSender.all.map(\.peerDid) == [phone.did])
+  }
+
+  // MARK: - SpareParker
+
+  private func parker(_ alice: RatchetPeer) -> (SpareParker, MessageControlOutboxStore) {
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: alice.storage.conversations, messageStore: alice.storage.messages,
+      outboxStore: MessageControlOutboxStore(database: alice.storage.database),
+      groupMemberStore: alice.storage.groupMembers, accountStore: alice.storage.account,
+      chatDeletes: alice.storage.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: alice.storage.database),
+      wire: ScriptedControlWire(), devices: alice.storage.devices, removePacked: { _ in },
+      clock: clock, log: RecordingLogSink().log(.chat))
+    return (
+      SpareParker(
+        store: alice.storage.deviceStore, ratchet: { alice.service }, outbox: { outbox },
+        clock: clock),
+      MessageControlOutboxStore(database: alice.storage.database)
+    )
+  }
+
+  private func givenChat(_ alice: RatchetPeer) async throws {
+    try await alice.storage.insert(
+      conversationRecord(
+        id: "chat-1",
+        participants: [
+          participant(alice.did, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.bobRoot, "Bob", isCurrentUser: false),
+        ], timestamp: 1_000))
+  }
+
+  @Test("a first spare is parked with the root of a chat once, behind a quiet row")
+  func parksOnce() async throws {
+    let (alice, _) = try peers()
+    try await givenChat(alice)
+    let (parker, outbox) = parker(alice)
+
+    try await parker.parkIfNone(ourDid: alice.did, peerDid: Self.bobRoot)
+    let first = try #require(
+      try await alice.storage.deviceStore.spareOut(ourDid: alice.did, peerDid: Self.bobRoot))
+    try await parker.parkIfNone(ourDid: alice.did, peerDid: Self.bobRoot)
+
+    let second = try await alice.storage.deviceStore.spareOut(
+      ourDid: alice.did, peerDid: Self.bobRoot)
+    #expect(second?.otk == first.otk)
+    let rows = try await outbox.getAll()
+    #expect(rows.map(\.kind) == [ControlOutboxKind.spare.rawValue])
+    #expect(rows.map(\.recipientDid) == [Self.bobRoot])
+  }
+
+  @Test("no spare is parked with a device of a peer, nor for a chat nobody owes it in")
+  func parksNothingElse() async throws {
+    let (alice, _) = try peers()
+    try await givenChat(alice)
+    try await alice.storage.listDevices(Self.bobRoot, [Self.phoneDid])
+    let (parker, outbox) = parker(alice)
+
+    try await parker.parkIfNone(ourDid: alice.did, peerDid: Self.phoneDid)
+    try await parker.parkIfNone(ourDid: alice.did, peerDid: "did:peer:2.EzNobody")
+
+    let store = alice.storage.deviceStore
+    #expect(try await store.spareOut(ourDid: alice.did, peerDid: Self.phoneDid) == nil)
+    #expect(try await store.spareOut(ourDid: alice.did, peerDid: "did:peer:2.EzNobody") == nil)
+    #expect(try await outbox.getAll().isEmpty)
+  }
+
+  // MARK: - Rebind
+
+  @Test("a DID rebind reaches a linked device that holds a session, and no other")
+  func rebindReachesDevicesWithASession() async throws {
+    let storage = try TestDatabase()
+    let channel = RecordingMailboxChannel()
+    try await storage.insert(
+      conversationRecord(
+        id: "chat-1",
+        participants: [
+          participant("did:peer:2.EzOurOne", "", isCurrentUser: true),
+          participant(Self.bobRoot, "Bob", isCurrentUser: false),
+        ]))
+    let answered = OSAllocatedUnfairLock(initialState: Set<String>())
+    let migrator = MailboxMigrator(
+      anonymity: FixedAnonymity(isOn: true), store: MailboxStore(database: storage.database),
+      conversationStore: storage.conversations,
+      receiveDids: MintingReceiveDids(store: MailboxStore(database: storage.database)),
+      naviaRepository: FakeNaviaRepository(), channel: channel,
+      hasSession: { did, peer in peer == "linked-1" || answered.withLock { $0.contains(did) } },
+      closeDid: { _ in true },
+      linkedDevices: { _ in ["linked-1", "linked-2"] },
+      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
+      transaction: GRDBTransactionRunner(database: storage.database),
+      serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
+      now: { 1_000_000 }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
+
+    await migrator.run()
+    let rotation = try #require(channel.rotations.first)
+    #expect(channel.rotations.map(\.to) == [Self.bobRoot])
+
+    // The linked devices hear of the move once the contact answered it
+    answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    await migrator.run()
+
+    #expect(channel.rotations.map(\.to) == [Self.bobRoot, "linked-1"])
+  }
+
+  // MARK: - Stale list relay
+
+  @Test("the main device relays a message that named a stale list, and owes the sender the list")
+  func staleListRelay() async throws {
+    let fixture = try await RelayFixture()
+
+    try await fixture.check(dl: "stale", type: DIDCommType.basicMessage.rawValue)
+
+    let rows = try await fixture.queued
+    #expect(rows.map(\.kind) == ["recv"])
+    #expect(fixture.owed.withLock { $0 } == ["chat-1 \(RelayFixture.peer) 2"])
+  }
+
+  @Test("a relayed message keeps the time its sender wrote, and the list is owed to the device")
+  func relayKeepsTheSendersTimeAndAnswersTheDevice() async throws {
+    let fixture = try await RelayFixture()
+
+    try await fixture.check(
+      dl: "stale", type: DIDCommType.basicMessage.rawValue, innerCreated: 777,
+      via: "did:peer:2.EzPhone")
+
+    let rows = try await fixture.queued
+    let item = try #require(try JSONObject(parsing: rows[0].body))
+    #expect(item.optJSONObject("inner")?.optLong("created_time") == 777)
+    #expect(item.optLong("received_at") == 900)
+    #expect(fixture.owed.withLock { $0 } == ["chat-1 did:peer:2.EzPhone 2"])
+  }
+
+  @Test("a message that named the current list, a receipt and a linked device relay nothing")
+  func staleListRelaysNothing() async throws {
+    let fixture = try await RelayFixture()
+
+    try await fixture.check(dl: "tag1", type: DIDCommType.basicMessage.rawValue)
+    try await fixture.check(dl: "stale", type: DIDCommType.delivered.rawValue)
+    try await fixture.check(dl: nil, type: DIDCommType.basicMessage.rawValue, asLinked: true)
+
+    #expect(try await fixture.queued.isEmpty)
+    #expect(fixture.owed.withLock { $0 }.isEmpty)
+  }
+}
+
+/// The main device of an account with one linked device, a chat with a peer, and the list of our
+/// root at tag `tag1`.
+private struct RelayFixture {
+  static let ours = "did:peer:2.EzOurs"
+  static let peer = "did:peer:2.EzPeer"
+
+  let db: TestDatabase
+  let store: SyncStore
+  let relay: StaleListRelay
+  let owed = OSAllocatedUnfairLock(initialState: [String]())
+
+  init() async throws {
+    db = try TestDatabase()
+    store = SyncStore(database: db.database)
+    let clock = ManualClock(wallMillis: 10_000)
+    let outbox = SyncOutbox(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
+    let owed = owed
+    relay = StaleListRelay(
+      devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
+      outbox: outbox,
+      oweList: { conversation, recipient, list in
+        owed.withLock { $0.append("\(conversation) \(recipient) \(list.list.count)") }
+      }, clock: clock)
+    try await db.insert(
+      conversationRecord(
+        id: "chat-1",
+        participants: [
+          participant(Self.ours, "Me", isCurrentUser: true),
+          participant(Self.peer, "Ana", isCurrentUser: false),
+        ]))
+    _ = try await db.deviceStore.apply(
+      DeviceListRecord(
+        rootDid: Self.ours, own: true, version: 1, tag: "tag1", blob: Data([1, 2])),
+      devices: [], now: 1)
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "l-ours",
+        linkPeerDid: "l-peer"))
+  }
+
+  var queued: [SyncOutboxRecord] {
+    get async throws { try await store.pending(deviceId: "d2") }
+  }
+
+  /// Hands the relay a message of the peer that named list `dl`, as it arrives on this device;
+  /// with `asLinked`, on a device that is linked (the account's main device is another one).
+  func check(
+    dl: String?, type: String, asLinked: Bool = false, innerCreated: Int64? = nil,
+    via: String? = nil
+  ) async throws {
+    if asLinked {
+      try await db.deviceStore.putOwnDevice(
+        OwnDeviceRecord(
+          id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
+          linkPeerDid: "m-peer"))
+    }
+    let document = InboundMessageJson.build(
+      id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi", receivedAt: 900,
+      channel: InboundChannel.ratchet, via: via, dl: dl, innerCreated: innerCreated)
+    try await relay.check(messageJson: InboundMessageJson.render(document))
+  }
+}

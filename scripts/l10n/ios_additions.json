@@ -1,0 +1,1046 @@
+{
+  "backup_error_interrupted": {
+    "comment": "iOS only: the create-backup failure when the system took the background time back mid-write.",
+    "text": {
+      "ar": "توقّف النسخ الاحتياطي لأن Nyx انتقل إلى الخلفية. أبقِ التطبيق مفتوحًا حتى ينتهي، ثم حاول مرة أخرى.",
+      "de": "Das Backup wurde unterbrochen, weil Nyx im Hintergrund war. Lassen Sie die App geöffnet, bis es fertig ist, und versuchen Sie es erneut.",
+      "en": "The backup was interrupted because Nyx went to the background. Keep the app open until it finishes, then try again.",
+      "es": "La copia de seguridad se interrumpió porque Nyx pasó a segundo plano. Mantenga la app abierta hasta que termine y vuelva a intentarlo.",
+      "fa": "پشتیبان‌گیری قطع شد، چون Nyx به پس‌زمینه رفت. برنامه را تا پایان کار باز نگه دارید و دوباره تلاش کنید.",
+      "fr": "La sauvegarde a été interrompue car Nyx est passé en arrière-plan. Gardez l'app ouverte jusqu'à la fin, puis réessayez.",
+      "it": "Il backup è stato interrotto perché Nyx è passato in secondo piano. Tenga l'app aperta finché non termina e riprovi.",
+      "ja": "Nyx がバックグラウンドに移ったため、バックアップが中断されました。完了するまでアプリを開いたままにして、もう一度お試しください。",
+      "ko": "Nyx가 백그라운드로 이동하여 백업이 중단되었습니다. 완료될 때까지 앱을 열어 둔 채 다시 시도하세요.",
+      "pt": "O backup foi interrompido porque o Nyx passou para segundo plano. Mantenha o app aberto até terminar e tente novamente.",
+      "ru": "Резервное копирование прервано, потому что Nyx ушёл в фон. Держите приложение открытым, пока оно не завершится, и повторите попытку.",
+      "sr-Latn": "Rezervna kopija je prekinuta jer je Nyx otišao u pozadinu. Držite aplikaciju otvorenom dok se ne završi, pa pokušajte ponovo.",
+      "zh-Hans": "由于 Nyx 进入了后台，备份已中断。请在完成前保持应用打开，然后重试。"
+    }
+  },
+  "biometric_failed_use_pin": {
+    "comment": "iOS only: the lock screen error after a failed Touch ID prompt, sending the user to the PIN.",
+    "text": {
+      "ar": "لم تنجح البصمة. أدخل رمز PIN.",
+      "de": "Der Fingerabdruck hat nicht funktioniert. Gib deine PIN ein.",
+      "en": "Fingerprint didn't work. Enter your PIN.",
+      "es": "La huella no funcionó. Introduce tu PIN.",
+      "fa": "اثر انگشت کار نکرد. PIN را وارد کنید.",
+      "fr": "L'empreinte n'a pas fonctionné. Saisissez votre PIN.",
+      "it": "L'impronta non ha funzionato. Inserisci il PIN.",
+      "ja": "指紋認証に失敗しました。PINを入力してください。",
+      "ko": "지문 인식에 실패했습니다. PIN을 입력해 주세요.",
+      "pt": "A impressão digital não funcionou. Digite seu PIN.",
+      "ru": "Отпечаток пальца не сработал. Введите PIN-код.",
+      "sr-Latn": "Otisak prsta nije radio. Unesite PIN.",
+      "zh-Hans": "指纹验证失败。请输入 PIN。"
+    }
+  },
+  "biometrics_prompt_reason_device": {
+    "comment": "iOS only: the system biometric prompt's reason, naming the device's Face ID, Touch ID or Optic ID.",
+    "text": {
+      "ar": "افتح قفل Nyx باستخدام %1$@",
+      "de": "Mit %1$@ entsperren",
+      "en": "Unlock Nyx with %1$@",
+      "es": "Desbloquea Nyx con %1$@",
+      "fa": "قفل Nyx را با %1$@ باز کنید",
+      "fr": "Déverrouillez Nyx avec %1$@",
+      "it": "Sblocca Nyx con %1$@",
+      "ja": "%1$@で Nyx のロックを解除",
+      "ko": "%1$@로 Nyx 잠금 해제",
+      "pt": "Desbloqueie o Nyx com %1$@",
+      "ru": "Разблокировать Nyx с помощью %1$@",
+      "sr-Latn": "Otključaj Nyx pomoću %1$@-a",
+      "zh-Hans": "使用 %1$@ 解锁 Nyx"
+    }
+  },
+  "call_confirm_needed": {
+    "comment": "iOS only: Generic notice while an answered call waits for the IP warning of a private mailbox to be confirmed in the app.",
+    "text": {
+      "ar": "افتح Nyx لتأكيد هذه المكالمة",
+      "de": "Öffne Nyx, um diesen Anruf zu bestätigen",
+      "en": "Open Nyx to confirm this call",
+      "es": "Abre Nyx para confirmar esta llamada",
+      "fa": "Nyx را باز کنید تا این تماس را تأیید کنید",
+      "fr": "Ouvrez Nyx pour confirmer cet appel",
+      "it": "Apri Nyx per confermare questa chiamata",
+      "ja": "Nyxを開いてこの通話を確認してください",
+      "ko": "Nyx를 열어 이 통화를 확인하세요",
+      "pt": "Abra o Nyx para confirmar esta chamada",
+      "ru": "Откройте Nyx, чтобы подтвердить этот звонок",
+      "sr-Latn": "Otvori Nyx da potvrdiš ovaj poziv",
+      "zh-Hans": "打开 Nyx 以确认此通话"
+    }
+  },
+  "clock_fault_banner": {
+    "comment": "iOS only: the quiet banner while this phone's clock is what stops frames from unpacking (expired or not yet valid), until a frame passes.",
+    "text": {
+      "ar": "يبدو أن وقت هاتفك غير صحيح — اضبطه على التلقائي",
+      "de": "Die Uhrzeit Ihres Telefons scheint falsch zu sein — stellen Sie sie auf automatisch",
+      "en": "Your phone's time looks wrong — set it to automatic",
+      "es": "La hora de su teléfono parece incorrecta: configúrela en automático",
+      "fa": "ساعت گوشی‌تان درست نیست — آن را روی خودکار بگذارید",
+      "fr": "L'heure de votre téléphone semble incorrecte — réglez-la sur automatique",
+      "it": "L'ora del telefono sembra errata — la imposti su automatico",
+      "ja": "お使いの電話の時刻が正しくないようです — 自動に設定してください",
+      "ko": "휴대폰 시간이 잘못된 것 같습니다 — 자동으로 설정하세요",
+      "pt": "A hora do seu telefone parece errada — defina-a como automática",
+      "ru": "Время на телефоне выглядит неверным — включите автоматическую настройку",
+      "sr-Latn": "Vreme na telefonu izgleda pogrešno — podesite ga na automatski",
+      "zh-Hans": "您手机的时间似乎不正确 — 请设置为自动"
+    }
+  },
+  "error_whistles_load_failed": {
+    "comment": "iOS only: the banner when the Whistles list stream fails, with a Retry.",
+    "text": {
+      "ar": "تعذّر تحميل Whistles الخاصة بك.",
+      "de": "Deine Hinweise konnten nicht geladen werden.",
+      "en": "Your whistles could not be loaded.",
+      "es": "No se pudieron cargar tus reportes.",
+      "fa": "بارگذاری Whistles شما ممکن نشد.",
+      "fr": "Vos signalements n'ont pas pu être chargés.",
+      "it": "Impossibile caricare le tue segnalazioni.",
+      "ja": "通報を読み込めませんでした。",
+      "ko": "신고를 불러올 수 없습니다.",
+      "pt": "Não foi possível carregar suas denúncias.",
+      "ru": "Не удалось загрузить сообщения.",
+      "sr-Latn": "Prijave nisu mogle da se učitaju.",
+      "zh-Hans": "无法加载你的举报。"
+    }
+  },
+  "face_id_failed_use_pin": {
+    "comment": "iOS only: the lock screen error after a failed Face ID prompt, sending the user to the PIN.",
+    "text": {
+      "ar": "لم ينجح Face ID. أدخل رمز PIN.",
+      "de": "Face ID hat nicht funktioniert. Gib deine PIN ein.",
+      "en": "Face ID didn't work. Enter your PIN.",
+      "es": "Face ID no funcionó. Introduce tu PIN.",
+      "fa": "Face ID کار نکرد. PIN را وارد کنید.",
+      "fr": "Face ID n'a pas fonctionné. Saisissez votre PIN.",
+      "it": "Face ID non ha funzionato. Inserisci il PIN.",
+      "ja": "Face IDに失敗しました。PINを入力してください。",
+      "ko": "Face ID 인식에 실패했습니다. PIN을 입력해 주세요.",
+      "pt": "O Face ID não funcionou. Digite seu PIN.",
+      "ru": "Face ID не сработал. Введите PIN-код.",
+      "sr-Latn": "Face ID nije radio. Unesite PIN.",
+      "zh-Hans": "Face ID 验证失败。请输入 PIN。"
+    }
+  },
+  "login_biometric_invalidated_notice_device": {
+    "comment": "iOS only: the lock screen notice after the enrolled biometrics changed, naming the device's biometry.",
+    "text": {
+      "ar": "تغيّرت بياناتك البيومترية. أدخل رمز PIN، ثم فعّل %1$@ مرة أخرى.",
+      "de": "Deine biometrischen Daten haben sich geändert. Gib deine PIN ein und aktiviere dann %1$@ erneut.",
+      "en": "Your biometrics changed. Enter your PIN, then turn on %1$@ again.",
+      "es": "Tus datos biométricos cambiaron. Introduce tu PIN y vuelve a activar %1$@.",
+      "fa": "اطلاعات زیستی شما تغییر کرده است. PIN را وارد کنید و سپس %1$@ را دوباره روشن کنید.",
+      "fr": "Vos données biométriques ont changé. Saisissez votre PIN, puis réactivez %1$@.",
+      "it": "I tuoi dati biometrici sono cambiati. Inserisci il PIN, poi riattiva %1$@.",
+      "ja": "生体認証情報が変更されました。PINを入力してから、%1$@をもう一度オンにしてください。",
+      "ko": "생체 정보가 변경되었습니다. PIN을 입력한 다음 %1$@를 다시 켜 주세요.",
+      "pt": "Seus dados biométricos mudaram. Digite seu PIN e ative o %1$@ novamente.",
+      "ru": "Биометрические данные изменились. Введите PIN-код, затем снова включите %1$@.",
+      "sr-Latn": "Vaši biometrijski podaci su promenjeni. Unesite PIN, pa ponovo uključite %1$@.",
+      "zh-Hans": "您的生物识别信息已更改。请输入 PIN,然后重新开启 %1$@。"
+    }
+  },
+  "login_touch_biometric_instruction_device": {
+    "comment": "iOS only: the lock screen line above the biometric button, naming the device's biometry.",
+    "text": {
+      "ar": "انقر على الزر أدناه\nللتحقق باستخدام %1$@.",
+      "de": "Tippe unten, um dich mit\n%1$@ zu bestätigen.",
+      "en": "Tap the button below\nto verify with %1$@.",
+      "es": "Toca el botón de abajo\npara verificar con %1$@.",
+      "fa": "برای تأیید با %1$@،\nروی دکمهٔ زیر ضربه بزنید.",
+      "fr": "Touchez le bouton ci-dessous\npour vérifier avec %1$@.",
+      "it": "Tocca il pulsante qui sotto\nper verificare con %1$@.",
+      "ja": "下のボタンをタップして\n%1$@で認証してください。",
+      "ko": "아래 버튼을 눌러\n%1$@로 인증하세요.",
+      "pt": "Toque no botão abaixo\npara verificar com %1$@.",
+      "ru": "Нажмите кнопку ниже,\nчтобы подтвердить с помощью %1$@.",
+      "sr-Latn": "Dodirnite dugme ispod\nda potvrdite pomoću %1$@-a.",
+      "zh-Hans": "点击下方按钮,\n使用 %1$@ 验证。"
+    }
+  },
+  "max_anon_off_note": {
+    "comment": "iOS only: Shown after Maximum anonymity is turned off: the chats move back to the main account. The text of Android's max_anonymity_off_note.",
+    "text": {
+      "ar": "ستستخدم جهات الاتصال الجديدة الوضع العادي. تعود محادثاتك إلى حسابك الرئيسي واحدة تلو الأخرى ما دام Nyx مفتوحًا، وتصلك الإشعارات والمكالمات في الخلفية من جديد. ستتمكن خوادم Nyx من جديد من رؤية أن جهات الاتصال هذه تنتمي إلى حساب واحد. تبقى Whistles كما هي.",
+      "de": "Neue Kontakte nutzen den normalen Modus. Ihre Chats ziehen nacheinander auf Ihr Hauptkonto zurück, solange Nyx geöffnet ist, und erhalten wieder Benachrichtigungen und Anrufe im Hintergrund. Die Nyx-Server können dann wieder sehen, dass diese Kontakte zu einem Konto gehören. Whistles bleiben, wie sie sind.",
+      "en": "New contacts will use the normal mode. Your chats move back to your main account one at a time while Nyx is open, and get notifications and background calls again. Nyx servers will again be able to see that these contacts belong to one account. Whistles stay as they are.",
+      "es": "Los contactos nuevos usarán el modo normal. Tus chats vuelven a tu cuenta principal de uno en uno mientras Nyx esté abierto, y recuperan las notificaciones y las llamadas en segundo plano. Los servidores de Nyx volverán a poder ver que estos contactos pertenecen a una misma cuenta. Los Whistles se quedan como están.",
+      "fa": "مخاطبان جدید از حالت عادی استفاده می‌کنند. گفتگوهای شما تا وقتی Nyx باز است یکی‌یکی به حساب اصلی‌تان برمی‌گردند و دوباره اعلان و تماس در پس‌زمینه دریافت می‌کنند. سرورهای Nyx دوباره می‌توانند ببینند که این مخاطبان به یک حساب تعلق دارند. Whistle‌ها همان‌طور که هستند می‌مانند.",
+      "fr": "Les nouveaux contacts utiliseront le mode normal. Vos conversations reviennent sur votre compte principal une par une tant que Nyx est ouvert, et retrouvent les notifications et les appels en arrière-plan. Les serveurs de Nyx pourront de nouveau voir que ces contacts appartiennent à un même compte. Les Whistles restent tels quels.",
+      "it": "I nuovi contatti useranno la modalità normale. Le tue chat tornano sul tuo account principale una alla volta finché Nyx è aperto, e riottengono notifiche e chiamate in background. I server di Nyx potranno di nuovo vedere che questi contatti appartengono a un solo account. I Whistle restano come sono.",
+      "ja": "新しい連絡先は通常モードを使います。チャットは Nyx を開いている間に 1 件ずつメインアカウントへ戻り、通知とバックグラウンド通話が再び使えるようになります。Nyx のサーバーは、これらの連絡先が 1 つのアカウントに属していることを再び確認できるようになります。Whistle はそのままです。",
+      "ko": "새 연락처는 일반 모드를 사용합니다. 채팅은 Nyx가 열려 있는 동안 하나씩 메인 계정으로 돌아오며, 알림과 백그라운드 통화를 다시 받습니다. Nyx 서버는 이 연락처들이 한 계정에 속한다는 것을 다시 볼 수 있게 됩니다. Whistle은 그대로 유지됩니다.",
+      "pt": "Os novos contactos usarão o modo normal. As suas conversas voltam à conta principal uma de cada vez enquanto o Nyx estiver aberto, e voltam a receber notificações e chamadas em segundo plano. Os servidores do Nyx voltarão a poder ver que estes contactos pertencem a uma só conta. Os Whistles ficam como estão.",
+      "ru": "Новые контакты будут использовать обычный режим. Ваши чаты возвращаются на основной аккаунт по одному, пока Nyx открыт, и снова получают уведомления и фоновые звонки. Серверы Nyx снова смогут видеть, что эти контакты принадлежат одному аккаунту. Whistle остаются как есть.",
+      "sr-Latn": "Novi kontakti koristiće običan režim. Vaši razgovori se vraćaju na glavni nalog jedan po jedan dok je Nyx otvoren i ponovo dobijaju obaveštenja i pozive u pozadini. Nyx serveri će ponovo moći da vide da ovi kontakti pripadaju jednom nalogu. Whistle ostaju kakvi jesu.",
+      "zh-Hans": "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账户，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账户。Whistle 保持不变。"
+    }
+  },
+  "max_anon_preparing": {
+    "comment": "iOS only: Shown while an invite code is prepared with Maximum anonymity on: its private mailbox is being made.",
+    "text": {
+      "ar": "جارٍ تجهيز صندوق بريد خاص…",
+      "de": "Privates Postfach wird vorbereitet…",
+      "en": "Preparing a private mailbox…",
+      "es": "Preparando un buzón privado…",
+      "fa": "در حال آماده‌سازی یک صندوق پستی خصوصی…",
+      "fr": "Préparation d'une boîte aux lettres privée…",
+      "it": "Preparazione di una casella privata…",
+      "ja": "プライベートなメールボックスを準備しています…",
+      "ko": "비공개 사서함을 준비하는 중…",
+      "pt": "Preparando uma caixa de correio privada…",
+      "ru": "Подготавливаем приватный почтовый ящик…",
+      "sr-Latn": "Priprema se privatni poštanski sandučić…",
+      "zh-Hans": "正在准备私密邮箱…"
+    }
+  },
+  "max_anon_sheet_battery": {
+    "comment": "iOS only: Maximum anonymity sheet, line on battery and data.",
+    "text": {
+      "ar": "يستهلك مزيدًا من البطارية والبيانات.",
+      "de": "Verbraucht mehr Akku und Daten.",
+      "en": "Uses more battery and data.",
+      "es": "Consume más batería y datos.",
+      "fa": "باتری و داده بیشتری مصرف می‌کند.",
+      "fr": "Consomme plus de batterie et de données.",
+      "it": "Consuma più batteria e dati.",
+      "ja": "バッテリーとデータの使用量が増えます。",
+      "ko": "배터리와 데이터를 더 많이 사용합니다.",
+      "pt": "Usa mais bateria e dados.",
+      "ru": "Расходует больше заряда и трафика.",
+      "sr-Latn": "Troši više baterije i podataka.",
+      "zh-Hans": "会消耗更多电量和流量。"
+    }
+  },
+  "max_anon_sheet_calls": {
+    "comment": "iOS only: Maximum anonymity sheet, line on calls.",
+    "text": {
+      "ar": "تطلب المكالمات من هذه المحادثات تأكيدًا أولًا، لأن المكالمة تُظهر عنوان IP الخاص بك لخادم مكالمات Nyx.",
+      "de": "Bei Anrufen aus diesen Chats wird vorher gefragt, weil ein Anruf dem Nyx-Anrufserver deine IP-Adresse zeigt.",
+      "en": "Calls from these chats ask first, because a call shows your IP address to the Nyx call server.",
+      "es": "Las llamadas desde estos chats piden confirmación, porque una llamada muestra tu dirección IP al servidor de llamadas de Nyx.",
+      "fa": "تماس از این گفتگوها ابتدا تأیید می‌خواهد، چون تماس نشانی IP شما را به سرور تماس Nyx نشان می‌دهد.",
+      "fr": "Les appels depuis ces discussions demandent d'abord confirmation, car un appel montre votre adresse IP au serveur d'appels de Nyx.",
+      "it": "Le chiamate da queste chat chiedono prima conferma, perché una chiamata mostra il tuo indirizzo IP al server delle chiamate di Nyx.",
+      "ja": "これらのチャットからの通話は先に確認が入ります。通話では Nyx の通話サーバーにあなたの IP アドレスが見えるためです。",
+      "ko": "이 채팅에서 거는 통화는 먼저 확인을 묻습니다. 통화하면 Nyx 통화 서버에 내 IP 주소가 보이기 때문입니다.",
+      "pt": "As chamadas a partir destas conversas pedem confirmação antes, porque uma chamada mostra o seu endereço IP ao servidor de chamadas do Nyx.",
+      "ru": "Звонки из этих чатов сначала спрашивают подтверждение, потому что звонок показывает ваш IP-адрес серверу звонков Nyx.",
+      "sr-Latn": "Pozivi iz ovih četova prvo traže potvrdu, jer poziv pokazuje tvoju IP adresu Nyx serveru za pozive.",
+      "zh-Hans": "在这些聊天中发起通话会先询问，因为通话会向 Nyx 通话服务器显示你的 IP 地址。"
+    }
+  },
+  "max_anon_sheet_delay": {
+    "comment": "iOS only: Maximum anonymity sheet, line on delays.",
+    "text": {
+      "en": "Messages can take longer to arrive, and notifications are checked only now and then.",
+      "de": "Nachrichten können länger brauchen, und Benachrichtigungen werden nur ab und zu geprüft.",
+      "es": "Los mensajes pueden tardar más en llegar y las notificaciones se comprueban solo de vez en cuando.",
+      "fr": "Les messages peuvent arriver plus tard, et les notifications ne sont vérifiées que de temps en temps.",
+      "it": "I messaggi possono arrivare più tardi e le notifiche vengono controllate solo ogni tanto.",
+      "pt": "As mensagens podem demorar mais a chegar e as notificações são verificadas só de vez em quando.",
+      "ru": "Сообщения могут приходить дольше, а уведомления проверяются лишь время от времени.",
+      "sr-Latn": "Poruke mogu da kasne, a obaveštenja se proveravaju samo povremeno.",
+      "ar": "قد تستغرق الرسائل وقتًا أطول لتصل، ولا تُفحص الإشعارات إلا من حين إلى آخر.",
+      "fa": "ممکن است پیام‌ها دیرتر برسند و اعلان‌ها فقط گاه‌به‌گاه بررسی می‌شوند.",
+      "ja": "メッセージの到着に時間がかかることがあり、通知の確認もときどきしか行われません。",
+      "ko": "메시지가 더 늦게 도착할 수 있으며 알림은 가끔씩만 확인됩니다.",
+      "zh-Hans": "消息可能会更慢到达，通知也只是偶尔检查一次。"
+    }
+  },
+  "max_anon_sheet_moving": {
+    "comment": "iOS only: Maximum anonymity sheet, line on moving the chats that exist.",
+    "text": {
+      "ar": "تُنقل المحادثات الموجودة لديك خلال الأيام القادمة. ربما رأت الخوادم هذه المحادثات معًا من قبل؛ ولأقوى حماية أضف جهة الاتصال من جديد برمز جديد.",
+      "de": "Bestehende Chats werden in den nächsten Tagen umgezogen. Die Server haben sie womöglich schon zusammen gesehen; für den stärksten Schutz füge einen Kontakt mit einem neuen Code erneut hinzu.",
+      "en": "Chats you already have are moved over the next days. Servers may already have seen them together; add a contact again with a new code for the strongest protection.",
+      "es": "Los chats que ya tienes se trasladan a lo largo de los próximos días. Es posible que los servidores ya los hayan visto juntos; para la máxima protección, añade de nuevo un contacto con un código nuevo.",
+      "fa": "گفتگوهایی که از پیش دارید طی روزهای آینده منتقل می‌شوند. شاید سرورها آن‌ها را از قبل کنار هم دیده باشند؛ برای قوی‌ترین حفاظت، مخاطب را دوباره با یک کد تازه اضافه کنید.",
+      "fr": "Vos discussions existantes sont déplacées au fil des prochains jours. Les serveurs les ont peut-être déjà vues ensemble ; pour la meilleure protection, ajoutez de nouveau un contact avec un nouveau code.",
+      "it": "Le chat che hai già vengono spostate nei prossimi giorni. I server potrebbero averle già viste insieme; per la protezione migliore aggiungi di nuovo un contatto con un nuovo codice.",
+      "ja": "すでにあるチャットは、これから数日かけて移行されます。サーバーはそれらをすでにまとめて見ている可能性があります。最も強い保護のためには、新しいコードで連絡先を追加し直してください。",
+      "ko": "이미 있는 채팅은 앞으로 며칠에 걸쳐 옮겨집니다. 서버가 이미 그 채팅들을 함께 보았을 수 있으니, 가장 강력한 보호를 위해서는 새 코드로 연락처를 다시 추가하세요.",
+      "pt": "As conversas que você já tem são movidas ao longo dos próximos dias. Os servidores talvez já as tenham visto juntas; para a proteção mais forte, adicione o contato de novo com um código novo.",
+      "ru": "Уже существующие чаты переносятся в ближайшие дни. Серверы могли уже видеть их вместе; для самой сильной защиты добавьте контакт заново по новому коду.",
+      "sr-Latn": "Četovi koje već imaš premeštaju se tokom narednih dana. Serveri su ih možda već videli zajedno; za najjaču zaštitu ponovo dodaj kontakt novim kodom.",
+      "zh-Hans": "你已有的聊天会在接下来几天内迁移。服务器可能已经把它们放在一起看到过；若要获得最强保护，请用新的二维码重新添加联系人。"
+    }
+  },
+  "max_anon_sheet_timing": {
+    "comment": "iOS only: Maximum anonymity sheet, line on timing analysis.",
+    "text": {
+      "ar": "قد يتمكن خادم يقيس سرًّا توقيت اتصالاتك لوقت طويل من التخمين رغم ذلك.",
+      "de": "Ein Server, der deine Verbindungen lange heimlich zeitlich vermessen hat, könnte trotzdem Vermutungen anstellen.",
+      "en": "A server that secretly timed your connections for a long time could still guess.",
+      "es": "Un servidor que cronometrara en secreto tus conexiones durante mucho tiempo aún podría deducirlo.",
+      "fa": "سروری که مدت طولانی پنهانی زمان‌بندی اتصال‌های شما را اندازه بگیرد، باز هم می‌تواند حدس بزند.",
+      "fr": "Un serveur qui chronométrerait discrètement vos connexions pendant longtemps pourrait quand même deviner.",
+      "it": "Un server che cronometrasse di nascosto le tue connessioni per molto tempo potrebbe comunque indovinare.",
+      "ja": "長い期間にわたってあなたの接続のタイミングをひそかに計測したサーバーは、それでも推測できる可能性があります。",
+      "ko": "오랫동안 몰래 내 연결 시점을 측정한 서버는 여전히 추측할 수 있습니다.",
+      "pt": "Um servidor que cronometrasse em segredo as suas conexões por muito tempo ainda poderia adivinhar.",
+      "ru": "Сервер, который долго тайно замерял время ваших соединений, всё же мог бы догадаться.",
+      "sr-Latn": "Server koji bi dugo krišom merio vreme tvojih veza i dalje bi mogao da nagađa.",
+      "zh-Hans": "如果服务器长期秘密记录你的连接时间，仍然有可能推测出关联。"
+    }
+  },
+  "max_anon_title": {
+    "comment": "iOS only: Maximum anonymity text of the settings row and its sheet.",
+    "text": {
+      "ar": "أقصى درجات إخفاء الهوية",
+      "de": "Maximale Anonymität",
+      "en": "Maximum anonymity",
+      "es": "Máximo anonimato",
+      "fa": "حداکثر ناشناسی",
+      "fr": "Anonymat maximal",
+      "it": "Massimo anonimato",
+      "ja": "最大限の匿名性",
+      "ko": "최대 익명성",
+      "pt": "Anonimato máximo",
+      "ru": "Максимальная анонимность",
+      "sr-Latn": "Maksimalna anonimnost",
+      "zh-Hans": "最高匿名模式"
+    }
+  },
+  "max_anon_turn_on": {
+    "comment": "iOS only: Maximum anonymity sheet, the button that turns it on.",
+    "text": {
+      "ar": "تشغيل",
+      "de": "Einschalten",
+      "en": "Turn on",
+      "es": "Activar",
+      "fa": "روشن کردن",
+      "fr": "Activer",
+      "it": "Attiva",
+      "ja": "オンにする",
+      "ko": "켜기",
+      "pt": "Ativar",
+      "ru": "Включить",
+      "sr-Latn": "Uključi",
+      "zh-Hans": "开启"
+    }
+  },
+  "note_reminder_action_edit": {
+    "comment": "iOS only: the long-press action on a note that has a reminder: change it.",
+    "text": {
+      "ar": "تعديل التذكير",
+      "de": "Erinnerung ändern",
+      "en": "Edit reminder",
+      "es": "Editar recordatorio",
+      "fa": "ویرایش یادآوری",
+      "fr": "Modifier le rappel",
+      "it": "Modifica promemoria",
+      "ja": "リマインダーを編集",
+      "ko": "알림 수정",
+      "pt": "Editar lembrete",
+      "ru": "Изменить напоминание",
+      "sr-Latn": "Izmeni podsetnik",
+      "zh-Hans": "编辑提醒"
+    }
+  },
+  "note_reminder_action_remove": {
+    "comment": "iOS only: the long-press action on a note that has a reminder: take it off.",
+    "text": {
+      "ar": "إزالة التذكير",
+      "de": "Erinnerung entfernen",
+      "en": "Remove reminder",
+      "es": "Quitar recordatorio",
+      "fa": "حذف یادآوری",
+      "fr": "Supprimer le rappel",
+      "it": "Rimuovi promemoria",
+      "ja": "リマインダーを削除",
+      "ko": "알림 삭제",
+      "pt": "Remover lembrete",
+      "ru": "Удалить напоминание",
+      "sr-Latn": "Ukloni podsetnik",
+      "zh-Hans": "移除提醒"
+    }
+  },
+  "note_reminder_action_set": {
+    "comment": "iOS only: the long-press action on a note in Note to self that sets a reminder.",
+    "text": {
+      "ar": "ذكّرني",
+      "de": "Erinnern",
+      "en": "Remind me",
+      "es": "Recordarme",
+      "fa": "یادآوری",
+      "fr": "Me rappeler",
+      "it": "Ricordamelo",
+      "ja": "リマインド",
+      "ko": "알림 설정",
+      "pt": "Lembrar-me",
+      "ru": "Напомнить",
+      "sr-Latn": "Podseti me",
+      "zh-Hans": "提醒我"
+    }
+  },
+  "note_reminder_confirm": {
+    "comment": "iOS only: the primary button of the reminder sheet.",
+    "text": {
+      "ar": "ضبط التذكير",
+      "de": "Erinnerung festlegen",
+      "en": "Set reminder",
+      "es": "Crear recordatorio",
+      "fa": "تنظیم یادآوری",
+      "fr": "Définir le rappel",
+      "it": "Imposta promemoria",
+      "ja": "リマインダーを設定",
+      "ko": "알림 설정",
+      "pt": "Definir lembrete",
+      "ru": "Установить напоминание",
+      "sr-Latn": "Postavi podsetnik",
+      "zh-Hans": "设置提醒"
+    }
+  },
+  "note_reminder_date": {
+    "comment": "iOS only: the label of the date row of the reminder sheet.",
+    "text": {
+      "ar": "التاريخ",
+      "de": "Datum",
+      "en": "Date",
+      "es": "Fecha",
+      "fa": "تاریخ",
+      "fr": "Date",
+      "it": "Data",
+      "ja": "日付",
+      "ko": "날짜",
+      "pt": "Data",
+      "ru": "Дата",
+      "sr-Latn": "Datum",
+      "zh-Hans": "日期"
+    }
+  },
+  "note_reminder_day": {
+    "comment": "iOS only: the reminder under a note that fires later: a short weekday or a date, then the time.",
+    "text": {
+      "ar": "%1$@ %2$@",
+      "de": "%1$@ %2$@",
+      "en": "%1$@ %2$@",
+      "es": "%1$@ %2$@",
+      "fa": "%1$@ %2$@",
+      "fr": "%1$@ %2$@",
+      "it": "%1$@ %2$@",
+      "ja": "%1$@ %2$@",
+      "ko": "%1$@ %2$@",
+      "pt": "%1$@ %2$@",
+      "ru": "%1$@ %2$@",
+      "sr-Latn": "%1$@ %2$@",
+      "zh-Hans": "%1$@ %2$@"
+    }
+  },
+  "note_reminder_gone": {
+    "comment": "iOS only: the notice when a note was deleted while its reminder sheet was open.",
+    "text": {
+      "ar": "هذه الملاحظة لم تعد موجودة.",
+      "de": "Diese Notiz gibt es nicht mehr.",
+      "en": "This note is gone.",
+      "es": "Esta nota ya no existe.",
+      "fa": "این یادداشت دیگر وجود ندارد.",
+      "fr": "Cette note n'existe plus.",
+      "it": "Questa nota non esiste più.",
+      "ja": "このメモはもうありません。",
+      "ko": "이 메모는 더 이상 없습니다.",
+      "pt": "Esta nota não existe mais.",
+      "ru": "Эта заметка больше не существует.",
+      "sr-Latn": "Ova beleška više ne postoji.",
+      "zh-Hans": "此笔记已不存在。"
+    }
+  },
+  "note_reminder_notification_title": {
+    "comment": "iOS only: the title of the notification of a reminder; its text is the name of the Note to self chat and never the note.",
+    "text": {
+      "ar": "تذكير",
+      "de": "Erinnerung",
+      "en": "Reminder",
+      "es": "Recordatorio",
+      "fa": "یادآوری",
+      "fr": "Rappel",
+      "it": "Promemoria",
+      "ja": "リマインダー",
+      "ko": "알림",
+      "pt": "Lembrete",
+      "ru": "Напоминание",
+      "sr-Latn": "Podsetnik",
+      "zh-Hans": "提醒"
+    }
+  },
+  "note_reminder_past_time": {
+    "comment": "iOS only: the refusal under the time of the reminder sheet when the time is not ahead.",
+    "text": {
+      "ar": "اختر وقتًا لم يحن بعد.",
+      "de": "Wähle eine Zeit in der Zukunft.",
+      "en": "Pick a time that is still ahead.",
+      "es": "Elige una hora que aún no haya pasado.",
+      "fa": "زمانی را انتخاب کنید که هنوز نرسیده است.",
+      "fr": "Choisissez un moment à venir.",
+      "it": "Scegli un orario futuro.",
+      "ja": "これから先の時刻を選んでください。",
+      "ko": "아직 지나지 않은 시간을 선택하세요.",
+      "pt": "Escolha um horário que ainda não passou.",
+      "ru": "Выберите время в будущем.",
+      "sr-Latn": "Izaberite vreme koje tek dolazi.",
+      "zh-Hans": "请选择一个尚未到来的时间。"
+    }
+  },
+  "note_reminder_repeat": {
+    "comment": "iOS only: the label of the repeat rows of the reminder sheet.",
+    "text": {
+      "ar": "التكرار",
+      "de": "Wiederholen",
+      "en": "Repeat",
+      "es": "Repetir",
+      "fa": "تکرار",
+      "fr": "Répéter",
+      "it": "Ripeti",
+      "ja": "繰り返し",
+      "ko": "반복",
+      "pt": "Repetir",
+      "ru": "Повтор",
+      "sr-Latn": "Ponavljanje",
+      "zh-Hans": "重复"
+    }
+  },
+  "note_reminder_repeat_daily": {
+    "comment": "iOS only: the reminder repeat choice: every day.",
+    "text": {
+      "ar": "كل يوم",
+      "de": "Jeden Tag",
+      "en": "Every day",
+      "es": "Cada día",
+      "fa": "هر روز",
+      "fr": "Chaque jour",
+      "it": "Ogni giorno",
+      "ja": "毎日",
+      "ko": "매일",
+      "pt": "Todos os dias",
+      "ru": "Каждый день",
+      "sr-Latn": "Svakog dana",
+      "zh-Hans": "每天"
+    }
+  },
+  "note_reminder_repeat_monthly": {
+    "comment": "iOS only: the reminder repeat choice: every month.",
+    "text": {
+      "ar": "كل شهر",
+      "de": "Jeden Monat",
+      "en": "Every month",
+      "es": "Cada mes",
+      "fa": "هر ماه",
+      "fr": "Chaque mois",
+      "it": "Ogni mese",
+      "ja": "毎月",
+      "ko": "매월",
+      "pt": "Todo mês",
+      "ru": "Каждый месяц",
+      "sr-Latn": "Svakog meseca",
+      "zh-Hans": "每月"
+    }
+  },
+  "note_reminder_repeat_none": {
+    "comment": "iOS only: the reminder repeat choice: it fires once.",
+    "text": {
+      "ar": "مطلقًا",
+      "de": "Nie",
+      "en": "Never",
+      "es": "Nunca",
+      "fa": "هرگز",
+      "fr": "Jamais",
+      "it": "Mai",
+      "ja": "しない",
+      "ko": "안 함",
+      "pt": "Nunca",
+      "ru": "Никогда",
+      "sr-Latn": "Nikad",
+      "zh-Hans": "从不"
+    }
+  },
+  "note_reminder_repeat_weekly": {
+    "comment": "iOS only: the reminder repeat choice: every week.",
+    "text": {
+      "ar": "كل أسبوع",
+      "de": "Jede Woche",
+      "en": "Every week",
+      "es": "Cada semana",
+      "fa": "هر هفته",
+      "fr": "Chaque semaine",
+      "it": "Ogni settimana",
+      "ja": "毎週",
+      "ko": "매주",
+      "pt": "Toda semana",
+      "ru": "Каждую неделю",
+      "sr-Latn": "Svake nedelje",
+      "zh-Hans": "每周"
+    }
+  },
+  "note_reminder_sheet_title": {
+    "comment": "iOS only: the title of the sheet that sets a reminder on a note.",
+    "text": {
+      "ar": "ضبط تذكير",
+      "de": "Erinnerung festlegen",
+      "en": "Set a reminder",
+      "es": "Crear un recordatorio",
+      "fa": "تنظیم یادآوری",
+      "fr": "Définir un rappel",
+      "it": "Imposta un promemoria",
+      "ja": "リマインダーを設定",
+      "ko": "알림 설정",
+      "pt": "Definir um lembrete",
+      "ru": "Установить напоминание",
+      "sr-Latn": "Postavi podsetnik",
+      "zh-Hans": "设置提醒"
+    }
+  },
+  "note_reminder_time": {
+    "comment": "iOS only: the label of the time row of the reminder sheet.",
+    "text": {
+      "ar": "الوقت",
+      "de": "Uhrzeit",
+      "en": "Time",
+      "es": "Hora",
+      "fa": "زمان",
+      "fr": "Heure",
+      "it": "Ora",
+      "ja": "時刻",
+      "ko": "시간",
+      "pt": "Hora",
+      "ru": "Время",
+      "sr-Latn": "Vreme",
+      "zh-Hans": "时间"
+    }
+  },
+  "note_reminder_today": {
+    "comment": "iOS only: the reminder under a note that fires today: the time.",
+    "text": {
+      "ar": "اليوم %@",
+      "de": "Heute %@",
+      "en": "Today %@",
+      "es": "Hoy %@",
+      "fa": "امروز %@",
+      "fr": "Aujourd'hui %@",
+      "it": "Oggi %@",
+      "ja": "今日 %@",
+      "ko": "오늘 %@",
+      "pt": "Hoje %@",
+      "ru": "Сегодня %@",
+      "sr-Latn": "Danas %@",
+      "zh-Hans": "今天 %@"
+    }
+  },
+  "note_reminder_tomorrow": {
+    "comment": "iOS only: the reminder under a note that fires tomorrow: the time.",
+    "text": {
+      "ar": "غدًا %@",
+      "de": "Morgen %@",
+      "en": "Tomorrow %@",
+      "es": "Mañana %@",
+      "fa": "فردا %@",
+      "fr": "Demain %@",
+      "it": "Domani %@",
+      "ja": "明日 %@",
+      "ko": "내일 %@",
+      "pt": "Amanhã %@",
+      "ru": "Завтра %@",
+      "sr-Latn": "Sutra %@",
+      "zh-Hans": "明天 %@"
+    }
+  },
+  "settings_language_change_failed": {
+    "comment": "iOS only: the banner when the app's language could not be set; the picker goes back to the language in use.",
+    "text": {
+      "ar": "تعذّر تغيير اللغة.",
+      "de": "Die Sprache konnte nicht geändert werden.",
+      "en": "The language could not be changed.",
+      "es": "No se pudo cambiar el idioma.",
+      "fa": "تغییر زبان ممکن نشد.",
+      "fr": "La langue n'a pas pu être modifiée.",
+      "it": "Impossibile cambiare la lingua.",
+      "ja": "言語を変更できませんでした。",
+      "ko": "언어를 변경할 수 없습니다.",
+      "pt": "Não foi possível alterar o idioma.",
+      "ru": "Не удалось изменить язык.",
+      "sr-Latn": "Jezik nije mogao da se promeni.",
+      "zh-Hans": "无法更改语言。"
+    }
+  },
+  "settings_privacy_maximum_arrival": {
+    "comment": "iOS only: the line under the privacy level in Settings at the maximum level, which has no push, so a closed Nyx is not woken.",
+    "text": {
+      "ar": "في المستوى «أقصى»، تصل الرسائل أثناء فتح Nyx فقط.",
+      "de": "Bei „Maximum“ kommen Nachrichten an, solange Nyx geöffnet ist.",
+      "en": "At Maximum, messages arrive while Nyx is open.",
+      "es": "En «Máximo», los mensajes llegan mientras Nyx está abierto.",
+      "fa": "در سطح «بیشینه»، پیام‌ها فقط زمانی می‌رسند که Nyx باز باشد.",
+      "fr": "Au niveau Maximum, les messages arrivent lorsque Nyx est ouvert.",
+      "it": "Al livello Massimo, i messaggi arrivano mentre Nyx è aperto.",
+      "ja": "「最大」では、メッセージは Nyx を開いている間に届きます。",
+      "ko": "‘최대’에서는 Nyx가 열려 있을 때 메시지가 도착합니다.",
+      "pt": "No nível Máximo, as mensagens chegam enquanto o Nyx está aberto.",
+      "ru": "На уровне «Максимальный» сообщения приходят, пока Nyx открыт.",
+      "sr-Latn": "Na nivou Maksimalni poruke stižu dok je Nyx otvoren.",
+      "zh-Hans": "在“最高”级别，消息会在 Nyx 打开时送达。"
+    }
+  },
+  "settings_security_biometric_description_device": {
+    "comment": "iOS only: the Settings biometric row's subtitle, naming the device's Face ID, Touch ID or Optic ID.",
+    "text": {
+      "ar": "افتح قفل Nyx باستخدام %1$@",
+      "de": "Nyx mit %1$@ entsperren",
+      "en": "Unlock Nyx with %1$@",
+      "es": "Desbloquea Nyx con %1$@",
+      "fa": "قفل Nyx را با %1$@ باز کنید",
+      "fr": "Déverrouillez Nyx avec %1$@",
+      "it": "Sblocca Nyx con %1$@",
+      "ja": "%1$@で Nyx のロックを解除",
+      "ko": "%1$@로 Nyx 잠금 해제",
+      "pt": "Desbloqueie o Nyx com %1$@",
+      "ru": "Разблокировать Nyx с помощью %1$@",
+      "sr-Latn": "Otključaj pomoću %1$@-a",
+      "zh-Hans": "使用 %1$@ 解锁 Nyx"
+    }
+  },
+  "share_error_some_not_shared": {
+    "comment": "iOS only: the notice when some, not all, of the files a share brought could not be copied into Nyx.",
+    "text": {
+      "ar": "تعذّرت إضافة بعض الملفات المشاركة.",
+      "de": "Einige der geteilten Dateien konnten nicht hinzugefügt werden.",
+      "en": "Some of the shared files could not be added.",
+      "es": "Algunos de los archivos compartidos no se pudieron añadir.",
+      "fa": "افزودن برخی از فایل‌های اشتراکی ممکن نشد.",
+      "fr": "Certains fichiers partagés n'ont pas pu être ajoutés.",
+      "it": "Alcuni dei file condivisi non sono stati aggiunti.",
+      "ja": "共有されたファイルの一部を追加できませんでした。",
+      "ko": "공유한 파일 중 일부를 추가하지 못했습니다.",
+      "pt": "Alguns dos arquivos compartilhados não puderam ser adicionados.",
+      "ru": "Некоторые из общих файлов не удалось добавить.",
+      "sr-Latn": "Neke od deljenih datoteka nisu mogle da se dodaju.",
+      "zh-Hans": "部分共享的文件无法添加。"
+    }
+  },
+  "share_extension_open_nyx": {
+    "comment": "iOS only: the share extension's message when the system did not open the app.",
+    "text": {
+      "ar": "افتح Nyx لاختيار محادثة",
+      "de": "Öffnen Sie Nyx, um eine Unterhaltung zu wählen",
+      "en": "Open Nyx to choose a conversation",
+      "es": "Abra Nyx para elegir una conversación",
+      "fa": "برای انتخاب گفتگو، Nyx را باز کنید",
+      "fr": "Ouvrez Nyx pour choisir une conversation",
+      "it": "Apra Nyx per scegliere una conversazione",
+      "ja": "Nyx を開いて会話を選んでください",
+      "ko": "Nyx를 열어 대화를 선택하세요",
+      "pt": "Abra o Nyx para escolher uma conversa",
+      "ru": "Откройте Nyx, чтобы выбрать чат",
+      "sr-Latn": "Otvorite Nyx da biste izabrali razgovor",
+      "zh-Hans": "打开 Nyx 以选择对话"
+    }
+  },
+  "subscription_unavailable": {
+    "comment": "iOS only: the subscription screen, which Android words under other keys.",
+    "text": {
+      "ar": "تعذر الوصول إلى App Store. حاول لاحقًا.",
+      "de": "Der App Store ist nicht erreichbar. Versuche es später erneut.",
+      "en": "The App Store is out of reach. Try again later.",
+      "es": "No se puede llegar a la App Store. Inténtalo más tarde.",
+      "fa": "دسترسی به App Store ممکن نیست. بعداً دوباره تلاش کنید.",
+      "fr": "L'App Store est injoignable. Réessayez plus tard.",
+      "it": "L'App Store non è raggiungibile. Riprova più tardi.",
+      "ja": "App Store に接続できません。後でもう一度お試しください。",
+      "ko": "App Store에 연결할 수 없습니다. 나중에 다시 시도하세요.",
+      "pt": "A App Store não está acessível. Tente mais tarde.",
+      "ru": "App Store недоступен. Попробуйте позже.",
+      "sr-Latn": "App Store nije dostupan. Pokušaj kasnije.",
+      "zh-Hans": "无法连接 App Store。请稍后再试。"
+    }
+  },
+  "system_line_device_restored": {
+    "comment": "iOS only: the chat line when a contact restored their device from a backup. %1$@ is their name.",
+    "text": {
+      "ar": "تمت استعادة جهاز %1$@.",
+      "de": "%1$@ hat das Gerät wiederhergestellt.",
+      "en": "%1$@ restored their device.",
+      "es": "%1$@ restauró su dispositivo.",
+      "fa": "دستگاه %1$@ بازیابی شد.",
+      "fr": "%1$@ a restauré son appareil.",
+      "it": "%1$@ ha ripristinato il proprio dispositivo.",
+      "ja": "%1$@ さんが端末を復元しました。",
+      "ko": "%1$@ 님이 기기를 복원했습니다.",
+      "pt": "%1$@ restaurou o dispositivo.",
+      "ru": "Устройство %1$@ восстановлено.",
+      "sr-Latn": "Uređaj kontakta %1$@ je vraćen iz rezervne kopije.",
+      "zh-Hans": "%1$@ 已恢复其设备。"
+    }
+  },
+  "whistles_filters_done": {
+    "comment": "iOS only: the Filters sheet's Done button; Android closes the sheet by dragging it away.",
+    "text": {
+      "ar": "تم",
+      "de": "Fertig",
+      "en": "Done",
+      "es": "Listo",
+      "fa": "تمام",
+      "fr": "Terminé",
+      "it": "Fine",
+      "ja": "完了",
+      "ko": "완료",
+      "pt": "Concluir",
+      "ru": "Готово",
+      "sr-Latn": "Gotovo",
+      "zh-Hans": "完成"
+    }
+  },
+  "whistles_load_failed_title": {
+    "comment": "iOS only: the Whistles tab's text when reading its list failed before any whistle arrived, with a Retry under it. Android has no such state.",
+    "text": {
+      "ar": "تعذّر تحميل Whistles",
+      "de": "Hinweise konnten nicht geladen werden",
+      "en": "Whistles could not be loaded",
+      "es": "No se pudieron cargar los reportes",
+      "fa": "بارگذاری Whistles ممکن نشد",
+      "fr": "Les signalements n'ont pas pu être chargés",
+      "it": "Impossibile caricare le segnalazioni",
+      "ja": "通報を読み込めませんでした",
+      "ko": "신고를 불러올 수 없습니다",
+      "pt": "Não foi possível carregar as denúncias",
+      "ru": "Не удалось загрузить сообщения",
+      "sr-Latn": "Prijave nisu mogle da se učitaju",
+      "zh-Hans": "无法加载举报"
+    }
+  },
+  "group_call_relay_required": {
+    "comment": "Shown when a group call was cut because its media did not go through a relay.",
+    "text": {
+      "ar": "تحتاج المكالمة إلى اتصال عبر مرحّل ولا يمكنها المتابعة.",
+      "de": "Der Anruf braucht eine Relay-Verbindung und kann nicht fortgesetzt werden.",
+      "en": "The call needs a relayed connection and cannot go on.",
+      "es": "La llamada necesita una conexión por relé y no puede continuar.",
+      "fa": "این تماس به اتصال از طریق رله نیاز دارد و ادامه نمی‌یابد.",
+      "fr": "L'appel exige une connexion par relais et ne peut pas continuer.",
+      "it": "La chiamata richiede una connessione tramite relay e non può continuare.",
+      "ja": "この通話にはリレー接続が必要なため、続行できません。",
+      "ko": "이 통화에는 릴레이 연결이 필요해 계속할 수 없습니다.",
+      "pt": "A chamada precisa de uma conexão por retransmissão e não pode continuar.",
+      "ru": "Для звонка нужно соединение через ретранслятор, продолжить нельзя.",
+      "sr-Latn": "Poziv zahteva vezu preko releja i ne može da se nastavi.",
+      "zh-Hans": "此通话需要中继连接，无法继续。"
+    }
+  },
+  "group_call_connection_lost": {
+    "comment": "Shown when a group call broke and did not recover.",
+    "text": {
+      "ar": "انقطع الاتصال.",
+      "de": "Die Verbindung wurde unterbrochen.",
+      "en": "The connection was lost.",
+      "es": "Se perdió la conexión.",
+      "fa": "اتصال قطع شد.",
+      "fr": "La connexion a été perdue.",
+      "it": "La connessione è stata persa.",
+      "ja": "接続が切れました。",
+      "ko": "연결이 끊어졌습니다.",
+      "pt": "A conexão foi perdida.",
+      "ru": "Соединение потеряно.",
+      "sr-Latn": "Veza je prekinuta.",
+      "zh-Hans": "连接已断开。"
+    }
+  },
+  "group_call_title": {
+    "comment": "Title of the group call screen.",
+    "text": {
+      "ar": "مكالمة جماعية",
+      "de": "Gruppenanruf",
+      "en": "Group call",
+      "es": "Llamada de grupo",
+      "fa": "تماس گروهی",
+      "fr": "Appel de groupe",
+      "it": "Chiamata di gruppo",
+      "ja": "グループ通話",
+      "ko": "그룹 통화",
+      "pt": "Chamada em grupo",
+      "ru": "Групповой звонок",
+      "sr-Latn": "Grupni poziv",
+      "zh-Hans": "群组通话"
+    }
+  },
+  "group_call_connecting": {
+    "comment": "Status of a group call while it connects.",
+    "text": {
+      "ar": "جارٍ الاتصال…",
+      "de": "Verbindung wird hergestellt …",
+      "en": "Connecting…",
+      "es": "Conectando…",
+      "fa": "در حال اتصال…",
+      "fr": "Connexion…",
+      "it": "Connessione…",
+      "ja": "接続中…",
+      "ko": "연결 중…",
+      "pt": "Conectando…",
+      "ru": "Подключение…",
+      "sr-Latn": "Povezivanje…",
+      "zh-Hans": "正在连接…"
+    }
+  },
+  "group_call_reconnecting": {
+    "comment": "Status of a group call while it reconnects.",
+    "text": {
+      "ar": "جارٍ إعادة الاتصال…",
+      "de": "Verbindung wird wiederhergestellt …",
+      "en": "Reconnecting…",
+      "es": "Reconectando…",
+      "fa": "در حال اتصال مجدد…",
+      "fr": "Reconnexion…",
+      "it": "Riconnessione…",
+      "ja": "再接続中…",
+      "ko": "다시 연결 중…",
+      "pt": "Reconectando…",
+      "ru": "Повторное подключение…",
+      "sr-Latn": "Ponovno povezivanje…",
+      "zh-Hans": "正在重新连接…"
+    }
+  },
+  "group_call_unknown_participant": {
+    "comment": "The tile of a participant that is not a member of the group.",
+    "text": {
+      "ar": "مشارك غير معروف",
+      "de": "Unbekannter Teilnehmer",
+      "en": "Unknown participant",
+      "es": "Participante desconocido",
+      "fa": "شرکت‌کننده ناشناس",
+      "fr": "Participant inconnu",
+      "it": "Partecipante sconosciuto",
+      "ja": "不明な参加者",
+      "ko": "알 수 없는 참가자",
+      "pt": "Participante desconhecido",
+      "ru": "Неизвестный участник",
+      "sr-Latn": "Nepoznat učesnik",
+      "zh-Hans": "未知参与者"
+    }
+  },
+  "group_call_ring_dismiss": {
+    "comment": "The dismiss action of the in-app group call ring.",
+    "text": {
+      "ar": "ليس الآن",
+      "de": "Nicht jetzt",
+      "en": "Not now",
+      "es": "Ahora no",
+      "fa": "حالا نه",
+      "fr": "Plus tard",
+      "it": "Non ora",
+      "ja": "あとで",
+      "ko": "나중에",
+      "pt": "Agora não",
+      "ru": "Не сейчас",
+      "sr-Latn": "Ne sada",
+      "zh-Hans": "暂不"
+    }
+  },
+  "diagnostics_failed": {
+    "comment": "The Send diagnostics screen of nyx-ios, which has no counterpart on nyx-android.",
+    "text": {
+      "ar": "تعذّر إنشاء التقرير.",
+      "de": "Der Bericht konnte nicht erstellt werden.",
+      "en": "The report could not be made.",
+      "es": "No se pudo crear el informe.",
+      "fa": "ساختن گزارش ممکن نشد.",
+      "fr": "Le rapport n’a pas pu être créé.",
+      "it": "Impossibile creare il rapporto.",
+      "ja": "レポートを作成できませんでした。",
+      "ko": "보고서를 만들 수 없었습니다.",
+      "pt": "Não foi possível criar o relatório.",
+      "ru": "Не удалось создать отчёт.",
+      "sr-Latn": "Izveštaj nije mogao da se napravi.",
+      "zh-Hans": "无法生成报告。"
+    }
+  },
+  "subscription_family_code_title": {
+    "comment": "iOS only: the row and the sheet that take a family code in the App Store build, which takes no activation codes. The family plan is sold in the app.",
+    "text": {
+      "ar": "هل لديك رمز عائلي؟",
+      "de": "Du hast einen Familiencode?",
+      "en": "Have a family code?",
+      "es": "¿Tienes un código familiar?",
+      "fa": "کد خانواده دارید؟",
+      "fr": "Vous avez un code famille ?",
+      "it": "Hai un codice famiglia?",
+      "ja": "ファミリーコードをお持ちですか？",
+      "ko": "가족 코드가 있나요?",
+      "pt": "Tem um código da família?",
+      "ru": "Есть семейный код?",
+      "sr-Latn": "Imaš porodični kod?",
+      "zh-Hans": "有家庭代码吗？"
+    }
+  },
+  "subscription_family_code_hint": {
+    "comment": "iOS only: the placeholder of the family code field.",
+    "text": {
+      "ar": "الرمز العائلي",
+      "de": "Familiencode",
+      "en": "Family code",
+      "es": "Código familiar",
+      "fa": "کد خانواده",
+      "fr": "Code famille",
+      "it": "Codice famiglia",
+      "ja": "ファミリーコード",
+      "ko": "가족 코드",
+      "pt": "Código da família",
+      "ru": "Семейный код",
+      "sr-Latn": "Porodični kod",
+      "zh-Hans": "家庭代码"
+    }
+  },
+  "share_extension_tap_notification": {
+    "comment": "iOS only: the share extension hands over to the app through a notification.",
+    "text": {
+      "ar": "اضغط على الإشعار أو افتح Nyx لاختيار محادثة",
+      "de": "Tippen Sie auf die Mitteilung oder öffnen Sie Nyx, um eine Unterhaltung zu wählen",
+      "en": "Tap the notification or open Nyx to choose a conversation",
+      "es": "Toque la notificación o abra Nyx para elegir una conversación",
+      "fa": "برای انتخاب گفتگو، روی اعلان بزنید یا Nyx را باز کنید",
+      "fr": "Touchez la notification ou ouvrez Nyx pour choisir une conversation",
+      "it": "Tocchi la notifica o apra Nyx per scegliere una conversazione",
+      "ja": "通知をタップするか、Nyx を開いて会話を選んでください",
+      "ko": "알림을 탭하거나 Nyx를 열어 대화를 선택하세요",
+      "pt": "Toque na notificação ou abra o Nyx para escolher uma conversa",
+      "ru": "Нажмите на уведомление или откройте Nyx, чтобы выбрать чат",
+      "sr-Latn": "Dodirnite obaveštenje ili otvorite Nyx da biste izabrali razgovor",
+      "zh-Hans": "点按通知或打开 Nyx 以选择对话"
+    }
+  },
+  "share_notification_open_to_finish": {
+    "comment": "iOS only: the share extension hands over to the app through a notification.",
+    "text": {
+      "ar": "افتح Nyx لإتمام المشاركة",
+      "de": "Öffnen Sie Nyx, um das Teilen abzuschließen",
+      "en": "Open Nyx to finish sharing",
+      "es": "Abra Nyx para terminar de compartir",
+      "fa": "برای تکمیل اشتراک‌گذاری، Nyx را باز کنید",
+      "fr": "Ouvrez Nyx pour terminer le partage",
+      "it": "Apra Nyx per completare la condivisione",
+      "ja": "Nyx を開いて共有を完了してください",
+      "ko": "Nyx를 열어 공유를 완료하세요",
+      "pt": "Abra o Nyx para concluir o compartilhamento",
+      "ru": "Откройте Nyx, чтобы завершить отправку",
+      "sr-Latn": "Otvorite Nyx da biste završili deljenje",
+      "zh-Hans": "打开 Nyx 以完成分享"
+    }
+  },
+  "paywall_changes_later": {
+    "comment": "iOS only: after a change to a plan the App Store starts at the next renewal.",
+    "text": {
+      "ar": "تم تغيير خطتك. تبدأ الخطة الجديدة عند انتهاء الفترة المدفوعة الحالية.",
+      "de": "Dein Tarif ist geändert. Der neue beginnt, wenn der bezahlte Zeitraum endet.",
+      "en": "Your plan is changed. The new one starts when the period you paid for ends.",
+      "es": "Tu plan ha cambiado. El nuevo empieza cuando termine el periodo que has pagado.",
+      "fa": "طرح شما تغییر کرد. طرح جدید پس از پایان دورهٔ پرداخت‌شده شروع می‌شود.",
+      "fr": "Votre formule est modifiée. La nouvelle commence à la fin de la période payée.",
+      "it": "Il tuo piano è cambiato. Quello nuovo inizia alla fine del periodo già pagato.",
+      "ja": "プランを変更しました。新しいプランは、お支払い済みの期間が終わると始まります。",
+      "ko": "요금제를 변경했습니다. 새 요금제는 이미 결제한 기간이 끝나면 시작됩니다.",
+      "pt": "Seu plano foi alterado. O novo começa quando terminar o período já pago.",
+      "ru": "Тариф изменён. Новый начнёт действовать, когда закончится оплаченный период.",
+      "sr-Latn": "Vaš paket je promenjen. Novi počinje kad istekne period koji ste platili.",
+      "zh-Hans": "套餐已更改。新套餐将在你已付费的周期结束后开始。"
+    }
+  }
+}

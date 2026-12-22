@@ -1,0 +1,134 @@
+{
+  "wordlist_sha256": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
+  "argon2": {
+    "memory_kib": 65536,
+    "iterations": 3,
+    "parallelism": 1
+  },
+  "seal": {
+    "payload": "{\"did\":\"did:peer:2.Ez6LSfixtureWordCodeDid.Vz6MkfixtureKey.SeyJ0IjoiZG0ifQ\",\"nonce\":\"00112233445566778899aabbccddeeff\",\"rk\":{\"ik\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"otk\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"caps\":3,\"kh\":\"Ry-v07FBPp05POmZTIAnS94Et2yhSNWAOPrqqb8dm20\"},\"kem\":\"AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4_wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30-wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL_GzdTb4unw9_4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8_oBCA8WHSQrMjlAR05VXGNqcXh_ho2Um6KpsLe-xczT2uHo7_b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6_L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4-rx-P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3-bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-Lp8Pf-BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ-mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O_2_QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy-QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI-WnaSrsrnAx87V3OPq8fj_Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N_m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3_gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz-gEIDxYdJCsyOUBHTlVcY2pxeH-GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM_W3eTr8vkABw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4_wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30-wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL_GzdTb4unw9_4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8_oBCA8WHSQrMjlAR05VXGNqcXh_ho2Um6KpsLe-xczT2uHo7_b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6_L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4-rx-P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3-bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-Lp8Pf-BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ-mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVw\",\"s\":\"ZGVmZ2hpamtsbW5vcHFycw\"}",
+    "commit_pass": "84dd30a32e2d64a9c50104a32d9f335dd20ad07d3804257a36628ba619d16ee3",
+    "c": "5e55392e7179c6b3235e",
+    "words": [
+      "furnace",
+      "prefer",
+      "entire",
+      "title",
+      "organ",
+      "flower",
+      "miracle",
+      "someone"
+    ],
+    "letters": "BSAKJB-KHF73B-68TYF0",
+    "prk": "7013d3aab8c69c4e83c5e0ae9c80679c4137ab5b6f39b859730748b4e0a0d3bd",
+    "id": "0RXAIQQ9gzY9FHrWvlu-hg",
+    "key": "42f2930b782b7d63b55125b6fedd93665818142d52ffd477c268fd0212496b9e",
+    "nonce": "c8c9cacbcccdcecfd0d1d2d3",
+    "blob": "yMnKy8zNzs_Q0dLT1njTONTmQw1al-wcBSGttiXT88_FwBITKb6aaTehg1DZV0Zgd06-ILmFfT04S7_aLXrCbcesj8v6L45LrYUwPLc6Hzl7eDnh49cmngLCyKyJ4T-DnFSGrtS-xpsz5GEzm-nzQ54mjxchJ0B3eLNS6S1dV_Gc5G-Fbmwgb2wMsSnkEDMRGhvjBTenPgs1hEjnDOC1c5OkQ1wpT7XN2HKjN-tuQOv5aTcZLODEKeP3f4w--rHRgOqobTuZFy35toXL2fiXMy5xB6r8_NVvWoNzSNVOID2CEZjiyCYOEfIP4Ooa04Z1BQlltO2roK5jvurbL5TAbj7lWq8uYf7q5hGneB1Z2L0U4ZBbSveN48gEeOHg5KWexyFqdqoEg_F3QfX5rhNgLBpjwKvcrtTGEXHoD60khsmI4IGH2FKr-hwg2NfZpzIMLSfVJR0BsZ99YmRUwPDEv75PVC9arsiNIAkajF5glyXdhg8_OZ_wqyBA1pGGnbWp-N-6i93bWdarhu45iY7bS1rn7AbKCiFm9-eskkYyUKnqfswKPN_6U7qnl8HPkCVk-jvKycZIZXtl3g4Xvo3q221neQQCUeRIjrJT5-m5gs92hrSZdRroTZrZI-BlvLgoOIRlPGUF9NIjfGDGyabu8wYtqac_7U85oAT88_3XYxp9eAe8iUjcUazeE2QHO7129qtit-1GkzSHdXhQvpAiPBBvM52auvicxY3kwXNdyehh4sMefNUhGzSj9PJtpBPVAg8StPwzLPpfRemBafKYwjuKq2Ts4TY2YFNmQvPGT-XZGCp8BCb8Yf0nqeNExJLh664OU6W1u-iKbBAFCFSbQwtwXkl6YvJQJo18-asxuOxllRyvohcxvukq2Pnwv2gnt5eKNCFX3WGvRmXhGeOj0bnTbfP1HdZO8Ywk3uPr8xS_l8oSASVJmMA9vIfk72eaB5h0xFfgRzXULRp95ItemECzRs7OoOtJQGS1vfhT7uZ06GogpP6llbTT_isYYgNkKpZmx0GHROi4zhldXRVEc_4jhcANM6RXUNUfxi8Y-212ztnk_xnFqBlMHb34tt0R8iFgOnGswn2YUpkpxv_IpDuS2ygBGSBFPDvrCS1sRVeI7JlLhiUZWxw_Hzc89XmlMMO7772jOFbHDSg1YMPI6JJgqA5pJXauypmHoCNG0ehYEe60N0dyOVOcuVlFvYBSoWCAXgGld2q0XMIsp9-w7o1qzKa6MmDNyzFIVplD97_D2PYX7gB9fuk6hPgKcK9hMddA_5lgO-BmmKTJVXPoIZKP0MHqpV5OQ4yzzC7V3xwp3l2ZQzh6cmxj8hXNpt8Ijd8EHLv9ZTMmZEBoLflCjrAjIdOYr7ZEBe6SvxJ-BJNv59ws1wNlp8lST2xS5WGqCtQbE1HT88UfZMvqeeQGi8-x0npspWKw2gmdMoMo4KfppLO3GcSa7Kf4x3hTAG1ovbrhnlyoQoGzVXlZLe_xeANPXC552MdQWKi_MPY4fONXLzlAGsCivLynWATtU6he3pKzF3VucTCUCe7qoTQH8_ekL8Xf238b34s3q9UdqJQBI2L47CKF_AjakeN3x8netoV2wLcuBh8FbH7yXeRHIPTebGPIH17HqRESGqg_klU1pzeEpGU2uIO7-j7kq2hCIfjwZwCEyBGq9kP3kSMnD_e4ndt4PK605CcxH6NOXTA78SKi5j_P6ZToc1a5CQBTGOgQYGn_vfl8zIuAe_Z0Bc9VcTi4KH7XifU61nUWifg0wC6PcN2rssN8_ITsjOXgwUgdywSSZwIOeXPJsjkjxdjRs8CKUoYvp0yOZu5lUWvDeDASD5Iz9l_NRQ0XEkx2YEbfs3jR6e8Dt_NBXf3rB8_6WIDFciAoUU8rcH_AzBzdkHDcGjQ_cVQGT283u2-e6fALWll0lIi3fyVupETxNWv4PaNkK6LAEMqq4rErqbiGpprjAbG61JFwytsaB_gRRVyKeXqZvqd2jANQShVp_twIr_h-bg4W-WjNH9TqLaahllLHM0R3M1Q8F9MzastwwrypGkKDDrs4WBAt7wPehENxeOOusTXrVsxyLGBRuB60YkKQ5eUC32gDPbYG1uuauZFbw61uihKuiKbp2WpIjR6qVUuGdZbcOfbkPmaObnJ-RC2rHdW2gs4fFeLJULkMKd7vlIrvhZIpR34tbamv52rSaPMHkVmbQ7fXToePIQ7Pp5t_Doksk7fqPv7LaXltQE98Q__4a0pGHW6ZSjeRnkZX0wiKRl-5yH7Y6fKjdGt1tcy7RXeG0XSeeDM0iRE4argQo5EA7iyvxmqcCPsf59p2GAUI2vBzOo6Joermp77febYteiiAiyIE2H-FRvJL65-DE5UeFj_fatIM_XKmflWWI0_XxmUMJ7MQ4PLtdwklkUYGa8KnoBzrCte0gqt0XzJjYPKo-xtVotPCLXshrlhbZ0fHTXUb7aBsrrtD4NBn6RwZfuvKnnO1IcXM5yauJM9UKu8TiQa0L50I-0Urt4UMPm1w-01wLVb-2PyhCo2s6Mv7cO5xqcaVZx7qP30KLkcoJU9VaylkkgClP10BqpoLnc8xg7S-GuI-qNk6Obidl4ntULZANX4L3IzMFADWtT9u-y7SHdUJdl6UUQ-YauQ0WYKL8tnCYW9d4Q3ai2S-owgzqH9BntJVsfd9Fn05Mpt-Ya-tL11-E3bPtDmdHpuDV8BakoCCxF1PIWQE9bW2_qnN1HAFI7dAfPAsNSQ3EV-uUG5rjwT5xUiysgCOyq1Q-CXxWQTdlmTFh8WX9bAcX3mbd0HlqN2Bqu6gMWk5YCcwLFTopjVa0ysiEI0xBhmUTPYwf67Uzp79j4xT8fFa4b-0vT-oQ73j_s3oecT9IiVzeuh8MwXucPa7e7zmbMN7-G_lnS9HxT11tFx5RkNJBSmKAK6UVKSc1RSnt0vB6ZgcwxqwRSMh_wz7lMyydH69K78cskvWFZT9suBqOwS6En4UMaKECyBb_djqNhG6hzsWM2maORmDpT9e8FdiR5Aevoxq3g2w4kKqa6xsMgdn1xr6C8KRGNNSb58ja_Rz54I9bNf-Av7xgDkWyGhOsEcrCSVU5_Ku5XHh9fsKYuGpqsserLvgWewYksYqjT7464sGgyAZtpy6_Foi2Fa4jUJwjV50HUprCWqALmHlu9g3gDvi8v1eqWy0AlOKVFo83zkgQ3uqD87zwHcPh7ptEK7Cvge8-LbZprWsnwQOlcFBaIQOGI3oE6qixSi2fgyg7pgNJjfWd3anzKm9eOhZRnmAEjT7qYnwZaB9rCxIeqwuuzjfCvNwirUW0RUXz2SpwE88k8XOAsAFlZQUnyEtJXxD7oHGqvpAnMysvu2GWYEWNaX3nU8LlgCaJmbNu7T0EzhTuezQmCPFiumcfakcE2QBgXgH1ZcFQpJlv70UUCwPKxw3gICfXmSrYUbCfPXcW0pFmFaymPN7VjCae0zyM-KsD0b0sDTxk6w7Q6RNR-Rgn1xNwxCiQrgZcn29tFrNoIoTLLC3cy54GECJ9BMJ5ngHiosGSa3pF4IqQdoEIU_BVxMP-enRZLmnoAatVoT0yA1TQgjXGO2Sf3pXSljxZhD6OMdl1NkHOSEdSxUnyedCsVUt8vRZEgZbefaBVod4zf_HRMXiRNXiprZUsJRVxj8VA97FZlusAUU6i4dEAsl-joJpmU7mQco0-OD82ZYrDoLki-ZaEtGGfmuwB_814qNXnsI2zq5XqcquRhHby73THJqrY4pOXaC14MVT9euQpJojT0fpYiwT9bfbCR_oqSNLpSPMIaMTfde2Dm0iaOffETOyfHbhT2gIVKaBsulDqP7U16m9kJ7xCgLi3gZigIaCU-2X_PJqm7Uo3B_ne0kH8zGTN9QyfylXXQ8aqJdHUVtWdOw9cce1-NyI6TeYWEFP5yRB34tMyJzw-JI24sXBZygE9EQBxz0d7YQHJzBqMnLU41V9QlM5ualGrC7huIe5Hp-67kK6FxIH0UWkw3JfDhbri04TMOEK7Fsu4ZRZd2n2ShD0Eb8IiKJeiu6YBFPgsEq_Clm8xeEvIjWhY50LsCaGYvCMpym7yQcjBkG-hqN-tZqmcCKjOtnMxeG__oHDVf2WHi2_Pac_xg"
+  },
+  "argon2_calls": [
+    {
+      "secret": "84dd30a32e2d64a9c50104a32d9f335dd20ad07d3804257a36628ba619d16ee3",
+      "salt": "6e79782d636f64652f312f636f6d6d6974",
+      "out": "5e55392e7179c6b3235ef641e47063f554d914e08f66396ecd90e4c499140860"
+    },
+    {
+      "secret": "5e55392e7179c6b3235e",
+      "salt": "6e79782d636f64652f312f6c6f63617465",
+      "out": "7013d3aab8c69c4e83c5e0ae9c80679c4137ab5b6f39b859730748b4e0a0d3bd"
+    }
+  ],
+  "parse": [
+    {
+      "input": "furnace prefer entire title organ flower miracle someone",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "FURNACE PREFER ENTIRE TITLE ORGAN FLOWER MIRACLE SOMEONE",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "  furnace   prefer   entire   title   organ   flower   miracle   someone\n",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "1. furnace, 2. prefer, 3. entire, 4. title, 5. organ, 6. flower, 7. miracle, 8. someone,",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "my code is furnace prefer entire title organ flower miracle someone, thanks for the help",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "furn pref enti titl orga flow mira some",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "furnace prefer entirq title organ flower miracle someone",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "furnace prefer entire zzzzzz organ flower miracle someone",
+      "result": "unknown_word",
+      "detail": 4
+    },
+    {
+      "input": "prefer furnace entire title organ flower miracle someone",
+      "result": "checksum",
+      "detail": null
+    },
+    {
+      "input": "furnace prefer entire title organ flower miracle",
+      "result": "length",
+      "detail": null
+    },
+    {
+      "input": "BSAKJB-KHF73B-68TYF0",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "bsakjb khf73b 68tyf0",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "BSAKJB-KHF73B-68TYFO",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "BSAKJBKHF73B68TYF1",
+      "result": "checksum",
+      "detail": null
+    },
+    {
+      "input": "",
+      "result": "length",
+      "detail": null
+    },
+    {
+      "input": "gurnace prefer entire title organ flower miracle someone",
+      "result": "valid",
+      "detail": "5e55392e7179c6b3235e"
+    },
+    {
+      "input": "04L06L-050R3G-G28ATR",
+      "result": "valid",
+      "detail": "0102030405060708090a"
+    },
+    {
+      "input": "furnace prefer entire title organ flower miracle someone absurd avoid scissors anxiety gather lottery category food",
+      "result": "checksum",
+      "detail": null
+    }
+  ],
+  "blob_chars": 4134
+}

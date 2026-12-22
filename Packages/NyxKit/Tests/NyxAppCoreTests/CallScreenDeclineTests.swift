@@ -1,0 +1,158 @@
+import NyxCallProtocol
+import NyxDomain
+import Testing
+
+@testable import NyxAppCore
+
+/// Whether the call screen comes up for a call that ended as declined.
+struct CallScreenDeclineTests {
+  private static func ended(_ outcome: CallOutcome) -> CallState {
+    var state = CallState()
+    state.phase = .ended
+    state.outcome = outcome
+    return state
+  }
+
+  @Test(
+    "a ring declined outside the screen's own button opens nothing",
+    arguments: [
+      (CallPhase.ringing, CallOutcome.declined, false, true),
+      (.pendingUnlock, .declined, false, true),
+      (.ringing, .declined, true, false),
+      (.ringing, .missed, false, false),
+      (.active, .declined, false, false),
+    ])
+  func systemDeclineOpensNothing(
+    before: CallPhase, outcome: CallOutcome, declinedHere: Bool, hidden: Bool
+  ) {
+    #expect(
+      CallScreenModel.declinedElsewhere(
+        before: before, Self.ended(outcome), declinedHere: declinedHere) == hidden)
+  }
+}
+
+/// The screen model driven by the states a facade publishes.
+@MainActor
+struct CallScreenObserveTests {
+  private static func state(_ phase: CallPhase, _ outcome: CallOutcome? = nil) -> CallState {
+    var state = CallState()
+    state.phase = phase
+    state.outcome = outcome
+    return state
+  }
+
+  /// Publishes `phases` one by one and returns whether the screen showed after each.
+  private static func visibility(
+    _ phases: [CallState], decliningInAppBefore: Set<Int> = []
+  ) async -> [Bool] {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let model = CallScreenModel(calls: FakeCalls(stream: stream))
+    let task = Task { await model.observe() }
+    var shown: [Bool] = []
+    for (index, next) in phases.enumerated() {
+      if decliningInAppBefore.contains(index) { model.decline() }
+      continuation.yield(next)
+      while model.state.phase != next.phase || model.state.outcome != next.outcome {
+        await Task.yield()
+      }
+      for _ in 0..<5 { await Task.yield() }
+      shown.append(model.isVisible)
+    }
+    continuation.finish()
+    task.cancel()
+    return shown
+  }
+
+  @Test("the IP warning of an answer held for a mailbox call goes when the call ends")
+  func hangUpTakesTheWarningDown() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let model = CallScreenModel(calls: FakeCalls(stream: stream, held: [.audio]))
+    let task = Task { await model.observe() }
+    var ringing = Self.state(.ringing)
+    ringing.callID = "c1"
+    continuation.yield(ringing)
+    while model.pendingMailboxAnswer == nil { await Task.yield() }
+    var ended = Self.state(.ended, .declined)
+    ended.callID = "c1"
+    continuation.yield(ended)
+    while model.state.phase != .ended { await Task.yield() }
+    for _ in 0..<20 { await Task.yield() }
+    #expect(model.pendingMailboxAnswer == nil)
+    continuation.finish()
+    task.cancel()
+  }
+
+  @Test("a CallKit decline after an in-app decline stays hidden")
+  func secondSystemDeclineStaysHidden() async {
+    let shown = await Self.visibility(
+      [
+        Self.state(.ringing), Self.state(.ended, .declined),
+        Self.state(.ringing), Self.state(.ended, .declined),
+      ], decliningInAppBefore: [1])
+    #expect(shown == [true, true, true, false])
+  }
+
+  @Test("a call after one that flipped to the back camera shows isFrontCamera == true")
+  func nextCallStartsOnTheFrontCamera() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let model = CallScreenModel(calls: FakeCalls(stream: stream))
+    let task = Task { await model.observe() }
+    var first = Self.state(.active)
+    first.callID = "first"
+    continuation.yield(first)
+    while model.state.callID != "first" { await Task.yield() }
+    model.isFrontCamera = false
+
+    var second = Self.state(.ringing)
+    second.callID = "second"
+    continuation.yield(second)
+    while model.state.callID != "second" { await Task.yield() }
+
+    #expect(model.isFrontCamera)
+    continuation.finish()
+    task.cancel()
+  }
+
+  @Test("a late observer of an already ended call shows nothing")
+  func lateObserverShowsNothing() async {
+    let shown = await Self.visibility([Self.state(.ended, .declined)])
+    #expect(shown == [false])
+  }
+}
+
+private struct FakeCalls: CallsFacade {
+  let stream: AsyncStream<CallState>
+  var held: Set<CallMedia>? = nil
+
+  func deleteCalls(callIDs: [String]) async throws {}
+  func deleteLog(conversationID: String) async throws {}
+  func clearLog() async throws {}
+  func observeState() -> AsyncStream<CallState> { stream }
+  func observeCallable(conversationID: String) -> AsyncStream<CallAvailability> {
+    AsyncStream { $0.finish() }
+  }
+  func observeLog() -> AsyncStream<[CallLogRow]> { AsyncStream { $0.finish() } }
+  func observeConversationLog(conversationID: String) -> AsyncStream<[CallLogEntry]> {
+    AsyncStream { $0.finish() }
+  }
+  func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {}
+  func isMailboxChat(conversationID: String) async -> Bool { false }
+  func incomingNeedsMailboxWarning() async -> Bool { false }
+  func waitingNeedsMailboxWarning() async -> Bool { false }
+  func confirmMailboxWarning(callID: String) async {}
+  func setMailboxChatOpen(conversationID: String, open: Bool) async {}
+  func heldMailboxAnswer() async -> Set<CallMedia>? { held }
+  func declineHeldMailboxAnswer() async {}
+  func answer(media: Set<CallMedia>) async {}
+  func decline() async {}
+  func pinEntered() async {}
+  func declineBusy() async {}
+  func hangUp() async {}
+  func endCall(withConversation conversationID: String) async {}
+  func endAndAnswerWaiting() async {}
+  func declineWaiting() async {}
+  func setMuted(_ muted: Bool) async {}
+  func setCameraEnabled(_ enabled: Bool) async {}
+  func flipCamera() async {}
+  func setSpeaker(_ on: Bool) async {}
+}

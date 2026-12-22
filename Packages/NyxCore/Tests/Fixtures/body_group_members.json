@@ -1,0 +1,1 @@
+{"group_id":"group-uuid-1","members":[{"name":"Alice","did":"did:key:zInviterGroup00000000"},{"name":"Bobo","did":"did:key:zAccepterGroup0000000"},{"name":"Caty","did":"did:key:zCreatorGroup00000000","admin":true}]}

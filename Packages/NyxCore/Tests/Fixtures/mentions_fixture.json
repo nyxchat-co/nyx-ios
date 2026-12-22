@@ -1,0 +1,915 @@
+{
+  "bodies": [
+    {
+      "name": "ascii",
+      "body": "{\"text\":\"hi @Bob!\",\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"}]}",
+      "group": true,
+      "expect": {
+        "text": "hi @Bob!",
+        "mentions": [
+          {
+            "start": 3,
+            "len": 4,
+            "did": "did:key:zB"
+          }
+        ]
+      }
+    },
+    {
+      "name": "with a reply",
+      "body": "{\"text\":\"hi @Bob!\",\"reply_to\":{\"id\":\"11111111-2222-3333-4444-555555555555\",\"from\":\"did:key:zA\",\"kind\":\"text\",\"text\":\"quoted\"},\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"}]}",
+      "group": true,
+      "expect": {
+        "text": "hi @Bob!",
+        "mentions": [
+          {
+            "start": 3,
+            "len": 4,
+            "did": "did:key:zB"
+          }
+        ]
+      }
+    },
+    {
+      "name": "direct thread ignores the array",
+      "body": "{\"text\":\"hi @Bob!\",\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"}]}",
+      "group": false,
+      "expect": {
+        "text": "hi @Bob!",
+        "mentions": []
+      }
+    },
+    {
+      "name": "invalid array keeps the text",
+      "body": "{\"text\":\"hi @Bob!\",\"mentions\":[{\"start\":0,\"len\":4,\"did\":\"did:key:zB\"}]}",
+      "group": true,
+      "expect": {
+        "text": "hi @Bob!",
+        "mentions": []
+      }
+    },
+    {
+      "name": "empty array alone is an object body",
+      "body": "{\"text\":\"hi @Bob!\",\"mentions\":[]}",
+      "group": true,
+      "expect": {
+        "text": "hi @Bob!",
+        "mentions": []
+      }
+    },
+    {
+      "name": "mentions as a string stays verbatim",
+      "body": "{\"text\":\"hi\",\"mentions\":\"x\"}",
+      "group": true,
+      "expect": {
+        "text": "{\"text\":\"hi\",\"mentions\":\"x\"}",
+        "mentions": []
+      }
+    },
+    {
+      "name": "mentions as an object stays verbatim",
+      "body": "{\"text\":\"hi\",\"mentions\":{}}",
+      "group": true,
+      "expect": {
+        "text": "{\"text\":\"hi\",\"mentions\":{}}",
+        "mentions": []
+      }
+    },
+    {
+      "name": "mentions as a number stays verbatim",
+      "body": "{\"text\":\"hi\",\"mentions\":3}",
+      "group": true,
+      "expect": {
+        "text": "{\"text\":\"hi\",\"mentions\":3}",
+        "mentions": []
+      }
+    },
+    {
+      "name": "mentions as null stays verbatim",
+      "body": "{\"text\":\"hi\",\"mentions\":null}",
+      "group": true,
+      "expect": {
+        "text": "{\"text\":\"hi\",\"mentions\":null}",
+        "mentions": []
+      }
+    }
+  ],
+  "arrays": [
+    {
+      "name": "emoji before the mention",
+      "text": "👍 @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "emoji inside the mention",
+      "text": "@Zo🦊 ok",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 5,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "combining mark inside the mention",
+      "text": "@Zoë hi",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "range ends just before a combining mark",
+      "text": "@Bob́ x",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "hebrew",
+      "text": "שלום @דנה",
+      "mentions": [
+        {
+          "start": 5,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "latin and arabic, two mentions",
+      "text": "hi @Ann و @سارة ok",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zA"
+        },
+        {
+          "start": 10,
+          "len": 5,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "adjacent mentions",
+      "text": "@A@B",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 2,
+          "did": "did:key:zA"
+        },
+        {
+          "start": 2,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "the same did twice",
+      "text": "@Bob and @Bob",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 4,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 9,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "exactly 20 entries",
+      "text": "@a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a ",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 3,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 6,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 9,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 12,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 15,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 18,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 21,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 24,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 27,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 30,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 33,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 36,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 39,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 42,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 45,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 48,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 51,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 54,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 57,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "mention at the end of the text",
+      "text": "ping @Bob",
+      "mentions": [
+        {
+          "start": 5,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "inside formatting markers",
+      "text": "*@Bob*",
+      "mentions": [
+        {
+          "start": 1,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "longest name, 64 code points",
+      "text": "@🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊🦊",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 129,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "a did in no roster",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:peer:2.Ez6LSnotInAnyRoster"
+        }
+      ],
+      "valid": true
+    },
+    {
+      "name": "empty array",
+      "text": "hi @Bob",
+      "mentions": [],
+      "valid": true
+    },
+    {
+      "name": "21 entries",
+      "text": "@a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a @a ",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 3,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 6,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 9,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 12,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 15,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 18,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 21,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 24,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 27,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 30,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 33,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 36,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 39,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 42,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 45,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 48,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 51,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 54,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 57,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 60,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "overlap",
+      "text": "@Bo@Bob",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 4,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "descending order",
+      "text": "@A @B",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 2,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 0,
+          "len": 2,
+          "did": "did:key:zA"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "end past the text",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 5,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start at the length",
+      "text": "hi @",
+      "mentions": [
+        {
+          "start": 4,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "negative start",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": -1,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "len 0",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 0,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "len 1",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 1,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "len 130",
+      "text": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 130,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "no @ at start",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 2,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "end between surrogates",
+      "text": "@🦊",
+      "mentions": [
+        {
+          "start": 0,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start as 3.0",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3.0,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start as a string",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": "3",
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "len as a string",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": "4",
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start as 1e1",
+      "text": "0123456789@Bob",
+      "mentions": [
+        {
+          "start": 1e1,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start over int range",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 2147483649,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start at Long.MAX_VALUE",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 9223372036854775807,
+          "len": 2,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "start wraps at 32 bits",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 4294967299,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did missing",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did a number",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": 7
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did empty",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": ""
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did without the prefix",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "key:zB"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did over 2048 bytes",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "did with NUL",
+      "text": "hi @Bob",
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:z\u0000B"
+        }
+      ],
+      "valid": false
+    },
+    {
+      "name": "entry not an object",
+      "text": "hi @Bob",
+      "mentions": [
+        3
+      ],
+      "valid": false
+    },
+    {
+      "name": "array of arrays",
+      "text": "hi @Bob",
+      "mentions": [
+        [
+          3,
+          4,
+          "did:key:zB"
+        ]
+      ],
+      "valid": false
+    }
+  ],
+  "encode": [
+    {
+      "name": "one mention",
+      "text": "hi @Bob!",
+      "reply_to": null,
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "body": "{\"text\":\"hi @Bob!\",\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"}]}"
+    },
+    {
+      "name": "mention and reply",
+      "text": "hi @Bob!",
+      "reply_to": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "from": "did:key:zA",
+        "kind": "text",
+        "text": "quoted"
+      },
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ],
+      "body": "{\"text\":\"hi @Bob!\",\"reply_to\":{\"id\":\"11111111-2222-3333-4444-555555555555\",\"from\":\"did:key:zA\",\"kind\":\"text\",\"text\":\"quoted\"},\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"}]}"
+    },
+    {
+      "name": "two mentions",
+      "text": "hi @Bob and @Ann",
+      "reply_to": null,
+      "mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        },
+        {
+          "start": 12,
+          "len": 4,
+          "did": "did:key:zA"
+        }
+      ],
+      "body": "{\"text\":\"hi @Bob and @Ann\",\"mentions\":[{\"start\":3,\"len\":4,\"did\":\"did:key:zB\"},{\"start\":12,\"len\":4,\"did\":\"did:key:zA\"}]}"
+    },
+    {
+      "name": "no mentions stays plain",
+      "text": "hello",
+      "reply_to": null,
+      "mentions": [],
+      "body": "hello"
+    }
+  ],
+  "edits": [
+    {
+      "name": "edit with a mention",
+      "body": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "at": 2,
+        "text": "hi @Bob!",
+        "mentions": [
+          {
+            "start": 3,
+            "len": 4,
+            "did": "did:key:zB"
+          }
+        ]
+      },
+      "expect_mentions": [
+        {
+          "start": 3,
+          "len": 4,
+          "did": "did:key:zB"
+        }
+      ]
+    },
+    {
+      "name": "edit without the field",
+      "body": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "at": 2,
+        "text": "hi @Bob!"
+      },
+      "expect_mentions": []
+    },
+    {
+      "name": "edit with a bad range",
+      "body": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "at": 2,
+        "text": "hi @Bob!",
+        "mentions": [
+          {
+            "start": 0,
+            "len": 4,
+            "did": "did:key:zB"
+          }
+        ]
+      },
+      "expect_mentions": []
+    },
+    {
+      "name": "edit with a string",
+      "body": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "at": 2,
+        "text": "hi @Bob!",
+        "mentions": "x"
+      },
+      "expect_mentions": []
+    },
+    {
+      "name": "edit with an empty array",
+      "body": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "at": 2,
+        "text": "hi @Bob!",
+        "mentions": []
+      },
+      "expect_mentions": []
+    }
+  ]
+}

@@ -1,0 +1,1119 @@
+{
+  "frames": [
+    {
+      "frame": "{\"delivery_id\":\"8f14e45f-ea11-4b1c-a1e1-2b1a3c4d5e6f\",\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}}",
+      "lane": "MAIN",
+      "deliveryId": "8f14e45f-ea11-4b1c-a1e1-2b1a3c4d5e6f",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "Authentication failed: message is not a valid JWE",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "Authentication failed: message is not a valid JWE",
+      "redeliveryKey": "Authentication failed: message is not a valid JWE",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-uuid\",\"json\":\"eyJhbGciOiJkaXIifQ\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-uuid",
+      "payload": "eyJhbGciOiJkaXIifQ",
+      "redeliveryKey": "eyJhbGciOiJkaXIifQ",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"},\"delivery_id\":\"8f14e45f-0000-4000-8000-000000000001\"}",
+      "lane": "MAIN",
+      "deliveryId": "8f14e45f-0000-4000-8000-000000000001",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"},\"delivery_id\":\"8f14e45f-0000-4000-8000-000000000002\"}",
+      "lane": "MAIN",
+      "deliveryId": "8f14e45f-0000-4000-8000-000000000002",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-1\",\"json\":\"eyJhbGciOiJkaXIifQ\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "eyJhbGciOiJkaXIifQ",
+      "redeliveryKey": "eyJhbGciOiJkaXIifQ",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-2\",\"json\":\"eyJhbGciOiJkaXIifQ\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-2",
+      "payload": "eyJhbGciOiJkaXIifQ",
+      "redeliveryKey": "eyJhbGciOiJkaXIifQ",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\",\"delivery_id\":\"delivery-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\",\"delivery_id\":\"delivery-1\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\",\"delivery_id\":\"delivery-2\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-2",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\",\"delivery_id\":\"delivery-2\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "eyJhbGciOiJFQ0RILUVTIn0.not-an-object",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "eyJhbGciOiJFQ0RILUVTIn0.not-an-object",
+      "redeliveryKey": "eyJhbGciOiJFQ0RILUVTIn0.not-an-object",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"x\":[NaN]}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery_id\":\"d-1\",\"x\":[NaN]}",
+      "redeliveryKey": "{\"x\":[NaN]}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"x\":[NaN]}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery_id\":\"d-1\",\"json\":{\"x\":[NaN]}}",
+      "redeliveryKey": "{\"delivery_id\":\"d-1\",\"json\":{\"x\":[NaN]}}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"x\":[1e999],\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"protected\":\"eyJ\",\"x\":[1e999],\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"x\":[1e999]}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"x\":[1e999],\"delivery_id\":\"d-2\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-2",
+      "payload": "{\"protected\":\"eyJ\",\"x\":[1e999],\"delivery_id\":\"d-2\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"x\":[1e999]}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-3\",\"protected\":\"eyJ\",\"x\":[1e999]}",
+      "lane": "MAIN",
+      "deliveryId": "d-3",
+      "payload": "{\"delivery_id\":\"d-3\",\"protected\":\"eyJ\",\"x\":[1e999]}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"x\":[1e999]}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"d-2\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-2",
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"d-2\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"x\":-1e+999}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery_id\":\"d-1\",\"x\":-1e+999}",
+      "redeliveryKey": "{\"x\":-1e+999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{ \"x\" : 1e999 ,\n  \"delivery_id\"\t:  \"d-2\" }",
+      "lane": "MAIN",
+      "deliveryId": "d-2",
+      "payload": "{ \"x\" : 1e999 ,\n  \"delivery_id\"\t:  \"d-2\" }",
+      "redeliveryKey": "{ \"x\" : 1e999 ,\n  \"delivery_id\"\t:  \"d-2\" }",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"inner\":{\"delivery_id\":\"d-nested\"}}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"inner\":{\"delivery_id\":\"d-nested\"}}",
+      "redeliveryKey": "{\"x\":1e999,\"inner\":{\"delivery_id\":\"d-nested\"}}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"list\":[{\"delivery_id\":\"d-listed\"}],\"more\":[[\"delivery_id\"]]}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"list\":[{\"delivery_id\":\"d-listed\"}],\"more\":[[\"delivery_id\"]]}",
+      "redeliveryKey": "{\"x\":1e999,\"list\":[{\"delivery_id\":\"d-listed\"}],\"more\":[[\"delivery_id\"]]}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"note\":\"\\\"delivery_id\\\":\\\"d-quoted\\\"\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"note\":\"\\\"delivery_id\\\":\\\"d-quoted\\\"\"}",
+      "redeliveryKey": "{\"x\":1e999,\"note\":\"\\\"delivery_id\\\":\\\"d-quoted\\\"\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"k\":\"delivery_id\",\"x\":1e999}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"k\":\"delivery_id\",\"x\":1e999}",
+      "redeliveryKey": "{\"k\":\"delivery_id\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"note\":\"a \\\"}\\\" { [ \\\\\\\" \\\"delivery_id\\\":\\\"d-fake\\\"\",\"x\":1e999,\"delivery_id\":\"d-real\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-real",
+      "payload": "{\"note\":\"a \\\"}\\\" { [ \\\\\\\" \\\"delivery_id\\\":\\\"d-fake\\\"\",\"x\":1e999,\"delivery_id\":\"d-real\"}",
+      "redeliveryKey": "{\"note\":\"a \\\"}\\\" { [ \\\\\\\" \\\"delivery_id\\\":\\\"d-fake\\\"\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery\\u005fid\":\"d-1\",\"x\":1e999}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"delivery\\u005fid\":\"d-1\",\"x\":1e999}",
+      "redeliveryKey": "{\"delivery\\u005fid\":\"d-1\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"x\":1e999,\"delivery_id\":\"d-2\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"delivery_id\":\"d-1\",\"x\":1e999,\"delivery_id\":\"d-2\"}",
+      "redeliveryKey": "{\"delivery_id\":\"d-1\",\"x\":1e999,\"delivery_id\":\"d-2\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"delivery_id\":42,\"x\":1e999}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"delivery_id\":42,\"x\":1e999}",
+      "redeliveryKey": "{\"delivery_id\":42,\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "[1e999,{\"delivery_id\":\"d-1\"}]",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "[1e999,{\"delivery_id\":\"d-1\"}]",
+      "redeliveryKey": "[1e999,{\"delivery_id\":\"d-1\"}]",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "not json \"delivery_id\":\"d-1\" {",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "not json \"delivery_id\":\"d-1\" {",
+      "redeliveryKey": "not json \"delivery_id\":\"d-1\" {",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"},\"delivery_id\":\"delivery-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"other-ciphertext\",\"tag\":\"tag-value\"},\"delivery_id\":\"delivery-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"other-ciphertext\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"other-ciphertext\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-1\",\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-1\",\"json\":\"packed-text\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "packed-text",
+      "redeliveryKey": "packed-text",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":\"packed-text\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "packed-text",
+      "redeliveryKey": "packed-text",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"delivery-1\",\"lane\":\"call\",\"age_ms\":1840,\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"delivery-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999,\"delivery_id\":\"delivery-1\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{ \"json\" : {\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"} }",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\n\t\"delivery_id\"\r\n:\"delivery-1\",\"json\":\"p\"}",
+      "lane": "MAIN",
+      "deliveryId": "delivery-1",
+      "payload": "p",
+      "redeliveryKey": "p",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "  \n\t{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "  \n\t{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{}",
+      "redeliveryKey": "{}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"header\":{\"delivery_id\":\"d-1\",\"json\":{}},\"ciphertext\":\"c\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ\",\"header\":{\"delivery_id\":\"d-1\",\"json\":{}},\"ciphertext\":\"c\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"header\":{\"delivery_id\":\"d-1\",\"json\":{}},\"ciphertext\":\"c\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"recipients\":[{\"json\":\"x\"},{\"delivery_id\":\"d-1\"}]}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ\",\"recipients\":[{\"json\":\"x\"},{\"delivery_id\":\"d-1\"}]}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"recipients\":[{\"json\":\"x\"},{\"delivery_id\":\"d-1\"}]}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"\\\"delivery_id\\\":\\\"d-1\\\"\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"\\\"delivery_id\\\":\\\"d-1\\\"\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"\\\"delivery_id\\\":\\\"d-1\\\"\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"json\",\"iv\":\"delivery_id\",\"ciphertext\":\"c\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"json\",\"iv\":\"delivery_id\",\"ciphertext\":\"c\"}",
+      "redeliveryKey": "{\"protected\":\"json\",\"iv\":\"delivery_id\",\"ciphertext\":\"c\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\",\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "f-ack",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "f-ack",
+      "redeliveryKey": "f-ack",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "",
+      "redeliveryKey": "",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "   ",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "   ",
+      "redeliveryKey": "   ",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "[{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}]",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "[{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}]",
+      "redeliveryKey": "[{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}]",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "\"{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}\"",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "\"{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}\"",
+      "redeliveryKey": "\"{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}\"",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\"",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\"",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\"",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":\"eyJ",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ",
+      "redeliveryKey": "{\"protected\":\"eyJ",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"protected\":{\"nested\":[1,2,3]}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"protected\":{\"nested\":[1,2,3]}",
+      "redeliveryKey": "{\"protected\":{\"nested\":[1,2,3]}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"delivery\\u005fid\":\"d-1\",\"protected\":\"eyJ\",\"ciphertext\":\"c\"}",
+      "lane": "CONTROL",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery\\u005fid\":\"d-1\",\"protected\":\"eyJ\",\"ciphertext\":\"c\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\",\"ciphertext\":\"c\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"js\\u006fn\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d\\\"1\",\"json\":{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"},\"x\":[1,{\"y\":\"\\\\\"}]}",
+      "lane": "MAIN",
+      "deliveryId": "d\"1",
+      "payload": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ0eXAiOiJhcHBsaWNhdGlvbi9kaWRjb21tLWVuY3J5cHRlZCtqc29uIn0\",\"iv\":\"iv-value\",\"ciphertext\":\"ciphertext-value\",\"tag\":\"tag-value\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":null,\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "null",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":42,\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "42",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":1.5e3,\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "1500.0",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":true,\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "true",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":{\"a\":1},\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "{\"a\":1}",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"  \",\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"  　\",\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"\",\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"​\",\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": "​",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":null}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "null",
+      "redeliveryKey": "null",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":42}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "42",
+      "redeliveryKey": "42",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":1e20}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "1.0E20",
+      "redeliveryKey": "1.0E20",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":[1,\"a\/b\"]}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "[1,\"a\\\/b\"]",
+      "redeliveryKey": "[1,\"a\\\/b\"]",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":[NaN]}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "",
+      "redeliveryKey": "",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":true}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "true",
+      "redeliveryKey": "true",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"a\":\"x\/y\",\"n\":1e5,\"m\":1.5,\"big\":1e20,\"neg\":-0.0}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":\"x\\\/y\",\"n\":100000,\"m\":1.5,\"big\":1.0E20,\"neg\":-0}",
+      "redeliveryKey": "{\"a\":\"x\\\/y\",\"n\":100000,\"m\":1.5,\"big\":1.0E20,\"neg\":-0}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"t\":\"\\u0001\\u2028š😀\"}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"t\":\"\\u0001 š😀\"}",
+      "redeliveryKey": "{\"t\":\"\\u0001 š😀\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"u\":\"\\u0041\",\"v\":\"a\\\/b\"}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"u\":\"A\",\"v\":\"a\\\/b\"}",
+      "redeliveryKey": "{\"u\":\"A\",\"v\":\"a\\\/b\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"i\":010,\"h\":0x1F,\"f\":1.5f,\"t\":True,\"n\":nul}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"i\":8,\"h\":31,\"f\":1.5,\"t\":true,\"n\":\"nul\"}",
+      "redeliveryKey": "{\"i\":8,\"h\":31,\"f\":1.5,\"t\":true,\"n\":\"nul\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"protected\":\"eyJ\"},\"jws\":\"sig\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"protected\":\"eyJ\"}",
+      "redeliveryKey": "{\"protected\":\"eyJ\"}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":\"a\",\"json\":\"b\",\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "b",
+      "redeliveryKey": "b",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{json:'x',delivery_id:d-1}",
+      "lane": "CONTROL",
+      "deliveryId": "d-1",
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "﻿{\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":\"x\" \/* c *\/}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"json\":\"x\"}garbage",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":1,\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":1,\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"a\":1}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"a\":1}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"delivery_id\":\"d-1\",\"a\":1}",
+      "redeliveryKey": "{\"a\":1}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":1,\"delivery_id\":\"d-1\",\"b\":2}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":1,\"delivery_id\":\"d-1\",\"b\":2}",
+      "redeliveryKey": "{\"a\":1,\"b\":2}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "  {\"json\":\"x\"}  ",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "x",
+      "redeliveryKey": "x",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":\"x\/y\",\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":\"x\/y\",\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"a\":\"x\\\/y\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":[NaN],\"delivery_id\":\"d-1\",\"b\":2}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":[NaN],\"delivery_id\":\"d-1\",\"b\":2}",
+      "redeliveryKey": "{\"a\":[NaN],\"b\":2}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":[NaN],\"b\":2,\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":[NaN],\"b\":2,\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"a\":[NaN],\"b\":2}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":[NaN], \"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":[NaN], \"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"a\":[NaN], }",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"a\":[NaN],\"delivery_id\": \"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"a\":[NaN],\"delivery_id\": \"d-1\"}",
+      "redeliveryKey": "{\"a\":[NaN],\"delivery_id\": \"d-1\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-é\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-é",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-é\"}",
+      "redeliveryKey": "{\"x\":1e999}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-\\u00e9\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-é",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-\\u00e9\"}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":\"d-\\u00e9\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-\\x\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-x",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-\\x\"}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":\"d-\\x\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-\\u12\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-\\u12\"}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":\"d-\\u12\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"   \"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"delivery_id\":\"   \"}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":\"   \"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"delivery_id\":\"",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":\"",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-1\"",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-1\"",
+      "redeliveryKey": "{\"x\":1e999",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-1\"} tail",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-1\"} tail",
+      "redeliveryKey": "{\"x\":1e999} tail",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":\"d-1\"}{\"delivery_id\":\"d-2\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"x\":1e999,\"delivery_id\":\"d-1\"}{\"delivery_id\":\"d-2\"}",
+      "redeliveryKey": "{\"x\":1e999}{\"delivery_id\":\"d-2\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\":[\"d-1\"]}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"delivery_id\":[\"d-1\"]}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\":[\"d-1\"]}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":1e999,\"delivery_id\" \"d-1\"}",
+      "lane": "CONTROL",
+      "deliveryId": null,
+      "payload": "{\"x\":1e999,\"delivery_id\" \"d-1\"}",
+      "redeliveryKey": "{\"x\":1e999,\"delivery_id\" \"d-1\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": " {\"json\":\"x\"}",
+      "lane": "MAIN",
+      "deliveryId": null,
+      "payload": " {\"json\":\"x\"}",
+      "redeliveryKey": " {\"json\":\"x\"}",
+      "hasJsonMember": false,
+      "isQueuedShape": false
+    },
+    {
+      "frame": "{\"x\":NaN,\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"x\":NaN,\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"x\":NaN}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"x\":[1e999],\"delivery_id\":\"d-1\",\"json\":\"p\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "p",
+      "redeliveryKey": "p",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"delivery_id\":\"d-1\",\"json\":{\"café\":1,\"café\":2}}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"café\":1,\"café\":2}",
+      "redeliveryKey": "{\"café\":1,\"café\":2}",
+      "hasJsonMember": true,
+      "isQueuedShape": true
+    },
+    {
+      "frame": "{\"K\":1,\"K\":2,\"delivery_id\":\"d-1\"}",
+      "lane": "MAIN",
+      "deliveryId": "d-1",
+      "payload": "{\"K\":1,\"K\":2,\"delivery_id\":\"d-1\"}",
+      "redeliveryKey": "{\"K\":1,\"K\":2}",
+      "hasJsonMember": false,
+      "isQueuedShape": true
+    }
+  ],
+  "ackBodies": [
+    {
+      "body": "{\"ids\":[\"msg-1\",\"msg-2\"]}",
+      "ids": [
+        "msg-1",
+        "msg-2"
+      ]
+    },
+    {
+      "body": "{\"message\":\"cao\"}",
+      "ids": []
+    },
+    {
+      "body": "",
+      "ids": []
+    },
+    {
+      "body": "not json at all",
+      "ids": []
+    },
+    {
+      "body": "{\"ids\":[\"a\",\"\",\"b\"],\"code\":\"invalid\"}",
+      "ids": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "body": "{\"ids\":\"a\",\"code\":\"invalid\"}",
+      "ids": []
+    },
+    {
+      "body": "{\"code\":\"invalid\"}",
+      "ids": []
+    },
+    {
+      "body": "{\"ids\":[\"a\",\"\",\" \",1,1.5,1e20,null,true,{\"x\":\"y\/z\"},[2],\"\\u00a0\"]}",
+      "ids": [
+        "a",
+        "1",
+        "1.5",
+        "1.0E20",
+        "null",
+        "true",
+        "{\"x\":\"y\\\/z\"}",
+        "[2]"
+      ]
+    },
+    {
+      "body": "{\"ids\":[NaN,{\"x\":[NaN]},[NaN]]}",
+      "ids": [
+        "NaN"
+      ]
+    },
+    {
+      "body": "{\"ids\":[,\"a\",]}",
+      "ids": [
+        "a"
+      ]
+    },
+    {
+      "body": "{\"ids\":{\"0\":\"a\"}}",
+      "ids": []
+    },
+    {
+      "body": "   ",
+      "ids": []
+    },
+    {
+      "body": "[]",
+      "ids": []
+    },
+    {
+      "body": "{\"ids\":[]}",
+      "ids": []
+    },
+    {
+      "body": "{ids:[a,b]}",
+      "ids": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "body": "{\"ids\":[\"a\"]} trailing",
+      "ids": [
+        "a"
+      ]
+    },
+    {
+      "body": "{\"ids\":[\"a\"],\"ids\":[\"b\"]}",
+      "ids": [
+        "b"
+      ]
+    }
+  ],
+  "ackTargets": [
+    {
+      "deliveryId": "delivery-uuid",
+      "innerMessageId": "inner-msg-id",
+      "target": "delivery-uuid",
+      "deliveryTarget": "delivery-uuid"
+    },
+    {
+      "deliveryId": null,
+      "innerMessageId": "inner-msg-id",
+      "target": "inner-msg-id",
+      "deliveryTarget": null
+    },
+    {
+      "deliveryId": "   ",
+      "innerMessageId": "inner-msg-id",
+      "target": "inner-msg-id",
+      "deliveryTarget": null
+    },
+    {
+      "deliveryId": " ",
+      "innerMessageId": "inner",
+      "target": "inner",
+      "deliveryTarget": null
+    },
+    {
+      "deliveryId": "",
+      "innerMessageId": "inner",
+      "target": "",
+      "deliveryTarget": ""
+    },
+    {
+      "deliveryId": "",
+      "innerMessageId": "inner",
+      "target": "inner",
+      "deliveryTarget": null
+    }
+  ]
+}

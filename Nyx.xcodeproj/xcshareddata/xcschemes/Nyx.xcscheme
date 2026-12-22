@@ -1,0 +1,563 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme
+   LastUpgradeVersion = "2630"
+   version = "1.7">
+   <BuildAction
+      parallelizeBuildables = "YES"
+      buildImplicitDependencies = "YES"
+      buildArchitectures = "Automatic">
+      <BuildActionEntries>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4E5958000000000000000030"
+               BuildableName = "Nyx.app"
+               BlueprintName = "Nyx"
+               ReferencedContainer = "container:Nyx.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction
+      buildConfiguration = "Debug"
+      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      shouldUseLaunchSchemeArgsEnv = "NO"
+      shouldAutocreateTestPlan = "YES">
+      <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4E59580000000000000000B8"
+               BuildableName = "NyxAppTests.xctest"
+               BlueprintName = "NyxAppTests"
+               ReferencedContainer = "container:Nyx.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "YES"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4E5958000000000000000032"
+               BuildableName = "NyxUITests.xctest"
+               BlueprintName = "NyxUITests"
+               ReferencedContainer = "container:Nyx.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxFoundationTests"
+               BuildableName = "NyxFoundationTests"
+               BlueprintName = "NyxFoundationTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxDomainTests"
+               BuildableName = "NyxDomainTests"
+               BlueprintName = "NyxDomainTests"
+               ReferencedContainer = "container:Packages/NyxLogic">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxProtocolTests"
+               BuildableName = "NyxProtocolTests"
+               BlueprintName = "NyxProtocolTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxBlobCryptoTests"
+               BuildableName = "NyxBlobCryptoTests"
+               BlueprintName = "NyxBlobCryptoTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxTransferProtocolTests"
+               BuildableName = "NyxTransferProtocolTests"
+               BlueprintName = "NyxTransferProtocolTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxL10nTests"
+               BuildableName = "NyxL10nTests"
+               BlueprintName = "NyxL10nTests"
+               ReferencedContainer = "container:Packages/NyxLogic">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxPushCoreTests"
+               BuildableName = "NyxPushCoreTests"
+               BlueprintName = "NyxPushCoreTests"
+               ReferencedContainer = "container:Packages/NyxLogic">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxShareCoreTests"
+               BuildableName = "NyxShareCoreTests"
+               BlueprintName = "NyxShareCoreTests"
+               ReferencedContainer = "container:Packages/NyxLogic">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxDesignSystemTests"
+               BuildableName = "NyxDesignSystemTests"
+               BlueprintName = "NyxDesignSystemTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxSecurityTests"
+               BuildableName = "NyxSecurityTests"
+               BlueprintName = "NyxSecurityTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxPersistenceTests"
+               BuildableName = "NyxPersistenceTests"
+               BlueprintName = "NyxPersistenceTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxNaviaTests"
+               BuildableName = "NyxNaviaTests"
+               BlueprintName = "NyxNaviaTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxTorTests"
+               BuildableName = "NyxTorTests"
+               BlueprintName = "NyxTorTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxWhistleTests"
+               BuildableName = "NyxWhistleTests"
+               BlueprintName = "NyxWhistleTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxCallTests"
+               BuildableName = "NyxCallTests"
+               BlueprintName = "NyxCallTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxBackupTests"
+               BuildableName = "NyxBackupTests"
+               BlueprintName = "NyxBackupTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NaviaBindingsSmokeTests"
+               BuildableName = "NaviaBindingsSmokeTests"
+               BlueprintName = "NaviaBindingsSmokeTests"
+               ReferencedContainer = "container:Packages/NaviaBindings">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxNetworkTests"
+               BuildableName = "NyxNetworkTests"
+               BlueprintName = "NyxNetworkTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxDeviceTransferTests"
+               BuildableName = "NyxDeviceTransferTests"
+               BlueprintName = "NyxDeviceTransferTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxDataTests"
+               BuildableName = "NyxDataTests"
+               BlueprintName = "NyxDataTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxAttachmentsTests"
+               BuildableName = "NyxAttachmentsTests"
+               BlueprintName = "NyxAttachmentsTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxPushTests"
+               BuildableName = "NyxPushTests"
+               BlueprintName = "NyxPushTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxWakeTests"
+               BuildableName = "NyxWakeTests"
+               BlueprintName = "NyxWakeTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxAppCoreTests"
+               BuildableName = "NyxAppCoreTests"
+               BlueprintName = "NyxAppCoreTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureOnboardingTests"
+               BuildableName = "FeatureOnboardingTests"
+               BlueprintName = "FeatureOnboardingTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureLockTests"
+               BuildableName = "FeatureLockTests"
+               BlueprintName = "FeatureLockTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureChatsTests"
+               BuildableName = "FeatureChatsTests"
+               BlueprintName = "FeatureChatsTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureChatTests"
+               BuildableName = "FeatureChatTests"
+               BlueprintName = "FeatureChatTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureContactsTests"
+               BuildableName = "FeatureContactsTests"
+               BlueprintName = "FeatureContactsTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureGroupsTests"
+               BuildableName = "FeatureGroupsTests"
+               BlueprintName = "FeatureGroupsTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureWhistlesTests"
+               BuildableName = "FeatureWhistlesTests"
+               BlueprintName = "FeatureWhistlesTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureSettingsTests"
+               BuildableName = "FeatureSettingsTests"
+               BlueprintName = "FeatureSettingsTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureCameraTests"
+               BuildableName = "FeatureCameraTests"
+               BlueprintName = "FeatureCameraTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureAttachmentViewerTests"
+               BuildableName = "FeatureAttachmentViewerTests"
+               BlueprintName = "FeatureAttachmentViewerTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "FeatureBackupTests"
+               BuildableName = "FeatureBackupTests"
+               BlueprintName = "FeatureBackupTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxArchiveFormatTests"
+               BuildableName = "NyxArchiveFormatTests"
+               BlueprintName = "NyxArchiveFormatTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxOnionTests"
+               BuildableName = "NyxOnionTests"
+               BlueprintName = "NyxOnionTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxCallProtocolTests"
+               BuildableName = "NyxCallProtocolTests"
+               BlueprintName = "NyxCallProtocolTests"
+               ReferencedContainer = "container:Packages/NyxCore">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxCallCoreTests"
+               BuildableName = "NyxCallCoreTests"
+               BlueprintName = "NyxCallCoreTests"
+               ReferencedContainer = "container:Packages/NyxLogic">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxPayTests"
+               BuildableName = "NyxPayTests"
+               BlueprintName = "NyxPayTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "NyxGroupCallTests"
+               BuildableName = "NyxGroupCallTests"
+               BlueprintName = "NyxGroupCallTests"
+               ReferencedContainer = "container:Packages/NyxKit">
+            </BuildableReference>
+         </TestableReference>
+      </Testables>
+      <EnvironmentVariables>
+         <EnvironmentVariable
+            key = "XCTDisableRuntimeIssues"
+            value = "1"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+      </EnvironmentVariables>
+   </TestAction>
+   <LaunchAction
+      buildConfiguration = "Debug"
+      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
+      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
+      launchStyle = "0"
+      useCustomWorkingDirectory = "NO"
+      ignoresPersistentStateOnLaunch = "NO"
+      debugDocumentVersioning = "YES"
+      debugServiceExtension = "internal"
+      allowLocationSimulation = "YES">
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4E5958000000000000000030"
+               BuildableName = "Nyx.app"
+               BlueprintName = "Nyx"
+               ReferencedContainer = "container:Nyx.xcodeproj">
+            </BuildableReference>
+      </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference
+         identifier = "../../App/Nyx.storekit">
+      </StoreKitConfigurationFileReference>
+   </LaunchAction>
+   <ProfileAction
+      buildConfiguration = "Release"
+      shouldUseLaunchSchemeArgsEnv = "YES"
+      savedToolIdentifier = ""
+      useCustomWorkingDirectory = "NO"
+      debugDocumentVersioning = "YES">
+      <BuildableProductRunnable
+         runnableDebuggingMode = "0">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "4E5958000000000000000030"
+               BuildableName = "Nyx.app"
+               BlueprintName = "Nyx"
+               ReferencedContainer = "container:Nyx.xcodeproj">
+            </BuildableReference>
+      </BuildableProductRunnable>
+   </ProfileAction>
+   <AnalyzeAction
+      buildConfiguration = "Debug">
+   </AnalyzeAction>
+   <ArchiveAction
+      buildConfiguration = "Release"
+      revealArchiveInOrganizer = "YES">
+   </ArchiveAction>
+</Scheme>

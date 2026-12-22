@@ -1,0 +1,24 @@
+{
+  "type": "https://didcomm.org/navia/1.0/ice-servers",
+  "from": "did:peer:2.Ez6LSmediator",
+  "to": [
+    "did:peer:2.Ez6LSsocket"
+  ],
+  "body": {
+    "request_id": "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0003",
+    "ttl_s": 600,
+    "ice_transport_policy": "relay",
+    "ice_servers": [
+      {
+        "urls": [
+          "turn:turn1.nyxchat.co:3478?transport=udp",
+          "turns:turn1.nyxchat.co:5349?transport=tcp",
+          "turn:turn2.nyxchat.co:3478?transport=udp",
+          "turns:turn2.nyxchat.co:5349?transport=tcp"
+        ],
+        "username": "1796000000:3f9a1c5e7b2d4a60c8e1f402",
+        "credential": "dGhlIGJhc2U2NCBvZiBITUFDLVNIQTEgb3ZlciB0aGUgdXNlcm5hbWU="
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "type": "https://didcomm.org/navia/1.0/nack",
+  "from": "did:peer:2.Ez6LSmediator",
+  "to": [
+    "did:peer:2.Ez6LSsocket"
+  ],
+  "body": {
+    "ids": [
+      "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0011"
+    ],
+    "code": "rate_limited",
+    "retry_after_s": 42
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "v": "1",
+  "p": "<62 base64url characters: nonce(12) | AES-256-GCM(0x01, 0x04, 16 zero bytes) | tag(16), AAD nyx-push/1>"
+}

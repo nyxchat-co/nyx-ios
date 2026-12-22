@@ -1,0 +1,54 @@
+import NyxFoundation
+
+/// Sends the control frames the outbox owes: after an authenticated connection has held, when a
+/// ratchet session arrives (a frame that found none waits for it), and right after the user
+/// changes a chat's timer. A failure is logged and ends the pass; the rows stay owed and the next
+/// trigger tries again.
+public final class FlushControlOutboxUseCase: Sendable {
+  private let repository: any ControlOutboxRepository
+  private let unlinks: any UnlinkRetry
+  private let log: NyxLog
+
+  public convenience init(
+    repository: any ControlOutboxRepository, unlinks: any UnlinkRetry = NoUnlinkRetry()
+  ) {
+    self.init(repository: repository, unlinks: unlinks, log: NyxLog(.chat))
+  }
+
+  init(
+    repository: any ControlOutboxRepository, unlinks: any UnlinkRetry = NoUnlinkRetry(), log: NyxLog
+  ) {
+    self.repository = repository
+    self.unlinks = unlinks
+    self.log = log
+  }
+
+  /// Runs one pass. Only a cancellation comes out.
+  @discardableResult
+  public func callAsFunction() async throws -> ControlFlushSummary {
+    try await run { try await $0.flush() }
+  }
+
+  /// The pass of a connection that has just come up, which also sends what is owed to the
+  /// account's other devices, and tells a removed device again to leave.
+  @discardableResult
+  public func atConnect() async throws -> ControlFlushSummary {
+    let summary = try await run { try await $0.flushAtConnect() }
+    await unlinks.run()
+    return summary
+  }
+
+  private func run(_ pass: (any ControlOutboxRepository) async throws -> ControlFlushSummary)
+    async throws -> ControlFlushSummary
+  {
+    do {
+      return try await pass(repository)
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      // The type only: an error's message can carry identifiers.
+      log.error("Control outbox flush failed: \(errorTypeName(error))")
+      return ControlFlushSummary(sent: 0, dropped: 0, owed: 0)
+    }
+  }
+}

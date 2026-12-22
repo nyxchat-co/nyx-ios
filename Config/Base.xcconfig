@@ -1,0 +1,22 @@
+// The project's base configuration, for Debug and Release.
+//
+// The mediator the build names comes from Config/Mediator.xcconfig, which is not committed, as
+// nyx-android reads it from the .env of its checkout. Copy Config/Mediator.xcconfig.example to
+// Config/Mediator.xcconfig and fill it in. Without that file the build names no mediator: the app's
+// Info.plist gets empty NyxMediatorWebSocketURL and NyxMediatorDID, and the socket does not dial.
+// MEDIATOR_ONION_HOSTS, the mediator's onion addresses for anonymous whistles, comes from the same
+// file; without it the build carries no onion host and Tor never starts.
+
+BASE_URL_WEBSOCKET =
+FIXED_MEDIATOR_DID =
+MEDIATOR_ONION_HOSTS =
+// The payment issuer's origin (`https:/$()/` keeps the double slash from reading as a comment) and
+// whether the build lets a person type an activation code: the App Store build does not.
+PAY_ISSUER_URL = https:/$()/pay.nyxchat.co
+PAY_CODE_ENTRY = NO
+
+// The Apple Developer Team ID that signs the build. A fork overrides it in Config/Mediator.xcconfig or
+// with DEVELOPMENT_TEAM=... on the command line.
+DEVELOPMENT_TEAM = XM4HB4R326
+
+#include? "Mediator.xcconfig"

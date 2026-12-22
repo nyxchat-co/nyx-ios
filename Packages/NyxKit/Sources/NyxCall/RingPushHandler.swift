@@ -1,0 +1,54 @@
+import Foundation
+import NyxPushCore
+
+/// What the PushKit delegate needs from CallKit, so the rule "every VoIP push is reported before
+/// the callback returns" is testable without PushKit.
+public protocol RingReporter: Sendable {
+  /// Reports an incoming call under `uuid`, generic, without suspending: the report is made
+  /// before this returns. `completion` runs with whether CallKit accepted it.
+  func reportNow(uuid: UUID, completion: @escaping @Sendable (Bool) -> Void)
+  /// Ends a call that was reported only to satisfy PushKit.
+  func end(uuid: UUID) async
+}
+
+/// Decides what a VoIP push means (`docs/protocols/calls.md`). iOS kills an app that receives a
+/// VoIP push and does not report a call to CallKit before the delegate returns, so every push is
+/// reported first, ring or not; a push that is not a readable ring, that rings a cancelled one, or
+/// that arrives during another call, is then ended at once, with no ring and no notification.
+public struct RingPushHandler: Sendable {
+  private let reporter: any RingReporter
+  private let verdict: @Sendable ([String: String]) -> RingVerdict
+  private let onRing: @Sendable (UUID, Int64?, String?) async -> Bool
+
+  /// `onRing` returns false when the controller did not take the call.
+  public init(
+    reporter: any RingReporter, verdict: @escaping @Sendable ([String: String]) -> RingVerdict,
+    onRing: @escaping @Sendable (UUID, Int64?, String?) async -> Bool
+  ) {
+    self.reporter = reporter
+    self.verdict = verdict
+    self.onRing = onRing
+  }
+
+  /// Reports the push's call before it returns; `completion` runs once the push is settled.
+  public func handle(
+    payload: [String: String], ageMs: Int64?, completion: @escaping @Sendable () -> Void
+  ) {
+    let uuid = UUID()
+    let verdict = verdict(payload)
+    let reporter = reporter
+    let onRing = onRing
+    reporter.reportNow(uuid: uuid) { reported in
+      guard reported else {
+        completion()
+        return
+      }
+      Task {
+        var kept = false
+        if case .ring(let id) = verdict { kept = await onRing(uuid, ageMs, id) }
+        if !kept { await reporter.end(uuid: uuid) }
+        completion()
+      }
+    }
+  }
+}

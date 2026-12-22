@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		The attachment transfers' background tasks (PlatformTransferScheduler), which
+		NyxAppDelegate registers as the launch finishes: the queued work and the two retries are
+		BGProcessingTasks, the user's uploads and downloads BGContinuedProcessingTasks named by
+		their wildcards (iOS 26). The daily auto-delete of Settings > Storage
+		(BackgroundStorageWorkScheduler) is a BGProcessingTask too. The last identifier is the next
+		look of the presence check; its name says nothing of what it is for. The one after it is the
+		closed app's check of the wake log (WakeRefreshScheduler), a BGAppRefreshTask, which also
+		needs the fetch background mode below; it is named as neutrally.
+	-->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.nyx.nyxchat.transfer.queued</string>
+		<string>com.nyx.nyxchat.transfer.retry.upload</string>
+		<string>com.nyx.nyxchat.transfer.retry.download</string>
+		<string>com.nyx.nyxchat.transfer.upload.*</string>
+		<string>com.nyx.nyxchat.transfer.download.*</string>
+		<string>com.nyx.nyxchat.storage.autodelete</string>
+		<string>com.nyx.nyxchat.refresh</string>
+		<string>com.nyx.nyxchat.check</string>
+	</array>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Nyx</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+		<string>es</string>
+		<string>fr</string>
+		<string>it</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>pt</string>
+		<string>ru</string>
+		<string>sr-Latn</string>
+		<string>zh-Hans</string>
+		<string>ar</string>
+		<string>fa</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Nyx backup</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.nyx.nyxchat.backup</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>nyxa</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<!--
+		The URL schemes of jailbreak package managers and tools, which JailbreakDetector
+		(NyxSecurity) asks canOpenURL about; canOpenURL answers false for any scheme not listed
+		here. JailbreakDetectorTests checks that this list is the detector's.
+	-->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>cydia</string>
+		<string>sileo</string>
+		<string>zbra</string>
+		<string>filza</string>
+		<string>undecimus</string>
+		<string>activator</string>
+		<string>installer</string>
+		<string>trollstore</string>
+	</array>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<!--
+		The build's settings the app reads: the team prefix its Keychain groups start with
+		(AppPlatform), the shared group of the device push keys (PushKeyKeychain), and the
+		mediator's WebSocket URL and DID (MediatorEndpoint), which the build fills in from
+		BASE_URL_WEBSOCKET and FIXED_MEDIATOR_DID, set in Config/Mediator.xcconfig (not committed,
+		included by Config/Base.xcconfig). A build without those two has no mediator: the socket
+		does not dial.
+	-->
+	<key>NyxAppIdentifierPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
+	<key>NyxSharedKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)com.nyx.nyxchat.shared</string>
+	<key>NyxMediatorWebSocketURL</key>
+	<string>$(BASE_URL_WEBSOCKET)</string>
+	<key>NyxMediatorDID</key>
+	<string>$(FIXED_MEDIATOR_DID)</string>
+	<!--
+		The mediator's onion addresses for anonymous whistles (OnionHosts), from
+		MEDIATOR_ONION_HOSTS: version 3 addresses, comma separated, the live one first. They are the
+		only hosts Tor dials. The build checks the list and writes the ATS exception for exactly
+		these hosts into the built plist (scripts/tor/onion_hosts.py, the "Onion hosts: ATS
+		exceptions" build phase): a dictionary key cannot take a build setting, so
+		NSExceptionDomains is not here, and no exception exists for any other host.
+	-->
+	<key>NyxMediatorOnionHosts</key>
+	<string>$(MEDIATOR_ONION_HOSTS)</string>
+	<!--
+		The payment issuer's own https origin (PayIssuerOrigin), from PAY_ISSUER_URL. Over Tor the
+		issuer is reached through the mediator's onion service, so it has no onion address here.
+	-->
+	<key>NyxPayIssuerURL</key>
+	<string>$(PAY_ISSUER_URL)</string>
+	<key>NyxPayCodeEntry</key>
+	<string>$(PAY_CODE_ENTRY)</string>
+	<!--
+		Certificate pinning, the ATS copy of nyx-android CertificatePinningConfig.kt
+		(CertificatePins.MEDIATOR_CONFIG). Each value is the base64 SHA-256 of a
+		certificate's SubjectPublicKeyInfo.
+		- mediator.nyxchat.co, that host only: the Navia mediator and its blob relay, behind Caddy
+		  with Let's Encrypt. Pinned to the four ISRG roots, X1, X2, Root YE and Root YR, never an
+		  intermediate, so Let's Encrypt's intermediate rotation and certificate renewals need no
+		  release. Re-verify the set when Let's Encrypt announces a new root, and before any
+		  release after 2035-06-04.
+		- pay.nyxchat.co, that host only: the payment issuer, the same four roots.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSPinnedDomains</key>
+		<dict>
+			<key>mediator.nyxchat.co</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+				<key>NSPinnedCAIdentities</key>
+				<array>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>sCkq5UWXjg+7mKu9lMhhYF5bGLsy7VI/UNW3tccdR7w=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>fk6IOKit1ild5647BH06ujSIq5XbCgqlbYl6ANhhi88=</string>
+					</dict>
+				</array>
+			</dict>
+			<key>pay.nyxchat.co</key>
+			<dict>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+				<key>NSPinnedCAIdentities</key>
+				<array>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>sCkq5UWXjg+7mKu9lMhhYF5bGLsy7VI/UNW3tccdR7w=</string>
+					</dict>
+					<dict>
+						<key>SPKI-SHA256-BASE64</key>
+						<string>fk6IOKit1ild5647BH06ujSIq5XbCgqlbYl6ANhhi88=</string>
+					</dict>
+				</array>
+			</dict>
+		</dict>
+	</dict>
+	<!--
+		Usage descriptions, localized in InfoPlist.xcstrings, which
+		scripts/l10n/android_to_xcstrings.py generates. Each one is the only text the system shows
+		for its permission, so it names every use of it: the camera takes photos and videos and
+		scans QR codes, the microphone records voice messages and the sound of videos. Android has
+		no string that says as much (its rationale texts each name one use), so every usage
+		description is English until translated.
+	-->
+	<key>NSCameraUsageDescription</key>
+	<string>Nyx uses the camera to take the photos and videos you send, to scan contact QR codes and to show your video in calls. They stay in Nyx and are sent without their location or camera details.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Nyx uses Face ID to unlock the app. Your PIN always unlocks it too.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Nyx uses the local network to send your account to a new phone, or to receive it from an old one, over the same Wi-Fi. The two phones connect directly and nothing goes through the internet.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nyx uses the microphone to record voice messages and the sound of the videos you record, and to carry your voice in calls. They stay in Nyx and are sent without metadata.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Nyx adds a photo or video to your library, or the QR code of your invite, only when you save it.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+		<string>voip</string>
+		<string>audio</string>
+		<string>fetch</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

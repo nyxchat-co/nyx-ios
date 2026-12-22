@@ -1,0 +1,314 @@
+{
+  "vectors": [
+    {
+      "text": "\ud83d\udc4d",
+      "count": 1,
+      "name": "thumbs up"
+    },
+    {
+      "text": "\ud83d\ude00",
+      "count": 1,
+      "name": "grinning"
+    },
+    {
+      "text": "\ud83d\ude00\ud83d\ude02",
+      "count": 2,
+      "name": "two faces"
+    },
+    {
+      "text": "\ud83d\ude00\ud83d\ude02\ud83d\ude0d",
+      "count": 3,
+      "name": "three faces"
+    },
+    {
+      "text": "\ud83d\ude00\ud83d\ude02\ud83d\ude0d\ud83d\ude18",
+      "count": 0,
+      "name": "four faces"
+    },
+    {
+      "text": "\ud83d\udd25\ud83d\udd25\ud83d\udd25\ud83d\udd25",
+      "count": 0,
+      "name": "four same"
+    },
+    {
+      "text": "",
+      "count": 0,
+      "name": "empty"
+    },
+    {
+      "text": "   ",
+      "count": 0,
+      "name": "spaces only"
+    },
+    {
+      "text": "\n",
+      "count": 0,
+      "name": "newline only"
+    },
+    {
+      "text": " \ud83d\udc4d \n",
+      "count": 1,
+      "name": "emoji with outer whitespace"
+    },
+    {
+      "text": "\ud83d\udc4d \ud83d\udc4d",
+      "count": 2,
+      "name": "whitespace separated"
+    },
+    {
+      "text": "\ud83d\ude00\t\ud83d\ude02\n\ud83d\ude0d",
+      "count": 3,
+      "name": "tab separated three"
+    },
+    {
+      "text": "\ud83d\ude00 \ud83d\ude02 \ud83d\ude0d \ud83d\ude18",
+      "count": 0,
+      "name": "separated four"
+    },
+    {
+      "text": "\ud83d\ude00a",
+      "count": 0,
+      "name": "emoji then letter"
+    },
+    {
+      "text": "a\ud83d\ude00",
+      "count": 0,
+      "name": "letter then emoji"
+    },
+    {
+      "text": "\ud83d\ude00 hi",
+      "count": 0,
+      "name": "emoji space word"
+    },
+    {
+      "text": "a",
+      "count": 0,
+      "name": "letter only"
+    },
+    {
+      "text": "7",
+      "count": 0,
+      "name": "digit only"
+    },
+    {
+      "text": "123",
+      "count": 0,
+      "name": "digits"
+    },
+    {
+      "text": "#",
+      "count": 0,
+      "name": "hash"
+    },
+    {
+      "text": "*",
+      "count": 0,
+      "name": "star"
+    },
+    {
+      "text": "1\ufe0f\u20e3",
+      "count": 1,
+      "name": "keycap one"
+    },
+    {
+      "text": "1\u20e3",
+      "count": 1,
+      "name": "keycap without vs16"
+    },
+    {
+      "text": "#\ufe0f\u20e3",
+      "count": 1,
+      "name": "keycap hash"
+    },
+    {
+      "text": "*\ufe0f\u20e3",
+      "count": 1,
+      "name": "keycap star"
+    },
+    {
+      "text": "1\ufe0f\u20e3 2\ufe0f\u20e3 3\ufe0f\u20e3",
+      "count": 3,
+      "name": "keycap three"
+    },
+    {
+      "text": "\u00a9",
+      "count": 0,
+      "name": "copyright text"
+    },
+    {
+      "text": "\u2122",
+      "count": 0,
+      "name": "trademark text"
+    },
+    {
+      "text": "\u2194",
+      "count": 0,
+      "name": "arrow text"
+    },
+    {
+      "text": "\u00a9\ufe0f",
+      "count": 1,
+      "name": "copyright vs16"
+    },
+    {
+      "text": "\u2764\ufe0f",
+      "count": 1,
+      "name": "red heart vs16"
+    },
+    {
+      "text": "\u2764",
+      "count": 0,
+      "name": "red heart bare"
+    },
+    {
+      "text": "\u2764\ufe0f\ud83d\ude0a",
+      "count": 2,
+      "name": "heart then smile"
+    },
+    {
+      "text": "\u2600\ufe0f",
+      "count": 1,
+      "name": "sun vs16"
+    },
+    {
+      "text": "\ud83c\uddf7\ud83c\uddf8",
+      "count": 1,
+      "name": "flag Serbia"
+    },
+    {
+      "text": "\ud83c\uddf7\ud83c\uddf8\ud83c\udde9\ud83c\uddea",
+      "count": 2,
+      "name": "two flags"
+    },
+    {
+      "text": "\ud83c\uddf7",
+      "count": 0,
+      "name": "lone regional indicator"
+    },
+    {
+      "text": "\ud83c\uddf7\ud83c\uddf8\ud83c\udde9",
+      "count": 0,
+      "name": "flag then lone indicator"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+      "count": 1,
+      "name": "flag England"
+    },
+    {
+      "text": "\ud83c\udff4\udb40\udc67\udb40\udc62",
+      "count": 0,
+      "name": "tag sequence unterminated"
+    },
+    {
+      "text": "\ud83d\udc4d\ud83c\udffd",
+      "count": 1,
+      "name": "skin tone thumb"
+    },
+    {
+      "text": "\ud83d\udc4d\ud83c\udffb\ud83d\udc4d\ud83c\udfff",
+      "count": 2,
+      "name": "two skin tone thumbs"
+    },
+    {
+      "text": "\ud83c\udffd",
+      "count": 1,
+      "name": "skin tone alone"
+    },
+    {
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66",
+      "count": 1,
+      "name": "family"
+    },
+    {
+      "text": "\ud83d\udc69\u200d\u2764\ufe0f\u200d\ud83d\udc68",
+      "count": 1,
+      "name": "couple with heart"
+    },
+    {
+      "text": "\ud83d\udc69\ud83c\udffe\u200d\ud83d\udcbb",
+      "count": 1,
+      "name": "woman technologist tone"
+    },
+    {
+      "text": "\ud83c\udff3\ufe0f\u200d\ud83c\udf08",
+      "count": 1,
+      "name": "rainbow flag"
+    },
+    {
+      "text": "\u2764\ufe0f\u200d\ud83d\udd25",
+      "count": 1,
+      "name": "heart on fire"
+    },
+    {
+      "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 \ud83d\ude00\ud83d\udc4d",
+      "count": 3,
+      "name": "zwj family then smile then thumb"
+    },
+    {
+      "text": "\ud83d\udc68\u200d",
+      "count": 0,
+      "name": "trailing zwj"
+    },
+    {
+      "text": "\ud83d\udc68\u200da",
+      "count": 0,
+      "name": "zwj before letter"
+    },
+    {
+      "text": "\u200d",
+      "count": 0,
+      "name": "lone zwj"
+    },
+    {
+      "text": "\ufe0f",
+      "count": 0,
+      "name": "lone vs16"
+    },
+    {
+      "text": "\ud83d\ude00 1",
+      "count": 0,
+      "name": "emoji and digit"
+    },
+    {
+      "text": ":)",
+      "count": 0,
+      "name": "hand-written ascii smiley"
+    },
+    {
+      "text": "\u23f8\ufe0f",
+      "count": 1,
+      "name": "pause button"
+    },
+    {
+      "text": "\u2328\ufe0f",
+      "count": 1,
+      "name": "keyboard"
+    },
+    {
+      "text": "\ud83d\ude00\u00a0\ud83d\ude02",
+      "count": 0,
+      "name": "no-break space between"
+    },
+    {
+      "text": "\ud83d\ude00\u2007\ud83d\ude02",
+      "count": 0,
+      "name": "figure space between"
+    },
+    {
+      "text": "\ud83d\ude00\u202f\ud83d\ude02",
+      "count": 0,
+      "name": "narrow no-break space between"
+    },
+    {
+      "text": "\ud83c\udffb",
+      "count": 1,
+      "name": "lone modifier"
+    },
+    {
+      "text": "\u4f60",
+      "count": 0,
+      "name": "cjk"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+
+@testable import NyxData
+
+/// `SyncOutbox`: what the person does here is queued for each other device of the account, and goes
+/// on the link pair.
+@Suite(.timeLimit(.minutes(1)))
+struct SyncOutboxTests {
+  private static let conversation = "did:peer:2.chat"
+  private static let inner =
+    #"{"id":"m1","type":"https://didcomm.org/basicmessage/2.0/message","body":{"content":"hi"},"created_time":5}"#
+
+  private let storage: TestDatabase
+  private let wire = ScriptedControlWire()
+  private let store: SyncStore
+  private let outbox: SyncOutbox
+
+  init() throws {
+    storage = try TestDatabase()
+    store = SyncStore(database: storage.database)
+    outbox = SyncOutbox(
+      store: store, devices: storage.deviceStore, conversations: storage.conversations,
+      contacts: ContactStore(database: storage.database), wire: wire,
+      clock: ManualClock(wallMillis: 1_000))
+  }
+
+  private func seedChat() async throws {
+    try await storage.conversations.insertConversation(
+      ConversationRecord(
+        id: Self.conversation, displayName: "Ana", participants: "[]", unreadCount: 0,
+        isPinned: false, timestamp: 1, type: "DIRECT", status: "ACTIVE", orgId: nil, logoUrl: nil))
+  }
+
+  private func link(_ id: String, main: Bool = false) async throws {
+    try await storage.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: id, name: id, platform: "ios", main: main, linkOurDid: "our-\(id)",
+        linkPeerDid: "peer-\(id)"))
+  }
+
+  @Test("a single device queues nothing and sends nothing")
+  func singleDevice() async throws {
+    try await seedChat()
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+    await outbox.flush()
+
+    #expect(try await store.devicesWaiting().isEmpty)
+    #expect(wire.sent.isEmpty)
+  }
+
+  @Test("a sent message goes to the other device on its link pair as one sync frame")
+  func sentGoesOut() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+    await outbox.flush()
+
+    let frame = try #require(wire.sent.first)
+    #expect(wire.sent.count == 1)
+    #expect(frame.from == "our-d2" && frame.to == "peer-d2")
+    #expect(frame.envelope.contains(#"navia\/1.0\/sync"#))
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
+  private func seedNote() async throws {
+    try await storage.conversations.insertConversation(
+      ConversationMapper.toEntity(.noteToSelf(id: "note-1", updatedAt: 1)))
+  }
+
+  @Test("a note is queued under the note's sync id, whatever is done to it here")
+  func noteSyncId() async throws {
+    wire.answer(.unconfirmed)
+    try await seedNote()
+    try await link("d2")
+    await outbox.sent(conversationId: "note-1", inner: Self.inner)
+    await outbox.localDelete(conversationId: "note-1", wireIds: ["m1"])
+    await outbox.read(conversationId: "note-1", until: 5)
+    await outbox.conversationChanged("note-1")
+
+    let rows = try await store.pending(deviceId: "d2")
+    #expect(rows.map(\.kind).sorted() == ["conv", "local-delete", "read", "sent"])
+    #expect(rows.allSatisfy { $0.conversationId == Conversation.noteToSelfSyncId })
+  }
+
+  @Test("a note filed from another device is not queued back")
+  func noteNotEchoed() async throws {
+    try await seedNote()
+    try await link("d2")
+    await SyncOutbox.$applyingRemote.withValue(true) {
+      await outbox.sent(conversationId: "note-1", inner: Self.inner)
+    }
+
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
+  @Test("the same message is told once, however many times it settles")
+  func sentOnce() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+
+    #expect(try await store.pending(deviceId: "d2").count == 1)
+  }
+
+  @Test("a read marker waits for the next frame, and a newer one replaces it")
+  func readWaits() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.read(conversationId: Self.conversation, until: 10)
+    await outbox.read(conversationId: Self.conversation, until: 20)
+
+    #expect(wire.sent.isEmpty)
+    let rows = try await store.pending(deviceId: "d2")
+    #expect(rows.count == 1)
+
+    await outbox.flush()
+    #expect(wire.sent.count == 1)
+  }
+
+  @Test("a mute, a delete for me and a setting wait for a frame of the person")
+  func stateWaitsForAFrame() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.conversationChanged(Self.conversation)
+    await outbox.localDelete(conversationId: Self.conversation, wireIds: ["m1"])
+    await outbox.settingsChanged(name: "Ana", level: nil)
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.pending(deviceId: "d2").count == 3)
+
+    outbox.frameWent(to: "did:peer:2.somebody")
+    for _ in 0..<100 where wire.sent.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(wire.sent.count == 1)
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
+  @Test("a message relayed for a stale sender waits for a frame as well")
+  func relayWaits() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.relay(
+      conversationId: Self.conversation, from: "did:peer:2.Ezpeer", receivedAt: 3,
+      inner: try JSONObject(parsing: Self.inner))
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.pending(deviceId: "d2").count == 1)
+  }
+
+  @Test("what a sync item applied here changed is not told back")
+  func noEcho() async throws {
+    try await seedChat()
+    try await link("d2")
+    await SyncOutbox.$applyingRemote.withValue(true) {
+      await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+      await outbox.read(conversationId: Self.conversation, until: 10)
+      await outbox.localDelete(conversationId: Self.conversation, wireIds: ["m1"])
+    }
+
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
+  @Test("a frame to the link peer does not start another pass")
+  func noRecursion() async throws {
+    try await seedChat()
+    try await link("d2")
+    await outbox.read(conversationId: Self.conversation, until: 10)
+    outbox.frameWent(to: "peer-d2")
+
+    #expect(wire.sent.isEmpty)
+  }
+
+  @Test("a held frame stays queued")
+  func heldStays() async throws {
+    try await seedChat()
+    try await link("d2")
+    wire.answer(.held)
+    await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
+    await outbox.flush()
+
+    #expect(try await store.pending(deviceId: "d2").count == 1)
+  }
+}

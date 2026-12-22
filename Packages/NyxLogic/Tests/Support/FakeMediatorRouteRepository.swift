@@ -1,0 +1,75 @@
+import NyxDomain
+import os
+
+/// An in-memory `MediatorRouteRepository`: the level follows what `setPrivacyLevel` stores unless
+/// the test makes it refuse. The calls are recorded.
+public final class FakeMediatorRouteRepository: MediatorRouteRepository {
+  private let choice: StateCell<PrivacyLevel>
+  private let state = OSAllocatedUnfairLock(
+    initialState: (
+      calls: [PrivacyLevel](), lowerFails: false, raiseUnstored: false, raiseFails: false
+    ))
+
+  public let isAvailable: Bool
+  private let chosen: OSAllocatedUnfairLock<(chosen: Bool, storeFails: Bool)>
+
+  /// `chosen: false` is an account that has picked no level, which reads as `.maximum`.
+  public init(level: PrivacyLevel = .standard, isAvailable: Bool = true, chosen: Bool = true) {
+    choice = StateCell(chosen ? level : .maximum)
+    self.isAvailable = isAvailable
+    self.chosen = OSAllocatedUnfairLock(initialState: (chosen, false))
+  }
+
+  public var isLevelChosen: Bool { chosen.withLock { $0.chosen } }
+
+  /// Makes the first choice refuse, as an unwritten Keychain entry does.
+  public func firstChoiceFails(_ fails: Bool) { chosen.withLock { $0.storeFails = fails } }
+
+  public func chooseInitialLevel(_ level: PrivacyLevel) -> Bool {
+    guard !chosen.withLock({ $0.storeFails }) else { return false }
+    chosen.withLock { $0.chosen = true }
+    choice.value = level
+    return true
+  }
+
+  /// What `setPrivacyLevel` was asked, oldest first.
+  public var calls: [PrivacyLevel] { state.withLock { $0.calls } }
+
+  /// Makes a lowering refuse, as an unwritten one does in the real store.
+  public func lowerFails(_ fails: Bool) { state.withLock { $0.lowerFails = fails } }
+
+  /// Makes a raise refuse and change nothing, as a build that cannot go to Tor does.
+  public func raiseFails(_ fails: Bool) { state.withLock { $0.raiseFails = fails } }
+
+  /// Makes a raise take effect but answer that it was not stored.
+  public func raiseUnstored(_ unstored: Bool) { state.withLock { $0.raiseUnstored = unstored } }
+
+  public var privacyLevel: PrivacyLevel { choice.value }
+
+  public var isTorForAll: Bool { choice.value.torForAll }
+
+  public func observePrivacyLevel() -> AsyncStream<PrivacyLevel> { choice.observe() }
+
+  public func torForAll() -> AsyncStream<Bool> {
+    let levels = choice.observe()
+    return AsyncStream { continuation in
+      let task = Task {
+        for await level in levels { continuation.yield(level.torForAll) }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  public func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool {
+    let (lowerFails, raiseUnstored, raiseFails) = state.withLock { state in
+      state.calls.append(level)
+      return (state.lowerFails, state.raiseUnstored, state.raiseFails)
+    }
+    let raising = level > choice.value
+    if !raising, lowerFails { return false }
+    if raising, raiseFails { return false }
+    choice.value = level
+    return !(raising && raiseUnstored)
+  }
+}

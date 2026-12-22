@@ -1,0 +1,16 @@
+{
+  "id": "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0021",
+  "type": "https://didcomm.org/navia/1.0/account-close",
+  "from": "did:peer:2.Ez6LSsocket",
+  "to": [
+    "did:peer:2.Ez6LSmediator"
+  ],
+  "body": {
+    "session": "session-nonce-from-the-AUTH-ACK",
+    "dids": [
+      "did:peer:2.Ez6LSreceive-first",
+      "did:peer:2.Ez6LSreceive-second"
+    ],
+    "last": false
+  }
+}

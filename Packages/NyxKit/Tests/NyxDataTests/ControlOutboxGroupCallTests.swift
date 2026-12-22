@@ -1,0 +1,162 @@
+import Foundation
+import GRDB
+import NyxCallProtocol
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// The group call's two rows in the control outbox: a start goes out at once and wakes, an end is
+/// held until a frame to the same member pays the wake, and both end with their room.
+@Suite(.timeLimit(.minutes(1)))
+struct ControlOutboxGroupCallTests {
+  private static let now: Int64 = 1_700_000_000_000
+  private static let groupMe = "did:peer:2.EzGroupMe"
+  private static let ana = "did:peer:2.EzAna"
+  private static let ben = "did:peer:2.EzBen"
+  private static let callId = "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c"
+
+  private let db: TestDatabase
+  private let wire = ScriptedControlWire()
+  private let clock = ManualClock(wallMillis: ControlOutboxGroupCallTests.now)
+  private let repository: ControlOutboxRepositoryImpl
+  private let secret = GroupCallSecret.random()
+
+  init() async throws {
+    let db = try TestDatabase()
+    self.db = db
+    repository = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    try await db.insert(
+      conversationRecord(
+        id: "g1", type: .group, name: "Family",
+        participants: [
+          participant(Self.groupMe, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.ana, "Ana", isCurrentUser: false),
+          participant(Self.ben, "Ben", isCurrentUser: false),
+        ], timestamp: 1_000))
+    for (did, name, isSelf) in [
+      (Self.groupMe, "Me", true), (Self.ana, "Ana", false), (Self.ben, "Ben", false),
+    ] {
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(
+          groupId: "g1", groupDid: did, displayName: name, isSelf: isSelf, addedAt: 1))
+    }
+  }
+
+  private var start: GroupCallStartBody {
+    GroupCallStartBody(groupId: "g1", callId: Self.callId, secret: secret, video: true)
+  }
+
+  private var owed: [String] {
+    get async throws {
+      try await MessageControlOutboxStore(database: db.database).getAll()
+        .map { "\($0.kind)|\($0.recipientDid)" }.sorted()
+    }
+  }
+
+  @Test("a start goes to every other member at once, with the secret in the frame")
+  func startGoesToEveryMember() async throws {
+    try await repository.oweGroupCallStart(start)
+
+    let summary = try await repository.flush()
+
+    #expect(summary.sent == 2)
+    #expect(Set(wire.sent.map(\.to)) == [Self.ana, Self.ben])
+    let frame = try JSONObject(parsing: #require(wire.sent.first).envelope)
+    #expect(frame.optString("type") == DIDCommType.gcallStart.rawValue)
+    #expect(frame.optString("from") == Self.groupMe)
+    #expect(GroupCallStartBody.decode(frame.opt("body")) == start)
+    #expect(try await owed.isEmpty)
+  }
+
+  @Test(
+    "each member whose start the mediator took is rung, with the call, our group DID and the queue time"
+  )
+  func takenStartRingsItsMember() async throws {
+    let rung = OSAllocatedUnfairLock<[String]>(initialState: [])
+    repository.setGroupStartRings { groupId, callId, ourRoot, recipient, queuedAt in
+      rung.withLock { $0.append("\(groupId)|\(callId)|\(ourRoot)|\(recipient)|\(queuedAt)") }
+    }
+    try await repository.oweGroupCallStart(start)
+
+    _ = try await repository.flush()
+
+    let ring = { (did: String) in "g1|\(Self.callId)|\(Self.groupMe)|\(did)|\(Self.now)" }
+    #expect(rung.withLock { $0 }.sorted() == [ring(Self.ana), ring(Self.ben)])
+  }
+
+  @Test("an end never leaves alone, and follows a frame to the same member")
+  func endIsHeld() async throws {
+    try await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
+
+    #expect(try await repository.flush().sent == 0)
+    #expect(wire.sent.isEmpty)
+    #expect(try await owed == ["GCALL_END|\(Self.ana)", "GCALL_END|\(Self.ben)"])
+
+    let released = try await repository.releaseBehind(Self.ana)
+
+    #expect(released.sent == 1)
+    #expect(wire.sent.map(\.to) == [Self.ana])
+    let frame = try JSONObject(parsing: #require(wire.sent.first).envelope)
+    #expect(frame.optString("type") == DIDCommType.gcallEnd.rawValue)
+    #expect(
+      GroupCallEndBody.decode(frame.opt("body"))
+        == GroupCallEndBody(groupId: "g1", callId: Self.callId))
+    #expect(try await owed == ["GCALL_END|\(Self.ben)"])
+  }
+
+  @Test("a start older than its room is dropped unsent")
+  func staleStartIsDropped() async throws {
+    try await repository.oweGroupCallStart(start)
+    clock.advance(by: .milliseconds(GroupCallLimits.roomLifetimeMs + 1))
+
+    let summary = try await repository.flush()
+
+    #expect(summary.sent == 0)
+    #expect(summary.dropped == 2)
+    #expect(wire.sent.isEmpty)
+    #expect(try await owed.isEmpty)
+  }
+
+  @Test(
+    "a reconcile makes our ring key, owes it to every member once, and the held frame carries it"
+  )
+  func ringKeyIsOwedOnce() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    repository.setGroupRingKeys(keys)
+
+    #expect(try await repository.reconcileGroupRingKey(groupId: "g1"))
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
+    #expect(try await repository.reconcileGroupRingKey(groupId: "g1") == false)
+
+    #expect(try await repository.flush().sent == 0)
+    _ = try await repository.releaseBehind(Self.ana)
+
+    let frame = try JSONObject(parsing: #require(wire.sent.first).envelope)
+    #expect(frame.optString("type") == DIDCommType.gcallRingKey.rawValue)
+    #expect(frame.optString("from") == Self.groupMe)
+    let body = try #require(GroupRingKeyBody.decode(frame.opt("body")))
+    #expect(body.key == (try await keys.key(groupId: "g1", did: Self.groupMe)))
+    #expect(body.n == Self.now)
+  }
+
+  @Test("a start for a group that is not ours queues nothing")
+  func unknownGroupQueuesNothing() async throws {
+    try await repository.oweGroupCallStart(
+      GroupCallStartBody(groupId: "nope", callId: Self.callId, secret: secret, video: false))
+
+    #expect(try await owed.isEmpty)
+  }
+}

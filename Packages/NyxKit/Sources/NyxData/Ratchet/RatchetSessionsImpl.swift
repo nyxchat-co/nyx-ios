@@ -1,0 +1,283 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxProtocol
+import os
+
+/// `RatchetSessions` over `RatchetService`, the message outbox and the peer directory.
+///
+/// A resend of history is sent to a peer at most once in `AppConstants.Ratchet.resendMinInterval`:
+/// an `init` is taken whenever it is newer than the last, and each one that asks for a resend would
+/// otherwise cost the device the whole of it again. The debt stays in the database
+/// (`RatchetService.owedWork()`) and is served when the time is up, so nothing is dropped, only
+/// spread out. The last resend of each pair is kept in memory: a new process starts over.
+public final class RatchetSessionsImpl: RatchetSessions, Sendable {
+  private let service: @Sendable () -> RatchetService
+  private let messages: @Sendable () -> any MessageRepository
+  private let directory: any RatchetPeerDirectory
+  private let initSender: @Sendable () -> any RatchetHelloSending
+  private let control: @Sendable () -> any ControlOutboxRepository
+  private let parkSpare: @Sendable (_ ourDid: String, _ peerDid: String) async -> Void
+  private let isMain: @Sendable () async -> Bool
+  private let clock: any NyxClock
+  private let sleeper: any Clock<Duration>
+  private let log = NyxLog(.navia)
+
+  /// A pair younger than this is asked again every `initFailedMinInterval`; an older one waits
+  /// `oldPairInterval`, so a restored device does not wake every old peer on each connect.
+  static let youngPairAge: Duration = .seconds(24 * 60 * 60)
+  static let oldPairInterval: Duration = .seconds(7 * 24 * 60 * 60)
+
+  /// When the last resend of history to each pair started and was done.
+  private let resentAt = OSAllocatedUnfairLock(initialState: [RatchetPair: Int64]())
+
+  /// Held while a pair is served, so the connection's pass and a deferred one never send the same
+  /// debt twice.
+  private let serving = AsyncLock()
+
+  /// - Parameters:
+  ///   - control: owes a peer the chat's timer after a resend of history.
+  ///   - isMain: false on a linked device, which announces nothing as restored.
+  ///   - clock: the time the last resend of a pair is measured on.
+  ///   - sleeper: what a resend put off waits on.
+  public init(
+    service: @escaping @Sendable () -> RatchetService,
+    messages: @escaping @Sendable () -> any MessageRepository,
+    directory: any RatchetPeerDirectory,
+    initSender: @escaping @Sendable () -> any RatchetHelloSending,
+    control: @escaping @Sendable () -> any ControlOutboxRepository,
+    parkSpare: @escaping @Sendable (String, String) async -> Void = { _, _ in },
+    isMain: @escaping @Sendable () async -> Bool = { true },
+    clock: any NyxClock = SystemClock(),
+    sleeper: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.service = service
+    self.messages = messages
+    self.directory = directory
+    self.initSender = initSender
+    self.control = control
+    self.parkSpare = parkSpare
+    self.isMain = isMain
+    self.clock = clock
+    self.sleeper = sleeper
+  }
+
+  public func handleInit(_ message: String) async {
+    guard let json = try? JSONObject(parsing: message) else {
+      log.debug("Unreadable init ignored")
+      return
+    }
+    if json.optString("type") != RatchetWire.typeInit { return }
+    // The init is a bare type: one inside a ratchet frame is not the frame the protocol defines
+    if InboundChannel.isRatchet(json) { return }
+    let from = json.optString("from")
+    guard !from.isEmpty, let ourDid = json.optJSONArray("to")?.optString(0),
+      !ourDid.isEmpty
+    else { return }
+    do {
+      let outcome = try await service().acceptInit(
+        ourDid: ourDid, peerDid: from, createdTimeSeconds: InboundChannel.createdTime(of: json),
+        body: json.optJSONObject("body"))
+      log.debug("Init settled: \(outcome.rawValue)")
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("Init not applied (\(errorTypeName(error)))")
+    }
+  }
+
+  public func flushUntilCancelled(onSessionReady: @escaping @Sendable () async -> Void) async {
+    let ratchet = service()
+    let later = Deferrals(owner: self, ratchet: ratchet, onSessionReady: onSessionReady)
+    // What a connection that ends first leaves owed is served by the next connect's sweep
+    defer { later.cancelAll() }
+    // The stream is registered before the sweep runs, so a session made while it works is nudged
+    // to this reader rather than lost, and one made before it is in the database
+    let ready = ratchet.sessionReady
+    await sweep(ratchet, onSessionReady: onSessionReady, later: later)
+    for await next in ready {
+      if Task.isCancelled { return }
+      do {
+        let wait = try await serve(ratchet, ourDid: next.ourDid, peerDid: next.peerDid)
+        later.after(RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid), wait)
+        // A device of ours linked later starts its session to the peer from this spare
+        await parkSpare(next.ourDid, next.peerDid)
+        await onSessionReady()
+      } catch is CancellationError {
+        return
+      } catch {
+        // The type only; what stays owed is in the database and the next connect's sweep sends it
+        log.error("Flush after a session failed (\(errorTypeName(error)))")
+      }
+    }
+  }
+
+  /// The resends `serve` put off, each served once its time is up, in the life of the connection:
+  /// one per pair at a time, so a flood of `init`s schedules one wait, not one each.
+  private final class Deferrals: Sendable {
+    private struct State: Sendable {
+      var waiting: [RatchetPair: Task<Void, Never>] = [:]
+      var closed = false
+    }
+
+    private let owner: RatchetSessionsImpl
+    private let ratchet: RatchetService
+    private let onSessionReady: @Sendable () async -> Void
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(
+      owner: RatchetSessionsImpl, ratchet: RatchetService,
+      onSessionReady: @escaping @Sendable () async -> Void
+    ) {
+      self.owner = owner
+      self.ratchet = ratchet
+      self.onSessionReady = onSessionReady
+    }
+
+    /// Waits `waitMs` to serve `pair` again, when `waitMs` is not zero.
+    func after(_ pair: RatchetPair, _ waitMs: Int64) {
+      if waitMs <= 0 { return }
+      state.withLock { held in
+        if held.closed || held.waiting[pair] != nil { return }
+        held.waiting[pair] = Task { [self] in
+          do {
+            try await owner.sleeper.sleep(for: .milliseconds(waitMs))
+            state.withLock { _ = $0.waiting.removeValue(forKey: pair) }
+            _ = try await owner.serve(
+              ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid, due: true)
+            await onSessionReady()
+          } catch is CancellationError {
+            return
+          } catch {
+            owner.log.error("Deferred resend failed (\(errorTypeName(error)))")
+          }
+        }
+      }
+    }
+
+    func cancelAll() {
+      let tasks = state.withLock { state in
+        state.closed = true
+        defer { state.waiting = [:] }
+        return Array(state.waiting.values)
+      }
+      for task in tasks { task.cancel() }
+    }
+  }
+
+  /// Serves every pair that a session already exists for and something waits on: what the
+  /// sessions owe (`RatchetService.owedWork()`) and what the outbox holds for a session that has
+  /// arrived since (`MessageRepository.pairsAwaitingSession()`). A nudge that nobody collected, a
+  /// flush that threw and a process that died between the commit of a session and its flush all
+  /// end up here.
+  private func sweep(
+    _ ratchet: RatchetService, onSessionReady: @Sendable () async -> Void, later: Deferrals
+  ) async {
+    do {
+      var pairs: [RatchetPair] = []
+      var seen: Set<RatchetPair> = []
+      func add(_ pair: RatchetPair) {
+        if seen.insert(pair).inserted { pairs.append(pair) }
+      }
+      for work in try await ratchet.owedWork() {
+        add(RatchetPair(ourDid: work.ourDid, peerDid: work.peerDid))
+      }
+      for pair in try await messages().pairsAwaitingSession() {
+        if try await ratchet.hasSession(ourDid: pair.ourDid, peerDid: pair.peerDid) {
+          add(RatchetPair(ourDid: pair.ourDid, peerDid: pair.peerDid))
+        }
+      }
+      for pair in pairs {
+        do {
+          let wait = try await serve(ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid)
+          later.after(pair, wait)
+        } catch is CancellationError {
+          return
+        } catch {
+          log.error("Sweep of a session failed (\(errorTypeName(error)))")
+        }
+      }
+      // A session made while nothing collected `sessionReady` still parks its spare
+      for peer in try await directory.allPeers() {
+        if try await ratchet.hasSession(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid) {
+          await parkSpare(peer.pair.ourDid, peer.pair.peerDid)
+        }
+      }
+      if !pairs.isEmpty { await onSessionReady() }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("Session sweep failed (\(errorTypeName(error)))")
+    }
+  }
+
+  /// What the session of (`ourDid`, `peerDid`) owes, then what waited for it: the first frame of
+  /// an accepted `init`, the outbox of the pair, and the resend of what the peer may have lost.
+  /// Each debt is cleared once it is done, so a failure leaves the rest owed. A resend that the
+  /// last one is too close to is not done and stays owed: the time left in milliseconds is
+  /// returned, `0` when nothing waits. `due` serves it whatever the last one was, for the wait that
+  /// has run out.
+  ///
+  /// One pair is served at a time, whichever pass asks.
+  private func serve(
+    _ ratchet: RatchetService, ourDid: String, peerDid: String, due: Bool = false
+  ) async throws -> Int64 {
+    try await serving.withLock {
+      let owed = try await ratchet.owedOf(ourDid: ourDid, peerDid: peerDid)
+      if owed?.hello == true, try await initSender().sendHello(ourDid: ourDid, peerDid: peerDid) {
+        try await ratchet.helloDone(ourDid: ourDid, peerDid: peerDid)
+      }
+      try await messages().flushAwaitingSession(ourDid: ourDid, peerDid: peerDid)
+      guard let owed, owed.resend else { return 0 }
+      let pair = RatchetPair(ourDid: ourDid, peerDid: peerDid)
+      let now = clock.currentTimeMillis
+      let last = resentAt.withLock { $0[pair] }
+      var remaining: Int64 = 0
+      if !due, let last {
+        remaining = last + AppConstants.Ratchet.resendMinInterval.wholeMilliseconds - now
+      }
+      if remaining > 0 { return remaining }
+      // Before the resend, not after: one that does not finish stays owed, and the next pass has
+      // to wait `resendMinInterval` for it like any other
+      resentAt.withLock { $0[pair] = now }
+      try await messages().resendUndelivered(
+        ourDid: ourDid, peerDid: peerDid, haveUntil: owed.haveUntil)
+      // Each older message went out under its own lifetime: the chat's setting is owed on its own
+      try await control().owePeerTimer(ourDid: ourDid, peerDid: peerDid)
+      // The same for our name, in each chat and group we share with the peer
+      try await control().owePeerProfile(ourDid: ourDid, peerDid: peerDid)
+      try await ratchet.resendDone(ourDid: ourDid, peerDid: peerDid)
+      return 0
+    }
+  }
+
+  public func announceRestored() async {
+    // A linked device keeps its sessions under its device DIDs and holds no root ratchet account: an init minted for a root would replace the peer's sessions with ones it cannot open
+    guard await isMain() else { return }
+    do {
+      let ratchet = service()
+      for entry in try await directory.allPeers() {
+        let pair = entry.pair
+        let young = clock.currentTimeMillis - entry.since < Self.youngPairAge.wholeMilliseconds
+        let interval = young ? AppConstants.Ratchet.initFailedMinInterval : Self.oldPairInterval
+        if try await ratchet.needsSession(
+          ourDid: pair.ourDid, peerDid: pair.peerDid, minInterval: interval)
+        {
+          await ratchet.requestReset(ourDid: pair.ourDid, peerDid: pair.peerDid, reason: .restored)
+        }
+        // Each listed device of the peer starts its own new generation from the same `init`
+        for device in try await ratchet.listedDevices(of: pair.peerDid)
+        where try await ratchet.needsSession(
+          ourDid: pair.ourDid, peerDid: device, minInterval: interval)
+        {
+          await ratchet.requestReset(ourDid: pair.ourDid, peerDid: device, reason: .restored)
+        }
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("Restore announcement ended (\(errorTypeName(error)))")
+    }
+  }
+}

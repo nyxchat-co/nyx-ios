@@ -1,0 +1,128 @@
+import Foundation
+import GRDB
+
+/// The sync tables (`sync_outbox`, `sync_revs`): the queue of items owed to each other device of the
+/// account, and the newest revision seen of the state that carries one.
+public struct SyncStore: Sendable {
+  private let database: NyxDatabase
+
+  public init(database: NyxDatabase) {
+    self.database = database
+  }
+
+  // MARK: - Outbox
+
+  /// Queues `body`, one `kind` item about `conversationId`, for `deviceId`. A `read`, `conv` or
+  /// `settings` item replaces the one of the same chat still queued for that device, since only the
+  /// last state matters; any other kind is appended.
+  public func enqueue(
+    deviceId: String, kind: String, conversationId: String?, body: String, now: Int64,
+    replacing: Bool
+  ) async throws {
+    try await database.write { db in
+      if replacing {
+        try db.execute(
+          sql: """
+            DELETE FROM sync_outbox WHERE device_id = :device AND kind = :kind \
+            AND conversation_id IS :conversation
+            """,
+          arguments: ["device": deviceId, "kind": kind, "conversation": conversationId])
+      }
+      var row = SyncOutboxRecord(
+        deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
+      try row.insert(db)
+    }
+  }
+
+  /// The queued row of `kind` for `deviceId` about `conversationId`, when there is one.
+  public func queued(deviceId: String, kind: String, conversationId: String?) async throws
+    -> SyncOutboxRecord?
+  {
+    try await database.read { db in
+      try SyncOutboxRecord.fetchOne(
+        db,
+        sql: """
+          SELECT * FROM sync_outbox WHERE device_id = :device AND kind = :kind \
+          AND conversation_id IS :conversation ORDER BY id LIMIT 1
+          """,
+        arguments: ["device": deviceId, "kind": kind, "conversation": conversationId])
+    }
+  }
+
+  /// Whether a row with exactly this `body` is queued for `deviceId`.
+  public func holds(deviceId: String, body: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: "SELECT EXISTS (SELECT 1 FROM sync_outbox WHERE device_id = :device AND body = :body)",
+        arguments: ["device": deviceId, "body": body]) ?? false
+    }
+  }
+
+  /// The rows queued for `deviceId`, oldest first.
+  public func pending(deviceId: String) async throws -> [SyncOutboxRecord] {
+    try await database.read { db in
+      try SyncOutboxRecord.fetchAll(
+        db, sql: "SELECT * FROM sync_outbox WHERE device_id = :device ORDER BY id",
+        arguments: ["device": deviceId])
+    }
+  }
+
+  /// The devices that have rows queued.
+  public func devicesWaiting() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(db, sql: "SELECT DISTINCT device_id FROM sync_outbox ORDER BY device_id")
+    }
+  }
+
+  /// Removes the rows `ids`, the ones a frame carried that the mediator took.
+  public func remove(ids: [Int64]) async throws {
+    if ids.isEmpty { return }
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_outbox WHERE id IN (\(ids.map { _ in "?" }.joined(separator: ",")))",
+        arguments: StatementArguments(ids))
+    }
+  }
+
+  /// Drops everything queued for `deviceId`: the device is no longer one of ours.
+  public func clear(deviceId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_outbox WHERE device_id = :device", arguments: ["device": deviceId])
+    }
+  }
+
+  // MARK: - Revisions
+
+  public func rev(_ key: String) async throws -> Int64? {
+    try await database.read { db in
+      try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
+    }
+  }
+
+  /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was.
+  public func raiseRev(_ key: String, to rev: Int64) async throws -> Bool {
+    try await database.write { db in
+      let stored = try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
+      if let stored, stored >= rev { return false }
+      try SyncRevRecord(key: key, rev: rev).insert(db, onConflict: .replace)
+      return true
+    }
+  }
+
+  /// The next revision to write under `key` at `now`: above the stored one and never behind the
+  /// clock, so a later change on any device outranks an earlier one made elsewhere.
+  public func nextRev(_ key: String, now: Int64) async throws -> Int64 {
+    try await database.write { db in
+      let stored =
+        try Int64.fetchOne(
+          db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key]) ?? 0
+      let next = max(stored + 1, now)
+      try SyncRevRecord(key: key, rev: next).insert(db, onConflict: .replace)
+      return next
+    }
+  }
+}

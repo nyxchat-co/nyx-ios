@@ -1,0 +1,372 @@
+import Foundation
+import NyxCallProtocol
+import NyxDomain
+import NyxFoundation
+import NyxNetwork
+import NyxProtocol
+
+/// `CallSignaling` over the mediator's control plane (`docs/protocols/calls.md`, "Mediator control
+/// plane").
+///
+/// A signal is packed as an inner message from our pairwise DID to the peer's, a direct authcrypt
+/// frame with no forward (Navia 2.x has no `packNoForward`; `packDirect` between two pairwise DIDs
+/// is the same inner step), and goes to the mediator in a `call-relay` that names `next` and the
+/// ring token (`auth`) the two DIDs share, and no sender. The relay's id is minted once per signal:
+/// a resend after a lost answer or a stale session carries the same id, so the mediator's replay
+/// cache answers `replayed`, which is success.
+public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
+  /// The `seq` of an `end` the caller sends to the devices that lost the answer: past any signal
+  /// the call used.
+  private static let elsewhereSeq: Int64 = 1_000_000
+
+  private let routes = CallRoutes()
+  private let devices: (any CallDevices)?
+  private let client: MediatorControlClient
+  private let isMailbox: @Sendable (String) async throws -> Bool
+  private let mailboxControl: (any WhistleControl)?
+  private let mailboxPacker: (any MailboxPeerPacking)?
+  private let bringUpMailbox: @Sendable (String) async -> Bool
+  private let packer: any MediatorFramePacking
+  private let ringAuthority: any CallRingAuthority
+  private let funding: (any PayFunding)?
+  private let isPayEnforced: @Sendable () -> Bool
+  private let newID: @Sendable () -> String
+  private let log = NyxLog(.websocket)
+
+  /// `funding` pays for the `ring` mark of a callee that has none (`payment_required`); without
+  /// it the ring fails as a call that needs a subscription. Where payments are enforced the caller's
+  /// own DID gets an `in` mark before an offer, so the callee's answers reach it. A signal from a
+  /// mailbox DID is packed by `mailboxPacker` and sent on `mailboxControl` once `bringUpMailbox` has
+  /// the link up: an idle mailbox link is closed.
+  public init(
+    client: MediatorControlClient, packer: any MediatorFramePacking,
+    ringAuthority: any CallRingAuthority,
+    funding: (any PayFunding)? = nil,
+    isPayEnforced: @escaping @Sendable () -> Bool = { true },
+    isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
+    mailboxControl: (any WhistleControl)? = nil,
+    mailboxPacker: (any MailboxPeerPacking)? = nil,
+    bringUpMailbox: @escaping @Sendable (String) async -> Bool = { _ in true },
+    devices: (any CallDevices)? = nil,
+    newID: @escaping @Sendable () -> String = WireLimits.newID
+  ) {
+    self.devices = devices
+    self.client = client
+    self.isMailbox = isMailbox
+    self.mailboxControl = mailboxControl
+    self.mailboxPacker = mailboxPacker
+    self.bringUpMailbox = bringUpMailbox
+    self.packer = packer
+    self.ringAuthority = ringAuthority
+    self.funding = funding
+    self.isPayEnforced = isPayEnforced
+    self.newID = newID
+  }
+
+  /// True when the current connection lists `call/2` and `ice-servers/1`: the call button's
+  /// condition (`docs/protocols/calls.md`, "Mediator control plane").
+  public var isOffered: Bool { client.lists(.call) && client.lists(.iceServers) }
+
+  /// One relay per device the signal goes to: every device of the peer that is ringing, then the
+  /// one that answered (`CallRoutes`). Without a device directory, or for a contact with one
+  /// device, that is the one relay of a single-device call.
+  public func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    guard let devices else { return await relayOne(signal, to: peer) }
+    let ours = await devices.ourDid(peer.ourDid)
+    let fallback = await devices.peerDids(peer.peerDid)
+    if signal.kind == .offer { routes.setOutgoing(signal.callId, devices: fallback) }
+    let targets = routes.targets(signal.callId, fallback: fallback)
+    return await relay(signal, ours: ours, targets: targets, peer: peer)
+  }
+
+  private func relay(
+    _ signal: CallSignal, ours: String, targets: [String], peer: CallPeer
+  ) async -> CallRelayResult {
+    let results = await withTaskGroup(of: CallRelayResult.self) { group in
+      for target in targets {
+        group.addTask {
+          await self.relayOne(
+            signal,
+            to: CallPeer(
+              conversationID: peer.conversationID, ourDid: ours, peerDid: target,
+              displayName: peer.displayName, picture: peer.picture))
+        }
+      }
+      var all: [CallRelayResult] = []
+      for await result in group { all.append(result) }
+      return all
+    }
+    if results.contains(.acked) || results.isEmpty { return .acked }
+    let queued = results.contains { if case .failed(_, true) = $0 { true } else { false } }
+    guard case .failed(let failure, _)? = results.first else { return .acked }
+    return .failed(failure, mayBeQueued: queued)
+  }
+
+  public func admit(_ signal: CallSignal, from device: String, peer: CallPeer) async -> Bool {
+    switch signal.payload {
+    case .offer:
+      routes.setIncoming(signal.callId, device: device)
+      return true
+    case .answer:
+      switch routes.answered(signal.callId, by: device) {
+      case .first(let others):
+        await tellElsewhere(signal.callId, devices: others, peer: peer)
+        return true
+      case .again: return true
+      case .late: return false
+      }
+    case .end(let reason):
+      switch routes.ending(signal.callId, from: device, reason: reason) {
+      case .pass(let others):
+        await tellElsewhere(signal.callId, devices: others, peer: peer)
+        return true
+      case .drop: return false
+      }
+    default:
+      return routes.heard(signal.callId, from: device)
+    }
+  }
+
+  /// `end {elsewhere}` to the devices of the peer that did not take the call: they stop ringing
+  /// and log no missed call.
+  private func tellElsewhere(_ callId: String, devices others: [String], peer: CallPeer) async {
+    guard !others.isEmpty, let devices else { return }
+    let ours = await devices.ourDid(peer.ourDid)
+    let end = CallSignal(callId: callId, seq: Self.elsewhereSeq, payload: .end(.elsewhere))
+    _ = await relay(end, ours: ours, targets: others, peer: peer)
+  }
+
+  private func relayOne(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    guard let jwe = await packInner(signal, peer: peer) else {
+      return .failed(.notSupported, mayBeQueued: false)
+    }
+    guard let token = await ringToken(for: peer) else {
+      return .failed(.notSupported, mayBeQueued: false)
+    }
+    let wake: CallRelay.Wake? =
+      switch signal.kind {
+      case .offer: .ring
+      case .end where routes.cancels(signal.callId, device: peer.peerDid): .cancel
+      default: nil
+      }
+    guard
+      let members = CallRelay.members(
+        kind: signal.kind, next: peer.peerDid, token: token, jwe: jwe, wake: wake)
+    else { return .failed(.mediaFailed, mayBeQueued: false) }
+
+    // The answer and the ice of the callee come back to us as call relays, which the mediator takes
+    // only for a marked DID. The mark is put on whether payments are enforced or not, so that apps
+    // hold it before the enforce word arrives; one already held costs nothing. Only where payments
+    // are enforced does a mark that cannot be put on hold the ring back.
+    if signal.kind == .offer, let funding {
+      switch await funding.fundIfMissing([PayMark(did: peer.ourDid, kind: .in)]) {
+      case .funded: break
+      case .noToken:
+        if isPayEnforced() { return .failed(.needsSubscription, mayBeQueued: false) }
+      case .unavailable:
+        if isPayEnforced() { return .failed(.unavailable, mayBeQueued: false) }
+      }
+    }
+
+    var relayID = newID()
+    var attempts = 0
+    var unknown = false
+    var paid = false
+    while attempts < 2 {
+      attempts += 1
+      let result: ControlResult
+      do {
+        result = try await send(
+          CallRelay.typeRelay, requires: [.call], members: members, id: relayID,
+          from: peer.ourDid)
+      } catch {
+        return .failed(.unavailable, mayBeQueued: unknown)
+      }
+      switch result {
+      case .acked, .replied:
+        return .acked
+      case .nacked(let code, _):
+        switch code {
+        case .replayed: return .acked
+        case .staleSession: continue
+        case .paymentRequired where !paid && signal.kind == .offer:
+          paid = true
+          guard let funding else { return .failed(.needsSubscription, mayBeQueued: unknown) }
+          switch await funding.fund([PayMark(did: peer.peerDid, kind: .ring)]) {
+          case .funded:
+            // The refused ring is not published and has no effect, but a new id keeps the replay
+            // cache out of it
+            relayID = newID()
+            attempts -= 1
+            continue
+          case .noToken: return .failed(.needsSubscription, mayBeQueued: unknown)
+          case .unavailable: return .failed(.unavailable, mayBeQueued: unknown)
+          }
+        default: return .failed(CallFailure.of(code), mayBeQueued: unknown)
+        }
+      case .notSent:
+        return .failed(.notSupported, mayBeQueued: unknown)
+      case .timedOut, .connectionLost:
+        unknown = true
+        continue
+      }
+    }
+    return .failed(.unavailable, mayBeQueued: unknown)
+  }
+
+  /// Rings `member`, a DID of the group `groupId`, for the group call `callId`
+  /// (`docs/protocols/group-calls.md`, "Ring wake"): a `gcall-ring` from our group DID `ourRoot`
+  /// in a `call-relay` with `wake: ring` and the token of `ringKey`, the key `member` handed us; a
+  /// member that has handed us none is not rung. A DID that takes no group ring, or whose key
+  /// changed since, answers `not_callable`;
+  /// `payment_required` funds its `ring` mark and sends once more. One attempt otherwise, since the
+  /// start's own wake still reaches the member. A mailbox DID never rings: its main socket must not
+  /// speak for it. The ring goes from the root, as the start did, so the member matches the two.
+  ///
+  /// - Returns: whether the mediator took the ring.
+  public func ringGroup(
+    groupId: String, callId: String, ourRoot: String, member: String, ringKey: Data?
+  ) async -> Bool {
+    guard let ringKey, (try? await isMailbox(ourRoot)) == false else { return false }
+    guard
+      let message = GroupCallRing.message(
+        groupId: groupId, callId: callId, from: ourRoot, to: member),
+      case .packed(let jwe)? = try? await packer.packDirect(
+        message, from: ourRoot, to: member, openNavia: false),
+      let members = GroupCallRing.relayMembers(
+        next: member, token: GroupCallRing.token(key: ringKey, did: member), jwe: jwe)
+    else { return false }
+    var staleRetried = false
+    var paid = false
+    while true {
+      guard
+        let result = try? await client.request(
+          CallRelay.typeRelay, requires: [.call], members: members, id: newID())
+      else { return false }
+      switch result {
+      case .acked, .replied, .nacked(.replayed, _): return true
+      case .nacked(.staleSession, _) where !staleRetried: staleRetried = true
+      case .nacked(.paymentRequired, _) where !paid:
+        paid = true
+        guard case .funded? = await funding?.fund([PayMark(did: member, kind: .ring)]) else {
+          return false
+        }
+      default: return false
+      }
+    }
+  }
+
+  public func requestIceServers(from ourDid: String?) async -> CallGrantResult {
+    let id = newID()
+    let result: ControlResult
+    do {
+      result = try await send(
+        CallRelay.typeIceServersRequest, requires: [.iceServers], members: JSONObject(), id: id,
+        from: ourDid)
+    } catch {
+      return .refused(.unavailable)
+    }
+    switch result {
+    case .replied(let type, let body):
+      guard type == CallRelay.typeIceServers, let grant = IceServersGrant.parse(body: body) else {
+        return .refused(.unavailable)
+      }
+      return .granted(grant)
+    case .nacked(let code, _):
+      return .refused(CallFailure.of(code))
+    case .notSent:
+      return .refused(.notSupported)
+    case .acked, .timedOut, .connectionLost:
+      return .refused(.unavailable)
+    }
+  }
+
+  public func release(usernames: [String], from ourDid: String?) async {
+    for username in usernames {
+      _ = try? await send(
+        CallRelay.typeIceServersRelease, requires: [.iceServers],
+        members: CallRelay.releaseMembers(username: username), id: nil, from: ourDid)
+    }
+  }
+
+  /// One control request, on the socket of the DID it is sent from: the mailbox's own link when
+  /// that DID is a mailbox, the main socket for any other. `id` is kept across the resends of one
+  /// signal on either, so the mediator's replay cache dedupes them. When the registry cannot say
+  /// whether `ourDid` is a mailbox nothing is written: the main socket is never the answer to a
+  /// DID that may belong to a mailbox.
+  private func send(
+    _ type: String, requires: Set<MediatorFeature>, members: JSONObject, id: String?,
+    from ourDid: String?
+  ) async throws -> ControlResult {
+    if let ourDid, let mailboxControl {
+      guard let mailbox = try await kind(of: ourDid) else { return .notSent(.notConnected) }
+      if mailbox {
+        guard await bringUpMailbox(ourDid) else { return .notSent(.notConnected) }
+        return try await mailboxControl.request(
+          whistleDid: ourDid, type: type, requires: requires, members: members, id: id,
+          timeout: AppConstants.Mediator.controlReplyTimeout
+        ).result
+      }
+    }
+    return try await client.request(type, requires: requires, members: members, id: id)
+  }
+
+  /// The ring token of `peer`, or nil when Navia is closed or cannot derive it.
+  private func ringToken(for peer: CallPeer) async -> Data? {
+    do {
+      return try await ringAuthority.ringToken(ownDid: peer.ourDid, peerDid: peer.peerDid)
+    } catch {
+      log.warning("Call ring token not derived: \(errorTypeName(error))")
+      return nil
+    }
+  }
+
+  /// Whether `ourDid` is a mailbox, or nil when the registry cannot say: a signal is then sent on
+  /// no socket, since the main socket is never the answer to a DID that may belong to a mailbox.
+  private func kind(of ourDid: String) async throws -> Bool? {
+    do {
+      return try await isMailbox(ourDid)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      log.warning(
+        "Nothing written for a call, the kind of its DID is unknown: \(errorTypeName(error))")
+      return nil
+    }
+  }
+
+  /// The JWE of the inner message, or nil when it could not be built or packed.
+  private func packInner(_ signal: CallSignal, peer: CallPeer) async -> String? {
+    guard let encoded = try? CallSignalCodec.encode(signal),
+      let body = try? JSONObject(parsing: encoded.body)
+    else { return nil }
+    var message = JSONObject()
+    message.put("id", newID())
+    message.put("type", encoded.type)
+    message.put("from", peer.ourDid)
+    message.put("to", JSONArray([peer.peerDid]))
+    message.put("body", body)
+    guard let plaintext = message.serialized() else { return nil }
+    do {
+      guard let mailbox = try await kind(of: peer.ourDid) else { return nil }
+      // The main socket's pack refuses a mailbox DID; its signals have a pack of their own
+      let packed: MediatorPack
+      if mailbox, let mailboxPacker {
+        packed = try await mailboxPacker.packMailboxPeerDirect(
+          plaintext, from: peer.ourDid, to: peer.peerDid)
+      } else {
+        packed = try await packer.packDirect(
+          plaintext, from: peer.ourDid, to: peer.peerDid, openNavia: false)
+      }
+      switch packed {
+      case .packed(let frame): return frame
+      case .naviaClosed: return nil
+      }
+    } catch is CancellationError {
+      return nil
+    } catch {
+      log.warning("Call signal not packed: \(errorTypeName(error))")
+      return nil
+    }
+  }
+}

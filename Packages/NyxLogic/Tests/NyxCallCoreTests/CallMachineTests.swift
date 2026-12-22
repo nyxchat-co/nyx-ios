@@ -1,0 +1,1139 @@
+import NyxCallProtocol
+import NyxDomain
+import Testing
+
+@testable import NyxCallCore
+
+/// Every row of the transition table of `docs/protocols/calls.md`, "State machine" that the machine
+/// owns, on a fake clock.
+struct CallMachineTests {
+  static let alice = CallPeer(
+    conversationID: "c1", ourDid: "did:peer:2.Ez6ours", peerDid: "did:peer:2.Ez6alice",
+    displayName: "Alice")
+  static let bob = CallPeer(
+    conversationID: "c2", ourDid: "did:peer:2.Ez6ours2", peerDid: "did:peer:2.Ez6bob",
+    displayName: "Bob")
+  static let grant = IceServersGrant(
+    servers: [TurnServer(urls: ["turns:t.example:5349"], username: "u1", credential: "c")],
+    ttlSeconds: 600)
+  static let ringId = "a0a1a2a3a4a5a6a7"
+  static let sdp = "v=0\r\na=ice-ufrag:Xy7q\r\n"
+  static let ids = [
+    "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
+  ]
+
+  /// A machine with a clock, a usable session, and a counter for the call ids it mints.
+  struct Rig {
+    var machine: CallMachine
+    var now: Int64 = 1_000
+
+    init(seen: [String: Bool] = [:], usable: Bool = true) {
+      let counter = Counter()
+      machine = CallMachine(seen: seen, makeCallID: { counter.next() })
+      _ = machine.handle(.sessionUsable(usable), now: 0)
+    }
+
+    @discardableResult
+    mutating func send(_ event: CallEvent, advance: Int64 = 0) -> [CallEffect] {
+      now += advance
+      return machine.handle(event, now: now)
+    }
+
+    var phase: CallPhase { machine.state.phase }
+  }
+
+  final class Counter: @unchecked Sendable {
+    private var index = 0
+    func next() -> String {
+      defer { index += 1 }
+      return CallMachineTests.ids[min(index, CallMachineTests.ids.count - 1)]
+    }
+  }
+
+  static func offer(_ callID: String, seq: Int64 = 1, media: Set<CallMedia> = [.audio])
+    -> CallSignal
+  {
+    CallSignal(callId: callID, seq: seq, payload: .offer(rev: 1, media: media, sdp: sdp))
+  }
+
+  static func sentSignals(_ effects: [CallEffect]) -> [CallSignal] {
+    effects.compactMap { if case .send(_, _, let signal) = $0 { signal } else { nil } }
+  }
+
+  static func token(of effects: [CallEffect]) -> Int? {
+    for effect in effects {
+      if case .requestIceServers(let token) = effect { return token }
+    }
+    return nil
+  }
+
+  static func sendToken(of effects: [CallEffect]) -> Int? {
+    for effect in effects {
+      if case .send(let token, _, _) = effect { return token }
+    }
+    return nil
+  }
+
+  static func op(of effects: [CallEffect]) -> Int? {
+    for effect in effects {
+      switch effect {
+      case .createOffer(_, let op, _, _, _), .createAnswer(_, let op, _, _, _, _),
+        .createRenegotiation(let op, _, _), .applyRenegotiation(let op, _):
+        return op
+      default: continue
+      }
+    }
+    return nil
+  }
+
+  /// Drives an outgoing call to `connecting`.
+  static func outgoingToConnecting(_ rig: inout Rig, media: Set<CallMedia> = [.audio]) {
+    var fx = rig.send(.start(peer: alice, media: media))
+    let grantToken = token(of: fx)!
+    fx = rig.send(.grantReceived(token: grantToken, grant: grant))
+    fx = rig.send(.localDescriptionReady(op: op(of: fx)!, sdp: sdp))
+    let callID = rig.machine.state.callID!
+    rig.send(
+      .signalReceived(
+        peer: alice,
+        signal: CallSignal(
+          callId: callID, seq: 1, payload: .answer(rev: 1, media: [.audio], sdp: sdp))))
+  }
+
+  // MARK: - Outgoing
+
+  @Test("an outgoing call goes preparing, offered, connecting, active and ends with a hangup")
+  func outgoingHappyPath() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio, .video]))
+    #expect(rig.phase == .preparing)
+    #expect(fx.contains(.startTimer(.grant, afterMs: CallConstants.grantWaitMs)))
+    let grantToken = Self.token(of: fx)!
+
+    fx = rig.send(.grantReceived(token: grantToken, grant: Self.grant))
+    #expect(fx.contains(.cancelTimer(.grant)))
+    guard
+      case .createOffer(let callID, let op, let media, let camera, _) = fx.first(where: {
+        if case .createOffer = $0 { true } else { false }
+      })!
+    else { return }
+    #expect(callID == Self.ids[0])
+    #expect(media == [.audio, .video])
+    #expect(camera)
+
+    fx = rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    #expect(rig.phase == .offered)
+    let offer = Self.sentSignals(fx).first!
+    #expect(offer.kind == .offer)
+    #expect(offer.seq == 1)
+    #expect(fx.contains(.startTimer(.ring, afterMs: 60_000)))
+
+    fx = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 1, payload: .answer(rev: 1, media: [.audio], sdp: Self.sdp))))
+    #expect(rig.phase == .connecting)
+    #expect(fx.contains(.applyRemoteAnswer(sdp: Self.sdp)))
+    #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
+    // Answered by voice: the callee's camera is off, ours stays on and the call stays a video call
+    #expect(rig.machine.state.media == [.audio, .video])
+    #expect(!rig.machine.state.remoteVideo)
+
+    fx = rig.send(.iceState(.connected), advance: 2_000)
+    #expect(rig.phase == .active)
+    #expect(fx.contains(.runStatsGuard))
+
+    fx = rig.send(.hangUp, advance: 5_000)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.outcome == .answered)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.hangup))
+    #expect(fx.contains(.releaseIceServers(usernames: ["u1"])))
+    #expect(fx.contains(.closeMedia))
+    let record = fx.compactMap { if case .file(let r) = $0 { r } else { nil } }.first
+    #expect(record?.connectedDurationMs == 5_000)
+    #expect(record?.outcome == .answered)
+    #expect(record?.media == [.audio, .video])
+  }
+
+  @Test("an unanswered offer ends as a timeout after 60 seconds and tells the callee")
+  func ringTimeout() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    var other = Rig()
+    var fx = other.send(.start(peer: Self.alice, media: [.audio]))
+    fx = other.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    other.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    fx = other.send(.timerFired(.ring), advance: 60_000)
+    #expect(other.phase == .ended)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.timeout))
+    #expect(other.machine.state.outcome == .missed)
+  }
+
+  @Test("no grant in time ends the call as failed with nothing queued")
+  func grantTimeout() {
+    var rig = Rig()
+    rig.send(.start(peer: Self.alice, media: [.audio]))
+    let fx = rig.send(.timerFired(.grant), advance: CallConstants.grantWaitMs)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.failure == .noGrant)
+    #expect(Self.sentSignals(fx).isEmpty)
+  }
+
+  @Test("a refused grant ends the call with the mediator's failure")
+  func grantRefused() {
+    var rig = Rig()
+    let token = Self.token(of: rig.send(.start(peer: Self.alice, media: [.audio])))!
+    rig.send(.grantRefused(token: token, failure: .unavailable))
+    #expect(rig.machine.state.outcome == .failed)
+    #expect(rig.machine.state.failure == .unavailable)
+  }
+
+  @Test("a NACKed offer ends failed and sends no end, a lost one cancels")
+  func relayFailure() {
+    for (queued, expectSend) in [(false, false), (true, true)] {
+      var rig = Rig()
+      var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+      fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+      fx = rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+      let token = Self.sendToken(of: fx)!
+      fx = rig.send(.relayFailed(token: token, failure: .notCallable, mayBeQueued: queued))
+      #expect(rig.machine.state.failure == .notCallable)
+      #expect(rig.phase == .ended)
+      #expect(Self.sentSignals(fx).isEmpty != expectSend)
+    }
+  }
+
+  @Test("the callee declining ends the outgoing call as declined")
+  func remoteDecline() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(callId: Self.ids[0], seq: 1, payload: .end(.declined))))
+    #expect(rig.machine.state.outcome == .declined)
+  }
+
+  // MARK: - Incoming
+
+  @Test("a fresh offer on a usable session rings named and accept answers it")
+  func incomingNamed() {
+    var rig = Rig()
+    let callID = "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"
+    var fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(callID, media: [.audio, .video]), ageMs: 1_840))
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.isNamed)
+    #expect(rig.machine.state.media == [.audio, .video])
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 48_160)))
+
+    fx = rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .accepting)
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    guard
+      case .createAnswer(_, let op, let offerSdp, _, let camera, _) = fx.first(where: {
+        if case .createAnswer = $0 { true } else { false }
+      })!
+    else { return }
+    #expect(offerSdp == Self.sdp)
+    #expect(!camera)
+    fx = rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    let answer = Self.sentSignals(fx).first!
+    #expect(answer.payload == .answer(rev: 1, media: [.audio], sdp: Self.sdp))
+    fx = rig.send(.relayAcked(token: Self.sendToken(of: fx)!))
+    #expect(rig.phase == .connecting)
+    #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
+  }
+
+  @Test("an offer at 50 seconds of age is filed as missed and never rings")
+  func staleOffer() {
+    var rig = Rig()
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 50_000))
+    #expect(rig.phase == .idle)
+    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
+    #expect(fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("a call id that was seen never rings again")
+  func seenOffer() {
+    var rig = Rig(seen: [Self.ids[0]: true])
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 10))
+    #expect(rig.phase == .idle)
+    #expect(fx.isEmpty)
+  }
+
+  @Test("an end for an unknown call is remembered, so its late offer is dropped")
+  func endBeforeOffer() {
+    var rig = Rig()
+    rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(callId: Self.ids[1], seq: 4, payload: .end(.cancelled))))
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 10))
+    #expect(fx.isEmpty)
+    #expect(rig.phase == .idle)
+  }
+
+  @Test("the fourth ring from one peer within two minutes is a silent missed call")
+  func ringSpam() {
+    var rig = Rig()
+    for index in 0..<3 {
+      let id = "00000000-0000-4000-8000-00000000010\(index)"
+      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(id), ageMs: 0), advance: 1_000)
+      #expect(rig.phase == .ringing)
+      rig.send(.decline)
+    }
+    let fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000199"), ageMs: 0),
+      advance: 1_000)
+    #expect(rig.phase == .ended)
+    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
+    #expect(!fx.contains { if case .notifyMissed = $0 { true } else { false } })
+  }
+
+  @Test("a decline on a named ring sends the end")
+  func declineSendsEnd() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    let fx = rig.send(.decline)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.declined))
+    #expect(rig.machine.state.outcome == .declined)
+  }
+
+  @Test("the busy action sends end busy")
+  func busy() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    let fx = rig.send(.declineBusy)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.busy))
+    #expect(rig.machine.state.outcome == .busy)
+  }
+
+  @Test("the caller's end on a ringing call files a missed call with a notification")
+  func remoteCancelWhileRinging() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    let fx = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(callId: Self.ids[0], seq: 2, payload: .end(.cancelled))))
+    #expect(rig.machine.state.outcome == .missed)
+    #expect(fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("an end elsewhere on a ringing call stops it with no missed call filed or posted")
+  func answeredOnAnotherDevice() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    let fx = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(callId: Self.ids[0], seq: 2, payload: .end(.elsewhere))))
+    #expect(rig.machine.state.phase == .ended)
+    #expect(rig.machine.state.endReason == .elsewhere)
+    #expect(!fx.contains { if case .file = $0 { true } else { false } })
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  // MARK: - Push-woken, no keys
+
+  @Test("a ring wake without keys rings generic until the local deadline, then it is missed")
+  func genericDeadline() {
+    var rig = Rig(usable: false)
+    var fx = rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    #expect(rig.phase == .pendingUnlock)
+    #expect(!rig.machine.state.isNamed)
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 40_000)))
+    fx = rig.send(.timerFired(.ringDeadline), advance: 40_000)
+    #expect(rig.machine.state.outcome == .missed)
+    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains { if case .file = $0 { true } else { false } })
+  }
+
+  @Test("a group call takes a generic ring that holds no offer, silently, rung or answered")
+  func groupTakesTheGenericRing() {
+    for answered in [false, true] {
+      var rig = Rig(usable: true)
+      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+      if answered { rig.send(.answerTapped) }
+      #expect(rig.machine.ringsGenerically)
+      let fx = rig.send(.ringTaken, advance: 2_000)
+      #expect(rig.phase == .idle)
+      #expect(fx.contains(.cancelTimer(.ringDeadline)))
+      #expect(!fx.contains { if case .file = $0 { true } else { false } })
+      #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    }
+
+    var rig = Rig(usable: true)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    #expect(!rig.machine.ringsGenerically)
+    rig.send(.ringTaken)
+    #expect(rig.phase == .ringing)
+  }
+
+  @Test("a decline on the generic ring sends nothing and files the offer after the PIN")
+  func genericDeclineThenDrain() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    let declineFx = rig.send(.decline, advance: 5_000)
+    #expect(Self.sentSignals(declineFx).isEmpty)
+    #expect(rig.machine.state.outcome == .declined)
+
+    // The PIN, the drain: an offer that was queued before the decline is filed and does not ring.
+    rig.send(.sessionUsable(true), advance: 10_000)
+    var fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 12_000),
+      advance: 1_000)
+    #expect(rig.phase == .ended)
+    #expect(
+      fx.contains { if case .file(let r) = $0 { r.outcome == .declined } else { false } })
+
+    // An offer queued after the decline rings normally.
+    fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 2_000))
+    #expect(rig.phase == .ringing)
+  }
+
+  @Test(
+    "a cancel ends the generic ring waiting on the PIN with no notice, and the offer drained later is filed missed",
+    arguments: [CallPhase.pendingUnlock, .unlocking])
+  func cancelEndsTheGenericRing(phase: CallPhase) {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    if phase == .unlocking { rig.send(.answerTapped) }
+    #expect(rig.phase == phase)
+
+    var fx = rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 2_000)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.outcome == .missed)
+    #expect(fx.contains(.ringFinished(id: Self.ringId)))
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+
+    rig.send(.sessionUsable(true), advance: 5_000)
+    fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 8_000),
+      advance: 1_000)
+    #expect(rig.phase == .ended)
+    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("a cancel of another ring, or one while an offer is fetched or rings, changes nothing")
+  func cancelIsIgnoredOutsideItsRing() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.ringCancelled(id: "b0b1b2b3b4b5b6b7", ageMs: 0))
+    #expect(rig.phase == .pendingUnlock)
+
+    var fetching = Rig(usable: true)
+    fetching.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    fetching.send(.answerTapped)
+    fetching.send(.pinSucceeded)
+    #expect(fetching.phase == .fetching)
+    fetching.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    #expect(fetching.phase == .fetching)
+
+    var ringing = Rig(usable: true)
+    ringing.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    ringing.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    #expect(ringing.phase == .ringing)
+  }
+
+  @Test("a cancel with no call in progress files the offer drained later missed, with no notice")
+  func cancelWhileAway() {
+    var rig = Rig(usable: true)
+    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 1_000)
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000),
+      advance: 1_000)
+    #expect(rig.phase == .idle)
+    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("a second push for a waiting ring keeps it until both are cancelled")
+  func twoPushesOneRing() {
+    var rig = Rig(usable: false)
+    let other = "b0b1b2b3b4b5b6b7"
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.ringWake(deadlineMs: 40_000, id: other))
+
+    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    #expect(rig.phase == .pendingUnlock)
+
+    let fx = rig.send(.ringCancelled(id: other, ageMs: 0))
+    #expect(rig.phase == .ended)
+    #expect(fx.contains(.ringFinished(id: other)))
+  }
+
+  @Test("an offer of a cancelled call is filed missed while the redial's live offer still rings")
+  func redialAfterCancel() {
+    var rig = Rig(usable: false)
+    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 1_000)
+    let second = "b0b1b2b3b4b5b6b7"
+    rig.send(.ringWake(deadlineMs: 40_000, id: second), advance: 4_000)
+    rig.send(.answerTapped)
+    rig.send(.sessionUsable(true))
+    rig.send(.pinSucceeded)
+    #expect(rig.phase == .fetching)
+
+    // The first call's offer was queued before the cancel, the redial's after it.
+    var fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 6_000),
+      advance: 1_000)
+    #expect(rig.phase == .fetching)
+    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
+
+    fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
+    #expect(rig.phase == .accepting)
+  }
+
+  @Test("a cancel read late dates its mark from when it happened, so a newer offer rings")
+  func cancelKeepsItsAge() {
+    var rig = Rig(usable: true)
+    rig.send(.ringCancelled(id: Self.ringId, ageMs: 30_000), advance: 40_000)
+
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 10_000))
+    #expect(rig.phase == .ringing)
+    #expect(!fx.contains { if case .file = $0 { true } else { false } })
+  }
+
+  @Test("every way a push ring ends records its id once")
+  func endedRingIsRecorded() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    let fx = rig.send(.timerFired(.ringDeadline), advance: 40_000)
+    #expect(fx.filter { $0 == .ringFinished(id: Self.ringId) }.count == 1)
+  }
+
+  @Test("answering a generic ring needs the PIN, then drains and rings the first fresh offer")
+  func genericAnswerFlow() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    var fx = rig.send(.answerTapped)
+    #expect(rig.phase == .unlocking)
+    #expect(fx.contains(.requestPin))
+
+    rig.send(.sessionUsable(true))
+    fx = rig.send(.pinSucceeded)
+    #expect(rig.phase == .fetching)
+    #expect(fx.contains(.drain))
+    #expect(fx.contains(.startTimer(.fetching, afterMs: 15_000)))
+
+    fx = rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000))
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.isNamed)
+
+    // A second fresh offer from someone else is call waiting.
+    rig.send(
+      .offerReceived(
+        peer: Self.bob, signal: Self.offer("00000000-0000-4000-8000-000000000555"), ageMs: 100))
+    #expect(rig.machine.state.waiting?.peer == Self.bob)
+  }
+
+  @Test("a PIN that Answer asked for answers the call with audio, from a held offer")
+  func pinFromAnswerAnswers() {
+    var rig = Rig(usable: true)
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(Self.ids[0], media: [.audio, .video]), ageMs: 0))
+    rig.send(.sessionUsable(false))
+    #expect(rig.phase == .pendingUnlock)
+    let asked = rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .unlocking)
+    #expect(asked.contains(.requestPin))
+
+    rig.send(.sessionUsable(true))
+    let fx = rig.send(.pinSucceeded)
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.isNamed)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("a PIN that Answer asked for answers the call once the fetched offer arrives")
+  func pinFromAnswerAnswersAfterFetch() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.accept(media: [.audio]))
+    rig.send(.sessionUsable(true))
+    rig.send(.pinSucceeded)
+    #expect(rig.phase == .fetching)
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    #expect(rig.phase == .accepting)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("CallKit's Answer on a named ring accepts with audio only")
+  func systemAnswerOnNamedRing() {
+    var rig = Rig(usable: true)
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(Self.ids[0], media: [.audio, .video]), ageMs: 0))
+    let fx = rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .accepting)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("CallKit's Answer on an unnamed ring with a usable session answers it")
+  func systemAnswerOnUnnamedRing() {
+    var rig = Rig(usable: false)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    rig.send(.sessionUsable(true))
+    #expect(rig.phase == .ringing)
+    #expect(!rig.machine.state.isNamed)
+    let fx = rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .accepting)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("CallKit's Answer on a pending ring with a usable session answers the fetched offer")
+  func systemAnswerOnPendingRing() {
+    var rig = Rig(usable: true)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .fetching)
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    #expect(rig.phase == .accepting)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("CallKit's Answer answers the call after the PIN")
+  func systemAnswerAfterPin() {
+    var rig = Rig(usable: true)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    rig.send(.sessionUsable(false))
+    rig.send(.accept(media: [.audio]))
+    rig.send(.sessionUsable(true))
+    let fx = rig.send(.pinSucceeded)
+    #expect(rig.phase == .accepting)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("answering a generic ring with a usable session skips the PIN")
+  func genericAnswerNoPin() {
+    var rig = Rig(usable: true)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    let fx = rig.send(.answerTapped)
+    #expect(rig.phase == .fetching)
+    #expect(fx.contains(.drain))
+  }
+
+  @Test("nothing arriving within 15 seconds of the drain ends the call as missed")
+  func fetchingTimeout() {
+    var rig = Rig(usable: true)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.answerTapped)
+    rig.send(.timerFired(.fetching), advance: 15_000)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.outcome == .missed)
+  }
+
+  @Test("a fresh offer over a live socket continues a generic ring as a named one")
+  func offerDuringGenericRing() {
+    var rig = Rig(usable: true)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 500))
+    #expect(rig.phase == .ringing)
+  }
+
+  @Test("the session closing drops a ringing call back to the generic ring and keeps its offer")
+  func lockWhileRinging() {
+    var rig = Rig(usable: true)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    rig.send(.sessionUsable(false))
+    #expect(rig.phase == .pendingUnlock)
+    rig.send(.answerTapped)
+    #expect(rig.phase == .unlocking)
+    rig.send(.sessionUsable(true))
+    rig.send(.pinSucceeded)
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.isNamed)
+    #expect(rig.machine.state.peer == Self.alice)
+  }
+
+  @Test("the local ring deadline follows the push age and clamps")
+  func ringDeadline() {
+    #expect(CallRingDeadline.ms(pushAgeMs: nil) == 40_000)
+    #expect(CallRingDeadline.ms(pushAgeMs: 0) == 50_000)
+    #expect(CallRingDeadline.ms(pushAgeMs: 4_000) == 46_000)
+    #expect(CallRingDeadline.ms(pushAgeMs: 90_000) == 10_000)
+    #expect(CallRingDeadline.ms(pushAgeMs: -5_000) == 50_000)
+  }
+
+  // MARK: - Glare
+
+  @Test("simultaneous offers: the lower call id keeps its call and sends nothing")
+  func glareWinner() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    // Our id is 0...01; theirs is higher.
+    fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer("ffffffff-ffff-4fff-8fff-ffffffffffff"), ageMs: 100))
+    #expect(rig.phase == .offered)
+    #expect(Self.sentSignals(fx).isEmpty)
+  }
+
+  @Test("simultaneous offers: the loser ends with glare and answers at once")
+  func glareLoser() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    let winning = "00000000-0000-4000-8000-000000000000"
+    fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(winning), ageMs: 100))
+    #expect(Self.sentSignals(fx).first?.payload == .end(.glare))
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.callID == winning)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  // MARK: - Call waiting
+
+  @Test("a second offer during a call waits, and End and answer takes it")
+  func callWaiting() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    rig.send(
+      .offerReceived(
+        peer: Self.bob, signal: Self.offer("00000000-0000-4000-8000-000000000555"), ageMs: 10))
+    #expect(rig.machine.state.waiting?.peer == Self.bob)
+    #expect(rig.phase == .active)
+
+    let fx = rig.send(.endAndAnswerWaiting)
+    #expect(fx.contains(.closeMedia))
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.peer == Self.bob)
+    #expect(Self.token(of: fx) != nil)
+  }
+
+  @Test("declining the waiting call sends end declined and leaves the call alone")
+  func declineWaiting() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    rig.send(
+      .offerReceived(
+        peer: Self.bob, signal: Self.offer("00000000-0000-4000-8000-000000000555"), ageMs: 10))
+    let fx = rig.send(.declineWaiting)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.declined))
+    #expect(rig.machine.state.waiting == nil)
+    #expect(rig.phase == .active)
+  }
+
+  // MARK: - Media
+
+  @Test("ice before the remote description is buffered, and a stale ufrag is dropped")
+  func iceBuffering() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    let callID = rig.machine.state.callID!
+    let candidate = CallCandidate(candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0)
+    var early = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 1,
+          payload: .ice(ufrag: "Xy7q", candidates: [candidate], complete: false))))
+    #expect(early.isEmpty)
+    early = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 2, payload: .answer(rev: 1, media: [.audio], sdp: Self.sdp))))
+    #expect(
+      early.contains(.addRemoteCandidates(ufrag: "Xy7q", candidates: [candidate], complete: false)))
+    let stale = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 3,
+          payload: .ice(ufrag: "other", candidates: [candidate], complete: false))))
+    #expect(stale.isEmpty)
+  }
+
+  @Test("a redelivered seq is dropped")
+  func duplicateSeq() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let callID = rig.machine.state.callID!
+    let candidate = CallCandidate(candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0)
+    let signal = CallSignal(
+      callId: callID, seq: 5, payload: .ice(ufrag: "Xy7q", candidates: [candidate], complete: false)
+    )
+    #expect(!rig.send(.signalReceived(peer: Self.alice, signal: signal)).isEmpty)
+    #expect(rig.send(.signalReceived(peer: Self.alice, signal: signal)).isEmpty)
+  }
+
+  @Test("disconnected for three seconds restarts ICE, and three restarts in a minute fail the call")
+  func reconnectLimits() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    for _ in 0..<3 {
+      var fx = rig.send(.iceState(.disconnected))
+      #expect(fx.contains(.startTimer(.disconnected, afterMs: 3_000)))
+      fx = rig.send(.timerFired(.disconnected), advance: 3_000)
+      #expect(rig.phase == .reconnecting)
+      #expect(fx.contains(.startTimer(.reconnecting, afterMs: 30_000)))
+      rig.send(.iceState(.connected), advance: 1_000)
+      #expect(rig.phase == .active)
+    }
+    rig.send(.iceState(.failed), advance: 1_000)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.outcome == .failed)
+  }
+
+  @Test("thirty seconds without a connection ends the call as failed and says so")
+  func reconnectTimeout() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    rig.send(.iceState(.failed))
+    let fx = rig.send(.timerFired(.reconnecting), advance: 30_000)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.failed))
+    #expect(rig.machine.state.outcome == .failed)
+  }
+
+  @Test("a failed relay guard ends the call")
+  func statsGuardFails() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let fx = rig.send(.statsGuard(passed: false))
+    #expect(Self.sentSignals(fx).first?.payload == .end(.failed))
+    #expect(rig.phase == .ended)
+  }
+
+  @Test("the connect timer fails a call that never connects")
+  func connectTimeout() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    let fx = rig.send(.timerFired(.connect), advance: 20_000)
+    #expect(Self.sentSignals(fx).first?.payload == .end(.failed))
+  }
+
+  @Test("the TURN credentials are refreshed, ICE restarts and the old username is released")
+  func turnRefresh() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    var fx = rig.send(.timerFired(.turnRefresh), advance: 480_000)
+    let token = Self.token(of: fx)!
+    let fresh = IceServersGrant(
+      servers: [TurnServer(urls: ["turns:t.example:5349"], username: "u2", credential: "c2")],
+      ttlSeconds: 600)
+    fx = rig.send(.grantReceived(token: token, grant: fresh))
+    #expect(fx.contains(.updateTurnServers(fresh)))
+    #expect(Self.op(of: fx) != nil)
+    #expect(fx.contains(.releaseIceServers(usernames: ["u1"])))
+    #expect(fx.contains(.startTimer(.turnRefresh, afterMs: 480_000)))
+  }
+
+  @Test("a renegotiate with a newer rev is applied and answered, an older one is dropped")
+  func renegotiate() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let callID = rig.machine.state.callID!
+    let applied = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 7,
+          payload: .renegotiate(rev: 2, reason: .iceRestart, media: [.audio], sdp: Self.sdp))))
+    let op = Self.op(of: applied)!
+    let answer = rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    #expect(
+      Self.sentSignals(answer).first?.payload == .answer(rev: 2, media: [.audio], sdp: Self.sdp))
+    let stale = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 8,
+          payload: .renegotiate(rev: 2, reason: .media, media: [.audio], sdp: Self.sdp))))
+    #expect(stale.isEmpty)
+    #expect(rig.machine.state.media == [.audio])
+    rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: callID, seq: 9,
+          payload: .renegotiate(rev: 3, reason: .media, media: [.audio, .video], sdp: Self.sdp))))
+    // The peer's camera turned an audio call into a video call, ours stays off
+    #expect(rig.machine.state.media == [.audio, .video])
+    #expect(rig.machine.state.remoteVideo)
+  }
+
+  @Test("a call to a second peer is refused while one is going on")
+  func oneCallAtATime() {
+    var rig = Rig()
+    rig.send(.start(peer: Self.alice, media: [.audio]))
+    let fx = rig.send(.start(peer: Self.bob, media: [.audio]))
+    #expect(fx.isEmpty)
+    #expect(rig.machine.state.peer == Self.alice)
+  }
+
+  // MARK: - Review fixes
+
+  private static func isFile(_ effect: CallEffect, _ outcome: CallOutcome) -> Bool {
+    if case .file(let record) = effect { record.outcome == outcome } else { false }
+  }
+
+  @Test("a call that ends after the lock is filed at the next usable session")
+  func endedAfterLockIsFiledLater() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    rig.send(.sessionUsable(false))
+    #expect(!rig.machine.state.isNamed)
+
+    let ended = rig.send(.hangUp, advance: 5_000)
+    #expect(!ended.contains { if case .file = $0 { true } else { false } })
+    #expect(!ended.contains { if case .markSeen = $0 { true } else { false } })
+
+    let reopened = rig.send(.sessionUsable(true))
+    #expect(reopened.contains { Self.isFile($0, .answered) })
+    #expect(reopened.contains(.markSeen(callID: Self.ids[0], ended: true)))
+  }
+
+  @Test("a call that begins files an in-progress row, which its end replaces")
+  func inProgressRow() {
+    var rig = Rig()
+    let started = rig.send(.start(peer: Self.alice, media: [.audio]))
+    #expect(started.contains { Self.isFile($0, .inProgress) })
+    let ended = rig.send(.hangUp, advance: 1_000)
+    #expect(ended.contains { Self.isFile($0, .cancelled) })
+  }
+
+  @Test("a failed TURN refresh is asked again after a pause and when the socket is back, once")
+  func turnRefreshRetry() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    var fx = rig.send(.timerFired(.turnRefresh), advance: 480_000)
+    let token = Self.token(of: fx)!
+
+    fx = rig.send(.grantRefused(token: token, failure: .unavailable))
+    #expect(fx.contains(.startTimer(.turnRefresh, afterMs: CallConstants.turnRefreshRetryMs)))
+
+    // The socket coming back asks at once and cancels the pause
+    fx = rig.send(.socketAuthenticated)
+    #expect(Self.token(of: fx) != nil)
+    #expect(fx.contains(.cancelTimer(.turnRefresh)))
+
+    // A second trigger while that request is out asks for nothing more
+    fx = rig.send(.timerFired(.turnRefresh))
+    #expect(Self.token(of: fx) == nil)
+  }
+
+  @Test("an engine that refuses the refreshed servers makes the refresh be retried")
+  func turnServersRejected() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let fx = rig.send(.turnServersRejected)
+    #expect(fx.contains(.startTimer(.turnRefresh, afterMs: CallConstants.turnRefreshRetryMs)))
+  }
+
+  @Test("an ICE restart without a reconnecting phase checks the relay again once connected")
+  func guardAfterRefreshRestart() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    var fx = rig.send(.timerFired(.turnRefresh), advance: 480_000)
+    let token = Self.token(of: fx)!
+    rig.send(.grantReceived(token: token, grant: Self.grant))
+    fx = rig.send(.iceState(.connected))
+    #expect(fx.contains(.runStatsGuard))
+    fx = rig.send(.iceState(.connected))
+    #expect(!fx.contains(.runStatsGuard))
+  }
+
+  @Test("a stale offer ends the push-woken ring at once, announced once")
+  func staleOfferEndsTheGenericRing() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.sessionUsable(true))
+    rig.send(.answerTapped)
+    #expect(rig.phase == .fetching)
+
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_000))
+    #expect(rig.phase == .ended)
+    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+    #expect(fx.filter { Self.isFile($0, .missed) }.count == 1)
+  }
+
+  @Test("a stale offer ends a generic ring that waits for the PIN")
+  func staleOfferEndsPendingUnlock() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_000))
+    #expect(rig.phase == .ended)
+    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+  }
+
+  @Test("a spam offer ends the push-woken ring without a second notification")
+  func spamOfferEndsTheGenericRing() {
+    var rig = Rig()
+    for index in 0..<3 {
+      let id = "00000000-0000-4000-8000-00000000010\(index)"
+      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(id), ageMs: 0), advance: 100)
+      rig.send(.decline)
+    }
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    let fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000200"), ageMs: 0))
+    #expect(rig.phase == .ended)
+    #expect(!fx.contains { if case .notifyMissed = $0 { true } else { false } })
+  }
+
+  @Test("turning the camera on in an audio call renegotiates, and starts it once answered")
+  func videoUpgrade() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    var fx = rig.send(.cameraToggled(true))
+    guard
+      let op = fx.compactMap({ effect -> Int? in
+        if case .createRenegotiation(let op, .media, let media) = effect, media.contains(.video) {
+          op
+        } else {
+          nil
+        }
+      }).first
+    else {
+      Issue.record("no media renegotiation")
+      return
+    }
+    #expect(!fx.contains(.setCameraEnabled(true)))
+
+    fx = rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    #expect(
+      Self.sentSignals(fx).first.map {
+        if case .renegotiate(2, .media, _, _) = $0.payload { true } else { false }
+      } == true)
+
+    fx = rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: rig.machine.state.callID!, seq: 9,
+          payload: .answer(rev: 2, media: [.audio, .video], sdp: Self.sdp))))
+    #expect(fx.contains(.setCameraEnabled(true)))
+  }
+
+  @Test("the presentation turns generic when the session closes and named again when it opens")
+  func presentationFollowsTheSession() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    #expect(rig.machine.state.isNamed)
+    rig.send(.sessionUsable(false))
+    #expect(!rig.machine.state.isNamed)
+    rig.send(.sessionUsable(true))
+    #expect(rig.machine.state.isNamed)
+  }
+
+  @Test("a stale offer ends a generic ring that holds an offer, filed and announced once")
+  func staleOfferEndsGenericRinging() {
+    var rig = Rig(usable: false)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    #expect(rig.phase == .ringing)
+    #expect(!rig.machine.state.isNamed)
+
+    let fx = rig.send(
+      .offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 60_000))
+    #expect(rig.phase == .ended)
+    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+  }
+
+  @Test(
+    "the ended call keeps its peer and its name, also after a push ring resolved its offer and the session closed"
+  )
+  func endedKeepsThePeer() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.answerTapped)
+    rig.send(.sessionUsable(true))
+    rig.send(.pinSucceeded)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000))
+    #expect(rig.phase == .accepting)
+
+    rig.send(.hangUp)
+    rig.send(.sessionUsable(false))
+
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.state.peer == Self.alice)
+    #expect(rig.machine.state.isNamed)
+  }
+
+  // MARK: - Screen share
+
+  private static func screenShare(_ seq: Int64, _ sharing: Bool) -> CallEvent {
+    .signalReceived(
+      peer: alice,
+      signal: CallSignal(callId: ids[0], seq: seq, payload: .screenShare(sharing: sharing)))
+  }
+
+  @Test("the peer's screen share shows while it says so, and a repeated seq changes nothing")
+  func peerScreenShare() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+
+    rig.send(Self.screenShare(2, true))
+    #expect(rig.machine.state.remoteScreenSharing)
+
+    rig.send(Self.screenShare(2, false))
+    #expect(rig.machine.state.remoteScreenSharing)
+
+    rig.send(Self.screenShare(3, false))
+    #expect(!rig.machine.state.remoteScreenSharing)
+  }
+
+  @Test("a screen share that arrives after a newer one is dropped")
+  func screenShareOutOfOrder() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+
+    rig.send(Self.screenShare(5, false))
+    rig.send(Self.screenShare(4, true))
+    #expect(!rig.machine.state.remoteScreenSharing)
+  }
+
+  @Test("a screen share before the call is engaged changes nothing")
+  func screenShareBeforeEngaged() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    #expect(rig.phase == .offered)
+
+    rig.send(Self.screenShare(2, true))
+
+    #expect(!rig.machine.state.remoteScreenSharing)
+  }
+}

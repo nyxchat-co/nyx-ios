@@ -1,0 +1,82 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxProtocol
+
+/// What the main device does for a linked device that asks it to make a root (navia's
+/// `docs/protocol.md`, 7.7, `ask`): its own use cases, unchanged. `take-code` runs the
+/// one-time code request without its screen (`RequestWithCodeUseCase`), or, when its `code` is the
+/// text of a contact's QR code or invite link, the scan without its modal (`RequestWithScanUseCase`).
+public struct AccountRootOps: RootOps {
+  private let invites: any InviteRepository
+  private let users: any UserRepository
+  private let createGroupUseCase: CreateGroupUseCase
+  private let sendInvite: SendGroupInviteUseCase
+  private let acceptInvite: AcceptGroupInviteUseCase
+  private let messages: any MessageRepository
+  private let requestWithCode: RequestWithCodeUseCase
+  private let requestWithScan: RequestWithScanUseCase?
+  private let historyServer: HistoryServer
+  private let log = NyxLog(.chat)
+
+  public init(
+    invites: any InviteRepository, users: any UserRepository, createGroup: CreateGroupUseCase,
+    sendInvite: SendGroupInviteUseCase, acceptInvite: AcceptGroupInviteUseCase,
+    messages: any MessageRepository, requestWithCode: RequestWithCodeUseCase,
+    requestWithScan: RequestWithScanUseCase? = nil, historyServer: HistoryServer
+  ) {
+    self.requestWithScan = requestWithScan
+    self.invites = invites
+    self.users = users
+    self.createGroupUseCase = createGroup
+    self.sendInvite = sendInvite
+    self.acceptInvite = acceptInvite
+    self.messages = messages
+    self.requestWithCode = requestWithCode
+    self.historyServer = historyServer
+  }
+
+  public func showCode() async -> String? {
+    let name = (try? await users.getCurrentUser())?.displayName ?? ""
+    guard case .success(let code) = await invites.generateInviteLink(contactName: name) else {
+      return nil
+    }
+    return code
+  }
+
+  /// A contact's QR code or invite link starts a scan of it; anything else is read as a word code.
+  public func takeCode(_ code: String) async -> TakeCodeOutcome {
+    guard let name = (try? await users.getCurrentUser())?.displayName else { return .failed }
+    let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let qr = InviteLinkCodec.decode(text) ?? (text.hasPrefix("{") ? text : nil) {
+      return await requestWithScan?(qr, ownName: name) ?? .failed
+    }
+    return await requestWithCode(code, ownName: name).map(TakeCodeOutcome.sent) ?? .failed
+  }
+
+  public func history() async -> String? { await historyServer.open() }
+
+  public func createGroup(name: String, members: [String]) async -> String? {
+    guard case .success(let group) = await createGroupUseCase(groupName: name) else { return nil }
+    for member in members {
+      do {
+        guard let chat = try await messages.findConversationByParticipantDid(member) else {
+          continue
+        }
+        _ = await sendInvite(
+          groupId: group.id, contactPairwiseDid: member, contactName: chat.name ?? "")
+      } catch {
+        log.warning(
+          "A group invite for a linked device's group was not sent: \(errorTypeName(error))")
+      }
+    }
+    return group.id
+  }
+
+  public func acceptGroup(_ groupId: String) async -> Bool {
+    guard let result = try? await acceptInvite(inviteId: groupId), case .success = result else {
+      return false
+    }
+    return true
+  }
+}

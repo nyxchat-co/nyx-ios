@@ -1,0 +1,339 @@
+[
+  {
+    "name": "bold",
+    "input": "*hi*",
+    "text": "hi",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
+    "name": "italic",
+    "input": "a _b_ c",
+    "text": "a b c",
+    "spans": [
+      {
+        "style": "italic",
+        "start": 2,
+        "end": 3
+      }
+    ]
+  },
+  {
+    "name": "strike",
+    "input": "~x~ y",
+    "text": "x y",
+    "spans": [
+      {
+        "style": "strike",
+        "start": 0,
+        "end": 1
+      }
+    ]
+  },
+  {
+    "name": "mono",
+    "input": "`code`",
+    "text": "code",
+    "spans": [
+      {
+        "style": "mono",
+        "start": 0,
+        "end": 4
+      }
+    ]
+  },
+  {
+    "name": "snake_case_words",
+    "input": "snake_case_words",
+    "text": "snake_case_words",
+    "spans": []
+  },
+  {
+    "name": "2*3*4",
+    "input": "2*3*4",
+    "text": "2*3*4",
+    "spans": []
+  },
+  {
+    "name": "url with underscores is not parsed",
+    "input": "go https://a.example/_x_ now",
+    "links": [
+      [
+        3,
+        24
+      ]
+    ],
+    "text": "go https://a.example/_x_ now",
+    "spans": []
+  },
+  {
+    "name": "emoji before and after",
+    "input": "😀 *hi* 😀",
+    "text": "😀 hi 😀",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 3,
+        "end": 5
+      }
+    ]
+  },
+  {
+    "name": "emoji as content",
+    "input": "*😀*",
+    "text": "😀",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
+    "name": "rtl",
+    "input": "*שלום* עולם",
+    "text": "שלום עולם",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 4
+      }
+    ]
+  },
+  {
+    "name": "unmatched opener",
+    "input": "*hi",
+    "text": "*hi",
+    "spans": []
+  },
+  {
+    "name": "space after opener",
+    "input": "* hi *",
+    "text": "* hi *",
+    "spans": []
+  },
+  {
+    "name": "letter before opener",
+    "input": "x*hi*",
+    "text": "x*hi*",
+    "spans": []
+  },
+  {
+    "name": "letter after closer",
+    "input": "*hi*s",
+    "text": "*hi*s",
+    "spans": []
+  },
+  {
+    "name": "empty markers",
+    "input": "** ``",
+    "text": "** ``",
+    "spans": []
+  },
+  {
+    "name": "mono suppresses inner markers",
+    "input": "`*a* _b_`",
+    "text": "*a* _b_",
+    "spans": [
+      {
+        "style": "mono",
+        "start": 0,
+        "end": 7
+      }
+    ]
+  },
+  {
+    "name": "nested bold and italic",
+    "input": "*bold _both_*",
+    "text": "bold both",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 9
+      },
+      {
+        "style": "italic",
+        "start": 5,
+        "end": 9
+      }
+    ]
+  },
+  {
+    "name": "single-line marker stops at a line break",
+    "input": "*a\nb*",
+    "text": "*a\nb*",
+    "spans": []
+  },
+  {
+    "name": "punctuation is a boundary",
+    "input": "(*hi*),",
+    "text": "(hi),",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 1,
+        "end": 3
+      }
+    ]
+  },
+  {
+    "name": "two spans",
+    "input": "*a* and ~b~",
+    "text": "a and b",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 1
+      },
+      {
+        "style": "strike",
+        "start": 6,
+        "end": 7
+      }
+    ]
+  },
+  {
+    "name": "two monos",
+    "input": "a `b` `c`",
+    "text": "a b c",
+    "spans": [
+      {
+        "style": "mono",
+        "start": 2,
+        "end": 3
+      },
+      {
+        "style": "mono",
+        "start": 4,
+        "end": 5
+      }
+    ]
+  },
+  {
+    "name": "block spans lines",
+    "input": "```\nline *x*\n```",
+    "text": "\nline *x*\n",
+    "spans": [
+      {
+        "style": "block",
+        "start": 0,
+        "end": 10
+      }
+    ]
+  },
+  {
+    "name": "unmatched block",
+    "input": "```abc",
+    "text": "```abc",
+    "spans": []
+  },
+  {
+    "name": "link inside bold",
+    "input": "*see https://a.example/x_y now*",
+    "links": [
+      [
+        5,
+        26
+      ]
+    ],
+    "text": "see https://a.example/x_y now",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 29
+      }
+    ]
+  },
+  {
+    "name": "marker next to a link edge",
+    "input": "*x a.com*/b.com",
+    "links": [
+      [
+        3,
+        8
+      ],
+      [
+        10,
+        15
+      ]
+    ],
+    "text": "*x a.com*/b.com",
+    "spans": []
+  },
+  {
+    "name": "combining mark is not a letter",
+    "input": "नमस्ते*x*",
+    "text": "नमस्तेx",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 6,
+        "end": 7
+      }
+    ]
+  },
+  {
+    "name": "mono stops at a line break",
+    "input": "`a\nb`",
+    "text": "`a\nb`",
+    "spans": []
+  },
+  {
+    "name": "opaque mention keeps bold around it",
+    "input": "*@Bob*",
+    "opaque": [
+      [
+        1,
+        5
+      ]
+    ],
+    "text": "@Bob",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 4
+      }
+    ]
+  },
+  {
+    "name": "opaque mention blocks markers inside",
+    "input": "@_bob_ x",
+    "opaque": [
+      [
+        0,
+        6
+      ]
+    ],
+    "text": "@_bob_ x",
+    "spans": []
+  },
+  {
+    "name": "opaque mention ends the bold right after it",
+    "input": "*hi @Bob* x",
+    "opaque": [
+      [
+        4,
+        8
+      ]
+    ],
+    "text": "hi @Bob x",
+    "spans": [
+      {
+        "style": "bold",
+        "start": 0,
+        "end": 7
+      }
+    ]
+  }
+]

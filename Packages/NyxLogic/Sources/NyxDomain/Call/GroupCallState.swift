@@ -1,0 +1,118 @@
+import Foundation
+
+public enum GroupCallPhase: Sendable, Equatable {
+  case idle
+  case joining
+  case active
+  case reconnecting
+  case ended
+}
+
+/// Why a group call did not start or did not go on. The screen maps each case to a string.
+public enum GroupCallFailure: Sendable, Equatable {
+  /// The room is unknown or expired, or the call has ended.
+  case gone
+  /// The group's call needs a subscription the account does not have.
+  case needsSubscription
+  /// No route to the mediator or the media server, or the kill switch is on.
+  case unavailable
+  /// A TURN relay was not the path of the media, so nothing was sent.
+  case relayRequired
+  /// The media connection broke and did not recover.
+  case connectionLost
+}
+
+/// One tile of the call: a participant whose pid was proven to belong to `memberDid` by a message
+/// that opened in that member's ratchet session. The name is empty for a member whose profile is
+/// not known yet.
+public struct GroupCallParticipant: Sendable, Equatable, Identifiable {
+  public var id: String { pid }
+  public let pid: String
+  public let memberDid: String
+  public let name: String
+  public let avatar: String?
+  public let muted: Bool
+  public let camera: Bool
+  public let speaking: Bool
+
+  public init(
+    pid: String, memberDid: String, name: String, avatar: String?, muted: Bool, camera: Bool,
+    speaking: Bool
+  ) {
+    self.pid = pid
+    self.memberDid = memberDid
+    self.name = name
+    self.avatar = avatar
+    self.muted = muted
+    self.camera = camera
+    self.speaking = speaking
+  }
+}
+
+public struct GroupCallControls: Sendable, Equatable {
+  public var muted: Bool
+  public var camera: Bool
+
+  public init(muted: Bool = false, camera: Bool = false) {
+    self.muted = muted
+    self.camera = camera
+  }
+}
+
+/// What the group call screen shows. It is the whole contract between the call runtime and the UI.
+public struct GroupCallState: Sendable, Equatable {
+  public var phase: GroupCallPhase
+  public var callId: String
+  public var groupId: String
+  public var participants: [GroupCallParticipant]
+  public var controls: GroupCallControls
+  public var failure: GroupCallFailure?
+  /// The pseudonym of the participant whose screen is shown large, nil when none shares. At most
+  /// one does: a new sharer replaces the old.
+  public var screenSharer: String?
+
+  public init(
+    phase: GroupCallPhase = .idle, callId: String = "", groupId: String = "",
+    participants: [GroupCallParticipant] = [], controls: GroupCallControls = GroupCallControls(),
+    failure: GroupCallFailure? = nil, screenSharer: String? = nil
+  ) {
+    self.phase = phase
+    self.callId = callId
+    self.groupId = groupId
+    self.participants = participants
+    self.controls = controls
+    self.failure = failure
+    self.screenSharer = screenSharer
+  }
+}
+
+/// How asking to start or join ended, before any media.
+public enum GroupCallEntry: Sendable, Equatable {
+  case started(callId: String)
+  /// Medium and Maximum show their IP warning first; ask again with `warned: true`.
+  case needsIpWarning
+  case failed(GroupCallFailure)
+}
+
+/// What the UI asks of the group call runtime, and what it observes.
+public protocol GroupCallsFacade: Sendable {
+  /// The state of the call in progress, the current one first.
+  func observeState() -> AsyncStream<GroupCallState>
+
+  /// The live call of a group that can be joined, or nil: nothing was announced, it has ended, or
+  /// the group is not callable now (`gcall/1` not offered).
+  func observeJoinable(groupId: String) -> AsyncStream<GroupCall?>
+
+  /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
+  func openCall(groupId: String) async -> String?
+  func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
+  func join(callId: String, warned: Bool) async -> GroupCallEntry
+  func hangUp() async
+  func setMuted(_ muted: Bool) async
+  func setCamera(_ on: Bool) async
+  func flipCamera() async
+}
+
+extension GroupCallsFacade {
+  public func openCall(groupId: String) async -> String? { nil }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0002",
+  "type": "https://didcomm.org/navia/1.0/call-relay",
+  "from": "did:peer:2.Ez6LSsocket",
+  "to": [
+    "did:peer:2.Ez6LSmediator"
+  ],
+  "body": {
+    "session": "session-nonce-from-the-AUTH-ACK",
+    "next": "did:peer:2.Ez6LSpeer",
+    "auth": "dB0Z2rNksomqd-4DJPlaUZWOLHsu-X4w2x8OTAha55U",
+    "ttl_s": 30,
+    "json": {
+      "protected": "eyJhbGciOiJFQ0RILTFQVStBMjU2S1ciLCJlbmMiOiJBMjU2Q0JDLUhTNTEyIn0",
+      "recipients": [
+        {
+          "header": {
+            "kid": "did:peer:2.Ez6LSpeer#key-1"
+          },
+          "encrypted_key": "AAAA"
+        }
+      ],
+      "iv": "BBBB",
+      "ciphertext": "CCCC",
+      "tag": "DDDD"
+    }
+  }
+}

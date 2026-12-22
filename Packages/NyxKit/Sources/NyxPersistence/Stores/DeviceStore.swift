@@ -1,0 +1,602 @@
+import Foundation
+import GRDB
+
+/// What `DeviceStore.apply(_:devices:now:)` did with a signed list.
+public enum DeviceListOutcome: Sendable, Hashable {
+  /// The list is stored. `removed` are the devices the root's earlier list named and this one does
+  /// not: they are retired, and the caller drops their sessions.
+  case applied(removed: [String])
+  /// The stored list of the root has the same or a higher version.
+  case notNewer
+  /// A device of the list is in the retired set of its root, or belongs to another root.
+  case refused
+}
+
+/// The device tables (`device_lists`, `devices`, `spares_in`, `spares_out`, `own_devices`): what a
+/// device knows of the devices of each root, its own account's included.
+public struct DeviceStore: Sendable {
+  private let database: NyxDatabase
+
+  public init(database: NyxDatabase) {
+    self.database = database
+  }
+
+  // MARK: - Lists
+
+  public func list(root: String) async throws -> DeviceListRecord? {
+    try await database.read { db in
+      try DeviceListRecord.fetchOne(
+        db, sql: "SELECT * FROM device_lists WHERE root_did = :root", arguments: ["root": root])
+    }
+  }
+
+  /// Stores `list` and the devices it names, in one transaction, when its version is higher than
+  /// the stored one and no device of it is retired under the root or listed under another root.
+  /// A device of the root's earlier list that `devices` leaves out is retired at `now`.
+  ///
+  /// A device that an earlier `devices` row filed under another root, and that nobody vouched for
+  /// yet, is taken over when the list came in band from that device itself (`vouchedBy`): the first
+  /// claim stands against everything else. Given `ourDid`, the sessions of the retired devices are
+  /// dropped and the keys of the listed ones pinned in the same transaction.
+  public func apply(
+    _ list: DeviceListRecord, devices: [DeviceRecord], now: Int64, ourDid: String? = nil,
+    vouchedBy: String? = nil
+  ) async throws -> DeviceListOutcome {
+    try await database.write { db in
+      let stored = try Int64.fetchOne(
+        db, sql: "SELECT version FROM device_lists WHERE root_did = :root",
+        arguments: ["root": list.rootDid])
+      if let stored, stored >= list.version { return .notNewer }
+      for device in devices {
+        let held = try DeviceRecord.fetchOne(
+          db, sql: "SELECT * FROM devices WHERE device_did = :did",
+          arguments: ["did": device.deviceDid])
+        guard let held else { continue }
+        if held.retiredAt != nil { return .refused }
+        let vouched = held.provisional && device.deviceDid == vouchedBy
+        if held.rootDid != list.rootDid && !vouched { return .refused }
+      }
+      let removed = try Self.retireUnnamed(db, root: list.rootDid, devices: devices, now: now)
+      try list.insert(db, onConflict: .replace)
+      try Self.put(db, devices, vouchedBy: vouchedBy)
+      if let ourDid { try Self.dropAndPin(db, removed: removed, devices: devices, ourDid: ourDid) }
+      return .applied(removed: removed)
+    }
+  }
+
+  private static func retireUnnamed(
+    _ db: Database, root: String, devices: [DeviceRecord], now: Int64
+  ) throws -> [String] {
+    let named = Set(devices.map(\.deviceDid))
+    var removed: [String] = []
+    for held in try DeviceRecord.fetchAll(
+      db, sql: "SELECT * FROM devices WHERE root_did = :root AND retired_at IS NULL",
+      arguments: ["root": root]) where !named.contains(held.deviceDid)
+    {
+      try db.execute(
+        sql: "UPDATE devices SET retired_at = :now WHERE device_did = :did",
+        arguments: ["now": now, "did": held.deviceDid])
+      removed.append(held.deviceDid)
+    }
+    return removed
+  }
+
+  /// Files the listed devices. One stays provisional until the device itself vouched for its DID.
+  private static func put(_ db: Database, _ devices: [DeviceRecord], vouchedBy: String?) throws {
+    for device in devices {
+      let held = try DeviceRecord.fetchOne(
+        db, sql: "SELECT * FROM devices WHERE device_did = :did",
+        arguments: ["did": device.deviceDid])
+      var row = device
+      let sameRoot = held?.rootDid == device.rootDid
+      row.provisional =
+        device.deviceDid != vouchedBy && (sameRoot ? held?.provisional ?? true : true)
+      try row.insert(db, onConflict: .replace)
+    }
+  }
+
+  private static func dropAndPin(
+    _ db: Database, removed: [String], devices: [DeviceRecord], ourDid: String
+  ) throws {
+    for did in removed {
+      try db.execute(sql: "DELETE FROM ratchet_sessions WHERE peer_did = ?", arguments: [did])
+      try db.execute(sql: "DELETE FROM ratchet_peers WHERE peer_did = ?", arguments: [did])
+    }
+    for device in devices {
+      var peer =
+        try RatchetPeerRecord.fetchOne(
+          db, sql: "SELECT * FROM ratchet_peers WHERE our_did = ? AND peer_did = ?",
+          arguments: [ourDid, device.deviceDid])
+        ?? RatchetPeerRecord(
+          ourDid: ourDid, peerDid: device.deviceDid, peerIk: nil, lastInitTime: 0, initSentAt: 0)
+      peer.peerIk = device.ik
+      try peer.insert(db, onConflict: .replace)
+    }
+  }
+
+  /// Starts a new list generation of the root `root` for our DID `ourDid` (navia's
+  /// `docs/protocol.md`, 7.6): the stored list and its version, the spare we parked with the root
+  /// (with the `SPARE` row still queued for it) and the spare it parked with us are forgotten, and
+  /// `list` is stored with no version floor. A device of the root that `devices` does not name is
+  /// retired at `now`; one it names is kept, with the key the list pins. With no `list` the root
+  /// is left with no linked device.
+  ///
+  /// - Returns: the devices the new generation retired, whose sessions the caller drops.
+  public func startGeneration(
+    root: String, ourDid: String, list: DeviceListRecord?, devices: [DeviceRecord], now: Int64
+  ) async throws -> [String] {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM device_lists WHERE root_did = :root", arguments: ["root": root])
+      try db.execute(
+        sql: "DELETE FROM spares_out WHERE our_did = :our AND peer_did = :root",
+        arguments: ["our": ourDid, "root": root])
+      try db.execute(
+        sql: "DELETE FROM spares_in WHERE our_did = :our AND peer_did = :root",
+        arguments: ["our": ourDid, "root": root])
+      try db.execute(
+        sql: "DELETE FROM message_control_outbox WHERE kind = 'SPARE' AND recipient_did = :root",
+        arguments: ["root": root])
+      let removed = try Self.retireUnnamed(db, root: root, devices: devices, now: now)
+      if let list {
+        try list.insert(db, onConflict: .replace)
+        try Self.put(db, devices, vouchedBy: nil)
+      }
+      try Self.dropAndPin(db, removed: removed, devices: devices, ourDid: ourDid)
+      return removed
+    }
+  }
+
+  // MARK: - Devices
+
+  /// The devices the root's list names and has not retired, oldest first.
+  public func devices(root: String) async throws -> [DeviceRecord] {
+    try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM devices WHERE root_did = :root AND retired_at IS NULL ORDER BY rowid
+          """,
+        arguments: ["root": root])
+    }
+  }
+
+  /// The devices each of `roots` has and has not retired, oldest first, one query for all of them.
+  public func devices(roots: [String]) async throws -> [DeviceRecord] {
+    if roots.isEmpty { return [] }
+    return try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM devices WHERE root_did IN (\(roots.map { _ in "?" }.joined(separator: ","))) \
+          AND retired_at IS NULL AND this_device = 0 ORDER BY rowid
+          """,
+        arguments: StatementArguments(roots))
+    }
+  }
+
+  /// The row of `did`, retired or not.
+  public func device(_ did: String) async throws -> DeviceRecord? {
+    try await database.read { db in
+      try DeviceRecord.fetchOne(
+        db, sql: "SELECT * FROM devices WHERE device_did = :did", arguments: ["did": did])
+    }
+  }
+
+  /// This device's own DID under `root`, when `root` is one of ours and this device is a linked one.
+  public func thisDevice(root: String) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql: """
+          SELECT device_did FROM devices WHERE root_did = :root AND this_device = 1 \
+          AND retired_at IS NULL
+          """,
+        arguments: ["root": root])
+    }
+  }
+
+  /// Marks `did` as this device's own under `root` (a linked device stores it from the snapshot
+  /// and its own minting).
+  public func putThisDevice(_ device: DeviceRecord) async throws {
+    try await database.write { db in try device.insert(db, onConflict: .replace) }
+  }
+
+  // MARK: - Spares
+
+  public func spareIn(peerDid: String, ourDid: String) async throws -> SpareInRecord? {
+    try await database.read { db in
+      try SpareInRecord.fetchOne(
+        db,
+        sql: "SELECT * FROM spares_in WHERE peer_did = :peer AND our_did = :our",
+        arguments: ["peer": peerDid, "our": ourDid])
+    }
+  }
+
+  /// Keeps `spare` instead of the one the same pair held.
+  public func putSpareIn(_ spare: SpareInRecord) async throws {
+    try await database.write { db in try spare.insert(db, onConflict: .replace) }
+  }
+
+  /// The spare `peerDid` parked with `ourDid`, removed as it is read: a one-time key is spent once.
+  public func takeSpareIn(peerDid: String, ourDid: String) async throws -> SpareInRecord? {
+    try await database.write { db in
+      guard
+        let spare = try SpareInRecord.fetchOne(
+          db, sql: "SELECT * FROM spares_in WHERE peer_did = :peer AND our_did = :our",
+          arguments: ["peer": peerDid, "our": ourDid])
+      else { return nil }
+      try db.execute(
+        sql: "DELETE FROM spares_in WHERE peer_did = :peer AND our_did = :our",
+        arguments: ["peer": peerDid, "our": ourDid])
+      return spare
+    }
+  }
+
+  public func spareOut(ourDid: String, peerDid: String) async throws -> SpareOutRecord? {
+    try await database.read { db in
+      try SpareOutRecord.fetchOne(
+        db,
+        sql: "SELECT * FROM spares_out WHERE our_did = :our AND peer_did = :peer",
+        arguments: ["our": ourDid, "peer": peerDid])
+    }
+  }
+
+  public func putSpareOut(_ spare: SpareOutRecord) async throws {
+    try await database.write { db in try spare.insert(db, onConflict: .replace) }
+  }
+
+  /// Marks the spare of the pair used up at `now`. False when none is parked or it already is.
+  public func consumeSpareOut(ourDid: String, peerDid: String, now: Int64) async throws -> Bool {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE spares_out SET consumed_at = :now WHERE our_did = :our AND peer_did = :peer \
+          AND consumed_at IS NULL
+          """,
+        arguments: ["now": now, "our": ourDid, "peer": peerDid])
+      return db.changesCount > 0
+    }
+  }
+
+  // MARK: - Own devices
+
+  public func ownDevices() async throws -> [OwnDeviceRecord] {
+    try await database.read { db in
+      try OwnDeviceRecord.fetchAll(db, sql: "SELECT * FROM own_devices ORDER BY rowid")
+    }
+  }
+
+  public func putOwnDevice(_ device: OwnDeviceRecord) async throws {
+    try await database.write { db in try device.insert(db, onConflict: .replace) }
+  }
+
+  /// Names the pending device `id`; false when it is gone or already named, so a device a cancel
+  /// just dropped is never brought back.
+  public func nameOwnDevice(id: String, name: String, platform: String) async throws -> Bool {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE own_devices SET name = ?, platform = ? WHERE id = ? AND name = ''",
+        arguments: [name, platform, id])
+      return db.changesCount > 0
+    }
+  }
+
+  // MARK: - Ring tokens
+
+  /// Keeps the token the main device gave for ringing `callee`.
+  public func putRingToken(callee: String, token: Data) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO ring_tokens (callee, token) VALUES (?, ?)",
+        arguments: [callee, token])
+    }
+  }
+
+  public func ringToken(callee: String) async throws -> Data? {
+    try await database.read { db in
+      try Data.fetchOne(
+        db, sql: "SELECT token FROM ring_tokens WHERE callee = ?", arguments: [callee])
+    }
+  }
+
+  /// The DIDs among `callees` the main device has not yet given to the linked device `deviceId`.
+  public func ringNotGiven(deviceId: String, among callees: [String]) async throws -> [String] {
+    try await database.read { db in
+      let given = Set(
+        try String.fetchAll(
+          db, sql: "SELECT callee FROM ring_given WHERE device_id = ?", arguments: [deviceId]))
+      return callees.filter { !given.contains($0) }
+    }
+  }
+
+  public func markRingGiven(deviceId: String, callees: [String]) async throws {
+    try await database.write { db in
+      for callee in callees {
+        try db.execute(
+          sql: "INSERT OR IGNORE INTO ring_given (device_id, callee) VALUES (?, ?)",
+          arguments: [deviceId, callee])
+      }
+    }
+  }
+
+  // MARK: - Linking
+
+  /// Stores `list` as it is, as the main device signed it or as a linked device received it, with
+  /// no version check: the caller holds the rules.
+  public func putList(_ list: DeviceListRecord) async throws {
+    try await database.write { db in try list.insert(db, onConflict: .replace) }
+  }
+
+  /// The root `old` moved to the DID `new`: its list ends, and every device row of it, the retired
+  /// ones too, is filed under `new`.
+  public func moveRoot(from old: String, to new: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM device_lists WHERE root_did = :old", arguments: ["old": old])
+      try db.execute(
+        sql: "UPDATE devices SET root_did = :new WHERE root_did = :old",
+        arguments: ["old": old, "new": new])
+    }
+  }
+
+  /// Forgets the list of `root`, the devices it named stay.
+  public func deleteList(root: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM device_lists WHERE root_did = :root", arguments: ["root": root])
+    }
+  }
+
+  /// The devices of `root` that are not this one and are not retired.
+  public func linkedDevices(of root: String) async throws -> [DeviceRecord] {
+    try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM devices WHERE root_did = :root AND retired_at IS NULL \
+          AND this_device = 0 ORDER BY rowid
+          """,
+        arguments: ["root": root])
+    }
+  }
+
+  /// The devices not retired that the linked device `ownDeviceId` minted under our roots.
+  public func devices(ownedBy ownDeviceId: String) async throws -> [DeviceRecord] {
+    try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM devices WHERE owner_device_id = :owner AND retired_at IS NULL ORDER BY rowid
+          """,
+        arguments: ["owner": ownDeviceId])
+    }
+  }
+
+  /// The DIDs this device uses itself under our roots, each with its root.
+  public func thisDevices() async throws -> [DeviceRecord] {
+    try await database.read { db in
+      try DeviceRecord.fetchAll(
+        db, sql: "SELECT * FROM devices WHERE this_device = 1 AND retired_at IS NULL")
+    }
+  }
+
+  /// Retires `did` at `now`, so no frame of it is taken again and no list brings it back.
+  public func retire(_ did: String, now: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE devices SET retired_at = :now WHERE device_did = :did AND retired_at IS NULL",
+        arguments: ["now": now, "did": did])
+    }
+  }
+
+  /// Whether `did` is in use as a conversation DID of ours on this device, as a root or as a device
+  /// DID.
+  public func isDeviceDid(_ did: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM devices WHERE device_did = :did)",
+        arguments: ["did": did]) ?? false
+    }
+  }
+
+  public func ownDevice(id: String) async throws -> OwnDeviceRecord? {
+    try await database.read { db in
+      try OwnDeviceRecord.fetchOne(
+        db, sql: "SELECT * FROM own_devices WHERE id = :id", arguments: ["id": id])
+    }
+  }
+
+  private static let codePrefix = "link-code:"
+
+  /// Notes that the code of the pending pair `id` was shown at `now`.
+  public func markCodeShown(id: String, at now: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [Self.codePrefix + id, now])
+    }
+  }
+
+  /// Ends the pairs whose code was shown more than `validity` milliseconds before `now`, and the
+  /// ones with no note of it: a pair that has no other end yet answers nobody after that.
+  public func expireCodes(now: Int64, validity: Int64) async throws {
+    let waiting = try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE link_peer_did = '')") ?? false
+    }
+    if !waiting { return }
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM own_devices WHERE link_peer_did = '' AND NOT EXISTS (SELECT 1 FROM sync_revs \
+          WHERE key = ? || own_devices.id AND rev > ?)
+          """,
+        arguments: [Self.codePrefix, now - validity])
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE key LIKE '\(Self.codePrefix)%' AND rev <= ?
+          """,
+        arguments: [now - validity])
+    }
+  }
+
+  /// The device whose link DID is `peerLinkDid`.
+  public func ownDevice(peerLinkDid: String) async throws -> OwnDeviceRecord? {
+    try await database.read { db in
+      try OwnDeviceRecord.fetchOne(
+        db, sql: "SELECT * FROM own_devices WHERE link_peer_did = :did",
+        arguments: ["did": peerLinkDid])
+    }
+  }
+
+  /// The pair that was made for a link code of ours and whose other end has not answered yet: our
+  /// link DID and none of its.
+  public func pendingJoin(ourLinkDid: String) async throws -> OwnDeviceRecord? {
+    try await database.read { db in
+      try OwnDeviceRecord.fetchOne(
+        db, sql: "SELECT * FROM own_devices WHERE link_our_did = :did AND link_peer_did = ''",
+        arguments: ["did": ourLinkDid])
+    }
+  }
+
+  // MARK: - Level floor
+
+  private static let floorKey = "level-floor"
+
+  /// On a linked device, the lowest privacy level it may take, as the index of the level in
+  /// `PrivacyLevel.allCases`. Kept in `sync_revs`, which a backup and the link snapshot never carry.
+  public func levelFloor() async throws -> Int? {
+    try await database.read { db in
+      try Int.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.floorKey])
+    }
+  }
+
+  /// Raises the floor to `index`; a lower one changes nothing.
+  public func raiseLevelFloor(to index: Int) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO sync_revs (key, rev) VALUES (?, ?) \
+          ON CONFLICT(key) DO UPDATE SET rev = MAX(rev, excluded.rev)
+          """,
+        arguments: [Self.floorKey, index])
+    }
+  }
+
+  // MARK: - Main device replaced
+
+  private static let replacedPrefix = "main-replaced:"
+
+  /// On a linked device: the main device behind the link pair (`ourLinkDid`, `mainLinkDid`) has a
+  /// new ratchet identity key, so "main device replaced" (navia's `docs/protocol.md`, 7.6). The
+  /// pair is blocked until `confirmMainReplaced(ownDeviceId:)`. It is kept in `sync_revs`, which a
+  /// backup and the link snapshot never carry.
+  ///
+  /// - Returns: whether the pair is the link pair to a main device; false for any other pair.
+  public func markMainReplaced(ourLinkDid: String, mainLinkDid: String) async throws -> Bool {
+    try await database.write { db in
+      guard
+        let id = try String.fetchOne(
+          db,
+          sql: """
+            SELECT id FROM own_devices WHERE link_our_did = :our AND link_peer_did = :peer \
+            AND main = 1
+            """,
+          arguments: ["our": ourLinkDid, "peer": mainLinkDid])
+      else { return false }
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: [Self.replacedPrefix + id])
+      return true
+    }
+  }
+
+  /// The main device whose replacement the person has not yet confirmed.
+  public func replacedMain() async throws -> OwnDeviceRecord? {
+    try await database.read { db in
+      try OwnDeviceRecord.fetchOne(
+        db,
+        sql: """
+          SELECT * FROM own_devices WHERE main = 1 AND ('\(Self.replacedPrefix)' || id) IN \
+          (SELECT key FROM sync_revs)
+          """)
+    }
+  }
+
+  /// Whether the main device `ownDeviceId` is replaced and not yet confirmed.
+  public func isMainReplaced(ownDeviceId: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)",
+        arguments: [Self.replacedPrefix + ownDeviceId]) ?? false
+    }
+  }
+
+  /// The person confirmed on this device that the main device was replaced on purpose.
+  public func confirmMainReplaced(ownDeviceId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.replacedPrefix + ownDeviceId])
+    }
+  }
+
+  /// The removed devices whose `unlink` is still owed, each with the pair it is owed over.
+  public func owedUnlinks() async throws -> [OwnDeviceRecord] {
+    try await database.read { db in
+      try Row.fetchAll(
+        db, sql: "SELECT device_id, link_our_did, link_peer_did FROM pending_unlinks ORDER BY rowid"
+      ).map {
+        OwnDeviceRecord(
+          id: $0["device_id"], name: "", platform: "", main: false, linkOurDid: $0["link_our_did"],
+          linkPeerDid: $0["link_peer_did"])
+      }
+    }
+  }
+
+  /// Keeps `device` and its pair until its `unlink` is taken.
+  public func oweUnlink(_ device: OwnDeviceRecord) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql:
+          "INSERT OR REPLACE INTO pending_unlinks (device_id, link_our_did, link_peer_did) VALUES (?, ?, ?)",
+        arguments: [device.id, device.linkOurDid, device.linkPeerDid])
+    }
+  }
+
+  /// The `unlink` of the device `id` was taken: the debt is paid.
+  public func settleUnlink(id: String) async throws {
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM pending_unlinks WHERE device_id = ?", arguments: [id])
+    }
+  }
+
+  public func deleteOwnDevice(id: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
+        arguments: [Self.replacedPrefix + id, Self.codePrefix + id])
+      try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
+      try db.execute(
+        sql: "DELETE FROM sync_outbox WHERE device_id = :id", arguments: ["id": id])
+      try db.execute(
+        sql: "DELETE FROM ring_given WHERE device_id = :id", arguments: ["id": id])
+    }
+  }
+
+  /// Empties `own_devices` and the sync queue, as a device does that leaves its account.
+  public func deleteAllOwnDevices() async throws {
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM own_devices")
+      try db.execute(
+        sql:
+          "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%' OR key = '\(Self.floorKey)'"
+      )
+      try db.execute(sql: "DELETE FROM sync_outbox")
+      try db.execute(sql: "DELETE FROM pending_unlinks")
+      try db.execute(sql: "DELETE FROM ring_given")
+      try db.execute(sql: "DELETE FROM ring_tokens")
+    }
+  }
+}

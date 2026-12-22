@@ -1,0 +1,66 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "comment" : "No Android equivalent yet: needs a translation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx uses the camera to take the photos and videos you send, to scan contact QR codes and to show your video in calls. They stay in Nyx and are sent without their location or camera details."
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "comment" : "No Android equivalent yet: needs a translation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx uses Face ID to unlock the app. Your PIN always unlocks it too."
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "No Android equivalent yet: needs a translation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx uses the local network to send your account to a new phone, or to receive it from an old one, over the same Wi-Fi. The two phones connect directly and nothing goes through the internet."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "No Android equivalent yet: needs a translation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx uses the microphone to record voice messages and the sound of the videos you record, and to carry your voice in calls. They stay in Nyx and are sent without metadata."
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "No Android equivalent yet: needs a translation.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx adds a photo or video to your library, or the QR code of your invite, only when you save it."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

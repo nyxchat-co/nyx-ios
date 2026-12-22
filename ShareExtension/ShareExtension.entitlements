@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		The app group only, where the share is staged for the app. No keychain group: the extension
+		never reads a key, a row or the app's private files.
+	-->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.nyx.nyxchat</string>
+	</array>
+</dict>
+</plist>

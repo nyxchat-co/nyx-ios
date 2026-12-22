@@ -1,0 +1,142 @@
+import Foundation
+import NyxDomain
+import NyxOnion
+import NyxTor
+import Testing
+import os
+
+@testable import NyxPay
+
+struct PayIssueTransportTests {
+  static let request = PayHttpRequest(endpoint: .issue, body: nil)
+
+  @Test("the first route that reaches the issuer ends the walk, whatever the issuer says")
+  func firstAnswerWins() async throws {
+    let first = ScriptedRoute([.respond(403, #"{"error":"not_entitled"}"#)])
+    let second = ScriptedRoute([])
+
+    let reply = try await PayIssueTransport(routes: { [first, second] }).issue(Self.request)
+
+    #expect(reply == .notEntitled)
+    #expect(second.requests.isEmpty)
+  }
+
+  @Test("a route that fails or answers with a proxy's page hands over to the next")
+  func fallsThrough() async throws {
+    let broken = ScriptedRoute([.fail])
+    let proxy = ScriptedRoute([.respond(502, "<html>")])
+    let good = ScriptedRoute([.respond(200, #"{"response":"AAEC"}"#)])
+
+    let reply = try await PayIssueTransport(routes: { [broken, proxy, good] }).issue(Self.request)
+
+    #expect(reply == .issued(Data([0, 1, 2]), paidThrough: nil))
+  }
+
+  private struct HangingRoute: PayRoute {
+    func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
+      try await Task.sleep(for: .seconds(600))
+      return PayHttpResponse(status: 200, body: Data())
+    }
+  }
+
+  @Test("the keys document comes from the next route when the first is slow")
+  func keysDoNotWaitForASlowRoute() async throws {
+    let second = ScriptedRoute([.respond(200, "keys")])
+    let keys = try await PayIssueTransport(routes: { [HangingRoute(), second] })
+      .keys(head: .milliseconds(10))
+    #expect(keys == Data("keys".utf8))
+
+    let none = try await PayIssueTransport(
+      routes: { [ScriptedRoute([.respond(502, "")]), ScriptedRoute([.fail])] }
+    ).keys(head: .milliseconds(1))
+    #expect(none == nil)
+  }
+
+  @Test("the family slots go to the issuer by POST on both routes")
+  func familySlotsPaths() {
+    #expect(TorPayRoute.path(of: .familySlots) == "/pay/v1/family/slots")
+    #expect(PayHttpRequest(endpoint: .familySlots, body: nil).method == "POST")
+    #expect(
+      ClearnetPayRoute.url(
+        of: .familySlots, mediatorOrigin: "https://m.example", issuerOrigin: "https://i.example")?
+        .absoluteString == "https://i.example/v1/family/slots")
+    #expect(
+      ClearnetPayRoute.url(of: .familySlots, mediatorOrigin: "https://m.example", issuerOrigin: nil)
+        == nil)
+  }
+
+  @Test(
+    "the issuer's answer to the slots is mapped, and anything else tries the next route",
+    arguments: [
+      (200, "{}", SlotsReply.ok), (403, #"{"error":"not_entitled"}"#, .notEntitled),
+      (400, #"{"error":"bad_request"}"#, .rejected), (400, "<html>", .unreachable),
+      (403, #"{"error":"rate_limited"}"#, .unreachable), (502, "{}", .unreachable),
+      (429, "{}", .unreachable),
+    ])
+  func familySlotsReply(status: Int, body: String, reply: SlotsReply) async throws {
+    let first = ScriptedRoute([.respond(status, body)])
+    let second = ScriptedRoute([.fail])
+
+    let answer = try await PayIssueTransport(routes: { [first, second] }).familySlots(Data())
+
+    #expect(answer == reply)
+    #expect(second.requests.isEmpty == (reply != .unreachable))
+  }
+
+  @Test("no route is unavailable")
+  func noRoute() async throws {
+    let reply = try await PayIssueTransport(routes: { [ScriptedRoute([.fail])] }).issue(
+      Self.request)
+
+    #expect(reply == .unavailable)
+  }
+
+  @Test("the pay route starts Tor once, with the person's bridge choice and its own hold")
+  func startsTorWithTheChoice() async throws {
+    let tor = FakePayTor()
+    let choice = TorBridgeChoice()
+    let route = TorPayRoute(
+      tor: tor, torHttp: TorHttp(ports: NoPorts(), onionHosts: .none), choice: { choice },
+      onionHost: "x.onion")
+
+    await #expect(throws: (any Error).self) { try await route.send(Self.request) }
+
+    #expect(tor.starts == [choice])
+    #expect(tor.releases == 1)
+  }
+}
+
+/// A Tor controller that records what the pay route asks of it.
+final class FakePayTor: PayTor {
+  private let state = OSAllocatedUnfairLock(
+    initialState: (starts: [TorBridgeChoice](), releases: 0))
+
+  var starts: [TorBridgeChoice] { state.withLock { $0.starts } }
+  var releases: Int { state.withLock { $0.releases } }
+  var status: TorStatus { .ready }
+
+  func statusUpdates() -> AsyncStream<TorStatus> {
+    AsyncStream { continuation in
+      continuation.yield(.ready)
+      continuation.finish()
+    }
+  }
+
+  func start(choice: @Sendable () async throws -> TorBridgeChoice, hold: TorHold?) async throws
+    -> TorStatus
+  {
+    let choice = try await choice()
+    state.withLock { $0.starts.append(choice) }
+    return .ready
+  }
+
+  func release(_ hold: TorHold) async { state.withLock { $0.releases += 1 } }
+}
+
+/// Ports that never open: the route under test fails at the connection, after Tor's handling.
+struct NoPorts: TorPorts {
+  func openPort(isolationKey: String) async throws -> TorPort { throw TorNotRunningError() }
+  func closePort(isolationKey: String) {}
+  func isCurrent(_ port: TorPort) -> Bool { false }
+  func socksLogin(_ port: TorPort) throws -> TorSocksLogin { throw TorNotRunningError() }
+}

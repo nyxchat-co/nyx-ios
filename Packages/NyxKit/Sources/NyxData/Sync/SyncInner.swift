@@ -1,0 +1,57 @@
+import Foundation
+import NyxFoundation
+import NyxProtocol
+
+/// The inner message a `sent` or `recv` item carries, `{id, type, body, created_time}`: what the
+/// ratchet seals, with a text `body` (the JSON text of an object for a control frame). Where the
+/// handlers read a frame, it is the handler document `InboundMessageJson` builds.
+enum SyncInner {
+  /// The inner message of the DIDComm document `envelope`, written at `createdTime`; nil when the
+  /// document has no id, type or body.
+  static func of(envelope: String, createdTime: Int64) -> JSONObject? {
+    guard let document = try? JSONObject(parsing: envelope),
+      let id = document.optNonEmptyString("id"), let type = document.optNonEmptyString("type"),
+      let body = document.opt("body")
+    else { return nil }
+    let text: String
+    switch body {
+    case .string(let value): text = value
+    case .object(let object): text = object.serialized() ?? ""
+    case .array(let array): text = array.serialized() ?? ""
+    default: return nil
+    }
+    return inner(id: id, type: type, body: text, createdTime: createdTime)
+  }
+
+  static func inner(id: String, type: String, body: String, createdTime: Int64) -> JSONObject {
+    var json = JSONObject()
+    json.put("id", id)
+    json.put("type", type)
+    json.put("body", body)
+    json.put("created_time", createdTime)
+    return json
+  }
+
+  /// The handler document of `inner` as a frame from `from` to `to`, received at `receivedAt`.
+  static func document(
+    _ inner: JSONObject, from: String, to: [String], receivedAt: Int64
+  ) -> String? {
+    guard let id = inner.optNonEmptyString("id"), let type = inner.optNonEmptyString("type"),
+      case .string(let body)? = inner.opt("body")
+    else { return nil }
+    let document = InboundMessageJson.build(
+      id: id, type: type, from: from, to: to, body: body, receivedAt: receivedAt,
+      channel: InboundChannel.ratchet)
+    return InboundMessageJson.render(document)
+  }
+
+  /// The types a message between two people can be, and so what an own device applies for a peer
+  /// or for us: the chat message, its attachment descriptor, the control frames of a message and a group's
+  /// roster.
+  static let relayed: Set<String> = [
+    DIDCommType.basicMessage.rawValue, DIDCommType.attachment.rawValue,
+    DIDCommType.reaction.rawValue, DIDCommType.pin.rawValue, DIDCommType.messageEdit.rawValue,
+    DIDCommType.messageDelete.rawValue, DIDCommType.chatTimer.rawValue,
+    DIDCommType.groupMembers.rawValue,
+  ]
+}

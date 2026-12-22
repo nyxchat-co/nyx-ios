@@ -1,0 +1,349 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxNetwork
+import NyxPersistence
+import NyxProtocol
+
+/// A member leaving a group, and our own leave.
+extension GroupRepositoryImpl {
+  public func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
+    -> AppResult<GroupLeaveOutcome>
+  {
+    do {
+      try Task.checkCancellation()
+      let leftAt = clock.currentTimeMillis
+      // The checks share the transaction with the writes they guard, as an accept's do.
+      // rosterLock keeps a delivery that is mid-flight from sending a roster built before the
+      // tombstone, or to the member whose queued rows this removes.
+      let outcome = try await rosterLock.withLock {
+        try await transaction {
+          try await applyMemberLeave(
+            groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt,
+            lineAt: receivedAt ?? leftAt)
+        }
+      }
+      return .success(outcome)
+    } catch let cancellation as CancellationError {
+      return Self.cancelled(cancellation)
+    } catch {
+      log.error("Recording a group-leave failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// The body of `recordMemberLeft`'s transaction. The caller holds `rosterLock`.
+  ///
+  /// The member's row stays as a tombstone rather than being deleted: the DID-occupancy checks
+  /// keep counting it, a roster cannot add it back, and its name still signs old messages.
+  private func applyMemberLeave(
+    groupId: String, memberGroupDid: String, leftAt: Int64, lineAt: Int64
+  ) async throws -> GroupLeaveOutcome {
+    if try await groupMemberStore.getSelfMember(groupId: groupId) == nil { return .notOurGroup }
+    if Self.containsText(try await groupMemberStore.getAllOurGroupDids(), memberGroupDid) {
+      return .ourOwnDid
+    }
+
+    guard
+      let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberGroupDid)
+    else { return .unknownMember }
+    if member.isSelf { return .ourOwnDid }
+    if member.leftAt != nil { return .alreadyLeft }
+
+    try await tombstoneMember(
+      groupId: groupId, memberGroupDid: memberGroupDid, at: leftAt, reason: .left)
+    try await writeMemberLine(
+      groupId: groupId, event: .left, memberDid: memberGroupDid, byDid: nil, at: lineAt)
+    return .left
+  }
+
+  /// Writes the system line for a change to the group's members, inside the caller's transaction.
+  /// A group without a conversation row gets none: the message's foreign key would fail, the
+  /// transaction would roll back, and the frame would be redelivered for good. The line leaves the
+  /// conversation's time, its unread count and its notifications alone.
+  func writeMemberLine(
+    groupId: String, event: MemberEvent, memberDid: String, byDid: String?, at: Int64
+  ) async throws {
+    guard try await conversationStore.getConversationById(groupId) != nil else { return }
+    try await messageStore.insertNewMessage(
+      MessageControlOps.systemLine(
+        conversationId: groupId,
+        content: SystemLineCodec.memberContent(event: event, memberDid: memberDid, byDid: byDid),
+        at: at))
+  }
+
+  /// Turns a current member's row into a tombstone for `reason`, rewrites the conversation's
+  /// participants from the members who remain, drops the member's rows from the roster outbox and,
+  /// unless `keepSession`, the member's Olm session. Runs inside the caller's transaction, under
+  /// `rosterLock`.
+  ///
+  /// The creator's own removal keeps the session: the removed member is still owed the
+  /// `group-remove` that tells it, and that frame needs a session to be packed. It goes once the
+  /// mediator has taken that frame (`deliverQueuedRemove(groupId:)`).
+  func tombstoneMember(
+    groupId: String, memberGroupDid: String, at: Int64, reason: GroupMemberLeftReason,
+    keepSession: Bool = false
+  ) async throws {
+    try await groupMemberStore.markLeft(
+      groupId: groupId, groupDid: memberGroupDid, leftAt: at, reason: reason.rawValue)
+    try await updateConversationParticipants(groupId: groupId)
+    try await groupRosterOutboxStore.remove(groupId: groupId, recipientDid: memberGroupDid)
+    if !keepSession { try await dropSessionOf(groupId: groupId, memberGroupDid: memberGroupDid) }
+  }
+
+  public func leaveGroup(groupId: String, eraseMine: Bool) async -> AppResult<GroupFanOutResult> {
+    // A task of its own, which the caller's cancellation does not reach (Android's
+    // NonCancellable): the user confirmed the leave, and once it commits, its closing advertise
+    // and first delivery have to follow. The caller is the chat screen's task, and the delivery
+    // can wait on rosterLock behind a reconnect sweep; a screen closed in that wait would
+    // otherwise cancel both, and nothing sends that advertise later: the re-advertise pass lists
+    // the DIDs of our member rows, and this one is gone. Everything in here is local work
+    // (database, packing, handing frames to the socket), never a network round trip.
+    let result = await Task {
+      await self.reportingCancellation {
+        do {
+          return try await self.leaveAndTell(groupId: groupId, eraseMine: eraseMine)
+        } catch let cancellation as CancellationError {
+          throw cancellation
+        } catch {
+          self.log.error("Leaving a group failed: \(errorTypeName(error))")
+          return .error(Self.appError(error))
+        }
+      }
+    }.value
+    if case .success = result {
+      await recordGroupAction(
+        groupId: groupId, type: .groupLeave,
+        body: GroupLeaveBody(groupId: groupId, erase: eraseMine).encoded())
+    }
+    return result
+  }
+
+  /// The body of `leaveGroup`: the leave's transaction, then its closing advertise and its first
+  /// delivery.
+  private func leaveAndTell(groupId: String, eraseMine: Bool) async throws
+    -> AppResult<GroupFanOutResult>
+  {
+    let leftAt = clock.currentTimeMillis
+    // The new DID's link is dialled before the leave picks the DIDs it goes from, and never inside
+    // the transaction
+    await groupMoves?().beforeLeave(groupId: groupId)
+    // The checks share the transaction with the writes they guard, and rosterLock keeps an accept
+    // or a roster delivery from working on the group's rows halfway through.
+    let left = try await rosterLock.withLock {
+      try await transaction {
+        try await applyOwnLeave(groupId: groupId, leftAt: leftAt, eraseMine: eraseMine)
+      }
+    }
+
+    guard let left else {
+      log.warning("Refusing to leave a group that is not an active group of ours")
+      return .error(GroupFailure.notActiveGroup.appError)
+    }
+
+    log.info("Left a group; telling \(left.recipients) member(s)")
+    // Nothing receives on the DID any more: the writer sends its one closing advertise, as a
+    // delete does, right after the commit. It returns at once, and the frames below do not need
+    // it.
+    mediatorAuthAdvertiser.advertiseLater(left.ourGroupDid)
+    for did in left.otherDids { mediatorAuthAdvertiser.advertiseLater(did) }
+    // A removal we still owe goes first: a member who applies our leave before it no longer takes
+    // a removal from us
+    _ = try await deliverRemove(groupId: groupId)
+    // The leave has committed whatever this delivery does: a failure here leaves the rows queued
+    // for the reconnect sweep, which is what the outbox is for.
+    let delivered = try await deliverLeave(groupId: groupId).value
+    // Nothing is renewed for a group we are not in: its DIDs' marks are forgotten once the leave
+    // had its chance to pay for itself
+    await endGroupDid(left.ourGroupDid, memberDids: left.memberDids)
+    for did in left.otherDids { await endGroupDid(did, memberDids: left.memberDids) }
+    return .success(delivered ?? GroupFanOutResult(sent: 0, queued: left.recipients))
+  }
+
+  /// What `applyOwnLeave` committed: the group DID we left from and how many members are owed the
+  /// leave. Its description names no DID.
+  private struct OwnLeave: CustomStringConvertible {
+    let ourGroupDid: String
+    let recipients: Int
+    let memberDids: [String]
+    /// The other DID of a group that was moving, which some members still know us by.
+    let otherDids: [String]
+
+    var description: String { "OwnLeave(recipients=\(recipients))" }
+  }
+
+  /// The body of `leaveGroup`'s transaction. The caller holds `rosterLock`.
+  ///
+  /// - Only an ACTIVE group conversation for which we hold our own member row can be left.
+  /// - The members owed the leave are read before their rows go: every current member other than
+  ///   us. A member who already left has a tombstone and gets nothing.
+  /// - The roster queue goes with the members it was for, and so do the answers we still owed to
+  ///   invites into the group and the removals kept for a creator we never learned. Our invites
+  ///   still waiting for an answer become CANCELLED: an accept that arrives later writes no member
+  ///   into a group we are no longer in, and its accepter is owed the leave instead
+  ///   (`recordInviteAccept`).
+  /// - Every current member row of the group goes, ours included, so routing finds no group for
+  ///   any of its DIDs and a message still sent to us there is dropped. The tombstones of members
+  ///   who left before us stay: they still name those members' old messages, which the
+  ///   participant list no longer does, and keep their DIDs spoken for on this device.
+  /// - The conversation keeps its participant list: it is what still names the senders of the old
+  ///   messages and marks ours as our own.
+  /// - The membership is recorded as ended by our leave, with the group DID we left from, whose
+  ///   keys are deleted once nothing is owed from it (`deleteKeysOfEndedMemberships`).
+  /// - A removal we sent as the creator and still owe stays queued: it goes out ahead of the leave.
+  /// - `eraseMine` marks every row, so that its frame carries `"erase": true` on every retry.
+  ///
+  /// - Returns: nil when the group cannot be left, and nothing was written.
+  private func applyOwnLeave(groupId: String, leftAt: Int64, eraseMine: Bool = false) async throws
+    -> OwnLeave?
+  {
+    guard let conversation = try await conversationStore.getConversationById(groupId),
+      conversation.type == ConversationType.group.rawValue,
+      conversation.status == ConversationStatus.active.rawValue,
+      let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
+    else { return nil }
+
+    let recipients = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
+    // A group that is moving has two DIDs of ours: each member is told from the one they know
+    let routes =
+      await groupMoves?().leaveRoutes(
+        groupId: groupId, ourDid: ourGroupDid, recipients: recipients) ?? [:]
+    let rows = recipients.flatMap { recipient in
+      (routes[recipient] ?? [GroupLeaveRoute(did: ourGroupDid)]).map { route in
+        GroupLeaveOutboxRecord(
+          groupId: groupId, recipientDid: recipient, ourGroupDid: route.did, queuedAt: leftAt,
+          erase: eraseMine)
+      }
+    }
+    if !rows.isEmpty { try await groupLeaveOutboxStore.enqueue(rows) }
+    // The frames of a DID that waits behind the first one leave minutes later
+    var delays: [String: Int64] = [:]
+    for route in routes.values.joined() where route.delay > 0 { delays[route.did] = route.delay }
+    for (did, delay) in delays {
+      try await groupLeaveOutboxStore.setDelay(
+        groupId: groupId, ourGroupDid: did, notBefore: leftAt + delay)
+    }
+
+    let otherDids = Set(rows.map(\.ourGroupDid)).subtracting([ourGroupDid]).sorted()
+    for did in [ourGroupDid] + otherDids {
+      try await recordEndedMembership(
+        groupId: groupId, ourGroupDid: did, reason: .left, endedAt: leftAt)
+    }
+    try await clearGroupQueuesAndMembers(groupId: groupId)
+    return OwnLeave(
+      ourGroupDid: ourGroupDid, recipients: recipients.count, memberDids: recipients,
+      otherDids: otherDids)
+  }
+
+  public func getGroupsWithPendingLeave() async throws -> [String] {
+    try await groupLeaveOutboxStore.getGroupsWithQueuedLeave()
+  }
+
+  public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await reportingCancellation { try await self.deliverLeave(groupId: groupId) }
+  }
+
+  /// Works through `groupId`'s leave outbox under `rosterLock`.
+  ///
+  /// - Throws: `CancellationError` only.
+  func deliverLeave(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+    do {
+      try Task.checkCancellation()
+      return .success(
+        try await rosterLock.withLock { try await deliverQueuedLeave(groupId: groupId) })
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      log.error("Leave delivery failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// Sends `group-leave` to every member still queued for `groupId`. The caller holds
+  /// `rosterLock`.
+  ///
+  /// - Each row carries the group DID we left from, which is what the frame is sent from: our
+  ///   member row is gone. One envelope per such DID per delivery, addressed to every member it is
+  ///   still owed to, under a fresh message id; a second leave at a member who already applied one
+  ///   changes nothing there.
+  /// - A row is removed only after its frame has been ACKed by the mediator. A failed pack or a
+  ///   refused frame keeps that recipient queued; a connection lost mid-pass keeps the rest.
+  ///
+  /// "Sent" means the mediator ACKed the frame, as for the roster. The receiver does not confirm a
+  /// leave.
+  private func deliverQueuedLeave(groupId: String) async throws -> GroupFanOutResult {
+    let all = try await groupLeaveOutboxStore.getQueued(groupId: groupId)
+    // A leave from the second DID of a moving group waits minutes behind the first's
+    let pending = try await groupLeaveOutboxStore.getDue(
+      groupId: groupId, now: clock.currentTimeMillis)
+    if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: all.count) }
+
+    if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {
+      log.warning("Socket not connected; leave stays queued for \(all.count) member(s)")
+      return GroupFanOutResult(sent: 0, queued: all.count)
+    }
+
+    let left = try await groupMemberStore.getSelfMember(groupId: groupId) == nil
+    var sent = 0
+    // One envelope per DID of ours and per erase flag: a recipient owed both a plain leave and an
+    // erasing one gets each, and the receiver applies the leave once
+    deliveries: for rows in Self.grouped(pending, by: { [$0.ourGroupDid, "\($0.erase)"] }) {
+      let ourGroupDid = rows[0].ourGroupDid
+      let envelope = Self.envelope(
+        type: .groupLeave, from: ourGroupDid, to: rows.map(\.recipientDid),
+        body: GroupLeaveBody(groupId: groupId, erase: rows[0].erase).encoded())
+      for row in rows {
+        try Task.checkCancellation()
+        let viaMailbox = try await sentOnMailbox(
+          envelope, from: ourGroupDid, to: row.recipientDid)
+        if viaMailbox == false { continue }
+        if viaMailbox == nil {
+          // Packed through NaviaManager for the reason deliverQueuedRoster gives: a cancelled sweep
+          // must not read as a pack failure.
+          let packed: RoutedFrame
+          do {
+            packed = try await naviaManager.packRouted(
+              envelope, from: ourGroupDid, to: row.recipientDid)
+          } catch let cancellation as CancellationError {
+            throw cancellation
+          } catch {
+            log.error("Failed to pack a group leave: \(errorTypeName(error))")
+            continue
+          }
+
+          do {
+            try await webSocketRepository.sendPaid(
+              packed, with: payFunding, queued: rows.map(\.recipientDid))
+          } catch let cancellation as CancellationError {
+            throw cancellation
+          } catch {
+            log.warning("Socket refused a group leave: \(errorTypeName(error))")
+            // A dropped connection fails every recipient after this one for the same reason, so
+            // they stay queued for the next connection.
+            if !webSocketRepository.isConnected { break deliveries }
+            continue
+          }
+          if try await !copyToDevices(envelope, from: ourGroupDid, root: row.recipientDid) {
+            continue
+          }
+        }
+        try await groupLeaveOutboxStore.remove(
+          groupId: groupId, ourGroupDid: ourGroupDid, recipientDid: row.recipientDid)
+        // Out of the group: a mark this frame was paid with is not to be renewed
+        if left { await payFunding?.forgetMarks(of: [row.recipientDid]) }
+        sent += 1
+      }
+    }
+
+    if sent < all.count {
+      log.warning("Leave reached \(sent) of \(all.count) queued frame(s)")
+    }
+    // A DID with nothing left queued is over: its mailbox closes now
+    for did in Set(pending.map(\.ourGroupDid)) {
+      await endGroupDid(
+        did, memberDids: pending.filter { $0.ourGroupDid == did }.map(\.recipientDid))
+    }
+    return GroupFanOutResult(sent: sent, queued: all.count - sent)
+  }
+}

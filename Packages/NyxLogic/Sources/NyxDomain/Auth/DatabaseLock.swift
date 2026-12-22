@@ -1,0 +1,17 @@
+/// Lets the session open the encrypted database at a PIN and take the SQLCipher passphrase out of
+/// the database layer when it locks.
+/// `AuthenticationStateManager` calls it. The data layer's database handle is the one
+/// implementation.
+public protocol DatabaseLock: Sendable {
+  /// Opens the database with the key gate's passphrase, when it is not open. Idempotent. Runs off
+  /// the main actor.
+  ///
+  /// - Throws: `KeyGateClosedError` while the gate is closed; otherwise what opening throws.
+  func openForSession() async throws
+
+  /// Ends every observation without an error, waits a bounded time for the transactions that are
+  /// running, closes the connections and wipes the passphrase the database kept. Every access
+  /// afterwards fails with the database's `closed` error until the next `openForSession()`. Never
+  /// throws, and wipes the passphrase whatever an earlier step did. Idempotent.
+  func closeForLock() async
+}

@@ -1,0 +1,12 @@
+{
+  "id": "7f0f3c52-0d6e-4c3a-9f58-2f4b8c1a0013",
+  "type": "https://didcomm.org/navia/1.0/slot-drop",
+  "from": "did:peer:2.Ez6LSsocket",
+  "to": [
+    "did:peer:2.Ez6LSmediator"
+  ],
+  "body": {
+    "session": "session-nonce-from-the-AUTH-ACK",
+    "id": "AAECAwQFBgcICQoLDA0ODw"
+  }
+}

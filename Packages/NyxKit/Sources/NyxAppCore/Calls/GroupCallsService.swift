@@ -1,0 +1,289 @@
+import Foundation
+import NyxDomain
+import NyxGroupCall
+import os
+
+/// The calls a chat's strip hid in this session: their end was seen, or their room was found
+/// empty or never answered. A strip and a start pass over them to the next open call, so a call
+/// whose quiet end never arrived does not hide the newer ones of its group.
+final class GroupCallHiddenCalls: Sendable {
+  private let state = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+
+  var ids: Set<String> { state.withLock { $0 } }
+
+  func hide(_ callId: String) { state.withLock { _ = $0.insert(callId) } }
+}
+
+/// `GroupCallsFacade` over the group call manager and the session's group call table.
+struct GroupCallsService: GroupCallsFacade {
+  let manager: GroupCallManager
+  let store: @Sendable () -> any GroupCallStore
+  let offered: @Sendable () -> Bool
+  let nowMs: @Sendable () -> Int64
+  var hidden = GroupCallHiddenCalls()
+
+  func observeState() -> AsyncStream<GroupCallState> {
+    let (stream, continuation) = AsyncStream.makeStream(of: GroupCallState.self)
+    let task = Task {
+      for await state in await manager.observe() { continuation.yield(state) }
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
+  }
+
+  /// The call the chat's strip offers. The start alone is not enough, since the end is quiet and
+  /// may never come: the strip follows the room's peeks (`GroupCallStrip`). The chat reads it only
+  /// while it is on screen and the app is active, so nothing is peeked in the background.
+  func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> {
+    let (stream, continuation) = AsyncStream.makeStream(of: GroupCall?.self)
+    // The group's calls as the store has them, and nil when a strip hid the call it followed
+    let (changes, change) = AsyncStream.makeStream(of: [GroupCall]?.self)
+    let source = Task {
+      for await calls in store().observeCalls(groupId: groupId) { change.yield(calls) }
+      change.finish()
+    }
+    // This device joining or leaving a call changes what the strip follows
+    let engagement = Task {
+      var engaged: String?
+      for await state in await manager.observe() {
+        let now = state.phase == .idle || state.phase == .ended ? nil : state.callId
+        guard now != engaged else { continue }
+        engaged = now
+        change.yield(nil)
+      }
+    }
+    let task = Task { [hidden, manager] in
+      var calls: [GroupCall] = []
+      var following: (callId: String?, task: Task<Void, Never>?)?
+      for await next in changes {
+        if let next { calls = next }
+        let live: GroupCall?
+        if !offered() {
+          live = nil
+        } else if let engaged = await manager.engagedCall(groupId: groupId) {
+          live = engaged
+        } else {
+          let skipped = await shown(hidden.ids, of: calls)
+          live = Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()).first
+        }
+        if let following, following.callId == live?.callId { continue }
+        following?.task?.cancel()
+        guard let live else {
+          following = (nil, nil)
+          continuation.yield(nil)
+          continue
+        }
+        following = (
+          live.callId,
+          Task {
+            guard await follow(live, into: continuation) else { return }
+            hidden.hide(live.callId)
+            change.yield(nil)
+          }
+        )
+      }
+      following?.task?.cancel()
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in
+      source.cancel()
+      engagement.cancel()
+      task.cancel()
+    }
+    return stream
+  }
+
+  /// The hidden calls without those this device left with someone still in them, which are offered
+  /// again for `GroupCallManager.rejoinWindowMs`.
+  private func shown(_ hidden: Set<String>, of calls: [GroupCall]) async -> Set<String> {
+    var skipped = hidden
+    for call in calls where hidden.contains(call.callId) {
+      if await manager.leftAt(callId: call.callId) != nil { skipped.remove(call.callId) }
+    }
+    return skipped
+  }
+
+  /// Shows `call` while its room may have someone in it. Returns true when the strip hid it, and
+  /// false when it was cancelled.
+  private func follow(_ call: GroupCall, into continuation: AsyncStream<GroupCall?>.Continuation)
+    async -> Bool
+  {
+    var strip = GroupCallStrip(startedAt: call.startedAt)
+    await manager.holdRoute(of: call)
+    defer { Task { await manager.releaseRoute(of: call) } }
+    var wasIn = false
+    while !Task.isCancelled {
+      let period = GroupCallStrip.period()
+      if await manager.isIn(callId: call.callId) {
+        guard !Task.isCancelled else { return false }
+        wasIn = true
+        strip.inCall(nowMs: nowMs())
+        continuation.yield(call)
+        // Polled, so the room is peeked soon after this device leaves, not at the end of the wait
+        var waited: Int64 = 0
+        while waited < period, await manager.isIn(callId: call.callId), !Task.isCancelled {
+          let step = min(GroupCallStrip.inCallPollMs, period - waited)
+          try? await Task.sleep(for: .milliseconds(step))
+          waited += step
+        }
+        continue
+      }
+      if wasIn {
+        wasIn = false
+        strip.inCall(nowMs: nowMs())
+        try? await Task.sleep(for: .milliseconds(GroupCallStrip.afterLeavingMs()))
+        continue
+      }
+      let answer = await manager.peek(call)
+      let step = strip.next(
+        answer, nowMs: nowMs(), periodMs: period,
+        leftAt: await manager.leftAt(callId: call.callId))
+      guard !Task.isCancelled else { return false }
+      switch step {
+      case .hide:
+        return true
+      case .peekAgain(let wait):
+        continuation.yield(call)
+        try? await Task.sleep(for: .milliseconds(wait))
+      case .hideAfter(let wait):
+        continuation.yield(call)
+        try? await Task.sleep(for: .milliseconds(wait))
+        return !Task.isCancelled
+      }
+    }
+    return false
+  }
+
+  /// Starts a call in `groupId`, or joins the one that is on there: a group never gets a second
+  /// call while one is on, whichever entry asked.
+  func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
+    guard offered() else { return .failed(.unavailable) }
+    if let open = await openCall(groupId: groupId) {
+      if await manager.isIn(callId: open) { return .started(callId: open) }
+      return await manager.join(callId: open, warned: warned)
+    }
+    // A refused camera starts the call with audio only
+    var camera = false
+    if video { camera = await CallCameraAccess.granted() }
+    return await manager.start(groupId: groupId, video: camera, warned: warned)
+  }
+
+  /// The open call a start of `groupId` joins instead, for a start that came before the strip
+  /// showed it: the first in id order that `GroupCallStrip.joinsInstead` takes; nil when a start
+  /// is right.
+  func openCall(groupId: String) async -> String? {
+    guard offered() else { return nil }
+    if let engaged = await manager.engagedCall(groupId: groupId) { return engaged.callId }
+    let calls = (try? await store().live(groupId: groupId)) ?? []
+    let skipped = await shown(hidden.ids, of: calls)
+    for call in Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()) {
+      let now = nowMs()
+      let answer = await manager.peek(call)
+      let leftAt = await manager.leftAt(callId: call.callId)
+      if GroupCallStrip.joinsInstead(call, answer: answer, nowMs: now, leftAt: leftAt) {
+        return call.callId
+      }
+    }
+    return nil
+  }
+
+  /// The calls a strip and a start look at, lowest id first, as on Android, so every member lands
+  /// in the same room: the open ones this session's strips have not hidden.
+  static func openCalls(of calls: [GroupCall], hidden: Set<String>, nowMs: Int64) -> [GroupCall] {
+    calls.filter {
+      $0.isLive && !hidden.contains($0.callId)
+        && nowMs - $0.startedAt < GroupCallLimits.roomLifetimeMs
+    }
+    .sorted { $0.callId < $1.callId }
+  }
+
+  func join(callId: String, warned: Bool) async -> GroupCallEntry {
+    guard offered() else { return .failed(.unavailable) }
+    return await manager.join(callId: callId, warned: warned)
+  }
+
+  func hangUp() async { await manager.hangUp() }
+  func setMuted(_ muted: Bool) async { await manager.setMuted(muted) }
+  func setCamera(_ on: Bool) async { await manager.setCamera(on) }
+  func flipCamera() async { await manager.flipCamera() }
+}
+
+/// The rules of the strip "Group call in progress" (`docs/protocols/group-calls.md`, "Group
+/// frames"): the room is peeked while the strip shows, every 4 to 5 s so that members' peeks do
+/// not line up. It hides, and is not peeked again, on one empty answer, leaving out those of the
+/// first 15 s after the start, when the starter may not have connected yet. An unknown answer
+/// (offline, 404, refused, busy) keeps the strip and waits at least as long as the server asked,
+/// but only for 2 minutes past the start or the last answer that found someone; then the strip
+/// hides with no further peek. For `GroupCallManager.rejoinWindowMs` after this device left the call
+/// with someone still in it, that leave counts as an answer that found someone, and an unknown
+/// answer keeps the strip; the room is peeked once 3 to 5 s after the leave, and an empty answer
+/// hides the strip even within the first 15 s. The end of the call takes the strip down whenever it comes, as the call stops being live.
+struct GroupCallStrip {
+  enum Step: Equatable {
+    case hide
+    case peekAgain(afterMs: Int64)
+    case hideAfter(ms: Int64)
+  }
+
+  static let peekMinMs: Int64 = 4_000
+  static let peekMaxMs: Int64 = 5_000
+  static let unansweredMs: Int64 = 120_000
+  static let graceMs: Int64 = 15_000
+
+  static let afterLeavingMinMs: Int64 = 3_000
+  static let afterLeavingMaxMs: Int64 = 5_000
+  static let inCallPollMs: Int64 = 1_000
+
+  static func period() -> Int64 { Int64.random(in: peekMinMs...peekMaxMs) }
+
+  /// How soon after this device leaves a call its room is peeked.
+  static func afterLeavingMs() -> Int64 { Int64.random(in: afterLeavingMinMs...afterLeavingMaxMs) }
+
+  let startedAt: Int64
+  /// The start, then the last answer that found someone in the room.
+  private var answeredAt: Int64
+
+  init(startedAt: Int64) {
+    self.startedAt = startedAt
+    answeredAt = startedAt
+  }
+
+  /// This device is in the call: that counts as an answer that found someone.
+  mutating func inCall(nowMs: Int64) {
+    answeredAt = nowMs
+  }
+
+  /// Whether a start of the group joins `call` instead, for a call the strip has not shown yet:
+  /// with people in its room, while its starter may still be connecting, with no answer while the
+  /// strip would still show it, or shortly after this device left it with someone in it
+  /// (`leftAt`) with no answer known.
+  static func joinsInstead(
+    _ call: GroupCall, answer: GroupCallPeek, nowMs: Int64, leftAt: Int64? = nil
+  ) -> Bool {
+    if let leftAt, nowMs - leftAt < GroupCallManager.rejoinWindowMs, answer.count == nil {
+      return true
+    }
+    let age = nowMs - call.startedAt
+    guard let count = answer.count else { return age < unansweredMs }
+    return count > 0 || age < graceMs
+  }
+
+  /// What the strip does after `answer`; it shows unless the step is `.hide`. `leftAt` is when this
+  /// device left the call with someone in it, within the rejoin window.
+  mutating func next(_ answer: GroupCallPeek, nowMs: Int64, periodMs: Int64, leftAt: Int64? = nil)
+    -> Step
+  {
+    let rejoinable = leftAt.map { nowMs - $0 < GroupCallManager.rejoinWindowMs } ?? false
+    if let leftAt, rejoinable { answeredAt = max(answeredAt, leftAt) }
+    if let count = answer.count, count > 0 {
+      answeredAt = nowMs
+    } else if answer.count == 0, rejoinable || nowMs - startedAt >= Self.graceMs {
+      return .hide
+    }
+    let left = Self.unansweredMs - (nowMs - answeredAt)
+    if left <= 0 { return .hide }
+    let wait = max(periodMs, answer.retryAfterMs ?? 0)
+    return wait >= left ? .hideAfter(ms: left) : .peekAgain(afterMs: wait)
+  }
+}
