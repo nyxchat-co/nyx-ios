@@ -153,12 +153,9 @@ struct SubscriptionViewModelTests {
     #expect(shown == 0)
   }
 
-  @Test(
-    "the setup step leaves unmarked with no plans, and for a person who holds one",
-    arguments: [(false, false), (true, true)])
-  func setupLeaves(plans: Bool, holdsPlan: Bool) async {
-    let service = FakeSubscriptionService(
-      status: holdsPlan ? Self.active : Self.free, offers: plans ? [Self.yearly] : [])
+  @Test("the setup step leaves unmarked for a person who holds a plan")
+  func setupLeavesWhenHeld() async {
+    let service = FakeSubscriptionService(status: Self.active, offers: [Self.yearly])
     var shown = 0
     let viewModel = SubscriptionViewModel(
       service: service, reason: .setup, offerSeen: { shown += 1 })
@@ -168,6 +165,42 @@ struct SubscriptionViewModelTests {
 
     #expect(viewModel.state.isDone)
     #expect(shown == 0)
+  }
+
+  @Test("the setup step stays while the store is out of reach and draws the plans once it answers")
+  func setupWaitsForTheStore() async {
+    let service = FakeSubscriptionService(status: Self.free)
+    var shown = 0
+    let viewModel = SubscriptionViewModel(
+      service: service, reason: .setup, offersRetry: .milliseconds(1), offerSeen: { shown += 1 })
+
+    viewModel.onAppear()
+    while viewModel.state.notice != .unavailable { await Task.yield() }
+    #expect(!viewModel.state.isDone)
+    #expect(shown == 0)
+
+    service.update { $0.offers = [Self.yearly] }
+    while shown == 0 { await Task.yield() }
+    viewModel.onLeave()
+
+    #expect(!viewModel.state.isDone)
+    #expect(viewModel.state.notice == nil)
+    #expect(shown == 1)
+  }
+
+  @Test("Continue free with the store out of reach leaves the offer for Home")
+  func continueFreeWithoutStore() async {
+    var seen = 0
+    let viewModel = SubscriptionViewModel(
+      service: FakeSubscriptionService(status: Self.free), reason: .setup,
+      offerSeen: { seen += 1 })
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onContinueFree()
+
+    #expect(viewModel.state.notice == .unavailable)
+    #expect(seen == 0)
   }
 
   @Test("Continue free answers the offer while the plans still load")

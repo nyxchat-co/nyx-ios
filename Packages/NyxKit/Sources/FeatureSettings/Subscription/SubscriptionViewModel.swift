@@ -55,8 +55,10 @@ public final class SubscriptionViewModel: BaseViewModel {
   private let loadDeadline: Duration
   private let keysRetry: Duration
   private let keysWait: Duration
+  private let offersRetry: Duration
   @ObservationIgnored private var loadJob: Task<Void, Never>?
   @ObservationIgnored private var keysJob: Task<Void, Never>?
+  @ObservationIgnored private var offersJob: Task<Void, Never>?
   @ObservationIgnored private var isRunning = false
   /// The person left: no timer or late answer may act after that.
   @ObservationIgnored private var isClosed = false
@@ -64,7 +66,7 @@ public final class SubscriptionViewModel: BaseViewModel {
   public init(
     service: any SubscriptionService, reason: PaywallReason = .settings,
     loadDeadline: Duration = .seconds(8), keysRetry: Duration = .seconds(5),
-    keysWait: Duration = .seconds(170),
+    keysWait: Duration = .seconds(170), offersRetry: Duration = .seconds(10),
     offerSeen: @escaping @MainActor () -> Void = {},
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
@@ -73,6 +75,7 @@ public final class SubscriptionViewModel: BaseViewModel {
     self.loadDeadline = loadDeadline
     self.keysRetry = keysRetry
     self.keysWait = keysWait
+    self.offersRetry = offersRetry
     self.offerSeen = offerSeen
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
   }
@@ -87,17 +90,16 @@ public final class SubscriptionViewModel: BaseViewModel {
       guard !Task.isCancelled, !isClosed else { return }
       state.isLoaded = true
       guard let (status, offers) = loaded else {
-        // Under setup the offer is left unmarked: Home tries again, silently
-        if reason == .setup { state.isDone = true } else { state.notice = .unavailable }
+        state.notice = .unavailable
+        askForOffersAgain()
         return
       }
       apply(status: status, offers: offers)
-      if reason == .setup && offers.isEmpty {
-        state.isDone = true
-        return
+      if !state.isDone && offers.isEmpty && !status.isLinked {
+        state.notice = .unavailable
+        askForOffersAgain()
       }
-      if !state.isDone && offers.isEmpty && !status.isLinked { state.notice = .unavailable }
-      if !state.isDone && !status.isLinked && !offers.isEmpty && reason != .change { offerSeen() }
+      markSeenWhenDrawn()
     }
     keysJob = launchWithErrorHandling { [self] in
       while !Task.isCancelled && !isClosed {
@@ -115,13 +117,16 @@ public final class SubscriptionViewModel: BaseViewModel {
   public func onDisappear() {
     loadJob?.cancel()
     keysJob?.cancel()
+    offersJob?.cancel()
     loadJob = nil
     keysJob = nil
+    offersJob = nil
   }
 
   /// "Continue free" answers the offer, even before the plans were drawn: Home does not ask again.
+  /// With the store out of reach there was nothing to answer, so Home offers the plans later.
   public func onContinueFree() {
-    offerSeen()
+    if state.notice != .unavailable { offerSeen() }
     onLeave()
   }
 
@@ -239,6 +244,32 @@ public final class SubscriptionViewModel: BaseViewModel {
       defer { isRunning = false }
       await action()
     }
+  }
+
+  /// The store told no plans, or not in time: it is asked again now and then while the screen
+  /// shows, so the plans appear once it answers. A status that comes late may close the screen.
+  private func askForOffersAgain() {
+    offersJob?.cancel()
+    offersJob = Task { [weak self, offersRetry] in
+      while !Task.isCancelled {
+        guard (try? await Task.sleep(for: offersRetry)) != nil, let self, !self.isClosed
+        else { return }
+        await self.reload()
+        guard !self.isClosed, !self.state.isDone else { return }
+        if !self.state.offers.isEmpty {
+          self.markSeenWhenDrawn()
+          return
+        }
+      }
+    }
+  }
+
+  /// Plans drawn for a main device answer the offer, as Home need not open it again.
+  private func markSeenWhenDrawn() {
+    guard !state.isDone, state.status?.isLinked == false, !state.offers.isEmpty,
+      reason != .change
+    else { return }
+    offerSeen()
   }
 
   private func reload() async {
