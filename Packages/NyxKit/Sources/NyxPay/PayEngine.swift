@@ -186,9 +186,11 @@ public final class PayEngine: Sendable {
         case .issued:
           notBefore.clear(key: step.epoch.id)
           lapse.set(false)
-        case .lapsed:
+        case .lapsed where step.epoch == current:
           lapse.set(true)
           return
+        case .lapsed:
+          notBefore.hold(key: step.epoch.id, untilMillis: step.epoch.startMillis)
         case .notYet:
           notBefore.hold(
             key: step.epoch.id,
