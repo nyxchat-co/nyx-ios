@@ -184,10 +184,6 @@ public struct SaveUserProfileUseCase: UseCase {
     case error(message: String)
   }
 
-  /// The longest display name, in UTF-16 code units as Kotlin's `length` counts them, before the
-  /// name is trimmed.
-  static let maxDisplayNameLength = 50
-
   private let onboardingRepository: any OnboardingRepository
 
   public init(onboardingRepository: any OnboardingRepository) {
@@ -202,7 +198,7 @@ public struct SaveUserProfileUseCase: UseCase {
         return .error(message: "Display name cannot be empty")
       }
 
-      if params.displayName.kotlinLength > Self.maxDisplayNameLength {
+      if params.displayName.kotlinLength > AppConstants.Validation.maxDisplayNameLength {
         return .error(message: "Display name is too long")
       }
 
