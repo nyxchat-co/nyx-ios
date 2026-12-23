@@ -13,6 +13,8 @@ public struct NyxColor: Hashable, Sendable, ShapeStyle {
     self.argb = argb
   }
 
+  public static let transparent = NyxColor(argb: 0)
+
   /// The alpha channel, 0 transparent to 255 opaque.
   public var alpha: UInt8 { UInt8(truncatingIfNeeded: argb >> 24) }
   public var red: UInt8 { UInt8(truncatingIfNeeded: argb >> 16) }
