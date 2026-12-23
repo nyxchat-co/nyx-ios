@@ -153,6 +153,22 @@ struct PayEngineTests {
     #expect(try await wallet.store.pending().map(\.epoch) == ["2027-01"])
   }
 
+  @Test("next month refused early: no lapse, never asked or waited for again before it starts")
+  func nextMonthNotEntitled() async throws {
+    let notEntitled = ScriptedRoute.Step.respond(403, #"{"error":"not_entitled"}"#)
+    let route = ScriptedRoute([Self.issued, notEntitled])
+    let (engine, lapse) = engine(route: route, now: Self.afterNextOpens)
+
+    await engine.sessionOpened()
+    await engine.sessionOpened()
+    await engine.sessionOpened()
+
+    #expect(!lapse.isLapsed)
+    #expect(route.requests.count == 2)
+    #expect(try await wallet.store.freshCount(epoch: "2026-12") == 2)
+    #expect(await sleeps.values.allSatisfy { $0 <= .milliseconds(Self.renewalWait) })
+  }
+
   @Test("the early batch of the next month waits, one whose month has started does not")
   func spreadIsForTheEarlyBatch() async throws {
     try await holdOldBatch()
