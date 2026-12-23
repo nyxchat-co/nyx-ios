@@ -52,11 +52,15 @@ public final class SubscriptionViewModel: BaseViewModel {
 
   private let service: any SubscriptionService
   private let offerSeen: @MainActor () -> Void
+
+  private let storeMissed: @MainActor () -> Void
   private let loadDeadline: Duration
   private let keysRetry: Duration
   private let keysWait: Duration
+  private let offersRetry: Duration
   @ObservationIgnored private var loadJob: Task<Void, Never>?
   @ObservationIgnored private var keysJob: Task<Void, Never>?
+  @ObservationIgnored private var offersJob: Task<Void, Never>?
   @ObservationIgnored private var isRunning = false
   /// The person left: no timer or late answer may act after that.
   @ObservationIgnored private var isClosed = false
@@ -64,8 +68,9 @@ public final class SubscriptionViewModel: BaseViewModel {
   public init(
     service: any SubscriptionService, reason: PaywallReason = .settings,
     loadDeadline: Duration = .seconds(8), keysRetry: Duration = .seconds(5),
-    keysWait: Duration = .seconds(170),
+    keysWait: Duration = .seconds(170), offersRetry: Duration = .seconds(10),
     offerSeen: @escaping @MainActor () -> Void = {},
+    storeMissed: @escaping @MainActor () -> Void = {},
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.service = service
@@ -73,8 +78,24 @@ public final class SubscriptionViewModel: BaseViewModel {
     self.loadDeadline = loadDeadline
     self.keysRetry = keysRetry
     self.keysWait = keysWait
+    self.offersRetry = offersRetry
     self.offerSeen = offerSeen
+    self.storeMissed = storeMissed
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
+  }
+
+  /// The setup step with the store out of reach: a modal over the screen says so. Only the plans
+  /// arriving or Continue close it; Settings says it in the screen.
+  public var showsStoreUnavailable: Bool {
+    reason == .setup && state.notice == .unavailable && state.offers.isEmpty
+      && state.status?.isLinked != true && !state.isDone
+  }
+
+  /// The store out of reach on the screen opened after setup: a card at the top says so while the
+  /// store is asked again.
+  public var showsStoreUnavailableCard: Bool {
+    reason != .setup && state.notice == .unavailable && state.offers.isEmpty
+      && state.status?.isLinked != true
   }
 
   /// The screen has appeared: reads the status and what is sold within the deadline, and keeps
@@ -87,17 +108,18 @@ public final class SubscriptionViewModel: BaseViewModel {
       guard !Task.isCancelled, !isClosed else { return }
       state.isLoaded = true
       guard let (status, offers) = loaded else {
-        // Under setup the offer is left unmarked: Home tries again, silently
-        if reason == .setup { state.isDone = true } else { state.notice = .unavailable }
+        state.notice = .unavailable
+        askForOffersAgain()
+        if showsStoreUnavailableCard { storeMissed() }
         return
       }
       apply(status: status, offers: offers)
-      if reason == .setup && offers.isEmpty {
-        state.isDone = true
-        return
+      if !state.isDone && offers.isEmpty && !status.isLinked {
+        state.notice = .unavailable
+        askForOffersAgain()
       }
-      if !state.isDone && offers.isEmpty && !status.isLinked { state.notice = .unavailable }
-      if !state.isDone && !status.isLinked && !offers.isEmpty && reason != .change { offerSeen() }
+      if showsStoreUnavailableCard { storeMissed() }
+      markSeenWhenDrawn()
     }
     keysJob = launchWithErrorHandling { [self] in
       while !Task.isCancelled && !isClosed {
@@ -115,13 +137,16 @@ public final class SubscriptionViewModel: BaseViewModel {
   public func onDisappear() {
     loadJob?.cancel()
     keysJob?.cancel()
+    offersJob?.cancel()
     loadJob = nil
     keysJob = nil
+    offersJob = nil
   }
 
   /// "Continue free" answers the offer, even before the plans were drawn: Home does not ask again.
+  /// With the store out of reach there was nothing to answer, so Home offers the plans later.
   public func onContinueFree() {
-    offerSeen()
+    if state.notice != .unavailable { offerSeen() } else { storeMissed() }
     onLeave()
   }
 
@@ -239,6 +264,41 @@ public final class SubscriptionViewModel: BaseViewModel {
       defer { isRunning = false }
       await action()
     }
+  }
+
+  /// The store told no plans, or not in time: it is asked again now and then while the screen
+  /// shows, so the plans appear once it answers. Each try has the deadline of the first load, so
+  /// a store call that hangs does not stop the later ones. A status that comes late may close the
+  /// screen, and a linked device buys nothing, so the asking ends there.
+  private func askForOffersAgain() {
+    offersJob?.cancel()
+    offersJob = Task { [weak self, offersRetry] in
+      while !Task.isCancelled {
+        guard (try? await Task.sleep(for: offersRetry)) != nil, let self, !self.isClosed
+        else { return }
+        let loaded = await self.loadWithinDeadline()
+        guard !Task.isCancelled, !self.isClosed else { return }
+        guard let (status, offers) = loaded else { continue }
+        self.apply(status: status, offers: offers)
+        if self.state.isDone { return }
+        if status.isLinked {
+          self.state.notice = nil
+          return
+        }
+        if !self.state.offers.isEmpty {
+          self.markSeenWhenDrawn()
+          return
+        }
+      }
+    }
+  }
+
+  /// Plans drawn for a main device answer the offer, as Home need not open it again.
+  private func markSeenWhenDrawn() {
+    guard !state.isDone, state.status?.isLinked == false, !state.offers.isEmpty,
+      reason != .change
+    else { return }
+    offerSeen()
   }
 
   private func reload() async {

@@ -12,6 +12,7 @@ public final class FakeSubscriptionService: SubscriptionService {
     public var restoreResult = SubscriptionRestoreResult.restored
     public var redeemResult = RedeemResult.accepted
     public var calls: [String] = []
+    public var offersAsked = 0
   }
 
   private let box: OSAllocatedUnfairLock<State>
@@ -22,13 +23,19 @@ public final class FakeSubscriptionService: SubscriptionService {
 
   public func update(_ change: @Sendable (inout State) -> Void) { box.withLock { change(&$0) } }
   public var calls: [String] { box.withLock { $0.calls } }
+  public var offersAsked: Int { box.withLock { $0.offersAsked } }
 
   public func status() async -> SubscriptionStatus { box.withLock { $0.status } }
   /// A test's own stream; none changes anything until it yields.
   public let (changesStream, change) = AsyncStream<Void>.makeStream()
   public func changes() -> AsyncStream<Void> { changesStream }
   public func prepare() async { box.withLock { $0.calls.append("prepare") } }
-  public func offers() async -> [SubscriptionOffer] { box.withLock { $0.offers } }
+  public func offers() async -> [SubscriptionOffer] {
+    box.withLock {
+      $0.offersAsked += 1
+      return $0.offers
+    }
+  }
 
   public func purchase(offerId: String) async -> SubscriptionPurchaseResult {
     box.withLock {

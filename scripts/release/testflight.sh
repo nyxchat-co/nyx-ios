@@ -69,8 +69,8 @@ fi
 [ -n "$(setting Release BASE_URL_WEBSOCKET)" ] || fail "BASE_URL_WEBSOCKET is empty in the Release config"
 [ "$(setting Release PAY_CODE_ENTRY)" = NO ] || fail "PAY_CODE_ENTRY must be NO"
 
-# App Store Connect already holds builds up to 656, so the count starts above them.
-build=$((1000 + $(git rev-list --count HEAD)))
+# App Store Connect already holds builds up to 1048 from the private history, so the count starts above them.
+build=$((1050 + $(git rev-list --count HEAD)))
 archive=build/Nyx.xcarchive
 rm -rf "$archive" build/export
 echo "archiving build $build"
