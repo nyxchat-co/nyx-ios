@@ -144,6 +144,7 @@ public final class PayEngine: Sendable {
       ?? PayEpoch(unixMillis: nowMillis())
     notBefore.clear(key: current.id)
     notBefore.clear(key: current.next.id)
+    notBefore.clear(key: Self.unpaidKey(current.next))
     await sessionOpened(immediate: true)
   }
 
@@ -169,11 +170,16 @@ public final class PayEngine: Sendable {
       let batched = epochs(try await store.epochsWithBatch())
       let pending = epochs(Set(try await store.pending().map(\.epoch)))
       // A linked device holds no credential: the main device's batch is given to it
+      // A month no credential is paid into is not asked again before it starts, nor waited for
       let steps =
         await devices.isMain()
         ? PayIssuePlanner.steps(
           now: now, window: window, batched: batched, pending: pending,
-          renewal: try await store.hasEverHeldBatch(), jitter: jitter)
+          renewal: try await store.hasEverHeldBatch(), jitter: jitter
+        ).filter {
+          $0.epoch == current
+            || notBefore.waitMillis(key: Self.unpaidKey($0.epoch), delayMillis: 0, now: now) == 0
+        }
         : []
       for step in steps {
         if !immediate {
@@ -186,9 +192,11 @@ public final class PayEngine: Sendable {
         case .issued:
           notBefore.clear(key: step.epoch.id)
           lapse.set(false)
-        case .lapsed:
+        case .lapsed where step.epoch == current:
           lapse.set(true)
           return
+        case .lapsed:
+          notBefore.hold(key: Self.unpaidKey(step.epoch), untilMillis: step.epoch.startMillis)
         case .notYet:
           notBefore.hold(
             key: step.epoch.id,
@@ -331,4 +339,6 @@ public final class PayEngine: Sendable {
   private func epochs(_ ids: Set<String>) -> Set<PayEpoch> {
     Set(ids.compactMap(PayEpoch.init(id:)))
   }
+
+  private static func unpaidKey(_ epoch: PayEpoch) -> String { "unpaid-" + epoch.id }
 }

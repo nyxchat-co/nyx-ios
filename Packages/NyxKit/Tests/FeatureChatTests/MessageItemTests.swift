@@ -74,6 +74,20 @@ struct MessageItemTests {
     #expect(runs.map { String(marked[$0.range].characters) } == ["cafe\u{0301}", "CAF\u{00C9}"])
   }
 
+  @Test("a search mark is drawn in the mark colour, not in the blended text colour")
+  func markUsesMarkColor() throws {
+    let content = NyxPalette.dark.content
+    let blended = NyxColor(argb: 0xFF80_8080)
+
+    let marked = MessageBodyText.marked(
+      "see now", ranges: [4..<7], isCurrent: false, markFont: .body, color: blended,
+      markColor: content)
+
+    let run = try #require(marked.runs.first { $0.backgroundColor != nil })
+    #expect(run.backgroundColor == content.copy(alpha: 0.14).color)
+    #expect(run.foregroundColor == content.copy(alpha: 1).color)
+  }
+
   @Test("VoiceOver reads the encryption notice's text alone, not the lock's symbol name")
   func systemNoticeLabel() {
     let message = "Messages are end-to-end encrypted."
@@ -105,5 +119,20 @@ struct MessageItemTests {
       near: 0x999999, tolerance: 60, in: CGRect(x: half, y: 0, width: half, height: 140))
     #expect(left > 100 && right > 100)
     #expect(abs(left - right) * 4 < left + right)
+  }
+
+  @Test(
+    "received text is the opaque blend of the dimmed colour over the bubble, so emoji keep their colour"
+  )
+  func receivedTextIsOpaqueBlend() {
+    let onSurface = NyxColor(argb: 0xFFE6_E6E6)
+    let fill = MessageItemDefaults.otherBubbleFill(
+      onSurface: onSurface, over: NyxColor(argb: 0xFF10_1010))
+
+    let text = MessageItemDefaults.dimmedText(onSurface, over: fill)
+
+    #expect(text.alpha == 255)
+    #expect(text == onSurface.copy(alpha: MessageItemDefaults.bodyAlpha).compositeOver(fill))
+    #expect(MessageItemDefaults.dimmedText(onSurface).alpha == 191)
   }
 }

@@ -21,6 +21,8 @@ struct QuoteBlock: View {
   let author: String
   let onBubble: NyxColor
   let onClick: () -> Void
+  /// The bubble's opaque fill, when the text is dimmed by blending into it.
+  var bubbleFill: NyxColor?
 
   var body: some View {
     let shape = RoundedRectangle(
@@ -36,7 +38,9 @@ struct QuoteBlock: View {
           .truncationMode(.tail)
         QuotedContent(
           kind: quote.kind, text: quote.text,
-          color: onBubble.copy(alpha: MessageItemDefaults.bodyAlpha), maxLines: 2)
+          color: MessageItemDefaults.dimmedText(
+            onBubble, over: QuoteBlockDefaults.fill(of: onBubble, over: bubbleFill)),
+          maxLines: 2)
       }
       .padding(.horizontal, NyxDimensions.spacingSmall)
       .padding(.vertical, NyxDimensions.spacingXSmall)
@@ -117,6 +121,11 @@ struct QuotedContent: View {
 }
 
 enum QuoteBlockDefaults {
+  /// The block's own fill as the opaque colour it looks like over the bubble's `fill`, if any.
+  static func fill(of onBubble: NyxColor, over fill: NyxColor?) -> NyxColor? {
+    fill.map { onBubble.copy(alpha: fillAlpha).compositeOver($0) }
+  }
+
   /// Fill of the block on the bubble: a tint of the bubble's own text colour, so it follows the
   /// theme.
   static let fillAlpha: Float = 0.12

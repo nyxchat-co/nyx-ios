@@ -244,7 +244,8 @@ public final class SessionContainer: Sendable {
         mediatorAuthAdvertiser: app.mediatorAuthAdvertiser, whistleWire: app.accountLinks,
         outgoingAttachments: outgoingAttachments, payFunding: pay.funder,
         mailboxCloser: mailboxCloser, paymentNotices: app.paymentNotices,
-        followers: { [unowned self] in peerFrameFollowers }, devices: deviceDirectory)
+        followers: { [unowned self] in peerFrameFollowers }, devices: deviceDirectory,
+        inFlight: sendsInFlight)
       repository.setSyncRecorder(syncOutbox)
       return repository
     }
@@ -774,9 +775,11 @@ public final class SessionContainer: Sendable {
         files: app.attachmentFileStore,
         imageCache: { [unowned app] in app.attachmentMemoryCache },
         exports: { [unowned app] in app.exportDirectory },
-        navia: { [unowned app] in app.naviaManager })
+        navia: { [unowned app] in app.naviaManager }, inFlight: sendsInFlight)
     }
   }
+  /// The sends this session has running, which the message repository and the expiry sweep share.
+  var sendsInFlight: SendsInFlight { single { SendsInFlight() } }
   var openViewOnceUseCase: OpenViewOnceUseCase {
     single { OpenViewOnceUseCase(lifetime: messageLifetimeRepository) }
   }

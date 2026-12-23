@@ -11,7 +11,14 @@ extension MessageRepositoryImpl {
 
   /// A text or attachment message of ours the mediator took: the other devices file it as sent.
   /// One message is told once, whatever the number of recipients that took it.
+  /// Not told once the message's time has run out: the other devices would show a message that
+  /// this phone hides.
   func recordSent(_ message: Message) async {
+    if let expiresAt = try? await messageStore.getMessageById(message.id)?.expiresAt,
+      expiresAt <= clock.currentTimeMillis
+    {
+      return
+    }
     guard let recorder = syncRecorder.withLock({ $0 }),
       let envelope = await syncEnvelope(message),
       let inner = SyncInner.of(envelope: envelope, createdTime: message.timestamp)?.serialized()
