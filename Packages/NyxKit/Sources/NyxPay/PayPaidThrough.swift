@@ -21,5 +21,26 @@ public final class PayPaidThrough: Sendable {
     try? preferences.putString(Self.key(kind), day)
   }
 
+  /// The hash of the code that said it never ends; nil when none does. A date would outlive a
+  /// revocation, so the code itself is remembered.
+  func lifetimeOwner() -> String? {
+    guard let owner = (try? preferences.getString(Self.lifetimeKey)) ?? nil, !owner.isEmpty else {
+      return nil
+    }
+    return owner
+  }
+
+  func setLifetimeOwner(_ credential: PayCredential) {
+    try? preferences.putString(Self.lifetimeKey, FamilySlots.hashHex(credential.value))
+  }
+
+  /// Forgets the lifetime when `credential` is the code that said it.
+  func forgetLifetime(ifOwner credential: PayCredential) {
+    guard lifetimeOwner() == FamilySlots.hashHex(credential.value) else { return }
+    try? preferences.putString(Self.lifetimeKey, "")
+  }
+
+  private static let lifetimeKey = "pay_lifetime_owner"
+
   private static func key(_ kind: String) -> String { "pay_paid_through_" + kind }
 }

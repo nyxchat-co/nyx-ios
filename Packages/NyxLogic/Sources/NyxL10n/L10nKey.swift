@@ -1399,6 +1399,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case subscriptionPlan = "subscription_plan"
   case subscriptionPlanFamily = "subscription_plan_family"
   case subscriptionPlanFree = "subscription_plan_free"
+  case subscriptionPlanLifetime = "subscription_plan_lifetime"
   case subscriptionPlanSolo = "subscription_plan_solo"
   case subscriptionPlanTrial = "subscription_plan_trial"
   case subscriptionRenew = "subscription_renew"

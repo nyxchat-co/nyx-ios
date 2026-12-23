@@ -1,19 +1,20 @@
 import Foundation
 
 /// What the person bought. An activation code is a code from nyxchat.co rather than a store purchase; a
-/// family member holds a code the payer of a family plan made.
+/// family member holds a code the payer of a family plan made; a lifetime code never ends.
 public enum SubscriptionPlan: String, Sendable, Hashable, CaseIterable {
   case monthly
   case yearly
   case family
   case familyMember
   case activation
+  case lifetime
 
   /// Whether the App Store sells and manages the plan; the others are codes.
   public var isFromStore: Bool {
     switch self {
     case .monthly, .yearly, .family: true
-    case .familyMember, .activation: false
+    case .familyMember, .activation, .lifetime: false
     }
   }
 }
@@ -97,6 +98,9 @@ public struct SubscriptionStatus: Sendable, Hashable {
     tier == .active && !isLinked && plan?.isFromStore == true && autoRenews == true
   }
 
+  /// A code that never ends is held: the plan is paid for good, so nothing offers a purchase.
+  public var isLifetime: Bool { plan == .lifetime && tier == .active }
+
   /// The count matters to nobody until it runs low, and says nothing before the month's tokens
   /// are in.
   public var showsTokensLeft: Bool { tier != .free && hasBatch && tokensLeft < 100 }
@@ -104,7 +108,8 @@ public struct SubscriptionStatus: Sendable, Hashable {
   /// The status from what the store, the wallet and the issuer say.
   public static func resolve(
     enforced: Bool, lapsed: Bool, plan: SubscriptionPlan?, hasActivation: Bool,
-    hasFamilyCode: Bool = false, hasBatch: Bool = false, hadBatch: Bool = false,
+    hasFamilyCode: Bool = false, hasLifetime: Bool = false, hasBatch: Bool = false,
+    hadBatch: Bool = false,
     autoRenews: Bool?, tokensLeft: Int, canBuy: Bool, isLinked: Bool = false,
     lastBought: SubscriptionPlan? = nil, billing: SubscriptionBilling? = nil,
     storeExpiresAt: Date? = nil, paidThrough: Date? = nil, paymentIssue: Bool = false,
@@ -113,7 +118,8 @@ public struct SubscriptionStatus: Sendable, Hashable {
     // A linked device holds no store plan of its own: the main device's batch covers it
     let plan = isLinked ? nil : plan
     let held: SubscriptionPlan? =
-      hasFamilyCode ? .familyMember : (hasActivation ? .activation : nil)
+      hasActivation && hasLifetime
+      ? .lifetime : hasFamilyCode ? .familyMember : (hasActivation ? .activation : nil)
     let tier: SubscriptionTier =
       if lapsed {
         .ended

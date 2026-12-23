@@ -67,6 +67,31 @@ struct PayIssuerTests {
     #expect(kept.day(kind: "code") == "2027-02-01")
   }
 
+  @Test("a signed 9999-12-31 reply sets the lifetime owner and leaves the code day alone")
+  func lifetimeOwnerIsSet() async throws {
+    let reply = ScriptedRoute.Step.respond(200, #"{"response":"AAEC","paid_through":"9999-12-31"}"#)
+    let kept = PayPaidThrough(preferences: preferences)
+
+    _ = try await issuer(ScriptedRoute([reply])).issue(epoch: Self.epoch)
+
+    #expect(kept.lifetimeOwner() == FamilySlots.hashHex("CODE-1"))
+    #expect(kept.day(kind: "code") == nil)
+  }
+
+  @Test(
+    "not_entitled clears the lifetime owner for its own code and for no other",
+    arguments: [("CODE-1", nil as String?), ("CODE-2", FamilySlots.hashHex("CODE-1"))])
+  func lifetimeOwnerIsCleared(asked: String, remaining: String?) async throws {
+    let kept = PayPaidThrough(preferences: preferences)
+    kept.setLifetimeOwner(Self.credential)
+    let route = ScriptedRoute([Self.lapsedAnswer])
+
+    _ = try await issuer(route, credentials: [PayCredential(kind: "code", value: asked)])
+      .issue(epoch: Self.epoch)
+
+    #expect(kept.lifetimeOwner() == remaining)
+  }
+
   @Test("a reply without a day, or one that did not unblind, keeps nothing")
   func noPaidThrough() async throws {
     struct Broken: Error {}

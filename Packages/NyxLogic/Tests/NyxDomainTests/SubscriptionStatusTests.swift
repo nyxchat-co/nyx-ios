@@ -7,11 +7,13 @@ struct SubscriptionStatusTests {
   private func resolve(
     enforced: Bool = true, lapsed: Bool = false, plan: SubscriptionPlan? = nil,
     hasActivation: Bool = false, hasBatch: Bool = false, tokensLeft: Int = 0,
-    hadBatch: Bool = false, isLinked: Bool = false, lastBought: SubscriptionPlan? = nil
+    hadBatch: Bool = false, isLinked: Bool = false, lastBought: SubscriptionPlan? = nil,
+    hasLifetime: Bool = false
   ) -> SubscriptionStatus {
     SubscriptionStatus.resolve(
       enforced: enforced, lapsed: lapsed, plan: plan, hasActivation: hasActivation,
-      hasBatch: hasBatch, hadBatch: hadBatch, autoRenews: nil, tokensLeft: tokensLeft, canBuy: true,
+      hasLifetime: hasLifetime, hasBatch: hasBatch, hadBatch: hadBatch, autoRenews: nil,
+      tokensLeft: tokensLeft, canBuy: true,
       isLinked: isLinked,
       lastBought: lastBought)
   }
@@ -53,6 +55,23 @@ struct SubscriptionStatusTests {
   func activationPlan() {
     #expect(resolve(hasActivation: true).plan == .activation)
     #expect(resolve(plan: .family, hasActivation: true).plan == .family)
+  }
+
+  @Test("a lifetime code shows Lifetime with no date; lapsed it is Free; a store plan wins")
+  func lifetime() {
+    let held = resolve(hasActivation: true, hasBatch: true, hasLifetime: true)
+    #expect(held.plan == .lifetime)
+    #expect(held.isLifetime)
+    #expect(held.date == nil)
+
+    let lapsed = resolve(lapsed: true, hasActivation: true, hasLifetime: false)
+    #expect(!lapsed.isLifetime)
+    #expect(lapsed.plan != .lifetime)
+
+    #expect(resolve(plan: .yearly, hasActivation: true, hasLifetime: true).plan == .yearly)
+    #expect(
+      resolve(hasActivation: true, hasBatch: true, lastBought: .family, hasLifetime: true)
+        .boughtBefore)
   }
 
   @Test("the tokens left after a purchase ended keep its plan, which can be bought again")

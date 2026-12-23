@@ -155,9 +155,19 @@ struct PayIssuer: Sendable {
       guard case .issued(let response, let day) = reply else { return .later }
       let kept = try await keep(epoch: epoch, pending: pending, response: response)
       guard kept == .issued else { return .later }
-      if let day { paidThrough.keep(day, kind: credential.kind) }
+      if let day {
+        let neverEnds =
+          credential.kind == PayCodeKind.activation.rawValue
+          && day == SubscriptionDates.lifetimeDay
+        if neverEnds {
+          paidThrough.setLifetimeOwner(credential)
+        } else {
+          paidThrough.keep(day, kind: credential.kind)
+        }
+      }
       return .issued
     case .lapse:
+      paidThrough.forgetLifetime(ifOwner: credential)
       return .lapsed
     case .retry(let seconds):
       return .retry(afterSeconds: seconds)

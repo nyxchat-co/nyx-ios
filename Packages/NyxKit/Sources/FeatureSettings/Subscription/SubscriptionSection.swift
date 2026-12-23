@@ -74,14 +74,14 @@ struct SubscriptionSection: View {
       rows.append(action(L10n.string(.subscriptionManage), actions.onManageSubscription))
     }
     // With Subscribe on show the paywall offers the code; without it this row is the only way in
-    if let redeemTitle, !status.isLinked, !opensPlans {
+    if let redeemTitle, !status.isLinked, !status.isLifetime, !opensPlans {
       rows.append(action(redeemTitle, actions.onRedeemCodeClick))
     }
     return rows
   }
 
   private var opensPlans: Bool {
-    !status.isLinked && (status.canSubscribe || status.tier != .active)
+    !status.isLinked && !status.isLifetime && (status.canSubscribe || status.tier != .active)
   }
 
   private func fact(_ label: String, _ value: String, supporting: String? = nil) -> AnyView {
