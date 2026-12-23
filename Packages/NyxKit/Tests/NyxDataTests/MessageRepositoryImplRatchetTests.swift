@@ -111,6 +111,22 @@ struct MessageRepositoryImplRatchetTests {
     #expect(wire.withLock { $0 }.isEmpty)
   }
 
+  @Test("should start the timer of a message at the send when it waits for an Olm session")
+  func waitingMessageStartsItsClock() async throws {
+    #expect(
+      try await harness.db.conversations.updateDisappear(
+        conversationId: Self.directId, secs: 3_600, rev: 1, expectedSecs: 0, expectedRev: 0) == 1)
+    harness.navia.setAwaitingSession(from: Self.ourDid, to: Self.bobDid)
+    let before = Int64(Date().timeIntervalSince1970 * 1000)
+
+    _ = try await repository.sendMessage(directMessage())
+
+    let expiresAt = try #require(
+      try await harness.db.messages.getMessageById(Self.messageId)?.expiresAt)
+    #expect((before - 1_000 + 3_600_000)...(before + 5_000 + 3_600_000) ~= expiresAt)
+    #expect(try await harness.db.status(of: Self.messageId) == MessageStatus.sending.rawValue)
+  }
+
   @Test("should leave a message waiting for an Olm session to the session, not the stale sweep")
   func staleSweepLeavesAWaitingMessage() async throws {
     harness.navia.setAwaitingSession(from: Self.ourDid, to: Self.bobDid)

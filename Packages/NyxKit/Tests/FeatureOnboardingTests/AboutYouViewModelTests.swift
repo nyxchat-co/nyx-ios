@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxL10n
 import NyxTestSupport
 import Testing
@@ -464,8 +465,10 @@ struct AboutYouContentTests {
 
   @Test("should count the limit in UTF-16 code units, as Kotlin's length does")
   func limit() {
-    #expect(AboutYouContent.maxLength == 50)
-    #expect(KotlinText.length(String(repeating: "😀", count: 25)) == 50)
+    #expect(AboutYouContent.maxLength == AppConstants.Validation.maxDisplayNameLength)
+    #expect(AboutYouContent.maxLength == UpdateDisplayNameUseCase.maxLength)
+    // An emoji counts two units, so 13 of them pass 25
+    #expect(KotlinText.length(String(repeating: "😀", count: 13)) > AboutYouContent.maxLength)
   }
 }
 

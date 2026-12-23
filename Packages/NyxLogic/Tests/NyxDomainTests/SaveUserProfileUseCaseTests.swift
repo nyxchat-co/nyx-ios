@@ -8,6 +8,7 @@ import Testing
 /// and the avatar only when there is one. Ported from nyx-android's `SaveUserProfileUseCaseTest`.
 @Suite(.timeLimit(.minutes(1)))
 struct SaveUserProfileUseCaseTests {
+  private static let maxLength = AppConstants.Validation.maxDisplayNameLength
   private let onboardingRepository = FakeOnboardingRepository()
 
   private func saveUserProfile(displayName: String, avatar: String?) async
@@ -72,7 +73,8 @@ struct SaveUserProfileUseCaseTests {
 
   @Test("display name exceeding length limit is rejected")
   func tooLong() async {
-    let result = await saveUserProfile(displayName: String(repeating: "A", count: 51), avatar: nil)
+    let result = await saveUserProfile(
+      displayName: String(repeating: "A", count: Self.maxLength + 1), avatar: nil)
 
     #expect(result == .error(message: "Display name is too long"))
     #expect(nameWrites.isEmpty)
@@ -80,7 +82,7 @@ struct SaveUserProfileUseCaseTests {
 
   @Test("display name at maximum length limit is accepted")
   func atTheLimit() async {
-    let maxLengthName = String(repeating: "A", count: 50)
+    let maxLengthName = String(repeating: "A", count: Self.maxLength)
 
     let result = await saveUserProfile(displayName: maxLengthName, avatar: nil)
 
@@ -129,9 +131,10 @@ struct SaveUserProfileUseCaseTests {
 
   @Test("should measure the length before trimming and in UTF-16 code units, as Kotlin does")
   func lengthIsKotlins() async {
-    // 49 letters inside two spaces are 51 code units before the trim; one emoji is two
-    let padded = " " + String(repeating: "A", count: 49) + " "
-    let emoji = String(repeating: "A", count: 49) + "😀"
+    // The longest name less one, inside two spaces, is over the limit before the trim; one emoji is
+    // two code units
+    let padded = " " + String(repeating: "A", count: Self.maxLength - 1) + " "
+    let emoji = String(repeating: "A", count: Self.maxLength - 1) + "😀"
 
     #expect(
       await saveUserProfile(displayName: padded, avatar: nil)

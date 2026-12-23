@@ -46,15 +46,21 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/gitleaks/gitleaks" dir . --redact=100 -c .gitleaks.toml
 
+  # swift-format ships in the Swift toolchain; 6.2.3 is the one in Xcode 26.3, so Linux lints the same as a Mac
   lint:
     name: swift-format lint
-    runs-on: ${{ vars.RUNNER_MAC || 'macos-26' }}
+    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-24.04' }}
+    container: swift:6.2.3-noble@sha256:6dd90eb2359663a2cde8f03e9951f488b23134b3b8fce20e9dcb6cada75dd803
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          persist-credentials: false
 
       - name: Lint
-        run: xcrun swift-format lint --recursive --strict App Packages NotificationService NyxUITests ShareExtension
+        run: |
+          swift-format --version
+          swift-format lint --recursive --strict App Packages NotificationService NyxUITests ShareExtension
 
   host-tests:
     name: Host tests

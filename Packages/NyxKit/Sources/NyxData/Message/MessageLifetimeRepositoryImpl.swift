@@ -53,6 +53,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
   private let deleteFiles: @Sendable ([String]) async -> Void
   private let clearDecrypted: @Sendable () async -> Void
   private let removePacked: @Sendable (String) async throws -> Void
+  private let inFlight: SendsInFlight
   private let log: NyxLog
 
   /// The view-once messages this process has opened and not yet consumed: the viewer is on one, so
@@ -71,7 +72,8 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
     files: AttachmentFileStore,
     imageCache: @escaping @Sendable () -> AttachmentMemoryCache,
     exports: @escaping @Sendable () -> ExportDirectory,
-    navia: @escaping @Sendable () -> NaviaManager
+    navia: @escaping @Sendable () -> NaviaManager,
+    inFlight: SendsInFlight = SendsInFlight()
   ) {
     self.init(
       messageStore: messageStore, attachmentStore: attachmentStore, transaction: transaction,
@@ -84,7 +86,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       removePacked: { id in
         try await navia().removeIfOpen(category: MessageRepositoryImpl.backupCategory, key: id)
       },
-      log: NyxLog(.persistence))
+      inFlight: inFlight, log: NyxLog(.persistence))
   }
 
   init(
@@ -96,6 +98,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
     deleteFiles: @escaping @Sendable ([String]) async -> Void,
     clearDecrypted: @escaping @Sendable () async -> Void,
     removePacked: @escaping @Sendable (String) async throws -> Void,
+    inFlight: SendsInFlight = SendsInFlight(),
     log: NyxLog
   ) {
     self.messageStore = messageStore
@@ -106,6 +109,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
     self.deleteFiles = deleteFiles
     self.clearDecrypted = clearDecrypted
     self.removePacked = removePacked
+    self.inFlight = inFlight
     self.log = log
   }
 
@@ -120,8 +124,14 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
   public func expireDue() async throws -> ExpiryResult {
     let now = clock.currentTimeMillis
     var expired = 0
+    var skipped = 0
     while true {
-      let due = try await messageStore.getDueMessages(now: now, limit: Self.batch)
+      let found = try await messageStore.getDueMessages(now: now, limit: Self.batch)
+      if found.isEmpty { break }
+      // A row a send attempt holds is left to it: it may be the send of a message that waited,
+      // which a delete would cut off
+      let due = found.filter { !(KotlinText.equals($0.status, "SENDING") && inFlight.holds($0.id)) }
+      skipped += found.count - due.count
       if due.isEmpty { break }
       let removal = try await transaction { [self] in
         var names: [String] = []
@@ -140,7 +150,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       }
       expired += due.count
       await afterCommit(removal, rows: due)
-      if due.count < Self.batch { break }
+      if found.count < Self.batch || due.count < found.count { break }
     }
     do {
       _ = try await control.pruneExpired()
@@ -150,7 +160,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       // The next pass prunes: nothing here depends on it
       log.warning("Pruning the parked ops failed: \(errorTypeName(error))")
     }
-    let heldBack = try await messageStore.countHeldBack(now: now)
+    let heldBack = try await messageStore.countHeldBack(now: now) + skipped
     if expired > 0 || heldBack > 0 {
       log.debug("Expiry pass removed \(expired) message(s), \(heldBack) held back")
     }

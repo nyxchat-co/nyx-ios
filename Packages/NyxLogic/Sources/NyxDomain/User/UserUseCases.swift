@@ -1,4 +1,5 @@
 import CoreGraphics
+import NyxFoundation
 
 /// The current user's profile.
 public struct GetUserProfileUseCase: NoParamsUseCase {
@@ -58,7 +59,7 @@ public struct GetLockScreenProfileUseCase: NoParamsUseCase {
 public struct UpdateDisplayNameUseCase: UseCase {
   /// The cap the onboarding screen and use case enforce, in UTF-16 code units as Kotlin's `length`
   /// counts them.
-  public static let maxLength = 50
+  public static let maxLength = AppConstants.Validation.maxDisplayNameLength
 
   public struct Params: Sendable, Hashable {
     public var displayName: String
