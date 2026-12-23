@@ -5,9 +5,9 @@ import SwiftUI
 /// The editor a pending photo opens before it is sent: crop and rotate, a pen, and a blur
 /// brush, full screen over the night backdrop.
 ///
-/// - **Top bar:** close, which asks first when there are edits, and undo, which is there only while
-///   there is something to undo.
-/// - **Bottom:** the options of the active tool, then the three tools and Done. In landscape both
+/// - **Top bar:** close, which asks first when there are edits, undo, which is there only while
+///   there is something to undo, and Done.
+/// - **Bottom:** the options of the active tool, then the three tools. In landscape both
 ///   rows stand in one column on the trailing edge.
 /// - **Done** hands the edited bitmap to `onDone`; `onClose` is the way out without it.
 /// - **The app lock** closes the editor and drops the edits, so nothing of the photo stays on
@@ -41,23 +41,18 @@ public struct PhotoEditorScreen: View {
       let landscape = proxy.size.width > proxy.size.height
       ZStack {
         theme.colorScheme.background.color.ignoresSafeArea()
-        Group {
+        VStack(spacing: 0) {
+          topBar
           if landscape {
             HStack(spacing: 0) {
-              VStack(spacing: 0) {
-                topBar
-                EditorCanvas(model: model)
-              }
-              EditorTools(model: model, vertical: true, isSaving: isSaving, onDone: done)
+              EditorCanvas(model: model)
+              EditorTools(model: model, vertical: true)
                 .padding(.horizontal, NyxDimensions.spacingMedium)
             }
           } else {
-            VStack(spacing: 0) {
-              topBar
-              EditorCanvas(model: model)
-              EditorTools(model: model, vertical: false, isSaving: isSaving, onDone: done)
-                .padding(.vertical, NyxDimensions.spacingMedium)
-            }
+            EditorCanvas(model: model)
+            EditorTools(model: model, vertical: false)
+              .padding(.vertical, NyxDimensions.spacingMedium)
           }
         }
         .modalBlur(confirmsDiscard)
@@ -82,21 +77,29 @@ public struct PhotoEditorScreen: View {
     .accessibilityAction(.escape, requestClose)
   }
 
+  /// The close and undo controls keep the glass ring but no white pill, so Done is the one primary
+  /// action.
+  private static let neutralFill = NyxColor(argb: 0)
+
   private var topBar: some View {
-    HStack {
+    HStack(spacing: NyxDimensions.spacingSmall) {
       GlassButton(
         "", size: .small, enabled: !isSaving, icon: .x, isRound: true,
         contentDescription: L10n.string(.editorDiscardConfirm),
-        action: requestClose)
-      Spacer()
+        fill: Self.neutralFill, onFill: theme.colors.content, action: requestClose)
       if model.canUndo {
         GlassButton(
           "", size: .small, icon: .arrowBackUp, isRound: true,
-          contentDescription: L10n.string(.editorUndo), action: model.undo)
+          contentDescription: L10n.string(.editorUndo),
+          fill: Self.neutralFill, onFill: theme.colors.content, action: model.undo)
       }
+      Spacer()
+      GlassButton(
+        L10n.string(.editorDone), size: .small, enabled: !isSaving, icon: .check,
+        fitsOneLine: true, action: done)
     }
     .padding(.horizontal, NyxDimensions.spacingMedium)
-    .padding(.top, NyxDimensions.spacingSmall)
+    .padding(.vertical, NyxDimensions.spacingSmall)
   }
 
   private func requestClose() {
@@ -281,34 +284,28 @@ private struct CropFrame: View {
 
 // MARK: - The tools
 
-/// The options of the active tool and the row of tools with Done, in a row or, in landscape, a
+/// The options of the active tool and the row of tools, spread evenly in a row or, in landscape, a
 /// column.
 private struct EditorTools: View {
   let model: PhotoEditorModel
   let vertical: Bool
-  let isSaving: Bool
-  let onDone: () -> Void
 
   var body: some View {
     if vertical {
-      VStack(spacing: NyxDimensions.spacingLarge) {
-        Spacer(minLength: 0)
+      HStack(spacing: NyxDimensions.spacingSmall) {
         EditorOptions(model: model, vertical: true)
-        tools
-        Spacer(minLength: 0)
-        doneButton
+        VStack(spacing: NyxDimensions.spacingLarge) { tools }
       }
-      .padding(.vertical, NyxDimensions.spacingMedium)
+      .frame(maxHeight: .infinity)
     } else {
-      VStack(spacing: NyxDimensions.spacingMedium) {
+      VStack(spacing: NyxDimensions.spacingSmall) {
         EditorOptions(model: model, vertical: false)
         HStack(spacing: 0) {
-          Spacer(minLength: 0)
-          HStack(spacing: NyxDimensions.spacingLarge) { tools }
-          Spacer(minLength: 0)
-          doneButton
+          ForEach(EditorTool.allCases, id: \.self) { tool in
+            ToolButton(tool: tool, isSelected: model.tool == tool) { model.select(tool) }
+              .frame(maxWidth: .infinity)
+          }
         }
-        .padding(.horizontal, NyxDimensions.spacingMedium)
       }
     }
   }
@@ -318,14 +315,9 @@ private struct EditorTools: View {
       ToolButton(tool: tool, isSelected: model.tool == tool) { model.select(tool) }
     }
   }
-
-  private var doneButton: some View {
-    GlassButton(
-      L10n.string(.editorDone), size: .small, enabled: !isSaving, icon: .check, action: onDone)
-  }
 }
 
-/// A tool of the row: its glyph in a 56 point target, over a circle of white at 20% with the glyph
+/// A tool of the row: its glyph in a 48 point target, over a circle of white at 20% with the glyph
 /// filled while it is the active one, as the call controls show what is on.
 private struct ToolButton: View {
   @Environment(\.nyxTheme) private var theme
@@ -335,9 +327,9 @@ private struct ToolButton: View {
 
   var body: some View {
     Button(action: action) {
-      NyxIconView(icon: icon, size: .ui(28))
+      NyxIconView(icon: icon, size: .ui(24))
         .foregroundStyle(theme.colors.content)
-        .frame(width: .ui(56), height: .ui(56))
+        .frame(width: .ui(48), height: .ui(48))
         .background {
           if isSelected { Circle().fill(theme.colors.content.copy(alpha: 0.2).color) }
         }
