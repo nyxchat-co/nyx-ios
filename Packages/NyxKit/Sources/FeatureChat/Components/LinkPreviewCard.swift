@@ -20,6 +20,8 @@ struct LinkPreviewCard: View {
   let messageId: String
   let onBubble: NyxColor
   let onClick: () -> Void
+  /// The bubble's opaque fill, when the text is dimmed by blending into it.
+  var bubbleFill: NyxColor?
 
   var body: some View {
     if preview.domainOnly {
@@ -43,7 +45,10 @@ struct LinkPreviewCard: View {
           if let description = preview.pageDescription {
             Text(description)
               .nyxTextStyle(NyxTypography.bodySmall)
-              .foregroundStyle(onBubble.copy(alpha: MessageItemDefaults.bodyAlpha))
+              .foregroundStyle(
+                MessageItemDefaults.dimmedText(
+                  onBubble, over: QuoteBlockDefaults.fill(of: onBubble, over: bubbleFill))
+              )
               .lineLimit(2)
               .truncationMode(.tail)
           }
