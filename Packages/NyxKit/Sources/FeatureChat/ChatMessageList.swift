@@ -146,6 +146,10 @@ struct ChatMessageList: View {
   @State private var floatingDate = FloatingDatePillState()
   /// Whether the list has been opened at the "new messages" line, which it does once.
   @State private var openedAtUnread = false
+  /// Moves when a message runs out of time, so the rows are built again without it: a message
+  /// past its time stays stored until the sweep takes it, and one that waited to go out does so
+  /// for long.
+  @State private var expiryTick = 0
 
   @Environment(\.nyxTheme) private var theme
 
@@ -156,13 +160,15 @@ struct ChatMessageList: View {
   private static let jumpButtonEdge: CGFloat = .ui(16)
 
   var body: some View {
+    let nowMillis = Int64(Date().timeIntervalSince1970 * 1_000)
+    let nextExpiry = state.sortedMessages.compactMap(\.expiresAt).filter { $0 > nowMillis }.min()
     let rows = buildChatRows(
       messages: state.sortedMessages, currentUserDid: state.currentUserDid,
       sendFailures: state.attachmentSendFailures, canExport: state.canExportAttachments,
       isWhistle: state.isWhistle, olderQuoted: state.olderQuoted,
       showsEncryptionNotice: state.showsEncryptionNotice, unreadAnchor: state.unreadAnchor,
       mentionableDids: state.mentionableDids,
-      hidingExpiredAt: Int64(Date().timeIntervalSince1970 * 1_000), calls: calls)
+      hidingExpiredAt: nowMillis, calls: calls)
     let scrollTargetId = state.scrollToMessageId
     let scrollTicket = state.scrollJumpTicket
     let targetIndex = ChatListScrolling.targetIndex(rows, messageId: scrollTargetId)
@@ -177,6 +183,15 @@ struct ChatMessageList: View {
       scrollActivity: floatingDate.controller,
       content: rowView
     )
+    .task(id: ExpiryWake(next: nextExpiry, tick: expiryTick)) {
+      guard let nextExpiry else { return }
+      while !Task.isCancelled {
+        let remaining = nextExpiry - Int64(Date().timeIntervalSince1970 * 1_000)
+        if remaining <= 0 { break }
+        try? await Task.sleep(for: .milliseconds(min(remaining, 30_000)))
+      }
+      if !Task.isCancelled { expiryTick += 1 }
+    }
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { listWidth = $0 }
     // Worked out from the list, not the row: a row the selection mode shifts sideways keeps its
     // bubble's width
@@ -476,4 +491,11 @@ struct ChatMessageList: View {
     let isFound: Bool
     let isReady: Bool
   }
+}
+
+/// What the wake-up of a chat's expiry timer is keyed on: the next time a message runs out, and
+/// how many times the rows were built again for one.
+private struct ExpiryWake: Hashable {
+  var next: Int64?
+  var tick: Int
 }
