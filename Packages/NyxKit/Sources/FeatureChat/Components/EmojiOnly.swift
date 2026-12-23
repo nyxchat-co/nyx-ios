@@ -1,14 +1,14 @@
-/// How many emoji a text is made of, when it is nothing but one to three of them: nyx-android's
+/// How many emoji a text is made of, when it is nothing but one to five of them: nyx-android's
 /// `EmojiOnly`.
 ///
-/// The answer is 1 to 3 for a body of that many emoji graphemes with only whitespace between
+/// The answer is 1 to 5 for a body of that many emoji graphemes with only whitespace between
 /// them, and 0 for anything else, the empty body included. The rules are hand-written over code
 /// point tables so both apps agree; `EmojiOnlyTests` runs the vectors they share.
 enum EmojiOnly {
-  static let max = 3
+  static let max = 5
 
-  /// Three emoji, even the longest sequences, stay well under this many UTF-16 units.
-  private static let longest = 64
+  /// Five emoji, even the longest sequences, stay well under this many UTF-16 units.
+  private static let longest = 96
 
   static func count(_ text: String) -> Int {
     let scalars = text.unicodeScalars

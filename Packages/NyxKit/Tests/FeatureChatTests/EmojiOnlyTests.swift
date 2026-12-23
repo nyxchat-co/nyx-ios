@@ -8,8 +8,8 @@ import Testing
 ///
 /// PROVENANCE: `Resources/emoji_only_vectors.json` is a byte copy of nyx-android
 /// `app/src/test/resources/emoji_only_vectors.json` at commit
-/// 04ea11df (branch `feat/big-emoji`),
-/// sha256 e5251bec0745376f99ab131b2f7b63ef228e11b017f0b78d92cc5d669ff3b0c4.
+/// the nyx-android `feat/jumbomoji` branch,
+/// sha256 55d288aa924cf34053d69b42fb7ee26122aff5e287148df50fb0f9e223481010.
 struct EmojiOnlyTests {
   struct Vector: Decodable, Sendable {
     let name: String
@@ -30,7 +30,7 @@ struct EmojiOnlyTests {
   @Test func fixtureBytesArePinned() {
     let sha = SHA256.hash(data: Self.data).map { String(format: "%02x", $0) }.joined()
 
-    #expect(sha == "e5251bec0745376f99ab131b2f7b63ef228e11b017f0b78d92cc5d669ff3b0c4")
+    #expect(sha == "55d288aa924cf34053d69b42fb7ee26122aff5e287148df50fb0f9e223481010")
   }
 
   @Test("the shared vectors", arguments: vectors)
