@@ -146,7 +146,7 @@ public struct SubscriptionScreen: View {
       SettingsRow(
         label: L10n.string(.paywallRestore), onClick: viewModel.onRestore, onClickLabel: "",
         showChevron: false)
-      if state.status?.isLinked == false {
+      if state.status?.isLinked != true {
         SettingsRow(label: redeemCode.title, onClick: { isRedeeming = true }, onClickLabel: "")
       }
     }
