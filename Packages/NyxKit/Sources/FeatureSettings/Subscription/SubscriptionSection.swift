@@ -73,7 +73,8 @@ struct SubscriptionSection: View {
     if status.plan?.isFromStore == true, !status.canSubscribe, !status.isLinked {
       rows.append(action(L10n.string(.subscriptionManage), actions.onManageSubscription))
     }
-    if let redeemTitle, !status.isLinked {
+    // With Subscribe on show the paywall offers the code; without it this row is the only way in
+    if let redeemTitle, !status.isLinked, !opensPlans {
       rows.append(action(redeemTitle, actions.onRedeemCodeClick))
     }
     return rows
