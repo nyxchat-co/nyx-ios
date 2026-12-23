@@ -12,7 +12,11 @@ public final class PayPaidThrough: Sendable {
 
   /// The day ("YYYY-MM-DD") held for `kind`.
   func day(kind: String) -> String? {
-    try? preferences.getString(Self.key(kind))
+    // A build before lifetime codes may have kept the lifetime day as a date; it is no date
+    guard let held = try? preferences.getString(Self.key(kind)),
+      held != SubscriptionDates.lifetimeDay
+    else { return nil }
+    return held
   }
 
   /// Keeps `day` when it is later than the one held.
@@ -24,7 +28,7 @@ public final class PayPaidThrough: Sendable {
   /// The hash of the code that said it never ends; nil when none does. A date would outlive a
   /// revocation, so the code itself is remembered.
   func lifetimeOwner() -> String? {
-    guard let owner = (try? preferences.getString(Self.lifetimeKey)) ?? nil, !owner.isEmpty else {
+    guard let owner = try? preferences.getString(Self.lifetimeKey), !owner.isEmpty else {
       return nil
     }
     return owner

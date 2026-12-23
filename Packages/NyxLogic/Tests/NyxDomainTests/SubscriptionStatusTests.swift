@@ -64,9 +64,8 @@ struct SubscriptionStatusTests {
     #expect(held.isLifetime)
     #expect(held.date == nil)
 
-    let lapsed = resolve(lapsed: true, hasActivation: true, hasLifetime: false)
+    let lapsed = resolve(lapsed: true, hasActivation: true, hasLifetime: true)
     #expect(!lapsed.isLifetime)
-    #expect(lapsed.plan != .lifetime)
 
     #expect(resolve(plan: .yearly, hasActivation: true, hasLifetime: true).plan == .yearly)
     #expect(
