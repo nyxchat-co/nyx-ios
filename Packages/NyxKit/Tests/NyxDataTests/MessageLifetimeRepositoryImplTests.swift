@@ -23,6 +23,7 @@ struct MessageLifetimeRepositoryImplTests {
   private let db: TestDatabase
   private let clock = ManualClock(wallMillis: MessageLifetimeRepositoryImplTests.now)
   private let effects = Effects()
+  private let inFlight = SendsInFlight()
   private let repository: MessageLifetimeRepositoryImpl
 
   init() async throws {
@@ -41,6 +42,7 @@ struct MessageLifetimeRepositoryImplTests {
       deleteFiles: { effects.record(files: $0) },
       clearDecrypted: { effects.recordClear() },
       removePacked: { effects.record(packed: $0) },
+      inFlight: inFlight,
       log: logSink.log(.persistence))
     try await db.insert(
       conversationRecord(
@@ -190,6 +192,24 @@ struct MessageLifetimeRepositoryImplTests {
 
     #expect(result == ExpiryResult(expired: 0, heldBack: 1))
     #expect(try await db.messages.getMessageById("r1") != nil)
+  }
+
+  @Test("a waiting row a send attempt holds is left when it is given up, and taken after")
+  func rowOfASendInFlightIsLeft() async throws {
+    let day: Int64 = 24 * 60 * 60 * 1_000
+    try await db.messages.insertNewMessage(
+      MessageRecord(
+        id: "wait", wireId: "wait", conversationId: Self.chat, senderId: Self.ours,
+        content: "mine", timestamp: 1_000, status: "SENDING", type: "TEXT", ttlSecs: 60,
+        expiresAt: Self.now - 30 * day))
+    _ = inFlight.enter("wait")
+
+    let held = try await repository.expireDue()
+
+    #expect(held == ExpiryResult(expired: 0, heldBack: 1))
+    #expect(try await db.messages.getMessageById("wait") != nil)
+    inFlight.leave("wait")
+    #expect(try await repository.expireDue().expired == 1)
   }
 
   @Test("more due rows than one batch are all removed")

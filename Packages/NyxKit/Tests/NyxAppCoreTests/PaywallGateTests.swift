@@ -81,4 +81,19 @@ struct PaywallGateTests {
 
     #expect(await !offer.shouldOpen())
   }
+
+  @Test("a person who met the store without plans gets the banner, not the offer at Home")
+  func storeMissed() async {
+    let service = Self.service(.free)
+    service.update {
+      $0.offers = [
+        SubscriptionOffer(id: "y", plan: .yearly, displayPrice: "€24.99", trialEligible: true)
+      ]
+    }
+    let offer = SetupOffer(preferences: InMemoryAutoDownloadPreferences(), subscription: service)
+
+    offer.markMissed()
+
+    #expect(await !offer.shouldOpen())
+  }
 }

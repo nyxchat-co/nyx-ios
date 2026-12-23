@@ -4,6 +4,22 @@ import NyxFoundation
 
 /// Message lifetimes: expiry and view once.
 extension MessageStore {
+  /// How long a message that is still waiting to go out stays after its send, once its time has
+  /// run out: 30 days, then it is deleted unsent.
+  static let waitingGiveUpMs: Int64 = 30 * 24 * 60 * 60 * 1000
+
+  /// When the sweep takes a row with a clock. A row still waiting to go out (`SENDING`, `FAILED`,
+  /// or a group message with a recipient copy that waits for a session) has been hidden since its
+  /// time ran out but is kept until it goes out, so that the peer still gets it; it is taken
+  /// `waitingGiveUpMs` after its send at the latest. The send is the time the clock started at,
+  /// `expires_at` less the lifetime, which a message sent again as a new one keeps.
+  static let sqlDueAt =
+    "(CASE WHEN status IN ('SENDING', 'FAILED') OR EXISTS (SELECT 1 FROM message_recipients "
+    + "WHERE message_recipients.message_id = messages.id "
+    + "AND message_recipients.status = 'AWAITING_SESSION') "
+    + "THEN expires_at + MAX(0, \(waitingGiveUpMs) - COALESCE(ttl_secs, 0) * 1000) "
+    + "ELSE expires_at END)"
+
   /// The earliest time any message of a direct or group chat is due to go, or nil when no clock
   /// runs. It emits again whenever a message row changes, so a clock that starts (a send settles, a
   /// chat is read) moves the next sweep.
@@ -12,21 +28,49 @@ extension MessageStore {
       try Int64.fetchOne(
         db,
         sql: """
-          SELECT MIN(expires_at) FROM messages WHERE expires_at IS NOT NULL \
+          SELECT MIN(\(Self.sqlDueAt)) FROM messages WHERE expires_at IS NOT NULL \
           AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP'))
           """)
     }
   }
 
+  /// The earliest time still ahead at which a message of any chat runs out of time, or nil when
+  /// none does: when the chat and its list hide a row that waits for the sweep. It emits again
+  /// whenever a message row changes.
+  public func observeNextClock() -> AsyncThrowingStream<Int64?, any Error> {
+    database.observe { db in
+      try Int64.fetchOne(
+        db, sql: "SELECT MIN(expires_at) FROM messages WHERE expires_at > \(Self.sqlNowMs)")
+    }
+  }
+
+  /// The earliest time after `now` at which a message runs out of time, or nil when none does.
+  public func nextClock(after now: Int64) async throws -> Int64? {
+    try await database.read { db in
+      try Int64.fetchOne(
+        db, sql: "SELECT MIN(expires_at) FROM messages WHERE expires_at > :now",
+        arguments: ["now": now])
+    }
+  }
+
+  /// Whether the row of `messageId` is gone: the sweep took it, or the user did.
+  public func isGone(_ messageId: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT NOT EXISTS (SELECT 1 FROM messages WHERE id = :messageId)",
+        arguments: ["messageId": messageId]) ?? false
+    }
+  }
+
   /// The messages of direct and group chats whose time ran out at `now`, oldest first, at most
-  /// `limit`: not a whistle thread's or a note's, and not one with an item still in transfer,
-  /// which the next sweep takes once the transfer ends.
+  /// `limit`: not a whistle thread's or a note's, not one with an item still in transfer, which
+  /// the next sweep takes once the transfer ends, and not one still waiting to go out (`sqlDueAt`).
   public func getDueMessages(now: Int64, limit: Int) async throws -> [MessageRecord] {
     try await database.read { db in
       try MessageRecord.fetchAll(
         db,
         sql: """
-          SELECT * FROM messages WHERE expires_at IS NOT NULL AND expires_at <= :now \
+          SELECT * FROM messages WHERE expires_at IS NOT NULL AND \(Self.sqlDueAt) <= :now \
           AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP')) \
           AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id \
           AND attachments.transfer_state IN \(Self.inTransfer)) \
@@ -42,13 +86,26 @@ extension MessageStore {
       try Int.fetchOne(
         db,
         sql: """
-          SELECT COUNT(*) FROM messages WHERE expires_at IS NOT NULL AND expires_at <= :now \
+          SELECT COUNT(*) FROM messages WHERE expires_at IS NOT NULL AND \(Self.sqlDueAt) <= :now \
           AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP')) \
           AND EXISTS (SELECT 1 FROM attachments WHERE attachments.message_id = messages.id \
           AND attachments.transfer_state IN \(Self.inTransfer))
           """,
         arguments: ["now": now]) ?? 0
     }
+  }
+
+  /// Starts the clock of `messageId` at its send when it is left waiting for the other side: a
+  /// message with a lifetime and no time yet, still `SENDING`, goes at now plus its lifetime
+  /// whether or not it has gone out by then. A row that has a time keeps it.
+  @discardableResult
+  public func startClockWhileWaiting(messageId: String) async throws -> Int {
+    try await change(
+      """
+      UPDATE messages SET expires_at = \(Self.sqlNowMs) + ttl_secs * 1000 WHERE id = :messageId \
+      AND status = 'SENDING' AND expires_at IS NULL AND ttl_secs IS NOT NULL
+      """,
+      ["messageId": messageId])
   }
 
   /// Deletes the row of `messageId`; its items, previews, recipients, thumbnail and reactions go

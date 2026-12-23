@@ -372,11 +372,21 @@ extension MessageRepositoryImpl {
   }
 
   /// `message`, left `sending` for the other side, with its row written again so that an open chat
-  /// reads it anew (`asShown(_:)`).
+  /// reads it anew (`asShown(_:)`). A lifetime starts at this send, not when the message finally
+  /// goes out: past its time the row is hidden and kept until it has gone out, then the sweep
+  /// deletes it.
   func leaveWaiting(_ message: Message) async throws -> Message {
     _ = try await messageStore.transitionStatus(
       messageId: message.id, from: Self.settleFrom, to: MessageStatus.sending.rawValue)
+    try await messageStore.startClockWhileWaiting(messageId: message.id)
     return try await getMessage(messageId: message.id) ?? message
+  }
+
+  /// Whether the row of `message` is gone: the sweep deletes a message that waited 30 days to go
+  /// out. Only a message with a clock can be one the sweep took, so no other is looked up.
+  func isGone(_ message: Message) async throws -> Bool {
+    guard message.expiresAt != nil else { return false }
+    return try await messageStore.isGone(message.id)
   }
 
   /// Whether `conversationId` is a whistle whose accept has not bound its thread DID yet.
