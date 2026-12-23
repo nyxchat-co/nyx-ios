@@ -74,6 +74,15 @@ enum MessageItemDefaults {
   /// `BODY_ALPHA`: the text of their bubble.
   static let bodyAlpha: Float = 0.75
 
+  /// `bodyAlpha` of `onBubble` as the opaque colour it looks like over `backdrop`. Text in it looks
+  /// the same as dimmed text, but a colour emoji in it keeps its own colours: glyphs are drawn
+  /// with the text colour's alpha, so a translucent colour would dim them too. Without a backdrop
+  /// (our own bubbles, the composer bars) the colour stays translucent.
+  static func dimmedText(_ onBubble: NyxColor, over backdrop: NyxColor? = nil) -> NyxColor {
+    let dimmed = onBubble.copy(alpha: bodyAlpha)
+    return backdrop.map { dimmed.compositeOver($0) } ?? dimmed
+  }
+
   /// `META_ALPHA`: times, status glyphs, date separators and the system notice.
   static let metaAlpha: Float = 0.5
 }

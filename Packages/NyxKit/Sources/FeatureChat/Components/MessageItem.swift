@@ -385,7 +385,8 @@ struct OtherMessageRow: View {
         }
         if let quote {
           QuoteBlock(
-            quote: quote, author: quoteAuthor, onBubble: onSurface, onClick: onQuoteClick)
+            quote: quote, author: quoteAuthor, onBubble: onSurface, onClick: onQuoteClick,
+            bubbleFill: fill)
           Spacer().frame(height: NyxDimensions.messageRowSpacing)
         }
 
@@ -412,7 +413,7 @@ struct OtherMessageRow: View {
             } else {
               if media == nil || !KotlinText.isBlank(content) {
                 MessageBodyText(
-                  text: content, color: onSurface.copy(alpha: MessageItemDefaults.bodyAlpha),
+                  text: content, color: MessageItemDefaults.dimmedText(onSurface, over: fill),
                   searchQuery: searchQuery, isCurrentSearchMatch: isCurrentSearchMatch,
                   onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
                   emojiSize: emojiSize)
@@ -422,7 +423,7 @@ struct OtherMessageRow: View {
                 Spacer().frame(height: NyxDimensions.messageRowSpacing)
                 LinkPreviewCard(
                   preview: preview, messageId: messageId, onBubble: onSurface,
-                  onClick: { onLinkClick(preview.url) })
+                  onClick: { onLinkClick(preview.url) }, bubbleFill: fill)
               }
 
               if !inlineMeta {

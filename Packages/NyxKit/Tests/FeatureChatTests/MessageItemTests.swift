@@ -106,4 +106,19 @@ struct MessageItemTests {
     #expect(left > 100 && right > 100)
     #expect(abs(left - right) * 4 < left + right)
   }
+
+  @Test(
+    "received text is the opaque blend of the dimmed colour over the bubble, so emoji keep their colour"
+  )
+  func receivedTextIsOpaqueBlend() {
+    let onSurface = NyxColor(argb: 0xFFE6_E6E6)
+    let fill = MessageItemDefaults.otherBubbleFill(
+      onSurface: onSurface, over: NyxColor(argb: 0xFF10_1010))
+
+    let text = MessageItemDefaults.dimmedText(onSurface, over: fill)
+
+    #expect(text.alpha == 255)
+    #expect(text == onSurface.copy(alpha: MessageItemDefaults.bodyAlpha).compositeOver(fill))
+    #expect(MessageItemDefaults.dimmedText(onSurface).alpha == 191)
+  }
 }
