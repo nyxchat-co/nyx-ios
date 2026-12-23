@@ -123,14 +123,18 @@ struct ChatComposer: View {
   @State private var voiceLockSlide: Float = 0
   /// The mic has been slid to the lock and the pill is closing, before the composer turns locked.
   @State private var voiceLocking = false
+  /// The press has lasted as long as a long press (Compose's 400 ms): the recorder starts on press,
+  /// but the pill shows a recording only from here, so a tap shows the hint alone.
+  @State private var holdConfirmed = false
 
   var body: some View {
     let enabled = state.canSendMessage
     // Edit mode writes a text only: what the composer holds to send waits for it to end
     let hasAttachments =
       !state.isEditing && (state.hasPendingAttachments || state.pendingVoiceNote != nil)
-    let isRecording = state.voiceRecordingMs != nil
     let voiceLocked = state.voiceCapture.isLocked
+    let recorderStarted = state.voiceRecordingMs != nil
+    let isRecording = recorderStarted && (holdConfirmed || voiceLocked)
     let showsAttach = state.attachAvailability != .hidden
     // Fails closed: a whistle field keeps its keyboard rule until the row says otherwise
     let asksIncognito = ComposerKeyboard.asksIncognito(state)
@@ -234,7 +238,7 @@ struct ChatComposer: View {
       // Bottom, so the send slot stays level with the last line when the field grows
       HStack(alignment: .bottom, spacing: .ui(10)) {
         HStack(spacing: .ui(10)) {
-          if let elapsedMs = state.voiceRecordingMs {
+          if isRecording, let elapsedMs = state.voiceRecordingMs {
             VoiceRecordingIndicator(
               elapsedMs: elapsedMs, slideProgress: voiceSlide, locked: voiceLocked
             )
@@ -383,6 +387,12 @@ struct ChatComposer: View {
     }
     .padding(.horizontal, .ui(12))
     .padding(.vertical, .ui(15))
+    .task(id: recorderStarted) {
+      holdConfirmed = false
+      guard recorderStarted else { return }
+      try? await Task.sleep(for: .milliseconds(400))
+      holdConfirmed = !Task.isCancelled
+    }
   }
 }
 
