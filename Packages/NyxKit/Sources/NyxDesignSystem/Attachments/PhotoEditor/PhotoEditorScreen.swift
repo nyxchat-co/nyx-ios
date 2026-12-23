@@ -317,8 +317,8 @@ private struct EditorTools: View {
   }
 }
 
-/// A tool of the row: its glyph in a 48 point target, over a circle of white at 20% with the glyph
-/// filled while it is the active one, as the call controls show what is on.
+/// A tool of the row: its glyph in a 48 point target, over a circle of white at 20% while it is the
+/// active one, as the call controls show what is on.
 private struct ToolButton: View {
   @Environment(\.nyxTheme) private var theme
   let tool: EditorTool
@@ -341,13 +341,10 @@ private struct ToolButton: View {
   }
 
   private var icon: NyxIcon {
-    switch (tool, isSelected) {
-    case (.crop, false): .crop
-    case (.crop, true): .cropFilled
-    case (.draw, false): .pencil
-    case (.draw, true): .pencilFilled
-    case (.blur, false): .blur
-    case (.blur, true): .blurFilled
+    switch tool {
+    case .crop: .crop
+    case .draw: .brush
+    case .blur: .droplet
     }
   }
 
