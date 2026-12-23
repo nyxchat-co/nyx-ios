@@ -37,7 +37,7 @@ extension View {
   }
 }
 
-/// The size a text of one to three emoji and nothing else is drawn at, without a bubble; nil for
+/// The size a text of one to five emoji and nothing else is drawn at, without a bubble; nil for
 /// any other message.
 private func bigEmojiSize(
   content: String, media: MediaSummary?, quote: QuoteUi?, viewOnce: ViewOnceUi?,
@@ -50,6 +50,8 @@ private func bigEmojiSize(
   case 1: 48
   case 2: 40
   case 3: 32
+  case 4: 28
+  case 5: 24
   default: nil
   }
 }
@@ -488,7 +490,7 @@ struct MessageBodyText: View {
   /// The mentions to draw: ranges of `text` that `MentionsCodec` passed and whose member the group
   /// knows. A mention is never a link, and it keeps formatting markers out of its range.
   var mentions: [Mention] = []
-  /// The size of a text that is only one to three emoji, drawn larger and without a bubble.
+  /// The size of a text that is only one to five emoji, drawn larger and without a bubble.
   var emojiSize: CGFloat?
 
   private var bodyStyle: NyxTextStyle {

@@ -22,12 +22,12 @@
     },
     {
       "text": "\ud83d\ude00\ud83d\ude02\ud83d\ude0d\ud83d\ude18",
-      "count": 0,
+      "count": 4,
       "name": "four faces"
     },
     {
       "text": "\ud83d\udd25\ud83d\udd25\ud83d\udd25\ud83d\udd25",
-      "count": 0,
+      "count": 4,
       "name": "four same"
     },
     {
@@ -62,8 +62,23 @@
     },
     {
       "text": "\ud83d\ude00 \ud83d\ude02 \ud83d\ude0d \ud83d\ude18",
-      "count": 0,
+      "count": 4,
       "name": "separated four"
+    },
+    {
+      "text": "\ud83d\ude00\ud83d\ude02\ud83d\ude0d\ud83d\ude18\ud83d\ude0e",
+      "count": 5,
+      "name": "five faces"
+    },
+    {
+      "text": "\ud83d\ude00 \ud83d\ude02 \ud83d\ude0d \ud83d\ude18 \ud83d\ude0e",
+      "count": 5,
+      "name": "separated five"
+    },
+    {
+      "text": "\ud83d\ude00\ud83d\ude02\ud83d\ude0d\ud83d\ude18\ud83d\ude0e\ud83e\udd14",
+      "count": 0,
+      "name": "six faces"
     },
     {
       "text": "\ud83d\ude00a",
@@ -309,6 +324,26 @@
       "text": "\u4f60",
       "count": 0,
       "name": "cjk"
+    },
+    {
+      "text": "\ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc",
+      "count": 5,
+      "name": "five kisses single spaces"
+    },
+    {
+      "text": "\ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc     \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc     \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc     \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc      \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc",
+      "count": 5,
+      "name": "five kisses at the 96 unit cap"
+    },
+    {
+      "text": "\ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc     \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc     \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc      \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc      \ud83d\udc69\ud83c\udffb\u200d\u2764\ufe0f\u200d\ud83d\udc8b\u200d\ud83d\udc68\ud83c\udffc",
+      "count": 0,
+      "name": "five kisses over the cap"
+    },
+    {
+      "text": "\ud83d\udc4d\u00a0",
+      "count": 0,
+      "name": "emoji then trailing no-break space"
     }
   ]
 }
