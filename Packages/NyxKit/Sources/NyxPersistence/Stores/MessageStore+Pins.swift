@@ -41,6 +41,7 @@ extension MessageStore {
           SELECT \(MessagePinRecord.columns) FROM messages \
           WHERE conversation_id = :conversationId AND pinned_until IS NOT NULL \
           AND (pinned_until = 0 OR pinned_until > :now) \
+          AND (expires_at IS NULL OR expires_at > :now) \
           ORDER BY pinned_at ASC, wire_sender_id ASC, wire_id ASC
           """,
         arguments: ["conversationId": conversationId, "now": now])
@@ -56,8 +57,8 @@ extension MessageStore {
     }
   }
 
-  /// The pins of the messages of `conversationId`, the ones that have run out included: the
-  /// reader tells them apart by the clock. Newest pin first, in the reverse of `activePins`'
+  /// The pins of the messages of `conversationId` that are not past their time, the ones whose
+  /// pin has run out included: the reader tells them apart by the clock. Newest pin first, in the reverse of `activePins`'
   /// order; it emits again as one changes.
   public func observePins(conversationId: String) -> AsyncThrowingStream<
     [PinnedMessageRow], any Error
@@ -73,7 +74,7 @@ extension MessageStore {
           ORDER BY item_index LIMIT 1) AS attachment_kind \
           FROM messages \
           WHERE conversation_id = :conversationId AND pinned_until IS NOT NULL \
-          AND deleted_at IS NULL \
+          AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > \(Self.sqlNowMs)) \
           ORDER BY pinned_at DESC, wire_sender_id DESC, wire_id DESC
           """,
         arguments: ["conversationId": conversationId]

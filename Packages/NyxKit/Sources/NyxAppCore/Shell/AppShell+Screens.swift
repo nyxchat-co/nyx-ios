@@ -187,7 +187,8 @@ extension AppShell {
         preferences: app.autoDownloadPreferences, subscription: app.subscription)
       return SubscriptionViewModel(
         service: app.subscription, reason: reason ?? app.paywallRequests.take(),
-        offerSeen: { offer.markSeen() }, globalErrorHandler: app.errorHandler)
+        offerSeen: { offer.markSeen() }, storeMissed: { offer.markMissed() },
+        globalErrorHandler: app.errorHandler)
     }
   }
 
@@ -296,6 +297,18 @@ extension AppShell {
     sessionScreen(entry) { _ in
       SubscriptionBannerViewModel(
         status: { [subscription = app.subscription] in await subscription.status() },
+        globalErrorHandler: app.errorHandler)
+    }
+  }
+
+  func plansBackBannerViewModel(_ entry: BackStackEntry) -> PlansBackBannerViewModel? {
+    sessionScreen(entry) { _ in
+      let offer = SetupOffer(
+        preferences: app.autoDownloadPreferences, subscription: app.subscription)
+      return PlansBackBannerViewModel(
+        isMissed: { offer.isMissed }, clearMissed: { offer.clearMissed() },
+        status: { [subscription = app.subscription] in await subscription.status() },
+        offers: { [subscription = app.subscription] in await subscription.offers() },
         globalErrorHandler: app.errorHandler)
     }
   }

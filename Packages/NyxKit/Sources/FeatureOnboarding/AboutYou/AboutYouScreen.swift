@@ -1,12 +1,13 @@
 import NyxDesignSystem
 import NyxDomain
+import NyxFoundation
 import NyxL10n
 import PhotosUI
 import SwiftUI
 
 /// Onboarding step 3: the display name.
 ///
-/// The screen keeps the name while it is typed, at most 50 characters, and hands it to the view
+/// The screen keeps the name while it is typed, at most `AppConstants.Validation.maxDisplayNameLength` characters, and hands it to the view
 /// model on "Next", which stays off until the name holds more than spaces. "Next" ends onboarding:
 /// once the profile is stored and the session has started the screen calls `onSetupComplete`, the
 /// move to `HOME` with the stack cleared; there is no way back. When onboarding completed but the
@@ -66,7 +67,7 @@ struct PictureActions {
 struct AboutYouContent: View {
   @Environment(\.nyxTheme) private var theme
   /// The most UTF-16 code units the name takes, Kotlin's `String.length`.
-  static let maxLength = 50
+  static let maxLength = AppConstants.Validation.maxDisplayNameLength
   /// The name field, which is scrolled clear of Next when the keyboard comes up.
   static let nameFieldID = "displayName"
   /// The padding at the sides, 40 points.

@@ -158,11 +158,12 @@ private struct AppRootContent: View {
         if shell.router.isPastOnboarding, let root = shell.router.stack?.entries.first,
           let lowSpace = shell.lowSpaceBannerViewModel(root),
           let update = shell.updateBannerViewModel(root),
-          let subscription = shell.subscriptionBannerViewModel(root)
+          let subscription = shell.subscriptionBannerViewModel(root),
+          let plansBack = shell.plansBackBannerViewModel(root)
         {
           AppTopBars(
             lowSpaceBannerViewModel: lowSpace, updateBannerViewModel: update,
-            subscriptionBannerViewModel: subscription,
+            subscriptionBannerViewModel: subscription, plansBackBannerViewModel: plansBack,
             onOpenStorage: { shell.container.navigationHandler.send(ScreenNavigation.storage) },
             onOpenSubscription: { shell.container.openPaywall(.settings) })
         }
