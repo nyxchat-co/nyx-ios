@@ -12,12 +12,12 @@ public enum NyxIcon: String, CaseIterable, Sendable {
   case arrowNarrowDown
   case arrowNarrowRight
   case backspace
-  case blur
   case bluetooth
   case bell
   case bellSchool
   case bellSchoolOff
   case bookmark
+  case brush
   case calendarMonth
   case camera
   case cameraRotate
@@ -34,6 +34,7 @@ public enum NyxIcon: String, CaseIterable, Sendable {
   case deviceFloppy
   case dotsVertical
   case download
+  case droplet
   case externalLink
   case eye
   case eyeOff
@@ -86,11 +87,8 @@ public enum NyxIcon: String, CaseIterable, Sendable {
   case volumeOff
   case x
   case bellSchoolFilled
-  case blurFilled
   case circleCheckFilled
-  case cropFilled
   case messageCircleFilled
-  case pencilFilled
   case phoneFilled
   case maskFilled
   case microphoneOffFilled
@@ -118,8 +116,8 @@ public enum NyxIcon: String, CaseIterable, Sendable {
     switch self {
     case .bellSchoolFilled, .microphoneOffFilled, .volume2Filled:
       .filledWithStroke
-    case .blurFilled, .circleCheckFilled, .cropFilled, .maskFilled, .messageCircleFilled,
-      .pencilFilled, .phoneFilled, .playerPauseFilled, .playerPlayFilled, .playerStopFilled,
+    case .circleCheckFilled, .maskFilled, .messageCircleFilled,
+      .phoneFilled, .playerPauseFilled, .playerPlayFilled, .playerStopFilled,
       .settingsFilled, .userFilled, .videoFilled:
       .filled
     default:
@@ -242,16 +240,12 @@ public enum NyxIcon: String, CaseIterable, Sendable {
       "M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4 M13.5 6.5l4 4"
     case .maskFilled:
       "M13.192 9h6.616a2 2 0 0 1 1.992 2.183l-.567 6.182a4 4 0 0 1 -3.983 3.635h-1.5a4 4 0 0 1 -3.983 -3.635l-.567 -6.182a2 2 0 0 1 1.992 -2.183z M14.1 13a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0 M17.1 13a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0 M15 16.3v.7c1 .667 2 .667 3 0v-.7c-1 .667 -2 .667 -3 0z M8.632 15.982a4.037 4.037 0 0 1 -.382 .018h-1.5a4 4 0 0 1 -3.983 -3.635l-.567 -6.182a2 2 0 0 1 1.992 -2.183h6.616a2 2 0 0 1 2 2V12H11.7V15.982z M5.1 8a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0 M8.1 8a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0 -1.8 0 M6 12.7c.764 -.51 1.528 -.63 2.291 -.36v-.7c-.763 -.27 -1.527 -.15 -2.291 .36z"
-    case .pencilFilled:
-      "M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"
     case .crop:
       "M8 5v10a1 1 0 0 0 1 1h10 M5 8h10a1 1 0 0 1 1 1v10"
-    case .cropFilled:
-      "M7 5h2v10h10v2h-12z M5 7h12v12h-2v-10h-10z"
-    case .blur:
-      "M4 4h7v7h-7z M13 4h7v7h-7z M4 13h7v7h-7z M13 13h7v7h-7z"
-    case .blurFilled:
-      "M4 4h7v7h-7z M13 4h7v7h-7z M4 13h7v7h-7z M13 13h7v7h-7z"
+    case .brush:
+      "M3 21v-4a4 4 0 1 1 4 4h-4 M21 3a16 16 0 0 0 -12.8 10.2 M21 3a16 16 0 0 1 -10.2 12.8 M10.6 9a9 9 0 0 1 4.4 4.4"
+    case .droplet:
+      "M7.502 19.423c2.602 2.105 6.395 2.105 8.996 0c2.602 -2.105 3.262 -5.708 1.566 -8.546l-4.89 -7.26c-.42 -.625 -1.287 -.803 -1.936 -.397a1.376 1.376 0 0 0 -.41 .397l-4.893 7.26c-1.695 2.838 -1.035 6.441 1.567 8.546z"
     case .rotateClockwise:
       "M9 4.55a8 8 0 0 1 6 14.9m0 -4.45v5h5 M5.63 7.16l0 .01 M4.06 11l0 .01 M4.63 15.1l0 .01 M7.16 18.37l0 .01 M11.55 20l0 .01"
     case .phone:
