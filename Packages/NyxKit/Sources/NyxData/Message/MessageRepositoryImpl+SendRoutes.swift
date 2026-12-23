@@ -11,7 +11,7 @@ import os
 extension MessageRepositoryImpl {
   /// Whether an attempt of this process holds `messageId`.
   func isInFlight(_ messageId: String) -> Bool {
-    inFlight.withLock { $0[CodeUnitKey(messageId)] != nil }
+    inFlight.holds(messageId)
   }
 
   func isHeldOffline(_ messageId: String) -> Bool {
@@ -33,18 +33,8 @@ extension MessageRepositoryImpl {
   func tracked<T>(
     _ messageId: String, _ block: (_ holders: Int) async throws -> T
   ) async throws -> T {
-    let key = CodeUnitKey(messageId)
-    let holders = inFlight.withLock { held in
-      let count = held[key, default: 0] + 1
-      held[key] = count
-      return count
-    }
-    defer {
-      inFlight.withLock { held in
-        guard let count = held[key] else { return }
-        held[key] = count > 1 ? count - 1 : nil
-      }
-    }
+    let holders = inFlight.enter(messageId)
+    defer { inFlight.leave(messageId) }
     return try await block(holders)
   }
 
@@ -337,6 +327,8 @@ extension MessageRepositoryImpl {
     // is never backed up: its copy is encrypted to the recipient, so this device has no use for a
     // key-bearing copy in the Navia store (`docs/protocols/attachments.md`, "On the device" step
     // 4).
+    // A message the sweep deleted while it waited is not sent, nor backed up
+    if try await isGone(message) { return message }
     if payload == .text { try await backUpPackedMessage(message.id, routed.frame) }
 
     do {

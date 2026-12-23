@@ -13,6 +13,7 @@ public struct AppTopBars: View {
   @State private var lowSpaceBannerViewModel: LowSpaceBannerViewModel
   @State private var updateBannerViewModel: UpdateBannerViewModel
   @State private var subscriptionBannerViewModel: SubscriptionBannerViewModel
+  @State private var plansBackBannerViewModel: PlansBackBannerViewModel
   private let onOpenStorage: () -> Void
   private let onOpenSubscription: () -> Void
 
@@ -22,12 +23,14 @@ public struct AppTopBars: View {
     lowSpaceBannerViewModel: LowSpaceBannerViewModel,
     updateBannerViewModel: UpdateBannerViewModel,
     subscriptionBannerViewModel: SubscriptionBannerViewModel,
+    plansBackBannerViewModel: PlansBackBannerViewModel,
     onOpenStorage: @escaping () -> Void,
     onOpenSubscription: @escaping () -> Void
   ) {
     _lowSpaceBannerViewModel = State(initialValue: lowSpaceBannerViewModel)
     _updateBannerViewModel = State(initialValue: updateBannerViewModel)
     _subscriptionBannerViewModel = State(initialValue: subscriptionBannerViewModel)
+    _plansBackBannerViewModel = State(initialValue: plansBackBannerViewModel)
     self.onOpenStorage = onOpenStorage
     self.onOpenSubscription = onOpenSubscription
   }
@@ -45,6 +48,15 @@ public struct AppTopBars: View {
         SubscriptionBannerView(
           onOpen: onOpenSubscription, onDismiss: subscriptionBannerViewModel.onDismissed)
       }
+      // The store had no plans when the person met it, and has them now
+      if plansBackBannerViewModel.isShown {
+        PlansBackBannerView(
+          onOpen: {
+            plansBackBannerViewModel.onOpened()
+            onOpenSubscription()
+          },
+          onDismiss: plansBackBannerViewModel.onDismissed)
+      }
       // Shows only while the phone is almost full and the user has not dismissed it
       if let banner = lowSpaceBannerViewModel.banner {
         LowSpaceBannerView(
@@ -54,9 +66,13 @@ public struct AppTopBars: View {
     }
     .onAppear { lowSpaceBannerViewModel.refresh() }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { lowSpaceBannerViewModel.refresh() }
+      if phase == .active {
+        lowSpaceBannerViewModel.refresh()
+        Task { await plansBackBannerViewModel.refresh() }
+      }
     }
     .task { await updateBannerViewModel.observe() }
     .task { await subscriptionBannerViewModel.observe() }
+    .task { await plansBackBannerViewModel.observe() }
   }
 }
