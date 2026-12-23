@@ -15,6 +15,20 @@ struct SetupOffer {
     try? preferences.putString(Self.key, "1")
   }
 
+  /// The store had no plans when the person met it, at the setup step or in Settings: once it has
+  /// them, the banner of `PlansBackBannerViewModel` says so instead of this offer.
+  static let missedKey = "pay_store_missed"
+
+  var isMissed: Bool { (try? preferences.getString(Self.missedKey)) == "1" }
+
+  func markMissed() {
+    try? preferences.putString(Self.missedKey, "1")
+  }
+
+  func clearMissed() {
+    try? preferences.putString(Self.missedKey, "0")
+  }
+
   /// Whether setup ends on the subscription step. A status that does not come in time opens it:
   /// the step has a bound of its own. The read runs on a task that is not waited for, so a store
   /// that never answers cannot hold setup.
@@ -36,7 +50,7 @@ struct SetupOffer {
 
   /// Whether to open now: unseen, nothing held, and the store has plans to draw.
   func shouldOpen() async -> Bool {
-    guard !isSeen, await subscription.status().wantsOffer else { return false }
+    guard !isSeen, !isMissed, await subscription.status().wantsOffer else { return false }
     return !(await subscription.offers()).isEmpty
   }
 }
