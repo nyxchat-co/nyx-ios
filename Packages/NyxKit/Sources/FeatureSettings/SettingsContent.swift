@@ -70,22 +70,12 @@ struct SettingsContent: View {
         avatarUrl: state.avatarUrl,
         picture: state.pictureRef,
         isSavingPicture: state.isSavingPicture,
-        isEditing: state.isEditingDisplayName,
-        draft: state.displayNameDraft,
-        isSaving: state.isSavingDisplayName,
         avatarContentDescription: L10n.string(.settingsProfileAvatarDescription),
         displayNameLabel: L10n.string(.settingsProfileDisplayNameLabel),
-        placeholder: L10n.string(.settingsProfileDisplayNamePlaceholder),
         editActionLabel: L10n.string(.settingsProfileEdit),
-        saveActionLabel: L10n.string(.settingsProfileSave),
-        cancelActionLabel: L10n.string(.settingsProfileCancel),
         onEditClick: actions.onEditDisplayName,
-        onDraftChange: actions.onDisplayNameDraftChange,
-        onSave: actions.onDisplayNameSave,
-        onCancel: actions.onDisplayNameCancel,
         onPictureChosen: actions.onPictureChosen,
-        onPictureRemoved: actions.onPictureRemoved,
-        errorMessage: state.displayNameError.map(SettingsCopy.message(for:))
+        onPictureRemoved: actions.onPictureRemoved
       )
     }
   }

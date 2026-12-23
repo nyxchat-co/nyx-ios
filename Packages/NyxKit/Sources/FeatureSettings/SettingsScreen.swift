@@ -343,6 +343,16 @@ struct SettingsStateView: View {
       .background(theme.colorScheme.background.color.ignoresSafeArea())
       .modalBlur(Self.isBlurredBehind(state, reminder: reminder))
 
+      if state.isEditingDisplayName {
+        DisplayNameModal(
+          currentName: state.displayName, draft: state.displayNameDraft,
+          isSaving: state.isSavingDisplayName,
+          errorMessage: state.displayNameError.map(SettingsCopy.message(for:)),
+          onDraftChange: actions.onDisplayNameDraftChange, onSave: actions.onDisplayNameSave,
+          onCancel: actions.onDisplayNameCancel
+        )
+      }
+
       if state.showLockTimeoutModal {
         LockTimeoutModal(
           selected: state.lockTimeout,

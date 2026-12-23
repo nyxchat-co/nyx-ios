@@ -95,10 +95,14 @@ extension ChatComposerActions {
 /// field. Send and the mic share one slot: Send once the draft has something to send and fits the
 /// limit, the hold-to-record mic while it has nothing. Under the field, one line at a time: the
 /// attach control's reason once it has been tapped, else the mic's: why the microphone is needed,
-/// with a way to ask again (`microphoneRefusal`), or that it is held.
+/// with a way to ask again (`microphoneRefusal`). A tap on the mic draws "Hold to record" over
+/// the field instead.
 struct ChatComposer: View {
   @Environment(\.nyxTheme) private var theme
   @Environment(\.messageTextScale) private var textScale
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// Compose's long-press timeout: the wait before a press counts as a hold.
+  static let holdConfirmDelay: Duration = .milliseconds(400)
   /// Inter Light at the size of the bubble's text (`NyxTypography.chatTextSize`), so a message is
   /// drawn at the size it was typed at.
   static let fieldStyle = NyxTextStyle.compose(
@@ -122,19 +126,25 @@ struct ChatComposer: View {
   @State private var voiceLockSlide: Float = 0
   /// The mic has been slid to the lock and the pill is closing, before the composer turns locked.
   @State private var voiceLocking = false
+  /// The press has lasted as long as a long press (`holdConfirmDelay`): the recorder starts on press,
+  /// but the pill shows a recording only from here, so a tap shows the hint alone.
+  @State private var holdConfirmed = false
 
   var body: some View {
     let enabled = state.canSendMessage
     // Edit mode writes a text only: what the composer holds to send waits for it to end
     let hasAttachments =
       !state.isEditing && (state.hasPendingAttachments || state.pendingVoiceNote != nil)
-    let isRecording = state.voiceRecordingMs != nil
     let voiceLocked = state.voiceCapture.isLocked
+    let recorderStarted = state.voiceRecordingMs != nil
+    let isRecording = recorderStarted && (holdConfirmed || voiceLocked)
     let showsAttach = state.attachAvailability != .hidden
     // Fails closed: a whistle field keeps its keyboard rule until the row says otherwise
     let asksIncognito = ComposerKeyboard.asksIncognito(state)
-    let voiceHint = ComposerVoiceHint.of(
-      refusal: microphoneRefusal, showsHoldHint: state.showVoiceHoldHint)
+    let voiceHint = ComposerVoiceHint.of(refusal: microphoneRefusal)
+    let holdHintShown = state.showVoiceHoldHint && state.messageInput.isEmpty
+    let holdHintAnimation: Animation =
+      reduceMotion ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.45)
 
     VStack(spacing: 0) {
       // The members the `@` at the end of the field can name, on the same glass as the field
@@ -232,7 +242,7 @@ struct ChatComposer: View {
       // Bottom, so the send slot stays level with the last line when the field grows
       HStack(alignment: .bottom, spacing: .ui(10)) {
         HStack(spacing: .ui(10)) {
-          if let elapsedMs = state.voiceRecordingMs {
+          if isRecording, let elapsedMs = state.voiceRecordingMs {
             VoiceRecordingIndicator(
               elapsedMs: elapsedMs, slideProgress: voiceSlide, locked: voiceLocked
             )
@@ -274,6 +284,8 @@ struct ChatComposer: View {
             .frame(maxWidth: .infinity)
           }
         }
+        .opacity(holdHintShown ? 0 : 1)
+        .animation(holdHintAnimation, value: holdHintShown)
         .padding(
           .leading,
           showsAttach && !isRecording
@@ -287,6 +299,13 @@ struct ChatComposer: View {
         .glassFill(
           in: RoundedRectangle(cornerRadius: GlassFieldStyle.composerCornerRadius, style: .circular)
         )
+        .overlay(alignment: .leading) {
+          ComposerHoldHint(
+            visible: holdHintShown, sweeps: !reduceMotion, animation: holdHintAnimation
+          )
+          .padding(
+            .leading, showsAttach ? NyxDimensions.composerAttachInset : NyxDimensions.paddingMedium)
+        }
 
         ZStack {
           if enabled && voiceLocked {
@@ -349,8 +368,8 @@ struct ChatComposer: View {
           }
         }
         .animation(.easeInOut(duration: 0.2), value: isRecording)
-        .onChange(of: isRecording) { _, recording in
-          if !recording {
+        .onChange(of: recorderStarted) { _, started in
+          if !started {
             voiceLockSlide = 0
             voiceLocking = false
           }
@@ -372,6 +391,12 @@ struct ChatComposer: View {
     }
     .padding(.horizontal, .ui(12))
     .padding(.vertical, .ui(15))
+    .task(id: recorderStarted) {
+      holdConfirmed = false
+      guard recorderStarted else { return }
+      try? await Task.sleep(for: Self.holdConfirmDelay)
+      holdConfirmed = !Task.isCancelled
+    }
   }
 }
 
@@ -405,30 +430,84 @@ extension ChatComposer {
   }
 }
 
-/// The mic's line under the composer, one at a time: why the microphone is needed while it is
-/// refused, with the action that asks again or opens Settings; else "Hold to record" after a tap
-/// on the mic. nyx-android's `voiceHint` and the footer's `actionLabel`.
+/// The mic's line under the composer: why the microphone is needed while it is refused, with the
+/// action that asks again or opens Settings. nyx-android's `voiceHint` and the footer's `actionLabel`.
 struct ComposerVoiceHint: Equatable {
   let text: String
   let actionLabel: String?
 
-  static func of(refusal: MicrophoneRefusal?, showsHoldHint: Bool) -> ComposerVoiceHint? {
-    if let refusal {
-      return ComposerVoiceHint(
-        text: L10n.string(.attachmentVoicePermissionMessage),
-        actionLabel: L10n.string(
-          refusal == .askAgain
-            ? .attachmentVoicePermissionAllow : .attachmentVoicePermissionSettings))
+  static func of(refusal: MicrophoneRefusal?) -> ComposerVoiceHint? {
+    guard let refusal else { return nil }
+    return ComposerVoiceHint(
+      text: L10n.string(.attachmentVoicePermissionMessage),
+      actionLabel: L10n.string(
+        refusal == .askAgain
+          ? .attachmentVoicePermissionAllow : .attachmentVoicePermissionSettings))
+  }
+}
+
+/// "Hold to record" after a tap on the mic, drawn over the pill's "+" and placeholder: it sweeps
+/// in from the start edge and out back towards it, or only fades where motion is reduced.
+private struct ComposerHoldHint: View {
+  let visible: Bool
+  let sweeps: Bool
+  let animation: Animation
+
+  @Environment(\.nyxTheme) private var theme
+  @Environment(\.messageTextScale) private var textScale
+
+  var body: some View {
+    let text = L10n.string(.attachmentVoiceHoldHint)
+    Text(text)
+      .nyxTextStyle(ChatComposer.fieldStyle.scaled(by: textScale))
+      .foregroundStyle(theme.colors.contentSecondary)
+      .lineLimit(1)
+      .padding(.trailing, .ui(14))
+      .modifier(HoldHintReveal(progress: visible ? 1 : 0, sweeps: sweeps))
+      .animation(animation, value: visible)
+      .allowsHitTesting(false)
+      .accessibilityHidden(!visible)
+      .onChange(of: visible) { _, visible in
+        if visible { PoliteAnnouncement.post(text) }
+      }
+  }
+}
+
+/// Reveals its content from its leading edge as `progress` goes from 0 to 1, the edge fading over
+/// half the width; without `sweeps` it is a plain fade.
+private struct HoldHintReveal: ViewModifier {
+  var progress: CGFloat
+  let sweeps: Bool
+
+  @Environment(\.layoutDirection) private var layoutDirection
+
+  var animatableData: CGFloat {
+    get { progress }
+    set { progress = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    if sweeps {
+      content.mask {
+        GeometryReader { geometry in
+          let width = max(geometry.size.width, 1)
+          let soft = width / 2
+          let edge = progress * (width + soft)
+          let flipped = layoutDirection == .rightToLeft
+          LinearGradient(
+            colors: [.black, .clear],
+            startPoint: UnitPoint(x: (flipped ? width - edge + soft : edge - soft) / width, y: 0.5),
+            endPoint: UnitPoint(x: (flipped ? width - edge : edge) / width, y: 0.5))
+        }
+      }
+    } else {
+      content.opacity(progress)
     }
-    if showsHoldHint {
-      return ComposerVoiceHint(text: L10n.string(.attachmentVoiceHoldHint), actionLabel: nil)
-    }
-    return nil
   }
 }
 
 /// A line of explanation under the composer, on the field's glass: the reason a disabled attach
-/// control gives when tapped, "Hold to record" after a tap on the mic, or why the microphone is
+/// control gives when tapped, or why the microphone is
 /// needed, with `actionLabel` to ask for it again. It is raised by a tap that moves focus nowhere,
 /// so it is spoken as it appears.
 private struct ComposerHintFooter: View {

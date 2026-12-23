@@ -182,7 +182,8 @@ public struct SettingsUiState: Sendable, Hashable {
 
   /// A modal is on screen, which the host uses to drive the blur behind it.
   public var isAnyModalVisible: Bool {
-    showLanguageModal || showLockTimeoutModal || showMediaQualityModal || showDoubleTapModal
+    isEditingDisplayName || showLanguageModal || showLockTimeoutModal || showMediaQualityModal
+      || showDoubleTapModal
       || showNewChatTimerModal || showMessageTextSizeModal || showRedeemCodeSheet
       || showBiometricEnrollmentPrompt || showPictureNotice || pictureFailed
   }

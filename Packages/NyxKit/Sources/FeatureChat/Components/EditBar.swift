@@ -18,9 +18,6 @@ struct EditBar: View {
     let onSurface = theme.colorScheme.onSurface
 
     HStack(spacing: 0) {
-      NyxIconView(icon: .pencil, size: NyxDimensions.iconSizeSmall)
-        .foregroundStyle(onSurface)
-        .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: NyxDimensions.messageRowSpacing / 2) {
         Text(L10n.string(.chatEditTitle))
           .nyxTextStyle(NyxTypography.titleSmall)
@@ -37,12 +34,17 @@ struct EditBar: View {
       .padding(.vertical, NyxDimensions.spacingSmall)
       .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
-      NyxIconButton(size: NyxDimensions.minTouchTarget, action: onCancel) {
-        NyxIconView(
-          icon: .x, size: NyxDimensions.iconSizeMedium,
-          label: L10n.string(.chatEditCancel))
+      HStack(spacing: NyxDimensions.spacingSmall) {
+        NyxIconView(icon: .pencil, size: NyxDimensions.iconSizeSmall)
+          .foregroundStyle(onSurface)
+          .accessibilityHidden(true)
+        NyxIconButton(size: NyxDimensions.minTouchTarget, action: onCancel) {
+          NyxIconView(
+            icon: .x, size: NyxDimensions.iconSizeMedium,
+            label: L10n.string(.chatEditCancel))
+        }
+        .foregroundStyle(onSurface)
       }
-      .foregroundStyle(onSurface)
     }
     .fixedSize(horizontal: false, vertical: true)
     .frame(maxWidth: .infinity)

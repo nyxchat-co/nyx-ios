@@ -385,7 +385,8 @@ struct OtherMessageRow: View {
         }
         if let quote {
           QuoteBlock(
-            quote: quote, author: quoteAuthor, onBubble: onSurface, onClick: onQuoteClick)
+            quote: quote, author: quoteAuthor, onBubble: onSurface, onClick: onQuoteClick,
+            bubbleFill: fill)
           Spacer().frame(height: NyxDimensions.messageRowSpacing)
         }
 
@@ -412,7 +413,8 @@ struct OtherMessageRow: View {
             } else {
               if media == nil || !KotlinText.isBlank(content) {
                 MessageBodyText(
-                  text: content, color: onSurface.copy(alpha: MessageItemDefaults.bodyAlpha),
+                  text: content, color: MessageItemDefaults.dimmedText(onSurface, over: fill),
+                  markColor: onSurface,
                   searchQuery: searchQuery, isCurrentSearchMatch: isCurrentSearchMatch,
                   onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
                   emojiSize: emojiSize)
@@ -422,7 +424,7 @@ struct OtherMessageRow: View {
                 Spacer().frame(height: NyxDimensions.messageRowSpacing)
                 LinkPreviewCard(
                   preview: preview, messageId: messageId, onBubble: onSurface,
-                  onClick: { onLinkClick(preview.url) })
+                  onClick: { onLinkClick(preview.url) }, bubbleFill: fill)
               }
 
               if !inlineMeta {
@@ -477,6 +479,8 @@ struct MessageBodyText: View {
   @Environment(\.messageTextScale) private var textScale
   let text: String
   let color: NyxColor
+  /// What a search match is marked in, when `color` is a blend that has lost the text's own alpha.
+  var markColor: NyxColor?
   var searchQuery = ""
   var isCurrentSearchMatch = false
   var onLinkClick: (String) -> Void = { _ in }
@@ -513,7 +517,8 @@ struct MessageBodyText: View {
         Self.marked(
           text, ranges: ranges, isCurrent: isCurrentSearchMatch,
           markFont: SearchHighlight.font(for: bodyStyle),
-          color: color, links: links, mentions: mentions, formatted: formatted)
+          color: color, markColor: markColor, links: links, mentions: mentions,
+          formatted: formatted)
       )
       .nyxTextStyle(bodyStyle)
       .foregroundStyle(color)
@@ -551,7 +556,8 @@ struct MessageBodyText: View {
   /// onto what is shown.
   nonisolated static func marked(
     _ text: String, ranges: [Range<Int>], isCurrent: Bool, markFont: Font,
-    color: NyxColor, links: [LinkDetector.TextLink] = [], mentions: [Mention] = [],
+    color: NyxColor, markColor: NyxColor? = nil, links: [LinkDetector.TextLink] = [],
+    mentions: [Mention] = [],
     formatted: TextFormatting.Formatted? = nil
   ) -> AttributedString {
     let mentions = MentionsCodec.validated(mentions, text: text)
@@ -605,7 +611,7 @@ struct MessageBodyText: View {
     SearchHighlight.mark(
       &attributed, of: shown,
       ranges: ranges.map { formatted.shown($0.lowerBound)..<formatted.shown($0.upperBound) },
-      content: color,
+      content: markColor ?? color,
       font: markFont, isCurrent: isCurrent)
     return attributed
   }

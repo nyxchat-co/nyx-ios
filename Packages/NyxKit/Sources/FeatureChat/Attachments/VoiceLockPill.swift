@@ -53,7 +53,6 @@ struct VoiceLockPill: View {
   @State private var arrived = false
   @State private var leaving = false
 
-  static let arrivalDelay: Duration = .milliseconds(400)
   static let arrivalDuration = 0.2
   /// The padlock's crossfade from open to closed.
   static let closeDuration: Duration = .milliseconds(150)
@@ -106,10 +105,7 @@ struct VoiceLockPill: View {
     .offset(y: -VoiceLockPillMotion.fullHeight / 2)
     .allowsHitTesting(false)
     .accessibilityHidden(true)
-    .task {
-      try? await Task.sleep(for: Self.arrivalDelay)
-      arrived = true
-    }
+    .onAppear { arrived = true }
     .task(id: locked) {
       guard locked else { return }
       try? await Task.sleep(for: Self.fadeDelay)
