@@ -249,7 +249,7 @@ public actor StoreKitBilling: StoreBilling {
     case .monthly: .monthly
     case .yearly: .yearly
     case .family: unit == .year ? .yearly : (unit == .month ? .monthly : nil)
-    case .familyMember, .activation: nil
+    case .familyMember, .activation, .lifetime: nil
     }
   }
 

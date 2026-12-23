@@ -346,7 +346,7 @@ struct SubscriptionCopyTests {
       (SubscriptionPlan.monthly as SubscriptionPlan?, L10nKey.subscriptionPlanSolo),
       (.yearly, .subscriptionPlanSolo), (.family, .subscriptionPlanFamily),
       (.familyMember, .subscriptionPlanFamily), (.activation, .subscriptionPlanSolo),
-      (nil, .subscriptionPlanFree),
+      (.lifetime, .subscriptionPlanLifetime), (nil, .subscriptionPlanFree),
     ])
   func planName(plan: SubscriptionPlan?, expected: L10nKey) {
     #expect(SubscriptionCopy.planName(plan) == L10n.string(expected))

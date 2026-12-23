@@ -52,6 +52,7 @@ public final class PaySubscriptionService: SubscriptionService {
       enforced: engine.isEnforced, lapsed: engine.isLapsed, plan: entitlement?.plan,
       hasActivation: codes.contains(PayCodeKind.activation.rawValue),
       hasFamilyCode: codes.contains(PayCodeKind.family.rawValue),
+      hasLifetime: paidThrough.lifetimeOwner() != nil,
       hasBatch: ((try? await store.epochsWithBatch()) ?? []).contains(epoch.id),
       hadBatch: (try? await store.hasEverHeldBatch()) ?? false,
       autoRenews: entitlement?.autoRenews,

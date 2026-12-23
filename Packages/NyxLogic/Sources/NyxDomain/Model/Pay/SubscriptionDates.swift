@@ -34,6 +34,9 @@ public enum SubscriptionDates {
   /// The longest time to the end that is told as "N days left".
   static let daysLeftWithin = 30
 
+  /// The issuer's date for a code that never ends. It is never shown or kept as a date.
+  public static let lifetimeDay = "9999-12-31"
+
   /// `lastPaid` is the last paid day of a store plan, from the store. `paidThrough` is the first day
   /// the issuer does not cover, from its answer to a code.
   public static func date(
@@ -47,7 +50,7 @@ public enum SubscriptionDates {
       return SubscriptionDate(kind: .endedOn, day: ended)
     }
     switch plan {
-    case nil, .familyMember:
+    case nil, .familyMember, .lifetime:
       return nil
     case .activation:
       guard let end = latest(issuerLast, monthEnd) else { return nil }

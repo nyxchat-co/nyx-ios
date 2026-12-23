@@ -8,6 +8,7 @@ enum SubscriptionCopy {
     switch plan {
     case .monthly, .yearly, .activation: L10n.string(.subscriptionPlanSolo)
     case .family, .familyMember: L10n.string(.subscriptionPlanFamily)
+    case .lifetime: L10n.string(.subscriptionPlanLifetime)
     case nil: L10n.string(.subscriptionPlanFree)
     }
   }
