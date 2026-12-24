@@ -523,6 +523,7 @@ final class InviteHarness: Sendable {
       }
       stubs.getConversations = { real.getConversations() }
       stubs.deleteConversation = { try await real.deleteConversation($0) }
+      stubs.removeEmptyPendingDirect = { try await real.removeEmptyPendingDirect($0) }
     }
     let contacts = ContactRepositoryImpl(
       contactStore: messages.db.contacts, conversationStore: messages.db.conversations)
