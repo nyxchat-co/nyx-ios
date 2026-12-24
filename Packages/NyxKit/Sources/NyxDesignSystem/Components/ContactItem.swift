@@ -2,9 +2,9 @@ import SwiftUI
 
 /// What a contact's row in a picker shows: the values `ContactItem.kt` reads from a `Contact`.
 public struct ContactItemModel: Identifiable, Hashable, Sendable {
-  /// The contact's id, for the caller.
+  /// The contact's id, for the caller: the id of its direct chat, which seeds the generated avatar.
   public var id: String
-  /// The contact's name, which also seeds the generated avatar.
+  /// The contact's name, which the initials of the generated avatar come from.
   public var displayName: String
   public var isSelected: Bool
 
@@ -51,7 +51,7 @@ public struct ContactItem: View {
 
   private var selected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(seed: contact.displayName, size: .ui(48))
+      AvatarImage(name: contact.displayName, seed: contact.id, size: .ui(48))
       name
         .frame(maxWidth: .infinity, alignment: .leading)
       GlowCheckmark(iconSize: Self.checkGlyphSize, containerSize: Self.checkSize)
@@ -65,7 +65,7 @@ public struct ContactItem: View {
 
   private var unselected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(seed: contact.displayName, size: .ui(48))
+      AvatarImage(name: contact.displayName, seed: contact.id, size: .ui(48))
       name
     }
     .padding(.ui(4))

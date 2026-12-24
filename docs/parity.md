@@ -3745,15 +3745,17 @@ Each entry: what Android does, what iOS does instead, and why.
   `FlatButton.kt` never passes `enabled` to its Material `Button`. Compose's `CircleShape` and a
   50 dp corner on a short control are capsules. The PIN keyboard has no biometric key on either
   platform; the lock screen shows biometrics on its own.
-- **Avatars.** A generated avatar's initials and colour follow `AvatarImage.kt` code unit for code
-  unit: Java's `String.hashCode`, Kotlin's `trim` and `Char.isLetter`, and Android's `\s`, which
+- **Avatars.** A generated avatar's initials follow `AvatarImage.kt` code unit for code unit:
+  Kotlin's `trim` and `Char.isLetter`, and Android's `\s`, which
   ICU reads as Unicode's White_Space, so a no-break or an ideographic space separates words: a
   Japanese name typed with U+3000 between its two parts gets two initials. OpenJDK's `\s`, which
   a JVM unit test of `AvatarImage.kt` runs, is ASCII only and gives one; iOS follows the device.
-  A seed that hashes to `Int.MIN_VALUE`, such as "polygenelubricants", crashes Android (`abs`
-  stays negative and the colour list is indexed at -8); iOS takes the magnitude and picks the
-  colour at 8. Android draws a spinner for a first frame before it picks the picture or the
-  initials; iOS draws nothing until the picture is in, and the initials when it fails. Pictures
+  The colour is a gradient of the palette's eight pairs, picked from the id of the chat or the
+  group, never the name: FNV-1a 32 over its UTF-8 bytes seeds a mulberry32 generator that gives the
+  pair and the angle, the same on both platforms (`AvatarGradientTests`, `AvatarGradientTest`). A
+  group member or a call participant takes the id of the direct chat with them, else the first DID
+  the group knew them by; our own avatar takes `note-to-self`, the id every linked device names
+  the note by. While a picture loads the tile shows its gradient without initials. Pictures
   load through `RemoteImageLoader`, which fetches `https://` URLs only and keeps no disk cache,
   for avatars as for logos; on Android only `OrgLogo` does both, and `AvatarImage` uses Coil's
   defaults. A whistle's row shows `OrgLogo` and its chat menu a generated avatar labelled as a
@@ -4946,8 +4948,8 @@ Each entry: what Android does, what iOS does instead, and why.
   answers nil: a size that is not positive or is beyond Kotlin's `Int`, and a seed whose Java
   `hashCode` is `Int.MIN_VALUE` (its `abs` stays negative, so the colour index is -8), such as
   "polygenelubricants". A word whose first code unit is half of a surrogate pair (an emoji) gives
-  no initial here, where Android's `take(1)` keeps the half and draws it. The palette is a copy of
-  the design system's `AvatarInitials.backgroundColors`, which a test holds it to.
+  no initial here, where Android's `take(1)` keeps the half and draws it. The palette is its own
+  list of twelve fills, no longer the design system's avatar palette.
 - **Recent contacts' participants.** Android's repository reads the participants column with Gson
   straight into `Participant`, so an entry with a field that does not read (an unknown role, a
   missing name) fails only where the repository touches it, and its catch skips the conversation.

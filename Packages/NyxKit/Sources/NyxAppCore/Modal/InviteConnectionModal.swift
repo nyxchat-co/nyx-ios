@@ -33,6 +33,8 @@ struct InviteConnectionModal: View {
   let onInvite: () -> Void
 
   @FocusState private var isFieldFocused: Bool
+  /// No chat exists yet, so the colour comes from an id this view makes for itself.
+  @State private var avatarSeed = UUID().uuidString
   @Environment(\.nyxTheme) private var theme
 
   var body: some View {
@@ -40,7 +42,8 @@ struct InviteConnectionModal: View {
       VStack(spacing: 0) {
         VStack(spacing: .ui(24)) {
           AvatarImage(
-            seed: contactName,
+            name: contactName,
+            seed: avatarSeed,
             size: NyxDimensions.avatarSizeLarge,
             cornerRadius: NyxDimensions.avatarCornerRadiusListItem
           )

@@ -56,7 +56,7 @@ public struct GroupInviteModal: View {
 
   public var body: some View {
     InvitationSheet(
-      avatarSeed: Self.groupLabel(groupName),
+      avatarName: Self.groupLabel(groupName),
       field: Self.groupLabel(groupName),
       fieldLineLimit: 2,
       title: L10n.string(.groupInviteTitle, inviterName),

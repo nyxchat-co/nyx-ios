@@ -65,9 +65,11 @@ struct RecentContactsRepositoryImplTests {
     #expect(
       contacts == [
         RecentContact(
-          userId: "did:key:zAna", displayName: "Ana", avatarUrl: nil, lastContactedAt: 300),
+          userId: "did:key:zAna", conversationId: "c-ana",
+          displayName: "Ana", avatarUrl: nil, lastContactedAt: 300),
         RecentContact(
-          userId: "did:key:zBob", displayName: "Bob", avatarUrl: nil, lastContactedAt: 100),
+          userId: "did:key:zBob", conversationId: "c-bob",
+          displayName: "Bob", avatarUrl: nil, lastContactedAt: 100),
       ])
   }
 

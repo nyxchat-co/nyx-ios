@@ -34,12 +34,18 @@ public enum ContactFilter: String, Sendable, Hashable, CaseIterable {
 /// Someone recently contacted, as search lists them.
 public struct RecentContact: Sendable, Hashable {
   public var userId: String
+  /// The id of the direct chat with the person, which colours their generated avatar.
+  public var conversationId: String
   public var displayName: String
   public var avatarUrl: String?
   public var lastContactedAt: Int64
 
-  public init(userId: String, displayName: String, avatarUrl: String?, lastContactedAt: Int64) {
+  public init(
+    userId: String, conversationId: String, displayName: String, avatarUrl: String?,
+    lastContactedAt: Int64
+  ) {
     self.userId = userId
+    self.conversationId = conversationId
     self.displayName = displayName
     self.avatarUrl = avatarUrl
     self.lastContactedAt = lastContactedAt

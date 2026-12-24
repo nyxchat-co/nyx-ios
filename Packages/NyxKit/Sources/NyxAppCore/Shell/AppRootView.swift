@@ -110,6 +110,7 @@ private struct AppRootContent: View {
       initialValue: GroupCallScreenModel(
         calls: shell.container.groupCallsService,
         groupName: { [container = shell.container] in await container.groupName($0) },
+        memberSeeds: { [container = shell.container] in await container.groupMemberSeeds($0) },
         locked: shell.container.authenticationStateManager.observeIsLocked(),
         onNeedsSubscription: { shell.container.openPaywall(.call) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())

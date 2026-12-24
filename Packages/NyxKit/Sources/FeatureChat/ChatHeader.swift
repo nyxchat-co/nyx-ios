@@ -18,6 +18,8 @@ struct ChatHeader: View {
     fontFamily: .inter, fontWeight: .normal, fontSize: .ui(12))
 
   let title: String
+  /// The id of the chat, which colours a generated avatar.
+  let seed: String
   let subtitle: String?
   let isWhistle: Bool
   let isNoteToSelf: Bool
@@ -72,7 +74,7 @@ struct ChatHeader: View {
           cornerRadius: NyxDimensions.avatarCornerRadiusChatHeader)
       } else {
         AvatarImage(
-          seed: title, picture: picture, size: NyxDimensions.avatarSizeChatHeader,
+          name: title, seed: seed, picture: picture, size: NyxDimensions.avatarSizeChatHeader,
           cornerRadius: NyxDimensions.avatarCornerRadiusChatHeader, contentDescription: nil)
       }
 

@@ -7,11 +7,11 @@ import SwiftUI
 public struct ChatItemModel: Identifiable, Hashable, Sendable {
   /// The tile at the start of the row.
   public enum Avatar: Hashable, Sendable {
-    /// The other person of a direct chat: their picture, or initials seeded by `name`.
+    /// The other person of a direct chat: their picture, or the initials of `name`.
     case person(name: String, imageURL: URL?, picture: AttachmentImageRef? = nil)
     /// A direct chat whose other person is not known: a person glyph on a grey tile.
     case unknownPerson
-    /// A group: its picture, or initials seeded by the row's title.
+    /// A group: its picture, or the initials of the row's title.
     case group(imageURL: URL?, picture: AttachmentImageRef? = nil)
     /// A whistle: the organisation's logo, or its initials (`OrgLogo`).
     case organization(logoURL: URL?)
@@ -209,6 +209,7 @@ public struct ChatItem: View {
       ChatItemAvatar(
         avatar: chat.avatar,
         title: chat.title,
+        seed: chat.id,
         size: NyxDimensions.avatarSizeListItem,
         cornerRadius: NyxDimensions.avatarCornerRadiusListItem
       )
@@ -370,6 +371,8 @@ struct ChatItemAvatar: View {
 
   let avatar: ChatItemModel.Avatar
   let title: String
+  /// The id of the chat, which colours a generated avatar.
+  let seed: String
   let size: CGFloat
   let cornerRadius: CGFloat
 
@@ -377,7 +380,8 @@ struct ChatItemAvatar: View {
     switch avatar {
     case .person(let name, let imageURL, let picture):
       AvatarImage(
-        seed: name,
+        name: name,
+        seed: seed,
         imageURL: imageURL,
         picture: picture,
         size: size,
@@ -395,7 +399,8 @@ struct ChatItemAvatar: View {
       }
     case .group(let imageURL, let picture):
       AvatarImage(
-        seed: title,
+        name: title,
+        seed: seed,
         imageURL: imageURL,
         picture: picture,
         size: size,

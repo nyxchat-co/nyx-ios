@@ -295,7 +295,8 @@ struct CallsScreen: View {
     return HStack(spacing: 0) {
       HStack(spacing: .ui(12)) {
         AvatarImage(
-          seed: row.displayName, picture: row.picture, size: .ui(48), cornerRadius: .ui(16),
+          name: row.displayName, seed: row.entry.conversationID, picture: row.picture,
+          size: .ui(48), cornerRadius: .ui(16),
           contentDescription: nil)
         VStack(alignment: .leading, spacing: .ui(2)) {
           Text(row.displayName)

@@ -52,7 +52,7 @@ public struct AcceptInvitationModal: View {
 
   public var body: some View {
     InvitationSheet(
-      avatarSeed: contactName,
+      avatarName: contactName,
       field: contactName,
       fieldLineLimit: nil,
       title: fromCode

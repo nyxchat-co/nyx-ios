@@ -59,7 +59,7 @@ public struct ContactInfoSheet: View {
     VStack(alignment: .leading, spacing: NyxDimensions.textGap) {
       HStack(spacing: NyxDimensions.spacingMedium) {
         AvatarImage(
-          seed: security.theirName, picture: security.picture,
+          name: security.theirName, seed: viewModel.conversationId, picture: security.picture,
           size: NyxDimensions.avatarSizeChatHeader, cornerRadius: NyxDimensions.cornerRadiusXLarge,
           contentDescription: nil)
         VStack(alignment: .leading, spacing: NyxDimensions.textGapTight) {

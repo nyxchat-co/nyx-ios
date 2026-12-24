@@ -341,8 +341,11 @@ struct CallScreen: View {
   private func audioLayout(_ state: CallState) -> some View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
-        CallAvatar(seed: Self.title(state), picture: Self.picture(state), rings: rings(state))
-          .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
+        CallAvatar(
+          name: Self.title(state), seed: state.peer?.conversationID ?? "",
+          picture: Self.picture(state), rings: rings(state)
+        )
+        .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
         nameAndStatus(state).padding(.top, CallAvatar.reach + 16)
         Spacer(minLength: 0)
         controls(state)

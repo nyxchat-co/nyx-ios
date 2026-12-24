@@ -73,7 +73,8 @@ struct RecentContactAvatar: View {
   var body: some View {
     VStack(spacing: NyxDimensions.spacingXSmall) {
       AvatarImage(
-        seed: contact.displayName,
+        name: contact.displayName,
+        seed: contact.conversationId,
         imageURL: contact.avatarUrl.flatMap(URL.init(string:)),
         size: RecentContactsSection.avatarSize,
         cornerRadius: RecentContactsSection.avatarCornerRadius,
@@ -115,9 +116,15 @@ struct RecentContactAvatar: View {
 #Preview("RecentContactsSection") {
   RecentContactsSection(
     recentContacts: [
-      RecentContact(userId: "1", displayName: "Ana Marić", avatarUrl: nil, lastContactedAt: 0),
-      RecentContact(userId: "2", displayName: "Marko", avatarUrl: nil, lastContactedAt: 0),
-      RecentContact(userId: "3", displayName: "Jelena", avatarUrl: nil, lastContactedAt: 0),
+      RecentContact(
+        userId: "1", conversationId: "chat-1", displayName: "Ana Marić", avatarUrl: nil,
+        lastContactedAt: 0),
+      RecentContact(
+        userId: "2", conversationId: "chat-2", displayName: "Marko", avatarUrl: nil,
+        lastContactedAt: 0),
+      RecentContact(
+        userId: "3", conversationId: "chat-3", displayName: "Jelena", avatarUrl: nil,
+        lastContactedAt: 0),
     ],
     onContactClick: { _ in },
     onContactLongClick: { _ in }

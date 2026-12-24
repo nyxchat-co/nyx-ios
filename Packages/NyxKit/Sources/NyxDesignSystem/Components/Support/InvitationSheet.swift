@@ -63,7 +63,10 @@ struct InvitationSheet: View {
   static let noteStyle = ComponentTextStyles.ambient.merging(
     fontFamily: .inter, fontWeight: .normal, fontSize: .ui(14))
 
-  let avatarSeed: String
+  /// What the initials of the avatar come from.
+  let avatarName: String
+  /// No chat exists yet, so the colour comes from an id this view makes for itself.
+  @State private var avatarSeed = UUID().uuidString
   let field: String
   /// The lines the field takes at most, or nil for as many as it needs.
   let fieldLineLimit: Int?
@@ -81,6 +84,7 @@ struct InvitationSheet: View {
     BottomSheetModal(title: "", onDismiss: actions.dismiss) {
       VStack(spacing: .ui(24)) {
         AvatarImage(
+          name: avatarName,
           seed: avatarSeed,
           size: NyxDimensions.avatarSizeLarge,
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem

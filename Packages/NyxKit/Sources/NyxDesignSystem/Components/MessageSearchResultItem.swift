@@ -45,7 +45,8 @@ public struct MessageSearchResultItem: View {
           NoteToSelfAvatar(size: Self.avatarSize, cornerRadius: Self.avatarCornerRadius)
         } else {
           AvatarImage(
-            seed: result.conversationName,
+            name: result.conversationName,
+            seed: result.conversationId,
             imageURL: result.conversationAvatarUrl.flatMap(URL.init(string:)),
             size: Self.avatarSize,
             cornerRadius: Self.avatarCornerRadius

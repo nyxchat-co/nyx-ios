@@ -44,6 +44,7 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
           recentContacts.append(
             RecentContact(
               userId: otherParticipant.userId,
+              conversationId: conversation.id,
               displayName: nickname ?? otherParticipant.displayName,
               avatarUrl: nil,
               lastContactedAt: conversation.timestamp))
@@ -109,6 +110,7 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
           matchingContacts.append(
             RecentContact(
               userId: participant.userId,
+              conversationId: conversation.id,
               displayName: nicknameHere ?? participant.displayName,
               avatarUrl: nil,
               lastContactedAt: conversation.timestamp))

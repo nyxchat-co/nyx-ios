@@ -1,6 +1,5 @@
-/// The generated avatar of `AvatarImage`: the initials of a name and a dark colour seeded from it,
-/// computed as `AvatarImage.kt` computes them (`getInitials`, `getColorFromSeed`,
-/// `getDarkerColor`), over the UTF-16 code units Kotlin's `String` and `Char` are.
+/// The initials of `AvatarImage`, computed as `AvatarImage.kt`'s `getInitials` computes them, over
+/// the UTF-16 code units Kotlin's `String` and `Char` are.
 public enum AvatarInitials {
   /// Up to two initials of `displayName`, upper-cased: the first letter of each of the first two
   /// words that have one, "?" when no word has a letter or the name is blank.
@@ -19,24 +18,6 @@ public enum AvatarInitials {
     let words = split(units[start...end])
     let letters = Array(words.lazy.compactMap(firstLetter).prefix(2))
     return letters.isEmpty ? "?" : letters.joined()
-  }
-
-  /// The background of the avatar seeded by `seed`, one of the theme's `avatarPalette`: Java's
-  /// `String.hashCode` of the seed, its absolute value modulo the number of colours.
-  ///
-  /// Kotlin's `abs` leaves `Int.MIN_VALUE` negative, so on Android a seed that hashes to it (such
-  /// as "polygenelubricants") indexes the list at -8 and throws. Here its magnitude, 2^31, picks
-  /// the colour at 8.
-  public static func backgroundColor(for seed: String, in palette: [NyxColor]) -> NyxColor {
-    let index = Int(javaHashCode(seed).magnitude % UInt32(palette.count))
-    return palette[index]
-  }
-
-  /// Java's `String.hashCode`: `31 * h + c` over the UTF-16 code units, in 32-bit arithmetic.
-  static func javaHashCode(_ string: String) -> Int32 {
-    string.utf16.reduce(Int32(0)) { hash, unit in
-      hash &* 31 &+ Int32(unit)
-    }
   }
 
   /// The words of `units`, split at each run of Android's regular expression `\s`. Kotlin's
