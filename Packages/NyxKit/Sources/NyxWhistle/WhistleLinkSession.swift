@@ -18,6 +18,7 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
   private let onEnded: @Sendable (Int) -> Void
   private let onWrite: @Sendable () -> Void
   private let state = OSAllocatedUnfairLock(initialState: State())
+  private let clockOffset = MediatorClockOffset()
 
   private struct State {
     var mediatorSession: MediatorSession?
@@ -49,8 +50,14 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
   /// The mediator's clock as this socket's upgrade gave it, or nil until the hello has come.
   var mediatorTime: MediatorTime? { state.withLock { $0.mediatorTime } }
 
-  func setMediatorTime(_ time: MediatorTime) {
+  func setMediatorTime(_ time: MediatorTime, on clock: any NyxClock) {
     state.withLock { $0.mediatorTime = time }
+    clockOffset.seed(
+      serverTime: Int64(time.now(on: clock)) * 1_000, now: clock.currentTimeMillis)
+  }
+
+  func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64 {
+    clockOffset.adjust(receivedAt, now: now)
   }
 
   func setMediatorSession(_ session: MediatorSession?) {

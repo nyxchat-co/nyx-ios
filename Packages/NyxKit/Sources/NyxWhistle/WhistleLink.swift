@@ -720,7 +720,7 @@ final class WhistleLink: Sendable {
       warn("A link upgrade named no time: no frame is stamped, and the link ends")
       return .failed
     }
-    live.setMediatorTime(time)
+    live.setMediatorTime(time, on: wallClock)
     let established: Bool
     do {
       established = try await navia.linkEstablished(whistleDid, kind: kind)

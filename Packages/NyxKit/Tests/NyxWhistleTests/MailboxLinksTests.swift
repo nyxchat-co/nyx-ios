@@ -252,6 +252,27 @@ struct MailboxLinksTests {
     #expect(quiet.values == [QuietMailbox(did: Self.did, since: 1_000)])
   }
 
+  @Test("a delivery's time is moved onto the device clock by the Date of its own link")
+  func deliveryTimeByTheLinksClock() async throws {
+    // Given a device that runs two hours ahead of the mediator
+    let rig = Self()
+    let now: Int64 = 1_700_000_000_000
+    let hour: Int64 = 3_600_000
+    rig.clocks.setWall(Date(timeIntervalSince1970: Double(now) / 1_000))
+    rig.sockets.upgrade(at: Date(timeIntervalSince1970: Double(now - 2 * hour) / 1_000))
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await waitUntil { rig.links.isUp(Self.did) })
+    rig.sockets.sockets[0].push(#"{"delivery_id":"d-1","json":"{}"}"#)
+    #expect(await waitUntil { rig.deliveries.offered.count == 1 })
+
+    // When a delivery waited an hour at the mediator
+    let stamp = rig.deliveries.offered[0].origin.onDeviceClock(now - 3 * hour, now: now)
+
+    // Then
+    #expect(stamp == now - hour)
+  }
+
   @Test("closing the session gives back only the mailboxes' hold on Tor, so the wake log keeps it")
   func closingKeepsTheWakeLogsTor() async throws {
     let rig = Self()
