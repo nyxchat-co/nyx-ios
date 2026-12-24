@@ -157,7 +157,7 @@ struct LinkHistoryTests {
   @Test("a linked device hands a typed code to the main device and learns what came of it")
   func relaysTheCode() async throws {
     try await makeLinked()
-    let relay = MainDeviceCodeRelay(requests: asker, directory: storage.devices)
+    let relay = relay()
 
     asker.reply = .done(JSONObject(["conv": .string("c1")]))
     #expect(await relay.isLinked())
@@ -175,13 +175,14 @@ struct LinkHistoryTests {
   @Test("a linked device asks the main device for a code to show, a scan and a group")
   func relaysTheRoots() async throws {
     try await makeLinked()
-    let relay = MainDeviceCodeRelay(requests: asker, directory: storage.devices)
+    let relay = relay()
 
     asker.reply = .done(JSONObject(["code": .string("qr-text")]))
     #expect(await relay.showCode() == "qr-text")
     #expect(await relay.scan(text: "{qr}") == .taken)
     #expect(await relay.createGroup(name: "Team") == .taken)
     #expect(await relay.acceptGroup(id: "g1") == .taken)
+    #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .taken)
 
     #expect(asked() == [Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup])
     asker.reply = .failed("failed")
@@ -189,11 +190,32 @@ struct LinkHistoryTests {
     #expect(await relay.createGroup(name: "Team") == .refused)
   }
 
+  @Test("at Maximum a linked device refuses a group invite before anything is sent")
+  func refusesAnInviteAtMaximum() async throws {
+    try await makeLinked()
+    asker.reply = .done(JSONObject())
+
+    #expect(
+      await relay(anonymity: true).inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana")
+        == .mainOnly)
+    #expect(asker.asked.isEmpty)
+
+    for (error, answer) in [("main-only", CodeRelayAnswer.mainOnly), ("stale", .clocksDiffer)] {
+      asker.reply = .failed(error)
+      #expect(await relay().inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == answer)
+    }
+  }
+
+  private func relay(anonymity: Bool = false) -> MainDeviceCodeRelay {
+    MainDeviceCodeRelay(
+      requests: asker, directory: storage.devices, anonymity: FixedAnonymity(isOn: anonymity))
+  }
+
   private func asked() -> [String] { Array(asker.asked.prefix(4)) }
 
   @Test("the main device and a one-device account take codes themselves")
   func mainTakesItself() async throws {
-    let relay = MainDeviceCodeRelay(requests: asker, directory: storage.devices)
+    let relay = relay()
 
     #expect(!(await relay.isLinked()))
   }

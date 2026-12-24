@@ -282,7 +282,13 @@ public final class IncomingGroupMessageHandler: Sendable {
   /// has three conditions: we hold our own member record for the group and the sender is a known
   /// member of it other than us, which the repository checks, and the sender is proven, which
   /// Navia's unpack guarantees: it returns a message only when its sender is.
-  private func handleGroupMembers(_ messageJson: JSONObject) async throws {
+  /// The member list our main device sent the group, as the handler document of a `sync` item: the
+  /// main device alone learns who took its invites.
+  public func handleOwnMembers(_ document: String) async throws {
+    try await handleGroupMembers(JSONObject(parsing: document), own: true)
+  }
+
+  private func handleGroupMembers(_ messageJson: JSONObject, own: Bool = false) async throws {
     log.info("Received group-members message")
 
     let from = messageJson.optString("from", fallback: "")  // The sender's group DID.
@@ -327,7 +333,7 @@ public final class IncomingGroupMessageHandler: Sendable {
     // DID has to travel with the list for it to make that call.
     let result = await groupRepository.updateGroupMembers(
       groupId: groupId, senderGroupDid: from, members: members,
-      receivedAt: receivedAt(of: messageJson))
+      receivedAt: receivedAt(of: messageJson), own: own)
     try Task.checkCancellation()
     if let failure = result.failure {
       log.error("Failed to update group members: \(errorTypeName(failure))")

@@ -47719,6 +47719,89 @@
         }
       }
     },
+    "device_clocks_differ" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الوقت على جهازيك مختلف. اضبط الوقت في كليهما على التلقائي، ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Uhrzeit auf deinen beiden Geräten weicht voneinander ab. Stelle sie auf beiden auf automatisch und versuche es dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The time on your two devices differs. Set both to automatic, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La hora de tus dos dispositivos no coincide. Configúrala en automático en ambos e inténtalo de nuevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعت دو دستگاه شما با هم فرق دارد. آن را روی هر دو خودکار کنید و دوباره تلاش کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'heure de tes deux appareils est différente. Règle-la en automatique sur les deux, puis réessaie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'ora dei tuoi due dispositivi è diversa. Impostala su automatica su entrambi, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2台のデバイスの時刻が異なります。両方とも自動に設定してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "두 기기의 시간이 서로 다릅니다. 둘 다 자동으로 설정한 후 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hora dos teus dois dispositivos é diferente. Define-a como automática em ambos e tenta de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время на двух ваших устройствах различается. Включите автоматическую настройку на обоих и повторите попытку."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vreme na tvoja dva uređaja se razlikuje. Podesi ga na automatsko na oba, pa pokušaj ponovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的两台设备时间不一致。请将两台都设为自动，然后重试。"
+          }
+        }
+      }
+    },
     "diag_clear_label" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -60868,6 +60951,89 @@
         }
       }
     },
+    "gcall_main_device_only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المكالمات الجماعية تعمل على جهازك الرئيسي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppenanrufe funktionieren auf deinem Hauptgerät"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group calls work on your main device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas grupales funcionan en tu dispositivo principal"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تماس‌های گروهی روی دستگاه اصلی شما کار می‌کنند"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appels de groupe fonctionnent sur ton appareil principal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chiamate di gruppo funzionano sul tuo dispositivo principale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループ通話はメインデバイスで利用できます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 통화는 주 기기에서 사용할 수 있습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As chamadas em grupo funcionam no teu dispositivo principal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Групповые звонки работают на основном устройстве"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupni pozivi rade na glavnom uređaju"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群组通话可在主设备上使用"
+          }
+        }
+      }
+    },
     "gcall_muted" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -63033,6 +63199,89 @@
         }
       }
     },
+    "group_invite_from_main_device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في مستوى «أقصى»، ادعُ الأشخاص إلى المجموعة من جهازك الرئيسي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf der Stufe Maximum lädst du Personen von deinem Hauptgerät aus in eine Gruppe ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At Maximum, invite people to a group from your main device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el nivel Máximo, invita a personas a un grupo desde tu dispositivo principal."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در سطح بیشینه، افراد را از دستگاه اصلی خود به گروه دعوت کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Au niveau Maximum, invite des personnes dans un groupe depuis ton appareil principal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al livello Massimo, invita le persone in un gruppo dal tuo dispositivo principale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最大」では、グループへの招待はメインデバイスから行ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대 수준에서는 주 기기에서 그룹에 초대하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No nível Máximo, convida pessoas para um grupo a partir do teu dispositivo principal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На максимальном уровне приглашайте людей в группу с основного устройства."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na maksimalnom nivou pozivaj ljude u grupu sa glavnog uređaja."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“最高”级别下，请从主设备邀请他人加入群组。"
+          }
+        }
+      }
+    },
     "group_invite_ignore" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -63278,6 +63527,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "您加入后，群组中的所有人都会看到您。"
+          }
+        }
+      }
+    },
+    "group_invite_sent_by_main_device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُرسلت من جهازك الرئيسي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Von deinem Hauptgerät gesendet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent from your main device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado desde tu dispositivo principal"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "از دستگاه اصلی شما فرستاده شد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyé depuis ton appareil principal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inviato dal tuo dispositivo principale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスから送信しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기에서 보냈습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado a partir do teu dispositivo principal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправлено с основного устройства"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslato sa glavnog uređaja"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从主设备发送"
           }
         }
       }
@@ -75710,6 +76042,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改用PIN码"
+          }
+        }
+      }
+    },
+    "main_device_outdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدّث Nyx على جهازك الرئيسي، ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Nyx auf deinem Hauptgerät und versuche es dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Nyx on your main device, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza Nyx en tu dispositivo principal e inténtalo de nuevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx را روی دستگاه اصلی خود به‌روز کنید و دوباره تلاش کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mets à jour Nyx sur ton appareil principal, puis réessaie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna Nyx sul tuo dispositivo principale, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスのNyxを更新してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기에서 Nyx를 업데이트한 후 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualiza o Nyx no teu dispositivo principal e tenta de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновите Nyx на основном устройстве и повторите попытку."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ažuriraj Nyx na glavnom uređaju, pa pokušaj ponovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在主设备上更新 Nyx，然后重试。"
           }
         }
       }

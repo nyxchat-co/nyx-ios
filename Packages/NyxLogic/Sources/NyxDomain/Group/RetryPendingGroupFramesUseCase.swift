@@ -200,6 +200,8 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   }
 
   private func sweep() async throws -> Summary {
+    await groupRepository.finishLeaves()
+    try Task.checkCancellation()
     let summary = try await replayQueues()
     try await deleteKeysOfEndedMemberships()
     return summary

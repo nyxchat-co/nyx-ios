@@ -38,6 +38,18 @@ struct SessionSyncRecorder: SyncRecording {
     try await target().groupLeft(groupId: groupId, erase: erase, heard: heard)
   }
 
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    await target().leaving(groupId: groupId, erase: erase, heard: heard)
+  }
+
+  func queuedLeaves() async throws -> [QueuedLeave] {
+    try await target().queuedLeaves()
+  }
+
+  func rosterSent(groupId: String, envelope: String) async {
+    await target().rosterSent(groupId: groupId, envelope: envelope)
+  }
+
   func flushChat(_ conversationId: String) async {
     await target().flushChat(conversationId)
   }

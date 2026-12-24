@@ -119,6 +119,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var released: [String: Int] = [:]
     var immediate: Set<CodeUnitKey> = []
     var attempts: [CodeUnitKey: Int] = [:]
+    /// The revision of each group's name and picture our other devices were last told of. One lost
+    /// with the process is told again, and changes nothing there.
+    var told: [CodeUnitKey: Int64] = [:]
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
   }
@@ -141,7 +144,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private static let syncedKinds: Set<String> = [
     ControlOutboxKind.reaction.rawValue, ControlOutboxKind.pin.rawValue,
     ControlOutboxKind.edit.rawValue, ControlOutboxKind.timer.rawValue,
-    ControlOutboxKind.delete.rawValue,
+    ControlOutboxKind.delete.rawValue, ControlOutboxKind.groupName.rawValue,
+    ControlOutboxKind.groupAvatar.rawValue,
   ]
 
   public convenience init(
@@ -831,9 +835,19 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private func recordSent(kind: String, conversationId: String, frame: Frame) async {
     guard Self.syncedKinds.contains(kind), let recorder = syncRecorder.withLock({ $0 }),
       let inner = SyncInner.of(envelope: frame.envelope, createdTime: clock.currentTimeMillis)?
-        .serialized()
+        .serialized(),
+      isNews(kind: kind, conversationId: conversationId, frame: frame)
     else { return }
     await recorder.sent(conversationId: conversationId, inner: inner)
+  }
+
+  /// False for a name or picture of the group our other devices were told of already, behind another
+  /// member's frame.
+  private func isNews(kind: String, conversationId: String, frame: Frame) -> Bool {
+    guard let rev = frame.rev else { return true }
+    return state.withLock {
+      $0.told.updateValue(rev, forKey: CodeUnitKey("\(kind)|\(conversationId)")) != rev
+    }
   }
 
   /// Runs passes while a request or a release waits. A pass that is only a release sends nothing
@@ -1168,6 +1182,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private struct Frame {
     var envelope: String
     var from: String
+    /// The revision of a `group-info`, which every member gets in a frame of their own.
+    var rev: Int64?
   }
 
   /// The frame `row` owes now, from the chat's stored timer, our reaction row or the message as it
@@ -1320,7 +1336,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       envelope: ProfileCodec.groupInfoFrameOf(
         groupId: conversation.id, ProfileName(rev: conversation.nameRev, value: name),
         from: party.ourDid, to: row.recipientDid),
-      from: party.ourDid)
+      from: party.ourDid, rev: conversation.nameRev)
   }
 
   /// The `profile` picture `row` owes, from our account as it is now: our picture, or its removal
@@ -1360,7 +1376,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         groupId: conversation.id,
         avatar: ProfileAvatar(rev: conversation.avatarRev, jpeg: Self.sendable(jpeg)),
         from: party.ourDid, to: row.recipientDid),
-      from: party.ourDid)
+      from: party.ourDid, rev: conversation.avatarRev)
   }
 
   /// The `reaction` `row` owes, from our reaction row on its message as it is now: the emoji we

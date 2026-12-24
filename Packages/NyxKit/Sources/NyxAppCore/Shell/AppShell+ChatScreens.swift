@@ -493,7 +493,8 @@ extension AppShell {
         getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase(
           groupRepository: session.groupRepository),
         sendGroupInviteUseCase: SendGroupInviteUseCase(
-          groupRepository: session.groupRepository, requireConnection: app.requireConnection),
+          groupRepository: session.groupRepository, requireConnection: app.requireConnection,
+          relay: session.codeRelay),
         savedState: screen(entry) { GroupMembersSavedState() },
         globalErrorHandler: app.errorHandler)
     }

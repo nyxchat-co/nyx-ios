@@ -142,7 +142,8 @@ extension SessionContainer {
             groupRepository: groupRepository, userRepository: app.userRepository,
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
-          requestWithScan: requestWithScan, historyServer: historyServer))
+          requestWithScan: requestWithScan, historyServer: historyServer),
+        anonymity: app.maximumAnonymity)
     }
   }
 
@@ -214,7 +215,10 @@ extension SessionContainer {
 
   /// How a linked device hands a typed word code to the main device.
   var codeRelay: MainDeviceCodeRelay {
-    single { MainDeviceCodeRelay(requests: rootRequests, directory: deviceDirectory) }
+    single {
+      MainDeviceCodeRelay(
+        requests: rootRequests, directory: deviceDirectory, anonymity: app.maximumAnonymity)
+    }
   }
 
   var linkSyncItems: LinkSyncItems {

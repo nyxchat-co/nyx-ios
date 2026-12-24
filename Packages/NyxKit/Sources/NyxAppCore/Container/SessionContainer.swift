@@ -348,6 +348,9 @@ public final class SessionContainer: Sendable {
               groupId: groupId, memberGroupDid: memberDid, heard: heard
             ).retryUnlessRefused()
           },
+          members: { [unowned self] in
+            try await incomingGroupMessageHandler.handleOwnMembers($0)
+          },
           storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
             guard let conversation = try await messageRepository.getConversationById(conversationId)
             else { return }

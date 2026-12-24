@@ -118,12 +118,14 @@ public struct ContactRow: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// What a linked device asks the main device to do with a root: `show-code`, `take-code`,
-/// `create-group` or `accept-group`.
+/// `create-group`, `accept-group` or `invite-group`.
 public struct Ask: Sendable, Equatable, CustomStringConvertible {
   public static let showCode = "show-code"
   public static let takeCode = "take-code"
   public static let createGroup = "create-group"
   public static let acceptGroup = "accept-group"
+  /// Invites contacts into a group that exists. An older main device answers `unsupported`.
+  public static let inviteGroup = "invite-group"
   /// Not in the fixed table of navia's `docs/protocol.md`, 7.7: the optional history transfer,
   /// answered with the QR text of a LAN transfer in link mode (`result {"qr"}`). An older main
   /// device answers `unsupported`.

@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
 import os
@@ -47,6 +48,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// How long the items that wait for a frame wait below Maximum: one pass sends what came in meanwhile.
   static let flushDebounce: Duration = .seconds(2)
+
+  /// How long a leave waits for the other devices to be told of it first.
+  static let leaveWait: Duration = .seconds(5)
+  private static let passPoll: Duration = .milliseconds(20)
 
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
   /// the scope does not narrow it.
@@ -151,9 +156,80 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+    if await routes.perConversation() { return try await dropLeaves(of: groupId) }
+    try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+  }
+
+  public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    guard await routes.perConversation() else { return }
+    do {
+      // One queued by a leave that was cut off is replaced
+      try await dropLeaves(of: groupId)
+      try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+      _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
+        await flush(.conversation(groupId))
+        // A pass that was running took the request over
+        while state.withLock({ $0.running }) { try await Task.sleep(for: Self.passPoll) }
+      }
+    } catch {
+      log.warning("The other devices were not told of a leave: \(errorTypeName(error))")
+    }
+  }
+
+  private func queueLeave(groupId: String, erase: Bool, heard: HeardAction?) async throws {
     try await queueAction(
       groupId: groupId, type: .groupLeave,
       body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard)
+  }
+
+  /// Drops the leaves of `groupId` that did not go: the mailbox they would have gone on closes with
+  /// the group.
+  private func dropLeaves(of groupId: String) async throws {
+    let rows = try await leaveRows().filter { $0.conversationId == groupId }
+    try await store.remove(ids: rows.compactMap(\.row.id))
+  }
+
+  public func queuedLeaves() async throws -> [QueuedLeave] {
+    try await leaveRows().compactMap { leave in
+      guard let body = leave.inner.optNonEmptyString("body"),
+        let erase = try? JSONObject(parsing: body).optBoolean("erase")
+      else { return nil }
+      return QueuedLeave(
+        groupId: leave.conversationId, erase: erase,
+        at: leave.inner.optLong("created_time", fallback: 0))
+    }
+  }
+
+  private func leaveRows() async throws -> [(
+    row: SyncOutboxRecord, conversationId: String, inner: JSONObject
+  )] {
+    var leaves: [(SyncOutboxRecord, String, JSONObject)] = []
+    for device in try await devices.ownDevices() {
+      for row in try await store.pending(deviceId: device.id) {
+        guard case .sent(let conversation, let inner) = decode(row),
+          inner.optString("type") == DIDCommType.groupLeave.rawValue
+        else { continue }
+        leaves.append((row, conversation, inner))
+      }
+    }
+    return leaves
+  }
+
+  public func rosterSent(groupId: String, envelope: String) async {
+    let targets = await ownDevices()
+    guard !targets.isEmpty, !targets.contains(where: \.main),
+      let inner = SyncInner.of(envelope: envelope, createdTime: clock.currentTimeMillis),
+      let body = SyncItem.sent(conv: groupId, inner: inner).encoded().serialized()
+    else { return }
+    do {
+      for device in targets {
+        try await store.enqueue(
+          deviceId: device.id, kind: SyncKind.sent.rawValue, conversationId: groupId, body: body,
+          now: clock.currentTimeMillis, replacing: false)
+      }
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+    }
   }
 
   /// Writes the rows only: a pass started here would be a task of the caller's transaction.

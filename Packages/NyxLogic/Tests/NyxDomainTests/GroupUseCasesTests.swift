@@ -174,6 +174,33 @@ struct NetworkOnlyGroupUseCasesTests {
     #expect(result.isSocketNotConnected)
     #expect(groupRepository.calls.isEmpty)
   }
+
+  @Test(
+    "a linked device has the main device send a group invite, and says what came of it",
+    arguments: [
+      (CodeRelayAnswer.taken, GroupFailure.doneOnMainDevice), (.mainAway, .mainDeviceAway),
+      (.outdated, .mainDeviceOutdated), (.refused, .unexpectedResult),
+      (.mainOnly, .inviteOnMainDevice), (.clocksDiffer, .deviceClocksDiffer),
+    ])
+  func inviteFromALinkedDevice(answer: CodeRelayAnswer, failure: GroupFailure) async {
+    let result = await SendGroupInviteUseCase(
+      groupRepository: groupRepository,
+      requireConnection: RequireConnectionUseCase(
+        webSocketRepository: FakeWebSocketRepository(connected: true)),
+      relay: LinkedDevice(answer: answer))(
+        groupId: "group-1", contactPairwiseDid: "did:key:zContact", contactName: "Ana")
+
+    #expect(result.groupFailure == failure)
+    #expect(groupRepository.calls.isEmpty)
+  }
+}
+
+private struct LinkedDevice: CodeRelay {
+  let answer: CodeRelayAnswer
+
+  func isLinked() async -> Bool { true }
+  func take(words: String) async -> CodeRelayAnswer { .refused }
+  func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer { answer }
 }
 
 /// The photo chosen while naming a group becomes its picture once the group exists.

@@ -5,6 +5,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 
@@ -119,6 +120,33 @@ struct GroupRepositoryImplRosterOutboxTests {
     #expect(harness.sentMessages.contains(Self.packedFor(Self.bobGroupDID)))
     #expect(harness.sentMessages.contains(Self.packedFor(Self.carolGroupDID)))
     #expect(try await queued().isEmpty)
+  }
+
+  @Test("should tell our linked devices of a roster once, and never of one that went to nobody")
+  func tellsOurLinkedDevicesOnce() async throws {
+    try await givenGroupWith(("Bob", Self.bobGroupDID), ("Carol", Self.carolGroupDID))
+    try await givenQueued(Self.bobGroupDID, Self.carolGroupDID)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+
+    harness.webSocket.connected = false
+    _ = await harness.repository.broadcastMemberList(groupId: Self.groupID)
+    #expect(sync.calls.isEmpty)
+
+    harness.webSocket.connected = true
+    let owed = OSAllocatedUnfairLock(initialState: Set<String>())
+    let outbox = harness.rosterOutbox
+    sync.whileListing.withLock {
+      $0 = {
+        let recipients = try? await outbox.getQueuedRecipients(groupId: Self.groupID)
+        owed.withLock { $0 = Set(recipients ?? []) }
+      }
+    }
+    _ = await harness.repository.broadcastMemberList(groupId: Self.groupID)
+    #expect(
+      owed.withLock { $0 } == [Self.bobGroupDID, Self.carolGroupDID],
+      "queued before a member is struck off")
+    #expect(sync.calls == ["roster \(Self.groupID)", "flush \(Self.groupID)"])
   }
 
   @Test("should keep every member queued and send nothing while disconnected")

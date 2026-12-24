@@ -179,6 +179,7 @@ extension AppContainer {
           RatchetGroupCallKeyChannel(service: session().ratchetService, ourDid: ourDid)
         },
         system: CallKitGroupCallSystem(system: callKitSystem),
+        isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
       let controller = callController
       let ring = groupRingEvents
