@@ -13,7 +13,15 @@ import os
 final class RecordingSync: SyncRecording {
   private let lines = OSAllocatedUnfairLock(initialState: [String]())
 
+  private let refuses = OSAllocatedUnfairLock(initialState: false)
+
   var calls: [String] { lines.withLock { $0 } }
+
+  /// Whether a removal cannot be written down.
+  var failing: Bool {
+    get { refuses.withLock { $0 } }
+    set { refuses.withLock { $0 = newValue } }
+  }
 
   private func add(_ line: String) { lines.withLock { $0.append(line) } }
 
@@ -31,6 +39,17 @@ final class RecordingSync: SyncRecording {
   }
 
   func chatDeleted(conversationId: String) async { add("chat-deleted \(conversationId)") }
+
+  func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
+    if failing { throw TestFailure("disk") }
+    add("removed \(memberDid) \(heard?.id ?? "-")")
+  }
+
+  func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async {
+    add("left \(groupId) erase=\(erase) \(heard?.id ?? "-")")
+  }
+
+  func flushChat(_ conversationId: String) async { add("flush \(conversationId)") }
 
   func settingsChanged(name: String?, level: String?) async {
     add("settings \(name ?? "-") \(level ?? "-")")

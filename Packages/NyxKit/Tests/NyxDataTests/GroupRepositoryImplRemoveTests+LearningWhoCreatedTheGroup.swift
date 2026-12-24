@@ -647,6 +647,27 @@ extension GroupRepositoryImplRemoveTests {
     #expect(peersRemoved() == [[Self.carolGroupDID]])
   }
 
+  @Test(
+    "should owe the removal to our other devices, and not remove a member they cannot be told of")
+  func owesTheRemovalToOurOtherDevices() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+
+    sync.failing = true
+    _ = try groupFailure(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.carolGroupDID))
+    #expect(try await leftReason(Self.carolGroupDID) == nil)
+    #expect(try await harness.removeOutbox.getAllQueued().isEmpty)
+
+    sync.failing = false
+    _ = try groupSuccess(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.carolGroupDID))
+    #expect(sync.calls == ["removed \(Self.carolGroupDID) -", "flush \(Self.groupID)"])
+  }
+
   @Test("should observe whether we created the group")
   func observesWhetherWeCreatedTheGroup() async throws {
     try await givenGroup(creator: Self.ourGroupDID)

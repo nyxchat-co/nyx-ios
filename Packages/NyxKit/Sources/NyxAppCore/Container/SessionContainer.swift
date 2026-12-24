@@ -336,11 +336,14 @@ public final class SessionContainer: Sendable {
                 conversationId: conversationId, leftovers: leftovers, withdrawNotifications: true)
             }
           },
-          leaveGroup: { [unowned self] groupId, erase in
-            _ = await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase)
+          leaveGroup: { [unowned self] groupId, erase, heard in
+            try await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase, heard: heard)
+              .retryUnlessRefused()
           },
-          removeMember: { [unowned self] groupId, memberDid in
-            _ = await groupRepository.removeMember(groupId: groupId, memberGroupDid: memberDid)
+          removeMember: { [unowned self] groupId, memberDid, heard in
+            try await groupRepository.removeMember(
+              groupId: groupId, memberGroupDid: memberDid, heard: heard
+            ).retryUnlessRefused()
           },
           storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
             guard let conversation = try await messageRepository.getConversationById(conversationId)

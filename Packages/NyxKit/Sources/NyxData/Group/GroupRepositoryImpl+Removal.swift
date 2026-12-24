@@ -318,16 +318,17 @@ extension GroupRepositoryImpl {
         ourGroupDid: ourGroupDid, groupId: groupId, reason: reason.rawValue, endedAt: endedAt))
   }
 
-  public func removeMember(groupId: String, memberGroupDid: String) async -> AppResult<
-    GroupFanOutResult
-  > {
+  public func removeMember(groupId: String, memberGroupDid: String, heard: HeardAction?) async
+    -> AppResult<GroupFanOutResult>
+  {
     // A task of its own, which the caller's cancellation does not reach, for the reason leaveGroup
     // gives: once the removal commits, its first delivery has to follow, and the caller is a
     // screen's task.
-    let result = await Task {
+    await Task {
       await self.reportingCancellation {
         do {
-          return try await self.removeAndTell(groupId: groupId, memberGroupDid: memberGroupDid)
+          return try await self.removeAndTell(
+            groupId: groupId, memberGroupDid: memberGroupDid, heard: heard)
         } catch let cancellation as CancellationError {
           throw cancellation
         } catch {
@@ -336,23 +337,21 @@ extension GroupRepositoryImpl {
         }
       }
     }.value
-    if case .success = result {
-      await recordGroupAction(
-        groupId: groupId, type: .groupRemove,
-        body: GroupRemoveBody(groupId: groupId, did: memberGroupDid).encoded())
-    }
-    return result
   }
 
   /// The body of `removeMember`: the removal's transaction, then its first delivery.
-  private func removeAndTell(groupId: String, memberGroupDid: String) async throws -> AppResult<
-    GroupFanOutResult
-  > {
+  private func removeAndTell(groupId: String, memberGroupDid: String, heard: HeardAction?)
+    async throws -> AppResult<GroupFanOutResult>
+  {
     let removedAt = clock.currentTimeMillis
     let recipients = try await rosterLock.withLock {
       try await transaction {
-        try await applyRemovalAsCreator(
+        let recipients = try await applyRemovalAsCreator(
           groupId: groupId, did: memberGroupDid, removedAt: removedAt)
+        if recipients != nil {
+          try await sync?.memberRemoved(groupId: groupId, memberDid: memberGroupDid, heard: heard)
+        }
+        return recipients
       }
     }
 
@@ -366,6 +365,7 @@ extension GroupRepositoryImpl {
     // The removal has committed whatever this delivery does: a failure leaves the rows queued for
     // the reconnect sweep
     let delivered = try await deliverRemove(groupId: groupId).value
+    await sync?.flushChat(groupId)
     await payFunding?.forgetMarks(of: [memberGroupDid])
     return .success(delivered ?? GroupFanOutResult(sent: 0, queued: recipients))
   }

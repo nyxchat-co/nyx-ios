@@ -119,6 +119,14 @@ extension AppResult {
     return (error.cause as? GroupFailure) == .socketNotConnected
   }
 
+  /// Throws this failure unless it is the repository's own refusal (a `GroupFailure`): a refusal is
+  /// the same on every run, while any other failure (a database error) may clear, so the inbound
+  /// journal must keep the frame.
+  public func retryUnlessRefused() throws {
+    guard case .error(let error) = self, !(error.cause is GroupFailure) else { return }
+    throw error
+  }
+
   /// Whether this failed with `GroupFailure.resendTooSoon` (the invite went out again less than a
   /// minute ago) or `GroupFailure.alreadyMember`: nothing went out, and nothing failed.
   public var isNothingToSend: Bool {

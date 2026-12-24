@@ -66,8 +66,8 @@ struct SyncApplierTests {
           if case .linking(let kind, _) = item { log.add("linking \(kind.rawValue)") }
         },
         deleteChat: { log.add("deleteChat \($0)") },
-        leaveGroup: { log.add("leaveGroup \($0) erase=\($1)") },
-        removeMember: { log.add("removeMember \($0) \($1)") },
+        leaveGroup: { log.add("leaveGroup \($0) erase=\($1) \($2.id) \($2.at)") },
+        removeMember: { conv, did, _ in log.add("removeMember \(conv) \(did)") },
         storeAttachment: { conv, did, wireId, _, bytes, _ in
           log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
         },
@@ -165,8 +165,21 @@ struct SyncApplierTests {
     #expect(
       effects.events == [
         "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true",
-        "leaveGroup \(Self.chat) erase=true",
+        "leaveGroup \(Self.chat) erase=true g1 500",
       ])
+  }
+
+  @Test("a body in object form, as Android 1.0.0 sends one, is read as its text is")
+  func objectBody() async throws {
+    var leave = inner("g1", .groupLeave, "")
+    leave.put("body", try JSONObject(parsing: Self.leaveBody))
+    try await apply([.sent(conv: Self.chat, inner: leave)])
+
+    #expect(effects.events == ["leaveGroup \(Self.chat) erase=true g1 500"])
+    #expect(
+      SyncInner.document(leave, from: Self.ours, to: [], receivedAt: 1)
+        == SyncInner.document(
+          inner("g1", .groupLeave, Self.leaveBody), from: Self.ours, to: [], receivedAt: 1))
   }
 
   @Test(

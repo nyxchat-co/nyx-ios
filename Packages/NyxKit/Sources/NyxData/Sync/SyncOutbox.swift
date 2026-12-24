@@ -144,6 +144,41 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       sends: .conversation(conversationId))
   }
 
+  public func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
+    try await queueAction(
+      groupId: groupId, type: .groupRemove,
+      body: GroupRemoveBody(groupId: groupId, did: memberDid).encoded(), heard: heard)
+  }
+
+  public func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+    try await queueAction(
+      groupId: groupId, type: .groupLeave,
+      body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard)
+  }
+
+  /// Writes the rows only: a pass started here would be a task of the caller's transaction.
+  /// `heard` keeps its id and time, by which a device tells an old leave.
+  private func queueAction(
+    groupId: String, type: DIDCommType, body: JSONObject, heard: HeardAction?
+  ) async throws {
+    let targets = try await devices.ownDevices()
+    if heard != nil, targets.contains(where: { $0.main }) { return }
+    let inner = SyncInner.inner(
+      id: heard?.id ?? WireLimits.newID(), type: type.rawValue, body: body.serialized() ?? "{}",
+      createdTime: heard?.at ?? clock.currentTimeMillis)
+    let item = SyncItem.sent(conv: groupId, inner: inner)
+    guard let text = item.encoded().serialized() else { return }
+    for device in targets {
+      try await store.enqueue(
+        deviceId: device.id, kind: item.kind.rawValue, conversationId: groupId, body: text,
+        now: clock.currentTimeMillis, replacing: false)
+    }
+  }
+
+  public func flushChat(_ conversationId: String) async {
+    Task { [self] in await flush(.conversation(conversationId)) }
+  }
+
   public func settingsChanged(name: String?, level: String?) async {
     guard !Self.applyingRemote, name != nil || level != nil, !(await ownDevices()).isEmpty,
       let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
