@@ -158,8 +158,8 @@ public enum AppConstants {
     /// The App Store id of Nyx.
     public static let appStoreID = "6847590228"
 
-    /// The app's App Store page, which iOS opens in the App Store app. Without an id it is nil: a
-    /// screen that links to it hides its button, and the update banner stays away.
+    /// The app's App Store page, which iOS opens in the App Store app. Without an id it is nil,
+    /// and the update screens and the update banner show without their button.
     public static var appStoreURL: URL? { appStoreURL(forID: appStoreID) }
 
     static func appStoreURL(forID id: String) -> URL? {
