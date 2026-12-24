@@ -64,9 +64,9 @@ public struct LinkSyncItems: Sendable {
     case .answer:
       if let answer = LinkItems.answer(of: item) { await requests.onAnswer(answer) }
     case .tokens:
-      await tokens.tokens(body)
+      try await tokens.tokens(body)
     case .ring:
-      await tokens.ring(body)
+      try await tokens.ring(body)
     case .contact:
       // A chat the main device made after linking: filed, and a DID is minted for it
       if let rows = LinkItems.contact(of: item), let contacts,

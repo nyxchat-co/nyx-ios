@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxNavia
+import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
@@ -71,7 +72,8 @@ struct DidRebindRepositoryImplTests {
   private var repository: DidRebindRepositoryImpl { repository(moves: nil) }
 
   private func repository(
-    moves: PendingMove?, chatMove: (any ChatMoves)? = nil
+    moves: PendingMove?, chatMove: (any ChatMoves)? = nil,
+    failingFollow: (any Error)? = nil
   ) -> DidRebindRepositoryImpl {
     let groupMoves: (@Sendable () -> any GroupMoveLeave)? = moves.map { move in
       { @Sendable () -> any GroupMoveLeave in move }
@@ -87,6 +89,7 @@ struct DidRebindRepositoryImplTests {
       mediatorDID: Self.mediatorDid,
       forgetMarks: { [forgotten] did in forgotten.withLock { $0.append(did) } },
       followDevices: { [followed] ours, old, new, list in
+        if let failingFollow { throw failingFollow }
         followed.withLock {
           $0.append("\(ours) \(old) \(new) \(list.map { "\($0.count)" } ?? "-")")
         }
@@ -199,6 +202,16 @@ struct DidRebindRepositoryImplTests {
       messageJson: rebind(rk: .object(testInviterBundle.encoded()), devices: Data([1, 2, 3])))
 
     #expect(followed.withLock { $0 } == ["\(Self.ourDid) \(Self.oldDid) \(Self.newDid) 3"])
+  }
+
+  @Test("a device list that cannot be kept fails the rebind, which is then not acknowledged")
+  func listThatCannotBeKeptFails() async throws {
+    try await givenDirectChat()
+
+    await #expect(throws: NyxDatabaseError.closed) {
+      try await repository(moves: nil, failingFollow: NyxDatabaseError.closed).applyDidRebind(
+        messageJson: rebind(rk: .object(testInviterBundle.encoded()), devices: Data([1])))
+    }
   }
 
   @Test("a rebind with no list still tells the devices, so those of the old root are retired")

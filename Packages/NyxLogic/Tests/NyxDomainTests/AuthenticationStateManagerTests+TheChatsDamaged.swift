@@ -31,52 +31,6 @@ extension AuthenticationStateManagerTests {
     #expect(keys.isZero)
   }
 
-  @Test("should lock the session at damage the open database meets, until the next PIN")
-  func damageInTheSessionLocks() async throws {
-    try await signIn()
-    #expect(!manager.isChatsDamaged)
-
-    databaseLock.damage()
-    await settle()
-
-    #expect(manager.isChatsDamaged)
-    #expect(manager.isLocked)
-    #expect(!keyGate.isOpen)
-    #expect(databaseLock.calls.contains(.closeForLock))
-
-    try await login(manager)
-    await settle()
-    #expect(!manager.isChatsDamaged)
-    #expect(manager.isFullyAuthenticated())
-  }
-
-  @Test("should lock a session that damage met before its start was done")
-  func damageDuringTheStartLocks() async throws {
-    manager.setSetupCompletedState(true)
-    let databaseLock = databaseLock
-    databaseLock.stub { $0.openForSession = { databaseLock.damage() } }
-
-    try await login(manager)
-    await settle()
-
-    #expect(manager.isChatsDamaged)
-    #expect(manager.isLocked)
-    #expect(!manager.isAuthenticated)
-  }
-
-  @Test("should open new connections at the PIN after damage")
-  func pinAfterDamageClosesFirst() async throws {
-    try await signIn()
-    databaseLock.damage()
-    await settle()
-
-    try await login(manager)
-    await settle()
-
-    #expect(databaseLock.calls.filter { $0 == .closeForLock }.count == 2)
-    #expect(databaseLock.calls.last == .openForSession)
-  }
-
   @Test("should end a session whose deferred close a refused start cancelled")
   func refusedStartUnderAHold() async throws {
     try await signIn()
@@ -107,5 +61,30 @@ extension AuthenticationStateManagerTests {
     await settle()
 
     #expect(databaseLock.mustExist == [false, true])
+  }
+
+  @Test("should not require the file when a wiped phone joins an account in the same process")
+  func linkAfterAWipe() async throws {
+    try await signIn()
+    try await manager.onLogout()
+    await settle()
+
+    try await completeSetup(manager)
+    await settle()
+
+    #expect(databaseLock.mustExist == [true, false])
+    #expect(manager.isFullyAuthenticated())
+  }
+
+  @Test("should hand back the setup state of a setup whose session does not start")
+  func failedSetupStartKeepsThePreviousState() async throws {
+    manager.setSetupCompletedState(true)
+    databaseLock.stub { $0.openForSession = { throw ChatsDamagedError() } }
+    keyGate.load(.testKeys())
+
+    await #expect(throws: ChatsDamagedError()) { try await manager.onSetupCompleted() }
+
+    #expect(manager.isSetupCompleted)
+    #expect(!manager.isAuthenticated)
   }
 }

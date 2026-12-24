@@ -64,31 +64,80 @@ struct DamagedDatabaseTests {
     await database.closeForLock()
   }
 
-  @Test("a page that fails its check, met in an open session, is told once and reads as closed")
+  @Test("a page that fails its check, met in an open session, fails as damage and the rest reads")
   func pageInTheSession() async throws {
     let page = try await makeFile()
     try overwrite(at: (page - 1) * pageSize + 2_000)
-    let damaged = try Data(contentsOf: directory.databaseURL)
     let told = Told()
     let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
     try await database.openForSession(onDamaged: told.report)
 
     for _ in 0..<2 {
-      await #expect(throws: NyxDatabaseError.closed) {
+      await #expect(throws: ChatsDamagedError()) {
         try await database.read { db in try contentsOfMessages(db) }
       }
     }
     #expect(told.count == 1)
 
-    // The next PIN: new connections read what is intact
-    await database.closeForLock()
-    try await database.openForSession(onDamaged: told.report)
+    // The pages that are intact still read, on a reader that is not the one that met the page
     #expect(try await database.read { db in try count(db, "conversations") } == 1)
+    try await database.write { db in try insertConversation(db, id: "conversation-2") }
+    #expect(try await database.read { db in try count(db, "conversations") } == 2)
     await database.closeForLock()
-    #expect(try Data(contentsOf: directory.databaseURL) == damaged)
   }
 
-  @Test("a page that fails its check ends an observation as closed")
+  @Test("a write that meets a damaged page fails as damage, and the next write goes through")
+  func pageInAWrite() async throws {
+    let page = try await makeFile()
+    try overwrite(at: (page - 1) * pageSize + 2_000)
+    let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
+    try await database.openForSession(onDamaged: {})
+    defer { Task { await database.closeForLock() } }
+
+    await #expect(throws: ChatsDamagedError()) {
+      try await database.write { db in try db.execute(sql: "UPDATE messages SET content = 'x'") }
+    }
+
+    #expect(try await database.write { db in try count(db, "conversations") } == 1)
+    try await database.write { db in try insertConversation(db, id: "conversation-2") }
+    #expect(try await database.read { db in try count(db, "conversations") } == 2)
+  }
+
+  @Test("an observation of intact pages goes on after a write met a damaged page")
+  func observationSurvivesTheWriterReplacement() async throws {
+    let page = try await makeFile()
+    try overwrite(at: (page - 1) * pageSize + 2_000)
+    let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
+    try await database.openForSession(onDamaged: {})
+    defer { Task { await database.closeForLock() } }
+    var counts = database.observe({ db in try count(db, "conversations") }).makeAsyncIterator()
+    #expect(try await counts.next() == 1)
+
+    await #expect(throws: ChatsDamagedError()) {
+      try await database.write { db in try db.execute(sql: "UPDATE messages SET content = 'x'") }
+    }
+    try await database.write { db in try insertConversation(db, id: "conversation-2") }
+
+    #expect(try await counts.next() == 2)
+  }
+
+  @Test("a backup's open leaves the hook of the session where it was")
+  func hookSurvivesAnotherOpen() async throws {
+    let page = try await makeFile()
+    try overwrite(at: (page - 1) * pageSize + 2_000)
+    let told = Told()
+    let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
+    try await database.openForSession(onDamaged: told.report)
+    try await database.openForSession()
+    defer { Task { await database.closeForLock() } }
+
+    await #expect(throws: ChatsDamagedError()) {
+      try await database.read { db in try contentsOfMessages(db) }
+    }
+    #expect(told.count == 1)
+  }
+
+  @Test("a page that fails its check ends an observation with damage")
   func pageInAnObservation() async throws {
     let page = try await makeFile()
     try overwrite(at: (page - 1) * pageSize + 2_000)
@@ -97,10 +146,28 @@ struct DamagedDatabaseTests {
     try await database.openForSession(onDamaged: told.report)
     defer { Task { await database.closeForLock() } }
 
-    await #expect(throws: NyxDatabaseError.closed) {
+    await #expect(throws: ChatsDamagedError()) {
       for try await _ in database.observe({ db in try contentsOfMessages(db) }) {}
     }
     #expect(told.count == 1)
+  }
+
+  @Test("a file that cannot be looked at is not a missing file")
+  func unreadableDirectoryIsNotMissing() async throws {
+    try await makeFile()
+    let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o000], ofItemAtPath: directory.url.path(percentEncoded: false))
+    defer {
+      try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o700], ofItemAtPath: directory.url.path(percentEncoded: false))
+    }
+
+    let error = await #expect(throws: (any Error).self) {
+      try await database.openForSession(mustExist: true)
+    }
+
+    #expect(!(error is ChatsDamagedError))
   }
 
   @Test(

@@ -168,7 +168,7 @@ public final class SyncApplier: SyncFramesRepository {
     guard
       let sender = own.first(where: { $0.linkPeerDid == frame.from && $0.linkOurDid == frame.to })
     else {
-      guard let conversation = await routes.conversation(from: frame.from, to: frame.to) else {
+      guard let conversation = try await routes.conversation(from: frame.from, to: frame.to) else {
         log.debug("A sync frame from a DID that is no device of ours dropped")
         return
       }

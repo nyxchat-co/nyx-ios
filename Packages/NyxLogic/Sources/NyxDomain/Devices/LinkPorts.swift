@@ -90,19 +90,21 @@ public protocol ListSigner: Sendable {
 /// plumbing is here, the engines that use them come with calls and pay.
 public protocol DeviceTokenHooks: Sendable {
   /// `tokens` (protocol 7.7): the main device's payment tokens.
-  func tokens(_ body: JSONObject) async
+  func tokens(_ body: JSONObject) async throws
 
   /// `ring`: the call ring tokens of the main device.
-  func ring(_ body: JSONObject) async
+  ///
+  /// Both throw what storing them throws: the frame is acknowledged only once they are kept.
+  func ring(_ body: JSONObject) async throws
 }
 
 /// Hooks that take nothing, for an install whose calls and payments do not read these items yet.
 public struct NoDeviceTokenHooks: DeviceTokenHooks {
   public init() {}
 
-  public func tokens(_ body: JSONObject) async {}
+  public func tokens(_ body: JSONObject) async throws {}
 
-  public func ring(_ body: JSONObject) async {}
+  public func ring(_ body: JSONObject) async throws {}
 }
 
 /// Takes this install out of its account after `unlink` or `account-delete`: closes its own

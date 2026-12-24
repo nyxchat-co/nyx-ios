@@ -90,10 +90,6 @@ public final class AuthenticationStateManager: Sendable {
   /// the session is not usable and the UI is generic.
   private let locked = StateCell(false)
 
-  /// True from the moment a query of the open session finds the database damaged until the next
-  /// PIN. The session is locked on it, and the login screen says why.
-  private let chatsDamaged = StateCell(false)
-
   /// True from a park that left a ticket until the ticket is redeemed or given up.
   private let parked = StateCell(false)
 
@@ -200,9 +196,6 @@ public final class AuthenticationStateManager: Sendable {
     isFullyAuthenticated() && !locked.value && naviaInitializer.isNaviaReady
   }
 
-  /// Whether the database was found damaged by the PIN's start or by the session it opened.
-  public var isChatsDamaged: Bool { chatsDamaged.value }
-
   /// True from a lock until the next PIN or logout: the session is closing or closed, and nothing
   /// new should start on it. Navia plays no part, so a session at login, with Navia still opening,
   /// is not closing.
@@ -251,9 +244,16 @@ public final class AuthenticationStateManager: Sendable {
         keyGate.close()
         throw PrivacyLevelNotStoredError()
       }
-      try await startSession()
+      // Set before the start, which turns the session on and so must find it lockable; a start
+      // that fails takes it back
+      let wasCompleted = setupCompleted.value
       setupCompleted.value = true
-      lockIfChatsDamaged()
+      do {
+        try await startSession(mustExist: false)
+      } catch {
+        setupCompleted.value = wasCompleted
+        throw error
+      }
     }
 
     // Initialise Navia now that setup is completed: the user is authenticated.
@@ -313,7 +313,7 @@ public final class AuthenticationStateManager: Sendable {
         throw error
       }
       if opened(outcome) {
-        try await startSession()
+        try await startSession(mustExist: true)
       } else {
         wipeKeysOfUnopenedGate()
       }
@@ -352,7 +352,7 @@ public final class AuthenticationStateManager: Sendable {
   ) async throws {
     try await underSessionLock { [self] in
       before()
-      try await startSession()
+      try await startSession(mustExist: true)
     }
   }
 
@@ -698,6 +698,10 @@ public final class AuthenticationStateManager: Sendable {
   /// wipes the keys, and the session stays unauthenticated. A database that is damaged, or that
   /// this build cannot read, stays as it is.
   ///
+  /// `mustExist` is false only for the end of setup, which a restore, a transfer and a link join
+  /// come through too: they make the database. A PIN of a phone that was set up refuses a file that
+  /// is missing.
+  ///
   /// Every PIN flow comes through here: the login PIN and biometrics
   /// (`unlockAndStartSession(unlock:opened:)`, `onLoginSuccess()`) and the end of setup
   /// (`onSetupCompleted()`).
@@ -705,20 +709,14 @@ public final class AuthenticationStateManager: Sendable {
   /// - Throws: `KeyGateNoKeysError` when the gate holds no keys, and what opening the database
   ///   throws.
   @MainActor
-  private func startSession() async throws {
+  private func startSession(mustExist: Bool) async throws {
     // What a park or a process before this one left; a resume has spent its ticket already
     ticket.discard()
     cancelLockTeardown()
-    let damagedBefore = chatsDamaged.value
     locked.value = false
-    chatsDamaged.value = false
     do {
       try keyGate.open()
-      // The last session's connections that met damage read nothing more; new ones read what is
-      // intact
-      if damagedBefore { await databaseLock.closeForLock() }
-      try await databaseLock.openForSession(
-        mustExist: setupCompleted.value, onDamaged: { [weak self] in self?.chatsFoundDamaged() })
+      try await databaseLock.openForSession(mustExist: mustExist)
     } catch {
       keyGate.close()
       // The lock's close may have been waiting, and this start cancelled it: the database goes
@@ -729,18 +727,6 @@ public final class AuthenticationStateManager: Sendable {
     }
     authenticated.value = true
     parked.value = false
-    lockIfChatsDamaged()
-  }
-
-  /// A query of the open database met a damaged page.
-  private func chatsFoundDamaged() {
-    chatsDamaged.value = true
-    onLocked()
-  }
-
-  /// Damage found before the session counted as open had nothing to lock yet.
-  private func lockIfChatsDamaged() {
-    if chatsDamaged.value { _ = lock(closeAfter: nil) }
   }
 
   private func cancelLockTeardown() {

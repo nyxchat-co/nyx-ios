@@ -13,8 +13,7 @@ public enum NyxDatabaseError: Error, Equatable, Sendable {
   /// The passphrase is empty, which would leave the file unencrypted.
   case emptyPassphrase
 
-  /// The database is closed and its passphrase wiped, so no new connection can be keyed. Also what
-  /// a query gets that meets a damaged page: the session is locked on it, as at the lock.
+  /// The database is closed and its passphrase wiped, so no new connection can be keyed.
   case closed
 
   /// A read or write reached a transaction of `DatabaseTransactionRunner` after it ended: from a
@@ -25,6 +24,7 @@ public enum NyxDatabaseError: Error, Equatable, Sendable {
 extension NyxDatabaseError: DatabaseRefusal {
   /// Only the closed database: the other cases are faults of the call.
   public var refusesSession: Bool { self == .closed }
+  public var isDamage: Bool { false }
 }
 
 /// The app's encrypted database: nyx-android's `AppDatabase` as `data/local/di/DatabaseModule.kt`
@@ -62,9 +62,10 @@ extension NyxDatabaseError: DatabaseRefusal {
 ///   build has no way to read, or that the passphrase does not open, makes the open throw and
 ///   stays as it was.
 /// - **Damage:** a file that cannot be read because of damage is never deleted or made again.
-///   The open throws `ChatsDamagedError`; a query of an open session that meets a damaged page
-///   (`isDamage(_:)`) is told to the session once, through the `onDamaged` of `openForSession`,
-///   and fails with `NyxDatabaseError.closed`, as the lock's refusal does.
+///   The open throws `ChatsDamagedError`. A query of an open session that meets a damaged page
+///   (`isDamage(_:)`) fails with `ChatsDamagedError` and is told once through the `onDamaged` of
+///   `openForSession`; the session goes on, and what is on intact pages still reads, since the
+///   readers are replaced: SQLCipher refuses every later read on the connection that met the page.
 /// - **Lock:** `closeForLock()` ends every observation without an error, gives the transactions
 ///   that are running `transactionWait` to end and then aborts them, closes the pool and wipes the
 ///   passphrase. While the database is closed, every read and write throws
@@ -210,20 +211,25 @@ public final class NyxDatabase: Sendable, DatabaseLock {
   /// Blocks until the file has its schema and every reader is open, so it runs off the main actor.
   ///
   /// With `mustExist`, a file that is missing or empty is damage: the database of a phone that was
-  /// set up is never replaced by a new one. `onDamaged` is called once, on any thread, when a later
-  /// query meets a damaged page; every
-  /// access after that fails with `NyxDatabaseError.closed` until the session locks. It is set
-  /// whether the database was open already or not.
+  /// set up is never replaced by a new one. `onDamaged`, when given, is called once, on any thread,
+  /// when a later query meets a damaged page, and replaces the one given before; an open that gives
+  /// none, such as a backup's, leaves the session's in place. It is set whether the database was
+  /// open already or not.
   ///
   /// - Throws: `KeyGateClosedError` while the gate is closed, before anything is created;
   ///   otherwise what opening throws (`open(passphraseProvider:directory:)`). The database stays
   ///   closed then, and the next call opens it again.
   @concurrent
+  public func openForSession(mustExist: Bool) async throws {
+    try openNow(mustExist: mustExist)
+  }
+
+  @concurrent
   public func openForSession(
-    mustExist: Bool = false, onDamaged: @escaping @Sendable () -> Void = {}
+    mustExist: Bool = false, onDamaged: (@Sendable () -> Void)? = nil
   ) async throws {
     try openNow(mustExist: mustExist)
-    state.withLock { $0.onDamaged = onDamaged }
+    if let onDamaged { state.withLock { $0.onDamaged = onDamaged } }
   }
 
   /// Whether `error` says a page failed its check or the file is no database. A wrong key says the
@@ -247,12 +253,18 @@ public final class NyxDatabase: Sendable, DatabaseLock {
     }
   }
 
+  /// Whether there is no file, or an empty one. A file that cannot be looked at for another reason
+  /// is not missing: the open says what is wrong with it.
   private func fileIsMissing() -> Bool {
-    let path = url.path(percentEncoded: false)
-    guard let size = try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int else {
+    do {
+      let attributes = try FileManager.default.attributesOfItem(
+        atPath: url.path(percentEncoded: false))
+      return (attributes[.size] as? Int) == 0
+    } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
       return true
+    } catch {
+      return false
     }
-    return size == 0
   }
 
   private func openPool() throws {
@@ -408,19 +420,46 @@ public final class NyxDatabase: Sendable, DatabaseLock {
 
   /// `error` as the lock leaves it: a connection the lock closed under a call that had already
   /// taken the pool fails in GRDB with `SQLITE_MISUSE`, which is `NyxDatabaseError.closed` here.
-  /// Damage is the same refusal, and the first of it is told to the session.
-  private func classified(_ error: any Error) -> any Error {
+  /// Damage is `ChatsDamagedError`, and the first of it is told to the session.
+  ///
+  /// With `writer`, the damage was met on the pool's writer, which SQLCipher then refuses every
+  /// access on, as a reader: the pool is replaced.
+  private func classified(_ error: any Error, writer: Bool = false) -> any Error {
     if registry.isLocked, let error = error as? DatabaseError, error.resultCode == .SQLITE_MISUSE {
       return NyxDatabaseError.closed
     }
     if Self.isDamage(error) {
-      state.withLock { state in
+      let (told, pool) = state.withLock { state in
         defer { state.onDamaged = nil }
-        return state.onDamaged
-      }?()
-      return NyxDatabaseError.closed
+        return (state.onDamaged, state.pool)
+      }
+      // The connection that met the page refuses every access after it, intact pages too
+      pool?.invalidateReadOnlyConnections()
+      if writer, let pool { replaceWriter(of: pool) }
+      told?()
+      return ChatsDamagedError()
     }
     return error
+  }
+
+  /// Opens a new pool in place of `poisoned`, whose writer met a damaged page. A call that already
+  /// holds the old pool runs to its end on it; the streams of the old pool end quietly, and each
+  /// starts again on the new one (`observe(_:)`).
+  private func replaceWriter(of poisoned: DatabasePool) {
+    lifecycle.withLock {
+      let passphrase = state.withLock { $0.pool === poisoned ? $0.passphrase : nil }
+      guard let passphrase, !registry.isLocked else { return }
+      do {
+        let fresh = try DatabasePool(
+          path: url.path(percentEncoded: false),
+          configuration: Self.configuration(passphrase, statementObserver: statementObserver))
+        state.withLock { $0.pool = fresh }
+      } catch {
+        log.warning("The database writer could not be replaced: \(errorTypeName(error))")
+        return
+      }
+      registry.finishAll()
+    }
   }
 
   // MARK: - Access
@@ -432,7 +471,7 @@ public final class NyxDatabase: Sendable, DatabaseLock {
       do {
         return try await session.perform(value)
       } catch {
-        throw classified(error)
+        throw classified(error, writer: true)
       }
     }
     let pool = try currentPool()
@@ -455,14 +494,14 @@ public final class NyxDatabase: Sendable, DatabaseLock {
         return try await session.perform(updates)
       } catch {
         session.markChildFailed()
-        throw classified(error)
+        throw classified(error, writer: true)
       }
     }
     let pool = try currentPool()
     do {
       return try await pool.write(updates)
     } catch {
-      throw classified(error)
+      throw classified(error, writer: true)
     }
   }
 
@@ -487,7 +526,7 @@ public final class NyxDatabase: Sendable, DatabaseLock {
           _ = try await pool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
         })
     } catch {
-      throw classified(error)
+      throw classified(error, writer: true)
     }
   }
 
@@ -552,11 +591,30 @@ public final class NyxDatabase: Sendable, DatabaseLock {
     if registry.isLocked {
       return AsyncThrowingStream { $0.finish() }
     }
-    guard let pool = state.withLock({ $0.pool }) else {
+    guard state.withLock({ $0.pool }) != nil else {
       return AsyncThrowingStream { $0.finish(throwing: NyxDatabaseError.closed) }
     }
-    return StoreObservation.stream(
-      in: pool, registry: registry, failure: { [self] in classified($0) }, value)
+    return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      let task = Task { [self] in
+        // A stream ends quietly at the lock, and when the pool it reads is replaced: the second
+        // one goes on in the new pool
+        while !Task.isCancelled, !registry.isLocked, let pool = state.withLock({ $0.pool }) {
+          do {
+            for try await element in StoreObservation.stream(
+              in: pool, registry: registry, failure: { [self] in classified($0) }, value)
+            {
+              continuation.yield(element)
+            }
+          } catch {
+            continuation.finish(throwing: error)
+            return
+          }
+          if state.withLock({ $0.pool }) === pool { break }
+        }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
   }
 
   /// Runs `block` in one write transaction, as `GRDBTransactionRunner` documents.
@@ -586,7 +644,7 @@ public final class NyxDatabase: Sendable, DatabaseLock {
         register: { [self] in try register($0) },
         onFinished: { [self] in sessionFinished(ObjectIdentifier($0)) })
     } catch {
-      throw classified(error)
+      throw classified(error, writer: true)
     }
     let outcome: Result<R, any Error>
     do {
@@ -600,7 +658,7 @@ public final class NyxDatabase: Sendable, DatabaseLock {
       do {
         try await session.end(commit: !session.hasFailedChild)
       } catch {
-        throw classified(error)
+        throw classified(error, writer: true)
       }
     case .failure:
       // The block's error wins over a failed rollback

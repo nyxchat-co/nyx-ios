@@ -112,10 +112,21 @@ struct RingTokenSyncTests {
       RingGift(callee: "did:peer:2.EzPeerPhone", token: Data(repeating: 9, count: 32)))
     guard case .linking(_, let body) = item else { return }
 
-    await gifts.ring(body)
+    try await gifts.ring(body)
 
     #expect(
       try await storage.deviceStore.ringToken(callee: "did:peer:2.EzPeerPhone")
         == Data(repeating: 9, count: 32))
+  }
+
+  @Test("a ring token that cannot be kept fails, so the frame that brought it is not acknowledged")
+  func ringTokenThatCannotBeKept() async throws {
+    let gifts = DeviceGifts(store: storage.deviceStore, takeTokens: { _ in })
+    let item = RingItems.item(
+      RingGift(callee: "did:peer:2.EzPeerPhone", token: Data(repeating: 9, count: 32)))
+    guard case .linking(_, let body) = item else { return }
+    try storage.database.close()
+
+    await #expect(throws: NyxDatabaseError.closed) { try await gifts.ring(body) }
   }
 }
