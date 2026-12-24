@@ -155,12 +155,11 @@ public enum AppConstants {
 
   /// Where the app is updated from, for the screens that offer an update.
   public enum Update {
-    /// The App Store id of Nyx, empty until the app has an App Store record (App Store Connect
-    /// assigns it when the record is created).
-    public static let appStoreID = ""
+    /// The App Store id of Nyx.
+    public static let appStoreID = "6847590228"
 
-    /// The app's App Store page, or nil while there is no id: a screen that links to it hides its
-    /// button, and the update banner stays away.
+    /// The app's App Store page, which iOS opens in the App Store app. Without an id it is nil: a
+    /// screen that links to it hides its button, and the update banner stays away.
     public static var appStoreURL: URL? { appStoreURL(forID: appStoreID) }
 
     static func appStoreURL(forID id: String) -> URL? {
