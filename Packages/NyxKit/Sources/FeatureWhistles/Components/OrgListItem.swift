@@ -53,7 +53,7 @@ public struct OrgListItem: View {
       HStack(alignment: .top, spacing: NyxDimensions.listItemSpacing) {
         // Labelled by default ("Logo of <name>"), which does repeat the name the row already
         // reads out. An unlabelled image is the worse of the two.
-        OrgLogo(name: name, logoURL: OrgLogo.safeLogoURL(logoUrl), onList: true)
+        OrgLogo(name: name, logoURL: OrgLogo.safeLogoURL(logoUrl))
 
         VStack(alignment: .leading, spacing: NyxDimensions.textGapTight) {
           HStack(spacing: NyxDimensions.spacingXSmall) {

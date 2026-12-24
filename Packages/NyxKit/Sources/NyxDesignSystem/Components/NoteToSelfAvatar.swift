@@ -13,14 +13,14 @@ public struct NoteToSelfAvatar: View {
   }
 
   public var body: some View {
-    AvatarRing(size: size, cornerRadius: cornerRadius) { _ in
+    AvatarTile(size: size, cornerRadius: cornerRadius) {
       NyxIconView(icon: .bookmark)
     }
   }
 }
 
 /// The tile of a person with no picture yet: the theatre masks, nearly three quarters of the tile, in the
-/// on-content colour, filled, inside the same glass ring as an avatar.
+/// on-content colour, filled, in the same tile as an avatar.
 public struct SilhouetteAvatar: View {
   @Environment(\.nyxTheme) private var theme
   let size: CGFloat
@@ -32,7 +32,7 @@ public struct SilhouetteAvatar: View {
   }
 
   public var body: some View {
-    AvatarRing(size: size, cornerRadius: cornerRadius) { _ in
+    AvatarTile(size: size, cornerRadius: cornerRadius) {
       NyxIconView(icon: .maskFilled, size: size * Self.glyphFraction)
         .foregroundStyle(theme.colors.onContent)
     }

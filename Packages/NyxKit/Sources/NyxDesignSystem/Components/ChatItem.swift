@@ -382,12 +382,11 @@ struct ChatItemAvatar: View {
         picture: picture,
         size: size,
         cornerRadius: cornerRadius,
-        contentDescription: L10n.string(.contentDescUserAvatar, name),
-        onList: true
+        contentDescription: L10n.string(.contentDescUserAvatar, name)
       )
     case .unknownPerson:
       // Icon(Modifier.size(24.dp), tint = Color.White.copy(alpha = 0.7f))
-      AvatarRing(size: size, cornerRadius: cornerRadius, onList: true) { _ in
+      AvatarTile(size: size, cornerRadius: cornerRadius) {
         NyxIconView(
           icon: .user,
           size: .ui(24),
@@ -401,11 +400,10 @@ struct ChatItemAvatar: View {
         picture: picture,
         size: size,
         cornerRadius: cornerRadius,
-        contentDescription: L10n.string(.contentDescGroupAvatar),
-        onList: true
+        contentDescription: L10n.string(.contentDescGroupAvatar)
       )
     case .organization(let logoURL):
-      OrgLogo(name: title, logoURL: logoURL, size: size, cornerRadius: cornerRadius, onList: true)
+      OrgLogo(name: title, logoURL: logoURL, size: size, cornerRadius: cornerRadius)
     case .noteToSelf:
       NoteToSelfAvatar(size: size, cornerRadius: cornerRadius)
     }

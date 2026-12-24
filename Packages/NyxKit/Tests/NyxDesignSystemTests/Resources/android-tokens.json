@@ -82,6 +82,10 @@
         "argb": "0xFF2A2D3A"
       },
       {
+        "name": "photoHairline",
+        "argb": "0x40FFFFFF"
+      },
+      {
         "name": "errorText",
         "argb": "0xFFEF4444"
       },
@@ -240,6 +244,10 @@
       {
         "name": "placeholder",
         "argb": "0xFFDDE2EE"
+      },
+      {
+        "name": "photoHairline",
+        "argb": "0x2E090C10"
       },
       {
         "name": "errorText",

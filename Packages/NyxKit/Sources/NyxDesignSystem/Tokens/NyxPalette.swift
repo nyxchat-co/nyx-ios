@@ -35,6 +35,8 @@ public struct NyxPalette: Hashable, Sendable {
   public let actionBar: NyxColor
   /// The fill of an avatar that has no picture.
   public let placeholder: NyxColor
+  /// The thin line inside the edge of a picture, so a picture close to the background keeps its shape.
+  public let photoHairline: NyxColor
   /// Inline form errors and destructive glyphs.
   public let errorText: NyxColor
   /// The destructive action and the warning of a device that cannot be trusted.
@@ -98,6 +100,7 @@ extension NyxPalette {
     sheetGlassStrong: NyxColor(argb: 0x801C_2531),
     actionBar: NyxColor(argb: 0xF212_1821),
     placeholder: NyxColor(argb: 0xFF2A_2D3A),
+    photoHairline: NyxColor(argb: 0x40FF_FFFF),
     errorText: NyxColor(argb: 0xFFEF_4444),
     danger: NyxColor(argb: 0xFFE2_2B1F),
     errorTextSoft: NyxColor(argb: 0xFFFF_8A80),
@@ -161,6 +164,7 @@ extension NyxPalette {
     sheetGlassStrong: NyxColor(argb: 0xB3FF_FFFF),
     actionBar: NyxColor(argb: 0xF2FF_FFFF),
     placeholder: NyxColor(argb: 0xFFDD_E2EE),
+    photoHairline: NyxColor(argb: 0x2E09_0C10),
     errorText: NyxColor(argb: 0xFFC6_2828),
     danger: NyxColor(argb: 0xFFC6_2828),
     errorTextSoft: NyxColor(argb: 0xFFC6_2828),
@@ -216,6 +220,7 @@ extension NyxPalette {
       ("sheetGlassStrong", [sheetGlassStrong]),
       ("actionBar", [actionBar]),
       ("placeholder", [placeholder]),
+      ("photoHairline", [photoHairline]),
       ("errorText", [errorText]),
       ("danger", [danger]),
       ("errorTextSoft", [errorTextSoft]),

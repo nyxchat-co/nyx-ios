@@ -51,7 +51,7 @@ public struct ContactItem: View {
 
   private var selected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(seed: contact.displayName, size: .ui(48), onList: true)
+      AvatarImage(seed: contact.displayName, size: .ui(48))
       name
         .frame(maxWidth: .infinity, alignment: .leading)
       GlowCheckmark(iconSize: Self.checkGlyphSize, containerSize: Self.checkSize)
@@ -65,7 +65,7 @@ public struct ContactItem: View {
 
   private var unselected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(seed: contact.displayName, size: .ui(48), onList: true)
+      AvatarImage(seed: contact.displayName, size: .ui(48))
       name
     }
     .padding(.ui(4))
