@@ -31,24 +31,22 @@ extension InviteRepositoryImplTests {
 
     #expect(
       await !repository.parkMerge(
-        ourDid: Fixture.myDid, peerDid: "did:peer:2.Other", oldChatId: "old", mends: true))
+        ourDid: Fixture.myDid, peerDid: "did:peer:2.Other", oldChatId: "old"))
     #expect(
       await !repository.parkMerge(
-        ourDid: "did:peer:2.Other", peerDid: Fixture.contactDid, oldChatId: "old", mends: true))
+        ourDid: "did:peer:2.Other", peerDid: Fixture.contactDid, oldChatId: "old"))
     #expect(
       await repository.parkMerge(
-        ourDid: Fixture.myDid, peerDid: Fixture.contactDid, oldChatId: "old", mends: true))
+        ourDid: Fixture.myDid, peerDid: Fixture.contactDid, oldChatId: "old"))
 
     let record = try JSONObject(parsing: try #require(harness.store[Fixture.nonce]))
     #expect(record.optString("merge_into") == "old")
-    #expect(record.optBoolean("merge_mends", fallback: false))
   }
 
   @Test("an accept folds the chat into the one a merge named before it was active")
   func acceptFoldsTheParkedMerge() async throws {
     var record = try JSONObject(parsing: Fixture.storedRecord())
     record.put("merge_into", "old-chat")
-    record.put("merge_mends", true)
     harness.store[Fixture.nonce] = record.serialized() ?? ""
 
     let result = try await harness.repository().acceptInvitation(Fixture.acceptRequest())
@@ -56,7 +54,7 @@ extension InviteRepositoryImplTests {
     #expect(result == .success(conversationId: "old-chat"))
     #expect(
       harness.contactVerification.calls.contains { call in
-        if case .foldInto(_, "old-chat", mends: true) = call { true } else { false }
+        if case .foldInto(_, let keeping) = call { keeping == "old-chat" } else { false }
       })
   }
 }

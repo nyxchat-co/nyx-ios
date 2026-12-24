@@ -271,15 +271,13 @@ extension InviteRepositoryImpl {
     if shown { acceptBody.put(InviteVerificationBody.fieldShown, true) }
     if let pair = pending.pairSecret { acceptBody.put(InviteVerificationBody.fieldPair, pair) }
     // A word code's owner names its contacts here, as a QR code's owner does in a blob beside
-    // the code: the requester recognises the owner from this set. The scanner of a QR code that
-    // answers it all the same has a chat to bring back, if any
-    let real =
-      if pending.isCode {
-        try await contactVerification.knownTags(codeDid: myPairwiseDid, nonce: request.inviteId)
-      } else {
-        try await contactVerification.mendTags(codeDid: myPairwiseDid, nonce: request.inviteId)
-      }
-    acceptBody.put(InviteVerificationBody.fieldKnown, Base64Url.encode(KnownTags.build(real)))
+    // the code: the requester recognises the owner from this set
+    if pending.isCode {
+      let real = try await contactVerification.knownTags(
+        codeDid: myPairwiseDid, nonce: request.inviteId)
+      acceptBody.put(
+        InviteVerificationBody.fieldKnown, Base64Url.encode(KnownTags.build(real)))
+    }
     acceptMessage.put("body", acceptBody)
     let acceptText = Self.text(of: acceptMessage)
 

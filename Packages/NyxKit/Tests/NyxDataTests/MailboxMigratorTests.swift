@@ -299,26 +299,6 @@ struct MailboxMigratorTests {
     #expect(sentOnFirst() == 2)
   }
 
-  @Test("a move of a chat that a new invite brought back is let go instead of sent again")
-  func moveOfAChatBroughtBackEnds() async throws {
-    let migrator = migrator()
-    await migrator.run()
-    let first = try #require(channel.rotations.first)
-    let row = try #require(try await store.get(did: first.mailboxDid))
-    try await storage.conversations.updateParticipants(
-      conversationId: try #require(row.conversation),
-      participants: ConversationMapper.serializeParticipants([
-        participant("did:peer:2.EzNewMe", "Me", isCurrentUser: true),
-        participant("did:peer:2.EzNewPeer", "Contact", isCurrentUser: false),
-      ]))
-
-    advance(AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds)
-    await migrator.run()
-
-    #expect(channel.rotations.filter { $0.mailboxDid == first.mailboxDid }.count == 1)
-    #expect(try await store.get(did: first.mailboxDid)?.oldDid == nil)
-  }
-
   @Test("the old DID is closed 2 to 5 days after the answer")
   func oldDidClosedLater() async throws {
     let closed = OSAllocatedUnfairLock(initialState: [String]())

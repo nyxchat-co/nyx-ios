@@ -47,7 +47,6 @@ public final class InviteRepositoryImpl: InviteRepository {
   static let fieldDeclined = "declined"
   static let fieldPairSecret = "pair"
   static let fieldMergeInto = "merge_into"
-  static let fieldMergeMends = "merge_mends"
 
   /// The two ways an accept reaches Navia. `onDemand` goes through `NaviaRepository`, whose
   /// operations open Navia when it is closed, for the accept prompt and the other callers that run

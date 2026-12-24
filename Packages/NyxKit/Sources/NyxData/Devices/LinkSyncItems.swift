@@ -20,7 +20,6 @@ public struct LinkSyncItems: Sendable {
   private let deviceReady: @Sendable (String) async -> Void
   private let left: @Sendable (String) async -> Void
   private let contacts: (any ContactRowSource)?
-  private let bringBack: @Sendable (FiledChats.BroughtBack) async -> Bool
   private let contactsFiled: @Sendable () async -> Void
   private let log = NyxLog(.chat)
 
@@ -32,11 +31,9 @@ public struct LinkSyncItems: Sendable {
     deviceReady: @escaping @Sendable (String) async -> Void = { _ in },
     left: @escaping @Sendable (String) async -> Void = { _ in },
     contacts: (any ContactRowSource)? = nil,
-    bringBack: @escaping @Sendable (FiledChats.BroughtBack) async -> Bool = { _ in false },
     contactsFiled: @escaping @Sendable () async -> Void = {}
   ) {
     self.contacts = contacts
-    self.bringBack = bringBack
     self.contactsFiled = contactsFiled
     self.deviceListed = deviceListed
     self.deviceReady = deviceReady
@@ -71,13 +68,12 @@ public struct LinkSyncItems: Sendable {
     case .ring:
       await tokens.ring(body)
     case .contact:
-      // A chat the main device made after linking, or brought back with a new invite: filed, and a
-      // DID is minted for it
-      guard let rows = LinkItems.contact(of: item), let contacts else { return }
-      let chats = await contacts.file(rows)
-      var changed = !chats.filed.isEmpty
-      for chat in chats.broughtBack where await bringBack(chat) { changed = true }
-      if changed { await contactsFiled() }
+      // A chat the main device made after linking: filed, and a DID is minted for it
+      if let rows = LinkItems.contact(of: item), let contacts,
+        !(await contacts.file(rows)).isEmpty
+      {
+        await contactsFiled()
+      }
     case .unlink:
       if await join().resetOnUnlink() { return }
       await leaver.leave()

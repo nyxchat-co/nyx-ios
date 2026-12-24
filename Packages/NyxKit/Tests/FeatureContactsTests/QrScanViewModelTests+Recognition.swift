@@ -18,7 +18,7 @@ extension QrScanViewModelTests {
     let set = try #require(KnownTags(bytes: [UInt8](repeating: 3, count: KnownTags.byteCount)))
     fixture.invites.stub { $0.fetchKnownTags = { _, _, _ in set } }
     fixture.verification.stub {
-      $0.recognise = { _, _, _ in KnownChat(conversationId: "chat-1", contactName: "Sara") }
+      $0.recognise = { _, _, _, _ in KnownChat(conversationId: "chat-1", contactName: "Sara") }
     }
   }
 

@@ -12,11 +12,10 @@ public final class FakeContactVerificationRepository: ContactVerificationReposit
     case recordScan(conversationId: String, intake: ScanIntake, nonce: String)
     case applyContactMerge(conversationId: String, peerDid: String, ourDid: String)
     case confirmInPerson(conversationId: String, codeDid: String, nonce: String)
-    case foldIntoKnown(conversationId: String, codeDid: String, nonce: String)
-    case foldInto(folding: String, keeping: String, mends: Bool)
+    case mergeChats(keeping: String, folding: String)
+    case foldInto(folding: String, keeping: String)
     case knownTags(codeDid: String, nonce: String)
-    case mendTags(codeDid: String, nonce: String)
-    case recognise(codeDid: String, nonce: String)
+    case recognise(codeDid: String, nonce: String, excluding: String?, includingBlocked: Bool)
     case releaseScanDid(String)
     case activateScan(conversationId: String, shown: Bool, pair: [UInt8]?)
     case activateShownInvite(conversationId: String)
@@ -42,8 +41,8 @@ public final class FakeContactVerificationRepository: ContactVerificationReposit
     public var confirmInPerson:
       @Sendable (_ conversationId: String, _ codeDid: String, _ nonce: String) async throws
         -> Bool = { _, _, _ in true }
-    public var foldIntoKnown: @Sendable (_ conversationId: String) async throws -> String? = {
-      _ in nil
+    public var mergeChats: @Sendable (_ keeping: String, _ folding: String) async throws -> Bool = {
+      _, _ in true
     }
     public var foldInto: @Sendable (_ folding: String, _ keeping: String) async throws -> String? =
       {
@@ -53,13 +52,9 @@ public final class FakeContactVerificationRepository: ContactVerificationReposit
       {
         _, _ in []
       }
-    public var mendTags: @Sendable (_ codeDid: String, _ nonce: String) async throws -> [[UInt8]] =
-      {
-        _, _ in []
-      }
     public var recognise:
-      @Sendable (_ known: KnownTags, _ codeDid: String, _ nonce: String) async throws
-        -> KnownChat? = { _, _, _ in nil }
+      @Sendable (_ known: KnownTags, _ codeDid: String, _ nonce: String, _ excluding: String?)
+        async throws -> KnownChat? = { _, _, _, _ in nil }
     public var releaseScanDid: @Sendable (_ did: String) async -> Void = { _ in }
     public var activateScan:
       @Sendable (_ conversationId: String, _ shown: Bool, _ pair: [UInt8]?) async throws
@@ -122,16 +117,9 @@ public final class FakeContactVerificationRepository: ContactVerificationReposit
       \.confirmInPerson)(conversationId, codeDid, nonce)
   }
 
-  public func foldIntoKnown(
-    conversationId: String, known: KnownTags, codeDid: String, nonce: String
-  ) async throws -> String? {
-    try await state.record(
-      .foldIntoKnown(conversationId: conversationId, codeDid: codeDid, nonce: nonce),
-      \.foldIntoKnown)(conversationId)
-  }
-
-  public func mendTags(codeDid: String, nonce: String) async throws -> [[UInt8]] {
-    try await state.record(.mendTags(codeDid: codeDid, nonce: nonce), \.mendTags)(codeDid, nonce)
+  public func mergeChats(keeping: String, folding: String) async throws -> Bool {
+    try await state.record(.mergeChats(keeping: keeping, folding: folding), \.mergeChats)(
+      keeping, folding)
   }
 
   public func knownTags(codeDid: String, nonce: String) async throws -> [[UInt8]] {
@@ -139,17 +127,19 @@ public final class FakeContactVerificationRepository: ContactVerificationReposit
       codeDid, nonce)
   }
 
-  public func foldInto(folding: String, keeping: String, mends: Bool) async throws -> String? {
-    try await state.record(
-      .foldInto(folding: folding, keeping: keeping, mends: mends), \.foldInto)(
-        folding, keeping)
+  public func foldInto(folding: String, keeping: String) async throws -> String? {
+    try await state.record(.foldInto(folding: folding, keeping: keeping), \.foldInto)(
+      folding, keeping)
   }
 
-  public func recognise(known: KnownTags, codeDid: String, nonce: String) async throws
-    -> KnownChat?
-  {
-    try await state.record(.recognise(codeDid: codeDid, nonce: nonce), \.recognise)(
-      known, codeDid, nonce)
+  public func recognise(
+    known: KnownTags, codeDid: String, nonce: String, excluding: String?, includingBlocked: Bool
+  ) async throws -> KnownChat? {
+    try await state.record(
+      .recognise(
+        codeDid: codeDid, nonce: nonce, excluding: excluding, includingBlocked: includingBlocked),
+      \.recognise)(
+        known, codeDid, nonce, excluding)
   }
 
   public func releaseScanDid(_ did: String) async {

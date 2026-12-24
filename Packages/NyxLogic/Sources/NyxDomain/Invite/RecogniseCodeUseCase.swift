@@ -49,7 +49,8 @@ public struct RecogniseCodeUseCase: Sendable {
       let known = await inviteRepository.fetchKnownTags(codeDid: codeDid, nonce: nonce, via: via)
     else { return nil }
     do {
-      return try await verification.recognise(known: known, codeDid: codeDid, nonce: nonce)
+      return try await verification.recognise(
+        known: known, codeDid: codeDid, nonce: nonce, excluding: nil, includingBlocked: true)
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {

@@ -177,29 +177,8 @@ public protocol ContactRowSource: Sendable {
   func contactRow(of conversationId: String) async -> ContactRow?
 
   /// Files each chat of `rows` this device does not hold yet; a chat it holds, or whose rows are
-  /// not the shape of its kind, is left as it is.
-  func file(_ rows: [ContactRow]) async -> FiledChats
-}
-
-/// What the rows of a `contact` item led to.
-public struct FiledChats: Sendable, Equatable {
-  /// The ids of the chats that are new here.
-  public var filed: [String] = []
-  /// The chats this device holds that the main device brought back with a new invite: each goes on
-  /// with the DIDs of `fresh`, a chat of this device.
-  public var broughtBack: [BroughtBack] = []
-
-  public struct BroughtBack: Sendable, Equatable {
-    public let kept: String
-    public let fresh: String
-
-    public init(kept: String, fresh: String) {
-      self.kept = kept
-      self.fresh = fresh
-    }
-  }
-
-  public init() {}
+  /// not the shape of its kind, is left as it is. The ids of the chats it filed.
+  func file(_ rows: [ContactRow]) async -> [String]
 }
 
 /// What a linked device's request for the history of its account led to.

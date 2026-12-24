@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 import NyxDomain
 import NyxFixtures
 import NyxFoundation
@@ -40,7 +39,7 @@ struct ContactVerificationRepositoryImplTests {
     let shownCodes = OSAllocatedUnfairLock(initialState: [ShownCode]())
     /// The merges kept on an accept, as (our DID, the peer's DID, the old chat), and whether one is waiting.
     let parked = OSAllocatedUnfairLock(initialState: [[String]]())
-    /// The DIDs of contacts this phone has not heard from since it was restored.
+    /// The DIDs of contacts this phone has no session with.
     let silent = OSAllocatedUnfairLock(initialState: Set<String>())
     let acceptWaits = OSAllocatedUnfairLock(initialState: true)
     let repository: ContactVerificationRepositoryImpl
@@ -54,22 +53,19 @@ struct ContactVerificationRepositoryImplTests {
     /// The chats folded so far, as (folded, kept).
     var folded: [[String]] { folding.calls }
 
-    /// With `messages` the chats are folded and brought back by the real message repository.
-    init(_ messages: MessageHarness? = nil) throws {
-      db = try messages?.db ?? TestDatabase()
+    init() throws {
+      db = try TestDatabase()
       repository = ContactVerificationRepositoryImpl(
         conversationStore: db.conversations, contactStore: db.contacts,
         outboxStore: MessageControlOutboxStore(database: db.database),
         transaction: GRDBTransactionRunner(database: db.database), advertiser: advertiser,
-        navia: navia, folding: messages?.repository ?? folding,
-        shownCodes: { [shownCodes] in shownCodes.withLock { $0 } },
-        parkMerge: { [parked, acceptWaits] ours, peer, old, mends in
+        navia: navia, folding: folding, shownCodes: { [shownCodes] in shownCodes.withLock { $0 } },
+        parkMerge: { [parked, acceptWaits] ours, peer, old in
           guard acceptWaits.withLock({ $0 }) else { return false }
-          parked.withLock { $0.append([ours, peer, old] + (mends ? ["mends"] : [])) }
+          parked.withLock { $0.append([ours, peer, old]) }
           return true
         },
         sessionCount: { [silent] _, peer in silent.withLock { $0.contains(peer) } ? 0 : 1 },
-        mended: { _, _, _ in },
         clock: ManualClock(wallMillis: ContactVerificationRepositoryImplTests.now),
         log: NyxLog(.contacts))
     }
@@ -248,16 +244,11 @@ struct ContactVerificationRepositoryImplTests {
 
     let tags = try await alice.repository.knownTags(codeDid: Self.codeDid, nonce: Self.nonce)
 
-    let kept = [[UInt8](10..<42), Self.pair]
-    let working = kept.map {
-      ContactFingerprint.knownTag(pair: $0, codeDid: Self.codeDid, nonce: Self.nonce)
-    }
-    let mendable = kept.map {
-      ContactFingerprint.mendTag(pair: $0, codeDid: Self.codeDid, nonce: Self.nonce)
-    }
-    #expect(tags == working + mendable)
     #expect(
-      try await alice.repository.mendTags(codeDid: Self.codeDid, nonce: Self.nonce) == mendable)
+      tags
+        == [[UInt8](10..<42), Self.pair].map {
+          ContactFingerprint.knownTag(pair: $0, codeDid: Self.codeDid, nonce: Self.nonce)
+        })
   }
 
   @Test("the scanner finds the chat the owner's set names, and no other chat, code or nonce")
@@ -267,22 +258,28 @@ struct ContactVerificationRepositoryImplTests {
     let set = try #require(KnownTags(bytes: KnownTags.build(real)))
 
     let found = try await bob.repository.recognise(
-      known: set, codeDid: Self.codeDid, nonce: Self.nonce)
+      known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: nil, includingBlocked: true)
     #expect(found == KnownChat(conversationId: "chat", contactName: "Contact"))
 
     #expect(
       try await bob.repository.recognise(
-        known: set, codeDid: Self.codeDid, nonce: "another")
+        known: set, codeDid: Self.codeDid, nonce: "another", excluding: nil, includingBlocked: true)
         == nil)
     #expect(
       try await bob.repository.recognise(
-        known: set, codeDid: "did:other", nonce: Self.nonce)
+        known: set, codeDid: "did:other", nonce: Self.nonce, excluding: nil, includingBlocked: true)
         == nil)
+    #expect(
+      try await bob.repository.recognise(
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: "chat",
+        includingBlocked: true) == nil)
+
     let stranger = try Phone()
     try await stranger.put("chat", ours: "did:x", peer: "did:y", .active, pair: [UInt8](100..<132))
     #expect(
       try await stranger.repository.recognise(
-        known: set, codeDid: Self.codeDid, nonce: Self.nonce) == nil)
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: nil, includingBlocked: true
+      ) == nil)
   }
 
   @Test("a hidden chat is never recognised")
@@ -296,7 +293,8 @@ struct ContactVerificationRepositoryImplTests {
 
     #expect(
       try await bob.repository.recognise(
-        known: set, codeDid: Self.codeDid, nonce: Self.nonce) == nil)
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: nil, includingBlocked: true
+      ) == nil)
   }
 
   @Test(
@@ -412,8 +410,7 @@ struct ContactVerificationRepositoryImplTests {
     try await alice.db.database.write {
       try $0.execute(sql: "UPDATE conversations SET status = 'ACTIVE' WHERE id = 'new'")
     }
-    #expect(
-      try await alice.repository.foldInto(folding: "new", keeping: "chat", mends: false) == "chat")
+    #expect(try await alice.repository.foldInto(folding: "new", keeping: "chat") == "chat")
     #expect(alice.folded == [["new", "chat"]])
 
     alice.acceptWaits.withLock { $0 = false }
@@ -448,8 +445,7 @@ struct ContactVerificationRepositoryImplTests {
           conversationId: "chat", peerDid: Self.bInChat, ourDid: Self.aInChat, merge: merge),
         "\(column)")
       #expect(try await !fresh.repository.mergeChats(keeping: "chat", folding: "new"), "\(column)")
-      #expect(
-        try await fresh.repository.foldInto(folding: "new", keeping: "chat", mends: false) == nil)
+      #expect(try await fresh.repository.foldInto(folding: "new", keeping: "chat") == nil)
       #expect(alice.folded.isEmpty && alice.parked.withLock { $0.isEmpty })
     }
 
@@ -460,12 +456,13 @@ struct ContactVerificationRepositoryImplTests {
       try $0.execute(sql: "UPDATE conversations SET blocked = 1 WHERE id = 'chat'")
     }
     #expect(
-      try await bob.repository.recognise(known: set, codeDid: Self.codeDid, nonce: Self.nonce)
-        != nil)
-    try await bob.put("new", ours: Self.newBob, peer: Self.newAlice, .active)
+      try await bob.repository.recognise(
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: nil,
+        includingBlocked: false) == nil)
     #expect(
-      try await bob.repository.foldIntoKnown(
-        conversationId: "new", known: set, codeDid: Self.codeDid, nonce: Self.nonce) == nil)
+      try await bob.repository.recognise(
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: nil,
+        includingBlocked: true) != nil)
   }
 
   @Test("two chats folded into the same old chat owe two merge frames")
@@ -526,151 +523,80 @@ struct ContactVerificationRepositoryImplTests {
     #expect(try await pending.outbox.isEmpty && pending.folded.isEmpty && noPair.folded.isEmpty)
   }
 
-  // MARK: A chat a restore left dead
+  // MARK: A new invite after a restore
 
-  private func known(_ tags: [UInt8]...) throws -> KnownTags {
-    try #require(KnownTags(bytes: KnownTags.build(tags)))
+  /// The steps of an invite that look for a chat of the same person; `chat` is the old one on both
+  /// phones and `new` the one the invite makes. False when the scan ended at the old chat.
+  private func invite(from owner: Phone, to scanner: Phone, wordCode: Bool) async throws -> Bool {
+    let set = try #require(
+      KnownTags(
+        bytes: KnownTags.build(
+          try await owner.repository.knownTags(codeDid: Self.codeDid, nonce: Self.nonce))))
+    func recognised(excluding: String?) async throws -> KnownChat? {
+      try await scanner.repository.recognise(
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: excluding,
+        includingBlocked: !wordCode)
+    }
+    if !wordCode, try await recognised(excluding: nil) != nil { return false }
+    let pair = [UInt8](50..<82)
+    try await owner.put("new", ours: Self.codeDid, peer: Self.newBob, .active, pair: pair)
+    try await scanner.put("new", ours: Self.newBob, peer: Self.codeDid, .active, pair: pair)
+    if wordCode, let known = try await recognised(excluding: "new") {
+      _ = try await scanner.repository.mergeChats(
+        keeping: known.conversationId, folding: "new")
+    }
+    return true
   }
 
   @Test(
-    "a chat that is silent on either end is brought back, and the new one stays alone when the owner's app cannot"
-  )
-  func bringsBackASilentChat() async throws {
-    let works = ContactFingerprint.knownTag(
-      pair: Self.pair, codeDid: Self.codeDid, nonce: Self.nonce)
-    let mends = ContactFingerprint.mendTag(
-      pair: Self.pair, codeDid: Self.codeDid, nonce: Self.nonce)
-    let foreign = ContactFingerprint.mendTag(
-      pair: [UInt8](100..<132), codeDid: Self.codeDid, nonce: Self.nonce)
-    let cases: [(silent: Bool, tags: KnownTags, calls: [[String]])] = [
-      (false, try known(works, mends), [["new", "chat"]]),
-      (false, try known(mends), [["new", "chat", "brought back", "contact restored"]]),
-      (true, try known(works, mends), [["new", "chat", "brought back"]]),
-      (true, try known(works), []),
-      (false, try known(foreign), []),
-    ]
-    for (index, item) in cases.enumerated() {
-      let (_, bob) = try await twoChatsOnBothPhones()
-      if item.silent { bob.silent.withLock { $0 = [Self.aInChat] } }
-
-      let kept = try await bob.repository.foldIntoKnown(
-        conversationId: "new", known: item.tags, codeDid: Self.codeDid, nonce: Self.nonce)
-
-      #expect(kept == (item.calls.isEmpty ? nil : "chat"), "case \(index)")
-      #expect(bob.folded == item.calls, "case \(index)")
-      #expect(
-        try await
-          (bob.repository.recognise(
-            known: item.tags, codeDid: Self.codeDid, nonce: Self.nonce) != nil) == (index == 0),
-        "case \(index)")
-    }
-  }
-
-  @Test(
-    "a merge that comes in the new chat brings back the chat whose proof it carries, now or once the new one is active"
-  )
-  func mergeInTheNewChatBringsBack() async throws {
-    let merge = ContactMergeBody(
-      didNewSelf: Self.newBob, didNewPeer: Self.newAlice,
-      proof: ContactFingerprint.mergeProof(
-        pair: Self.pair, didNewSelf: Self.newBob, didNewPeer: Self.newAlice))
-    var forged = merge
-    forged.proof[0] ^= 1
-    let (alice, _) = try await twoChatsOnBothPhones()
-    func apply(_ merge: ContactMergeBody) async throws -> Bool {
-      try await alice.repository.applyContactMerge(
-        conversationId: "new", peerDid: Self.newBob, ourDid: Self.newAlice, merge: merge)
-    }
-
-    #expect(try await !apply(forged))
-    try await alice.db.execute("UPDATE conversations SET status = 'PENDING' WHERE id = 'new'")
-    #expect(try await apply(merge))
-    #expect(alice.folded.isEmpty)
-    #expect(alice.parked.withLock { $0 } == [[Self.newAlice, Self.newBob, "chat", "mends"]])
-
-    try await alice.db.execute("UPDATE conversations SET status = 'ACTIVE' WHERE id = 'new'")
-    #expect(
-      try await alice.repository.foldInto(folding: "new", keeping: "chat", mends: true) == "chat")
-    #expect(try await apply(merge))
-    let broughtBack = ["new", "chat", "brought back", "contact restored"]
-    #expect(alice.folded == [broughtBack, broughtBack])
-
-    for column in ["blocked", "is_hidden"] {
-      try await alice.db.execute(
-        "UPDATE conversations SET blocked = 0, is_hidden = 0 WHERE id = 'chat'")
-      try await alice.db.execute("UPDATE conversations SET \(column) = 1 WHERE id = 'chat'")
-      #expect(try await !apply(merge), "\(column)")
-    }
-  }
-
-  /// Alice restored from an archive older than a move, so her chat names a DID of Bob's that is
-  /// gone. The steps of the invite that look for a chat of the same person run on both phones, over
-  /// the real message repository.
-  @Test(
-    "a new invite brings a dead chat back in its place, whoever shows the code and however it travels",
+    "a new invite after a restore makes a chat of its own beside the dead one, whoever shows the code and however it travels",
     arguments: [true, false], [true, false])
-  func newInviteBringsTheChatBack(restoredShows: Bool, wordCode: Bool) async throws {
+  func newInviteLeavesTheDeadChat(restoredShows: Bool, wordCode: Bool) async throws {
     for bothMoved in [true, false] {
-      let alice = try Phone(MessageHarness())
-      let bob = try Phone(MessageHarness())
-      let bobMoved = "did:peer:2.Ez6LSbobMoved"
+      let alice = try Phone()
+      let bob = try Phone()
       let aliceNow = bothMoved ? "did:peer:2.Ez6LSaliceMoved" : Self.aInChat
       try await alice.put(
         "chat", ours: Self.aInChat, peer: Self.bInChat, .active, pair: Self.pair)
-      try await bob.put("chat", ours: bobMoved, peer: aliceNow, .active, pair: Self.pair)
+      try await bob.put(
+        "chat", ours: "did:peer:2.Ez6LSbobMoved", peer: aliceNow, .active, pair: Self.pair)
       alice.silent.withLock { $0 = [Self.bInChat] }
-      for (phone, sender, contact) in [
-        (alice, Self.bInChat, Self.bInChat), (bob, aliceNow, aliceNow),
-      ] {
-        try await phone.db.store(message("m", in: "chat", from: sender, status: .delivered))
-        try await phone.db.contacts.insertContact(
-          ContactRecord(id: "chat", displayName: "Contact", did: contact))
+      var old: [ConversationRecord?] = []
+      for phone in [alice, bob] {
+        #expect(try await phone.repository.markVerified(conversationId: "chat", via: .scan))
+        old.append(try await phone.db.conversations.getConversationById("chat"))
       }
       let (owner, scanner) = restoredShows ? (alice, bob) : (bob, alice)
-      let scanDid = Self.newBob
 
-      let shown = try await owner.repository.knownTags(codeDid: Self.codeDid, nonce: Self.nonce)
-      if !wordCode {
-        let set = try #require(KnownTags(bytes: KnownTags.build(shown)))
-        #expect(
-          try await scanner.repository.recognise(
-            known: set, codeDid: Self.codeDid, nonce: Self.nonce) == nil)
-      }
-      try await owner.put(
-        "new", ours: Self.codeDid, peer: scanDid, .active, pair: [UInt8](50..<82))
-      try await scanner.put(
-        "new", ours: scanDid, peer: Self.codeDid, .active, pair: [UInt8](50..<82))
-      let named =
-        wordCode
-        ? shown : try await owner.repository.mendTags(codeDid: Self.codeDid, nonce: Self.nonce)
-      let kept = try await scanner.repository.foldIntoKnown(
-        conversationId: "new", known: try #require(KnownTags(bytes: KnownTags.build(named))),
-        codeDid: Self.codeDid, nonce: Self.nonce)
-      #expect(kept == "chat")
-      let merge = try #require(try await scanner.outbox.first { $0.kind == "MERGE" })
-      #expect(merge.recipientDid == Self.codeDid)
-      #expect(
-        try await owner.repository.applyContactMerge(
-          conversationId: "new", peerDid: scanDid, ourDid: Self.codeDid,
-          merge: try mergeBody(of: merge)))
+      #expect(try await invite(from: owner, to: scanner, wordCode: wordCode))
 
-      for (phone, ours, peer) in [
-        (owner, Self.codeDid, scanDid), (scanner, scanDid, Self.codeDid),
-      ] {
-        let chats = try await phone.db.conversations.getActiveDirectConversations()
-        #expect(chats.map(\.id) == ["chat"])
-        let chat = try #require(chats.first)
-        let sides = ConversationMapper.toDomainModel(chat).participants
-        #expect(sides.first(where: \.isCurrentUser)?.userId == ours)
-        #expect(sides.first { !$0.isCurrentUser }?.userId == peer)
-        #expect(chat.pairSecret == Base64Url.encode([UInt8](50..<82)))
-        #expect(try await phone.db.messages.getMessageById("m")?.senderId == peer)
-        #expect(try await phone.db.contacts.getContactById("chat")?.did == peer)
-        let lines = try await phone.db.database.read { db in
-          try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM messages WHERE type = 'SYSTEM'")
-        }
-        #expect(lines == (phone === bob ? 1 : 0), "only Bob is told that the contact restored")
+      for (index, phone) in [alice, bob].enumerated() {
+        #expect(try await phone.db.conversations.getConversationById("chat") == old[index])
+        let new = try #require(try await phone.db.conversations.getConversationById("new"))
+        #expect(new.verifiedVia == nil)
+        #expect(try await phone.outbox.isEmpty && phone.folded.isEmpty)
       }
+    }
+  }
+
+  @Test(
+    "a code scanned after a restore makes a second chat only until the contact has answered",
+    arguments: [true, false], [true, false])
+  func workingChatIsNotDoubled(restoredShows: Bool, wordCode: Bool) async throws {
+    for answered in [false, true] {
+      let alice = try Phone()
+      let bob = try Phone()
+      try await alice.put(
+        "chat", ours: Self.aInChat, peer: Self.bInChat, .active, pair: Self.pair)
+      try await bob.put(
+        "chat", ours: Self.bInChat, peer: Self.aInChat, .active, pair: Self.pair)
+      if !answered { alice.silent.withLock { $0 = [Self.bInChat] } }
+      let (owner, scanner) = restoredShows ? (alice, bob) : (bob, alice)
+
+      let made = try await invite(from: owner, to: scanner, wordCode: wordCode)
+
+      #expect(made == (wordCode || !answered))
+      #expect(scanner.folded == (wordCode && answered ? [["new", "chat"]] : []))
     }
   }
 
@@ -775,18 +701,6 @@ final class RecordingChatFolding: ChatFolding {
 
   func foldDirectConversation(_ conversationId: String, into keptId: String) async throws -> Bool {
     recorded.withLock { $0.append([conversationId, keptId]) }
-    return true
-  }
-
-  func mendDirectConversation(
-    _ conversationId: String, into keptId: String, contactRestored: Bool,
-    alongside: @escaping @Sendable () async throws -> Void
-  ) async throws -> Bool {
-    try await alongside()
-    recorded.withLock {
-      $0.append(
-        [conversationId, keptId, "brought back"] + (contactRestored ? ["contact restored"] : []))
-    }
     return true
   }
 }

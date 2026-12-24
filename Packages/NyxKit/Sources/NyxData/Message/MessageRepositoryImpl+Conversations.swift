@@ -263,85 +263,20 @@ extension MessageRepositoryImpl {
         })
       else { return nil }
 
-      try await moveInto(keptId, entity)
+      let moved = try await messageStore.moveMessagesToConversation(
+        fromConversationId: conversationId, toConversationId: keptId)
+      if moved > 0 {
+        try await conversationStore.addMovedMessageActivity(
+          conversationId: keptId, unreadCount: entity.unreadCount, timestamp: entity.timestamp)
+      }
+      try await contactStore.deleteContactById(conversationId)
+      try await conversationStore.deleteConversationById(conversationId)
       return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?
         .userId ?? ""
     }
     guard let removedDid else { return false }
     try await endDid(removedDid, peerDids: [])
     return true
-  }
-
-  /// The messages of `entity` go to `keptId`, and the row and its contact are deleted.
-  private func moveInto(_ keptId: String, _ entity: ConversationRecord) async throws {
-    let moved = try await messageStore.moveMessagesToConversation(
-      fromConversationId: entity.id, toConversationId: keptId)
-    if moved > 0 {
-      try await conversationStore.addMovedMessageActivity(
-        conversationId: keptId, unreadCount: entity.unreadCount, timestamp: entity.timestamp)
-    }
-    try await contactStore.deleteContactById(entity.id)
-    try await conversationStore.deleteConversationById(entity.id)
-  }
-
-  public func mendDirectConversation(
-    _ conversationId: String, into keptId: String, contactRestored: Bool,
-    alongside: @escaping @Sendable () async throws -> Void
-  ) async throws -> Bool {
-    if KotlinText.equals(conversationId, keptId) { return false }
-
-    let dids: (old: DidPair, new: DidPair)? = try await transaction {
-      guard let fresh = try await conversationStore.getConversationById(conversationId),
-        let kept = try await conversationStore.getConversationById(keptId),
-        [fresh, kept].allSatisfy({
-          KotlinText.equals($0.type, ConversationType.direct.rawValue)
-            && KotlinText.equals($0.status, ConversationStatus.active.rawValue)
-        }),
-        let old = DidPair(kept), let new = DidPair(fresh)
-      else { return nil }
-
-      try await messageStore.rebindSender(conversationId: keptId, from: old.ours, to: new.ours)
-      try await messageStore.rebindSender(conversationId: keptId, from: old.peer, to: new.peer)
-      let participants = ConversationMapper.toDomainModel(kept).participants.map { side in
-        var side = side
-        side.userId = side.isCurrentUser ? new.ours : new.peer
-        return side
-      }
-      try await conversationStore.takePairing(
-        conversationId: keptId,
-        participants: ConversationMapper.serializeParticipants(participants), of: fresh)
-      try await alongside()
-      try await moveInto(keptId, fresh)
-      try await contactStore.setDid(contactId: keptId, did: new.peer)
-      if contactRestored && fresh.verifiedVia == nil {
-        try await messageStore.insertNewMessage(
-          MessageControlOps.systemLine(
-            conversationId: keptId, content: SystemLineCodec.restoredContent(did: new.peer),
-            at: clock.currentTimeMillis))
-      }
-      return (old, new)
-    }
-    guard let dids else { return false }
-    try await endDid(dids.old.ours, peerDids: [dids.old.peer])
-    try await advertiseChanged(dids.new.ours, endsWhistleLink: false)
-    return true
-  }
-
-  /// The two DIDs of a direct chat.
-  private struct DidPair {
-    let ours: String
-    let peer: String
-
-    /// Nil when `chat` does not name both.
-    init?(_ chat: ConversationRecord) {
-      let participants = ConversationMapper.toDomainModel(chat).participants
-      guard let ours = participants.first(where: \.isCurrentUser)?.userId,
-        let peer = participants.first(where: { !$0.isCurrentUser })?.userId,
-        !AndroidText.isBlank(ours), !AndroidText.isBlank(peer), !KotlinText.equals(ours, peer)
-      else { return nil }
-      self.ours = ours
-      self.peer = peer
-    }
   }
 
   public func removePendingDirectConversation(_ conversationId: String, moveMessagesTo: String)

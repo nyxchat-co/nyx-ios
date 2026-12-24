@@ -56,10 +56,6 @@ public struct PendingConnection: Sendable, Hashable {
   /// activated the chat.
   public var mergeInto: String?
 
-  /// The chat `mergeInto` names goes on with the DIDs of this accept's chat, instead of taking it
-  /// in.
-  public var mergeMends: Bool
-
   public enum Kind: Sendable, Hashable {
     case qr
     case code
@@ -84,8 +80,7 @@ public struct PendingConnection: Sendable, Hashable {
     requestNote: String? = nil,
     declined: Bool = false,
     pairSecret: String? = nil,
-    mergeInto: String? = nil,
-    mergeMends: Bool = false
+    mergeInto: String? = nil
   ) {
     self.myPairwiseDid = myPairwiseDid
     self.myServerDid = myServerDid
@@ -104,7 +99,6 @@ public struct PendingConnection: Sendable, Hashable {
     self.declined = declined
     self.pairSecret = pairSecret
     self.mergeInto = mergeInto
-    self.mergeMends = mergeMends
   }
 
   /// True when no request is accepted against this record any more at `now`, in milliseconds since

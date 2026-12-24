@@ -10,12 +10,6 @@ import NyxProtocol
 /// kept chats (`knownTags`); the one that reads the code looks for a tag of a chat of its own
 /// (`recognise`), and sends nothing when it finds one. A chat takes part only with a pair secret,
 /// which it gets with its activation (`activateScan`, `activateShownInvite`).
-///
-/// A chat a restore left without a session is silent: its contact may have moved to a DID the
-/// backup does not know, and then nothing sent in it arrives. A code never ends at such a chat. It
-/// is answered, and once the new chat is made the old one goes on with its DIDs (`foldIntoKnown`).
-/// Only the other end of the old chat has its pair secret, so somebody else who saw the code gets a
-/// chat of their own.
 public protocol ContactVerificationRepository: Sendable {
   /// Applies a `contact-confirm` that arrived in the direct chat `conversationId` from `peerDid`,
   /// sent to `ourDid`: when `proof` answers one of the codes this device still shows and never
@@ -29,13 +23,12 @@ public protocol ContactVerificationRepository: Sendable {
   /// Applies a `contact-merge` that arrived in the direct chat `conversationId` from `peerDid`,
   /// sent to `ourDid`: when the proof is the chat's own (`ContactFingerprint.mergeProof`) and this
   /// device has an active direct chat with exactly the two DIDs the frame names, that chat is
-  /// folded into `conversationId`. When the frame names the two DIDs of `conversationId` itself, the
-  /// chat whose proof it is goes on with them. A merge that arrives before the new chat is active (the code's
+  /// folded into `conversationId`. A merge that arrives before the new chat is active (the code's
   /// owner finishes its accept after the scanner has answered it) is kept on the record of that
   /// accept and done by `foldInto` once the chat is. Nothing is folded into a blocked or hidden
   /// chat.
   ///
-  /// - Returns: whether a chat was folded or brought back, or the merge was kept.
+  /// - Returns: whether a chat was folded or the merge was kept.
   func applyContactMerge(
     conversationId: String, peerDid: String, ourDid: String, merge: ContactMergeBody
   ) async throws -> Bool
@@ -47,25 +40,21 @@ public protocol ContactVerificationRepository: Sendable {
   /// - Returns: whether the chat is an active direct chat and the frame was queued.
   func confirmInPerson(conversationId: String, codeDid: String, nonce: String) async throws -> Bool
 
-  /// Folds the chat `conversationId`, just made with the code of `codeDid` and `nonce`, together
-  /// with the kept chat of this device that the code's owner named in `known`, and queues the
-  /// `contact-merge` that has the owner do the same.
+  /// Queues a `contact-merge` in the chat `keeping`, which tells its peer to fold the chat
+  /// `folding` into it, and folds `folding` into `keeping` here: its messages move and its DIDs
+  /// are let go. The frame is queued first, so a failure here never leaves the peer folded and this
+  /// device not.
   ///
-  /// - A chat that works on both ends stays on its DIDs and takes in the new one.
-  /// - A chat that is silent on either end goes on with the DIDs of the new one.
-  /// - Neither, when the owner's app cannot bring a chat back: the new chat stays a chat of its own.
-  ///
-  /// - Returns: the chat that stays, or nil when nothing was folded.
-  func foldIntoKnown(conversationId: String, known: KnownTags, codeDid: String, nonce: String)
-    async throws -> String?
+  /// - Returns: whether both are active direct chats, `keeping` holds a pair secret and the fold
+  ///   was done.
+  func mergeChats(keeping: String, folding: String) async throws -> Bool
 
-  /// Folds `folding` into `keeping`, or with `mends` has `keeping` go on with the DIDs of `folding`,
-  /// as `applyContactMerge` does for a frame whose chat was not active yet: the accept that held the
-  /// frame calls it once the chat is. Both must be active direct chats and `keeping` neither blocked
-  /// nor hidden.
+  /// Folds `folding` into `keeping`, as `applyContactMerge` does for a frame whose chat was not
+  /// active yet: the accept that held the frame calls it once the chat is. Both must be active
+  /// direct chats and `keeping` neither blocked nor hidden.
   ///
   /// - Returns: the chat that stays, or nil when the fold was not done.
-  func foldInto(folding: String, keeping: String, mends: Bool) async throws -> String?
+  func foldInto(folding: String, keeping: String) async throws -> String?
 
   /// Keeps on the scanner's PENDING row `conversationId` how it got its code (`intake`) and the
   /// code's `nonce`. Only a camera scan can verify the chat when the inviter says the code was
@@ -77,20 +66,17 @@ public protocol ContactVerificationRepository: Sendable {
 
   /// The recognition tags of the kept chats of this device for the code of `codeDid` and `nonce`,
   /// the most recently active first: one for each active direct chat that is not hidden, not
-  /// blocked and holds a pair secret, which says whether the chat works or is silent, then for each
-  /// that works one that says it can be brought back. The caller seals them with random ones up to
-  /// the set's size.
+  /// blocked and holds a pair secret. The caller seals them with random ones up to the set's size.
   func knownTags(codeDid: String, nonce: String) async throws -> [[UInt8]]
 
-  /// The tags of `knownTags` that say a chat can be brought back, for the scanner of a QR code or a
-  /// link, who has read the rest beside the code.
-  func mendTags(codeDid: String, nonce: String) async throws -> [[UInt8]]
-
   /// The kept chat of this device, hidden ones excluded, that holds a pair secret and whose tag
-  /// for the code of `codeDid` and `nonce` is in `known`; nil when none does, or when the chat is
-  /// silent on either end and the code is to be answered. A blocked contact's chat is always
-  /// recognised, because the scanner still tells the person whose code it is.
-  func recognise(known: KnownTags, codeDid: String, nonce: String) async throws -> KnownChat?
+  /// for the code of `codeDid` and `nonce` is in `known`; nil when none does. The chat
+  /// `excluding` is never the answer. A blocked chat is an answer only with `includingBlocked`: the
+  /// scanner still tells the person a code is a blocked contact's, but nothing is ever folded into
+  /// one.
+  func recognise(
+    known: KnownTags, codeDid: String, nonce: String, excluding: String?, includingBlocked: Bool
+  ) async throws -> KnownChat?
 
   /// Lets go of the scanner's fresh DID `did` once the scan it was made for is no longer a
   /// pairing: it is advertised again as it now stands and its keys are removed, best effort.

@@ -41,39 +41,6 @@ public struct MessageControlOutboxStore: Sendable {
     }
   }
 
-  /// The chat `conversationId` goes on with the DIDs `ours` and `peer` instead of `oldOurs` and
-  /// `oldPeer`, and takes over what the chat `fresh` owes. What it owes that only makes sense on the
-  /// DIDs it had is dropped; the state of its messages and its timer follows the DIDs.
-  public func mend(
-    conversationId: String, fresh: String, from old: (ours: String, peer: String),
-    to new: (ours: String, peer: String)
-  ) async throws {
-    try await database.write { db in
-      try db.execute(
-        sql: """
-          DELETE FROM message_control_outbox WHERE conversation_id = :conversationId \
-          AND kind NOT IN ('DELETE', 'EDIT', 'REACTION', 'PIN', 'TIMER')
-          """,
-        arguments: ["conversationId": conversationId])
-      try db.execute(
-        sql: """
-          UPDATE OR IGNORE message_control_outbox SET recipient_did = :peer, target_sender_did = \
-          CASE target_sender_did WHEN :oldOurs THEN :ours WHEN :oldPeer THEN :peer \
-          ELSE target_sender_did END WHERE conversation_id = :conversationId
-          """,
-        arguments: [
-          "conversationId": conversationId, "oldOurs": old.ours, "oldPeer": old.peer,
-          "ours": new.ours, "peer": new.peer,
-        ])
-      try db.execute(
-        sql: """
-          UPDATE OR IGNORE message_control_outbox SET conversation_id = :conversationId \
-          WHERE conversation_id = :fresh
-          """,
-        arguments: ["conversationId": conversationId, "fresh": fresh])
-    }
-  }
-
   /// Every queued row, the oldest first.
   public func getAll() async throws -> [MessageControlOutboxRecord] {
     try await database.read { db in

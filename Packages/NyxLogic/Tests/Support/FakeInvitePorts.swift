@@ -31,7 +31,7 @@ public final class FakeInviteRepository: InviteRepository {
     case findPendingConnection(nonce: String)
     case deletePendingConnection(nonce: String)
     case pendingInviteDids
-    case parkMerge(ourDid: String, peerDid: String, oldChatId: String, mends: Bool)
+    case parkMerge(ourDid: String, peerDid: String, oldChatId: String)
     case sweepExpiredInvites
     case dropUnansweredInvites(since: Int64)
     case storePendingInvitation(ConnectionInvitation)
@@ -199,12 +199,9 @@ public final class FakeInviteRepository: InviteRepository {
     try await state.read(\.expiredInviteDids)()
   }
 
-  public func parkMerge(ourDid: String, peerDid: String, oldChatId: String, mends: Bool) async
-    -> Bool
-  {
+  public func parkMerge(ourDid: String, peerDid: String, oldChatId: String) async -> Bool {
     await state.record(
-      .parkMerge(ourDid: ourDid, peerDid: peerDid, oldChatId: oldChatId, mends: mends),
-      \.parkMerge)(
+      .parkMerge(ourDid: ourDid, peerDid: peerDid, oldChatId: oldChatId), \.parkMerge)(
         ourDid, peerDid, oldChatId)
   }
 

@@ -254,24 +254,20 @@ final class BackupImporter: Sendable {
 
   /// Files the chats a `contact` item carries into a device that is set up already: a chat it
   /// holds is left out, and so is one whose rows are not those of its kind. Each chat is written
-  /// whole or not at all. A chat it holds that the item names with two other DIDs was brought back
-  /// by a new invite on the main device.
-  func fileContacts(_ items: [ContactRow]) async throws -> FiledChats {
+  /// whole or not at all.
+  ///
+  /// - Returns: the ids of the chats filed.
+  func fileContacts(_ items: [ContactRow]) async throws -> [String] {
     try await database.write { session in
       var inserter = RowInserter(session)
-      var chats = FiledChats()
+      var filed: [String] = []
       for item in items {
+        if try session.exists("SELECT 1 FROM conversations WHERE id = ?", [.text(item.conv)]) {
+          continue
+        }
         guard let records = try? item.data.map({ try RowCodec.decodeRecord(Array($0.utf8)) }),
           Self.isOneChat(item, records)
         else { continue }
-        if let held = try session.firstRow(
-          "SELECT type, participants FROM conversations WHERE id = ?", [.text(item.conv)])
-        {
-          if let fresh = try Self.freshChat(held, records, session, &inserter) {
-            chats.broughtBack.append(.init(kept: item.conv, fresh: fresh))
-          }
-          continue
-        }
         try session.execute("SAVEPOINT contact_item")
         do {
           for record in records {
@@ -286,40 +282,14 @@ final class BackupImporter: Sendable {
             _ = try inserter.insert(RowCodec.Decoded(table: record.table, rows: rows))
           }
           try session.execute("RELEASE contact_item")
-          chats.filed.append(item.conv)
+          filed.append(item.conv)
         } catch {
           try session.execute("ROLLBACK TO contact_item")
           try session.execute("RELEASE contact_item")
         }
       }
-      return chats
+      return filed
     }
-  }
-
-  /// The chat with the two DIDs `records` give the direct chat `held`, made here when there is none
-  /// yet; nil when they give it no other DIDs.
-  private static func freshChat(
-    _ held: ArchiveRow, _ records: [RowCodec.Decoded], _ session: BackupSession,
-    _ inserter: inout RowInserter
-  ) throws -> String? {
-    guard stored(held["type"]) == "DIRECT", let old = stored(held["participants"]),
-      var row = records.first(where: { $0.table == "conversations" })?.rows.first,
-      let new = stored(row["participants"])
-    else { return nil }
-    let sides = Set(ConversationMapper.participantIds(new))
-    guard sides.count == 2, sides.isDisjoint(with: ConversationMapper.participantIds(old)) else {
-      return nil
-    }
-    let direct = try session.rows(
-      "SELECT id, participants FROM conversations WHERE type = 'DIRECT' AND status = 'ACTIVE'")
-    let fresh = direct.first { chat in
-      stored(chat["participants"]).map { Set(ConversationMapper.participantIds($0)) } == sides
-    }
-    if let id = fresh.flatMap({ stored($0["id"]) }) { return id }
-    let id = UUID().uuidString.lowercased()
-    row.columns = row.columns.map { $0.name == "id" ? .init("id", .text(id)) : $0 }
-    _ = try inserter.insert(RowCodec.Decoded(table: "conversations", rows: [row]))
-    return id
   }
 
   /// Whether `records` are the rows of the one chat `item` names, of its kind, and nothing else.

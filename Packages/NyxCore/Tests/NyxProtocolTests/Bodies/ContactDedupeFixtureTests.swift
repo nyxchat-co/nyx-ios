@@ -29,8 +29,6 @@ struct ContactDedupeFixtureTests {
     #expect(
       ContactFingerprint.knownTag(pair: pair, codeDid: did, nonce: nonce) == (try bytes("tag")))
     #expect(
-      ContactFingerprint.mendTag(pair: pair, codeDid: did, nonce: nonce) == (try bytes("mend_tag")))
-    #expect(
       ContactFingerprint.knownTag(pair: try bytes("other_pair"), codeDid: did, nonce: nonce)
         == (try bytes("other_pair_tag")))
     #expect(

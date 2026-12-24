@@ -215,6 +215,8 @@ public struct ProcessInviteAcceptUseCase: Sendable {
     log.info("[SENDER] Conversation updated to ACTIVE")
 
     await newContactRings?.contactActive(conversationId: conversation.id)
+    await owePeerProfile?(conversation.id, handshake: true)
+    await defaultTimer?(conversationId: conversation.id)
 
     try await removeSiblingPendingConversations(
       candidates.filter { !$0.id.isSameText(as: conversation.id) },
@@ -224,10 +226,7 @@ public struct ProcessInviteAcceptUseCase: Sendable {
 
     log.info("[SENDER] INVITE-ACCEPT processed")
 
-    // A chat that is folded keeps its own timer
     let kept = try await mergeIntoKnownChat(conversation.id, body: body, from: from, nonce: nonce)
-    await owePeerProfile?(kept ?? conversation.id, handshake: true)
-    if kept == nil { await defaultTimer?(conversationId: conversation.id) }
     return .success(conversationId: kept ?? conversation.id, senderName: senderName)
   }
 
@@ -238,11 +237,14 @@ public struct ProcessInviteAcceptUseCase: Sendable {
     _ conversationId: String, body: JSONObject, from: String, nonce: String
   ) async throws -> String? {
     guard let known = InviteVerificationBody.parseKnown(.object(body)),
-      let kept = try await contactVerification.foldIntoKnown(
-        conversationId: conversationId, known: known, codeDid: from, nonce: nonce)
+      let chat = try await contactVerification.recognise(
+        known: known, codeDid: from, nonce: nonce, excluding: conversationId,
+        includingBlocked: false),
+      try await contactVerification.mergeChats(
+        keeping: chat.conversationId, folding: conversationId)
     else { return nil }
     log.info("[SENDER] The new chat is a contact's - folded into the old one")
-    return kept
+    return chat.conversationId
   }
 
   /// The connection is live, so the peer belongs in Contacts. The name the user typed for them
