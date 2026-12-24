@@ -40,7 +40,8 @@ final class InboundPipelineFixture: Sendable {
   /// opening the database the first one died on. With `ratchet`, peer frames are opened by it and
   /// a frame outside the ratchet is dropped unless its type goes bare.
   init(
-    database: TestDatabase, ratchet: (any RatchetReceiving)? = nil
+    database: TestDatabase, ratchet: (any RatchetReceiving)? = nil,
+    isBlockedPeer: (@Sendable (String) async -> Bool)? = nil
   ) throws {
     self.database = database
     let endpoint = try #require(
@@ -56,7 +57,7 @@ final class InboundPipelineFixture: Sendable {
       ackTracker: AckTracker(), controlCorrelator: ControlCorrelator(),
       lockDeadlineCheck: FakeLockDeadlineCheck(), keyGate: fakes.keyGate,
       isInForeground: { true }, deviceEpoch: FakeDeviceEpoch(), supersededState: FakeSuperseded(),
-      buildNumber: 1, ratchet: ratchet)
+      buildNumber: 1, ratchet: ratchet, isBlockedPeer: isBlockedPeer)
     self.manager = manager
     let repository = WebSocketRepositoryImpl(webSocketManager: manager)
     let fakes = fakes

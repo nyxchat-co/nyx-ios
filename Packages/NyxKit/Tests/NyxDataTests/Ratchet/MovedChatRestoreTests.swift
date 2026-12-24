@@ -51,7 +51,10 @@ struct MovedChatRestoreTests {
         devices: storage.devices),
       initSender: { RecordingInitSender() }, clock: clock)
     alice = try RatchetPeer(did: Self.former, clock: clock, seed: 5)
-    pipeline = try InboundPipelineFixture(database: storage, ratchet: service)
+    let conversations = storage.conversations
+    pipeline = try InboundPipelineFixture(
+      database: storage, ratchet: service,
+      isBlockedPeer: { (try? await conversations.isBlockedPeer($0)) ?? false })
 
     try await storage.insert(
       conversationRecord(
@@ -278,5 +281,18 @@ struct MovedChatRestoreTests {
 
     #expect(try await contact()?.userId == Self.moved)
     #expect(try await sessions(with: Self.moved) == 1)
+  }
+
+  @Test("a blocked contact that comes back on its former DID stays blocked")
+  func staysBlocked() async throws {
+    try await move(by: alice)
+    try await storage.conversations.setBlocked(conversationId: "c-alice", blocked: true)
+
+    let body = try await initBody(of: alice).serialized() ?? ""
+    try await deliver(
+      "init", type: RatchetWire.typeInit, body: body, createdAt: Self.movedAt + 60_000)
+
+    #expect(try await contact()?.userId == Self.former)
+    #expect(try await storage.conversations.isBlockedPeer(Self.former))
   }
 }
