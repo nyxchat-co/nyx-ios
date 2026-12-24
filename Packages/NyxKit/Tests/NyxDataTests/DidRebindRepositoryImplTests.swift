@@ -81,7 +81,9 @@ struct DidRebindRepositoryImplTests {
     return DidRebindRepositoryImpl(
       naviaRepository: navia, conversationStore: storage.conversations,
       messageStore: storage.messages, contactStore: storage.contacts,
-      groupMemberStore: storage.groupMembers, mediatorDidRepository: FakeMediatorDidRepository(),
+      groupMemberStore: storage.groupMembers,
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      mediatorDidRepository: FakeMediatorDidRepository(),
       mediatorDID: Self.mediatorDid,
       forgetMarks: { [forgotten] did in forgotten.withLock { $0.append(did) } },
       followDevices: { [followed] ours, old, new, list in
@@ -170,6 +172,24 @@ struct DidRebindRepositoryImplTests {
 
     #expect(readvertised.withLock { $0 } == [Self.ourDid])
     #expect(backupMarks.withLock { $0 } == 1)
+  }
+
+  @Test("a contact's move keeps the group member they are tied to by the new DID")
+  func keepsTheGroupLinkOfAContact() async throws {
+    try await givenDirectChat()
+    let invites = GroupInviteStore(database: storage.database)
+    try await invites.insertGroupInvite(
+      GroupInviteRecord(
+        id: "invite-1", groupId: "group-1", inviteePairwiseDid: Self.oldDid,
+        inviterGroupDid: "did:peer:2.EzOurGroup", nonce: "nonce-1", contactName: "Ana",
+        createdAt: 1, status: "ACCEPTED", accepterGroupDid: "did:peer:2.EzAnaGroup"))
+
+    try await repository.applyDidRebind(
+      messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+
+    let links = try await invites.linksForGroup(groupId: "group-1")
+    #expect(links.map(\.groupDid) == ["did:peer:2.EzAnaGroup"])
+    #expect(links.map(\.pairwiseDid) == [Self.newDid])
   }
 
   @Test("the device list a rebind carries goes to the devices once the chat has moved")

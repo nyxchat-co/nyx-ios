@@ -532,9 +532,16 @@ public enum AppConstants {
 
   /// Invitations and pairing.
   public enum Invite {
-    /// How long a pending connection record, written when a QR code is generated, stays valid.
-    /// An INVITE quoting a nonce older than this is rejected without a modal.
+    /// How long a QR code or link works, as the app says it, counted from when it was generated. An
+    /// INVITE is judged by `inviteKeyTTL`.
     public static let pendingConnectionTTL: Duration = .seconds(24 * 60 * 60)
+
+    /// How long the mediator keeps the ML-KEM key of a QR code or link (`PREKEY_TTL` in
+    /// navia-server). An INVITE that reached the mediator later than this is rejected without a
+    /// modal. It is two hours longer than the 24 hours the app shows: until the key is gone the
+    /// other person's app still opens the code, and refusing it then would leave them waiting for an
+    /// accept that cannot come.
+    public static let inviteKeyTTL: Duration = .seconds(26 * 60 * 60)
 
     /// How long this device keeps trying to finish an accept whose INVITE-ACCEPT the mediator
     /// never confirmed, counted from when the accept was recorded.
@@ -563,8 +570,18 @@ public enum AppConstants {
     /// How long a one-time word code, and its slot at the mediator, lives.
     public static let codeTTL: Duration = .seconds(24 * 60 * 60)
 
-    /// How long after a code expires its owner can still answer a request that arrived in time.
+    /// How long after a code, QR code or link expires its owner can still answer a request for it.
     public static let codeRequestWindow: Duration = .seconds(7 * 24 * 60 * 60)
+
+    /// How long an invite can still be accepted, counted from when it was generated. The side that
+    /// opened it waits as long, counted from when it did, so it never gives up before the owner
+    /// must.
+    public static let pendingRequestTTL: Duration = pendingConnectionTTL + codeRequestWindow
+
+    /// How long a main connection has to hold before all that waited at the mediator when it came up
+    /// is taken as received, so that an invite with no request can go: twice the 60 s after which
+    /// the mediator sends an unACKed delivery again.
+    public static let drainSettle: Duration = .seconds(120)
 
     /// How many one-time codes an account may have live at the mediator; the oldest code nobody
     /// has requested is revoked to make room for a new one.

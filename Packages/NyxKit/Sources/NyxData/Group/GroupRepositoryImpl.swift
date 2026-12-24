@@ -353,28 +353,62 @@ public final class GroupRepositoryImpl: GroupRepository {
 
   public func getGroupMembers(groupId: String) -> AsyncThrowingStream<[GroupMember], any Error> {
     mapStreamAsync(groupMemberStore.getMembersForGroup(groupId: groupId)) { [self] rows in
-      let pictures = try await contactPictures(groupId)
-      return GroupMapper.toMemberDomainModels(rows).map { member in
-        var member = member
-        member.picture = pictures[member.groupDid]
-        return member
-      }
+      try await withContactTiles(GroupMapper.toMemberDomainModels(rows), groupId: groupId)
     }
   }
 
-  /// The picture of each member who is a contact whose pairwise DID an invite of this group tied
-  /// to the member's group DID.
-  private func contactPictures(_ groupId: String) async throws -> [String: AttachmentImageRef] {
-    var pictures: [String: AttachmentImageRef] = [:]
+  /// How each current member looks, by group DID, from the one lookup the member list uses: the
+  /// seed that colours the avatar and the picture. Our own DID takes the seed of our own avatar.
+  public func getMemberLooks(groupId: String) async throws -> [String: MemberLook] {
+    let members = try await withContactTiles(
+      GroupMapper.toMemberDomainModels(
+        try await groupMemberStore.getMembersForGroupSnapshot(groupId: groupId)),
+      groupId: groupId)
+    var looks = Dictionary(
+      members.map { ($0.groupDid, MemberLook(seed: $0.avatarSeed, picture: $0.picture)) },
+      uniquingKeysWith: { first, _ in first })
+    if let ours = try await groupMemberStore.getOurGroupDid(groupId: groupId) {
+      looks[ours] = MemberLook(seed: Conversation.noteToSelfSyncId, picture: nil)
+    }
+    return looks
+  }
+
+  /// The avatar seed of each current member, by group DID, for a screen that names the members
+  /// itself (the group call).
+  public func getMemberAvatarSeeds(groupId: String) async throws -> [String: String] {
+    try await getMemberLooks(groupId: groupId).mapValues(\.seed)
+  }
+
+  /// `members` with the picture and the avatar seed of the contacts among them, found once for the
+  /// whole list.
+  private func withContactTiles(_ members: [GroupMember], groupId: String) async throws
+    -> [GroupMember]
+  {
+    let contacts = try await contactTiles(groupId)
+    let firstDids = try await groupMemberStore.firstDids(groupId: groupId)
+    return members.map { member in
+      var member = member
+      member.picture = contacts[member.groupDid]?.picture
+      member.avatarSeed =
+        contacts[member.groupDid]?.chatId ?? firstDids[member.groupDid] ?? member.groupDid
+      return member
+    }
+  }
+
+  /// The direct chat of each member who is a contact whose pairwise DID an invite of this group
+  /// tied to the member's group DID: its id, and its picture when it has one.
+  private func contactTiles(_ groupId: String) async throws -> [String:
+    (chatId: String, picture: AttachmentImageRef?)]
+  {
+    var tiles: [String: (chatId: String, picture: AttachmentImageRef?)] = [:]
     for link in try await groupInviteStore.linksForGroup(groupId: groupId) {
       let candidates = try await conversationStore.findDirectConversationCandidates(
         link.pairwiseDid)
-      guard let chat = ConversationMapper.firstWithParticipant(candidates, link.pairwiseDid),
-        let picture = ConversationMapper.toDomainModel(chat).pictureRef
+      guard let chat = ConversationMapper.firstWithParticipant(candidates, link.pairwiseDid)
       else { continue }
-      pictures[link.groupDid] = picture
+      tiles[link.groupDid] = (chat.id, ConversationMapper.toDomainModel(chat).pictureRef)
     }
-    return pictures
+    return tiles
   }
 
   public func getGroupSenders(groupId: String) -> AsyncThrowingStream<[GroupMember], any Error> {

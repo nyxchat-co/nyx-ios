@@ -63,6 +63,9 @@ struct InvitationSheet: View {
   static let noteStyle = ComponentTextStyles.ambient.merging(
     fontFamily: .inter, fontWeight: .normal, fontSize: .ui(14))
 
+  /// What the initials of the avatar come from.
+  let avatarName: String
+  /// What colours the avatar: the group's id for a group invite, else an id the modal made for itself.
   let avatarSeed: String
   let field: String
   /// The lines the field takes at most, or nil for as many as it needs.
@@ -81,6 +84,7 @@ struct InvitationSheet: View {
     BottomSheetModal(title: "", onDismiss: actions.dismiss) {
       VStack(spacing: .ui(24)) {
         AvatarImage(
+          name: avatarName,
           seed: avatarSeed,
           size: NyxDimensions.avatarSizeLarge,
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem

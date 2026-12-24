@@ -101,15 +101,23 @@ public struct PendingConnection: Sendable, Hashable {
     self.mergeInto = mergeInto
   }
 
-  /// True when the QR code is older than `AppConstants.Invite.pendingConnectionTTL` at `now`, in
-  /// milliseconds since 1970: no new INVITE is answered against it. A recorded accept outlives
-  /// this (`isExpiredFor(_:now:)`).
-  ///
-  /// A word code is answered until `AppConstants.Invite.codeRequestWindow` past its slot's expiry:
-  /// a requester that took the slot in time may be offline.
+  /// True when no request is accepted against this record any more at `now`, in milliseconds since
+  /// 1970: a QR code older than `AppConstants.Invite.pendingRequestTTL`, or a word code more than
+  /// `AppConstants.Invite.codeRequestWindow` past its slot's expiry. The time past the 24 hours is
+  /// for a request made in time (`answeredUntil`) that the owner sees late. A recorded accept
+  /// outlives this (`isExpiredFor(_:now:)`).
   public func isExpired(now: Int64) -> Bool {
     if isCode { return now - expiresAt > AppConstants.Invite.codeRequestWindow.milliseconds }
-    return now - createdAt > AppConstants.Invite.pendingConnectionTTL.milliseconds
+    return now - createdAt > AppConstants.Invite.pendingRequestTTL.milliseconds
+  }
+
+  /// The last instant an INVITE may reach the mediator and still be answered. For a QR code or link
+  /// this is when the mediator drops its ML-KEM key (`AppConstants.Invite.inviteKeyTTL`). The
+  /// missing key alone does not enforce that: a scanner that fetched it can hold on to it.
+  public var answeredUntil: Int64 {
+    isCode
+      ? expiresAt + AppConstants.Invite.codeRequestWindow.milliseconds
+      : createdAt + AppConstants.Invite.inviteKeyTTL.milliseconds
   }
 
   /// True when an accept is recorded and still has time to be finished at `now`: at most
@@ -123,11 +131,11 @@ public struct PendingConnection: Sendable, Hashable {
   /// True when an accept of `senderDid`'s INVITE can no longer be made against this record at
   /// `now`.
   ///
-  /// Until an accept is recorded, this is the QR code's TTL (`isExpired(now:)`). Once one is, the
-  /// nonce is bound to `acceptedSenderDid` alone (`isAcceptedForAnotherSender(_:)`), so the TTL is
-  /// no longer needed to stop a replay. That sender may already show the chat as live, and its
-  /// accept has `AppConstants.Invite.unconfirmedAcceptTTL` from `acceptedAt` to be finished
-  /// (`hasLiveAccept(now:)`), even past the QR code's TTL.
+  /// Until an accept is recorded, this is the record's own time (`isExpired(now:)`). Once one is,
+  /// the nonce is bound to `acceptedSenderDid` alone (`isAcceptedForAnotherSender(_:)`), so that
+  /// time is no longer needed to stop a replay. That sender may already show the chat as live, and
+  /// its accept has `AppConstants.Invite.unconfirmedAcceptTTL` from `acceptedAt` to be finished
+  /// (`hasLiveAccept(now:)`), even past the record's own time.
   public func isExpiredFor(_ senderDid: String, now: Int64) -> Bool {
     if let acceptedSenderDid, acceptedSenderDid == senderDid {
       !hasLiveAccept(now: now)
@@ -136,7 +144,7 @@ public struct PendingConnection: Sendable, Hashable {
     }
   }
 
-  /// True while this record still matters at `now`: its QR code can still be answered, or an
+  /// True while this record still matters at `now`: a request for it can still be accepted, or an
   /// accept recorded on it can still be finished.
   public func isLive(now: Int64) -> Bool {
     !isExpired(now: now) || hasLiveAccept(now: now)

@@ -23,10 +23,17 @@ public struct PendingInvitationStore: Sendable {
 
   /// Every invitation waiting, oldest first, read again whenever they change.
   public func observeAll() -> AsyncThrowingStream<[PendingInvitationRecord], any Error> {
-    database.observe { db in
-      try PendingInvitationRecord.fetchAll(
-        db, sql: "SELECT * FROM pending_invitations ORDER BY received_at ASC, rowid ASC")
-    }
+    database.observe(Self.fetchAll)
+  }
+
+  /// Every invitation waiting, oldest first.
+  public func getAll() async throws -> [PendingInvitationRecord] {
+    try await database.read(Self.fetchAll)
+  }
+
+  private static func fetchAll(_ db: Database) throws -> [PendingInvitationRecord] {
+    try PendingInvitationRecord.fetchAll(
+      db, sql: "SELECT * FROM pending_invitations ORDER BY received_at ASC, rowid ASC")
   }
 
   public func get(inviteId: String, senderDid: String) async throws -> PendingInvitationRecord? {
@@ -52,14 +59,6 @@ public struct PendingInvitationStore: Sendable {
   public func deleteByInviteId(_ inviteId: String) async throws -> Int {
     try await execute(
       "DELETE FROM pending_invitations WHERE invite_id = :inviteId", ["inviteId": inviteId])
-  }
-
-  /// Drops the invitations stored strictly before `cutoff`.
-  ///
-  /// - Returns: How many rows went.
-  public func deleteReceivedBefore(_ cutoff: Int64) async throws -> Int {
-    try await execute(
-      "DELETE FROM pending_invitations WHERE received_at < :cutoff", ["cutoff": cutoff])
   }
 
   private func execute(_ sql: String, _ arguments: StatementArguments) async throws -> Int {

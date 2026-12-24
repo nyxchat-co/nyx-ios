@@ -13,6 +13,8 @@ import SwiftUI
 /// It draws over the whole screen, so a screen places it above its content. Android blurs the
 /// screen behind it when the caller passes a `HazeState`; this view draws no blur.
 public struct AcceptInvitationModal: View {
+  /// No chat exists yet, so the colour comes from an id this view makes for itself.
+  @State private var avatarSeed = UUID().uuidString
   let contactName: String
   /// The note a word-code request came with, shown as plain text.
   let note: String?
@@ -52,7 +54,8 @@ public struct AcceptInvitationModal: View {
 
   public var body: some View {
     InvitationSheet(
-      avatarSeed: contactName,
+      avatarName: contactName,
+      avatarSeed: avatarSeed,
       field: contactName,
       fieldLineLimit: nil,
       title: fromCode

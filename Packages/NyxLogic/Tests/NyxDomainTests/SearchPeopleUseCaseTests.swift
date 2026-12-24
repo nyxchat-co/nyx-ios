@@ -36,7 +36,8 @@ struct SearchPeopleUseCaseTests {
 
   private func person(_ userId: String, _ name: String, _ lastContactedAt: Int64) -> RecentContact {
     RecentContact(
-      userId: userId, displayName: name, avatarUrl: nil, lastContactedAt: lastContactedAt)
+      userId: userId, conversationId: "chat-\(userId)", displayName: name, avatarUrl: nil,
+      lastContactedAt: lastContactedAt)
   }
 
   @Test("successful search returns matching results")

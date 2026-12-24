@@ -35,6 +35,8 @@ public struct NyxPalette: Hashable, Sendable {
   public let actionBar: NyxColor
   /// The fill of an avatar that has no picture.
   public let placeholder: NyxColor
+  /// The thin line inside the edge of a picture, so a picture close to the background keeps its shape.
+  public let photoHairline: NyxColor
   /// Inline form errors and destructive glyphs.
   public let errorText: NyxColor
   /// The destructive action and the warning of a device that cannot be trusted.
@@ -59,9 +61,12 @@ public struct NyxPalette: Hashable, Sendable {
   public let mist: NyxColor
   /// The three stops of the glow round a confirmation check; the last is its lightest blue.
   public let glowStops: [NyxColor]
-  /// The fills an avatar takes from a name, the same in both palettes; its initials are a darker
-  /// shade of the fill.
+  /// The eight gradients an avatar without a picture picks from, the same in both palettes: the
+  /// colours of a pair follow each other, start then end, so pair `i` is entries `2i` and `2i + 1`.
+  /// `onAvatar` reads on the whole of every pair.
   public let avatarPalette: [NyxColor]
+  /// The initials on an avatar's gradient: white, whatever the palette.
+  public let onAvatar: NyxColor
   /// Under the time on a picture, and the text on it: fixed, whatever the palette, since a photo
   /// is.
   public let mediaScrim: NyxColor
@@ -98,6 +103,7 @@ extension NyxPalette {
     sheetGlassStrong: NyxColor(argb: 0x801C_2531),
     actionBar: NyxColor(argb: 0xF212_1821),
     placeholder: NyxColor(argb: 0xFF2A_2D3A),
+    photoHairline: NyxColor(argb: 0x40FF_FFFF),
     errorText: NyxColor(argb: 0xFFEF_4444),
     danger: NyxColor(argb: 0xFFE2_2B1F),
     errorTextSoft: NyxColor(argb: 0xFFFF_8A80),
@@ -117,19 +123,24 @@ extension NyxPalette {
       NyxColor(argb: 0xFF80_B4FF),
     ],
     avatarPalette: [
-      NyxColor(argb: 0xFF3D_5C93),
+      NyxColor(argb: 0xFF4A_6FB0),
       NyxColor(argb: 0xFF2F_4087),
-      NyxColor(argb: 0xFF80_2F45),
-      NyxColor(argb: 0xFF34_594D),
-      NyxColor(argb: 0xFF5E_4A2A),
-      NyxColor(argb: 0xFF41_522E),
+      NyxColor(argb: 0xFF53_6AC2),
       NyxColor(argb: 0xFF52_2E41),
-      NyxColor(argb: 0xFF2E_4152),
-      NyxColor(argb: 0xFF55_3D2F),
-      NyxColor(argb: 0xFF3D_552F),
-      NyxColor(argb: 0xFF2F_3D55),
+      NyxColor(argb: 0xFFB2_4F68),
       NyxColor(argb: 0xFF55_2F3D),
+      NyxColor(argb: 0xFF4D_796B),
+      NyxColor(argb: 0xFF2E_4152),
+      NyxColor(argb: 0xFF84_6C45),
+      NyxColor(argb: 0xFF55_3D2F),
+      NyxColor(argb: 0xFF62_774B),
+      NyxColor(argb: 0xFF34_594D),
+      NyxColor(argb: 0xFF91_637A),
+      NyxColor(argb: 0xFF2F_3D55),
+      NyxColor(argb: 0xFF5B_7389),
+      NyxColor(argb: 0xFF3D_5C93),
     ],
+    onAvatar: NyxColor(argb: 0xFFFF_FFFF),
     mediaScrim: NyxColor(argb: 0xFF00_0000),
     onMedia: NyxColor(argb: 0xFFFF_FFFF),
     shadow: NyxColor(argb: 0xFF00_0000),
@@ -161,6 +172,7 @@ extension NyxPalette {
     sheetGlassStrong: NyxColor(argb: 0xB3FF_FFFF),
     actionBar: NyxColor(argb: 0xF2FF_FFFF),
     placeholder: NyxColor(argb: 0xFFDD_E2EE),
+    photoHairline: NyxColor(argb: 0x2E09_0C10),
     errorText: NyxColor(argb: 0xFFC6_2828),
     danger: NyxColor(argb: 0xFFC6_2828),
     errorTextSoft: NyxColor(argb: 0xFFC6_2828),
@@ -180,19 +192,24 @@ extension NyxPalette {
       NyxColor(argb: 0xFF80_B4FF),
     ],
     avatarPalette: [
-      NyxColor(argb: 0xFF3D_5C93),
+      NyxColor(argb: 0xFF4A_6FB0),
       NyxColor(argb: 0xFF2F_4087),
-      NyxColor(argb: 0xFF80_2F45),
-      NyxColor(argb: 0xFF34_594D),
-      NyxColor(argb: 0xFF5E_4A2A),
-      NyxColor(argb: 0xFF41_522E),
+      NyxColor(argb: 0xFF53_6AC2),
       NyxColor(argb: 0xFF52_2E41),
-      NyxColor(argb: 0xFF2E_4152),
-      NyxColor(argb: 0xFF55_3D2F),
-      NyxColor(argb: 0xFF3D_552F),
-      NyxColor(argb: 0xFF2F_3D55),
+      NyxColor(argb: 0xFFB2_4F68),
       NyxColor(argb: 0xFF55_2F3D),
+      NyxColor(argb: 0xFF4D_796B),
+      NyxColor(argb: 0xFF2E_4152),
+      NyxColor(argb: 0xFF84_6C45),
+      NyxColor(argb: 0xFF55_3D2F),
+      NyxColor(argb: 0xFF62_774B),
+      NyxColor(argb: 0xFF34_594D),
+      NyxColor(argb: 0xFF91_637A),
+      NyxColor(argb: 0xFF2F_3D55),
+      NyxColor(argb: 0xFF5B_7389),
+      NyxColor(argb: 0xFF3D_5C93),
     ],
+    onAvatar: NyxColor(argb: 0xFFFF_FFFF),
     mediaScrim: NyxColor(argb: 0xFF00_0000),
     onMedia: NyxColor(argb: 0xFFFF_FFFF),
     shadow: NyxColor(argb: 0x0000_0000),
@@ -216,6 +233,7 @@ extension NyxPalette {
       ("sheetGlassStrong", [sheetGlassStrong]),
       ("actionBar", [actionBar]),
       ("placeholder", [placeholder]),
+      ("photoHairline", [photoHairline]),
       ("errorText", [errorText]),
       ("danger", [danger]),
       ("errorTextSoft", [errorTextSoft]),
@@ -231,6 +249,7 @@ extension NyxPalette {
       ("mist", [mist]),
       ("glowStops", glowStops),
       ("avatarPalette", avatarPalette),
+      ("onAvatar", [onAvatar]),
       ("mediaScrim", [mediaScrim]),
       ("onMedia", [onMedia]),
       ("shadow", [shadow]),

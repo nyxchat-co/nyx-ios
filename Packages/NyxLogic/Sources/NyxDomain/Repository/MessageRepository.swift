@@ -420,6 +420,13 @@ public protocol MessageRepository: Sendable {
   func removePendingDirectConversation(_ conversationId: String, moveMessagesTo: String)
     async throws -> Bool
 
+  /// Deletes the `pending` direct conversation `conversationId` if no message was filed in it. Our
+  /// DID in it is left as it is: the invite that minted it may still be answered for someone else.
+  ///
+  /// - Returns: false, with nothing changed, when it holds a message, is gone or is not a `pending`
+  ///   direct conversation.
+  func removeEmptyPendingDirect(_ conversationId: String) async throws -> Bool
+
   /// Folds the active direct conversation `conversationId` into `keptId`, another active direct
   /// conversation, and deletes it: its messages move with their unread count, its contact goes and
   /// its DID gets the closing advertise. Nothing goes to the peer. A contact merge does this to the

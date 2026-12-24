@@ -393,11 +393,11 @@ extension WebSocketManager {
     // Transport only: no row, no handler, and no ACK but by a delivery id
     let transportOnly = isAck || isNack || notFromMediator == nil
 
-    // A whistle link's frames do not feed the main connection's clock estimate
+    // A link's frames are read by its own clock estimate and do not feed the main connection's
     let receivedAt = envelope.receivedAt.map { sentAt in
       let now = wallClock.currentTimeMillis
-      return frame.origin == nil
-        ? clockOffset(of: frame.generation).adjust(sentAt, now: now) : min(sentAt, now)
+      return frame.origin?.onDeviceClock(sentAt, now: now)
+        ?? clockOffset(of: frame.generation).adjust(sentAt, now: now)
     }
     let frameDigest = FrameDigest.of(envelope.redeliveryKey)
 

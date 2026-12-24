@@ -4,6 +4,8 @@ public struct MessageSearchResult: Sendable, Hashable {
   public var conversationId: String
   public var conversationName: String
   public var conversationAvatarUrl: String?
+  /// The picture the chat list draws for the conversation.
+  public var conversationPicture: AttachmentImageRef?
   public var conversationType: ConversationType
   public var senderName: String
   public var senderId: String
@@ -21,12 +23,14 @@ public struct MessageSearchResult: Sendable, Hashable {
     senderId: String,
     messageContent: String,
     timestamp: Int64,
-    isFromCurrentUser: Bool
+    isFromCurrentUser: Bool,
+    conversationPicture: AttachmentImageRef? = nil
   ) {
     self.messageId = messageId
     self.conversationId = conversationId
     self.conversationName = conversationName
     self.conversationAvatarUrl = conversationAvatarUrl
+    self.conversationPicture = conversationPicture
     self.conversationType = conversationType
     self.senderName = senderName
     self.senderId = senderId

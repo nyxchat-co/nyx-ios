@@ -35,8 +35,10 @@ public struct PeopleSearchResult: View {
     } label: {
       HStack(spacing: .ui(16)) {
         AvatarImage(
-          seed: contact.displayName,
+          name: contact.displayName,
+          seed: contact.conversationId,
           imageURL: contact.avatarUrl.flatMap(URL.init(string:)),
+          picture: contact.picture,
           size: Self.avatarSize,
           cornerRadius: Self.avatarCornerRadius,
           contentDescription: contact.displayName
@@ -72,12 +74,14 @@ public struct PeopleSearchResult: View {
   VStack(spacing: .ui(30)) {
     PeopleSearchResult(
       contact: RecentContact(
-        userId: "1", displayName: "Ana Marić", avatarUrl: nil, lastContactedAt: 0),
+        userId: "1", conversationId: "chat-1", displayName: "Ana Marić", avatarUrl: nil,
+        lastContactedAt: 0),
       searchQuery: "mar"
     ) { _ in }
     PeopleSearchResult(
       contact: RecentContact(
-        userId: "2", displayName: "Marko Petrović", avatarUrl: nil, lastContactedAt: 0),
+        userId: "2", conversationId: "chat-2", displayName: "Marko Petrović", avatarUrl: nil,
+        lastContactedAt: 0),
       searchQuery: "mar"
     ) { _ in }
   }

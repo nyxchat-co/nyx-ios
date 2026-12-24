@@ -80,7 +80,9 @@ enum ChatsTestData {
   }
 
   static func contact(_ userId: String, _ displayName: String) -> RecentContact {
-    RecentContact(userId: userId, displayName: displayName, avatarUrl: nil, lastContactedAt: now)
+    RecentContact(
+      userId: userId, conversationId: "chat-\(userId)", displayName: displayName, avatarUrl: nil,
+      lastContactedAt: now)
   }
 
   static func searchResult(_ messageId: String, in conversationId: String) -> MessageSearchResult {
