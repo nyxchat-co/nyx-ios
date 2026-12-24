@@ -83,6 +83,39 @@ struct PayIssueTransportTests {
     #expect(second.requests.isEmpty == (reply != .unreachable))
   }
 
+  @Test("the slot count is asked with the purchase alone, on both routes")
+  func slotCountRequest() throws {
+    #expect(TorPayRoute.path(of: .familySlotCount) == "/pay/v1/family/slots/count")
+    #expect(PayHttpRequest(endpoint: .familySlotCount, body: nil).method == "POST")
+    #expect(
+      ClearnetPayRoute.url(
+        of: .familySlotCount, mediatorOrigin: nil, issuerOrigin: "https://i.example")?
+        .absoluteString == "https://i.example/v1/family/slots/count")
+    let body = try FamilySlots.body(
+      credential: PayCredential(kind: "apple", value: "JWS"), codes: nil)
+    #expect(
+      String(decoding: body, as: UTF8.self) == #"{"credential":{"kind":"apple","value":"JWS"}}"#)
+  }
+
+  @Test(
+    "only a 200 with a number is a slot count, and only a dead route tries the next",
+    arguments: [
+      (ScriptedRoute.Step.respond(200, #"{"slots":3}"#), Int?.some(3)), (.respond(404, ""), nil),
+      (.respond(400, #"{"error":"bad_request"}"#), nil),
+      (.respond(403, #"{"error":"not_entitled"}"#), nil),
+      (.respond(429, #"{"error":"rate_limited"}"#), nil),
+      (.respond(503, #"{"error":"unavailable"}"#), nil), (.respond(200, "<html>"), nil),
+      (.fail, 1),
+    ])
+  func slotCountReply(step: ScriptedRoute.Step, count: Int?) async throws {
+    let routes = [
+      ScriptedRoute([], slotCount: { step }),
+      ScriptedRoute([], slotCount: { .respond(200, #"{"slots":1}"#) }),
+    ]
+
+    #expect(try await PayIssueTransport(routes: { routes }).familySlotCount(Data()) == count)
+  }
+
   @Test("no route is unavailable")
   func noRoute() async throws {
     let reply = try await PayIssueTransport(routes: { [ScriptedRoute([.fail])] }).issue(

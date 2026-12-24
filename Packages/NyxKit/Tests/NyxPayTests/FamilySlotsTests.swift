@@ -22,8 +22,11 @@ struct FamilySlotsTests {
     route = ScriptedRoute([])
   }
 
-  private func slots(_ steps: [ScriptedRoute.Step]) -> (FamilySlots, ScriptedRoute) {
-    let route = ScriptedRoute(steps)
+  private func slots(
+    _ steps: [ScriptedRoute.Step],
+    slotCount: @escaping @Sendable () -> ScriptedRoute.Step = { .fail }
+  ) -> (FamilySlots, ScriptedRoute) {
+    let route = ScriptedRoute(steps, slotCount: slotCount)
     let slots = FamilySlots(
       store: wallet.store, transport: PayIssueTransport(routes: { [route] }),
       familyCredential: { [credential] in credential.withLock { $0 } }, preferences: preferences,
@@ -74,6 +77,44 @@ struct FamilySlotsTests {
 
     _ = await slots.reset()
     #expect(await slots.add(confirmed: false) == .done(["code-2"]))
+  }
+
+  @Test("the issuer's count decides over what this phone remembers")
+  func countDecides() async throws {
+    let held = OSAllocatedUnfairLock(initialState: 2)
+    let (slots, _) = slots(Array(repeating: Self.ok, count: 3)) {
+      .respond(200, "{\"slots\":\(held.withLock { $0 })}")
+    }
+    _ = await slots.add(confirmed: true)
+    // An old phone, and another one made a code since
+    #expect(await !slots.knowsAll())
+    #expect(await slots.add(confirmed: false) == .unconfirmed)
+
+    held.withLock { $0 = 1 }
+    #expect(await slots.add(confirmed: false) == .done(["code-0", "code-1"]))
+
+    // Lost here, and nothing to cancel
+    try await wallet.store.dropCodes(kind: "slot")
+    held.withLock { $0 = 0 }
+    #expect(await slots.add(confirmed: false) == .done(["code-2"]))
+  }
+
+  @Test("a count that does not come leaves the decision to what this phone remembers")
+  func silentCount() async {
+    let slots = FamilySlots(
+      store: wallet.store, transport: PayIssueTransport(routes: { [SilentRoute()] }),
+      familyCredential: { PayCredential(kind: "apple", value: "JWS") }, preferences: preferences,
+      countWait: .milliseconds(1))
+    slots.boughtFirst()
+
+    #expect(await slots.knowsAll())
+  }
+
+  private struct SilentRoute: PayRoute {
+    func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
+      try await Task.sleep(for: .seconds(600))
+      throw CancellationError()
+    }
   }
 
   @Test("a restored list is not known to be whole until the issuer took a set from here")

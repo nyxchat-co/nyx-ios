@@ -124,17 +124,24 @@ final class ScriptedRoute: PayRoute {
   private let state = OSAllocatedUnfairLock(
     initialState: (steps: [Step](), requests: [PayHttpRequest]()))
 
-  init(_ steps: [Step]) {
+  /// What a question for the number of family slots gets; it is not among `requests`.
+  private let slotCount: @Sendable () -> Step
+
+  init(_ steps: [Step], slotCount: @escaping @Sendable () -> Step = { .fail }) {
+    self.slotCount = slotCount
     state.withLock { $0.steps = steps }
   }
 
   var requests: [PayHttpRequest] { state.withLock { $0.requests } }
 
   func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
-    let step = state.withLock { state -> Step in
-      state.requests.append(request)
-      return state.steps.isEmpty ? .fail : state.steps.removeFirst()
-    }
+    let step =
+      request.endpoint == .familySlotCount
+      ? slotCount()
+      : state.withLock { state -> Step in
+        state.requests.append(request)
+        return state.steps.isEmpty ? .fail : state.steps.removeFirst()
+      }
     switch step {
     case .respond(let status, let body):
       return PayHttpResponse(status: status, body: Data(body.utf8))

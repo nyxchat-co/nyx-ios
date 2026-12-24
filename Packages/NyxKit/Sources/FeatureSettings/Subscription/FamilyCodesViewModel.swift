@@ -71,7 +71,10 @@ public final class FamilyCodesViewModel: BaseViewModel {
   }
 
   public func onRemoveClicked(_ code: String) {
+    guard !state.isBusy else { return }
+    state.isBusy = true
     launchWithErrorHandling { [self] in
+      defer { state.isBusy = false }
       state.removingCancelsOthers = !(await service.knowsAll())
       state.removing = code
     }
