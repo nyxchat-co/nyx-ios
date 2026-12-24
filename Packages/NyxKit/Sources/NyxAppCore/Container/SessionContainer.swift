@@ -215,7 +215,13 @@ public final class SessionContainer: Sendable {
     }
   }
   var recentContactsRepository: RecentContactsRepositoryImpl {
-    single { RecentContactsRepositoryImpl(conversationStore: conversationStore) }
+    single {
+      RecentContactsRepositoryImpl(
+        conversationStore: conversationStore,
+        memberLooks: { [unowned self] in
+          (try? await groupRepository.getMemberLooks(groupId: $0)) ?? [:]
+        })
+    }
   }
   var groupRepository: GroupRepositoryImpl {
     single {
@@ -338,11 +344,14 @@ public final class SessionContainer: Sendable {
                 conversationId: conversationId, leftovers: leftovers, withdrawNotifications: true)
             }
           },
-          leaveGroup: { [unowned self] groupId, erase in
-            _ = await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase)
+          leaveGroup: { [unowned self] groupId, erase, heard in
+            try await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase, heard: heard)
+              .retryUnlessRefused()
           },
-          removeMember: { [unowned self] groupId, memberDid in
-            _ = await groupRepository.removeMember(groupId: groupId, memberGroupDid: memberDid)
+          removeMember: { [unowned self] groupId, memberDid, heard in
+            try await groupRepository.removeMember(
+              groupId: groupId, memberGroupDid: memberDid, heard: heard
+            ).retryUnlessRefused()
           },
           storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
             guard let conversation = try await messageRepository.getConversationById(conversationId)
@@ -833,7 +842,10 @@ public final class SessionContainer: Sendable {
         mediatorRoutingRepository: mediatorRoutingRepository,
         webSocketRepository: app.webSocketRepository,
         pushRegistration: app.pushRegistrar,
-        mailboxRegistry: mailboxRepository)
+        mailboxRegistry: mailboxRepository,
+        mainSocketDemandChanged: { [unowned app] in
+          try? await app.webSocketInitializer.mainSocketDemandChanged()
+        })
     }
   }
   /// The account delete: the mediator first, then this phone, which opens Welcome with no note.
@@ -894,8 +906,8 @@ public final class SessionContainer: Sendable {
       DidRebindRepositoryImpl(
         naviaRepository: app.naviaRepository, conversationStore: conversationStore,
         messageStore: messageStore, contactStore: contactStore,
-        groupMemberStore: groupMemberStore, mediatorDidRepository: app.mediatorDidRepository,
-        mediatorDID: app.mediatorDID,
+        groupMemberStore: groupMemberStore, groupInviteStore: groupInviteStore,
+        mediatorDidRepository: app.mediatorDidRepository, mediatorDID: app.mediatorDID,
         forgetMarks: { [unowned self] did in
           try? await PayStore(database: database).forgetFunded(did: did)
         },

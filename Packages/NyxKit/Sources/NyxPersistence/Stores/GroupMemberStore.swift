@@ -522,6 +522,30 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
+  /// For each DID of `groupId` that a member moved to, the DID the member first had: the end of
+  /// the move chain, read back. One query for the whole list; a DID that never moved is not in it.
+  public func firstDids(groupId: String) async throws -> [String: String] {
+    try await database.read { db in
+      let moves = try Row.fetchAll(
+        db, sql: "SELECT from_did, to_did FROM group_member_moves WHERE group_id = :groupId",
+        arguments: ["groupId": groupId])
+      let previous = Dictionary(
+        moves.map { ($0["to_did"] as String, $0["from_did"] as String) },
+        uniquingKeysWith: { first, _ in first })
+      var first: [String: String] = [:]
+      for did in previous.keys {
+        var current = did
+        // A chain is never longer than the moves there are; the bound only ends a loop in bad data
+        for _ in 0..<previous.count {
+          guard let before = previous[current] else { break }
+          current = before
+        }
+        first[did] = current
+      }
+      return first
+    }
+  }
+
   /// The DID `did` stands for now: the one a member who moved went to, followed through every
   /// move; `did` itself for anybody else.
   public func currentDidOf(groupId: String, did: String) async throws -> String {

@@ -190,6 +190,8 @@ struct CallRouteMenu: View {
 struct CallAvatar: View {
   @Environment(\.nyxTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let name: String
+  /// The id of the chat the call is in, which colours the generated avatar.
   let seed: String
   let picture: AttachmentImageRef?
   let rings: Bool
@@ -205,7 +207,8 @@ struct CallAvatar: View {
   private static let ringCount = 3
   private static let stillAlphas: [Double] = [0.18, 0.12, 0.07]
 
-  init(seed: String, picture: AttachmentImageRef?, rings: Bool) {
+  init(name: String, seed: String, picture: AttachmentImageRef?, rings: Bool) {
+    self.name = name
     self.seed = seed
     self.picture = picture
     self.rings = rings
@@ -214,7 +217,7 @@ struct CallAvatar: View {
 
   var body: some View {
     AvatarImage(
-      seed: seed, picture: picture, size: Self.size, cornerRadius: Self.size / 2,
+      name: name, seed: seed, picture: picture, size: Self.size, cornerRadius: Self.size / 2,
       contentDescription: nil
     )
     .overlay {

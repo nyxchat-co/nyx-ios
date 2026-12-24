@@ -21,7 +21,7 @@ struct ReceiveDidAttributesReaderTests {
   static let peerDID = "did:peer:2.Ez6LSpeerDid"
   static let groupID = "group-1"
   static let now: Int64 = 10_000_000_000
-  static let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+  static let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
 
   let storage: TestDatabase
   let reader: ReceiveDidAttributesReader

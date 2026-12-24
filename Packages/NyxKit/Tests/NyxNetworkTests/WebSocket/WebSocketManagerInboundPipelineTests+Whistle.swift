@@ -32,11 +32,14 @@ extension WebSocketManagerInboundPipelineTests {
 
     let whistleDid: String
     let isMailbox: Bool
+    private let clockLead: Int64
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(whistleDid: String, isMailbox: Bool = false) {
+    /// `clockLead` is how far this link has the device's clock ahead of the mediator's.
+    init(whistleDid: String, isMailbox: Bool = false, clockLead: Int64 = 0) {
       self.whistleDid = whistleDid
       self.isMailbox = isMailbox
+      self.clockLead = clockLead
     }
 
     var acks: [String] { state.withLock { $0.acks } }
@@ -46,6 +49,8 @@ extension WebSocketManagerInboundPipelineTests {
     func isRetired() -> Bool { state.withLock { $0.retired } }
 
     func ack(target: String) { state.withLock { $0.acks.append(target) } }
+
+    func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64 { receivedAt + clockLead }
   }
 
   /// A manager whose Navia knows `whistleDID` and `otherWhistleDID` as whistle accounts.
@@ -263,7 +268,7 @@ extension WebSocketManagerInboundPipelineTests {
 
   // MARK: - The main connection's clock
 
-  @Test("a link frame's received_at stays off the main connection's clock estimate")
+  @Test("a link frame's received_at is moved by its own link's clock, not the main connection's")
   func linkFrameLeavesTheMainClockAlone() async throws {
     // Given - this device runs 2 minutes ahead of the mediator, as the main connection's upgrade
     // reply said
@@ -271,7 +276,7 @@ extension WebSocketManagerInboundPipelineTests {
     fixture.navia.registerWhistleDids([Self.whistleDID])
     let (manager, seen) = seeingManager()
     manager.clockOffset(of: 0).seed(serverTime: now - 120_000, now: now)
-    let origin = FakeOrigin(whistleDid: Self.whistleDID)
+    let origin = FakeOrigin(whistleDid: Self.whistleDID, clockLead: 5_000)
     let linkSentAt = now - 30_000
     let mainSentAt = now - 3 * 60 * 60 * 1_000
 
@@ -286,8 +291,8 @@ extension WebSocketManagerInboundPipelineTests {
         "d-main", frame("main-clock", Inbound.message("m-main")), receivedAt: mainSentAt))
     try await waitForIdle(manager)
 
-    // Then - the link frame was not moved by the main offset, and did not lower it
+    // Then - the link frame was moved by the link's offset, and did not lower the main one
     let stamps = try seen.events.map { try JSONObject(parsing: $0).optLong("received_at") }
-    #expect(stamps == [linkSentAt, mainSentAt + 120_000])
+    #expect(stamps == [linkSentAt + 5_000, mainSentAt + 120_000])
   }
 }

@@ -334,6 +334,12 @@ struct CallScreen: View {
     state.remoteScreenSharing ? .whole : .fill
   }
 
+  /// What colours the caller's avatar. An unnamed call, as on a locked phone, takes no seed: the
+  /// colour of a chat would say whose call it is.
+  static func avatarSeed(_ state: CallState) -> String {
+    state.isNamed ? state.peer?.conversationID ?? "" : ""
+  }
+
   private func showsVideo(_ state: CallState) -> Bool {
     isVideoCall(state) && model.remoteVideoLive
   }
@@ -341,8 +347,11 @@ struct CallScreen: View {
   private func audioLayout(_ state: CallState) -> some View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
-        CallAvatar(seed: Self.title(state), picture: Self.picture(state), rings: rings(state))
-          .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
+        CallAvatar(
+          name: Self.title(state), seed: Self.avatarSeed(state),
+          picture: Self.picture(state), rings: rings(state)
+        )
+        .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
         nameAndStatus(state).padding(.top, CallAvatar.reach + 16)
         Spacer(minLength: 0)
         controls(state)

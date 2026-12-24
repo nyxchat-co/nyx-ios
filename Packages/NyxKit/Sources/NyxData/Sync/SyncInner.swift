@@ -11,16 +11,20 @@ enum SyncInner {
   static func of(envelope: String, createdTime: Int64) -> JSONObject? {
     guard let document = try? JSONObject(parsing: envelope),
       let id = document.optNonEmptyString("id"), let type = document.optNonEmptyString("type"),
-      let body = document.opt("body")
+      let text = text(of: document)
     else { return nil }
-    let text: String
-    switch body {
-    case .string(let value): text = value
-    case .object(let object): text = object.serialized() ?? ""
-    case .array(let array): text = array.serialized() ?? ""
-    default: return nil
-    }
     return inner(id: id, type: type, body: text, createdTime: createdTime)
+  }
+
+  /// The `body` of `message` as text. Android 1.0.0 sends a control frame's body as the object
+  /// itself, in an inner message too.
+  static func text(of message: JSONObject) -> String? {
+    switch message.opt("body") {
+    case .string(let value): value
+    case .object(let object): object.serialized()
+    case .array(let array): array.serialized()
+    default: nil
+    }
   }
 
   static func inner(id: String, type: String, body: String, createdTime: Int64) -> JSONObject {
@@ -37,7 +41,7 @@ enum SyncInner {
     _ inner: JSONObject, from: String, to: [String], receivedAt: Int64
   ) -> String? {
     guard let id = inner.optNonEmptyString("id"), let type = inner.optNonEmptyString("type"),
-      case .string(let body)? = inner.opt("body")
+      let body = text(of: inner)
     else { return nil }
     let document = InboundMessageJson.build(
       id: id, type: type, from: from, to: to, body: body, receivedAt: receivedAt,

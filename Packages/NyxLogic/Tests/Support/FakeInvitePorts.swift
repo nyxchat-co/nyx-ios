@@ -33,6 +33,7 @@ public final class FakeInviteRepository: InviteRepository {
     case pendingInviteDids
     case parkMerge(ourDid: String, peerDid: String, oldChatId: String, mends: Bool)
     case sweepExpiredInvites
+    case dropUnansweredInvites(since: Int64)
     case storePendingInvitation(ConnectionInvitation)
     case observePendingInvitations
     case removePendingInvitation(inviteId: String, senderDid: String)
@@ -81,6 +82,10 @@ public final class FakeInviteRepository: InviteRepository {
       @Sendable (_ ourDid: String, _ peerDid: String, _ oldChatId: String) async -> Bool =
         { _, _, _ in false }
     public var sweepExpiredInvites: @Sendable () async throws -> Void = {}
+    public var dropUnansweredInvites:
+      @Sendable (_ since: Int64, _ receivedOn: (String) -> Bool) async throws -> [String] = {
+        _, _ in []
+      }
     /// Unstubbed, the invitation is kept in `pendingInvitations` unless one with its invite id and
     /// sender is there already.
     public var storePendingInvitation: (@Sendable (ConnectionInvitation) async throws -> Bool)? =
@@ -201,6 +206,13 @@ public final class FakeInviteRepository: InviteRepository {
       .parkMerge(ourDid: ourDid, peerDid: peerDid, oldChatId: oldChatId, mends: mends),
       \.parkMerge)(
         ourDid, peerDid, oldChatId)
+  }
+
+  public func dropUnansweredInvites(since: Int64, receivedOn: @Sendable (String) -> Bool)
+    async throws -> [String]
+  {
+    try await state.record(.dropUnansweredInvites(since: since), \.dropUnansweredInvites)(
+      since, receivedOn)
   }
 
   public func sweepExpiredInvites() async throws {

@@ -160,6 +160,7 @@ final class WhistleLink: Sendable {
   private let wallClock: any NyxClock
   private let restoreCount: @Sendable () async -> Int?
   private let onFrame: @Sendable () -> Void
+  private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
   private let randomUnit: @Sendable () -> Double
   private let log: NyxLog
 
@@ -206,6 +207,7 @@ final class WhistleLink: Sendable {
     wallClock: any NyxClock,
     restoreCount: @escaping @Sendable () async -> Int? = { nil },
     onFrame: @escaping @Sendable () -> Void = {},
+    onQuiet: @escaping @Sendable (_ authenticatedAt: Int64) -> Void = { _ in },
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog = NyxLog(.whistles)
   ) {
@@ -225,6 +227,7 @@ final class WhistleLink: Sendable {
     self.wallClock = wallClock
     self.restoreCount = restoreCount
     self.onFrame = onFrame
+    self.onQuiet = onQuiet
     self.randomUnit = randomUnit
     self.log = log
   }
@@ -717,7 +720,7 @@ final class WhistleLink: Sendable {
       warn("A link upgrade named no time: no frame is stamped, and the link ends")
       return .failed
     }
-    live.setMediatorTime(time)
+    live.setMediatorTime(time, on: wallClock)
     let established: Bool
     do {
       established = try await navia.linkEstablished(whistleDid, kind: kind)
@@ -772,6 +775,7 @@ final class WhistleLink: Sendable {
           idleArmed = true
           timer.arm(kind.idleClose)
         } else {
+          onQuiet(live.authenticatedAt)
           break loop
         }
       case .closed:
@@ -810,7 +814,7 @@ final class WhistleLink: Sendable {
           break loop
         }
         if handled && !live.isAuthenticated {
-          live.markAuthenticated()
+          live.markAuthenticated(at: wallClock.currentTimeMillis)
           flags.withLock { $0.demand = false }
           linkState.set(isDraining ? .draining : .authenticated)
           do {

@@ -33,7 +33,8 @@ struct GetRecentContactsUseCaseTests {
   private func contact(_ userId: String, _ name: String, _ lastContactedAt: Int64) -> RecentContact
   {
     RecentContact(
-      userId: userId, displayName: name, avatarUrl: nil, lastContactedAt: lastContactedAt)
+      userId: userId, conversationId: "chat-\(userId)", displayName: name, avatarUrl: nil,
+      lastContactedAt: lastContactedAt)
   }
 
   @Test("successful retrieval returns flow of recent contacts")

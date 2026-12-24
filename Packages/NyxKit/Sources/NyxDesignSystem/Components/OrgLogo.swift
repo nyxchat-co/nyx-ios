@@ -25,8 +25,8 @@ public func orgInitials(_ name: String) -> String {
   return letters.isEmpty ? "?" : letters.prefix(2).joined()
 }
 
-/// An organisation's logo, falling back to its initials, inside the glass ring of
-/// `GlassButton` (`AvatarRing`).
+/// An organisation's logo, falling back to its initials, in an `AvatarTile` that draws a hairline
+/// inside the edge of the logo.
 ///
 /// Not `AvatarImage`, which takes initials from a person's name: a logo is artwork the
 /// organisation supplies, and its fallback is `titleMedium` initials in `onContent`. The initials show while the logo loads and for good when it has
@@ -54,7 +54,6 @@ public struct OrgLogo: View {
   let size: CGFloat
   let cornerRadius: CGFloat
   let contentDescription: String?
-  let onList: Bool
 
   @State private var loadedURL: URL?
 
@@ -63,16 +62,14 @@ public struct OrgLogo: View {
     name: String,
     logoURL: URL?,
     size: CGFloat = NyxDimensions.orgLogoSize,
-    cornerRadius: CGFloat = NyxDimensions.cornerRadiusXLarge,
-    onList: Bool = false
+    cornerRadius: CGFloat = NyxDimensions.cornerRadiusXLarge
   ) {
     self.init(
       name: name,
       logoURL: logoURL,
       size: size,
       cornerRadius: cornerRadius,
-      contentDescription: L10n.string(.contentDescOrgLogo, name),
-      onList: onList
+      contentDescription: L10n.string(.contentDescOrgLogo, name)
     )
   }
 
@@ -82,26 +79,26 @@ public struct OrgLogo: View {
     logoURL: URL?,
     size: CGFloat = NyxDimensions.orgLogoSize,
     cornerRadius: CGFloat = NyxDimensions.cornerRadiusXLarge,
-    contentDescription: String?,
-    onList: Bool = false
+    contentDescription: String?
   ) {
     self.name = name
     self.logoURL = logoURL
     self.size = size
     self.cornerRadius = cornerRadius
     self.contentDescription = contentDescription
-    self.onList = onList
   }
 
   public var body: some View {
-    AvatarRing(size: size, cornerRadius: cornerRadius, onList: onList) { inner in
+    AvatarTile(
+      size: size, cornerRadius: cornerRadius, hasPhoto: logoURL != nil && loadedURL == logoURL
+    ) {
       ZStack {
         if logoURL == nil || loadedURL != logoURL {
           Text(orgInitials(name))
             .nyxTextStyle(ComponentTextStyles.orgInitials)
         }
         if let logoURL {
-          RemoteImage(url: logoURL, size: inner, label: contentDescription) { loaded in
+          RemoteImage(url: logoURL, size: size, label: contentDescription) { loaded in
             loadedURL = loaded ? logoURL : nil
           }
         }

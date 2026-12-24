@@ -3,11 +3,8 @@ import Testing
 
 @testable import NyxDesignSystem
 
-/// `AvatarInitials` against values worked out by hand from `AvatarImage.kt`, as a device runs it,
-/// and Java's `String.hashCode` against values Java gives.
+/// `AvatarInitials` against values worked out by hand from `AvatarImage.kt`, as a device runs it.
 struct AvatarInitialsTests {
-  private let avatarPalette = NyxPalette.dark.avatarPalette
-
   @Test("a blank name, or one without a letter, is a question mark")
   func noLetters() {
     #expect(AvatarInitials.initials(for: "") == "?")
@@ -77,46 +74,6 @@ struct AvatarInitialsTests {
   func uppercasing() {
     #expect(AvatarInitials.initials(for: "ßen") == "SS")
     #expect(AvatarInitials.initials(for: "ßen ana") == "SSA")
-  }
-
-  @Test("Java's String.hashCode, in 32-bit arithmetic over UTF-16")
-  func javaHashCode() {
-    #expect(AvatarInitials.javaHashCode("") == 0)
-    #expect(AvatarInitials.javaHashCode("a") == 97)
-    #expect(AvatarInitials.javaHashCode("hello") == 99_162_322)
-    #expect(AvatarInitials.javaHashCode("polygenelubricants") == Int32.min)
-    #expect(AvatarInitials.javaHashCode("日本") == 835_047)
-    #expect(AvatarInitials.javaHashCode("Ana Marić") == -1_906_056_688)
-  }
-
-  @Test("the seed's hash, as a magnitude, modulo 12 picks the background")
-  func seedColor() {
-    let argb = { (seed: String) in AvatarInitials.backgroundColor(for: seed, in: avatarPalette).argb
-    }
-    #expect(argb("") == 0xFF3D_5C93)
-    #expect(argb("a") == 0xFF2F_4087)
-    #expect(argb("hello") == 0xFF2F_3D55)
-    #expect(argb("日本") == 0xFF34_594D)
-    #expect(argb("Ana Marić") == 0xFF5E_4A2A)
-    #expect(argb("Bob Smith") == 0xFF3D_5C93)
-  }
-
-  @Test("a seed hashing to Int.MIN_VALUE, which crashes Android, picks the colour at 8")
-  func minimumHash() {
-    #expect(
-      AvatarInitials.backgroundColor(for: "polygenelubricants", in: avatarPalette).argb
-        == 0xFF55_3D2F)
-  }
-
-  @Test("the backgrounds are AvatarImage.kt's twelve, in order, in both palettes")
-  func backgrounds() {
-    #expect(NyxPalette.light.avatarPalette == avatarPalette)
-    #expect(
-      avatarPalette.map(\.argb) == [
-        0xFF3D_5C93, 0xFF2F_4087, 0xFF80_2F45, 0xFF34_594D, 0xFF5E_4A2A, 0xFF41_522E,
-        0xFF52_2E41, 0xFF2E_4152, 0xFF55_3D2F, 0xFF3D_552F, 0xFF2F_3D55, 0xFF55_2F3D,
-      ]
-    )
   }
 }
 

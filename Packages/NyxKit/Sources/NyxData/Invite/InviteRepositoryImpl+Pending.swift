@@ -90,14 +90,17 @@ extension InviteRepositoryImpl {
       folding: conversationId, keeping: oldChatId, mends: pending.mergeMends) ?? conversationId
   }
 
-  /// The QR codes this device still shows and never exported. A `contact-confirm` proves that its
-  /// sender read one of them off this screen.
+  /// The QR codes still in their 24 hours, or with an accept still to be finished, that were never
+  /// exported. A `contact-confirm` proves that its sender read one of them
+  /// off this screen.
   public func shownCodes() async -> [ShownCode] {
     let now = clock.currentTimeMillis
     var shown: [ShownCode] = []
     for entry in (try? await possiblyLiveIndexEntries(now: now, .onDemand)) ?? [] {
       guard case .success(let record) = (try? await readPendingConnection(entry.nonce, .onDemand)),
-        let pending = record, !pending.isCode, !pending.exported, pending.isLive(now: now)
+        let pending = record, !pending.isCode, !pending.exported,
+        now - pending.createdAt <= AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+          || pending.hasLiveAccept(now: now)
       else { continue }
       shown.append(ShownCode(nonce: pending.nonce, did: pending.myPairwiseDid))
     }
@@ -147,13 +150,13 @@ extension InviteRepositoryImpl {
   }
 
   /// The index entries whose record may still be live (`PendingConnection.isLive(now:)`), by the
-  /// index timestamp alone. An accept is recorded only while its QR code is unexpired, so a record
+  /// index timestamp alone. An accept is recorded only while its record is unexpired, so a record
   /// whose entry is older than both TTLs together cannot hold a live accept either.
   func possiblyLiveIndexEntries(now: Int64, _ mode: NaviaMode) async throws -> [(
     nonce: String, createdAt: Int64
   )] {
     let bound =
-      AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+      AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
       + AppConstants.Invite.unconfirmedAcceptTTL.wholeMilliseconds
     return try await readPendingIndex(mode).filter { now - $0.createdAt <= bound }
   }
@@ -226,7 +229,7 @@ extension InviteRepositoryImpl {
     }
   }
 
-  /// Removes every pending connection older than the TTL, along with its index entry, except one
+  /// Removes every pending connection past its time, along with its index entry, except one
   /// holding an accept that can still be finished (`PendingConnection.hasLiveAccept(now:)`): that
   /// scanner may already be live, and `resumeUnconfirmedAccepts` still needs the record. A record
   /// whose read fails is kept too, since it may hold such an accept; a later sweep judges it.
@@ -236,7 +239,7 @@ extension InviteRepositoryImpl {
   /// holding a pairwise DID.
   ///
   /// Skipped while an accept runs. The sweep reads a record, then deletes it; an accept recorded
-  /// on it in between (one that passed its expiry check just before the TTL) would be deleted
+  /// on it in between (one that passed its expiry check just in time) would be deleted
   /// with it, and never resumed. The next sweep takes it instead.
   ///
   /// Each removed offer's DID goes to `MediatorAdvertising.advertiseLater(_:)`, which sends the
@@ -256,7 +259,7 @@ extension InviteRepositoryImpl {
       let entries = try await readPendingIndex(.onDemand)
       if entries.isEmpty { return }
 
-      let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+      let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
       let pastTtl = entries.filter { now - $0.createdAt > ttl }
       let live = entries.filter { now - $0.createdAt <= ttl }
       if pastTtl.isEmpty { return }
@@ -268,10 +271,7 @@ extension InviteRepositoryImpl {
         let keep: Bool
         switch try await readPendingConnection(entry.nonce, .onDemand) {
         case .success(let pending):
-          // A word code lives by its own expiry, past the 24 hours of a QR code
-          keep =
-            pending?.hasLiveAccept(now: now) == true
-            || (pending?.isCode == true && !(pending?.isExpired(now: now) ?? true))
+          keep = pending?.isLive(now: now) == true
           if !keep, let pending { expiredDids.append(pending.myPairwiseDid) }
         case .failure:
           keep = true
@@ -282,6 +282,7 @@ extension InviteRepositoryImpl {
 
       for entry in expired {
         _ = try await remove(entry.nonce, .onDemand)
+        await dropAnsweredInvitations(entry.nonce)
       }
       try await writePendingIndex(live + kept, .onDemand)
       log.debug("Swept \(expired.count) expired pending connection(s)")
@@ -298,6 +299,27 @@ extension InviteRepositoryImpl {
     }
   }
 
+  public func dropUnansweredInvites(since: Int64, receivedOn: @Sendable (String) -> Bool)
+    async throws -> [String]
+  {
+    guard acceptLock.tryLock() else { return [] }
+    defer { acceptLock.unlock() }
+    let requested = Set(try await pendingInvitationStore.getAll().map(\.inviteId))
+    var dropped: [String] = []
+    for entry in try await possiblyLiveIndexEntries(now: clock.currentTimeMillis, .onDemand) {
+      guard case .success(let read) = try await readPendingConnection(entry.nonce, .onDemand),
+        let pending = read, pending.answeredUntil < since, pending.acceptedSenderDid == nil,
+        !requested.contains(pending.nonce), receivedOn(pending.myPairwiseDid),
+        case .success = try await removePendingConnection(entry.nonce, .onDemand)
+      else { continue }
+      dropped.append(pending.myPairwiseDid)
+      if let mailboxCloser, await mailboxCloser.isOpenMailbox(pending.myPairwiseDid) {
+        Task { await mailboxCloser.closeMailbox(ourDid: pending.myPairwiseDid, peerDids: []) }
+      }
+    }
+    return dropped
+  }
+
   public func storePendingInvitation(_ invitation: ConnectionInvitation) async throws -> Bool {
     try await pendingInvitationStore.insert(
       PendingInvitationRecord(
@@ -306,16 +328,27 @@ extension InviteRepositoryImpl {
         receivedAt: invitation.timestamp)) != -1
   }
 
+  /// Drops each stored invitation whose record is gone or past its time; one whose record could not
+  /// be read stays.
+  private func dropUnanswerableInvitations() async throws {
+    let now = clock.currentTimeMillis
+    for row in try await pendingInvitationStore.getAll() {
+      guard case .success(let pending) = try await readPendingConnection(row.inviteId, .onDemand)
+      else { continue }
+      if pending?.isExpiredFor(row.senderDid, now: now) ?? true {
+        _ = try await pendingInvitationStore.delete(
+          inviteId: row.inviteId, senderDid: row.senderDid)
+      }
+    }
+  }
+
   public func observePendingInvitations() -> AsyncThrowingStream<[ConnectionInvitation], any Error>
   {
     let store = pendingInvitationStore
-    let clock = clock
     return AsyncThrowingStream { continuation in
       let reading = Task {
         do {
-          // A row older than the pending connection it matched can no longer be accepted.
-          _ = try await store.deleteReceivedBefore(
-            clock.currentTimeMillis - AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds)
+          try await self.dropUnanswerableInvitations()
           for try await rows in store.observeAll() {
             var invitations: [ConnectionInvitation] = []
             for row in rows {

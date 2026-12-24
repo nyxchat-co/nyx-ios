@@ -48,9 +48,34 @@ struct NyxPaletteTests {
     #expect(dark.paper.argb == 0xFFFF_FFFF)
     #expect(
       argbs(dark.avatarPalette) == [
-        0xFF3D_5C93, 0xFF2F_4087, 0xFF80_2F45, 0xFF34_594D, 0xFF5E_4A2A, 0xFF41_522E,
-        0xFF52_2E41, 0xFF2E_4152, 0xFF55_3D2F, 0xFF3D_552F, 0xFF2F_3D55, 0xFF55_2F3D,
+        0xFF4A_6FB0, 0xFF2F_4087,
+        0xFF53_6AC2, 0xFF52_2E41,
+        0xFFB2_4F68, 0xFF55_2F3D,
+        0xFF4D_796B, 0xFF2E_4152,
+        0xFF84_6C45, 0xFF55_3D2F,
+        0xFF62_774B, 0xFF34_594D,
+        0xFF91_637A, 0xFF2F_3D55,
+        0xFF5B_7389, 0xFF3D_5C93,
       ])
+  }
+
+  @Test("white initials read on every gradient of the avatar palette across the whole tile")
+  func initialsOnAvatarGradients() {
+    let colors = dark.avatarPalette
+    #expect(colors.count == 16)
+    for pair in 0..<(colors.count / 2) {
+      for step in 0...16 {
+        let t = Double(step) / 16
+        let (a, b) = (colors[2 * pair], colors[2 * pair + 1])
+        func channel(_ from: UInt8, _ to: UInt8) -> UInt32 {
+          UInt32((Double(from) + (Double(to) - Double(from)) * t).rounded())
+        }
+        let mixed = NyxColor(
+          argb: 0xFF00_0000 | channel(a.red, b.red) << 16 | channel(a.green, b.green) << 8
+            | channel(a.blue, b.blue))
+        Self.expectContrast("pair \(pair) at \(step)/16", dark.onAvatar, on: mixed, atLeast: 4.5)
+      }
+    }
   }
 
   @Test("the two palettes are told apart by what a person sees")
@@ -123,6 +148,7 @@ struct NyxPaletteTests {
     #expect(dark.onMedia == light.onMedia)
     #expect(dark.paper == light.paper)
     #expect(dark.avatarPalette == light.avatarPalette)
+    #expect(dark.onAvatar == light.onAvatar)
   }
 
   private static func expectContrast(

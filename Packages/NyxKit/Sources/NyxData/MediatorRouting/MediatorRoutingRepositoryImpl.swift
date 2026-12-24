@@ -82,7 +82,7 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
   public func agedOutPendingDids() async throws -> [String] {
     let now = clock.currentTimeMillis
     let window =
-      AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+      AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
       + AppConstants.Mediator.attributePurge.wholeMilliseconds
     let dids = try await directConversations()
       .filter { $0.status == .pending && !Self.canStillReceive($0, now: now) }
@@ -113,9 +113,9 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
 
   /// ACTIVE always; CLOSED never; PENDING only while the inviter can still accept.
   ///
-  /// A PENDING DIRECT row is the scanner waiting for INVITE-ACCEPT. The inviter refuses a nonce
-  /// older than `AppConstants.Invite.pendingConnectionTTL`, counted from when it generated the QR
-  /// code, which is before the scan that created this row. So once this row is older than the TTL,
+  /// A PENDING DIRECT row is the scanner waiting for INVITE-ACCEPT. The inviter accepts nothing for
+  /// a nonce older than `AppConstants.Invite.pendingRequestTTL`, counted from when it generated the
+  /// QR code, which is before the scan that created this row. So once this row is older than the TTL,
   /// no genuine accept that was delivered promptly can still arrive for it.
   ///
   /// The age is read from the row's timestamp, which starts as its creation time but is not frozen
@@ -136,7 +136,7 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
     case .active: true
     case .closed: false
     case .pending:
-      now - conversation.createdAt <= AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+      now - conversation.createdAt <= AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
     }
   }
 }

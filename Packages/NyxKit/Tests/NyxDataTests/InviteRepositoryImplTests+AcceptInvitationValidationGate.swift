@@ -182,6 +182,48 @@ extension InviteRepositoryImplTests {
     #expect(harness.createdConversations.isEmpty)
   }
 
+  private func store(_ inviteId: String, receivedAt: Int64) async throws {
+    _ = try await harness.repository().storePendingInvitation(
+      ConnectionInvitation(
+        inviteId: inviteId, senderName: "Bojana", senderDid: Fixture.contactDid,
+        receiverDid: Fixture.myDid, message: "", timestamp: receivedAt))
+  }
+
+  private func listedInvitations() async throws -> [String] {
+    var invitations = harness.repository().observePendingInvitations().makeAsyncIterator()
+    return try #require(try await invitations.next()).map(\.inviteId)
+  }
+
+  @Test("should still accept a request that waited two days for an answer")
+  func acceptsARequestLeftForTwoDays() async throws {
+    // Given - it came to a link made three days ago
+    let day: Int64 = 24 * 60 * 60 * 1_000
+    harness.store[Fixture.nonce] = Fixture.storedRecord(createdAt: now - 3 * day)
+    try await store(Fixture.nonce, receivedAt: now - 2 * day)
+
+    // When
+    let listed = try await listedInvitations()
+    let result = try await harness.repository().acceptInvitation(Fixture.acceptRequest())
+
+    // Then
+    #expect(listed == [Fixture.nonce])
+    if case .success = result {} else { Issue.record("Expected success but was \(result)") }
+  }
+
+  @Test("should drop a request once its pending connection has ended")
+  func dropsARequestWithItsRecord() async throws {
+    // Given - one request whose record is past its time, one whose record is gone, one still live
+    for inviteId in ["expired", "gone", Fixture.nonce] {
+      try await store(inviteId, receivedAt: now)
+    }
+    harness.store["expired"] = Fixture.storedRecord(
+      createdAt: now - Fixture.pendingTtlMs - 1, nonce: "expired")
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+
+    // When / Then
+    #expect(try await listedInvitations() == [Fixture.nonce])
+  }
+
   @Test("should leave the nonce intact when conversation creation fails")
   func keepsTheNonceWhenCreationFails() async throws {
     // Given conversation creation is the retryable step
