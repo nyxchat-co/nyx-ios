@@ -191,7 +191,7 @@ extension AppContainer {
         buildNumber: Int64(Self.appVersionCode()),
         ratchet: SessionRatchetReceiving(service: { [unowned self] in session().ratchetService }),
         isBlockedPeer: { [unowned self] in
-          (try? await session().conversationStore.isBlockedPeer($0)) ?? false
+          try await session().conversationStore.isBlockedPeer($0)
         })
     }
   }

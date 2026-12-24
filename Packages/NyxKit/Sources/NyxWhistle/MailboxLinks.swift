@@ -398,6 +398,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     authenticatedLink(mailboxDid) != nil
   }
 
+  public func openMailboxes() -> [String] {
+    state.withLock { Array($0.links.values) }.filter(\.isAuthenticated).map(\.whistleDid)
+  }
+
   /// Asks the link of `mailboxDid` to connect at once and pick up what is owed.
   public func wake(_ mailboxDid: String) {
     guard state.withLock({ $0.sessionOpen }) else { return }
@@ -465,13 +469,20 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
       : try await navia.packLinkRoutedIfOpen(envelope, from: mailboxDid, to: to, kind: .mailbox)
     let result = await link.send(packed, timeout: AppConstants.Whistle.sendConfirmTimeout)
     // A mark is paid for on the socket the NACK came on, which no lookup of a chat can change
-    guard case .nacked(.paymentRequired, _) = result, mayPay, let payFunding = payFunding() else {
+    guard case .nacked(.paymentRequired, _) = result, let payFunding = payFunding() else {
       return result
     }
+    // Refused although a mark was just set, or with no word on the mark: a later try may work, and
+    // only an empty wallet is a missing subscription
+    guard mayPay else { return .nacked(code: .unavailable, retryAfterSeconds: nil) }
     let funded = await payFunding.fund(
       required: [PayMark(did: to, kind: .in)], optional: [PayMark(did: mailboxDid, kind: .in)],
       on: .mailbox(mailboxDid))
-    guard funded == .funded else { return result }
+    switch funded {
+    case .funded: break
+    case .noToken: return result
+    case .unavailable: return .nacked(code: .unavailable, retryAfterSeconds: nil)
+    }
     return try await send(
       mailboxDid: mailboxDid, to: to, envelope: envelope, openNavia: openNavia, mayPay: false)
   }

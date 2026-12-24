@@ -253,7 +253,7 @@ final class BackupImporter: Sendable {
   ]
 
   /// Files the chats a `contact` item carries into a device that is set up already: a chat it
-  /// holds is left out, and so is one whose rows are not those of its kind. Each chat is written
+  /// holds is left out, unless it is a group we left and joined again (`rejoin`), and so is one whose rows are not those of its kind. Each chat is written
   /// whole or not at all.
   ///
   /// - Returns: the ids of the chats filed.
@@ -262,14 +262,18 @@ final class BackupImporter: Sendable {
       var inserter = RowInserter(session)
       var filed: [String] = []
       for item in items {
-        if try session.exists("SELECT 1 FROM conversations WHERE id = ?", [.text(item.conv)]) {
-          continue
-        }
         guard let records = try? item.data.map({ try RowCodec.decodeRecord(Array($0.utf8)) }),
           Self.isOneChat(item, records)
         else { continue }
+        let known = try session.exists(
+          "SELECT 1 FROM conversations WHERE id = ?", [.text(item.conv)])
         try session.execute("SAVEPOINT contact_item")
         do {
+          if known {
+            if try Self.rejoin(item.conv, records, session, &inserter) { filed.append(item.conv) }
+            try session.execute("RELEASE contact_item")
+            continue
+          }
           for record in records {
             var rows = record.rows
             if record.table == "contacts" {
@@ -290,6 +294,68 @@ final class BackupImporter: Sendable {
       }
       return filed
     }
+  }
+
+  /// Takes the newer membership of the group `id` that `records` carry: we left the group and joined
+  /// it again. Its members come in and our old messages are ours under the new group DID, as where
+  /// the group was joined. The leave itself may still be on its way, by another mailbox, and is then
+  /// of the earlier membership. Records of the membership we have, or of one before it, change
+  /// nothing: a late item does not bring back a group we left.
+  ///
+  /// - Returns: whether the chat is that of the new membership now.
+  private static func rejoin(
+    _ id: String, _ records: [RowCodec.Decoded], _ session: BackupSession,
+    _ inserter: inout RowInserter
+  ) throws -> Bool {
+    let ourselves = try session.rows(
+      """
+      SELECT json_extract(p.value, '$.userId') AS did, json_extract(p.value, '$.joinedAt') AS joined \
+      FROM conversations c, json_each(c.participants) p WHERE c.id = \(quoted(id)) \
+      AND c.type = 'GROUP' AND json_extract(p.value, '$.isCurrentUser')
+      """)
+    let joinedBefore = ourselves.compactMap { row -> Int64? in
+      if case .integer(let at)? = row["joined"] { at } else { nil }
+    }.max()
+    let chat = records.first { $0.table == "conversations" }?.rows.first
+    guard let members = records.first(where: { $0.table == "group_members" }),
+      let ours = members.rows.first(where: {
+        $0["is_self"] == .integer(1) && ($0["left_at"] ?? .null) == .null
+      }),
+      let ourDid = stored(ours["group_did"]), case .integer(let joinedAt)? = ours["added_at"],
+      let joinedBefore, joinedAt > joinedBefore, let participants = chat?["participants"]
+    else { return false }
+
+    try session.execute(
+      "DELETE FROM group_members WHERE group_id = ? AND left_at IS NULL", [.text(id)])
+    for row in members.rows {
+      try session.execute(
+        "DELETE FROM group_members WHERE group_id = ? AND group_did = ?",
+        [.text(id), row["group_did"] ?? .null])
+    }
+    _ = try inserter.insert(members)
+    try session.execute(
+      "UPDATE conversations SET status = 'ACTIVE', participants = ? WHERE id = ?",
+      [participants, .text(id)])
+    for old in ourselves.compactMap({ stored($0["did"]) }) where old != ourDid {
+      try session.execute(
+        """
+        INSERT OR IGNORE INTO ended_group_memberships (our_group_did, group_id, reason, ended_at) \
+        VALUES (?, ?, 'LEFT', ?)
+        """, [.text(old), .text(id), .integer(joinedAt)])
+      try session.execute(
+        "UPDATE messages SET sender_id = ? WHERE conversation_id = ? AND sender_id = ?",
+        [.text(ourDid), .text(id), .text(old)])
+      try session.execute(
+        """
+        UPDATE OR IGNORE message_reactions SET reactor_did = ? WHERE reactor_did = ? \
+        AND message_id IN (SELECT id FROM messages WHERE conversation_id = ?)
+        """, [.text(ourDid), .text(old), .text(id)])
+    }
+    return true
+  }
+
+  private static func quoted(_ text: String) -> String {
+    "'" + text.replacingOccurrences(of: "'", with: "''") + "'"
   }
 
   /// Whether `records` are the rows of the one chat `item` names, of its kind, and nothing else.

@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
 import os
@@ -47,6 +48,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// How long the items that wait for a frame wait below Maximum: one pass sends what came in meanwhile.
   static let flushDebounce: Duration = .seconds(2)
+
+  /// How long a leave waits for the other devices to be told of it first.
+  static let leaveWait: Duration = .seconds(5)
+  private static let passPoll: Duration = .milliseconds(20)
 
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
   /// the scope does not narrow it.
@@ -151,9 +156,80 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+    if await routes.perConversation() { return try await dropLeaves(of: groupId) }
+    try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+  }
+
+  public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    guard await routes.perConversation() else { return }
+    do {
+      // One queued by a leave that was cut off is replaced
+      try await dropLeaves(of: groupId)
+      try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+      _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
+        await flush(.conversation(groupId))
+        // A pass that was running took the request over
+        while state.withLock({ $0.running }) { try await Task.sleep(for: Self.passPoll) }
+      }
+    } catch {
+      log.warning("The other devices were not told of a leave: \(errorTypeName(error))")
+    }
+  }
+
+  private func queueLeave(groupId: String, erase: Bool, heard: HeardAction?) async throws {
     try await queueAction(
       groupId: groupId, type: .groupLeave,
       body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard)
+  }
+
+  /// Drops the leaves of `groupId` that did not go: the mailbox they would have gone on closes with
+  /// the group.
+  private func dropLeaves(of groupId: String) async throws {
+    let rows = try await leaveRows().filter { $0.conversationId == groupId }
+    try await store.remove(ids: rows.compactMap(\.row.id))
+  }
+
+  public func queuedLeaves() async throws -> [QueuedLeave] {
+    try await leaveRows().compactMap { leave in
+      guard let body = leave.inner.optNonEmptyString("body"),
+        let erase = try? JSONObject(parsing: body).optBoolean("erase")
+      else { return nil }
+      return QueuedLeave(
+        groupId: leave.conversationId, erase: erase,
+        at: leave.inner.optLong("created_time", fallback: 0))
+    }
+  }
+
+  private func leaveRows() async throws -> [(
+    row: SyncOutboxRecord, conversationId: String, inner: JSONObject
+  )] {
+    var leaves: [(SyncOutboxRecord, String, JSONObject)] = []
+    for device in try await devices.ownDevices() {
+      for row in try await store.pending(deviceId: device.id) {
+        guard case .sent(let conversation, let inner) = decode(row),
+          inner.optString("type") == DIDCommType.groupLeave.rawValue
+        else { continue }
+        leaves.append((row, conversation, inner))
+      }
+    }
+    return leaves
+  }
+
+  public func rosterSent(groupId: String, envelope: String) async {
+    let targets = await ownDevices()
+    guard !targets.isEmpty, !targets.contains(where: \.main),
+      let inner = SyncInner.of(envelope: envelope, createdTime: clock.currentTimeMillis),
+      let body = SyncItem.sent(conv: groupId, inner: inner).encoded().serialized()
+    else { return }
+    do {
+      for device in targets {
+        try await store.enqueue(
+          deviceId: device.id, kind: SyncKind.sent.rawValue, conversationId: groupId, body: body,
+          now: clock.currentTimeMillis, replacing: false)
+      }
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+    }
   }
 
   /// Writes the rows only: a pass started here would be a task of the caller's transaction.
@@ -189,10 +265,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Queues a message of a peer the sender did not fan out to the devices of ours, for them to
   /// apply as if it had arrived. Only the main device relays. The item waits for a frame of the
   /// person in that chat: the message that brought it is no such frame.
-  func relay(conversationId: String, from: String, receivedAt: Int64, inner: JSONObject) async {
-    await queue(
+  ///
+  /// - Throws: what reading the devices or queueing the item throws: the message that brought it is
+  ///   acknowledged only once the item is queued.
+  func relay(conversationId: String, from: String, receivedAt: Int64, inner: JSONObject)
+    async throws
+  {
+    try await queue(
       .recv(conv: conversationId, from: from, receivedAt: receivedAt, inner: inner),
-      replacing: false)
+      for: try await devices.ownDevices(), replacing: false, sends: nil)
   }
 
   // MARK: - Linking items
@@ -284,21 +365,25 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Queues `item` for each other device. `sends` is what goes out at once, behind the frame of the
   /// person that the item reports; nil for an item that waits for the next frame.
   private func queue(_ item: SyncItem, replacing: Bool, sends: Scope? = nil) async {
-    let targets = await ownDevices()
-    if targets.isEmpty { return }
-    let now = clock.currentTimeMillis
     do {
-      for device in targets {
-        guard let merged = try await merged(item, for: device),
-          let body = merged.encoded().serialized()
-        else { continue }
-        try await store.enqueue(
-          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
-          body: body, now: now, replacing: replacing)
-      }
+      try await queue(item, for: await ownDevices(), replacing: replacing, sends: sends)
     } catch {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
-      return
+    }
+  }
+
+  private func queue(
+    _ item: SyncItem, for targets: [OwnDeviceRecord], replacing: Bool, sends: Scope?
+  ) async throws {
+    if targets.isEmpty { return }
+    let now = clock.currentTimeMillis
+    for device in targets {
+      guard let merged = try await merged(item, for: device),
+        let body = merged.encoded().serialized()
+      else { continue }
+      try await store.enqueue(
+        deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+        body: body, now: now, replacing: replacing)
     }
     if let sends {
       Task { [self] in await flush(sends) }

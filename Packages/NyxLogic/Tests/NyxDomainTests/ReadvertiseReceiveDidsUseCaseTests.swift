@@ -388,6 +388,13 @@ struct ReadvertiseReceiveDidsUseCaseTests {
     #expect(asked.withLock { $0 } == [[true, false]])
     #expect(inviteRepository.calls.contains(.dropUnansweredInvites(since: 1_000)))
     #expect(routing.request(for: Self.invite1) == .changed)
+
+    // A DID that is left may have come to only wait, so the demand is asked again with nothing dropped
+    for wait in [Duration.seconds(60 * 60), AppConstants.Invite.drainSettle] {
+      #expect(await settling.waitForSleepers(1))
+      settling.advance(by: wait)
+    }
+    #expect(await waitUntil { released.withLock { $0 } == 2 })
   }
 
   // MARK: The daily pass

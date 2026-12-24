@@ -207,10 +207,12 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     if crossed { await chatMoves().giveUp(conversationId: conversation.id) }
     // The peer's old DID is closed: no mark naming it is renewed
     await forgetMarks(oldDid)
-    await followWithDevices(ourDid: ourDid, oldDid: oldDid, newDid: newDid, list: devices)
     // The contact's `call_auth` is derived from both DIDs: ours is advertised again, or its ring to
     // the new DID is refused until our next connect
     readvertise(ourDid)
+    // Last, so that a store that fails here costs the list and nothing else: the move is made, and
+    // the frame is not acknowledged
+    try await followDevices(ourDid, oldDid, newDid, devices)
     log.info("A chat moved to a new DID")
   }
 
@@ -264,19 +266,8 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         throw RatchetSessionNotStartedError()
       }
       backupOutdated()
-      await followWithDevices(ourDid: ourDid, oldDid: oldDid, newDid: newDid, list: devices)
+      try await followDevices(ourDid, oldDid, newDid, devices)
       log.info("A group member moved to a new DID")
-    }
-  }
-
-  /// The move is done and cannot be run again, so a list that goes wrong is logged and never
-  /// thrown.
-  private func followWithDevices(ourDid: String, oldDid: String, newDid: String, list: Data?) async
-  {
-    do {
-      try await followDevices(ourDid, oldDid, newDid, list)
-    } catch {
-      log.warning("The devices of a moved contact could not follow: \(errorTypeName(error))")
     }
   }
 

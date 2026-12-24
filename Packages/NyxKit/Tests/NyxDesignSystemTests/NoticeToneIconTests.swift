@@ -3,8 +3,8 @@ import Testing
 @testable import NyxDesignSystem
 
 @Suite struct NoticeToneIconTests {
-  @Test func errorShowsTheCrossAndSuccessTheCheck() {
-    #expect(NoticeTone.error.glowIcon == .x)
+  @Test func errorShowsTheExclamationMarkAndSuccessTheCheck() {
+    #expect(NoticeTone.error.glowIcon == .exclamationMark)
     #expect(NoticeTone.success.glowIcon == .check)
   }
 }

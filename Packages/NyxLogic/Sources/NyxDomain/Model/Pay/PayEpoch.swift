@@ -42,6 +42,13 @@ public struct PayEpoch: Hashable, Comparable, Sendable, CustomStringConvertible 
       ? PayEpoch(year: year + 1, month: 1) ?? self : PayEpoch(year: year, month: month + 1) ?? self
   }
 
+  /// The month before this one.
+  public var previous: PayEpoch {
+    month == 1
+      ? PayEpoch(year: year - 1, month: 12) ?? self
+      : PayEpoch(year: year, month: month - 1) ?? self
+  }
+
   /// The first instant of the month, in Unix milliseconds.
   public var startMillis: Int64 {
     let date =

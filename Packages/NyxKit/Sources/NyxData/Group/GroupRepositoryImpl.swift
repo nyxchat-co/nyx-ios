@@ -54,6 +54,8 @@ public final class GroupRepositoryImpl: GroupRepository {
   static let writtenRemovals: Set<GroupRemoveOutcome> = [
     .removed, .removedUnknown, .removedUs,
   ]
+  /// The most members of one group we keep a tombstone of without ever having known them.
+  static let maxUnknownRemoved = 100
 
   let groupInviteStore: GroupInviteStore
   let groupMemberStore: GroupMemberStore
@@ -132,6 +134,8 @@ public final class GroupRepositoryImpl: GroupRepository {
   let rosterLock: AsyncLock
 
   /// What the other devices of the account are told of a leave or a removal made here.
+  /// The groups `leaveGroup` is leaving now: their queued leave is no cut-off one.
+  let leavesUnderWay = OSAllocatedUnfairLock<Set<String>>(initialState: [])
   let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
 
   /// The repository of the app's groups: every store and the transaction runner on `database`,

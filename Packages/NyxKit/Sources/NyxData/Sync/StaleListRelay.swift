@@ -64,7 +64,7 @@ public final class StaleListRelay: Sendable {
       json.has(InboundMessageJson.fieldInnerCreated)
       ? json.optLong(InboundMessageJson.fieldInnerCreated) : receivedAt
     let inner = SyncInner.inner(id: id, type: type, body: text, createdTime: created)
-    await outbox.relay(
+    try await outbox.relay(
       conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner)
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))

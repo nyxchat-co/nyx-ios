@@ -109,33 +109,6 @@ struct PayMailboxRoutingTests {
     #expect(socketA.sent.map { $0.map(\.did) } == [[Self.mailboxA]])
   }
 
-  @Test("a renewal puts no fund frame naming a mailbox chat's DID on the main socket")
-  func renewalStaysOffTheMainSocket() async throws {
-    try await wallet.store.savePending(
-      PayStore.Pending(epoch: "2027-01", state: Data(), request: Data()))
-    try await wallet.store.completeIssue(
-      epoch: "2027-01", tokens: (11...19).map { payToken(UInt8($0)) })
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.peerA, kind: .in)], epoch: Self.epoch, on: .mailbox(Self.mailboxA))
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.mailboxB, kind: .in)], epoch: Self.epoch, on: .mailbox(Self.mailboxB))
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.main, kind: .in)], epoch: Self.epoch, on: .main)
-    let main = ScriptedFundSender([.answers([.ok])])
-    let socketA = ScriptedFundSender([.answers([.ok])])
-    let socketB = ScriptedFundSender([.answers([.ok])])
-    let funder = funder(main: main, mailboxes: [Self.mailboxA: socketA, Self.mailboxB: socketB])
-
-    let result = await funder.renew(
-      from: PayEpoch(id: Self.epoch)!, to: PayEpoch(id: "2027-01")!,
-      mailboxes: [Self.mailboxA, Self.mailboxB])
-
-    #expect(result == .funded)
-    #expect(main.sent.flatMap { $0.map(\.did) } == [Self.main])
-    #expect(socketA.sent.flatMap { $0.map(\.did) } == [Self.peerA])
-    #expect(socketB.sent.flatMap { $0.map(\.did) } == [Self.mailboxB])
-  }
-
   @Test("forgetting a DID drops its marks in every epoch and leaves the others")
   func forgetsADid() async throws {
     let gone = PayMark(did: Self.peerA, kind: .in)
@@ -187,61 +160,48 @@ struct PayMailboxRoutingTests {
     #expect(main.sent.isEmpty)
   }
 
-  @Test("a renewal sends a mark where it was put, whatever a lookup says of its chat now")
+  @Test("a renewal takes the marks that were put on its own socket, for the DIDs it is given")
   func renewalFollowsTheStoredSocket() async throws {
-    try await wallet.store.savePending(
-      PayStore.Pending(epoch: "2027-01", state: Data(), request: Data()))
-    try await wallet.store.completeIssue(
-      epoch: "2027-01", tokens: (11...19).map { payToken(UInt8($0)) })
-    // peerA's chat is gone: the lookup finds nothing, and so would the old default of main
-    try await wallet.store.recordFunded(
-      [PayMark(did: "did:peer:2.EzDeletedChat", kind: .in)], epoch: Self.epoch,
-      on: .mailbox(Self.mailboxA))
-    let main = ScriptedFundSender([.answers([.ok])])
-    let socketA = ScriptedFundSender([.answers([.ok])])
-    let funder = funder(main: main, mailboxes: [Self.mailboxA: socketA])
-
-    _ = await funder.renew(
-      from: PayEpoch(id: Self.epoch)!, to: PayEpoch(id: "2027-01")!, mailboxes: [Self.mailboxA])
-
-    #expect(main.sent.isEmpty)
-    #expect(socketA.sent.count == 1)
-  }
-
-  @Test("a mailbox that is not up gets no frame, so no link is woken for a renewal")
-  func renewalSkipsMailboxesThatAreNotUp() async throws {
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.peerA, kind: .in)], epoch: Self.epoch, on: .mailbox(Self.mailboxA))
+    let next = PayEpoch(id: "2027-01")!
+    try await wallet.store.addTokens(
+      epoch: next.id, tokens: (11...19).map { payToken(UInt8($0)) })
+    for (did, socket) in [
+      (Self.main, MarkSocket.main), (Self.peerA, .mailbox(Self.mailboxA)),
+      (Self.mailboxB, .mailbox(Self.mailboxB)),
+    ] {
+      try await wallet.store.recordFunded(
+        [PayMark(did: did, kind: .in)], epoch: Self.epoch, on: socket)
+    }
     let main = ScriptedFundSender([])
     let socketA = ScriptedFundSender([.answers([.ok])])
     let funder = funder(main: main, mailboxes: [Self.mailboxA: socketA])
+    let dids = [Self.main, Self.peerA, Self.mailboxB]
 
-    _ = await funder.renew(from: PayEpoch(id: Self.epoch)!, to: PayEpoch(id: "2027-01")!)
+    let marks = try await funder.toRenew(
+      from: PayEpoch(id: Self.epoch)!, to: next, dids: dids, on: .mailbox(Self.mailboxA))
+    #expect(marks.map(\.did) == [Self.peerA])
+    #expect(await funder.renew(marks, to: next, on: .mailbox(Self.mailboxA)) == .funded)
 
     #expect(main.sent.isEmpty)
-    #expect(socketA.sent.isEmpty)
+    #expect(socketA.sent.map { $0.map(\.did) } == [[Self.peerA]])
+    #expect(
+      try await funder.toRenew(
+        from: PayEpoch(id: Self.epoch)!, to: next, dids: dids, on: .mailbox(Self.mailboxA)
+      ).isEmpty)
   }
 
-  @Test("a main socket that cannot take the frame does not hold back a mailbox's renewal")
-  func aDownMainSocketLeavesTheMailboxesAlone() async throws {
-    try await wallet.store.savePending(
-      PayStore.Pending(epoch: "2027-01", state: Data(), request: Data()))
-    try await wallet.store.completeIssue(
-      epoch: "2027-01", tokens: (11...19).map { payToken(UInt8($0)) })
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.main, kind: .in)], epoch: Self.epoch, on: .main)
-    try await wallet.store.recordFunded(
-      [PayMark(did: Self.peerA, kind: .in)], epoch: Self.epoch, on: .mailbox(Self.mailboxA))
-    let main = ScriptedFundSender([.unavailable])
-    let socketA = ScriptedFundSender([.answers([.ok])])
-    let funder = funder(main: main, mailboxes: [Self.mailboxA: socketA])
+  @Test("a mark for the socket the caller names goes there, but a mailbox's never on the main one")
+  func namedSocket() async throws {
+    let main = ScriptedFundSender([.answers([.ok])])
+    let device = PayMark(did: "did:key:zOurLinkedDevice", kind: .in)
+    let funder = funder(main: main, mailboxes: [:])
 
-    _ = await funder.renew(
-      from: PayEpoch(id: Self.epoch)!, to: PayEpoch(id: "2027-01")!, mailboxes: [Self.mailboxA])
-
-    #expect(socketA.sent.count == 1)
+    #expect(await funder.fundIfMissing([device], on: .main) == .funded)
     #expect(
-      try await wallet.store.isFunded(PayMark(did: Self.peerA, kind: .in), epoch: "2027-01"))
+      await funder.fund(required: [PayMark(did: Self.peerA, kind: .in)], optional: [], on: .main)
+        != .funded)
+
+    #expect(main.sent.map { $0.map(\.did) } == [[device.did]])
   }
 
   @Test("the funder forgets the marks of the DIDs it is told to")

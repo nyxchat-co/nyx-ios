@@ -68,6 +68,7 @@ struct SyncApplierTests {
         deleteChat: { log.add("deleteChat \($0)") },
         leaveGroup: { log.add("leaveGroup \($0) erase=\($1) \($2.id) \($2.at)") },
         removeMember: { conv, did, _ in log.add("removeMember \(conv) \(did)") },
+        members: { _ in log.add("members") },
         storeAttachment: { conv, did, wireId, _, bytes, _ in
           log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
         },
@@ -218,6 +219,45 @@ struct SyncApplierTests {
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
         linkPeerDid: "m-peer"))
     #expect(try await applied(from: "m-peer", to: "m-ours"), "the main device")
+  }
+
+  @Test("a member list is taken from the main device only")
+  func roster() async throws {
+    let item = SyncItem.sent(
+      conv: Self.chat, inner: inner("g4", .groupMembers, #"{"group_id":"\#(Self.chat)"}"#))
+    try await apply([item])
+    #expect(effects.events.isEmpty)
+
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
+        linkPeerDid: "m-peer"))
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf([item], from: "m-peer", to: "m-ours"))
+    #expect(effects.events == ["members"])
+  }
+
+  @Test("a new name of a group we created is adopted, forward only, and of no other group")
+  func groupName() async throws {
+    func name(_ rev: Int, _ value: String) async throws -> String? {
+      let body =
+        #"{"group_id":"g1","name":{"rev":\#(rev),"value":"\#(value)"}}"#
+      try await apply([.sent(conv: "g1", inner: inner("n\(rev)", .groupInfo, body))])
+      return try await db.conversations.getConversationById("g1")?.displayName
+    }
+    try await db.insert(
+      conversationRecord(
+        id: "g1", type: .group, name: "Old",
+        participants: [participant("did:g", "Me", isCurrentUser: true)]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "g1", groupDid: "did:g", displayName: "Me", isSelf: true, addedAt: 1,
+        adminDid: "did:creator"))
+    #expect(try await name(5, "Not ours") == "Old")
+
+    try await db.execute("UPDATE group_members SET admin_did = 'did:g' WHERE group_id = 'g1'")
+    #expect(try await name(5, "Family") == "Family")
+    #expect(try await name(4, "Older") == "Family")
   }
 
   @Test("a sent reaction is applied as ours")

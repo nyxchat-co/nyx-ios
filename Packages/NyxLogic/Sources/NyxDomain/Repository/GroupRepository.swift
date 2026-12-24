@@ -234,14 +234,16 @@ public protocol GroupRepository: Sendable {
   func getGroupsWithPendingInviteAnswer() async throws -> [String]
 
   /// Replays the invite answer outbox of `groupId`: the `group-invite-accept` each queued invite
-  /// is owed, from our group DID there, with the name our member row holds now. A row goes once
+  /// is owed, from our group DID there, with the name our member row holds now. With `ourDid`, only
+  /// what is owed from that group DID of ours, as in every replay below. A row goes once
   /// its frame has been handed to the socket, and unsent once the answer is no longer owed: the
   /// group is not `active` for us, we are in it under another group DID, or the inviter is no
   /// longer a current member.
   ///
   /// - Returns: success with the counts of this attempt; failure only when the queue could not be
   ///   read or written.
-  func resendPendingInviteAnswer(groupId: String) async -> AppResult<GroupFanOutResult>
+  func resendPendingInviteAnswer(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
 
   /// Every pending incoming invite.
   ///
@@ -315,8 +317,10 @@ public protocol GroupRepository: Sendable {
   /// - Parameter senderGroupDid: the `from` DID of the group-members frame.
   /// - Parameter receivedAt: when the mediator received the frame, which times the "joined" lines
   ///   for the members who join after us; nil takes our clock.
+  /// - Parameter own: the list came from our main device, by `sync`: `senderGroupDid` is ours, so
+  ///   the second check does not apply.
   func updateGroupMembers(
-    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?, own: Bool
   ) async -> AppResult<Void>
 
   /// Records a `group-leave`: `memberGroupDid` left `groupId` (`docs/protocols/groups.md`, "Leaving
@@ -406,7 +410,8 @@ public protocol GroupRepository: Sendable {
   ///
   /// - Returns: success with the counts of this attempt; failure only when the queue could not be
   ///   read or written.
-  func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult>
+  func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
 
   /// Deletes from Navia the keys of the group DIDs whose membership ended before `endedBefore`, in
   /// milliseconds since 1970 (`docs/protocols/groups.md`, "Leaving and removal"): groups we left,
@@ -461,7 +466,8 @@ public protocol GroupRepository: Sendable {
   ///
   /// - Returns: success with the counts of this attempt; failure only when the queue could not be
   ///   read or written.
-  func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult>
+  func resendPendingLeave(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
 
   /// Sends the group's current roster to every member the roster outbox holds for `groupId`.
   ///
@@ -477,6 +483,11 @@ public protocol GroupRepository: Sendable {
   ///   reconnect sweep.
   func broadcastMemberList(groupId: String) async -> AppResult<GroupFanOutResult>
 
+  /// Carries out each leave the user confirmed and the app died in: where the other devices of the
+  /// account are told before the group is left, one of them may have left it on this device's word,
+  /// or will. A leave that is running is not touched, nor is a group we joined after the leave.
+  func finishLeaves() async
+
   /// Groups whose roster is still queued for at least one recipient, oldest queue first.
   func getGroupsWithPendingRoster() async throws -> [String]
 
@@ -488,7 +499,8 @@ public protocol GroupRepository: Sendable {
   ///
   /// - Returns: success with the counts of this attempt; failure only when the queue could not be
   ///   read or written.
-  func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult>
+  func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
 }
 
 extension GroupRepository {
@@ -529,12 +541,14 @@ extension GroupRepository {
       accepterPairwiseDid: accepterPairwiseDid, receivedAt: nil)
   }
 
-  /// `updateGroupMembers(groupId:senderGroupDid:members:receivedAt:)` stamped by our own clock.
-  public func updateGroupMembers(groupId: String, senderGroupDid: String, members: [GroupMember])
-    async -> AppResult<Void>
-  {
+  /// `updateGroupMembers(groupId:senderGroupDid:members:receivedAt:own:)` for a list another member
+  /// sent, stamped by our own clock unless `receivedAt` is given.
+  public func updateGroupMembers(
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64? = nil
+  ) async -> AppResult<Void> {
     await updateGroupMembers(
-      groupId: groupId, senderGroupDid: senderGroupDid, members: members, receivedAt: nil)
+      groupId: groupId, senderGroupDid: senderGroupDid, members: members, receivedAt: receivedAt,
+      own: false)
   }
 
   /// `recordMemberLeft(groupId:memberGroupDid:receivedAt:)` stamped by our own clock.
@@ -552,5 +566,23 @@ extension GroupRepository {
     await recordMemberRemoved(
       groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid,
       receivedAt: receivedAt, left: false)
+  }
+}
+
+extension GroupRepository {
+  public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await resendPendingRoster(groupId: groupId, from: nil)
+  }
+
+  public func resendPendingInviteAnswer(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await resendPendingInviteAnswer(groupId: groupId, from: nil)
+  }
+
+  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await resendPendingRemove(groupId: groupId, from: nil)
+  }
+
+  public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
+    await resendPendingLeave(groupId: groupId, from: nil)
   }
 }

@@ -130,7 +130,10 @@ public final class AppContainer: Sendable {
   var sessionDatabaseLock: SessionDatabaseLock {
     single {
       SessionDatabaseLock(
-        open: { [unowned self] in try await session().database.openForSession() },
+        open: { [unowned self] mustExist in
+          try await session().database.openForSession(
+            mustExist: mustExist, onDamaged: { [chatsDamagedNotice] in chatsDamagedNotice.raise() })
+        },
         isOpened: { [unowned self] in isSessionOpened },
         close: { [unowned self] in await session().database.closeForLock() })
     }
@@ -398,6 +401,8 @@ public final class AppContainer: Sendable {
   public var navigationHandler: NavigationHandlerImpl { single { NavigationHandlerImpl() } }
   /// The modal host's stand-in for the incoming invitation handler (`InvitationPrompterRelay`).
   var invitationPrompter: InvitationPrompterRelay { single { InvitationPrompterRelay() } }
+  /// What says, once per process, that the open session met a damaged page.
+  var chatsDamagedNotice: ChatsDamagedNotice { single { ChatsDamagedNotice() } }
 
   // MARK: - Session state and the app lock
 

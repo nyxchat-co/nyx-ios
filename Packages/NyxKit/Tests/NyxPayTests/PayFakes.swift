@@ -44,7 +44,7 @@ final class ScriptedFundSender: PayFundSending {
   func fund(_ items: [PayFundCodec.Item]) async throws -> PayFundClient.Reply {
     state.withLock { state in
       state.sent.append(items)
-      return state.replies.isEmpty ? .unavailable : state.replies.removeFirst()
+      return state.replies.isEmpty ? .unanswered : state.replies.removeFirst()
     }
   }
 }
@@ -89,10 +89,12 @@ struct FixedCredentials: EntitlementSource {
 /// Unblinds any response into the tokens `payToken(1)` and `payToken(2)`.
 struct FakeBlinding: PayBlinding {
   var failsFinalize: (any Error)?
+  let batch: Int
   private let blinded = OSAllocatedUnfairLock(initialState: 0)
 
-  init(failsFinalize: (any Error)? = nil) {
+  init(failsFinalize: (any Error)? = nil, batch: Int = 2) {
     self.failsFinalize = failsFinalize
+    self.batch = batch
   }
 
   /// Every call blinds a new request, as the real blinding draws a new factor.
@@ -108,7 +110,7 @@ struct FakeBlinding: PayBlinding {
 
   func finalize(state: Data, response: Data) throws -> [Data] {
     if let failsFinalize { throw failsFinalize }
-    return [payToken(1), payToken(2)]
+    return (1...batch).map { payToken(UInt8($0)) }
   }
 }
 
@@ -124,17 +126,24 @@ final class ScriptedRoute: PayRoute {
   private let state = OSAllocatedUnfairLock(
     initialState: (steps: [Step](), requests: [PayHttpRequest]()))
 
-  init(_ steps: [Step]) {
+  /// What a question for the number of family slots gets; it is not among `requests`.
+  private let slotCount: @Sendable (PayHttpRequest) -> Step
+
+  init(_ steps: [Step], slotCount: @escaping @Sendable (PayHttpRequest) -> Step = { _ in .fail }) {
+    self.slotCount = slotCount
     state.withLock { $0.steps = steps }
   }
 
   var requests: [PayHttpRequest] { state.withLock { $0.requests } }
 
   func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
-    let step = state.withLock { state -> Step in
-      state.requests.append(request)
-      return state.steps.isEmpty ? .fail : state.steps.removeFirst()
-    }
+    let step =
+      request.endpoint == .familySlotCount
+      ? slotCount(request)
+      : state.withLock { state -> Step in
+        state.requests.append(request)
+        return state.steps.isEmpty ? .fail : state.steps.removeFirst()
+      }
     switch step {
     case .respond(let status, let body):
       return PayHttpResponse(status: status, body: Data(body.utf8))

@@ -50,20 +50,24 @@ private struct NoticeBanner: View {
     let notice = shown.notice
     let toneColor = notice.tone == .error ? theme.colors.errorText : theme.colors.content
     HStack(spacing: .ui(12)) {
-      GlowCheckmark(icon: notice.tone.glowIcon, iconSize: 14, containerSize: 18)
-      VStack(alignment: .leading, spacing: .ui(2)) {
-        Text(notice.title)
-          .nyxTextStyle(NyxTypography.titleSmall)
-          .foregroundStyle(toneColor)
-          .lineLimit(notice.onDismiss == nil ? 2 : nil)
-        if let body = notice.body {
-          Text(body)
-            .nyxTextStyle(NyxTypography.bodySmall)
-            .foregroundStyle(theme.colors.contentSecondary)
-            .lineLimit(1)
+      HStack(spacing: .ui(12)) {
+        GlowCheckmark(
+          contentDescription: notice.tone.spokenLabel, icon: notice.tone.glowIcon, iconSize: 14,
+          containerSize: 18)
+        VStack(alignment: .leading, spacing: .ui(2)) {
+          Text(notice.title)
+            .nyxTextStyle(NyxTypography.titleSmall)
+            .foregroundStyle(toneColor)
+            .lineLimit(notice.onDismiss == nil && notice.tone != .error ? 2 : nil)
+          if let body = notice.body {
+            Text(body)
+              .nyxTextStyle(NyxTypography.bodySmall)
+              .foregroundStyle(theme.colors.contentSecondary)
+              .lineLimit(1)
+          }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
       if let action = notice.action {
         Button {
@@ -119,12 +123,14 @@ private struct NoticeBanner: View {
 }
 
 extension NoticeTone {
-  /// The mark in the banner's glass ring: a check, an info circle, or a cross for an error.
+  /// The mark in the banner's glass ring: a check, an info circle, or an exclamation mark for an error.
   var glowIcon: NyxIcon {
     switch self {
     case .success: .check
     case .info: .infoCircle
-    case .error: .x
+    case .error: .exclamationMark
     }
   }
+  /// What VoiceOver says before the text of an error, whose colour and mark it cannot show.
+  var spokenLabel: String? { self == .error ? L10n.string(.contentDescError) : nil }
 }

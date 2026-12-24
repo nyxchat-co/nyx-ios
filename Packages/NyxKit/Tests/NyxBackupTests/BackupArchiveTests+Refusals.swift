@@ -28,6 +28,30 @@ extension BackupArchiveTests {
     #expect(target.onboarding.clearAllCalls == 1)
   }
 
+  @Test("a linked device gets no pair secret of a chat, and a restored phone gets them all")
+  func pairSecretsStayOnTheMainDevice() async throws {
+    try await Seed.populate(source, whistle: false)
+    try await source.backupDatabase.write { session in
+      try session.execute("UPDATE conversations SET pair_secret = 'secret'")
+    }
+    let linked = try BackupKit()
+    defer { linked.close() }
+    let snapshot = MemorySink()
+    _ = try await source.exporter().export(
+      output: snapshot, source: BackupKit.key(), includeMedia: false, link: true,
+      cancel: CancelFlag(), progress: { _ in })
+
+    _ = try await linked.importer().restore(
+      input: MemorySource(snapshot.bytes), source: BackupKit.key(), link: true,
+      cancel: CancelFlag(), progress: { _ in })
+    try await target.restore(try await source.backup())
+
+    let onLinked = try await linked.dump("conversations").map { $0["pair_secret"] }
+    let onRestored = try await target.dump("conversations").map { $0["pair_secret"] }
+    #expect(onLinked == [.null, .null])
+    #expect(onRestored == [.text("secret"), .text("secret")])
+  }
+
   @Test("a link that fails keeps the PIN for the next try")
   func failedLinkKeepsThePin() async throws {
     try await Seed.populate(source, whistle: false)

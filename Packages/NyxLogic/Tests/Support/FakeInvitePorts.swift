@@ -77,6 +77,7 @@ public final class FakeInviteRepository: InviteRepository {
     public var deletePendingConnection:
       @Sendable (_ nonce: String) async -> Result<Void, any Error> = { _ in .success(()) }
     public var pendingInviteDids: @Sendable () async throws -> [String] = { [] }
+    public var waitingInviteDids: @Sendable () async throws -> [String] = { [] }
     public var expiredInviteDids: @Sendable () async throws -> [String] = { [] }
     public var parkMerge:
       @Sendable (_ ourDid: String, _ peerDid: String, _ oldChatId: String) async -> Bool =
@@ -137,6 +138,7 @@ public final class FakeInviteRepository: InviteRepository {
   }
 
   public func resumeUnconfirmedAccepts(
+    from mailboxDid: String?,
     onCommitted: @escaping @Sendable (_ conversationId: String) -> Void
   ) async throws -> Int {
     try await state.record(.resumeUnconfirmedAccepts, \.resumeUnconfirmedAccepts)(onCommitted)
@@ -193,6 +195,10 @@ public final class FakeInviteRepository: InviteRepository {
 
   public func pendingInviteDids() async throws -> [String] {
     try await state.record(.pendingInviteDids, \.pendingInviteDids)()
+  }
+
+  public func waitingInviteDids() async throws -> [String] {
+    try await state.read(\.waitingInviteDids)()
   }
 
   public func expiredInviteDidsOrThrow() async throws -> [String] {

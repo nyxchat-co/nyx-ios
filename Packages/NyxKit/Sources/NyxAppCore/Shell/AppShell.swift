@@ -38,6 +38,8 @@ public final class AppShell {
   public let navigationViewModel: NavigationViewModel
   public let globalModalManager: GlobalModalManager
   public let notificationRouteHandler: NotificationRouteHandler
+  /// The app's one notifier: the glass notice above everything, sheets included, shows what reaches it.
+  public let notifier = InAppNotifier()
   public let banner: AppBannerViewModel
   public let securityWarning: SecurityWarningViewModel
   /// Where an invite link opened from outside enters the app.
@@ -49,6 +51,11 @@ public final class AppShell {
   public let superseded: SupersededViewModel
   /// Whether the mediator asks for a newer build, which holds sending (`UpdateRequiredScreen`).
   public let updateRequired: UpdateRequiredViewModel
+  /// Opens the App Store page of the app, nil while it has none.
+  var openUpdate: (() -> Void)? {
+    guard updateRequired.offersUpdate else { return nil }
+    return { [updateRequired] in updateRequired.onUpdateClicked() }
+  }
 
   /// Whether the session is authenticated: a PIN opened it, and no lock or logout ended it since.
   public private(set) var isAuthenticated = false
@@ -97,6 +104,7 @@ public final class AppShell {
     banner = AppBannerViewModel(
       errorHandler: container.errorHandler,
       qrErrorProvider: container.qrErrorProvider,
+      notifier: notifier,
       // The repository starts its path monitor as it is made, so the banner makes it.
       observeConnection: { [unowned container] in
         ObserveConnectionIndicatorUseCase(
@@ -138,6 +146,9 @@ public final class AppShell {
       retireDevice: { [unowned container] in container.retireDevice() },
       globalErrorHandler: container.errorHandler)
     container.invitationPrompter.connect(globalModalManager)
+    container.chatsDamagedNotice.connect { [globalModalManager] in
+      globalModalManager.showChatsDamagedModal()
+    }
   }
 
   /// The modal host's use cases, each over the session, built when a modal needs it.

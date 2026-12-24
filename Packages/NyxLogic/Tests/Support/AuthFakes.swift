@@ -223,6 +223,7 @@ public final class RecordingDatabaseLock: DatabaseLock {
   }
 
   private let state = FakeState<Call, Stubs>(Stubs())
+  private let required = OSAllocatedUnfairLock<[Bool]>(initialState: [])
 
   public init() {}
 
@@ -230,7 +231,11 @@ public final class RecordingDatabaseLock: DatabaseLock {
 
   public func stub(_ update: (inout Stubs) -> Void) { state.stub(update) }
 
-  public func openForSession() async throws {
+  /// The `mustExist` of each open, oldest first.
+  public var mustExist: [Bool] { required.withLock { $0 } }
+
+  public func openForSession(mustExist: Bool) async throws {
+    required.withLock { $0.append(mustExist) }
     try await state.record(.openForSession, \.openForSession)()
   }
 

@@ -14,10 +14,13 @@ import Testing
     func setOn(_ on: Bool) async throws {}
   }
 
-  private func wanted(modeOn: Bool = true, withdrawalOwed: Bool = false) async -> Bool {
+  private func wanted(
+    modeOn: Bool = true, withdrawalOwed: Bool = false, draining: Bool = false
+  ) async -> Bool {
     await MainSocketWantedUseCase(
       inviteRepository: invites, mediatorRoutingRepository: routing, mailboxRegistry: registry,
-      anonymity: Mode(isOn: modeOn), pushWithdrawalOwed: { withdrawalOwed })()
+      anonymity: Mode(isOn: modeOn), pushWithdrawalOwed: { withdrawalOwed },
+      isDraining: { draining })()
   }
 
   @Test("an account whose every receive DID is a mailbox does not want the main socket")
@@ -44,6 +47,34 @@ import Testing
     routing.conversationDids = ["did:mailbox"]
 
     #expect(await wanted(modeOn: false))
+  }
+
+  @Test("a DID that only waits wants the daily connection alone, and the socket below Maximum")
+  func waitingWantsOnlyTheDailyConnection() async {
+    registry.dids = ["did:mailbox"]
+    routing.conversationDids = ["did:mailbox", "did:scan"]
+    routing.waitingDids = ["did:scan"]
+    invites.stub {
+      $0.pendingInviteDids = { ["did:requested"] }
+      $0.waitingInviteDids = { ["did:requested"] }
+    }
+    #expect(await !wanted())
+    #expect(await wanted(draining: true))
+    #expect(await wanted(modeOn: false))
+
+    // An invite in its first 26 hours
+    invites.stub { $0.waitingInviteDids = { [] } }
+    #expect(await wanted())
+  }
+
+  @Test("an accept nobody confirmed keeps the socket, though its chat is an old PENDING row")
+  func anUnconfirmedAcceptWantsIt() async {
+    registry.dids = ["did:mailbox"]
+    routing.conversationDids = ["did:mailbox", "did:accepted"]
+    routing.waitingDids = ["did:accepted"]
+    invites.stub { $0.pendingInviteDids = { ["did:accepted"] } }
+
+    #expect(await wanted())
   }
 
   @Test("an owed push withdrawal keeps the main socket wanted, mailboxes only")

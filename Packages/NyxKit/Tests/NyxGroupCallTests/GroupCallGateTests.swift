@@ -214,6 +214,19 @@ struct GroupCallGateTests {
     #expect(await gate(control: replayed).open(secret: secret, ourDid: Self.mailbox) == .opened)
   }
 
+  @Test("a room on the root's DID is refused to a linked device before anything is funded")
+  func linkedDeviceCannotOpen() async {
+    // The root's queue belongs to the main device's account, so the mediator answers `forbidden`
+    let funding = ScriptedFunding(.funded)
+    let forbidden = ScriptedControl([.nacked(code: .forbidden, retryAfterSeconds: nil)])
+
+    let result = await gate(control: forbidden, funding: funding)
+      .open(secret: secret, ourDid: Self.mailbox)
+
+    #expect(result == .notSupported)
+    #expect(funding.asked.isEmpty)
+  }
+
   @Test("a join reads the grant, and takes the onion route only when told to")
   func joinRoutes() async throws {
     let calls = gate()
@@ -312,5 +325,16 @@ struct GroupCallGateTests {
 
     #expect(Set(body.keys) == ["room", "auth", "pid"])
     #expect(body.optString("auth") == secret.joinAuth)
+  }
+
+  @Test("a refusal that a mark did not lift is no missing subscription")
+  func refusedAfterPaying() async {
+    let refused = ControlResult.nacked(code: .paymentRequired, retryAfterSeconds: nil)
+
+    let result = await gate(
+      control: ScriptedControl([refused, refused]), funding: ScriptedFunding(.funded)
+    ).open(secret: secret, ourDid: Self.mailbox)
+
+    #expect(result == .unavailable)
   }
 }

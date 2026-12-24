@@ -50,7 +50,10 @@ struct PayEngineDevicesTests {
     wallet = try PayTestDatabase()
   }
 
-  private func engine(devices: FakeDevices, route: ScriptedRoute = ScriptedRoute([])) -> PayEngine {
+  private func engine(
+    devices: FakeDevices, route: ScriptedRoute = ScriptedRoute([]),
+    sender: ScriptedFundSender = ScriptedFundSender([]), chats: [PayActiveChat] = []
+  ) -> PayEngine {
     let now = Self.december
     let issuer = PayIssuer(
       store: wallet.store,
@@ -59,7 +62,7 @@ struct PayEngineDevicesTests {
       sources: [FixedCredentials(PayCredential(kind: "code", value: "CODE-1"))],
       preferences: preferences, nowMillis: { now })
     let funder = PayFunder(
-      store: wallet.store, client: ScriptedFundSender([]),
+      store: wallet.store, client: sender,
       currentEpoch: { PayEpoch(unixMillis: now) })
     return PayEngine(
       store: wallet.store, issuer: issuer,
@@ -70,7 +73,7 @@ struct PayEngineDevicesTests {
       },
       lapse: PayLapse(preferences: preferences), funder: funder, preferences: preferences,
       nowMillis: { now }, sleep: { _ in }, jitter: { _ in 0 }, devices: devices,
-      tokensTaken: { [taken] in taken.withLock { $0 += 1 } })
+      tokensTaken: { [taken] in taken.withLock { $0 += 1 } }, chats: { _ in chats })
   }
 
   private func fill(_ count: Int) async throws {
@@ -150,7 +153,8 @@ struct PayEngineDevicesTests {
   func linkedDeviceTakes() async throws {
     let engine = engine(devices: FakeDevices(main: false))
 
-    await engine.take(GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])]))
+    try await engine.take(
+      GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 3)
     #expect(taken.withLock { $0 } == 1)
@@ -161,19 +165,64 @@ struct PayEngineDevicesTests {
     let engine = engine(devices: FakeDevices(main: false))
     let given = GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2])])
 
-    await engine.take(given)
-    await engine.take(given)
-    await engine.take(GivenTokens(epoch: "2025-01", tokens: [Data([3])]))
+    try await engine.take(given)
+    try await engine.take(given)
+    try await engine.take(GivenTokens(epoch: "2025-01", tokens: [Data([3])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 2)
     #expect(try await wallet.store.freshCount(epoch: "2025-01") == 0)
   }
 
+  @Test(
+    "a spent token, and one that ended with its mailbox, are not taken back from a repeated item")
+  func endedTokensStayEnded() async throws {
+    let engine = engine(devices: FakeDevices(main: false))
+    let given = GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])])
+    let peer = PayMark(did: "peer", kind: .in)
+    try await engine.take(given)
+    let spent = try await wallet.store.reserve(marks: [peer], epoch: Self.epoch, on: .main)
+    try await wallet.store.markSpent(ids: spent.map(\.token.id))
+    let shown = try await wallet.store.reserve(
+      marks: [peer], epoch: Self.epoch, on: .mailbox("mailbox"))
+    try await wallet.store.keep(ids: shown.map(\.token.id), for: .mailbox("mailbox"))
+    try await wallet.store.forgetFunded(did: "mailbox")
+
+    try await engine.take(given)
+
+    #expect(try await wallet.store.freeCount(epoch: Self.epoch) == 1)
+    #expect(try await wallet.store.tokenCount(epoch: Self.epoch) == 3)
+  }
+
   @Test("the main device does not take tokens")
   func mainDoesNotTake() async throws {
-    await engine(devices: FakeDevices()).take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
+    try await engine(devices: FakeDevices()).take(
+      GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 0)
+    #expect(taken.withLock { $0 } == 0)
+  }
+
+  @Test("a linked device marks the DID its chats write to when it is given tokens")
+  func linkedDeviceMarksItsOwnDid() async throws {
+    let sender = ScriptedFundSender([.answers([.ok])])
+    let engine = engine(
+      devices: FakeDevices(main: false), sender: sender,
+      chats: [PayActiveChat(own: "device", peers: [])])
+
+    try await engine.take(GivenTokens(epoch: Self.epoch, tokens: (0..<64).map { Data([$0]) }))
+    await waitUntil { sender.sent.count == 1 }
+
+    #expect(sender.sent.map { $0.map(\.did) } == [["device"]])
+  }
+
+  @Test("tokens that cannot be stored fail, so the frame that brought them is not acknowledged")
+  func tokensThatCannotBeStored() async throws {
+    let engine = engine(devices: FakeDevices(main: false))
+    try wallet.database.close()
+
+    await #expect(throws: NyxDatabaseError.closed) {
+      try await engine.take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
+    }
     #expect(taken.withLock { $0 } == 0)
   }
 }

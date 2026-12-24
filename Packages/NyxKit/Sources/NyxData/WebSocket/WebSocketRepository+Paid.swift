@@ -27,4 +27,17 @@ extension WebSocketRepository {
       }
     }
   }
+
+  /// `sendRoutedAndConfirm`, paying for the marks of `frame` as `sendPaid` does. A frame nothing
+  /// pays for is answered with the mediator's NACK.
+  func sendPaidAndConfirm(
+    _ frame: RoutedFrame, timeoutMs: Int64, with funding: (any PayFunding)?
+  ) async throws -> AckResult {
+    let sent = try await sendRoutedAndConfirm(frame, timeoutMs: timeoutMs)
+    guard case .nacked(.paymentRequired, _) = sent, let funding, !frame.payRequired.isEmpty,
+      await funding.fund(required: frame.payRequired, optional: frame.payOptional, on: .main)
+        == .funded
+    else { return sent }
+    return try await sendRoutedAndConfirm(frame, timeoutMs: timeoutMs)
+  }
 }

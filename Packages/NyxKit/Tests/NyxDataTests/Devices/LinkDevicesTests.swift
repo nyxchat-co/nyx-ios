@@ -273,8 +273,7 @@ struct LinkDevicesTests {
 
   @Test("an ask with no main device to ask is answered at once")
   func askWithoutMain() async throws {
-    let requests = RootRequests(
-      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+    let requests = requests()
 
     #expect(await requests.ask(Ask.showCode) == .noMainDevice)
   }
@@ -284,7 +283,7 @@ struct LinkDevicesTests {
     let clock = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
     let requests = RootRequests(
       store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
-      now: { clock.withLock { $0 } })
+      anonymity: FixedAnonymity(isOn: false), now: { clock.withLock { $0 } })
 
     await requests.onAnswer(Answer(id: "a1", ok: true, result: JSONObject()))
     clock.withLock { $0 += .seconds(61) }
@@ -299,8 +298,7 @@ struct LinkDevicesTests {
       OwnDeviceRecord(
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
         linkPeerDid: "p"))
-    let requests = RootRequests(
-      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+    let requests = requests()
 
     #expect(await requests.ask(Ask.showCode, timeout: .milliseconds(50)) == .timedOut)
   }
@@ -310,8 +308,7 @@ struct LinkDevicesTests {
     let device = OwnDeviceRecord(
       id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "o2", linkPeerDid: "p2")
     try await store.putOwnDevice(device)
-    let requests = RootRequests(
-      store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+    let requests = requests()
 
     await requests.take(from: device, Ask(id: "a1", op: Ask.showCode, args: JSONObject()))
 
@@ -348,6 +345,31 @@ struct LinkDevicesTests {
     #expect(wire.sent[0].envelope.contains(error))
   }
 
+  @Test("the main device invites for a linked device, but not for an ask too far from its clock")
+  func mainInvitesIntoAGroup() async throws {
+    let device = try await linkedDevice()
+    let now = SystemClock().currentTimeMillis
+    func answer(at: Int64?, anonymity: Bool = false) async throws -> String? {
+      var args = JSONObject([
+        "group_id": .string("g1"), "members": .array(JSONArray([.string("did:peer:ana")])),
+      ])
+      if let at { args.put("at", at) }
+      await requests(anonymity: anonymity).take(
+        from: device, Ask(id: "a6", op: Ask.inviteGroup, args: args))
+      let envelope = try #require(wire.sent.last).envelope
+      return ["failed", "stale", "main-only"].first(where: envelope.contains)
+    }
+
+    #expect(try await answer(at: now) == nil)
+    #expect(try await answer(at: now + 9 * 60 * 1_000) == nil)
+    for at in [now - 11 * 60 * 1_000, now + 11 * 60 * 1_000, nil] {
+      #expect(try await answer(at: at) == "stale")
+    }
+    #expect(
+      try await answer(at: now, anonymity: true) == "main-only",
+      "the invite would follow the request onto the contact's mailbox")
+  }
+
   @Test("the main device answers a history ask with the QR text of the LAN transfer")
   func mainAnswersHistory() async throws {
     let device = try await linkedDevice()
@@ -364,8 +386,10 @@ struct LinkDevicesTests {
     return device
   }
 
-  private func requests() -> RootRequests {
-    RootRequests(store: store, directory: directory, outbox: outbox, ops: FakeRootOps())
+  private func requests(anonymity: Bool = false) -> RootRequests {
+    RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
+      anonymity: FixedAnonymity(isOn: anonymity))
   }
 }
 
@@ -409,6 +433,9 @@ private struct FakeRootOps: RootOps {
   }
   func createGroup(name: String, members: [String]) async -> String? { nil }
   func acceptGroup(_ groupId: String) async -> Bool { false }
+  func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
+    groupId == "g1" && members == ["did:peer:ana"]
+  }
   func history() async -> String? { "lan-qr" }
 }
 

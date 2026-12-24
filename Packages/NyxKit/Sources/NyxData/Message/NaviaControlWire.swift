@@ -100,7 +100,9 @@ public final class NaviaControlWire: ControlWire {
       // The row stays for the next pass: no token now may be a token after the next batch, and
       // a frame is never dropped for want of one
       guard let payFunding, !frame.payRequired.isEmpty else { return .held }
-      switch await payFunding.fund(required: frame.payRequired, optional: frame.payOptional) {
+      switch await payFunding.fund(
+        required: frame.payRequired, optional: frame.payOptional, on: .main)
+      {
       case .funded: return try await send(envelope: envelope, from: from, to: to, mayPay: false)
       case .noToken:
         onNeedsSubscription?()

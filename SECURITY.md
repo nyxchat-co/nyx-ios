@@ -99,6 +99,11 @@ sealed sender, post-quantum handshake, whistles) is the same as on Android and i
 - **Wiping.** Keys live in memory as `SecretBytes` from unlock to the close of the session and are zeroed on every
   path. `KeyGate.close()` closes the database, which wipes its passphrase. Swift `String` and CryptoKit
   `SymmetricKey` copies of a PIN or key cannot be wiped, and the code says so where it matters.
+- **A damaged or foreign file.** A database that this build cannot read, that is damaged, or that is missing or
+  empty on a phone that was set up is never deleted or replaced. The PIN is refused a session, the key is wiped
+  again, and the login says why. Damage that a query meets in an open session fails that query and is told
+  once per process; the session goes on with the pages that are intact, so a backup or a call is never cut. A
+  message whose handlers meet damage is not acknowledged, keeps its attempts, and is left until the next start.
 - **Biometrics.** A separate Keychain item (`WhenPasscodeSetThisDeviceOnly`, bound to the current biometric set)
   releases the vault keys; changing the enrolled biometrics invalidates it, and the PIN still works.
 

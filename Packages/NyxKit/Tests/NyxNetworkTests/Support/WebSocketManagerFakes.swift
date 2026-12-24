@@ -429,7 +429,7 @@ final class ManagerFixture: Sendable {
     buildNumber: Int64 = ManagerFixture.build,
     inboundLimits: (frames: Int, chars: Int)? = nil,
     ratchet: (any RatchetReceiving)? = nil,
-    isBlockedPeer: (@Sendable (String) async -> Bool)? = nil
+    isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil
   ) -> WebSocketManager {
     let didStore = didStore
     let journal = journal

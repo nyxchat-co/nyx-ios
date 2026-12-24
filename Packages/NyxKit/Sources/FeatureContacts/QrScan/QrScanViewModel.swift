@@ -399,7 +399,7 @@ public final class QrScanViewModel: BaseViewModel {
     case .mainAway: state.error = .mainDeviceAway
     case .known: state.error = .alreadyContact
     case .invalid: state.error = .invalidFormat
-    case .refused: state.error = .invitationSendFailed
+    case .refused, .outdated, .mainOnly, .clocksDiffer: state.error = .invitationSendFailed
     }
   }
 
@@ -549,7 +549,7 @@ public final class QrScanViewModel: BaseViewModel {
     case .taken: state.codeEntry = CodeEntryState(sent: true)
     case .mainAway: codeProblem(.mainDeviceAway)
     case .invalid: codeProblem(.invalid)
-    case .refused, .known: codeProblem(.failed)
+    case .refused, .known, .outdated, .mainOnly, .clocksDiffer: codeProblem(.failed)
     }
   }
 

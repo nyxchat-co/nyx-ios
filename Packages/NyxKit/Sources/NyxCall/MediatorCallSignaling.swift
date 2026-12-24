@@ -157,9 +157,11 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     // The answer and the ice of the callee come back to us as call relays, which the mediator takes
     // only for a marked DID. The mark is put on whether payments are enforced or not, so that apps
     // hold it before the enforce word arrives; one already held costs nothing. Only where payments
-    // are enforced does a mark that cannot be put on hold the ring back.
+    // are enforced does a mark that cannot be put on hold the ring back. The marks go on the socket
+    // that carries the ring: no lookup knows the DID of a linked device, ours or the peer's.
+    let socket = await markSocket(of: peer.ourDid)
     if signal.kind == .offer, let funding {
-      switch await funding.fundIfMissing([PayMark(did: peer.ourDid, kind: .in)]) {
+      switch await funding.fundIfMissing([PayMark(did: peer.ourDid, kind: .in)], on: socket) {
       case .funded: break
       case .noToken:
         if isPayEnforced() { return .failed(.needsSubscription, mayBeQueued: false) }
@@ -192,7 +194,9 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
         case .paymentRequired where !paid && signal.kind == .offer:
           paid = true
           guard let funding else { return .failed(.needsSubscription, mayBeQueued: unknown) }
-          switch await funding.fund([PayMark(did: peer.peerDid, kind: .ring)]) {
+          switch await funding.fund(
+            required: [PayMark(did: peer.peerDid, kind: .ring)], optional: [], on: socket)
+          {
           case .funded:
             // The refused ring is not published and has no effect, but a new id keeps the replay
             // cache out of it
@@ -319,6 +323,11 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
       log.warning("Call ring token not derived: \(errorTypeName(error))")
       return nil
     }
+  }
+
+  private func markSocket(of ourDid: String) async -> MarkSocket {
+    guard let mailbox = try? await kind(of: ourDid) else { return .unknown }
+    return mailbox ? .mailbox(ourDid) : .main
   }
 
   /// Whether `ourDid` is a mailbox, or nil when the registry cannot say: a signal is then sent on

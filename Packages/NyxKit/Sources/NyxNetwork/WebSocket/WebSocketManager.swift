@@ -184,7 +184,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
 
   /// Whether a DID is the contact of a blocked direct chat. What such a contact sends that shows
   /// is dropped after it is opened (`dropsForBlock(_:)`). Nil in a test that blocks nobody.
-  let isBlockedPeer: (@Sendable (String) async -> Bool)?
+  let isBlockedPeer: (@Sendable (String) async throws -> Bool)?
 
   let newID: @Sendable () -> String
   /// A number in [0, 1) that spreads each reconnect wait (`ReconnectBackoff.nextDelay(random:)`).
@@ -232,6 +232,12 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// Ratchet frames settled without a handler (duplicates, stale frames, refusals), counted and
   /// logged by `admit(_:candidate:)`.
   let ratchetDropped = OSAllocatedUnfairLock(initialState: 0)
+  /// The rows whose spent attempt a refusing database did not take back, given back first by the
+  /// next replay.
+  let unreleasedAttempts = OSAllocatedUnfairLock(initialState: Set<String>())
+  /// The digests of frames whose handlers met a damaged page, kept in memory only: neither a
+  /// delivery nor a replay runs them again in this process, and the next start does.
+  let setAside = OSAllocatedUnfairLock(initialState: Set<String>())
 
   /// Guards `State`. Held only for plain reads and writes, never across a suspension point. The
   /// socket's calls made under it only enqueue work.
@@ -312,7 +318,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     supersededState: any AccountSupersededRepository,
     buildNumber: Int64,
     ratchet: (any RatchetReceiving)? = nil,
-    isBlockedPeer: (@Sendable (String) async -> Bool)? = nil
+    isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil
   ) {
     self.init(
       dialer: dialer, routeStore: routeStore, powSolver: powSolver,
@@ -351,7 +357,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
       AppConstants.WebSocket.maxInboundQueuedFrames, AppConstants.WebSocket.maxInboundQueuedChars
     ),
     ratchet: (any RatchetReceiving)? = nil,
-    isBlockedPeer: (@Sendable (String) async -> Bool)? = nil,
+    isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil,
     clock: any Clock<Duration>,
     wallClock: any NyxClock,
     newID: @escaping @Sendable () -> String,

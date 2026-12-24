@@ -242,16 +242,9 @@ extension GroupRepositoryImpl {
     guard
       let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: removedGroupDid)
     else {
-      if try await isDidClaimedElsewhere(removedGroupDid, groupId: groupId) {
-        return RemovalApplied(outcome: .didInUse)
-      }
-      try await groupMemberStore.insertMember(
-        GroupMemberRecord(
-          groupId: groupId, groupDid: removedGroupDid,
-          // Nobody has named them to us, and nothing of theirs will reach the group
-          displayName: "", isSelf: false, addedAt: removedAt, leftAt: removedAt,
-          leftReason: reason.rawValue))
-      return RemovalApplied(outcome: .removedUnknown)
+      let buried = try await buryUnknown(
+        removedGroupDid, groupId: groupId, at: removedAt, reason: reason)
+      return RemovalApplied(outcome: buried ? .removedUnknown : .didInUse)
     }
     if member.leftAt != nil { return RemovalApplied(outcome: .alreadyGone) }
 
@@ -261,6 +254,20 @@ extension GroupRepositoryImpl {
       groupId: groupId, event: left ? .left : .removed, memberDid: removedGroupDid,
       byDid: left ? nil : creatorDid, at: lineAt)
     return RemovalApplied(outcome: .removed)
+  }
+
+  /// Writes the tombstone of `did`, gone from `groupId` before we heard of them; false, and nothing
+  /// written, when this device holds the DID elsewhere.
+  private func buryUnknown(
+    _ did: String, groupId: String, at: Int64, reason: GroupMemberLeftReason
+  ) async throws -> Bool {
+    if try await isDidClaimedElsewhere(did, groupId: groupId) { return false }
+    try await groupMemberStore.insertMember(
+      GroupMemberRecord(
+        groupId: groupId, groupDid: did,
+        // Nobody has named them to us, and nothing of theirs will reach the group
+        displayName: "", isSelf: false, addedAt: at, leftAt: at, leftReason: reason.rawValue))
+    return true
   }
 
   /// Closes a group whose creator removed us, inside the transaction of that removal
@@ -347,7 +354,7 @@ extension GroupRepositoryImpl {
     let recipients = try await rosterLock.withLock {
       try await transaction {
         let recipients = try await applyRemovalAsCreator(
-          groupId: groupId, did: memberGroupDid, removedAt: removedAt)
+          groupId: groupId, did: memberGroupDid, removedAt: removedAt, heard: heard != nil)
         if recipients != nil {
           try await sync?.memberRemoved(groupId: groupId, memberDid: memberGroupDid, heard: heard)
         }
@@ -379,9 +386,11 @@ extension GroupRepositoryImpl {
   ///   group and never learn why nothing comes back. A member a roster adds later is queued for it
   ///   then (`queueOurRemovalsFor`).
   /// - The member's row becomes a tombstone with reason `REMOVED`, as a receiver writes it.
+  /// - A member only our other device knew (`heard`) gets a tombstone too, so that no later roster
+  ///   adds them. Nobody is told: that device told the group.
   ///
   /// - Returns: how many members are owed the removal, or nil when nothing was written.
-  private func applyRemovalAsCreator(groupId: String, did: String, removedAt: Int64)
+  private func applyRemovalAsCreator(groupId: String, did: String, removedAt: Int64, heard: Bool)
     async throws -> Int?
   {
     guard let conversation = try await conversationStore.getConversationById(groupId),
@@ -391,9 +400,13 @@ extension GroupRepositoryImpl {
       Self.isCreator(ourRow)
     else { return nil }
     let memberGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: did)
-    guard
-      let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberGroupDid),
-      !member.isSelf, member.leftAt == nil
+    let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberGroupDid)
+    if member == nil, heard, try await canBuryUnknown(groupId: groupId),
+      try await buryUnknown(memberGroupDid, groupId: groupId, at: removedAt, reason: .removed)
+    {
+      return 0
+    }
+    guard let member, !member.isSelf, member.leftAt == nil
     else { return nil }
 
     let recipients = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
@@ -410,6 +423,14 @@ extension GroupRepositoryImpl {
       groupId: groupId, event: .removed, memberDid: memberGroupDid, byDid: ourRow.groupDid,
       at: removedAt)
     return recipients.count
+  }
+
+  /// Whether `groupId` can take another tombstone of a member we never knew: a linked device in the
+  /// wrong hands could name any number of them.
+  private func canBuryUnknown(groupId: String) async throws -> Bool {
+    try await groupMemberStore.getAllRowsForGroup(groupId: groupId).count {
+      $0.leftReason == GroupMemberLeftReason.removed.rawValue && $0.displayName.isEmpty
+    } < Self.maxUnknownRemoved
   }
 
   /// Queues every removal we made in `groupId` for `newMemberDids`, members a roster just added,
@@ -448,18 +469,24 @@ extension GroupRepositoryImpl {
     try await groupRemoveOutboxStore.getGroupsWithQueuedRemove()
   }
 
-  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await reportingCancellation { try await self.deliverRemove(groupId: groupId) }
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await reportingCancellation { try await self.deliverRemove(groupId: groupId, from: ourDid) }
   }
 
   /// Works through `groupId`'s remove outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  func deliverRemove(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+  func deliverRemove(groupId: String, from ourDid: String? = nil) async throws
+    -> AppResult<GroupFanOutResult>
+  {
     do {
       try Task.checkCancellation()
       return .success(
-        try await rosterLock.withLock { try await deliverQueuedRemove(groupId: groupId) })
+        try await rosterLock.withLock {
+          try await deliverQueuedRemove(groupId: groupId, from: ourDid)
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -476,11 +503,15 @@ extension GroupRepositoryImpl {
   /// its frame has been ACKed by the mediator. A second removal at a member who already applied one
   /// changes nothing there. A row a `GroupCatchUp` queued for later waits for its time, and one
   /// whose recipient is no longer a member goes unsent, unless it is the removed member's own.
-  private func deliverQueuedRemove(groupId: String) async throws -> GroupFanOutResult {
+  private func deliverQueuedRemove(groupId: String, from ourDid: String?) async throws
+    -> GroupFanOutResult
+  {
     let now = clock.currentTimeMillis
     var pending: [GroupRemoveOutboxRecord] = []
     for row in try await groupRemoveOutboxStore.getQueued(groupId: groupId)
-    where !GroupCatchUp.isForLater(row.queuedAt, now: now) {
+    where !GroupCatchUp.isForLater(row.queuedAt, now: now)
+      && (ourDid == nil || row.ourGroupDid == ourDid)
+    {
       if !KotlinText.equals(row.recipientDid, row.removedDid),
         try await groupMemberStore.getMember(groupId: groupId, groupDid: row.recipientDid)?.leftAt
           != nil

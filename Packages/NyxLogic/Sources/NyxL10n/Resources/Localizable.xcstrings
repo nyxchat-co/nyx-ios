@@ -36517,13 +36517,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ضبط %1$@ الرسائل لتختفي بعد %2$@."
+            "value" : "ضبط %1$@ اختفاء الرسائل: %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ hat festgelegt, dass Nachrichten nach %2$@ verschwinden."
+            "value" : "%1$@ hat verschwindende Nachrichten auf %2$@ festgelegt."
           }
         },
         "en" : {
@@ -36577,13 +36577,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ настроил(а) исчезновение сообщений через %2$@."
+            "value" : "%1$@ настроил(а) исчезновение сообщений: %2$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ je podesio/la da poruke nestaju posle %2$@."
+            "value" : "%1$@ je podesio/la nestajanje poruka: %2$@."
           }
         },
         "zh-Hans" : {
@@ -36600,13 +36600,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أصبحت الرسائل تختفي الآن بعد %1$@."
+            "value" : "أصبح اختفاء الرسائل مضبوطًا الآن: %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nachrichten verschwinden jetzt nach %1$@."
+            "value" : "Verschwindende Nachrichten sind jetzt auf %1$@ festgelegt."
           }
         },
         "en" : {
@@ -36660,13 +36660,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Теперь сообщения исчезают через %1$@."
+            "value" : "Исчезновение сообщений теперь настроено: %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poruke sada nestaju posle %1$@."
+            "value" : "Nestajanje poruka je sada podešeno: %1$@."
           }
         },
         "zh-Hans" : {
@@ -36683,13 +36683,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لقد ضبطت الرسائل لتختفي بعد %1$@."
+            "value" : "لقد ضبطت اختفاء الرسائل: %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du hast festgelegt, dass Nachrichten nach %1$@ verschwinden."
+            "value" : "Du hast verschwindende Nachrichten auf %1$@ festgelegt."
           }
         },
         "en" : {
@@ -36743,13 +36743,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Вы настроили исчезновение сообщений через %1$@."
+            "value" : "Вы настроили исчезновение сообщений: %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Podesili ste da poruke nestaju posle %1$@."
+            "value" : "Podesili ste nestajanje poruka: %1$@."
           }
         },
         "zh-Hans" : {
@@ -36839,6 +36839,172 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知用户"
+          }
+        }
+      }
+    },
+    "chats_damaged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الملف الذي يحتوي على دردشاتك على هذا الهاتف تالف. لم يحذف Nyx أي شيء. أعد تشغيل الهاتف وأدخل PIN مرة أخرى. إذا لم ينجح ذلك وكان لديك ملف نسخة احتياطية، فأعد تثبيت Nyx واسترد الملف. إعادة التثبيت تمسح الدردشات على هذا الهاتف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Datei mit Ihren Chats auf diesem Telefon ist beschädigt. Nyx hat nichts gelöscht. Starten Sie das Telefon neu und geben Sie Ihre PIN noch einmal ein. Wenn das nicht hilft und Sie eine Backup-Datei haben, installieren Sie Nyx neu und stellen Sie sie wieder her. Die Neuinstallation löscht die Chats auf diesem Telefon."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file with your chats on this phone is damaged. Nyx has deleted nothing. Restart the phone and enter your PIN again. If that doesn't help and you have a backup file, reinstall Nyx and restore it. Reinstalling erases the chats on this phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo con tus chats en este teléfono está dañado. Nyx no ha borrado nada. Reinicia el teléfono e introduce tu PIN de nuevo. Si no funciona y tienes una copia de seguridad, reinstala Nyx y restáurala. Al reinstalar se borran los chats de este teléfono."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فایل چت‌های شما روی این گوشی آسیب دیده است. Nyx چیزی را حذف نکرده است. گوشی را دوباره راه‌اندازی کنید و PIN را دوباره وارد کنید. اگر کمک نکرد و فایل پشتیبان دارید، Nyx را دوباره نصب کنید و آن را بازیابی کنید. نصب دوباره چت‌های این گوشی را پاک می‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le fichier de vos conversations sur ce téléphone est endommagé. Nyx n'a rien supprimé. Redémarrez le téléphone et saisissez de nouveau votre PIN. Si cela ne suffit pas et que vous avez un fichier de sauvegarde, réinstallez Nyx et restaurez-le. La réinstallation efface les conversations de ce téléphone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il file con le tue chat su questo telefono è danneggiato. Nyx non ha eliminato nulla. Riavvia il telefono e inserisci di nuovo il PIN. Se non basta e hai un file di backup, reinstalla Nyx e ripristinalo. La reinstallazione cancella le chat su questo telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンにあるチャットのファイルが破損しています。Nyx は何も削除していません。スマートフォンを再起動し、もう一度 PIN を入力してください。それでも解決せず、バックアップファイルがある場合は、Nyx を再インストールして復元してください。再インストールすると、このスマートフォンのチャットは消去されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰의 채팅 파일이 손상되었습니다. Nyx는 아무것도 삭제하지 않았습니다. 휴대폰을 다시 시작하고 PIN을 다시 입력하세요. 그래도 안 되고 백업 파일이 있으면 Nyx를 다시 설치하고 백업을 복원하세요. 다시 설치하면 이 휴대폰의 채팅이 지워집니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O arquivo com suas conversas neste celular está danificado. O Nyx não apagou nada. Reinicie o celular e digite seu PIN de novo. Se não resolver e você tiver um arquivo de backup, reinstale o Nyx e restaure o backup. Reinstalar apaga as conversas deste celular."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Файл с вашими чатами на этом телефоне повреждён. Nyx ничего не удалил. Перезапустите телефон и снова введите PIN. Если это не поможет и у вас есть файл резервной копии, переустановите Nyx и восстановите её. Переустановка сотрёт чаты на этом телефоне."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fajl sa tvojim razgovorima na ovom telefonu je oštećen. Nyx ništa nije obrisao. Ponovo pokreni telefon i unesi PIN još jednom. Ako to ne pomogne, a imaš fajl rezervne kopije, ponovo instaliraj Nyx i vrati razgovore iz nje. Ponovna instalacija briše razgovore na ovom telefonu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台手机上保存聊天记录的文件已损坏。Nyx 没有删除任何内容。请重启手机，然后再次输入 PIN。如果仍然无效且你有备份文件，请重新安装 Nyx 并恢复备份。重新安装会清除这台手机上的聊天记录。"
+          }
+        }
+      }
+    },
+    "chats_damaged_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة دردشاتك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ihre Chats konnten nicht gelesen werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your chats could not be read"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer tus chats"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "چت‌های شما خوانده نشد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos conversations n'ont pas pu être lues"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere le tue chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットを読み取れませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅을 읽을 수 없습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler suas conversas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать ваши чаты"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvoji razgovori nisu mogli da se pročitaju"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取你的聊天记录"
           }
         }
       }
@@ -37171,6 +37337,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索失败"
+          }
+        }
+      }
+    },
+    "chats_unreadable" : {
+      "comment" : "iOS wording: the app comes from the App Store alone.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لهذا الإصدار من Nyx فتح دردشاتك. حدّث Nyx من App Store."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version von Nyx kann Ihre Chats nicht öffnen. Aktualisieren Sie Nyx im App Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version of Nyx can't open your chats. Update Nyx from the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión de Nyx no puede abrir tus chats. Actualiza Nyx desde la App Store."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این نسخهٔ Nyx نمی‌تواند چت‌های شما را باز کند. Nyx را از App Store به‌روزرسانی کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version de Nyx ne peut pas ouvrir vos conversations. Mettez Nyx à jour depuis l'App Store."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione di Nyx non può aprire le tue chat. Aggiorna Nyx dall'App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンの Nyx ではチャットを開けません。App Store から Nyx を更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전의 Nyx로는 채팅을 열 수 없습니다. App Store에서 Nyx를 업데이트하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão do Nyx não consegue abrir suas conversas. Atualize o Nyx na App Store."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта версия Nyx не может открыть ваши чаты. Обновите Nyx в App Store."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova verzija aplikacije Nyx ne može da otvori tvoje razgovore. Ažuriraj Nyx u App Store-u."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 Nyx 无法打开你的聊天记录。请从 App Store 更新 Nyx。"
           }
         }
       }
@@ -47469,6 +47719,89 @@
         }
       }
     },
+    "device_clocks_differ" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الوقت على جهازيك مختلف. اضبط الوقت في كليهما على التلقائي، ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Uhrzeit auf deinen beiden Geräten weicht voneinander ab. Stelle sie auf beiden auf automatisch und versuche es dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The time on your two devices differs. Set both to automatic, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La hora de tus dos dispositivos no coincide. Configúrala en automático en ambos e inténtalo de nuevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ساعت دو دستگاه شما با هم فرق دارد. آن را روی هر دو خودکار کنید و دوباره تلاش کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'heure de tes deux appareils est différente. Règle-la en automatique sur les deux, puis réessaie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'ora dei tuoi due dispositivi è diversa. Impostala su automatica su entrambi, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2台のデバイスの時刻が異なります。両方とも自動に設定してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "두 기기의 시간이 서로 다릅니다. 둘 다 자동으로 설정한 후 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A hora dos teus dois dispositivos é diferente. Define-a como automática em ambos e tenta de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время на двух ваших устройствах различается. Включите автоматическую настройку на обоих и повторите попытку."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vreme na tvoja dva uređaja se razlikuje. Podesi ga na automatsko na oba, pa pokušaj ponovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的两台设备时间不一致。请将两台都设为自动，然后重试。"
+          }
+        }
+      }
+    },
     "diag_clear_label" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -56928,6 +57261,255 @@
         }
       }
     },
+    "family_add_body" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا أنشأت رموزًا على هاتف آخر أو قبل إعادة تثبيت التطبيق، فإن إضافة رمز هنا تلغيها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du Codes auf einem anderen Telefon oder vor einer Neuinstallation erstellt hast, werden sie ungültig, sobald du hier einen hinzufügst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you made codes on another phone, or before reinstalling, adding one here cancels them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si creaste códigos en otro teléfono o antes de reinstalar la app, al añadir uno aquí se anulan."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر روی گوشی دیگری یا پیش از نصب دوباره کد ساخته‌اید، افزودن کد در اینجا آن‌ها را باطل می‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si vous avez créé des codes sur un autre téléphone ou avant une réinstallation, en ajouter un ici les annule."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se hai creato dei codici su un altro telefono o prima di reinstallare l’app, aggiungerne uno qui li annulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のスマートフォンや再インストール前に作成したコードがある場合、ここでコードを追加するとそれらは無効になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 휴대폰에서 또는 앱을 다시 설치하기 전에 만든 코드가 있다면, 여기에서 코드를 추가할 때 모두 취소됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se você criou códigos em outro celular ou antes de reinstalar o app, adicionar um aqui cancela esses códigos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если вы создавали коды на другом телефоне или до переустановки, то после добавления кода здесь они перестанут действовать."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako ste pravili kodove na drugom telefonu ili pre ponovne instalacije, dodavanje koda ovde ih poništava."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你在其他手机上或重新安装之前创建过代码，在这里添加代码会使它们失效。"
+          }
+        }
+      }
+    },
+    "family_add_confirm" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة الرمز"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code hinzufügen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add code"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir código"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افزودن کد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter le code"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi codice"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 추가"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar código"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить код"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj kod"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加代码"
+          }
+        }
+      }
+    },
+    "family_add_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إضافة رمز عائلة؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Familiencode hinzufügen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a family code?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Añadir un código de familia?"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کد خانواده اضافه شود؟"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter un code famille ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungere un codice famiglia?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファミリーコードを追加しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가족 코드를 추가할까요?"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar um código da família?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить семейный код?"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodati porodični kod?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加家庭代码？"
+          }
+        }
+      }
+    },
     "family_cancel" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -57754,6 +58336,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "持有该代码的人将失去访问权限。"
+          }
+        }
+      }
+    },
+    "family_remove_body_others" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيفقد الشخص الذي يملكه الوصول. وستتوقف أيضًا عن العمل الرموز التي أُنشئت على هاتف آخر أو قبل إعادة تثبيت التطبيق."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Person, die ihn hat, verliert den Zugang. Codes, die auf einem anderen Telefon oder vor einer Neuinstallation erstellt wurden, funktionieren dann auch nicht mehr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The person who has it loses access. Codes made on another phone, or before reinstalling, stop working too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona que lo tiene pierde el acceso. Los códigos creados en otro teléfono o antes de reinstalar la app también dejan de funcionar."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کسی که این کد را دارد دسترسی‌اش را از دست می‌دهد. کدهایی که روی گوشی دیگری یا پیش از نصب دوباره ساخته شده‌اند نیز از کار می‌افتند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La personne qui l’a perd l’accès. Les codes créés sur un autre téléphone ou avant une réinstallation cessent aussi de fonctionner."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona che lo ha perde l’accesso. Anche i codici creati su un altro telefono o prima di reinstallare l’app smettono di funzionare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを持つ人はアクセスできなくなります。別のスマートフォンや再インストール前に作成したコードも使えなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드를 가진 사람은 접근 권한을 잃습니다. 다른 휴대폰에서 또는 앱을 다시 설치하기 전에 만든 코드도 더 이상 작동하지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pessoa que o tem perde o acesso. Os códigos criados em outro celular ou antes de reinstalar o app também param de funcionar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Человек, у которого он есть, потеряет доступ. Коды, созданные на другом телефоне или до переустановки, тоже перестанут действовать."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osoba koja ga ima gubi pristup. Prestaju da važe i kodovi napravljeni na drugom telefonu ili pre ponovne instalacije."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "持有该代码的人将失去访问权限。在其他手机上或重新安装之前创建的代码也会失效。"
           }
         }
       }
@@ -60286,6 +60951,89 @@
         }
       }
     },
+    "gcall_main_device_only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المكالمات الجماعية تعمل على جهازك الرئيسي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppenanrufe funktionieren auf deinem Hauptgerät"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Group calls work on your main device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas grupales funcionan en tu dispositivo principal"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تماس‌های گروهی روی دستگاه اصلی شما کار می‌کنند"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appels de groupe fonctionnent sur ton appareil principal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chiamate di gruppo funzionano sul tuo dispositivo principale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グループ通話はメインデバイスで利用できます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그룹 통화는 주 기기에서 사용할 수 있습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As chamadas em grupo funcionam no teu dispositivo principal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Групповые звонки работают на основном устройстве"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupni pozivi rade na glavnom uređaju"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "群组通话可在主设备上使用"
+          }
+        }
+      }
+    },
     "gcall_muted" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -62451,6 +63199,89 @@
         }
       }
     },
+    "group_invite_from_main_device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في مستوى «أقصى»، ادعُ الأشخاص إلى المجموعة من جهازك الرئيسي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf der Stufe Maximum lädst du Personen von deinem Hauptgerät aus in eine Gruppe ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At Maximum, invite people to a group from your main device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el nivel Máximo, invita a personas a un grupo desde tu dispositivo principal."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در سطح بیشینه، افراد را از دستگاه اصلی خود به گروه دعوت کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Au niveau Maximum, invite des personnes dans un groupe depuis ton appareil principal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al livello Massimo, invita le persone in un gruppo dal tuo dispositivo principale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最大」では、グループへの招待はメインデバイスから行ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대 수준에서는 주 기기에서 그룹에 초대하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No nível Máximo, convida pessoas para um grupo a partir do teu dispositivo principal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На максимальном уровне приглашайте людей в группу с основного устройства."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na maksimalnom nivou pozivaj ljude u grupu sa glavnog uređaja."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“最高”级别下，请从主设备邀请他人加入群组。"
+          }
+        }
+      }
+    },
     "group_invite_ignore" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -62696,6 +63527,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "您加入后，群组中的所有人都会看到您。"
+          }
+        }
+      }
+    },
+    "group_invite_sent_by_main_device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أُرسلت من جهازك الرئيسي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Von deinem Hauptgerät gesendet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent from your main device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado desde tu dispositivo principal"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "از دستگاه اصلی شما فرستاده شد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyé depuis ton appareil principal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inviato dal tuo dispositivo principale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスから送信しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기에서 보냈습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado a partir do teu dispositivo principal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправлено с основного устройства"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poslato sa glavnog uređaja"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已从主设备发送"
           }
         }
       }
@@ -73101,7 +74015,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "ساعتان"
+                  "value" : "ساعتين"
                 }
               },
               "zero" : {
@@ -73388,7 +74302,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "دقيقتان"
+                  "value" : "دقيقتين"
                 }
               },
               "zero" : {
@@ -73592,7 +74506,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld минута"
+                  "value" : "%lld минуту"
                 }
               },
               "other" : {
@@ -73616,7 +74530,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld minuta"
+                  "value" : "%lld minut"
                 }
               },
               "other" : {
@@ -73675,7 +74589,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "ثانيتان"
+                  "value" : "ثانيتين"
                 }
               },
               "zero" : {
@@ -73879,7 +74793,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld секунда"
+                  "value" : "%lld секунду"
                 }
               },
               "other" : {
@@ -73903,7 +74817,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sekunda"
+                  "value" : "%lld sekundu"
                 }
               },
               "other" : {
@@ -75128,6 +76042,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "改用PIN码"
+          }
+        }
+      }
+    },
+    "main_device_outdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدّث Nyx على جهازك الرئيسي، ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Nyx auf deinem Hauptgerät und versuche es dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Nyx on your main device, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza Nyx en tu dispositivo principal e inténtalo de nuevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx را روی دستگاه اصلی خود به‌روز کنید و دوباره تلاش کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mets à jour Nyx sur ton appareil principal, puis réessaie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna Nyx sul tuo dispositivo principale, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスのNyxを更新してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기에서 Nyx를 업데이트한 후 다시 시도하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualiza o Nyx no teu dispositivo principal e tenta de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновите Nyx на основном устройстве и повторите попытку."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ažuriraj Nyx na glavnom uređaju, pa pokušaj ponovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在主设备上更新 Nyx，然后重试。"
           }
         }
       }
@@ -91204,7 +92201,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Если вы не сможете разблокировать Nyx в течение %1$@ (потерянная зарядка, больница, поездка без телефона), всё содержимое Nyx на этом телефоне будет стёрто безвозвратно. Сначала сделайте резервную копию, если хотите иметь возможность восстановить данные."
+            "value" : "Срок: %1$@. Если вы не сможете разблокировать Nyx за это время (потерянная зарядка, больница, поездка без телефона), всё содержимое Nyx на этом телефоне будет стёрто безвозвратно. Сначала сделайте резервную копию, если хотите иметь возможность восстановить данные."
           }
         },
         "sr-Latn" : {
@@ -115075,13 +116072,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сообщения и медиафайлы старше %1$@ будут удалены с этого телефона сейчас, а затем примерно раз в день."
+            "value" : "Сообщения и медиафайлы старше выбранного срока (%1$@) будут удалены с этого телефона сейчас, а затем примерно раз в день."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poruke i mediji stariji od %1$@ biće uklonjeni sa ovog telefona odmah, a zatim otprilike jednom dnevno."
+            "value" : "Poruke i mediji stariji od izabranog roka (%1$@) biće uklonjeni sa ovog telefona odmah, a zatim otprilike jednom dnevno."
           }
         },
         "zh-Hans" : {
@@ -115158,13 +116155,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалить сообщения старше %1$@?"
+            "value" : "Удалить сообщения старше выбранного срока (%1$@)?"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Obrisati poruke starije od %1$@?"
+            "value" : "Obrisati poruke starije od izabranog roka (%1$@)?"
           }
         },
         "zh-Hans" : {
@@ -116653,13 +117650,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Медиафайлы старше %1$@ будут удалены с этого телефона. Сообщения останутся. Полученный элемент можно скачать снова, только пока он доступен, то есть менее 30 дней после отправки."
+            "value" : "Медиафайлы старше выбранного срока (%1$@) будут удалены с этого телефона. Сообщения останутся. Полученный элемент можно скачать снова, только пока он доступен, то есть менее 30 дней после отправки."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mediji stariji od %1$@ biće obrisani sa ovog telefona. Poruke ostaju. Primljena stavka može se ponovo preuzeti samo dok je još dostupna, manje od 30 dana nakon slanja."
+            "value" : "Mediji stariji od izabranog roka (%1$@) biće obrisani sa ovog telefona. Poruke ostaju. Primljena stavka može se ponovo preuzeti samo dok je još dostupna, manje od 30 dana nakon slanja."
           }
         },
         "zh-Hans" : {

@@ -1,12 +1,11 @@
 import Foundation
 import Testing
 
-/// Ratchet for the one place that erases the database: `AppDatabaseSchemaTests` holds
-/// `AppDatabaseSchema` to what it does; this test holds the sources to using it: the app's
-/// database opens through `AppDatabaseSchema.apply(to:)`, and nothing else erases a database, so a
-/// later change cannot bring GRDB's `eraseDatabaseOnSchemaChange` or an `erase()` in beside it and
-/// wipe the messages and attachment keys. nyx-android has no counterpart: it keeps no migration
-/// policy to ratchet.
+/// Ratchet for a database nothing erases: `AppDatabaseSchemaTests` holds `AppDatabaseSchema` to
+/// what it does; this test holds the sources to using it: the app's database opens through
+/// `AppDatabaseSchema.apply(to:)`, and a later change cannot bring GRDB's
+/// `eraseDatabaseOnSchemaChange` or an `erase()` in and wipe the messages and attachment keys.
+/// nyx-android has no counterpart.
 ///
 /// The sources are read as text, without their comments, from `App`, `NotificationService`,
 /// `Packages/NyxKit/Sources` and `Packages/NyxLogic/Sources`; the vendored GRDB, which declares what
@@ -39,8 +38,8 @@ struct SchemaUseTests {
     #expect(source.contains("try applySchema(pool)"))
   }
 
-  @Test("only the schema erases a database")
-  func onlySchemaErases() throws {
+  @Test("nothing erases a database")
+  func nothingErases() throws {
     var found: [String] = []
     for file in try Self.swiftFiles() {
       let lines = try Self.code(file).split(separator: "\n", omittingEmptySubsequences: false)
@@ -54,7 +53,6 @@ struct SchemaUseTests {
         "\(Self.appDelegateFile) -> _ = await presence.erase()",
         "\(Self.processStartFile) -> Task { await check.erase() }",
         "\(Self.deviceWipeFile) -> do { try installReset.erase() } catch { first = error }",
-        "\(Self.schemaFile) -> try writer.erase()",
       ])
   }
 

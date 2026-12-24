@@ -9,7 +9,7 @@ import NyxProtocol
 /// The member list: applying a roster that arrived and queueing ours for the members.
 extension GroupRepositoryImpl {
   public func updateGroupMembers(
-    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?, own: Bool
   ) async -> AppResult<Void> {
     do {
       try Task.checkCancellation()
@@ -22,7 +22,7 @@ extension GroupRepositoryImpl {
       let outcome = try await rosterLock.withLock {
         try await applyMemberRoster(
           groupId: groupId, senderGroupDid: senderGroupDid, members: members,
-          receivedAt: receivedAt)
+          receivedAt: receivedAt, own: own)
       }
       let applied: RosterApplied
       switch outcome {
@@ -75,7 +75,8 @@ extension GroupRepositoryImpl {
   /// - the sender has to be somebody we already count as a member, other than us, who has not
   ///   left. A roster is the mechanism by which new DIDs become valid message senders, so accepting
   ///   one from an unknown DID would let anyone who learns a group id write themselves into the
-  ///   group.
+  ///   group. With `own` it is the list our main device sent the group, and the sender is our own
+  ///   row.
   ///
   /// Naming rules, all of them narrow on purpose (a roster is broadcast by one member but
   /// describes everybody):
@@ -126,7 +127,8 @@ extension GroupRepositoryImpl {
     groupId: String,
     senderGroupDid: String,
     members: [GroupMember],
-    receivedAt: Int64?
+    receivedAt: Int64?,
+    own: Bool
   ) async throws -> RosterOutcome {
     try await transaction {
       guard let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId) else {
@@ -135,7 +137,7 @@ extension GroupRepositoryImpl {
       guard
         let sender = try await groupMemberStore.getMember(
           groupId: groupId, groupDid: senderGroupDid),
-        !sender.isSelf, sender.leftAt == nil
+        sender.isSelf == own, sender.leftAt == nil
       else { return .unknownSender }
 
       let ourGroupDid = ourRow.groupDid
@@ -210,8 +212,9 @@ extension GroupRepositoryImpl {
       let removalsOwed =
         try await queueOurRemovalsFor(
           groupId: groupId, ourRow: ourRow, newMemberDids: added, queuedAt: now) > 0
-      // A member who joined through somebody else has not been told the group's name
-      if !added.isEmpty {
+      // A member who joined through somebody else has not been told the group's name; one our main
+      // device listed has
+      if !added.isEmpty, !own {
         try await controlOutbox?().oweGroupInfo(groupId: groupId, memberDids: added)
       }
 
@@ -328,9 +331,11 @@ extension GroupRepositoryImpl {
     try await groupRosterOutboxStore.getGroupsWithQueuedRoster()
   }
 
-  public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await reportingCancellation {
-      try await self.deliverRoster(groupId: groupId) {
+      try await self.deliverRoster(groupId: groupId, from: ourDid) {
         .success(GroupFanOutResult(sent: 0, queued: 0))
       }
     }
@@ -344,11 +349,12 @@ extension GroupRepositoryImpl {
   /// - Throws: `CancellationError` only.
   private func deliverRoster(
     groupId: String,
+    from ourDid: String? = nil,
     whenNotMember: () -> AppResult<GroupFanOutResult>
   ) async throws -> AppResult<GroupFanOutResult> {
     do {
       try Task.checkCancellation()
-      return try await rosterLock.withLock {
+      let delivered = try await rosterLock.withLock { () -> AppResult<GroupFanOutResult> in
         guard let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId) else {
           let dropped = try await groupRosterOutboxStore.clearGroup(groupId: groupId)
           if dropped > 0 {
@@ -356,8 +362,13 @@ extension GroupRepositoryImpl {
           }
           return whenNotMember()
         }
+        if let ourDid, ourDid != ourGroupDid {
+          return .success(GroupFanOutResult(sent: 0, queued: 0))
+        }
         return .success(try await deliverQueuedRoster(groupId: groupId, ourGroupDid: ourGroupDid))
       }
+      if let sent = delivered.value?.sent, sent > 0 { await sync?.flushChat(groupId) }
+      return delivered
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -460,6 +471,9 @@ extension GroupRepositoryImpl {
         }
         if try await !copyToDevices(envelope, from: ourGroupDid, root: recipientDid) { continue }
       }
+      // Queued before the first row goes: a pass that is cut off after it would owe the linked
+      // devices nothing
+      if sent == 0 { await sync?.rosterSent(groupId: groupId, envelope: envelope) }
       try await groupRosterOutboxStore.remove(groupId: groupId, recipientDid: recipientDid)
       sent += 1
     }

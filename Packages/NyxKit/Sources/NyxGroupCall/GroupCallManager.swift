@@ -51,6 +51,9 @@ public actor GroupCallManager {
   private let makeMedia: @Sendable () -> any GroupCallMedia
   private let makeChannel: @Sendable (_ ourDid: String) -> any GroupCallKeyChannel
   private let system: any GroupCallSystem
+  /// Whether this is a linked device, which can be in no group call: the members send the call's
+  /// keys to the root alone.
+  public nonisolated let isLinked: @Sendable () async -> Bool
   private let leavesTor: @Sendable () -> Bool
   private let nowMs: @Sendable () -> Int64
   private let log = NyxLog(.app)
@@ -93,7 +96,8 @@ public actor GroupCallManager {
     members: @escaping @Sendable (String) -> AsyncStream<Set<String>>,
     makeMedia: @escaping @Sendable () -> any GroupCallMedia,
     makeChannel: @escaping @Sendable (_ ourDid: String) -> any GroupCallKeyChannel,
-    system: any GroupCallSystem, leavesTor: @escaping @Sendable () -> Bool,
+    system: any GroupCallSystem, isLinked: @escaping @Sendable () async -> Bool,
+    leavesTor: @escaping @Sendable () -> Bool,
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.gate = gate
@@ -104,6 +108,7 @@ public actor GroupCallManager {
     self.makeMedia = makeMedia
     self.makeChannel = makeChannel
     self.system = system
+    self.isLinked = isLinked
     self.leavesTor = leavesTor
     self.nowMs = nowMs
   }
@@ -141,9 +146,10 @@ public actor GroupCallManager {
   /// shows as joining, and can be hung up, from the start.
   public func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     guard !isInCall else { return .failed(.unavailable) }
-    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     starting = true
     defer { starting = false }
+    if await isLinked() { return .failed(.mainDeviceOnly) }
+    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     ipWarned = warned
     guard let context = await context(groupId) else { return .failed(.unavailable) }
     let secret = GroupCallSecret.random()
@@ -157,9 +163,10 @@ public actor GroupCallManager {
   /// Joins the live call `callId` of a group.
   public func join(callId: String, warned: Bool) async -> GroupCallEntry {
     guard !isInCall else { return .failed(.unavailable) }
-    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     starting = true
     defer { starting = false }
+    if await isLinked() { return .failed(.mainDeviceOnly) }
+    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     ipWarned = warned
     guard let call = try? await store.call(callId: callId), call.isLive,
       let context = await context(call.groupId)

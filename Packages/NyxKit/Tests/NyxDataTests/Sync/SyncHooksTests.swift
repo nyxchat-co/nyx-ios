@@ -49,6 +49,26 @@ final class RecordingSync: SyncRecording {
     add("left \(groupId) erase=\(erase) \(heard?.id ?? "-")")
   }
 
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    add("leaving \(groupId) erase=\(erase) \(heard?.id ?? "-")")
+    await whileLeaving.withLock { $0 }?()
+  }
+
+  /// What happens while a leave tells the other devices.
+  let whileLeaving = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  let leaves = OSAllocatedUnfairLock(initialState: [QueuedLeave]())
+
+  func queuedLeaves() async throws -> [QueuedLeave] { leaves.withLock { $0 } }
+
+  /// What happens while a member list is written down.
+  let whileListing = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  func rosterSent(groupId: String, envelope: String) async {
+    add("roster \(groupId)")
+    await whileListing.withLock { $0 }?()
+  }
+
   func flushChat(_ conversationId: String) async { add("flush \(conversationId)") }
 
   func settingsChanged(name: String?, level: String?) async {

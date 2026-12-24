@@ -15,6 +15,8 @@ enum PayEndpoint: Sendable, Equatable {
   case keys
   /// The replacement of a family plan's slots, `POST`.
   case familySlots
+  /// The number of a family plan's slots that still work and of those not named, `POST`.
+  case familySlotCount
 }
 
 /// One request of the issue flow, for a route to carry.
@@ -24,7 +26,7 @@ struct PayHttpRequest: Sendable, Equatable {
 
   var method: String {
     switch endpoint {
-    case .issue, .familySlots: "POST"
+    case .issue, .familySlots, .familySlotCount: "POST"
     case .keys: "GET"
     }
   }
@@ -87,6 +89,29 @@ struct PayIssueTransport: Sendable {
       }
     }
     return .unreachable
+  }
+
+  /// How many working slots of a family plan are not among those `body` names, or nil when the
+  /// issuer did not say. The first answer ends the walk, a mediator's that does not know the path included: the plain network is
+  /// for a Tor that cannot be reached.
+  func otherFamilySlots(_ body: Data) async throws -> Int? {
+    let request = PayHttpRequest(endpoint: .familySlotCount, body: body)
+    for route in routes() {
+      do {
+        let response = try await route.send(request)
+        guard response.status == 200 else { return nil }
+        return try? JSONDecoder().decode(SlotCount.self, from: response.body).others
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        log.debug("A route to the issuer failed (\(errorTypeName(error)))")
+      }
+    }
+    return nil
+  }
+
+  private struct SlotCount: Decodable {
+    let others: Int
   }
 
   /// The keys document, or nil when no route carried the request or it was not answered with 200.
@@ -240,6 +265,7 @@ struct TorPayRoute: PayRoute {
     case .issue: "/pay/v1/issue"
     case .keys: "/pay/keys"
     case .familySlots: "/pay/v1/family/slots"
+    case .familySlotCount: "/pay/v1/family/slots/count"
     }
   }
 
@@ -327,6 +353,7 @@ struct ClearnetPayRoute: PayRoute {
       case .issue: issuerOrigin.map { $0 + "/v1/issue" }
       case .keys: mediatorOrigin.map { $0 + "/pay/keys" }
       case .familySlots: issuerOrigin.map { $0 + "/v1/family/slots" }
+      case .familySlotCount: issuerOrigin.map { $0 + "/v1/family/slots/count" }
       }
     return target.flatMap { URL(string: $0) }
   }

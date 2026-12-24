@@ -44,15 +44,18 @@ public struct ResumeUnconfirmedInviteAcceptsUseCase: Sendable {
     self.log = log
   }
 
-  /// One pass over every recorded accept.
+  /// One pass over every recorded accept, or over those sent from `mailboxDid`, whose link has just
+  /// come up.
   ///
   /// - Throws: `CancellationError` only.
-  public func callAsFunction() async throws {
+  public func callAsFunction(from mailboxDid: String? = nil) async throws {
     let owePeerProfile = owePeerProfile
     do {
-      _ = try await inviteRepository.resumeUnconfirmedAccepts(onCommitted: { conversationId in
-        if let owePeerProfile { Task { await owePeerProfile(conversationId, handshake: true) } }
-      })
+      _ = try await inviteRepository.resumeUnconfirmedAccepts(
+        from: mailboxDid,
+        onCommitted: { conversationId in
+          if let owePeerProfile { Task { await owePeerProfile(conversationId, handshake: true) } }
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {

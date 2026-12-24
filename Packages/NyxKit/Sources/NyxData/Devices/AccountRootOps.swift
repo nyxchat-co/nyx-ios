@@ -58,19 +58,35 @@ public struct AccountRootOps: RootOps {
 
   public func createGroup(name: String, members: [String]) async -> String? {
     guard case .success(let group) = await createGroupUseCase(groupName: name) else { return nil }
-    for member in members {
-      do {
-        guard let chat = try await messages.findConversationByParticipantDid(member) else {
-          continue
-        }
-        _ = await sendInvite(
-          groupId: group.id, contactPairwiseDid: member, contactName: chat.name ?? "")
-      } catch {
-        log.warning(
-          "A group invite for a linked device's group was not sent: \(errorTypeName(error))")
-      }
-    }
+    _ = await inviteToGroup(group.id, members: members)
     return group.id
+  }
+
+  public func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
+    var all = true
+    for member in members {
+      let result: AppResult<GroupInvite>
+      do {
+        // Whom the picker does not list here is answered as a stranger, so a request finds out no
+        // hidden chat
+        if let chat = try await messages.findConversationByParticipantDid(member),
+          chat.type == .direct, chat.status == .active, !chat.isHidden
+        {
+          result = await sendInvite(
+            groupId: groupId, contactPairwiseDid: member, contactName: chat.name ?? "")
+        } else {
+          result = .error(GroupFailure.noDirectChat.appError)
+        }
+      } catch {
+        result = .error(error.toAppError())
+      }
+      // A member already, or an invite that went a moment ago: nothing is missing
+      guard case .error(let error) = result, !result.isNothingToSend else { continue }
+      log.warning(
+        "A group invite a linked device asked for was not sent: \(errorTypeName(error))")
+      all = false
+    }
+    return all
   }
 
   public func acceptGroup(_ groupId: String) async -> Bool {

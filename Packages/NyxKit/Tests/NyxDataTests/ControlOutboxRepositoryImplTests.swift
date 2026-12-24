@@ -122,6 +122,28 @@ struct ControlOutboxRepositoryImplTests {
     #expect(try await rows.isEmpty)
   }
 
+  @Test("a mailbox whose link came up gets only what is owed from it")
+  func flushesOneMailbox() async throws {
+    let other = "did:peer:2.EzOtherMailbox"
+    try await db.insert(
+      conversationRecord(
+        id: "chat-2", type: .direct, status: .active,
+        participants: [
+          participant(other, "Me", isCurrentUser: true, role: .owner),
+          participant("did:peer:2.EzBob", "Bob", isCurrentUser: false),
+        ], timestamp: 1_000))
+    for chat in [Self.chat, "chat-2"] {
+      _ = try await repository.setChatTimer(conversationId: chat, secs: 3_600)
+    }
+    try await db.chatDeleteOutbox.enqueue(
+      ChatDeleteOutboxRecord(ourDid: other, peerDid: "did:peer:2.EzGone", queuedAt: Self.now))
+
+    _ = try await repository.flush(from: Self.ours)
+
+    #expect(wire.sent.map(\.from) == [Self.ours])
+    #expect(try await rows.map(\.conversationId) == ["chat-2"])
+  }
+
   // MARK: Owing a peer the timer
 
   @Test("the peer is owed the chat's timer as it stands, without a system line")

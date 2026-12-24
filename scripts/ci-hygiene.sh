@@ -4,9 +4,11 @@
 #
 #   paths     no tracked file that belongs to local tooling or holds credentials (see DENIED below)
 #   messages  no commit message in BASE..HEAD carries a tool trailer or footer
+#   schema    a database schema newer than the one at launch has a migration for every step from it
 #
 # Usage: scripts/ci-hygiene.sh paths
 #        scripts/ci-hygiene.sh messages <base-ref> [head-ref]
+#        scripts/ci-hygiene.sh schema
 #
 # Prints file names or commit ids only, never matched text.
 
@@ -40,8 +42,31 @@ messages() {
     echo "OK: commit messages are clean"
 }
 
+# The schema version the first public release shipped. It never changes: every install since then has data to keep.
+LAUNCH_SCHEMA=41
+DATABASE=Packages/NyxKit/Sources/NyxPersistence/Schema/AppDatabaseSchema.swift
+
+schema() {
+    local version from code status=0
+    version="$(sed -nE 's/^  static let version = ([0-9]+)$/\1/p' "$DATABASE")"
+    if ! [[ "$version" =~ ^[0-9]+$ ]] || [ "$version" -lt "$LAUNCH_SCHEMA" ]; then
+        echo "FAIL: no schema version of $LAUNCH_SCHEMA or later in $DATABASE" >&2
+        return 1
+    fi
+    code="$(git grep -hE 'Migration\(' -- 'Packages/NyxKit/Sources/NyxPersistence/*.swift' | grep -vE '^[[:space:]]*//' || true)"
+    for ((from = LAUNCH_SCHEMA; from < version; from++)); do
+        if ! grep -qE "Migration\(from: $from, to: $((from + 1))[^0-9]" <<< "$code"; then
+            echo "FAIL: the schema is at version $version, and there is no Migration(from: $from, to: $((from + 1)))" >&2
+            status=1
+        fi
+    done
+    [ "$status" -eq 0 ] && echo "OK: schema version $version can be reached from $LAUNCH_SCHEMA"
+    return "$status"
+}
+
 case "${1:-}" in
     paths) paths ;;
+    schema) schema ;;
     messages) [ -n "${2:-}" ] || { echo "usage: $0 messages <base-ref> [head-ref]" >&2; exit 2; }; messages "$2" "${3:-HEAD}" ;;
-    *) echo "usage: $0 paths | messages <base-ref> [head-ref]" >&2; exit 2 ;;
+    *) echo "usage: $0 paths | schema | messages <base-ref> [head-ref]" >&2; exit 2 ;;
 esac

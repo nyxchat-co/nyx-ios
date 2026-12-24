@@ -49,6 +49,7 @@ public final class FakeGroupRepository: GroupRepository {
     case broadcastMemberList(groupId: String)
     case getGroupsWithPendingRoster
     case resendPendingRoster(groupId: String)
+    case finishLeaves
   }
 
   /// What each member answers.
@@ -157,6 +158,7 @@ public final class FakeGroupRepository: GroupRepository {
         notStubbed("broadcastMemberList")
       }
     public var getGroupsWithPendingRoster: @Sendable () async throws -> [String] = { [] }
+    public var finishLeaves: @Sendable () async -> Void = {}
     public var resendPendingRoster:
       @Sendable (_ groupId: String) async -> AppResult<GroupFanOutResult> = { _ in
         notStubbed("resendPendingRoster")
@@ -311,7 +313,7 @@ public final class FakeGroupRepository: GroupRepository {
   }
 
   public func updateGroupMembers(
-    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?, own: Bool
   ) async -> AppResult<Void> {
     await record(
       .updateGroupMembers(groupId: groupId, senderGroupDid: senderGroupDid, members: members),
@@ -381,8 +383,39 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingRoster, \.getGroupsWithPendingRoster)()
   }
 
+  public func finishLeaves() async {
+    await record(.finishLeaves, \.finishLeaves)()
+  }
+
   public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {
     await record(.resendPendingRoster(groupId: groupId), \.resendPendingRoster)(groupId)
+  }
+}
+
+/// The replays for one mailbox, recorded and answered like those for every DID.
+extension FakeGroupRepository {
+  public func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingRoster(groupId: groupId)
+  }
+
+  public func resendPendingInviteAnswer(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingInviteAnswer(groupId: groupId)
+  }
+
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingRemove(groupId: groupId)
+  }
+
+  public func resendPendingLeave(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingLeave(groupId: groupId)
   }
 }
 

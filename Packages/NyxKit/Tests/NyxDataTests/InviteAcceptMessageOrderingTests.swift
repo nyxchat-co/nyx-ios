@@ -226,7 +226,7 @@ struct InviteAcceptMessageOrderingTests {
       transaction: GRDBTransactionRunner(database: db.database),
       advertiser: FakeMediatorAdvertising(), navia: RecordingDidKeyRemover(),
       folding: RecordingChatFolding(), shownCodes: { [] },
-      parkMerge: { _, _, _ in false },
+      parkMerge: { _, _, _ in false }, sessionCount: { _, _ in 1 },
       clock: messages.wallClock, log: sink.log(.contacts))
     let verification: any ContactVerificationRepository
     if let acceptHeld {

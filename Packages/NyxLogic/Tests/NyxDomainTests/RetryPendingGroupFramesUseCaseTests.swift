@@ -71,6 +71,16 @@ struct RetryPendingGroupFramesUseCaseTests {
     #expect(Self.replays(in: groupRepository.calls) == ["roster:\(Self.oldestGroup)"])
   }
 
+  @Test("finishes a leave the app died in before anything is read or replayed")
+  func finishesLeavesFirst() async throws {
+    groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
+
+    _ = try await useCase()
+
+    #expect(groupRepository.calls.first == .finishLeaves)
+    #expect(replayCalls == ["roster:\(Self.oldestGroup)"])
+  }
+
   @Test("sweeps a due frame after the sweep that is running, which may have read too early")
   func sweepsAfterARunningOne() async throws {
     let gate = TestGate()

@@ -31,13 +31,13 @@ struct MailboxLinksTests {
   let registry = FakeMailboxRegistry(dids: [Self.did, Self.didB])
   let links: MailboxLinks
 
-  init() {
+  init(funding: (any PayFunding)? = nil) {
     sockets.greet(with: ScriptedSockets.hello(box: Self.box))
     links = MailboxLinks(
       tor: tor, bridges: { TorBridgeChoice() }, sockets: sockets, pow: pow, navia: navia,
       deliveries: deliveries, visibility: visibility, registry: { [registry] in registry },
-      receipts: RecordingDeliveredReceiptQueue(), mediatorDID: Self.mediator, clock: clock,
-      wallClock: clocks, randomUnit: { 0.5 },
+      receipts: RecordingDeliveredReceiptQueue(), payFunding: { funding },
+      mediatorDID: Self.mediator, clock: clock, wallClock: clocks, randomUnit: { 0.5 },
       log: RecordingLogSink().log(.whistles))
   }
 
@@ -446,7 +446,42 @@ struct MailboxLinksTests {
     #expect(rig.sockets.opened.map(\.whistleDid) == [Self.did])
   }
 
+  @Test(
+    "a send refused for payment says so only when the wallet is empty",
+    arguments: [
+      (PayFundResult.noToken, NackCode.paymentRequired), (.unavailable, .unavailable),
+      (.funded, .unavailable),
+    ])
+  func refusedForPayment(funded: PayFundResult, code: NackCode) async throws {
+    let rig = Self(funding: FixedFunding(result: funded))
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+    let socket = rig.sockets.sockets[0]
+
+    let sending = Task {
+      try await rig.links.send(
+        mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    }
+    for frame in 2...(funded == .funded ? 3 : 2) {
+      #expect(await waitUntil { socket.sent.count == frame })
+      socket.push(rig.mediatorNack(for: "m-1", to: Self.did, code: .paymentRequired))
+    }
+
+    #expect(try await sending.value == .nacked(code: code, retryAfterSeconds: nil))
+  }
+
   // MARK: Support
+
+  private struct FixedFunding: PayFunding {
+    let result: PayFundResult
+
+    func fund(required: [PayMark], optional: [PayMark]) async -> PayFundResult { result }
+  }
+
+  func mediatorNack(for id: String, to did: String, code: NackCode) -> String {
+    #"{"id":"nack-\#(id)","type":"\#(MediatorPlaintext.typeNack)","from":"\#(Self.mediator)","to":["\#(did)"],"body":{"ids":["\#(id)"],"code":"\#(code.rawValue)"}}"#
+  }
 
   struct RecordingActivity: MailboxLinkActivity {
     let seen: Recorded<String>

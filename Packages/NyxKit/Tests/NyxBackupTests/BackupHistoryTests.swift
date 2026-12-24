@@ -77,10 +77,14 @@ final class BackupHistoryTests {
     let direct = try #require(await main.exporter().contactRow(of: "c-direct"))
     let group = try #require(await main.exporter().contactRow(of: "c-group"))
     #expect(direct.kind == ContactRow.direct && group.kind == ContactRow.group)
+    // Held since the time the item says we joined
+    guard case .text(let held) = BackupKit.participants(Seed.me) else { return }
+    let sameJoin: RowValue = .text(
+      held.replacingOccurrences(of: #""joinedAt":1"#, with: #""joinedAt":5"#))
     try await linked.put(
       "conversations",
       [
-        "id": "c-group", "display_name": "Held", "participants": BackupKit.participants(Seed.me),
+        "id": "c-group", "display_name": "Held", "participants": sameJoin,
         "unread_count": 0, "is_pinned": false, "timestamp": 1, "type": "GROUP", "status": "ACTIVE",
       ])
 
@@ -92,6 +96,81 @@ final class BackupHistoryTests {
     let chat = try await linked.dump("conversations").first { $0["id"] == .text("c-direct") }
     #expect(chat?["pair_secret"] == RowValue.null && chat?["draft_text"] == RowValue.null)
     #expect(try await linked.count("group_members") == 0)
+  }
+
+  /// The group g1 as its item carries it: joined at `joinedAt` under `did`, with Bob in it.
+  private func membership(_ did: String, joinedAt: Int64) throws -> ContactRow {
+    let participants: RowValue = .text(
+      #"""
+      [{"userId":"\#(did)","displayName":"n","avatarUrl":null,"role":"MEMBER",\#
+      "joinedAt":\#(joinedAt),"isCurrentUser":true}]
+      """#)
+    func member(_ did: String, isSelf: Int64) -> ArchiveRow {
+      ArchiveRow([
+        .init("group_id", "g1"), .init("group_did", .text(did)), .init("display_name", "n"),
+        .init("is_self", .integer(isSelf)), .init("added_at", .integer(joinedAt)),
+      ])
+    }
+    let chat = ArchiveRow([
+      .init("id", "g1"), .init("display_name", "Team"), .init("participants", participants),
+      .init("unread_count", 0), .init("is_pinned", 0), .init("timestamp", 1),
+      .init("type", "GROUP"), .init("status", "ACTIVE"),
+    ])
+    let tables = [
+      ("conversations", [chat]),
+      ("group_members", [member(did, isSelf: 1), member(Seed.bob, isSelf: 0)]),
+    ]
+    let data = try tables.map { table, rows in
+      String(
+        decoding: RowCodec.encodeRecord(table: table, rows: try rows.map(RowCodec.encodeRow)),
+        as: UTF8.self)
+    }
+    return ContactRow(conv: "g1", kind: ContactRow.group, name: "Team", data: data)
+  }
+
+  private func groupNow() async throws -> (status: RowValue?, ourDid: RowValue?) {
+    let ours = try await linked.dump("group_members").first { $0["is_self"] == .integer(1) }
+    return (try await linked.dump("conversations").first?["status"], ours?["group_did"])
+  }
+
+  @Test("a group left and joined again opens again, and a late item of the first membership not")
+  func rejoinsAGroup() async throws {
+    let first = try membership("did:me-1", joinedAt: 100)
+    #expect(try await linked.importer().fileContacts([first]) == ["g1"])
+    try await linked.put(
+      "messages",
+      [
+        "id": "m1", "wire_id": "m1", "conversation_id": "g1", "sender_id": "did:me-1",
+        "wire_sender_id": "did:me-1", "content": "hi", "timestamp": 110, "status": "SENT",
+        "type": "TEXT",
+      ])
+    try await linked.backupDatabase.write { session in
+      try session.execute("DELETE FROM group_members")
+      try session.execute("UPDATE conversations SET status = 'CLOSED'")
+    }
+
+    #expect(try await linked.importer().fileContacts([first]).isEmpty)
+    #expect(try await groupNow().status == "CLOSED")
+    #expect(try await linked.count("group_members") == 0)
+
+    let second = try membership("did:me-2", joinedAt: 200)
+    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+    #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
+    #expect(try await linked.dump("messages").first?["sender_id"] == "did:me-2")
+
+    #expect(try await linked.importer().fileContacts([first]).isEmpty)
+    #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
+  }
+
+  @Test("a new membership that comes ahead of the leave of the old one takes its place")
+  func rejoinsAheadOfTheLeave() async throws {
+    _ = try await linked.importer().fileContacts([try membership("did:me-1", joinedAt: 100)])
+
+    let second = try membership("did:me-2", joinedAt: 200)
+    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+
+    #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
+    #expect(try await ids(linked, "ended_group_memberships", "our_group_did") == ["did:me-1"])
   }
 
   @Test(

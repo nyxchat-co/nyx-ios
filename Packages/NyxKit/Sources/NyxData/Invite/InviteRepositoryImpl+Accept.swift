@@ -74,6 +74,7 @@ extension InviteRepositoryImpl {
   /// first Navia read. One that Navia closed on after its conversation went ACTIVE is finished
   /// then without a second send.
   public func resumeUnconfirmedAccepts(
+    from mailboxDid: String? = nil,
     onCommitted: @escaping @Sendable (_ conversationId: String) -> Void
   ) async throws -> Int {
     // With the mode on the accepts of mailboxes go on their own links, so the main socket's state
@@ -86,7 +87,8 @@ extension InviteRepositoryImpl {
       var unconfirmed: [(nonce: String, pending: PendingConnection)] = []
       for entry in try await possiblyLiveIndexEntries(now: now, .openOnly) {
         guard case .success(let pending?) = try await readPendingConnection(entry.nonce, .openOnly),
-          pending.hasLiveAccept(now: now)
+          pending.hasLiveAccept(now: now),
+          mailboxDid.map({ KotlinText.equals($0, pending.myPairwiseDid) }) ?? true
         else { continue }
         unconfirmed.append((entry.nonce, pending))
       }
@@ -230,6 +232,7 @@ extension InviteRepositoryImpl {
       try await storeContact(conversationId, request)
       let kept = try await foldParkedMerge(
         nonce: request.inviteId, conversationId: conversationId, mode)
+      await payFunding?.keepInviteMark(of: request.receiverDid)
       _ = try await removePendingConnection(request.inviteId, mode)
       return .success(conversationId: kept)
     }
@@ -247,6 +250,7 @@ extension InviteRepositoryImpl {
     // The accept cannot go without the mediator: with no connection it says so now, before
     // anything is packed, instead of after the wait a send gets
     let onMailbox = try await mailboxes?.wire.carries(request.receiverDid) ?? false
+    if !onMailbox { await bringUpMainSocket() }
     if !onMailbox,
       !(try await webSocketRepository.awaitConnected(
         timeoutMs: AppConstants.WebSocket.networkActionGrace.wholeMilliseconds))
@@ -326,7 +330,8 @@ extension InviteRepositoryImpl {
     let timeoutMs = AppConstants.WebSocket.sendConfirmTimeout.wholeMilliseconds
     let sent: AckResult
     if let routedAccept {
-      sent = try await webSocketRepository.sendRoutedAndConfirm(routedAccept, timeoutMs: timeoutMs)
+      sent = try await webSocketRepository.sendPaidAndConfirm(
+        routedAccept, timeoutMs: timeoutMs, with: payFunding)
     } else {
       sent =
         try await mailboxes?.send(
@@ -389,6 +394,7 @@ extension InviteRepositoryImpl {
     // holds it is burned.
     let kept = try await foldParkedMerge(
       nonce: request.inviteId, conversationId: conversationId, mode)
+    await payFunding?.keepInviteMark(of: request.receiverDid)
     _ = try await removePendingConnection(request.inviteId, mode)
     if !pending.isCode {
       await dropKnownTags(did: request.receiverDid, nonce: request.inviteId)

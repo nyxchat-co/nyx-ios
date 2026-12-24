@@ -26,6 +26,9 @@ public final class MediatorClockOffset: Sendable {
     smallest.withLock { $0 = min($0 ?? sample, sample) }
   }
 
+  /// How far the device clock runs ahead, in milliseconds, or nil while there is no estimate.
+  public var aheadMillis: Int64? { smallest.withLock { $0 } }
+
   /// `receivedAt` on the device clock, never later than `now`; as it is while there is no estimate.
   public func adjust(_ receivedAt: Int64, now: Int64) -> Int64 {
     let offset = smallest.withLock { current in

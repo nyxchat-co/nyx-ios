@@ -111,6 +111,10 @@ extension WebSocketManager {
       log.warning("No message handler registered - message left for redelivery")
       return
     }
+    if setAside.withLock({ $0.contains(frameDigest) }) {
+      log.debug("Inbound message set aside after damage - left for the next start")
+      return
+    }
     let candidate = InboxRow(
       frameDigest: frameDigest, senderDid: senderDID, messageId: messageID,
       payload: message.handlerJSON, state: .pending, attempts: 0,
@@ -210,6 +214,9 @@ extension WebSocketManager {
     /// The session closed under the handlers (the key gate refused a Navia open, or `disconnect()`
     /// ended the connection), so the run says nothing about the message.
     case interrupted
+    /// A handler's query met a damaged page of the database, which says nothing about the
+    /// message either, but which a run again in this process would meet again.
+    case damaged
   }
 
   /// Runs every handler of `handlers` over `handlerJSON`, each isolated, so one that throws still
@@ -225,17 +232,37 @@ extension WebSocketManager {
     _ handlers: [Handler], handlerJSON: String, generation: Int?,
     origin: (any InboundOrigin)? = nil
   ) async throws -> HandlerOutcome {
-    if await dropsForBlock(handlerJSON) { return .completed }
+    do {
+      if try await dropsForBlock(handlerJSON) { return .completed }
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      // Whether the contact is blocked is unknown: no handler sees the message, and it is not
+      // acknowledged
+      log.error("Inbound block check failed: \(errorTypeName(error))")
+      guard let refusal = databaseRefusal(in: error) else { return .failed }
+      return refusal.isDamage ? .damaged : .interrupted
+    }
     let refusalsBefore = keyGate.refusalCount(.naviaOpen)
     var failed = false
+    var refused: DatabaseRefused?
     for handler in handlers {
-      if try await !runHandler(handler, handlerJSON) { failed = true }
+      do {
+        if try await !runHandler(handler, handlerJSON) { failed = true }
+      } catch let refusal as DatabaseRefused {
+        refused = refusal
+        break
+      }
     }
     let gateRefused = keyGate.refusalCount(.naviaOpen) != refusalsBefore
     if gateRefused {
       log.warning("Inbound message handlers met the closed key gate - message left incomplete")
     }
-    if gateRefused || generation.map({ isRetired($0, origin: origin) }) == true {
+    if let refused {
+      log.warning("Inbound message handlers met a refused database - message left incomplete")
+      if refused.isDamage { return .damaged }
+    }
+    if gateRefused || refused != nil || generation.map({ isRetired($0, origin: origin) }) == true {
       return .interrupted
     }
     return failed ? .failed : .completed
@@ -249,14 +276,15 @@ extension WebSocketManager {
   ])
 
   /// Whether `handlerJSON` is a message of a blocked contact that no handler may see. The frame
-  /// was opened, so the ratchet has moved on, and it is settled and ACKed like any other.
-  private func dropsForBlock(_ handlerJSON: String) async -> Bool {
+  /// was opened, so the ratchet has moved on, and it is settled and ACKed like any other. Throws
+  /// when the answer cannot be read.
+  private func dropsForBlock(_ handlerJSON: String) async throws -> Bool {
     guard let isBlockedPeer, let json = try? JSONObject(parsing: handlerJSON),
       !Self.keptWhenBlocked.contains(json.optString("type"))
     else { return false }
     let from = json.optString("from")
     if from.isEmpty { return false }
-    return await isBlockedPeer(from)
+    return try await isBlockedPeer(from)
   }
 
   /// Runs one `handler`, returning false when it threw. A cancellation is rethrown only when the
@@ -271,9 +299,19 @@ extension WebSocketManager {
       log.error("Inbound handler raised a stray CancellationError - continuing")
       return false
     } catch {
+      // A database that refuses its access says nothing about the message: it keeps its attempt.
+      // An `AppError` carries the failure it was made from, and a handler wraps what its store threw.
+      if let refusal = databaseRefusal(in: error) {
+        throw DatabaseRefused(isDamage: refusal.isDamage)
+      }
       log.error("Inbound handler failed: \(errorTypeName(error))")
       return false
     }
+  }
+
+  /// A handler met a database that refuses its access: the lock's close, or damage.
+  private struct DatabaseRefused: Error {
+    let isDamage: Bool
   }
 
   /// Settles the `PENDING` journal `row` after a run of the handlers ended as `outcome`.
@@ -281,6 +319,16 @@ extension WebSocketManager {
   /// - Returns: True when the delivery may be ACKed: the row is `DONE`, or the attempt was the last
   ///   one and the row is `DEAD`.
   private func settle(_ row: InboxRow, _ outcome: HandlerOutcome) async throws -> Bool {
+    do {
+      return try await record(row, outcome)
+    } catch let refusal as any DatabaseRefusal where refusal.refusesSession {
+      // The journal is refused too: the attempt is owed back, and the delivery stays unACKed
+      unreleasedAttempts.withLock { _ = $0.insert(row.frameDigest) }
+      return false
+    }
+  }
+
+  private func record(_ row: InboxRow, _ outcome: HandlerOutcome) async throws -> Bool {
     let journal = inboxJournal()
     switch outcome {
     case .completed:
@@ -304,6 +352,14 @@ extension WebSocketManager {
       // under the handlers must not walk a healthy message to DEAD.
       _ = try await journal.releaseAttempt(row.frameDigest)
       log.debug("Inbound handlers interrupted by the session close - message left PENDING")
+      return false
+    case .damaged:
+      // Unacknowledged and unspent: the frame is set aside for the rest of the process, so the
+      // others go on and a redelivery or a replay does not meet the page again, and it runs once
+      // more after the next start
+      setAside.withLock { _ = $0.insert(row.frameDigest) }
+      _ = try await journal.releaseAttempt(row.frameDigest)
+      log.warning("Inbound handlers met a damaged page - message set aside until the next start")
       return false
     }
   }
@@ -329,7 +385,14 @@ extension WebSocketManager {
           self.log.debug("No message handler registered - journal replay skipped")
           return
         }
-        let pending = try await self.inboxJournal().pending()
+        for digest in self.unreleasedAttempts.withLock({ Array($0) }) {
+          _ = try await self.inboxJournal().releaseAttempt(digest)
+          self.unreleasedAttempts.withLock { _ = $0.remove(digest) }
+        }
+        let aside = self.setAside.withLock { $0 }
+        let pending = try await self.inboxJournal().pending().filter {
+          !aside.contains($0.frameDigest)
+        }
         if !pending.isEmpty {
           self.log.info("Replaying \(pending.count) pending inbound message(s)")
         }

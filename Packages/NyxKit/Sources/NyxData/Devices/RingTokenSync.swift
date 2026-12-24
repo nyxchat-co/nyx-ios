@@ -89,19 +89,21 @@ extension RingTokenSync: NewContactRings {
 /// Takes what the main device gives a linked device in `tokens` and `ring` items.
 public struct DeviceGifts: DeviceTokenHooks {
   private let store: DeviceStore
-  private let takeTokens: @Sendable (GivenTokens) async -> Void
+  private let takeTokens: @Sendable (GivenTokens) async throws -> Void
 
-  public init(store: DeviceStore, takeTokens: @escaping @Sendable (GivenTokens) async -> Void) {
+  public init(
+    store: DeviceStore, takeTokens: @escaping @Sendable (GivenTokens) async throws -> Void
+  ) {
     self.store = store
     self.takeTokens = takeTokens
   }
 
-  public func tokens(_ body: JSONObject) async {
-    if let given = TokenItems.parse(body) { await takeTokens(given) }
+  public func tokens(_ body: JSONObject) async throws {
+    if let given = TokenItems.parse(body) { try await takeTokens(given) }
   }
 
-  public func ring(_ body: JSONObject) async {
+  public func ring(_ body: JSONObject) async throws {
     guard let gift = RingItems.parse(body) else { return }
-    try? await store.putRingToken(callee: gift.callee, token: gift.token)
+    try await store.putRingToken(callee: gift.callee, token: gift.token)
   }
 }

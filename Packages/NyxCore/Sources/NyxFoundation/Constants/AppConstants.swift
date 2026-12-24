@@ -155,12 +155,11 @@ public enum AppConstants {
 
   /// Where the app is updated from, for the screens that offer an update.
   public enum Update {
-    /// The App Store id of Nyx, empty until the app has an App Store record (App Store Connect
-    /// assigns it when the record is created).
-    public static let appStoreID = ""
+    /// The App Store id of Nyx.
+    public static let appStoreID = "6847590228"
 
-    /// The app's App Store page, or nil while there is no id: a screen that links to it hides its
-    /// button, and the update banner stays away.
+    /// The app's App Store page, which iOS opens in the App Store app. Without an id it is nil,
+    /// and the update screens and the update banner show without their button.
     public static var appStoreURL: URL? { appStoreURL(forID: appStoreID) }
 
     static func appStoreURL(forID id: String) -> URL? {
@@ -482,6 +481,22 @@ public enum AppConstants {
     /// The sweep: the gap between two mailboxes.
     public static let sweepGapMin: Duration = .seconds(30)
     public static let sweepGapMax: Duration = .seconds(90)
+
+    /// The daily main connection at Maximum: the next is due a random time after the last one.
+    public static let mainDialGapMin: Duration = .seconds(12 * 60 * 60)
+    public static let mainDialGapMax: Duration = .seconds(36 * 60 * 60)
+
+    /// A due one first waits this long, at random, apart from the mailbox links an opened app dials;
+    /// at most `mainDialApartLate` when a scan is within `mainDialLate` of its end.
+    public static let mainDialApartMin: Duration = .seconds(30)
+    public static let mainDialApartMax: Duration = .seconds(180)
+    public static let mainDialApartLate: Duration = .seconds(60)
+    public static let mainDialLate: Duration = .seconds(48 * 60 * 60)
+
+    /// The wait for it to connect, for another try if it did not, and its length: past `drainSettle`.
+    public static let mainDialWait: Duration = .seconds(5 * 60)
+    public static let mainDialRetry: Duration = .seconds(60 * 60)
+    public static let mainDialHold: Duration = .seconds(180)
 
     /// How long a new mailbox may take to authenticate, Tor start and proof of work included,
     /// before the contact that wanted it is told it could not be made.

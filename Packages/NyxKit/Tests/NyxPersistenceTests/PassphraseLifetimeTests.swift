@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxFoundation
 import NyxTestSupport
 import Testing
@@ -63,7 +64,7 @@ struct PassphraseLifetimeTests {
     try openDatabase(in: directory).close()
     let provider = FakeDatabasePassphraseProvider(passphrase: otherPassphrase)
 
-    #expect(throws: DatabaseError.self) {
+    #expect(throws: ChatsDamagedError()) {
       try NyxDatabase.open(passphraseProvider: provider, directory: directory.url)
     }
 

@@ -81,6 +81,9 @@ public struct WakeState: Sendable, Equatable, Codable, CustomStringConvertible {
   public var bridges: WakeBridges?
   /// Which route worked last, so a pass that cannot learn one starts on it.
   public var bridgeMemory: TorBridgeMemory?
+  /// When the daily main connection is due, epoch milliseconds; nil before the first was drawn.
+  /// Drawn whether or not anything waits for it.
+  public var mainDialAt: Int64?
 
   public init(
     slots: [WakeSlot] = [], days: [UInt32: Data] = [:], cursor: WakeCursor? = nil,

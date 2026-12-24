@@ -91,6 +91,8 @@ public final class InviteRepositoryImpl: InviteRepository {
   let newContactRings: (any NewContactRings)?
   /// Pays for the mark a first contact needs; nil where nothing is paid.
   let payFunding: (any PayFunding)?
+  /// Brings the main socket up for an accept that waited until nothing else kept it.
+  let bringUpMainSocket: @Sendable () async -> Void
 
   /// Serializes `acceptInvitation`; the app holds one repository, so one lock covers the app.
   let acceptLock = AsyncLock()
@@ -139,7 +141,8 @@ public final class InviteRepositoryImpl: InviteRepository {
     mailboxCloser: (any MailboxClosing)? = nil,
     onFirstCommit: @escaping @Sendable (String) -> Void = { _ in },
     newContactRings: (any NewContactRings)? = nil,
-    payFunding: (any PayFunding)? = nil
+    payFunding: (any PayFunding)? = nil,
+    bringUpMainSocket: @escaping @Sendable () async -> Void = {}
   ) {
     self.init(
       webSocketRepository: webSocketRepository, naviaRepository: naviaRepository,
@@ -153,7 +156,8 @@ public final class InviteRepositoryImpl: InviteRepository {
       newID: WireLimits.newID, randomBytes: { try SecureRandom.bytes(count: $0) },
       log: NyxLog(.contacts), flowLog: NyxLog(.contacts), mailboxes: mailboxes,
       mailboxCloser: mailboxCloser, onFirstCommit: onFirstCommit,
-      newContactRings: newContactRings, payFunding: payFunding)
+      newContactRings: newContactRings, payFunding: payFunding,
+      bringUpMainSocket: bringUpMainSocket)
   }
 
   init(
@@ -182,7 +186,8 @@ public final class InviteRepositoryImpl: InviteRepository {
     mailboxCloser: (any MailboxClosing)? = nil,
     onFirstCommit: @escaping @Sendable (String) -> Void = { _ in },
     newContactRings: (any NewContactRings)? = nil,
-    payFunding: (any PayFunding)? = nil
+    payFunding: (any PayFunding)? = nil,
+    bringUpMainSocket: @escaping @Sendable () async -> Void = {}
   ) {
     self.mailboxes = mailboxes
     self.mailboxCloser = mailboxCloser
@@ -210,6 +215,7 @@ public final class InviteRepositoryImpl: InviteRepository {
     self.onFirstCommit = onFirstCommit
     self.newContactRings = newContactRings
     self.payFunding = payFunding
+    self.bringUpMainSocket = bringUpMainSocket
   }
 
   /// Hot, with no replay, as Android's `MutableSharedFlow(extraBufferCapacity = 1,
@@ -327,6 +333,7 @@ public final class InviteRepositoryImpl: InviteRepository {
         // the Olm session from
         qrData.put("rk", bundle.inviteKeys().encoded())
         log.debug("Generated QR code data")
+        markInvites()
         return .success(Self.text(of: qrData))
       case .error(let error):
         log.error("Failed to store pending connection (\(errorTypeName(error)))")

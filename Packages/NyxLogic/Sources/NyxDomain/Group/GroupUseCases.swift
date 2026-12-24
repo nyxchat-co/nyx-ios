@@ -52,13 +52,21 @@ public struct CreateGroupUseCase: Sendable {
 /// The invite is sent through the existing pairwise channel with the contact. A nonce is generated
 /// for validating the accept response. With no connection to the mediator it fails at once with
 /// `GroupFailure.socketNotConnected`, before a nonce is spent.
+///
+/// On a linked device the main device sends it (`relay`): the answer comes to the root, and only
+/// the device that made the invite's key can open it.
 public struct SendGroupInviteUseCase: Sendable {
   private let groupRepository: any GroupRepository
   private let requireConnection: RequireConnectionUseCase
+  private let relay: (any CodeRelay)?
 
-  public init(groupRepository: any GroupRepository, requireConnection: RequireConnectionUseCase) {
+  public init(
+    groupRepository: any GroupRepository, requireConnection: RequireConnectionUseCase,
+    relay: (any CodeRelay)? = nil
+  ) {
     self.groupRepository = groupRepository
     self.requireConnection = requireConnection
+    self.relay = relay
   }
 
   /// - Returns: the invite, or `AppError.validationError` for a blank group id or contact DID,
@@ -74,6 +82,18 @@ public struct SendGroupInviteUseCase: Sendable {
     }
     if (try? await requireConnection()) != true {
       return .error(GroupFailure.socketNotConnected.appError)
+    }
+    if let relay, await relay.isLinked() {
+      let failure: GroupFailure =
+        switch await relay.inviteToGroup(id: groupId, pairwiseDid: contactPairwiseDid) {
+        case .taken: .doneOnMainDevice
+        case .mainAway: .mainDeviceAway
+        case .outdated: .mainDeviceOutdated
+        case .mainOnly: .inviteOnMainDevice
+        case .clocksDiffer: .deviceClocksDiffer
+        case .refused, .invalid, .known: .unexpectedResult
+        }
+      return .error(failure.appError)
     }
     return await groupRepository.sendGroupInvite(
       groupId: groupId, contactPairwiseDid: contactPairwiseDid, contactName: contactName)

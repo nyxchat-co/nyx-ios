@@ -53,10 +53,9 @@ struct CipherTests {
     let before = try contents(of: directory.databaseURL)
     #expect(before.contains { $0.contains("conversation-1") })
 
-    let error = #expect(throws: DatabaseError.self) {
+    #expect(throws: ChatsDamagedError()) {
       try openDatabase(in: directory, passphrase: otherPassphrase)
     }
-    #expect(error?.resultCode == .SQLITE_NOTADB)
     #expect(try contents(of: directory.databaseURL) == before)
 
     let reopened = try openDatabase(in: directory)

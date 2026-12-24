@@ -244,8 +244,16 @@ public final class AuthenticationStateManager: Sendable {
         keyGate.close()
         throw PrivacyLevelNotStoredError()
       }
+      // Set before the start, which turns the session on and so must find it lockable; a start
+      // that fails takes it back
+      let wasCompleted = setupCompleted.value
       setupCompleted.value = true
-      try await startSession()
+      do {
+        try await startSession(mustExist: false)
+      } catch {
+        setupCompleted.value = wasCompleted
+        throw error
+      }
     }
 
     // Initialise Navia now that setup is completed: the user is authenticated.
@@ -305,7 +313,7 @@ public final class AuthenticationStateManager: Sendable {
         throw error
       }
       if opened(outcome) {
-        try await startSession()
+        try await startSession(mustExist: true)
       } else {
         wipeKeysOfUnopenedGate()
       }
@@ -344,7 +352,7 @@ public final class AuthenticationStateManager: Sendable {
   ) async throws {
     try await underSessionLock { [self] in
       before()
-      try await startSession()
+      try await startSession(mustExist: true)
     }
   }
 
@@ -687,7 +695,12 @@ public final class AuthenticationStateManager: Sendable {
   /// once the database is open.
   ///
   /// When the gate holds no keys or the database does not open, the gate is closed again, which
-  /// wipes the keys, and the session stays unauthenticated.
+  /// wipes the keys, and the session stays unauthenticated. A database that is damaged, or that
+  /// this build cannot read, stays as it is.
+  ///
+  /// `mustExist` is false only for the end of setup, which a restore, a transfer and a link join
+  /// come through too: they make the database. A PIN of a phone that was set up refuses a file that
+  /// is missing.
   ///
   /// Every PIN flow comes through here: the login PIN and biometrics
   /// (`unlockAndStartSession(unlock:opened:)`, `onLoginSuccess()`) and the end of setup
@@ -696,16 +709,20 @@ public final class AuthenticationStateManager: Sendable {
   /// - Throws: `KeyGateNoKeysError` when the gate holds no keys, and what opening the database
   ///   throws.
   @MainActor
-  private func startSession() async throws {
+  private func startSession(mustExist: Bool) async throws {
     // What a park or a process before this one left; a resume has spent its ticket already
     ticket.discard()
     cancelLockTeardown()
     locked.value = false
     do {
       try keyGate.open()
-      try await databaseLock.openForSession()
+      try await databaseLock.openForSession(mustExist: mustExist)
     } catch {
       keyGate.close()
+      // The lock's close may have been waiting, and this start cancelled it: the database goes
+      // here, and a session still counted open locks again, so something closes it
+      await databaseLock.closeForLock()
+      _ = lock(closeAfter: nil)
       throw error
     }
     authenticated.value = true

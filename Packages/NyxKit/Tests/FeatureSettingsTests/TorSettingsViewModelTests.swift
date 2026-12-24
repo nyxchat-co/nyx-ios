@@ -291,7 +291,7 @@ struct TorSettingsViewModelTests {
     vm.onLevelConfirmed()
 
     #expect(await waitUntil { vm.state.notice == notice && !vm.state.isSwitchingRoute })
-    #expect(vm.state.privacyLevel == level)
+    #expect(await waitUntil { vm.state.privacyLevel == level })
   }
 
   @Test(

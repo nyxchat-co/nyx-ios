@@ -37,6 +37,12 @@ extension MessageRepositoryImpl: ChatFolding {}
 /// so a failure in between leaves the peer's fold to be asked again and never a chat that only
 /// this side lost. The peer's side is `applyContactMerge`.
 ///
+/// ## Silent chats
+/// After a restore a chat has no session until the contact answers, and one whose contact has
+/// moved since the backup never gets one. No code ends at such a chat (`knownTags`, `recognise`):
+/// it is answered like a stranger's and makes a chat of its own. Nothing the two sides hold proves
+/// that the person with the code is the contact of the old chat.
+///
 /// ## One write per activation
 /// `activateScan` and `activateShownInvite` turn a PENDING row ACTIVE and verify it in a single
 /// statement, so a process that dies in between leaves either both or neither, and a redelivered
@@ -52,6 +58,7 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
   private let shownCodes: @Sendable () async -> [ShownCode]
   private let parkMerge:
     @Sendable (_ ourDid: String, _ peerDid: String, _ oldChatId: String) async -> Bool
+  private let sessionCount: @Sendable (_ ourDid: String, _ peerDid: String) async throws -> Int
   private let clock: any NyxClock
   private let log: NyxLog
 
@@ -62,12 +69,14 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
     folding: any ChatFolding, shownCodes: @escaping @Sendable () async -> [ShownCode],
     parkMerge:
       @escaping @Sendable (_ ourDid: String, _ peerDid: String, _ oldChatId: String) async
-      -> Bool
+      -> Bool,
+    sessionCount: @escaping @Sendable (_ ourDid: String, _ peerDid: String) async throws -> Int
   ) {
     self.init(
       conversationStore: conversationStore, contactStore: contactStore, outboxStore: outboxStore,
       transaction: transaction, advertiser: advertiser, navia: naviaManager, folding: folding,
-      shownCodes: shownCodes, parkMerge: parkMerge, clock: SystemClock(), log: NyxLog(.contacts))
+      shownCodes: shownCodes, parkMerge: parkMerge, sessionCount: sessionCount,
+      clock: SystemClock(), log: NyxLog(.contacts))
   }
 
   init(
@@ -78,6 +87,7 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
     parkMerge:
       @escaping @Sendable (_ ourDid: String, _ peerDid: String, _ oldChatId: String) async
       -> Bool,
+    sessionCount: @escaping @Sendable (_ ourDid: String, _ peerDid: String) async throws -> Int,
     clock: any NyxClock, log: NyxLog
   ) {
     self.conversationStore = conversationStore
@@ -89,6 +99,7 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
     self.folding = folding
     self.shownCodes = shownCodes
     self.parkMerge = parkMerge
+    self.sessionCount = sessionCount
     self.clock = clock
     self.log = log
   }
@@ -209,11 +220,12 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
   }
 
   public func knownTags(codeDid: String, nonce: String) async throws -> [[UInt8]] {
-    try await conversationStore.getKeptDirectConversations(includingBlocked: false).compactMap {
-      Self.pairSecret(of: $0).map {
-        ContactFingerprint.knownTag(pair: $0, codeDid: codeDid, nonce: nonce)
-      }
+    var tags: [[UInt8]] = []
+    for chat in try await conversationStore.getKeptDirectConversations(includingBlocked: false) {
+      guard let pair = Self.pairSecret(of: chat), try await !isSilent(chat) else { continue }
+      tags.append(ContactFingerprint.knownTag(pair: pair, codeDid: codeDid, nonce: nonce))
     }
+    return tags
   }
 
   public func recognise(
@@ -227,9 +239,16 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
         known.contains(ContactFingerprint.knownTag(pair: pair, codeDid: codeDid, nonce: nonce)),
         let sides = Self.sidesOf(chat, nickname: nicknames[chat.id])
       else { continue }
+      if !chat.blocked, try await isSilent(chat) { continue }
       return KnownChat(conversationId: chat.id, contactName: sides.shownName)
     }
     return nil
+  }
+
+  /// Whether this device has no session with the chat's peer.
+  private func isSilent(_ chat: ConversationRecord) async throws -> Bool {
+    guard let sides = Self.sidesOf(chat) else { return true }
+    return try await sessionCount(sides.ours, sides.peer) == 0
   }
 
   public func activateScan(conversationId: String, shown: Bool, pair: [UInt8]?) async throws

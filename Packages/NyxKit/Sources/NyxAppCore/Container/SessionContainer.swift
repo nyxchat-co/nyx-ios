@@ -92,6 +92,9 @@ public final class SessionContainer: Sendable {
   var deviceDirectory: DeviceDirectory {
     single { DeviceDirectory(store: deviceStore) }
   }
+  var linkedPairSecrets: LinkedPairSecrets {
+    LinkedPairSecrets(directory: deviceDirectory, conversations: conversationStore)
+  }
   var ratchetPeerDirectory: StoreRatchetPeerDirectory {
     single {
       StoreRatchetPeerDirectory(
@@ -195,6 +198,9 @@ public final class SessionContainer: Sendable {
         shownCodes: { [unowned self] in await inviteRepository.shownCodes() },
         parkMerge: { [unowned self] ours, peer, old in
           await inviteRepository.parkMerge(ourDid: ours, peerDid: peer, oldChatId: old)
+        },
+        sessionCount: { [ratchetStore] ours, peer in
+          try await ratchetStore.sessionCount(ourDid: ours, peerDid: peer)
         })
     }
   }
@@ -342,6 +348,9 @@ public final class SessionContainer: Sendable {
               groupId: groupId, memberGroupDid: memberDid, heard: heard
             ).retryUnlessRefused()
           },
+          members: { [unowned self] in
+            try await incomingGroupMessageHandler.handleOwnMembers($0)
+          },
           storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
             guard let conversation = try await messageRepository.getConversationById(conversationId)
             else { return }
@@ -375,14 +384,19 @@ public final class SessionContainer: Sendable {
             (try? await mailboxRepository.socket(ofMarkOn: $0)) ?? .unknown
           },
           control: app.mailboxLinks, isUp: { [unowned self] in app.mailboxLinks.isUp($0) }),
+        // Not over `self`: the catch-up of the marks may sleep past the end of this session
         mailboxRenewal: PayMailboxRenewal(
-          isUp: { [unowned self] in app.mailboxLinks.isUp($0) },
-          dueAt: { [unowned self] in try await mailboxStore.renewDueAt(did: $0) },
-          setDue: { [unowned self] in _ = try await mailboxStore.setRenewDue(did: $0, at: $1) }),
-        mailboxSession: { [unowned self] in app.mailboxLinks.anyMediatorSession() },
+          isUp: { [unowned app] in app.mailboxLinks.isUp($0) },
+          dueAt: { [mailboxStore] in try await mailboxStore.renewDueAt(did: $0) },
+          setDue: { [mailboxStore] in _ = try await mailboxStore.setRenewDue(did: $0, at: $1) }),
+        mailboxSession: { [unowned app] in app.mailboxLinks.anyMediatorSession() },
         devices: OwnPayDevices(
           directory: deviceDirectory, store: deviceStore, outbox: { [unowned self] in syncOutbox }),
-        tokensTaken: { [unowned self] in await messageRepository.resendParked() })
+        tokensTaken: { [unowned self] in await messageRepository.resendParked() },
+        markInvites: { [unowned self] in inviteRepository.markInvites() },
+        chats: PayActiveChats(
+          conversations: conversationStore, messages: messageStore, members: groupMemberStore,
+          devices: deviceStore))
     }
   }
   var whistleAttachmentsRepository: WhistleAttachmentsRepositoryImpl {
@@ -440,7 +454,13 @@ public final class SessionContainer: Sendable {
         onFirstCommit: { [unowned self] conversationId in
           Task { await applyDefaultChatTimerUseCase(conversationId: conversationId) }
         },
-        newContactRings: newContactHooks, payFunding: pay.funder)
+        newContactRings: newContactHooks, payFunding: pay.funder,
+        bringUpMainSocket: { [unowned self] in
+          if await mainSocketWantedUseCase() { return }
+          try? await app.webSocketRepository.connect()
+          _ = try? await app.webSocketRepository.awaitConnected(
+            timeoutMs: AppConstants.Mailbox.bringUpTimeout.wholeMilliseconds)
+        })
     }
   }
   var mediatorRoutingRepository: MediatorRoutingRepositoryImpl {
@@ -991,6 +1011,7 @@ public final class SessionContainer: Sendable {
       mailboxRegistry: mailboxRepository, anonymity: app.maximumAnonymity,
       pushWithdrawalOwed: { [store = app.platform.pushStateStore] in
         store.read().pendingUnregister
-      })
+      },
+      isDraining: { [dial = app.dailyMainDial] in dial.isDraining })
   }
 }

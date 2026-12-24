@@ -962,7 +962,8 @@ public struct ChatScreen: View {
   /// Starts a group call after the subscription check, or joins one: a free account can join a
   /// room but not open one. A start that finds the group's call on, before the strip showed it,
   /// joins that call with no subscription check. A refusal says why in an alert; the IP warning of
-  /// Medium and Maximum comes first and asks again once accepted, for the call it resolved to.
+  /// Medium and Maximum comes first and asks again once accepted, for the call it resolved to. A
+  /// linked device is refused before all of it.
   private func requestGroupCall(_ request: GroupCallRequest, warned: Bool = false) {
     guard let groupCalls else { return }
     let ask: @MainActor (GroupCallRequest) -> Void = { request in
@@ -984,6 +985,10 @@ public struct ChatScreen: View {
     }
     guard case .start = request else { return ask(request) }
     Task { @MainActor in
+      guard await groupCalls.worksHere() else {
+        callBlockedText = GroupCallText.failure(.mainDeviceOnly)
+        return
+      }
       if let open = await groupCalls.openCall(groupId: viewModel.conversationId) {
         ask(.join(callId: open))
       } else {

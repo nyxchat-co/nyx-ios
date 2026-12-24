@@ -1329,8 +1329,9 @@ which registers every stream with the lock, as Android exposes each DAO `Flow` t
 `endOnLock()`.
 
 `AppDatabaseSchema` is Room's schema 25 as iOS's schema version 10, with Room's own
-`createSql` for each table and index, in Room's order: nothing is installed from before it, so
-there are no migrations, as nyx-android keeps none.
+`createSql` for each table and index, in Room's order. There are no migrations yet, on either
+platform: the first public release shipped iOS's 41 and Room's 35, and `scripts/ci-hygiene.sh schema`
+fails for a later version that has no migration from it.
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
 reads Room's export (`room_35.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each
@@ -1343,13 +1344,21 @@ Room's new export copied for the parity test; `SchemaParityTests` pins the diges
 under each version, so a change to the statements without a new version fails there.
 
 `NyxDatabase.open` brings the file to that version through `AppDatabaseSchema.apply(to:)`: a new
-file gets the schema; a file at the current version is left as it is; a file at any other version (an older
-iOS build's, one with no `user_version`, or a newer build's) is erased and gets the schema, and
-that erase is the only one in the sources. A file the passphrase does not open fails the open
-before anything is erased and stays as it was, as before, and so does a file whose version cannot
-be read inside `apply(to:reading:)`, which the test makes throw on an open file. The schema and the
-version are written in one transaction. `AppDatabaseSchemaTests` holds each case to it on encrypted files, the erased
-file to a new database's objects and rows, and `SchemaUseTests` holds the sources to it:
+file gets the schema; a file at the current version is left as it is; an older one goes through
+`AppDatabaseSchema.migrations`, each step in one transaction with its version number. A file no step
+leads from stays as it was. A newer build's fails the open with `ChatsUnreadableError`: the login says
+"This version of Nyx can't open your chats" and offers the App Store, where Android's says the same
+when Room refuses the file. Any other file, one with no `user_version`, an older one with no step,
+one the passphrase does not open, a damaged first page or a file cut short, fails it with
+`ChatsDamagedError`: the login says "Your chats could not be read", with the text of Android's
+`chats_damaged`, and the file is never deleted or made again. A page that fails its check in an
+open session (`NyxDatabase.isDamage`: `SQLITE_CORRUPT` and `SQLITE_NOTADB` only, never a busy file,
+a full disk or low memory) fails that query with `ChatsDamagedError` and is told once per process
+(`ChatsDamagedNotice`, which the modal host shows); the readers are replaced and the session goes on
+with what is intact. A message whose handlers meet it is not ACKed, gives its attempt back, is set
+aside in memory for the rest of the process and runs again after the next start.
+`AppDatabaseSchemaTests` and `DamagedDatabaseTests` hold each case to it on encrypted files, and
+`SchemaUseTests` holds the sources to it:
 `NyxDatabase` opens through `AppDatabaseSchema.apply(to:)`, and no other source names `erase()`,
 `eraseDatabaseOnSchemaChange` or `dropAllDatabaseObjects`.
 
@@ -2102,8 +2111,8 @@ nyx-android paths are under `app/src/main/java/com/nyx/nyxchat`.
 | Wire 2.0 handshake | `data/websocket/WebSocketManager.kt`: the hello, the AUTH with `client {platform, build}`, `min_client` of the session | `WebSocketManager` and `MediatorAuthenticator`: `prepare` (lock check, socket DID, device epoch, a fresh AUTH id), the socket dialled, the AUTH packed with `packDirect` on the server's hello challenge and written, the ACK awaited; `client` is `{platform: "ios", build}`; a pack that fails is logged as `AUTH could not be packed (<type>)` and the socket dropped for the backoff | Done | WebSocketManagerConnectionTest (dial cases) | WebSocketManagerConnectionTests, MediatorAuthenticatorTests |
 | Peer send confirmation | `data/websocket/WebSocketManager.kt` `sendRouted`; `MessageRepositoryImpl.sendConfirmed` | `WebSocketManager.sendRouted(hint:frames:)` (one `AckResult` per `RoutedFrame`: `acked`, `nacked(code:retryAfterSeconds:)`, `timedOut`, `notConnected`, `failed`), `WebSocketRepository.sendRouted` (throws `MediatorNackedError` or `SendUnconfirmedError`), `MessageRepositoryImpl.sendConfirmed`: a message is `sent` only on the ACK of its forward id; `update_required` holds it `sending`; `rate_limited` holds it outside the shared queues for `retry_after_s` and sends it again under a new id; any other NACK or no answer is `failed` for the outbox, which replays it after the reconnect; the sweeps of `RetryFailedMessagesUseCase` (`releaseHeldUntilCancelled`) release the held sends when the mediator takes the build again | Done | WebSocketRepositoryImplTest | MessageRepositoryImplMediatorAnswerTests, WebSocketRepositoryImplTests, WebSocketManagerConnectionTests, RetryFailedMessagesUseCaseTests, WhistleRepositoryImplTests |
 | Unproven senders and the clock | `data/websocket/WebSocketManager.kt` inbound stage | A frame Navia cannot unpack (a sender it cannot prove, a fault of the frame) reaches no handler and is ACKed by its delivery id; an expired or not yet valid frame is the clock's verdict: settled only on an authenticated connection, never before the AUTH ACK, and it raises `clockFault` (`WebSocketRepository.observeClockFault()`) until a frame unpacks again | Done | WebSocketManagerInboundPipelineTest | WebSocketManagerInboundPipelineTests |
-| Update required | `domain/websocket/model/UpdateRequired.kt`, `ui/update/UpdateRequiredHost.kt` | `UpdateRequired` and `WebSocketRepository.updateRequired`/`observeUpdateRequired()`; `UpdateNotice` (`NyxDomain/WebSocket`: the full-screen state and its read-only dismissal), `UpdateRequiredViewModel` and `UpdateRequiredScreen` ("Update Nyx to keep sending", an App Store link and "Keep reading"), drawn over the app by `AppRootView`; after "Keep reading" a strip with the composer line and Update stays above the signed-in app (`UpdateReadOnlyBanner`, `UpdateNotice.isReadOnly`); the composer is disabled with a short line (`ChatUiState.isSendingHeld`, `ChatStatusBanner.updateRequired`); the release probe runs every `AppConstants.Mediator.releaseProbeInterval` on an open connection and on reconnect; `AppConstants.Update.appStoreID` is a placeholder until the App Store record exists | Done | | UpdateNoticeTests, UpdateRequiredViewModelTests, ChatViewModelTests (update required) |
-| Flexible update banner | `ui/update/FlexibleUpdateViewModel.kt`, `FlexibleUpdateBanner.kt`, `data/repository/FlexibleUpdateRepositoryImpl.kt` | `UpdateBannerViewModel` and `UpdateBannerView` (`FeatureChats`), over the chat list: the quiet "A new version is available" banner with one Update button that opens `AppConstants.Update.appStoreURL`, and a close button that remembers the build (`StoragePreferences.dismissedBuild`, `UpdateDismissals`). The newest build is read through one seam, `askLatestBuild`, which answers nil until the mediator publishes it (it has only `min_client`), and the banner stays hidden while it does, while a required update is up, and while `appStoreURL` is nil. No download or restart step: the App Store installs. Not Play's `AppUpdateManager` | Done; the build source is a stub | FlexibleUpdateViewModelTest | UpdateBannerViewModelTests, StoragePreferencesTests |
+| Update required | `domain/websocket/model/UpdateRequired.kt`, `ui/update/UpdateRequiredHost.kt` | `UpdateRequired` and `WebSocketRepository.updateRequired`/`observeUpdateRequired()`; `UpdateNotice` (`NyxDomain/WebSocket`: the full-screen state and its read-only dismissal), `UpdateRequiredViewModel` and `UpdateRequiredScreen` ("Update Nyx to keep sending", an App Store link and "Keep reading"), drawn over the app by `AppRootView`; after "Keep reading" a strip with the composer line and Update stays above the signed-in app (`UpdateReadOnlyBanner`, `UpdateNotice.isReadOnly`); the composer is disabled with a short line (`ChatUiState.isSendingHeld`, `ChatStatusBanner.updateRequired`); the release probe runs every `AppConstants.Mediator.releaseProbeInterval` on an open connection and on reconnect; `AppConstants.Update.appStoreID` names the App Store page | Done | | UpdateNoticeTests, UpdateRequiredViewModelTests, ChatViewModelTests (update required) |
+| Flexible update banner | `ui/update/FlexibleUpdateViewModel.kt`, `FlexibleUpdateBanner.kt`, `data/repository/FlexibleUpdateRepositoryImpl.kt` | `UpdateBannerViewModel` and `UpdateBannerView` (`FeatureChats`), over the chat list: the quiet "A new version is available" banner with one Update button that opens `AppConstants.Update.appStoreURL`, and a close button that remembers the build (`StoragePreferences.dismissedBuild`, `UpdateDismissals`). The newest build is the soft update the mediator names at each AUTH (`WebSocketRepository.observeSoftUpdate()`); an urgent one has no close button. The banner stays hidden while the mediator names none, for a build that was dismissed, and while a required update is up; while `appStoreURL` is nil it shows without its Update button. No download or restart step: the App Store installs. Not Play's `AppUpdateManager` | Done | FlexibleUpdateViewModelTest | UpdateBannerViewModelTests, StoragePreferencesTests |
 | Error handling (U23: F6 EB items) | `ui/base/BaseViewModel.kt` `showBanner`, `AppError.ActionFailed`, `ui/chat/ChatViewModel.kt` (`restoreDraft`), `ui/chats/ChatsViewModel.kt`, `ui/selection/ConversationSelection.kt`, `domain/chat/usecase/SendMessageUseCase.kt` | `BaseViewModel.showBanner(_:retry:)` and `AppError.actionFailed(messageKey:)`, mapped by `BannerMessage`; a failed send keeps the draft and its reply and says so (`ChatViewModel.restoreDraft`), the send itself runs as a task of its own so leaving the chat does not cancel it (`SendMessageUseCase`); a banner that offers an action, such as Retry, stays eight seconds and runs it on a tap (`AppBannerViewModel.errorAction`, `ErrorBanner`); the chat list keeps its last list on a stream failure and shows Retry, in the banner and, with no list held, in the list (`ChatsViewModel.onRetryLoadConversations`, `ChatsContentPath.loadFailed`), and the Whistles tab does the same (`WhistlesViewModel.onRetryLoadWhistles`, `WhistlesRenderPath.loadFailed`), a failed search shows its own state (`SearchMessagesUseCase` throws, `ChatsUiState.searchFailed`); delete, mute, search and bulk list actions say they failed (`ConversationSelection` through the error handler, `ChatViewModel` transient messages); onboarding, PIN, login and QR scan failures say so in the screen's own words; a language that was not set goes back, a create-backup the system interrupted fails as `interrupted`, a share with files that could not be copied says so, a locked start retries the saved language at the first foreground, a stopped capture session restarts, a reconnect wait is spread 25 % either way | Done; see "Platform differences" for what Android has and iOS has not (whistle open resend) | SendMessageUseCaseTest, ChatsViewModel tests, ConversationSelectionTest | SendMessageUseCaseTests, ChatViewModelTests, ChatsViewModelPortTests, ChatsScreenModelTests, ConversationSelectionTests, GlobalModalManagerTests, LogInViewModelTests, CreateBackupViewModelTests, MediatorAuthenticatorTests |
 | Clock fault banner | | `ClockFaultBanner` (`NyxDesignSystem/Components/Banners.swift`), shown by `AppBannerViewModel` after the AUTH when `clockFault` is set and cleared when a frame passes | Done; iOS only | | BannerTests |
 | ACK tracker | `data/websocket/AckTracker.kt` | `AckTracker` | Done | AckTrackerTest | AckTrackerTests |
@@ -2832,7 +2841,7 @@ entitlements. nyx-android paths are under `app/src/main/java/com/nyx/nyxchat`.
 | Navigation | `ui/navigation` (`Destinations`, `NavigationHandler`, `NavigationEvent`, `ObserveNavigationEvents`), `NavigationViewModel`, `MainNavigation` | `Destinations`, `AppDestination`, `BackStack`, `ScreenNavigation`, `NavigationHandlerImpl`, `NavigationViewModel`, `AppRouter` (`ScreenStore`, each entry's view models, `hiltViewModel()`'s store), `AppShell+Screens.swift`, `DestinationView`, `MainNavigationView` | Done | NavigationTest (androidTest), NavigationViewModelTest, NavigationEventTest | NavigationTests, NavigationViewModelTests, NavigationEventTests |
 | Main screen | `ui/main/MainScreen.kt`, `MainViewModel`, `components/BottomNavigation.kt`, `ui/calls/CallsScreen.kt`, `CallsViewModel` | `MainTabView`, `MainViewModel`, `BottomNavigation`, `CallsScreen` ("coming soon", as Android's), `CallsViewModel` | Done | MainViewModelTest | MainViewModelTests, MainScreensTests |
 | App-wide modals | `ui/modal/GlobalModalManager.kt`, the modal host of `Navigation.kt`, `InviteConnectionModal` | `GlobalModalManager` (`GlobalModalUseCases`, its modal states), `GlobalModalsView`, `InviteConnectionModal`, `InvitationPrompterRelay` (the incoming invitation handler's prompter, connected to the manager once the shell is made) | Done | GlobalModalManagerTest | GlobalModalManagerTests, MainScreensTests |
-| Banners | `AppViewModel`'s network status and version update, `AppContent`'s banners, `error/ErrorMessageConverter.kt` (`toBannerMessage`) | `AppBannerViewModel` (`AppBanner`), `BannerMessage` (NyxDomain, resource only: Android's `Text` case went with `20a8474`), `AppBannerView` | Done | ErrorMessageConverterTest (all but its three `toAppError` tests, see Screens) | ErrorMessageConverterTests, AppBannerTests |
+| Banners | `AppViewModel`'s network status and version update, `AppContent`'s banners, `error/ErrorMessageConverter.kt` (`toBannerMessage`) | `AppBannerViewModel` (`AppBanner`; it shows the app's errors as notices of `InAppNotifier`), `BannerMessage` (NyxDomain, resource only: Android's `Text` case went with `20a8474`), `AppBannerView` | Done | ErrorMessageConverterTest (all but its three `toAppError` tests, see Screens) | ErrorMessageConverterTests, AppBannerTests |
 | Security warning | `AppViewModel`'s integrity half, `AppContent`'s dialog | FeatureLock's `SecurityWarningViewModel` (Screens, Security warning), which `AppShell` holds and `AppRootView` draws over the app | Done | AppViewModelTest | SecurityWarningViewModelTests, in FeatureLockTests (Screens) |
 | Notification taps | `ui/notification/NotificationIntents.kt`, `NotificationRouteHandler.kt`, `MainActivity.onNewIntent` and its starting intent | `NotificationRoute`, `NotificationRouteHandler`, `NyxAppDelegate` as `UNUserNotificationCenterDelegate`, `AppShell.handleNotificationTap(_:)` and `handleNotificationTap(categoryIdentifier:userInfo:)` (the backup reminder's category), `MainTabView` taking the tab and the backup request | Done but the cases in Push | NotificationIntentsTest, NotificationRouteHandlerTest, NotificationTapNavigationTest | NotificationIntentsTests, NotificationRouteHandlerTests, NotificationTapNavigationTests |
 | APNs | `NyxMessagingService.onNewToken`, `FirebasePushTokenClient` | `NyxAppDelegate`'s token callbacks into `APNsTokenClient`, whose token nobody waits for goes to `PushWakeHandler.onNewToken` | Done | NoFirebaseBeforePinTest, WakeNotifierCallersTest, IncomingNotifierCallersTest | NoFirebaseBeforePinTests, WakeNotifierCallersTests, IncomingNotifierCallersTests |
@@ -3366,9 +3375,8 @@ Each entry: what Android does, what iOS does instead, and why.
   writes an encrypted file, and Navia's store round-trips beside it.
 - **Schema version.** Room keeps its schema version (25) in `PRAGMA user_version` and its identity
   hash in `room_master_table`. iOS keeps its own version, 8, in `PRAGMA user_version`, and no
-  identity hash: `SchemaParityTests` stands in for it. A file at any other version is erased and
-  created again, where Room fails to open a file at a version it has no migration for; nothing is
-  live, so no data is lost.
+  identity hash: `SchemaParityTests` stands in for it. A file at a version with no migration fails
+  the open and stays as it is, as with Room.
 - **Database passphrase lifetime.** Android's `SupportOpenHelperFactory` clears its passphrase
   after the first open. `NyxDatabase` opens all of its connections in `open`, but a GRDB pool opens
   a new reader in place of one it discards, and SQLCipher needs the key on each, so `NyxDatabase`
@@ -6381,10 +6389,8 @@ Each entry: what Android does, what iOS does instead, and why.
 - **Update banner.** Android's flexible update is Play's `AppUpdateManager`: it downloads in the
   background and offers "Restart to update". The App Store has no such flow, so the iOS banner has
   one Update button that opens the store page and a close button that remembers the build.
-  The mediator publishes `min_client` only, so the newest build comes through `askLatestBuild`,
-  which answers nil today and keeps the banner hidden; it is wired to a real source when the
-  mediator publishes one. The banner also stays hidden while `AppConstants.Update.appStoreURL` is
-  nil, which it is until the App Store record exists.
+  The newest build is the soft update the mediator names at each AUTH, and an urgent one cannot be
+  closed. Without an App Store id the banner still shows, without its Update button.
 - **Whistle open resend.** Android replays a `whistle-open` the mediator never confirmed and
   says so when the source gives up (`ResendUnconfirmedWhistleOpensUseCase`, `chat_resend_whistle_failed`).
   iOS has no resend yet, so a pending whistle open still waits, and `chat_resend_whistle_failed`
@@ -6670,8 +6676,7 @@ chat list, the Whistles list and the hidden list select several rows at once.
   opens (`NewConversationChoicesTests`, `MessageRepositoryImplNoteToSelfTests`).
 - **Schema.** The three changes of Android's schema 22 that these features need (`is_hidden`,
   `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 35 (`room_35.json`).
-  Nothing is live, so there is no migration: a file at another version is erased and created
-  again. `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
+  `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
   `scope` section of the backup fixture, written by Android's own `ExportScope`, says.
 - **Differences.** The note to self (see Platform differences, Note to self) is kept out of the
   selection actions as on Android. The code is typed into masked fields on the system's number

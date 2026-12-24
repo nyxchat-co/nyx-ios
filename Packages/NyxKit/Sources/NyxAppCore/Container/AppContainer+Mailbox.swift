@@ -29,17 +29,45 @@ extension AppContainer {
     }
   }
 
+  var dailyMainDial: DailyMainDial {
+    single {
+      DailyMainDial(
+        store: wakeTagStore,
+        isMaximum: { [unowned self] in maximumAnonymity.isLevelChosen && maximumAnonymity.isOn },
+        isWanted: { [unowned self] in await session().mainSocketWantedUseCase() },
+        settle: { [unowned self] in try? await webSocketInitializer.mainSocketDemandChanged() },
+        isUp: { [unowned self] in
+          (try? await webSocketRepository.awaitConnected(timeoutMs: $0.wholeMilliseconds)) ?? false
+        },
+        scansEndAt: { [unowned self] in
+          (try? await session().mediatorRoutingRepository.scansEndAt()) ?? []
+        })
+    }
+  }
+
   /// Follows the session: the scheduler and the chat mover run while it is open.
   var mailboxMaintenance: MailboxMaintenance {
     single {
       MailboxMaintenance(
         links: accountLinks, scheduler: mailboxScheduler,
         migrator: { [unowned self] in session().mailboxMigrator },
-        opened: { [unowned self] in scheduleWakeRefresh() },
+        opened: { [unowned self] in
+          scheduleWakeRefresh()
+          Task { await session().linkedPairSecrets.forget() }
+        },
         issuePayTokens: { [unowned self] in await session().pay.engine.sessionOpened() },
+        followMonths: { [unowned self] turned in
+          await session().pay.engine.followMonths(turned: turned)
+        },
         closeOrphans: { [unowned self] in await session().closeOrphanMailboxes() },
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
+        replayOutbox: { [unowned self] did in
+          let session = session()
+          try? await session.resumeUnconfirmedInviteAcceptsUseCase(from: did)
+          try? await session.retryPendingGroupFramesUseCase.fromMailbox(did)
+          _ = try? await session.flushControlOutboxUseCase.fromMailbox(did)
+        },
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
             $0 == mailbox.did
@@ -58,7 +86,8 @@ extension AppContainer {
           follower: WakeFollower(
             tor: torController, bridges: torBridgeStore.current, streamer: wakeLogClient,
             hits: wakeHits, store: wakeTagStore,
-            onHits: { [scheduler = mailboxScheduler] in await scheduler.hits($0) })),
+            onHits: { [scheduler = mailboxScheduler] in await scheduler.hits($0) }),
+          dial: dailyMainDial),
         demand: MainSocketDemand(
           signal: { [unowned self] in session().mailboxStore.observeSocketDemand() },
           modes: { [unowned self] in maximumAnonymity.observe() },
@@ -81,16 +110,18 @@ struct SchedulerActivity: MailboxLinkActivity {
   }
 }
 
-/// Follows the wake log while the app is on screen: the stream runs from each return to the
+/// Follows the wake log and makes the daily main connection while the app is on screen: both run from each return to the
 /// foreground until the app leaves it, and no longer than the session.
 final class WakeGate: Sendable {
   private let visibility: any WhistleVisibility
   private let follower: WakeFollower
+  private let dial: DailyMainDial
   private let running = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
-  init(visibility: any WhistleVisibility, follower: WakeFollower) {
+  init(visibility: any WhistleVisibility, follower: WakeFollower, dial: DailyMainDial) {
     self.visibility = visibility
     self.follower = follower
+    self.dial = dial
   }
 
   /// Runs until cancelled.
@@ -112,7 +143,11 @@ final class WakeGate: Sendable {
   private func start() {
     running.withLock { task in
       guard task == nil else { return }
-      task = Task { [follower] in await follower.run() }
+      task = Task { [follower, dial] in
+        async let dialling: Void = dial.run()
+        await follower.run()
+        await dialling
+      }
     }
   }
 
@@ -237,17 +272,21 @@ final class MailboxMaintenance: WhistleSession {
   private let migrator: @Sendable () -> MailboxMigrator
   private let opened: @Sendable () -> Void
   private let issuePayTokens: @Sendable () async -> Void
+  private let followMonths: @Sendable (_ turned: @Sendable () -> Void) async -> Void
   private let closeOrphans: @Sendable () async -> Void
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
+  private let replayOutbox: @Sendable (String) async -> Void
   private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
+  private let replays = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let wake: WakeSync
   private let follower: WakeGate
   private let demand: MainSocketDemand
   private let demandWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let followWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let wakeWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+  private let monthWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let watch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let quietWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
@@ -255,19 +294,23 @@ final class MailboxMaintenance: WhistleSession {
     links: AccountLinks, scheduler: MailboxScheduler,
     migrator: @escaping @Sendable () -> MailboxMigrator, opened: @escaping @Sendable () -> Void,
     issuePayTokens: @escaping @Sendable () async -> Void,
+    followMonths: @escaping @Sendable (_ turned: @Sendable () -> Void) async -> Void,
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
+    replayOutbox: @escaping @Sendable (String) async -> Void,
     dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
     follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
+    self.replayOutbox = replayOutbox
     self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
     self.demand = demand
     self.renewMarks = renewMarks
     self.issuePayTokens = issuePayTokens
+    self.followMonths = followMonths
     self.closeOrphans = closeOrphans
     self.links = links
     self.scheduler = scheduler
@@ -292,12 +335,23 @@ final class MailboxMaintenance: WhistleSession {
         }
         firstAuthentication = false
         self?.renewMarksLater(of: did)
+        self?.replayOutboxLater(of: did)
         if let retry = self?.retryUnlinks { Task { await retry(did) } }
       }
     }
     watch.withLock {
       $0?.cancel()
       $0 = task
+    }
+    let monthTask = Task { [followMonths, links, weak self] in
+      // The mailbox links that are open may not authenticate again soon
+      await followMonths { [weak self] in
+        for did in links.openMailboxes() { self?.renewMarksLater(of: did) }
+      }
+    }
+    monthWatch.withLock {
+      $0?.cancel()
+      $0 = monthTask
     }
     let quiet = links.quietMailboxes()
     let quietTask = Task { [dropUnanswered] in
@@ -365,12 +419,27 @@ final class MailboxMaintenance: WhistleSession {
     }
   }
 
+  /// What the mailbox owes besides its messages goes on its link, in a task of its own, so no mailbox
+  /// waits for another.
+  private func replayOutboxLater(of did: String) {
+    let task = Task { [replayOutbox] in await replayOutbox(did) }
+    replays.withLock { $0.updateValue(task, forKey: did) }?.cancel()
+  }
+
   func onSessionClosed() async {
+    replays.withLock { tasks in
+      for task in tasks.values { task.cancel() }
+      tasks.removeAll()
+    }
     renewals.withLock { tasks in
       for task in tasks.values { task.cancel() }
       tasks.removeAll()
     }
     watch.withLock {
+      $0?.cancel()
+      $0 = nil
+    }
+    monthWatch.withLock {
       $0?.cancel()
       $0 = nil
     }

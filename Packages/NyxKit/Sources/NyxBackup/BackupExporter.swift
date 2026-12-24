@@ -316,7 +316,13 @@ final class BackupExporter: Sendable {
     try session.forEachRow(table.selectSQL) { row in
       try cancel.check()
       guard scope.keepRow(table, row) else { return }
-      let carried = AndroidShape.export(table.name, row)
+      var carried = AndroidShape.export(table.name, row)
+      if !table.blanked.isEmpty {
+        carried = ArchiveRow(
+          carried.columns.map { column in
+            table.blanked.contains(column.name) ? ArchiveRow.Column(column.name, .null) : column
+          })
+      }
       chunk.append(try RowCodec.encodeRow(carried))
       chunkBytes += estimate(carried)
       written += 1

@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -46,6 +47,26 @@ struct GroupRepositoryImplResendTests {
     #expect(try groupFailure(tooSoon).message == GroupFailure.resendTooSoon.message)
     #expect(try await harness.invites.getAllInvitesForGroup(groupId: Self.g1).count == 1)
     #expect(harness.repositoryPacks.count == 2)
+  }
+
+  @Test("an invite from a linked device marks the DID that device answers on, not the root's")
+  func linkedDeviceMarksItsOwnDid() async throws {
+    let deviceDid = "did:key:zOurLinkedG1000000000"
+    try await harness.testDatabase.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.ourG1Did, deviceDid: deviceDid, ik: Data(count: 32), thisDevice: true))
+
+    let mailboxes = MailboxRepositoryImpl(
+      store: MailboxStore(database: harness.testDatabase.database),
+      conversationStore: harness.testDatabase.conversations,
+      groupMemberStore: harness.testDatabase.groupMembers, messages: { fatalError("not used") })
+    harness.funding.place(by: { try await mailboxes.socket(ofMarkOn: $0) })
+
+    _ = try groupSuccess(
+      await harness.repository.sendGroupInvite(
+        groupId: Self.g1, contactPairwiseDid: Self.davidPairwiseDid, contactName: "David"))
+
+    #expect(harness.funding.asked == [[PayMark(did: deviceDid, kind: .in)]])
   }
 
   @Test("should neither resend to a contact who is a member by now nor pack a bundle for them")

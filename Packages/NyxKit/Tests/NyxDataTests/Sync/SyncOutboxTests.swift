@@ -68,6 +68,22 @@ struct SyncOutboxTests {
     #expect(try await store.pending(deviceId: "d2").isEmpty)
   }
 
+  @Test("the main device alone queues the member list its members got")
+  func rosterOfTheMainDevice() async throws {
+    let envelope =
+      #"{"id":"r1","type":"\#(DIDCommType.groupMembers.rawValue)","body":{"group_id":"g"}}"#
+    try await link("d2")
+    await outbox.rosterSent(groupId: "g", envelope: envelope)
+    #expect(wire.sent.isEmpty, "called under a lock")
+    #expect(try await store.pending(deviceId: "d2").count == 1)
+    await outbox.flush()
+    #expect(wire.sent.first?.envelope.contains("group-members") == true)
+
+    try await link("d2", main: true)
+    await outbox.rosterSent(groupId: "g", envelope: envelope)
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
   private func seedNote() async throws {
     try await storage.conversations.insertConversation(
       ConversationMapper.toEntity(.noteToSelf(id: "note-1", updatedAt: 1)))
@@ -169,7 +185,7 @@ struct SyncOutboxTests {
   func relayWaits() async throws {
     try await seedChat()
     try await link("d2")
-    await outbox.relay(
+    try await outbox.relay(
       conversationId: Self.conversation, from: "did:peer:2.Ezpeer", receivedAt: 3,
       inner: try JSONObject(parsing: Self.inner))
     try await Task.sleep(for: .milliseconds(100))

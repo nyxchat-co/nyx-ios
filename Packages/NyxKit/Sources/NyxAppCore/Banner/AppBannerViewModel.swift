@@ -1,22 +1,19 @@
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 import NyxL10n
 import Observation
 
-/// The banner above the screens, in the order `AppContent` picks it: an error first, then the
-/// connection strip, then this phone's clock.
+/// The banner above the screens: the connection strip first, then this phone's clock.
 public enum AppBanner: Hashable, Sendable {
-  case error(BannerMessage)
   case connection(ConnectionStrip)
   /// The clock of this phone is what stops frames from opening: quiet, and gone when one passes.
   case clockFault
 
   /// The banner to show, or nil for none.
   static func current(
-    errorMessage: BannerMessage?, connection: ConnectionIndicator,
-    mainTorNotice: MainTorNotice? = nil, isClockFault: Bool = false
+    connection: ConnectionIndicator, mainTorNotice: MainTorNotice? = nil, isClockFault: Bool = false
   ) -> AppBanner? {
-    if let errorMessage { return .error(errorMessage) }
     if let strip = ConnectionStrip(connection, mainTorNotice: mainTorNotice) {
       return .connection(strip)
     }
@@ -58,27 +55,11 @@ public enum ConnectionStrip: Hashable, Sendable {
   var offersTorSettings: Bool { self == .mainTorStalled }
 }
 
-/// What an error banner offers besides its text, such as a retry.
-public struct BannerAction {
-  public let label: String
-  public let onClick: @MainActor @Sendable () -> Void
-}
-
-/// The app-wide banner's state: the connection strip and the error banner of nyx-android's
-/// `AppViewModel`. Its device integrity half is FeatureLock's
-/// `SecurityWarningViewModel`.
+/// What the app says at its top whatever screen is open: the state of the banner slot, and the
+/// errors of the app, which it shows as notices.
 @MainActor
 @Observable
 public final class AppBannerViewModel: BaseViewModel {
-  /// How long an error shows: Android's `delay(3000)`.
-  static let errorDuration: Duration = .seconds(3)
-  /// How long an error with an action shows, long enough for the person to reach the button.
-  static let actionErrorDuration: Duration = .seconds(8)
-
-  /// The error on the banner, until it times out or is dismissed.
-  public private(set) var errorMessage: BannerMessage?
-  /// The button of the error on the banner, if it offers one.
-  public private(set) var errorAction: BannerAction?
   public private(set) var connection: ConnectionIndicator = .hidden
   /// Why the chats are not connected while all chats go through Tor, if they are not.
   public private(set) var mainTorNotice: MainTorNotice?
@@ -93,14 +74,13 @@ public final class AppBannerViewModel: BaseViewModel {
   @ObservationIgnored private let observeMainTorNotice: @Sendable () -> AsyncStream<MainTorNotice?>
   @ObservationIgnored private let observeClockFault: @Sendable () -> AsyncStream<Bool>
   @ObservationIgnored private let openTorSettings: @MainActor @Sendable () -> Void
-  @ObservationIgnored private let clock: any Clock<Duration>
+  @ObservationIgnored private let notifier: InAppNotifier
   @ObservationIgnored private let collectors = TaskBag()
-  /// The wait that closes the banner on screen; a newer banner replaces it.
-  @ObservationIgnored private var dismissTask: Task<Void, Never>?
 
   public init(
     errorHandler: any ErrorHandler,
     qrErrorProvider: any QrErrorProvider,
+    notifier: InAppNotifier,
     observeConnection: @escaping @Sendable () -> AsyncStream<ConnectionIndicator>,
     observeMainTorNotice: @escaping @Sendable () -> AsyncStream<MainTorNotice?> = {
       AsyncStream { $0.finish() }
@@ -108,44 +88,43 @@ public final class AppBannerViewModel: BaseViewModel {
     observeClockFault: @escaping @Sendable () -> AsyncStream<Bool> = {
       AsyncStream { $0.finish() }
     },
-    openTorSettings: @escaping @MainActor @Sendable () -> Void = {},
-    clock: any Clock<Duration> = ContinuousClock()
+    openTorSettings: @escaping @MainActor @Sendable () -> Void = {}
   ) {
     self.errorHandler = errorHandler
     self.qrErrorProvider = qrErrorProvider
+    self.notifier = notifier
     self.observeConnection = observeConnection
     self.observeMainTorNotice = observeMainTorNotice
     self.observeClockFault = observeClockFault
     self.openTorSettings = openTorSettings
-    self.clock = clock
     super.init(logCategory: .app, globalErrorHandler: errorHandler)
   }
 
   /// The banner to show now.
   public var banner: AppBanner? {
     AppBanner.current(
-      errorMessage: errorMessage, connection: connection, mainTorNotice: mainTorNotice,
-      isClockFault: isClockFault)
+      connection: connection, mainTorNotice: mainTorNotice, isClockFault: isClockFault)
   }
 
-  /// Starts reading the errors of the app and of the QR scanner: Android's `collectQrErrors` and
-  /// `collectErrorEvents`, which the view model's initializer starts. This view model is the one
-  /// reader of `ErrorHandler.errorEvents`. Called once; later calls do nothing.
+  /// Starts showing the errors of the app and of the QR scanner. This view model is the one reader
+  /// of `ErrorHandler.errorEvents`. Called once; later calls do nothing.
   public func start() {
     guard collectors.isEmpty else { return }
     let qrErrors = qrErrorProvider.qrErrors
     let errorEvents = errorHandler.errorEvents
+    let notifier = notifier
     collectors.add(
-      Task { @MainActor [weak self] in
-        for await message in qrErrors { self?.showErrorMessage(message) }
+      Task { @MainActor in
+        for await message in qrErrors { notifier.show(.error, message.resolve()) }
       })
     collectors.add(
-      Task { @MainActor [weak self] in
+      Task { @MainActor in
         for await event in errorEvents {
           let action = event.action.map {
-            BannerAction(label: event.actionLabel ?? L10n.string(.errorActionRetry), onClick: $0)
+            NoticeAction(label: event.actionLabel ?? L10n.string(.errorActionRetry), perform: $0)
           }
-          self?.showErrorMessage(event.error.toBannerMessage(), action: action)
+          notifier.show(
+            Notice(tone: .error, title: event.error.toBannerMessage().resolve(), action: action))
         }
       })
   }
@@ -173,32 +152,5 @@ public final class AppBannerViewModel: BaseViewModel {
     }
     clockFollower.cancel()
     noticeFollower.cancel()
-  }
-
-  /// Shows `message` for three seconds, or eight when it offers an `action`; a newer message
-  /// replaces it and its wait.
-  public func showErrorMessage(_ message: BannerMessage, action: BannerAction? = nil) {
-    dismissTask?.cancel()
-    errorMessage = message
-    errorAction = action
-    let clock = clock
-    let duration = action == nil ? Self.errorDuration : Self.actionErrorDuration
-    dismissTask = launchWithErrorHandling { [weak self] in
-      try await clock.sleep(for: duration)
-      self?.dismissErrorMessage()
-    }
-  }
-
-  public func dismissErrorMessage() {
-    errorMessage = nil
-    errorAction = nil
-  }
-
-  /// The banner's button was tapped: the banner goes and its action runs.
-  public func onErrorActionClicked() {
-    guard let action = errorAction else { return }
-    dismissTask?.cancel()
-    dismissErrorMessage()
-    action.onClick()
   }
 }

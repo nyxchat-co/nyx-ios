@@ -15,6 +15,17 @@ struct OneNoticeSurfaceTests {
     #expect(offenders.isEmpty, "feedback outside the in-app notifier: \(offenders.sorted())")
   }
 
+  @Test("an error card stands on no page but the account delete")
+  func errorCardStaysOnItsPage() throws {
+    let found = try SourceScan.files(matching: /\bErrorBanner\(/)
+
+    #expect(found.count == 2, "an error that comes and goes is a notice: \(found.sorted())")
+    #expect(
+      found.allSatisfy {
+        $0.hasSuffix("DeleteAccountScreen.swift") || $0.hasSuffix("Components/Banners.swift")
+      })
+  }
+
   @Test("the scan sees what it forbids")
   func scanSeesWhatItForbids() {
     let source = """

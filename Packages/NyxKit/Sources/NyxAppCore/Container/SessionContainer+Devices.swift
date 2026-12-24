@@ -142,7 +142,8 @@ extension SessionContainer {
             groupRepository: groupRepository, userRepository: app.userRepository,
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
-          requestWithScan: requestWithScan, historyServer: historyServer))
+          requestWithScan: requestWithScan, historyServer: historyServer),
+        anonymity: app.maximumAnonymity)
     }
   }
 
@@ -214,7 +215,10 @@ extension SessionContainer {
 
   /// How a linked device hands a typed word code to the main device.
   var codeRelay: MainDeviceCodeRelay {
-    single { MainDeviceCodeRelay(requests: rootRequests, directory: deviceDirectory) }
+    single {
+      MainDeviceCodeRelay(
+        requests: rootRequests, directory: deviceDirectory, anonymity: app.maximumAnonymity)
+    }
   }
 
   var linkSyncItems: LinkSyncItems {
@@ -223,7 +227,7 @@ extension SessionContainer {
         join: { [unowned self] in joinAccount }, lists: { [unowned self] in ownDeviceLists },
         requests: rootRequests,
         tokens: DeviceGifts(
-          store: deviceStore, takeTokens: { [unowned self] in await pay.engine.take($0) }),
+          store: deviceStore, takeTokens: { [unowned self] in try await pay.engine.take($0) }),
         leaver: accountLeaver,
         deviceListed: { [unowned self] in
           await ringTokenSync.give()

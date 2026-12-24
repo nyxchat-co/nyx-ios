@@ -329,10 +329,16 @@ struct InviteRepositoryImplTests {
       createdAt: tooOld, recordNonce: "accepted")
     harness.store["elsewhere"] = Fixture.storedRecord(
       pairwiseDid: Fixture.secondPairwiseDid, createdAt: tooOld, nonce: "elsewhere")
+    var code = try JSONObject(
+      parsing: Fixture.storedRecord(
+        pairwiseDid: Fixture.secondPairwiseDid, createdAt: tooOld, nonce: "code"))
+    code.put("kind", "code")
+    code.put("expires_at", now)
+    harness.store["code"] = try #require(code.serialized())
     harness.store["open"] = Fixture.storedRecord(createdAt: tooOld + 1, nonce: "open")
     harness.store.index(
       ("unanswered", tooOld), ("requested", tooOld), ("accepted", tooOld), ("elsewhere", tooOld),
-      ("open", tooOld + 1))
+      ("code", tooOld), ("open", tooOld + 1))
     let closer = FakeMailboxCloser()
     closer.open(Fixture.myDid)
     let repository = harness.repository(mailboxCloser: closer)
@@ -341,12 +347,18 @@ struct InviteRepositoryImplTests {
         inviteId: "requested", senderName: "Bojana", senderDid: Fixture.contactDid,
         receiverDid: Fixture.myDid, message: "", timestamp: now))
 
+    // Then only those that have had their time and hold no accept wait
+    #expect(
+      try await repository.waitingInviteDids() == [
+        Fixture.myDid, Fixture.myDid, Fixture.secondPairwiseDid, Fixture.secondPairwiseDid,
+      ])
+
     // When
     let dropped = try await repository.dropUnansweredInvites(since: now) { $0 == Fixture.myDid }
 
     // Then
     #expect(dropped == [Fixture.myDid])
-    #expect(harness.store.indexedNonces == ["requested", "accepted", "elsewhere", "open"])
+    #expect(harness.store.indexedNonces == ["requested", "accepted", "elsewhere", "code", "open"])
     #expect(!harness.store.contains("unanswered"))
     #expect(await waitUntil { closer.closed.map { $0.ourDid } == [Fixture.myDid] })
   }

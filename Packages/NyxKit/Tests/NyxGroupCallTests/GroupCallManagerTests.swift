@@ -24,7 +24,7 @@ struct GroupCallManagerTests {
   private let rows = AsyncStream.makeStream(of: [GroupCall].self)
   private static let now: Int64 = 1_800_000_000_000
 
-  private func manager(blockConnect: Bool) -> (GroupCallManager, StubMedia) {
+  private func manager(blockConnect: Bool, linked: Bool = false) -> (GroupCallManager, StubMedia) {
     let log = log
     let media = StubMedia(
       log: log, entered: connectEntered.continuation,
@@ -49,7 +49,8 @@ struct GroupCallManagerTests {
           ])
       },
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
-      system: StubSystem(log: log), leavesTor: { false }, nowMs: { Self.now })
+      system: StubSystem(log: log), isLinked: { linked }, leavesTor: { false },
+      nowMs: { Self.now })
     return (manager, media)
   }
 
@@ -68,6 +69,18 @@ struct GroupCallManagerTests {
     #expect(connect! < insert! && insert! < owe!)
     #expect(events.filter { $0 == "oweStart" }.count == 1)
     await manager.hangUp()
+  }
+
+  @Test("a linked device starts and joins nothing, and names no room")
+  func refusedOnALinkedDevice() async {
+    let (manager, _) = manager(blockConnect: false, linked: true)
+
+    #expect(
+      await manager.start(groupId: "g", video: false, warned: true) == .failed(.mainDeviceOnly))
+    #expect(await manager.join(callId: "c", warned: true) == .failed(.mainDeviceOnly))
+
+    #expect(log.withLock { $0 }.isEmpty)
+    #expect(await !manager.isInCall)
   }
 
   @Test("a hang-up while joining announces neither a start nor an end")

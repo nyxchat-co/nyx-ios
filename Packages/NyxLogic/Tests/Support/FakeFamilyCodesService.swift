@@ -5,6 +5,7 @@ import os
 public final class FakeFamilyCodesService: FamilyCodesService {
   public struct State: Sendable {
     public var codes: [String]
+    public var knowsAll = true
     public var result: SlotsResult?
     public var calls: [String] = []
   }
@@ -20,9 +21,11 @@ public final class FakeFamilyCodesService: FamilyCodesService {
 
   public func list() async -> [String] { box.withLock { $0.codes } }
 
-  public func add() async -> SlotsResult {
+  public func knowsAll() async -> Bool { box.withLock { $0.knowsAll } }
+
+  public func add(confirmed: Bool) async -> SlotsResult {
     box.withLock {
-      $0.calls.append("add")
+      $0.calls.append(confirmed ? "add:confirmed" : "add")
       return $0.result ?? .done($0.codes + ["new"])
     }
   }

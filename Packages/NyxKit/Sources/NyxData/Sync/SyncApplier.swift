@@ -27,6 +27,8 @@ public struct SyncEffects: Sendable {
   /// Removes the member `memberDid` of a group we created, as the other device did.
   public var removeMember:
     @Sendable (_ groupId: String, _ memberDid: String, _ heard: HeardAction) async throws -> Void
+  /// Adds the members the main device lists in the handler document `document`, its `group-members`.
+  public var members: @Sendable (_ document: String) async throws -> Void
   /// Files the descriptor of an attachment message the other device sent, as ours and sent: its
   /// items wait to be downloaded. `body` is the descriptor and `bodyBytes` its size on the wire.
   public var storeAttachment:
@@ -52,6 +54,7 @@ public struct SyncEffects: Sendable {
     removeMember: @escaping @Sendable (String, String, HeardAction) async throws -> Void = {
       _, _, _ in
     },
+    members: @escaping @Sendable (String) async throws -> Void = { _ in },
     storeAttachment:
       @escaping @Sendable (String, String, String, JSONObject, Int, Int64) async throws -> Void = {
         _, _, _, _, _, _ in
@@ -67,6 +70,7 @@ public struct SyncEffects: Sendable {
     self.deleteChat = deleteChat
     self.leaveGroup = leaveGroup
     self.removeMember = removeMember
+    self.members = members
     self.storeAttachment = storeAttachment
     self.readElsewhere = readElsewhere
     self.noteToSelf = noteToSelf
@@ -84,9 +88,9 @@ public struct SyncEffects: Sendable {
 /// the main device. A removal of a group member by a linked device counts only while that device is
 /// in the list signed for our DID in the group, as the members check it. A leave counts from any
 /// device still linked: one linked a moment ago is not in that list yet, and its leave would be
-/// lost. An item of `settings` never
-/// lowers the privacy level. A frame of a main device
-/// whose identity key changed is dropped whole until the person confirms it.
+/// lost. A member list decides who may write in a group, so it is taken from the main device only.
+/// An item of `settings` never lowers the privacy level. A frame of a main device whose identity key
+/// changed is dropped whole until the person confirms it.
 ///
 /// ## What an item changes
 /// - `sent` is a message or control frame the other device wrote, applied as the sender, in the
@@ -164,7 +168,7 @@ public final class SyncApplier: SyncFramesRepository {
     guard
       let sender = own.first(where: { $0.linkPeerDid == frame.from && $0.linkOurDid == frame.to })
     else {
-      guard let conversation = await routes.conversation(from: frame.from, to: frame.to) else {
+      guard let conversation = try await routes.conversation(from: frame.from, to: frame.to) else {
         log.debug("A sync frame from a DID that is no device of ours dropped")
         return
       }
@@ -220,6 +224,10 @@ public final class SyncApplier: SyncFramesRepository {
           log.debug("A sync item that does not belong on this chat's mailboxes was dropped")
           continue
         }
+        if receiverIsMain, Self.isRoster(item) {
+          log.warning("A member list of a linked device was dropped")
+          continue
+        }
         try await applyItem(item)
       }
     }
@@ -237,7 +245,16 @@ public final class SyncApplier: SyncFramesRepository {
       log.warning("A group removal of a device that is not listed in the group was dropped")
       return
     }
+    if !sender.main, Self.isRoster(item) {
+      log.warning("A member list of a linked device was dropped")
+      return
+    }
     try await applyItem(item)
+  }
+
+  private static func isRoster(_ item: SyncItem) -> Bool {
+    guard case .sent(_, let inner) = item else { return false }
+    return inner.optString("type") == DIDCommType.groupMembers.rawValue
   }
 
   private func applyItem(_ item: SyncItem) async throws {
@@ -318,6 +335,19 @@ public final class SyncApplier: SyncFramesRepository {
       guard let removal = GroupRemoveBody.decode(body), removal.groupId == conv else { return }
       try await effects.removeMember(
         removal.groupId, removal.did, HeardAction(id: id, at: created))
+    case DIDCommType.groupMembers.rawValue:
+      guard body.objectValue?.optString("group_id") == conv else { return }
+      try await effects.members(payload)
+    case DIDCommType.groupInfo.rawValue:
+      guard let info = ProfileCodec.parseGroupInfo(body), info.groupId == conv else { return }
+      if let name = info.name {
+        _ = try await control.applyGroupName(
+          groupId: conv, byDid: ourDid, name: name, receivedAt: created)
+      }
+      if let avatar = info.avatar {
+        _ = try await control.applyGroupAvatar(
+          groupId: conv, byDid: ourDid, avatar: avatar, receivedAt: created)
+      }
     default:
       log.debug("A synced frame of a type this build does not apply dropped")
     }

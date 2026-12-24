@@ -39,6 +39,8 @@ struct ContactVerificationRepositoryImplTests {
     let shownCodes = OSAllocatedUnfairLock(initialState: [ShownCode]())
     /// The merges kept on an accept, as (our DID, the peer's DID, the old chat), and whether one is waiting.
     let parked = OSAllocatedUnfairLock(initialState: [[String]]())
+    /// The DIDs of contacts this phone has no session with.
+    let silent = OSAllocatedUnfairLock(initialState: Set<String>())
     let acceptWaits = OSAllocatedUnfairLock(initialState: true)
     let repository: ContactVerificationRepositoryImpl
 
@@ -63,6 +65,7 @@ struct ContactVerificationRepositoryImplTests {
           parked.withLock { $0.append([ours, peer, old]) }
           return true
         },
+        sessionCount: { [silent] _, peer in silent.withLock { $0.contains(peer) } ? 0 : 1 },
         clock: ManualClock(wallMillis: ContactVerificationRepositoryImplTests.now),
         log: NyxLog(.contacts))
     }
@@ -518,6 +521,83 @@ struct ContactVerificationRepositoryImplTests {
     }
     #expect(try await !pending.repository.mergeChats(keeping: "chat", folding: "new"))
     #expect(try await pending.outbox.isEmpty && pending.folded.isEmpty && noPair.folded.isEmpty)
+  }
+
+  // MARK: A new invite after a restore
+
+  /// The steps of an invite that look for a chat of the same person; `chat` is the old one on both
+  /// phones and `new` the one the invite makes. False when the scan ended at the old chat.
+  private func invite(from owner: Phone, to scanner: Phone, wordCode: Bool) async throws -> Bool {
+    let set = try #require(
+      KnownTags(
+        bytes: KnownTags.build(
+          try await owner.repository.knownTags(codeDid: Self.codeDid, nonce: Self.nonce))))
+    func recognised(excluding: String?) async throws -> KnownChat? {
+      try await scanner.repository.recognise(
+        known: set, codeDid: Self.codeDid, nonce: Self.nonce, excluding: excluding,
+        includingBlocked: !wordCode)
+    }
+    if !wordCode, try await recognised(excluding: nil) != nil { return false }
+    let pair = [UInt8](50..<82)
+    try await owner.put("new", ours: Self.codeDid, peer: Self.newBob, .active, pair: pair)
+    try await scanner.put("new", ours: Self.newBob, peer: Self.codeDid, .active, pair: pair)
+    if wordCode, let known = try await recognised(excluding: "new") {
+      _ = try await scanner.repository.mergeChats(
+        keeping: known.conversationId, folding: "new")
+    }
+    return true
+  }
+
+  @Test(
+    "a new invite after a restore makes a chat of its own beside the dead one, whoever shows the code and however it travels",
+    arguments: [true, false], [true, false])
+  func newInviteLeavesTheDeadChat(restoredShows: Bool, wordCode: Bool) async throws {
+    for bothMoved in [true, false] {
+      let alice = try Phone()
+      let bob = try Phone()
+      let aliceNow = bothMoved ? "did:peer:2.Ez6LSaliceMoved" : Self.aInChat
+      try await alice.put(
+        "chat", ours: Self.aInChat, peer: Self.bInChat, .active, pair: Self.pair)
+      try await bob.put(
+        "chat", ours: "did:peer:2.Ez6LSbobMoved", peer: aliceNow, .active, pair: Self.pair)
+      alice.silent.withLock { $0 = [Self.bInChat] }
+      var old: [ConversationRecord?] = []
+      for phone in [alice, bob] {
+        #expect(try await phone.repository.markVerified(conversationId: "chat", via: .scan))
+        old.append(try await phone.db.conversations.getConversationById("chat"))
+      }
+      let (owner, scanner) = restoredShows ? (alice, bob) : (bob, alice)
+
+      #expect(try await invite(from: owner, to: scanner, wordCode: wordCode))
+
+      for (index, phone) in [alice, bob].enumerated() {
+        #expect(try await phone.db.conversations.getConversationById("chat") == old[index])
+        let new = try #require(try await phone.db.conversations.getConversationById("new"))
+        #expect(new.verifiedVia == nil)
+        #expect(try await phone.outbox.isEmpty && phone.folded.isEmpty)
+      }
+    }
+  }
+
+  @Test(
+    "a code scanned after a restore makes a second chat only until the contact has answered",
+    arguments: [true, false], [true, false])
+  func workingChatIsNotDoubled(restoredShows: Bool, wordCode: Bool) async throws {
+    for answered in [false, true] {
+      let alice = try Phone()
+      let bob = try Phone()
+      try await alice.put(
+        "chat", ours: Self.aInChat, peer: Self.bInChat, .active, pair: Self.pair)
+      try await bob.put(
+        "chat", ours: Self.bInChat, peer: Self.aInChat, .active, pair: Self.pair)
+      if !answered { alice.silent.withLock { $0 = [Self.bInChat] } }
+      let (owner, scanner) = restoredShows ? (alice, bob) : (bob, alice)
+
+      let made = try await invite(from: owner, to: scanner, wordCode: wordCode)
+
+      #expect(made == (wordCode || !answered))
+      #expect(scanner.folded == (wordCode && answered ? [["new", "chat"]] : []))
+    }
   }
 
   // MARK: Digits and the link
