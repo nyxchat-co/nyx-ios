@@ -150,7 +150,7 @@ struct PayEngineDevicesTests {
   func linkedDeviceTakes() async throws {
     let engine = engine(devices: FakeDevices(main: false))
 
-    await engine.take(GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])]))
+    try await engine.take(GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 3)
     #expect(taken.withLock { $0 } == 1)
@@ -161,9 +161,9 @@ struct PayEngineDevicesTests {
     let engine = engine(devices: FakeDevices(main: false))
     let given = GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2])])
 
-    await engine.take(given)
-    await engine.take(given)
-    await engine.take(GivenTokens(epoch: "2025-01", tokens: [Data([3])]))
+    try await engine.take(given)
+    try await engine.take(given)
+    try await engine.take(GivenTokens(epoch: "2025-01", tokens: [Data([3])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 2)
     #expect(try await wallet.store.freshCount(epoch: "2025-01") == 0)
@@ -171,9 +171,20 @@ struct PayEngineDevicesTests {
 
   @Test("the main device does not take tokens")
   func mainDoesNotTake() async throws {
-    await engine(devices: FakeDevices()).take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
+    try await engine(devices: FakeDevices()).take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 0)
+    #expect(taken.withLock { $0 } == 0)
+  }
+
+  @Test("tokens that cannot be stored fail, so the frame that brought them is not acknowledged")
+  func tokensThatCannotBeStored() async throws {
+    let engine = engine(devices: FakeDevices(main: false))
+    try wallet.database.close()
+
+    await #expect(throws: NyxDatabaseError.closed) {
+      try await engine.take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))
+    }
     #expect(taken.withLock { $0 } == 0)
   }
 }

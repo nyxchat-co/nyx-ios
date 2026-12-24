@@ -132,6 +132,29 @@ final class InvitationPrompterRelay: InvitationPrompter {
   }
 }
 
+/// Tells the person once per process that a page of their chats was found damaged in a session
+/// that is open. The query that met it failed and the rest goes on, so the notice is all there is
+/// to say; the shell connects the modal host that shows it.
+final class ChatsDamagedNotice: Sendable {
+  private let state = OSAllocatedUnfairLock<(told: Bool, show: (@Sendable @MainActor () -> Void)?)>(
+    initialState: (false, nil))
+
+  func connect(_ show: @escaping @Sendable @MainActor () -> Void) {
+    state.withLock { $0.show = show }
+  }
+
+  /// Called from any thread each time a query meets damage; only the first call of the process
+  /// shows anything.
+  func raise() {
+    let show = state.withLock { state -> (@Sendable @MainActor () -> Void)? in
+      guard !state.told, let show = state.show else { return nil }
+      state.told = true
+      return show
+    }
+    if let show { Task { @MainActor in show() } }
+  }
+}
+
 /// The socket's connector for a build that names no mediator (`MediatorEndpoint.fromBundle`
 /// returned nil): every dial fails at once and reaches no network, so the socket backs off and
 /// tries again as it does for a mediator that cannot be reached.

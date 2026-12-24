@@ -48,6 +48,16 @@ final class ObservationRegistry: Sendable {
     for finish in finishers { finish() }
   }
 
+  /// Finishes every registered stream without an error and without locking: the streams of a pool
+  /// that was replaced end, and start again on the new one.
+  func finishAll() {
+    let finishers = state.withLock { state in
+      defer { state.finishers = [:] }
+      return Array(state.finishers.values)
+    }
+    for finish in finishers { finish() }
+  }
+
   /// Unlocks, for the next open.
   func unlock() {
     state.withLock { $0.isLocked = false }

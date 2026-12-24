@@ -143,6 +143,9 @@ public final class AppShell {
       retireDevice: { [unowned container] in container.retireDevice() },
       globalErrorHandler: container.errorHandler)
     container.invitationPrompter.connect(globalModalManager)
+    container.chatsDamagedNotice.connect { [globalModalManager] in
+      globalModalManager.showChatsDamagedModal()
+    }
   }
 
   /// The modal host's use cases, each over the session, built when a modal needs it.

@@ -77,10 +77,12 @@ public final class GlobalModalManager: BaseViewModel {
   public private(set) var contactExistsModalState = ContactExistsModalState()
   public private(set) var createGroupModalState = CreateGroupModalState()
   public private(set) var groupInviteModalState = GroupInviteModalState()
+  /// Whether the notice that a page of the chats could not be read is up.
+  public private(set) var chatsDamagedVisible = false
 
   /// Whether any of them is open, for the blur behind it.
   var isAnyModalVisible: Bool {
-    inviteModalState.isVisible || acceptInvitationModalState.isVisible
+    chatsDamagedVisible || inviteModalState.isVisible || acceptInvitationModalState.isVisible
       || contactExistsModalState.isVisible || createGroupModalState.isVisible
       || groupInviteModalState.isVisible
   }
@@ -251,6 +253,14 @@ public final class GlobalModalManager: BaseViewModel {
     hideContactExistsModal()
     guard let verify else { return }
     launchWithErrorHandling { await verify() }
+  }
+
+  public func showChatsDamagedModal() {
+    chatsDamagedVisible = true
+  }
+
+  public func hideChatsDamagedModal() {
+    chatsDamagedVisible = false
   }
 
   public func hideContactExistsModal() {

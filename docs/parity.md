@@ -1353,8 +1353,10 @@ one the passphrase does not open, a damaged first page or a file cut short, fail
 `ChatsDamagedError`: the login says "Your chats could not be read", with the text of Android's
 `chats_damaged`, and the file is never deleted or made again. A page that fails its check in an
 open session (`NyxDatabase.isDamage`: `SQLITE_CORRUPT` and `SQLITE_NOTADB` only, never a busy file,
-a full disk or low memory) is told to the session once, `AuthenticationStateManager` locks it, and
-the access fails with `closed`; the next PIN opens the file again and reads what is intact.
+a full disk or low memory) fails that query with `ChatsDamagedError` and is told once per process
+(`ChatsDamagedNotice`, which the modal host shows); the readers are replaced and the session goes on
+with what is intact. A message whose handlers meet it is not ACKed, gives its attempt back, is set
+aside in memory for the rest of the process and runs again after the next start.
 `AppDatabaseSchemaTests` and `DamagedDatabaseTests` hold each case to it on encrypted files, and
 `SchemaUseTests` holds the sources to it:
 `NyxDatabase` opens through `AppDatabaseSchema.apply(to:)`, and no other source names `erase()`,

@@ -298,8 +298,6 @@ public final class LogInViewModel: BaseViewModel {
   public func onScreenAppeared() {
     state.loginSuccess = false
     biometricPromptOffered = false
-    // The session that just locked found its database damaged
-    if authStateManager.isChatsDamaged { showChatsDamaged() }
     start()
     loadUserData()
   }
@@ -354,7 +352,7 @@ public final class LogInViewModel: BaseViewModel {
     }
     state.isLoading = false
     state.showPinInput = false
-    if biometricPromptOffered || authStateManager.isChatsDamaged { return }
+    if biometricPromptOffered { return }
     // Read from the attempts themselves: the observed lockout may not have arrived yet, and a
     // biometric unlock ends a lockout. Attempts that cannot be read count as locked out.
     let lockedOut = (try? await firstPinAttemptInfo().isLockedOut) ?? true
@@ -395,7 +393,7 @@ public final class LogInViewModel: BaseViewModel {
         case .success:
           // The gate is open: an interrupted restore's leftovers go before the chat list shows.
           try await recoverInterruptedRestore()
-          finishLogin()
+          state.loginSuccess = true
         case .invalidated: try await onBiometricInvalidated()
         case .error: showBiometricFailure()
         }
@@ -428,8 +426,8 @@ public final class LogInViewModel: BaseViewModel {
     state.chatsUnreadable = false
   }
 
-  /// The PIN was right and the file stays as it is, or the session it opened locked at damage: the
-  /// pad is emptied, and the modal says the chats could not be read.
+  /// The PIN was right and the file stays as it is: the pad is emptied, and the modal says the
+  /// chats could not be read.
   private func showChatsDamaged() {
     state.showPinInput = true
     state.pinLength = 0
@@ -440,15 +438,6 @@ public final class LogInViewModel: BaseViewModel {
 
   public func onChatsDamagedDismissed() {
     state.chatsDamaged = false
-  }
-
-  /// On to the chat list, unless the session it opened has locked over a damaged database.
-  private func finishLogin() {
-    if authStateManager.isChatsDamaged {
-      showChatsDamaged()
-    } else {
-      state.loginSuccess = true
-    }
   }
 
   /// The unlock failed after the user passed the prompt: the PIN pad says so. Biometrics stay on
@@ -551,7 +540,7 @@ public final class LogInViewModel: BaseViewModel {
 
       // The keys are in the gate: a biometric block is wrapped before the chat list shows
       if biometricEnrolDue { try await enrolBiometricBlock() }
-      finishLogin()
+      state.loginSuccess = true
 
     case .invalidPin:
       let remainingAttempts = try await firstPinAttemptInfo().remainingAttempts

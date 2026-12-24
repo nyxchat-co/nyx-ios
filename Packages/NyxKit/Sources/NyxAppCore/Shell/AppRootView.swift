@@ -407,6 +407,16 @@ struct GlobalModalsView: View {
         onInvite: { manager.generateInviteQrCode() })
     }
 
+    if manager.chatsDamagedVisible {
+      InfoModal(
+        isVisible: true,
+        title: L10n.string(.chatsDamagedTitle),
+        message: L10n.string(.chatsDamaged),
+        primaryButtonText: L10n.string(.modalIUnderstand),
+        onPrimaryClick: { manager.hideChatsDamagedModal() },
+        onDismiss: { manager.hideChatsDamagedModal() })
+    }
+
     let contactExists = manager.contactExistsModalState
     // Unlogged on purpose, like the accept sheet: the name is a contact's.
     if contactExists.isVisible {

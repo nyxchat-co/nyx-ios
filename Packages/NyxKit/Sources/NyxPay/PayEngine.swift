@@ -274,16 +274,13 @@ public final class PayEngine: Sendable {
   /// The tokens the main device gave this linked device (`tokens`). Only a linked device takes
   /// them, and only for the month it is in or the next; they go into the wallet as if issued here,
   /// and the chats that waited for a token try again.
-  public func take(_ tokens: GivenTokens) async {
+  ///
+  /// - Throws: what storing them throws, so that the frame that brought them is not acknowledged.
+  public func take(_ tokens: GivenTokens) async throws {
     guard !(await devices.isMain()) else { return }
     let current = PayEpoch(unixMillis: nowMillis())
     guard [current.id, current.next.id].contains(tokens.epoch) else { return }
-    do {
-      try await store.addTokens(epoch: tokens.epoch, tokens: tokens.tokens)
-    } catch {
-      log.warning("Given tokens were not kept (\(errorTypeName(error)))")
-      return
-    }
+    try await store.addTokens(epoch: tokens.epoch, tokens: tokens.tokens)
     await tokensTaken()
   }
 

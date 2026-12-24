@@ -14,8 +14,9 @@ public protocol SyncRoutes: Sendable {
     -> (our: String, peer: String)?
 
   /// The chat a frame from `from` to `to` belongs to when it is one of our devices talking in it,
-  /// or nil. Both name our own root there.
-  func conversation(from: String, to: String) async -> String?
+  /// or nil. Both name our own root there. A store that cannot be read throws, so the frame is not
+  /// taken for one of no chat.
+  func conversation(from: String, to: String) async throws -> String?
 
   /// The chat a frame of the person to `peerDid`, a root of a peer or one of its devices, belongs
   /// to, or nil when no chat of ours has it.
@@ -32,7 +33,7 @@ public struct LinkPairSyncRoutes: SyncRoutes {
     our: String, peer: String
   )? { nil }
 
-  public func conversation(from: String, to: String) async -> String? { nil }
+  public func conversation(from: String, to: String) async throws -> String? { nil }
 
   public func conversation(ofPeer peerDid: String) async -> String? { nil }
 }
@@ -67,9 +68,9 @@ public struct MailboxSyncRoutes: SyncRoutes {
     return (ours, root)
   }
 
-  public func conversation(from: String, to: String) async -> String? {
+  public func conversation(from: String, to: String) async throws -> String? {
     guard await perConversation(), from == to else { return nil }
-    return try? await roots.of(from)?.conversationId
+    return try await roots.of(from)?.conversationId
   }
 
   public func conversation(ofPeer peerDid: String) async -> String? {

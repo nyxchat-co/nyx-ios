@@ -146,7 +146,7 @@ struct SyncOutboxTests {
   func relayWaits() async throws {
     try await seedChat()
     try await link("d2")
-    await outbox.relay(
+    try await outbox.relay(
       conversationId: Self.conversation, from: "did:peer:2.Ezpeer", receivedAt: 3,
       inner: try JSONObject(parsing: Self.inner))
     try await Task.sleep(for: .milliseconds(100))

@@ -35,4 +35,33 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(fixture.journal.state(of: "m-1") == .done)
     #expect(ackedIDs == ["delivery-1"])
   }
+
+  @Test("a block check that cannot be read handles nothing and acknowledges nothing")
+  func unknownBlockFailsClosed() async throws {
+    let manager = fixture.manager(isBlockedPeer: { _ in throw ChatsDamagedError() })
+    let events = Timeline()
+    manager.addMessageHandler(id: Inbound.handlerID) { events.record(Self.idOf($0)) }
+
+    manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+    try await waitForIdle(manager)
+
+    #expect(events.events.isEmpty)
+    #expect(fixture.journal.state(of: "m-1") == .pending)
+    #expect(fixture.journal.row(of: "m-1")?.attempts == 0)
+    #expect(ackedIDs.isEmpty)
+  }
+
+  @Test("a block check that keeps failing for another reason ends after the normal attempts")
+  func brokenBlockCheckEnds() async throws {
+    let manager = fixture.manager(isBlockedPeer: { _ in throw TestFailure("store") })
+    manager.addMessageHandler(id: Inbound.handlerID) { _ in }
+
+    for _ in 0..<AppConstants.WebSocket.inboxMaxHandlerAttempts {
+      manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+      try await waitForIdle(manager)
+    }
+
+    #expect(fixture.journal.state(of: "m-1") == .dead)
+    #expect(ackedIDs == ["delivery-1"])
+  }
 }

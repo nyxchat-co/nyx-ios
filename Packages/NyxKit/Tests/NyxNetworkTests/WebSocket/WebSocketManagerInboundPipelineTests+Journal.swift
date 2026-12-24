@@ -212,10 +212,15 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(ackPacks == 0)
   }
 
-  @Test("a handler that meets a refused database gives its attempt back and leaves the message unACKed")
-  func refusedDatabaseKeepsTheAttempt() async throws {
+  @Test(
+    "a handler that meets a closed session gives its attempt back and leaves the message unACKed",
+    arguments: [false, true])
+  func closedSessionKeepsTheAttempt(wrapped: Bool) async throws {
     let manager = fixture.manager()
-    manager.addMessageHandler(id: Inbound.handlerID) { _ in throw ChatsDamagedError() }
+    let refusal = ChatsUnreadableError()
+    manager.addMessageHandler(id: Inbound.handlerID) { _ in
+      throw wrapped ? AppError.databaseError(cause: refusal) : refusal
+    }
 
     for _ in 0..<5 {
       manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
@@ -225,6 +230,59 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(fixture.journal.state(of: "m-1") == .pending)
     #expect(fixture.journal.row(of: "m-1")?.attempts == 0)
     #expect(ackPacks == 0)
+  }
+
+  @Test(
+    "a message whose handler meets a damaged page is set aside until the next start, and the others go on",
+    arguments: [false, true])
+  func damageSetsTheMessageAside(wrapped: Bool) async throws {
+    let manager = fixture.manager()
+    let events = Timeline()
+    manager.addMessageHandler(id: Inbound.handlerID) { json in
+      events.record(Self.idOf(json))
+      if Self.idOf(json) == "m-1" {
+        throw wrapped ? AppError.messageError(cause: ChatsDamagedError()) : ChatsDamagedError()
+      }
+    }
+
+    for _ in 0..<3 {
+      manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+      try await waitForIdle(manager)
+    }
+    manager.onInboundFrame(Inbound.delivery("delivery-2", frame("f-2", Inbound.message("m-2"))))
+    try await waitForIdle(manager)
+    await manager.replayInbox()
+
+    #expect(events.events == ["m-1", "m-2"])
+    #expect(fixture.journal.state(of: "m-1") == .pending)
+    #expect(fixture.journal.row(of: "m-1")?.attempts == 0)
+    #expect(fixture.journal.state(of: "m-2") == .done)
+    #expect(ackedIDs == ["delivery-2"])
+
+    // The next start has an empty set: the page may have been healed, and the message runs again
+    let restarted = fixture.manager()
+    let again = Timeline()
+    restarted.addMessageHandler(id: Inbound.handlerID) { again.record(Self.idOf($0)) }
+    await restarted.replayInbox()
+
+    #expect(again.events == ["m-1"])
+    #expect(fixture.journal.state(of: "m-1") == .done)
+  }
+
+  @Test("a message that fails for another reason still ends after its attempts, wrapped or not")
+  func otherFailuresStillEnd() async throws {
+    let manager = fixture.manager()
+    manager.addMessageHandler(id: Inbound.handlerID) { _ in
+      throw AppError.databaseError(cause: TestFailure("disk full"))
+    }
+
+    for _ in 0..<Self.maxAttempts {
+      manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+      try await waitForIdle(manager)
+    }
+
+    #expect(fixture.journal.state(of: "m-1") == .dead)
+    #expect(ackedIDs == ["delivery-1"])
   }
 
   @Test("a journal that refuses to settle a message is given its attempt back by the next replay")

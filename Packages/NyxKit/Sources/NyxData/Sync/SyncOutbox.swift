@@ -154,10 +154,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Queues a message of a peer the sender did not fan out to the devices of ours, for them to
   /// apply as if it had arrived. Only the main device relays. The item waits for a frame of the
   /// person in that chat: the message that brought it is no such frame.
-  func relay(conversationId: String, from: String, receivedAt: Int64, inner: JSONObject) async {
-    await queue(
+  ///
+  /// - Throws: what reading the devices or queueing the item throws: the message that brought it is
+  ///   acknowledged only once the item is queued.
+  func relay(conversationId: String, from: String, receivedAt: Int64, inner: JSONObject)
+    async throws
+  {
+    try await queue(
       .recv(conv: conversationId, from: from, receivedAt: receivedAt, inner: inner),
-      replacing: false)
+      for: try await devices.ownDevices(), replacing: false, sends: nil)
   }
 
   // MARK: - Linking items
@@ -249,21 +254,25 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Queues `item` for each other device. `sends` is what goes out at once, behind the frame of the
   /// person that the item reports; nil for an item that waits for the next frame.
   private func queue(_ item: SyncItem, replacing: Bool, sends: Scope? = nil) async {
-    let targets = await ownDevices()
-    if targets.isEmpty { return }
-    let now = clock.currentTimeMillis
     do {
-      for device in targets {
-        guard let merged = try await merged(item, for: device),
-          let body = merged.encoded().serialized()
-        else { continue }
-        try await store.enqueue(
-          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
-          body: body, now: now, replacing: replacing)
-      }
+      try await queue(item, for: await ownDevices(), replacing: replacing, sends: sends)
     } catch {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
-      return
+    }
+  }
+
+  private func queue(
+    _ item: SyncItem, for targets: [OwnDeviceRecord], replacing: Bool, sends: Scope?
+  ) async throws {
+    if targets.isEmpty { return }
+    let now = clock.currentTimeMillis
+    for device in targets {
+      guard let merged = try await merged(item, for: device),
+        let body = merged.encoded().serialized()
+      else { continue }
+      try await store.enqueue(
+        deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+        body: body, now: now, replacing: replacing)
     }
     if let sends {
       Task { [self] in await flush(sends) }

@@ -223,7 +223,7 @@ extension SessionContainer {
         join: { [unowned self] in joinAccount }, lists: { [unowned self] in ownDeviceLists },
         requests: rootRequests,
         tokens: DeviceGifts(
-          store: deviceStore, takeTokens: { [unowned self] in await pay.engine.take($0) }),
+          store: deviceStore, takeTokens: { [unowned self] in try await pay.engine.take($0) }),
         leaver: accountLeaver,
         deviceListed: { [unowned self] in
           await ringTokenSync.give()

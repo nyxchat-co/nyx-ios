@@ -22,6 +22,7 @@ struct MailboxSyncTests {
     var pairs: [String: (our: String, peer: String)] = [:]
     var roots: [String: String] = [:]
     var peers: [String: String] = [:]
+    var unreadable: (any Error)?
 
     func perConversation() async -> Bool { true }
 
@@ -29,8 +30,9 @@ struct MailboxSyncTests {
       our: String, peer: String
     )? { pairs[conversationId] }
 
-    func conversation(from: String, to: String) async -> String? {
-      from == to ? roots[from] : nil
+    func conversation(from: String, to: String) async throws -> String? {
+      if let unreadable { throw unreadable }
+      return from == to ? roots[from] : nil
     }
 
     func conversation(ofPeer peerDid: String) async -> String? { peers[peerDid] }
@@ -149,7 +151,7 @@ struct MailboxSyncTests {
     let outbox = outbox(Routes())
 
     await outbox.sent(conversationId: "c1", inner: Self.inner)
-    await outbox.relay(
+    try await outbox.relay(
       conversationId: "c1", from: "did:peer:2.Ezc1", receivedAt: 2,
       inner: try JSONObject(parsing: Self.inner))
     try await Task.sleep(for: .milliseconds(300))
@@ -244,6 +246,29 @@ struct MailboxSyncTests {
     #expect(log.events.isEmpty)
   }
 
+  @Test("a frame whose chat cannot be looked up fails, so it is not acknowledged as a stranger's")
+  func unreadableRoutesFailTheFrame() async throws {
+    let applier = applier(Routes(unreadable: NyxDatabaseError.closed), log: EffectLog())
+
+    await #expect(throws: NyxDatabaseError.closed) {
+      try await applier.applySync(
+        messageJson: frame(
+          [.read(conv: "c1", until: 9)], from: "did:peer:root1", to: "did:peer:root1"))
+    }
+  }
+
+  @Test("a message to relay that cannot be queued fails, so it is not acknowledged")
+  func relayThatCannotBeQueued() async throws {
+    let outbox = outbox(Routes())
+    try db.database.close()
+
+    await #expect(throws: NyxDatabaseError.closed) {
+      try await outbox.relay(
+        conversationId: "c1", from: "did:peer:2.EzAna", receivedAt: 1,
+        inner: SyncInner.inner(id: "m1", type: "t", body: "{}", createdTime: 1))
+    }
+  }
+
   @Test("a frame from a DID that is neither a link pair nor our own root in a chat applies nothing")
   func appliesNothingFromStrangers() async throws {
     try await chat("c1", ours: "did:peer:root1")
@@ -279,7 +304,7 @@ struct MailboxSyncTests {
 
     #expect(pair?.our == "did:peer:root1" && pair?.peer == "did:mb:phone1")
     #expect(try await routes.pair(of: device, conversationId: "none") == nil)
-    #expect(await routes.conversation(from: "did:peer:root1", to: "did:peer:root1") == "c1")
+    #expect(try await routes.conversation(from: "did:peer:root1", to: "did:peer:root1") == "c1")
   }
 
   @Test("a linked device speaks as its own DID of the chat to the root")
@@ -301,12 +326,12 @@ struct MailboxSyncTests {
   }
 
   @Test("with the mode off nothing travels per chat")
-  func modeOff() async {
+  func modeOff() async throws {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: false), store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
 
     #expect(await !routes.perConversation())
-    #expect(await routes.conversation(from: "a", to: "a") == nil)
+    #expect(try await routes.conversation(from: "a", to: "a") == nil)
   }
 }
