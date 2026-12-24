@@ -299,7 +299,7 @@ final class MailboxMaintenance: WhistleSession {
     }
     let monthTask = Task { [followMonths, links, weak self] in
       // The mailbox links that are open may not authenticate again soon
-      await followMonths {
+      await followMonths { [weak self] in
         for did in links.openMailboxes() { self?.renewMarksLater(of: did) }
       }
     }

@@ -26,18 +26,19 @@ extension InviteRepositoryImplTests {
     _ = try await repository.createInviteCode()
     await waitUntil { funding.askedInvites.count == 2 }
 
+    let key = AppConstants.Invite.inviteKeyTTL.wholeMilliseconds
     let day = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
     let window = AppConstants.Invite.codeRequestWindow.wholeMilliseconds
     #expect(
       funding.askedInvites.max { $0.count < $1.count } == [
-        OpenInvite(did: Fixture.myDid, until: now + day),
+        OpenInvite(did: Fixture.myDid, until: now + key),
         OpenInvite(did: Fixture.secondPairwiseDid, until: now + day + window),
       ])
   }
 
-  @Test("an invite that expired is not marked")
+  @Test("an invite nobody can open any more is not marked")
   func expiredInviteIsNotMarked() async throws {
-    let old = now - Fixture.pendingTtlMs - 1
+    let old = now - AppConstants.Invite.inviteKeyTTL.wholeMilliseconds - 1
     harness.store[Fixture.nonce] = Fixture.storedRecord(createdAt: old)
     harness.store[Fixture.secondNonce] = Fixture.storedRecord(
       pairwiseDid: Fixture.secondPairwiseDid, nonce: Fixture.secondNonce)
