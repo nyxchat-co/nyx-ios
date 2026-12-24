@@ -75,7 +75,9 @@ public struct SyncEffects: Sendable {
 /// items, the receiver keeps those that kind of sender may send (`SyncKind.sender`) and drops the
 /// rest: only the main device sends `recv`, `lists`, `snapshot`, `tokens`, `ring`, `answer`,
 /// `unlink` and `account-delete`; only a linked device sends `device-keys` and `ask`, and only to
-/// the main device. An item of `settings` never lowers the privacy level. A frame of a main device
+/// the main device. A removal of a group member by a linked device counts only while that device is
+/// in the list signed for our DID in the group, as the members check it. An item of `settings` never
+/// lowers the privacy level. A frame of a main device
 /// whose identity key changed is dropped whole until the person confirms it.
 ///
 /// ## What an item changes
@@ -191,7 +193,8 @@ public final class SyncApplier: SyncFramesRepository {
 
   /// A frame between our two devices on the mailboxes of `conversation` (Maximum). It carries items
   /// of that chat only: a linking item or a setting, and an item of any other chat, is dropped, so
-  /// a chat's mailbox never does what the link pair does.
+  /// a chat's mailbox never does what the link pair does. Only a device in the list of this chat's
+  /// root resolves to `conversation`, so a group removal needs no check of its own here.
   private func applyInConversation(
     _ conversation: String, body: JSONValue?, receiverIsMain: Bool
   ) async throws {
@@ -208,7 +211,7 @@ public final class SyncApplier: SyncFramesRepository {
           log.debug("A sync item that does not belong on this chat's mailboxes was dropped")
           continue
         }
-        try await apply(item, senderIsMain: !receiverIsMain)
+        try await applyItem(item)
       }
     }
   }
@@ -218,13 +221,20 @@ public final class SyncApplier: SyncFramesRepository {
       try await effects.linking(item, sender)
       return
     }
-    try await apply(item, senderIsMain: sender.main)
+    if case .sent(let conv, let inner) = item, !sender.main,
+      inner.optString("type") == DIDCommType.groupRemove.rawValue,
+      try await !devices.isListed(sender.id, inGroup: conv)
+    {
+      log.warning("A group removal of a device that is not listed in the group was dropped")
+      return
+    }
+    try await applyItem(item)
   }
 
-  private func apply(_ item: SyncItem, senderIsMain: Bool) async throws {
+  private func applyItem(_ item: SyncItem) async throws {
     switch item {
     case .sent(let conv, let inner):
-      try await applySent(conv: conv, inner: inner, senderIsMain: senderIsMain)
+      try await applySent(conv: conv, inner: inner)
     case .recv(let conv, let from, let receivedAt, let inner):
       try await applyRecv(conv: conv, from: from, receivedAt: receivedAt, inner: inner)
     case .read(let conv, let until):
@@ -248,7 +258,7 @@ public final class SyncApplier: SyncFramesRepository {
     conv == Conversation.noteToSelfSyncId ? try await effects.noteToSelf() : conv
   }
 
-  private func applySent(conv named: String, inner: JSONObject, senderIsMain: Bool) async throws {
+  private func applySent(conv named: String, inner: JSONObject) async throws {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record), let id = inner.optNonEmptyString("id"),
@@ -296,9 +306,7 @@ public final class SyncApplier: SyncFramesRepository {
       guard let leave = GroupLeaveBody.decode(body), leave.groupId == conv else { return }
       try await effects.leaveGroup(leave.groupId, leave.erase)
     case DIDCommType.groupRemove.rawValue:
-      // Removing a member is a root operation: only our main device makes one
-      guard senderIsMain, let removal = GroupRemoveBody.decode(body), removal.groupId == conv
-      else { return }
+      guard let removal = GroupRemoveBody.decode(body), removal.groupId == conv else { return }
       try await effects.removeMember(removal.groupId, removal.did)
     default:
       log.debug("A synced frame of a type this build does not apply dropped")

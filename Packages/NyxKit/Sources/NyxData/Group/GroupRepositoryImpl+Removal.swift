@@ -352,7 +352,7 @@ extension GroupRepositoryImpl {
     let recipients = try await rosterLock.withLock {
       try await transaction {
         try await applyRemovalAsCreator(
-          groupId: groupId, memberGroupDid: memberGroupDid, removedAt: removedAt)
+          groupId: groupId, did: memberGroupDid, removedAt: removedAt)
       }
     }
 
@@ -381,14 +381,17 @@ extension GroupRepositoryImpl {
   /// - The member's row becomes a tombstone with reason `REMOVED`, as a receiver writes it.
   ///
   /// - Returns: how many members are owed the removal, or nil when nothing was written.
-  private func applyRemovalAsCreator(groupId: String, memberGroupDid: String, removedAt: Int64)
+  private func applyRemovalAsCreator(groupId: String, did: String, removedAt: Int64)
     async throws -> Int?
   {
     guard let conversation = try await conversationStore.getConversationById(groupId),
       conversation.type == ConversationType.group.rawValue,
       conversation.status == ConversationStatus.active.rawValue,
       let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId),
-      Self.isCreator(ourRow),
+      Self.isCreator(ourRow)
+    else { return nil }
+    let memberGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: did)
+    guard
       let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberGroupDid),
       !member.isSelf, member.leftAt == nil
     else { return nil }

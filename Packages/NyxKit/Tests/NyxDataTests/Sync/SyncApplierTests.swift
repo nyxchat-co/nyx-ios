@@ -169,19 +169,42 @@ struct SyncApplierTests {
       ])
   }
 
-  @Test("a group-remove is applied only when our main device sent it")
-  func groupRemoveMainOnly() async throws {
+  @Test(
+    "a group-remove is applied from our main device, and from a linked one only while it is in the signed list of our DID in that group"
+  )
+  func groupRemove() async throws {
     let removal = SyncItem.sent(conv: Self.chat, inner: inner("g2", .groupRemove, Self.removeBody))
-    try await apply([removal])
-    #expect(effects.events.isEmpty)
+    let root = "did:peer:our-group-root"
+    func list(_ did: String, root: String) async throws {
+      try await db.deviceStore.putThisDevice(
+        DeviceRecord(rootDid: root, deviceDid: did, ik: Data([1]), ownerDeviceId: "d2"))
+    }
+    func applied(from: String = Self.linkPeer, to: String = Self.linkOurs) async throws -> Bool {
+      let before = effects.events.count
+      try await applier.applySync(messageJson: SyncBody.frameOf([removal], from: from, to: to))
+      return effects.events.dropFirst(before) == ["removeMember \(Self.chat) m1"]
+    }
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: Self.chat, groupDid: root, displayName: "Me", isSelf: true, addedAt: 1,
+        adminDid: root))
+
+    #expect(try await !applied(), "never listed")
+    try await list("d2-elsewhere", root: "other-root")
+    #expect(try await !applied(), "listed in another chat only")
+    try await list("d2-in-the-group", root: root)
+    #expect(try await applied(), "listed")
+    try await db.deviceStore.retire("d2-in-the-group", now: 5)
+    #expect(try await !applied(), "taken off the list")
+    try await list("d2-in-the-group", root: root)
+    try await db.deviceStore.deleteOwnDevice(id: "d2")
+    #expect(try await !applied(), "unlinked")
 
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
         linkPeerDid: "m-peer"))
-    try await applier.applySync(
-      messageJson: SyncBody.frameOf([removal], from: "m-peer", to: "m-ours"))
-    #expect(effects.events == ["removeMember \(Self.chat) m1"])
+    #expect(try await applied(from: "m-peer", to: "m-ours"), "the main device")
   }
 
   @Test("a sent reaction is applied as ours")
