@@ -90,13 +90,18 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
   private static let sourceConversation = "conversation"
   private static let sourceAgedOut = "aged-out pending"
   private static let sourceMovingBack = "moving-back"
+  private static let sourceUnanswered = "unanswered invite"
+  private static let unansweredInterval: Duration = .seconds(60 * 60)
 
   private let inviteRepository: any InviteRepository
   private let mediatorRoutingRepository: any MediatorRoutingRepository
   private let webSocketRepository: any WebSocketRepository
   private let pushRegistration: any PushRegistrationRepository
   private let mailboxRegistry: any MailboxRegistry
+  private let mainSocketDemandChanged: @Sendable () async -> Void
+  private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
+  private let drainSleeper: any Clock<Duration>
   private let jitter: @Sendable () -> Duration
   private let log: NyxLog
 
@@ -111,14 +116,15 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
     mediatorRoutingRepository: any MediatorRoutingRepository,
     webSocketRepository: any WebSocketRepository,
     pushRegistration: any PushRegistrationRepository,
-    mailboxRegistry: any MailboxRegistry
+    mailboxRegistry: any MailboxRegistry,
+    mainSocketDemandChanged: @escaping @Sendable () async -> Void = {}
   ) {
     self.init(
       inviteRepository: inviteRepository,
       mediatorRoutingRepository: mediatorRoutingRepository,
       webSocketRepository: webSocketRepository,
       pushRegistration: pushRegistration, mailboxRegistry: mailboxRegistry,
-      log: NyxLog(.websocket))
+      mainSocketDemandChanged: mainSocketDemandChanged, log: NyxLog(.websocket))
   }
 
   init(
@@ -127,7 +133,10 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
     webSocketRepository: any WebSocketRepository,
     pushRegistration: any PushRegistrationRepository,
     mailboxRegistry: any MailboxRegistry,
+    mainSocketDemandChanged: @escaping @Sendable () async -> Void = {},
+    clock: any NyxClock = SystemClock(),
     sleeper: any Clock<Duration> = ContinuousClock(),
+    drainSleeper: any Clock<Duration> = ContinuousClock(),
     jitter: @escaping @Sendable () -> Duration = ReadvertiseReceiveDidsUseCase.randomJitter,
     log: NyxLog
   ) {
@@ -136,7 +145,10 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
     self.webSocketRepository = webSocketRepository
     self.pushRegistration = pushRegistration
     self.mailboxRegistry = mailboxRegistry
+    self.mainSocketDemandChanged = mainSocketDemandChanged
+    self.clock = clock
     self.sleeper = sleeper
+    self.drainSleeper = drainSleeper
     self.jitter = jitter
     self.log = log
   }
@@ -258,6 +270,7 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
           try await passes.withLock { _ = try await self() }
         }
       }
+      group.addTask { try await dropUnansweredInvites() }
       try await passes.withLock { _ = try await self() }
       for await _ in cues where mediatorRoutingRepository.advertisesAttributes() {
         try await passes.withLock { _ = try await self() }
@@ -265,6 +278,29 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
       // The cues end without an error when the task is cancelled.
       try Task.checkCancellation()
       group.cancelAll()
+    }
+  }
+
+  /// Drops the invites on this connection that nobody answered in time, closes their DIDs and lets
+  /// the main socket go if they were all that held it (`InviteRepository.dropUnansweredInvites`).
+  /// An invite is judged by a moment the connection had been up for, `Invite.drainSettle` later,
+  /// when all that waited at the mediator then has come. Runs until cancelled.
+  private func dropUnansweredInvites() async throws {
+    while true {
+      let since = clock.currentTimeMillis
+      try await drainSleeper.sleep(for: AppConstants.Invite.drainSettle)
+      let dropped = try await source(Self.sourceUnanswered) {
+        let mailboxes = Set(try await mailboxRegistry.mailboxDids().map(CodeUnitKey.init))
+        return try await inviteRepository.dropUnansweredInvites(since: since) {
+          !mailboxes.contains(CodeUnitKey($0))
+        }
+      }
+      for did in dropped { _ = try await advertise(did, request: .changed) }
+      if !dropped.isEmpty {
+        // On a task of its own: the disconnect cancels this one
+        Task { [mainSocketDemandChanged] in await mainSocketDemandChanged() }
+      }
+      try await drainSleeper.sleep(for: Self.unansweredInterval)
     }
   }
 

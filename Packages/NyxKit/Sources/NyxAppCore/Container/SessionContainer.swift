@@ -814,7 +814,10 @@ public final class SessionContainer: Sendable {
         mediatorRoutingRepository: mediatorRoutingRepository,
         webSocketRepository: app.webSocketRepository,
         pushRegistration: app.pushRegistrar,
-        mailboxRegistry: mailboxRepository)
+        mailboxRegistry: mailboxRepository,
+        mainSocketDemandChanged: { [unowned app] in
+          try? await app.webSocketInitializer.mainSocketDemandChanged()
+        })
     }
   }
   /// The account delete: the mediator first, then this phone, which opens Welcome with no note.

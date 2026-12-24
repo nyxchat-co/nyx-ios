@@ -233,6 +233,25 @@ struct MailboxLinksTests {
     #expect(await waitUntil { rig.sockets.released == [Self.did] })
   }
 
+  @Test("a mailbox link that closes for want of traffic says since when it was up")
+  func quietMailbox() async throws {
+    let rig = Self()
+    let quiet = Recorded<QuietMailbox>()
+    let stream = rig.links.quiet()
+    let reader = Task { for await mailbox in stream { quiet.append(mailbox) } }
+    defer { reader.cancel() }
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await waitUntil { rig.clock.deadlines.contains(.at(.seconds(120))) })
+    rig.clocks.advance(by: .seconds(120))
+    #expect(quiet.values.isEmpty)
+
+    rig.clock.advance(by: .seconds(120))
+
+    #expect(await waitUntil { !quiet.values.isEmpty })
+    #expect(quiet.values == [QuietMailbox(did: Self.did, since: 1_000)])
+  }
+
   @Test("closing the session gives back only the mailboxes' hold on Tor, so the wake log keeps it")
   func closingKeepsTheWakeLogsTor() async throws {
     let rig = Self()

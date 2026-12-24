@@ -296,6 +296,27 @@ extension InviteRepositoryImpl {
     }
   }
 
+  public func dropUnansweredInvites(since: Int64, receivedOn: @Sendable (String) -> Bool)
+    async throws -> [String]
+  {
+    guard acceptLock.tryLock() else { return [] }
+    defer { acceptLock.unlock() }
+    let requested = Set(try await pendingInvitationStore.getAll().map(\.inviteId))
+    var dropped: [String] = []
+    for entry in try await possiblyLiveIndexEntries(now: clock.currentTimeMillis, .onDemand) {
+      guard case .success(let read) = try await readPendingConnection(entry.nonce, .onDemand),
+        let pending = read, pending.answeredUntil < since, pending.acceptedSenderDid == nil,
+        !requested.contains(pending.nonce), receivedOn(pending.myPairwiseDid),
+        case .success = try await removePendingConnection(entry.nonce, .onDemand)
+      else { continue }
+      dropped.append(pending.myPairwiseDid)
+      if let mailboxCloser, await mailboxCloser.isOpenMailbox(pending.myPairwiseDid) {
+        Task { await mailboxCloser.closeMailbox(ourDid: pending.myPairwiseDid, peerDids: []) }
+      }
+    }
+    return dropped
+  }
+
   public func storePendingInvitation(_ invitation: ConnectionInvitation) async throws -> Bool {
     try await pendingInvitationStore.insert(
       PendingInvitationRecord(

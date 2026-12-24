@@ -22,7 +22,7 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
   private struct State {
     var mediatorSession: MediatorSession?
     var mediatorTime: MediatorTime?
-    var authenticated = false
+    var authenticatedAt: Int64?
     var retired = false
     var inFlight = 0
     var acksOwed = 0
@@ -57,9 +57,11 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
     state.withLock { $0.mediatorSession = session }
   }
 
-  var isAuthenticated: Bool { state.withLock { $0.authenticated } }
+  var isAuthenticated: Bool { state.withLock { $0.authenticatedAt != nil } }
 
-  func markAuthenticated() { state.withLock { $0.authenticated = true } }
+  var authenticatedAt: Int64 { state.withLock { $0.authenticatedAt ?? 0 } }
+
+  func markAuthenticated(at time: Int64) { state.withLock { $0.authenticatedAt = time } }
 
   func isRetired() -> Bool { state.withLock { $0.retired } }
 
