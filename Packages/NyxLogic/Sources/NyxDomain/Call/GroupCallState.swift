@@ -20,6 +20,8 @@ public enum GroupCallFailure: Sendable, Equatable {
   case relayRequired
   /// The media connection broke and did not recover.
   case connectionLost
+  /// This is a linked device: the members send the call's keys to the root alone.
+  case mainDeviceOnly
 }
 
 /// One tile of the call: a participant whose pid was proven to belong to `memberDid` by a message
@@ -103,6 +105,9 @@ public protocol GroupCallsFacade: Sendable {
   /// the group is not callable now (`gcall/1` not offered).
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?>
 
+  /// Whether this device can be in a group call: only the main one can.
+  func worksHere() async -> Bool
+
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
   func openCall(groupId: String) async -> String?
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
@@ -115,4 +120,5 @@ public protocol GroupCallsFacade: Sendable {
 
 extension GroupCallsFacade {
   public func openCall(groupId: String) async -> String? { nil }
+  public func worksHere() async -> Bool { true }
 }

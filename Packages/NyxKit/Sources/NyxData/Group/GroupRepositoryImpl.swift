@@ -54,6 +54,8 @@ public final class GroupRepositoryImpl: GroupRepository {
   static let writtenRemovals: Set<GroupRemoveOutcome> = [
     .removed, .removedUnknown, .removedUs,
   ]
+  /// The most members of one group we keep a tombstone of without ever having known them.
+  static let maxUnknownRemoved = 100
 
   let groupInviteStore: GroupInviteStore
   let groupMemberStore: GroupMemberStore

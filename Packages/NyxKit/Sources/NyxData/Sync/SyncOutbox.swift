@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
 import os
@@ -47,6 +48,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// How long the items that wait for a frame wait below Maximum: one pass sends what came in meanwhile.
   static let flushDebounce: Duration = .seconds(2)
+
+  /// How long a leave waits for the other devices to be told of it first.
+  static let leaveWait: Duration = .seconds(5)
 
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
   /// the scope does not narrow it.
@@ -151,9 +155,57 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+    if await routes.perConversation() { return try await dropLeaves(of: groupId) }
+    try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+  }
+
+  public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    guard await routes.perConversation() else { return }
+    do {
+      try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+      _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
+        await pass(.conversation(groupId))
+      }
+    } catch {
+      log.warning("The other devices were not told of a leave: \(errorTypeName(error))")
+    }
+  }
+
+  private func queueLeave(groupId: String, erase: Bool, heard: HeardAction?) async throws {
     try await queueAction(
       groupId: groupId, type: .groupLeave,
       body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard)
+  }
+
+  /// Drops the leaves of `groupId` that did not go: the mailbox they would have gone on closes with
+  /// the group.
+  private func dropLeaves(of groupId: String) async throws {
+    for device in try await devices.ownDevices() {
+      let rows = try await store.pending(deviceId: device.id).filter { row in
+        guard row.conversationId == groupId, case .sent(_, let inner) = decode(row) else {
+          return false
+        }
+        return inner.optString("type") == DIDCommType.groupLeave.rawValue
+      }
+      try await store.remove(ids: rows.compactMap(\.id))
+    }
+  }
+
+  public func rosterSent(groupId: String, envelope: String) async {
+    let targets = await ownDevices()
+    guard !targets.isEmpty, !targets.contains(where: \.main),
+      let inner = SyncInner.of(envelope: envelope, createdTime: clock.currentTimeMillis),
+      let body = SyncItem.sent(conv: groupId, inner: inner).encoded().serialized()
+    else { return }
+    do {
+      for device in targets {
+        try await store.enqueue(
+          deviceId: device.id, kind: SyncKind.sent.rawValue, conversationId: groupId, body: body,
+          now: clock.currentTimeMillis, replacing: false)
+      }
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+    }
   }
 
   /// Writes the rows only: a pass started here would be a task of the caller's transaction.

@@ -57,6 +57,7 @@ enum GroupMembersFooterText {
 /// the composition root carries it out.
 public struct GroupMembersScreen: View {
   @State private var viewModel: GroupMembersViewModel
+  @Environment(\.inAppNotifier) private var notifier
   private let onEvent: @MainActor (GroupMembersEvent) -> Void
 
   public init(
@@ -82,6 +83,9 @@ public struct GroupMembersScreen: View {
       for await event in viewModel.events {
         onEvent(event)
       }
+    }
+    .task {
+      for await notice in viewModel.notices { notifier?.show(.success, notice) }
     }
   }
 }

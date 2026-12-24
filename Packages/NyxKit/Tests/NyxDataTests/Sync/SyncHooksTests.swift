@@ -49,6 +49,12 @@ final class RecordingSync: SyncRecording {
     add("left \(groupId) erase=\(erase) \(heard?.id ?? "-")")
   }
 
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
+    add("leaving \(groupId) erase=\(erase) \(heard?.id ?? "-")")
+  }
+
+  func rosterSent(groupId: String, envelope: String) async { add("roster \(groupId)") }
+
   func flushChat(_ conversationId: String) async { add("flush \(conversationId)") }
 
   func settingsChanged(name: String?, level: String?) async {

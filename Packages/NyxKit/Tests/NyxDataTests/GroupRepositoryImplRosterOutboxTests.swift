@@ -121,6 +121,22 @@ struct GroupRepositoryImplRosterOutboxTests {
     #expect(try await queued().isEmpty)
   }
 
+  @Test("should tell our linked devices of a roster once, and never of one that went to nobody")
+  func tellsOurLinkedDevicesOnce() async throws {
+    try await givenGroupWith(("Bob", Self.bobGroupDID), ("Carol", Self.carolGroupDID))
+    try await givenQueued(Self.bobGroupDID, Self.carolGroupDID)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+
+    harness.webSocket.connected = false
+    _ = await harness.repository.broadcastMemberList(groupId: Self.groupID)
+    #expect(sync.calls.isEmpty)
+
+    harness.webSocket.connected = true
+    _ = await harness.repository.broadcastMemberList(groupId: Self.groupID)
+    #expect(sync.calls == ["roster \(Self.groupID)", "flush \(Self.groupID)"])
+  }
+
   @Test("should keep every member queued and send nothing while disconnected")
   func keepsEveryoneQueuedWhileDisconnected() async throws {
     // Given

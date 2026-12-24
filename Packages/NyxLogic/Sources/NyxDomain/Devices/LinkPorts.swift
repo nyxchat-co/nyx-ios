@@ -153,6 +153,10 @@ public protocol RootOps: Sendable {
   /// A new group called `name` with the contacts `members` (their roots) invited; its id.
   func createGroup(name: String, members: [String]) async -> String?
 
+  /// Invites the contacts `members` (their DIDs in our chats with them) into the group `groupId`;
+  /// false when one of the invites did not go.
+  func inviteToGroup(_ groupId: String, members: [String]) async -> Bool
+
   /// Accepts the invite of the group `groupId`.
   func acceptGroup(_ groupId: String) async -> Bool
 
@@ -220,6 +224,9 @@ public protocol CodeRelay: Sendable {
 
   /// Asks the main device to accept the invite of the group `id`.
   func acceptGroup(id: String) async -> CodeRelayAnswer
+
+  /// Asks the main device to invite the contact `pairwiseDid` into the group `id`.
+  func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer
 }
 
 /// A linked device holds no root key: what it does not override, the main device refuses.
@@ -228,6 +235,7 @@ extension CodeRelay {
   public func scan(text: String) async -> CodeRelayAnswer { .refused }
   public func createGroup(name: String) async -> CodeRelayAnswer { .refused }
   public func acceptGroup(id: String) async -> CodeRelayAnswer { .refused }
+  public func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer { .refused }
 }
 
 public enum CodeRelayAnswer: Sendable, Equatable {
@@ -241,6 +249,8 @@ public enum CodeRelayAnswer: Sendable, Equatable {
   case known
   /// The main device did not take it.
   case refused
+  /// The app on the main device is too old to know the request.
+  case outdated
 }
 
 /// The archive of the snapshot that links a device (protocol 7.7), under a 32-byte key both ends

@@ -176,7 +176,65 @@ struct MailboxSyncTests {
         && !wire.sent[1].envelope.contains("did:peer:r1"))
   }
 
+  @Test(
+    "a leave goes to our other devices before the group's mailbox closes, and one that did not go is dropped with it"
+  )
+  func leaveGoesFirst() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    #expect(wire.sent.map(\.from) == ["did:mb:ours1"])
+    try await outbox.groupLeft(groupId: "c1", erase: true, heard: nil)
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+
+    wire.answer(.held)
+    await outbox.leaving(groupId: "c1", erase: false, heard: nil)
+    #expect(try await store.pending(deviceId: "d1").count == 1)
+    try await outbox.groupLeft(groupId: "c1", erase: false, heard: nil)
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("below Maximum a leave waits for its transaction")
+  func leaveBelowMaximum() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(LinkPairSyncRoutes())
+
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
   // MARK: - Applying
+
+  @Test("a member list in a chat is taken by a linked device and not by the main one")
+  func rosterInAChat() async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "c1", type: .group,
+        participants: [participant("did:peer:root1", "Me", isCurrentUser: true)]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "c1", groupDid: "did:peer:root1", displayName: "Me", isSelf: true, addedAt: 1))
+    let log = EffectLog()
+    let applier = applier(Routes(roots: ["did:peer:root1": "c1"]), log: log)
+    let roster = SyncItem.sent(
+      conv: "c1",
+      inner: SyncInner.inner(
+        id: "r1", type: DIDCommType.groupMembers.rawValue, body: #"{"group_id":"c1"}"#,
+        createdTime: 1))
+
+    try await pairWith(main: false)
+    try await applier.applySync(
+      messageJson: frame([roster], from: "did:peer:root1", to: "did:peer:root1"))
+    #expect(log.events.isEmpty)
+
+    try await pairWith(main: true)
+    try await applier.applySync(
+      messageJson: frame([roster], from: "did:peer:root1", to: "did:peer:root1"))
+    #expect(log.events == ["members"])
+  }
 
   private func applier(_ routes: any SyncRoutes, log: EffectLog) -> SyncApplier {
     let transaction = GRDBTransactionRunner(database: db.database)
@@ -202,7 +260,7 @@ struct MailboxSyncTests {
       effects: SyncEffects(
         readvertise: { _ in }, inbound: { _ in }, currentLevel: { .tor },
         applySettings: { name, _ in log.add("settings \(name ?? "-")") },
-        readElsewhere: { log.add("read") }),
+        members: { _ in log.add("members") }, readElsewhere: { log.add("read") }),
       relay: relay, routes: routes, clock: clock)
   }
 

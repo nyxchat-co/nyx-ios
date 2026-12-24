@@ -305,7 +305,7 @@ public final class FakeGroupRepository: GroupRepository {
   }
 
   public func updateGroupMembers(
-    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?, own: Bool
   ) async -> AppResult<Void> {
     await record(
       .updateGroupMembers(groupId: groupId, senderGroupDid: senderGroupDid, members: members),

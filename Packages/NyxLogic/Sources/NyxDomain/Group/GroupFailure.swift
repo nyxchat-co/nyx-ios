@@ -43,6 +43,12 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
   case alreadyMember
   /// The same invite went to this contact less than a minute ago.
   case resendTooSoon
+  /// This is a linked device and the main device did not answer.
+  case mainDeviceAway
+  /// This is a linked device and the app on the main device is too old to do what it was asked.
+  case mainDeviceOutdated
+  /// This is a linked device and the main device did it, so there is no result to hand back.
+  case doneOnMainDevice
   /// Navia could not pack the invite; `errorType` is the Navia error's type, never its text.
   case invitePackFailed(errorType: String)
   /// Navia could not pack the accept; `errorType` is the Navia error's type, never its text.
@@ -70,6 +76,9 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .socketRefused: "SocketRefused"
     case .alreadyMember: "AlreadyMember"
     case .resendTooSoon: "ResendTooSoon"
+    case .mainDeviceAway: "MainDeviceAway"
+    case .mainDeviceOutdated: "MainDeviceOutdated"
+    case .doneOnMainDevice: "DoneOnMainDevice"
     case .invitePackFailed: "InvitePackFailed"
     case .acceptPackFailed: "AcceptPackFailed"
     case .unexpectedResult: "UnexpectedResult"
@@ -96,6 +105,9 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .socketRefused: "WebSocket refused the group invite"
     case .alreadyMember: "The contact is already a member of this group"
     case .resendTooSoon: "The invite was sent again too soon"
+    case .mainDeviceAway: "The main device did not answer"
+    case .mainDeviceOutdated: "The main device does not know this request"
+    case .doneOnMainDevice: "Done on the main device"
     case .invitePackFailed(let errorType): "Failed to send invite: \(errorType)"
     case .acceptPackFailed(let errorType): "Failed to send accept: \(errorType)"
     case .unexpectedResult: "Unexpected result"
@@ -115,8 +127,13 @@ extension AppResult {
   /// Whether this failed with `GroupFailure.socketNotConnected`: the action needs the mediator
   /// and the socket is not authenticated.
   public var isSocketNotConnected: Bool {
-    guard case .error(let error) = self else { return false }
-    return (error.cause as? GroupFailure) == .socketNotConnected
+    groupFailure == .socketNotConnected
+  }
+
+  /// The repository's own refusal, nil for a success and for any other failure.
+  public var groupFailure: GroupFailure? {
+    guard case .error(let error) = self else { return nil }
+    return error.cause as? GroupFailure
   }
 
   /// Throws this failure unless it is the repository's own refusal (a `GroupFailure`): a refusal is
@@ -130,8 +147,6 @@ extension AppResult {
   /// Whether this failed with `GroupFailure.resendTooSoon` (the invite went out again less than a
   /// minute ago) or `GroupFailure.alreadyMember`: nothing went out, and nothing failed.
   public var isNothingToSend: Bool {
-    guard case .error(let error) = self else { return false }
-    let failure = error.cause as? GroupFailure
-    return failure == .resendTooSoon || failure == .alreadyMember
+    groupFailure == .resendTooSoon || groupFailure == .alreadyMember
   }
 }

@@ -668,6 +668,60 @@ extension GroupRepositoryImplRemoveTests {
     #expect(sync.calls == ["removed \(Self.carolGroupDID) -", "flush \(Self.groupID)"])
   }
 
+  @Test(
+    "should keep out a member only our other device knew, unless their DID is somebody's here or there are too many of them"
+  )
+  func keepsOutAMemberOnlyOurOtherDeviceKnew() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    let heard = HeardAction(id: "r1", at: 5)
+    func removed(_ did: String) async -> AppResult<GroupFanOutResult> {
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: did, heard: heard)
+    }
+
+    _ = try groupSuccess(await removed(Self.erinGroupDID))
+    let roster = await harness.repository.updateGroupMembers(
+      groupId: Self.groupID, senderGroupDid: Self.ourGroupDID,
+      members: [GroupMember(name: "Erin", groupDid: Self.erinGroupDID)], receivedAt: nil, own: true)
+    _ = try groupSuccess(roster)
+    #expect(try await leftReason(Self.erinGroupDID) == "REMOVED")
+    #expect(harness.navia.packs.isEmpty, "nobody is told: the other device did")
+
+    try await harness.members.insertMember(
+      GroupMemberRecord(
+        groupId: Self.otherGroupID, groupDid: Self.frankGroupDID, displayName: "Frank", addedAt: 1))
+    _ = try groupFailure(await removed(Self.frankGroupDID))
+
+    for index in 0..<120 { _ = await removed("did:key:zUnknown\(index)") }
+    #expect(try await harness.members.getRemovedMemberDids(groupId: Self.groupID).count == 100)
+  }
+
+  @Test("should add the members our main device lists, and never bring back one who was removed")
+  func addsTheMembersOurMainDeviceLists() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    _ = try groupSuccess(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.carolGroupDID))
+    let listed = [
+      GroupMember(name: "Alice", groupDid: Self.ourGroupDID),
+      GroupMember(name: "Caty", groupDid: Self.carolGroupDID),
+      GroupMember(name: "Erin", groupDid: Self.erinGroupDID),
+    ]
+
+    _ = try groupFailure(
+      await harness.repository.updateGroupMembers(
+        groupId: Self.groupID, senderGroupDid: Self.ourGroupDID, members: listed, receivedAt: nil,
+        own: false))
+    _ = try groupSuccess(
+      await harness.repository.updateGroupMembers(
+        groupId: Self.groupID, senderGroupDid: Self.ourGroupDID, members: listed, receivedAt: nil,
+        own: true))
+
+    #expect(
+      try await Set(harness.members.getOtherMemberDids(groupId: Self.groupID))
+        == [Self.bobGroupDID, Self.daveGroupDID, Self.erinGroupDID])
+  }
+
   @Test("should observe whether we created the group")
   func observesWhetherWeCreatedTheGroup() async throws {
     try await givenGroup(creator: Self.ourGroupDID)

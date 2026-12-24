@@ -9,8 +9,9 @@ import Testing
 @testable import NyxPersistence
 
 /// What a linked device cannot do in a group, because the group's DID is its root's and the root's
-/// sessions are on the main device: an invite it sends is answered where nothing can open the
-/// answer, and it hears nobody in a group call and is heard by nobody.
+/// sessions are on the main device: an invite it made itself would be answered where nothing can open
+/// the answer, so the main device sends it, and in a group call it would hear nobody and be heard by
+/// nobody, so it is in none.
 @Suite(.timeLimit(.minutes(2)))
 struct LinkedDeviceGroupsTests {
   private static let root = "did:peer:2.EzRoot"
@@ -27,7 +28,20 @@ struct LinkedDeviceGroupsTests {
     linked = try RatchetPeer(did: Self.root, clock: clock, seed: 3)
   }
 
-  @Test("the accept of an invite a linked device sent is lost on the main device, with no ask")
+  @Test("the accept of an invite the main device sent for a linked one opens there")
+  func acceptOpensOnTheMainDevice() async throws {
+    let bundle = try await main.service.mintBundle(ourDid: Self.root)
+    _ = try await member.service.startOutbound(
+      ourDid: member.did, peerDid: Self.root, bundle: bundle)
+
+    let accept = try await member.seal("accept", to: main)
+
+    #expect(try await main.receive(accept, from: member).row != nil)
+  }
+
+  @Test(
+    "the accept of an invite a linked device sent itself, as the first release does, is lost on the main device, with no ask"
+  )
   func acceptIsLostOnTheMainDevice() async throws {
     // Given the invite names the root and carries a bundle from the linked device's own account
     let bundle = try await linked.service.mintBundle(ourDid: Self.root)

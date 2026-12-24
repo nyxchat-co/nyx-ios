@@ -182,6 +182,7 @@ struct LinkHistoryTests {
     #expect(await relay.scan(text: "{qr}") == .taken)
     #expect(await relay.createGroup(name: "Team") == .taken)
     #expect(await relay.acceptGroup(id: "g1") == .taken)
+    #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .taken)
 
     #expect(asked() == [Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup])
     asker.reply = .failed("failed")

@@ -256,6 +256,24 @@ struct ControlOutboxProfileTests {
     #expect(sent.optJSONObject("name")?.optString("value") == "Friends")
   }
 
+  @Test("our other devices are told of a group's new name and picture once each")
+  func tellsOurOtherDevicesOnce() async throws {
+    try await group("g1", others: ["did:peer:2.EzX", "did:peer:2.EzY"], creator: true)
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+
+    _ = try await repository.renameGroup(groupId: "g1", name: "Friends")
+    _ = try await repository.setGroupAvatar(groupId: "g1", jpeg: Data([1]))
+    _ = try await flushReleased()
+    #expect(wire.sent.count == 4)
+    #expect(sync.calls == ["sent g1 group-info", "sent g1 group-info"])
+
+    clock.advance(by: .milliseconds(1))
+    _ = try await repository.renameGroup(groupId: "g1", name: "Family")
+    _ = try await flushReleased()
+    #expect(sync.calls.count == 3)
+  }
+
   @Test("nobody else renames: not a member, not an active group, not to a blank or the same name")
   func refusals() async throws {
     try await group("theirs", others: ["did:peer:2.EzX"], creator: false)

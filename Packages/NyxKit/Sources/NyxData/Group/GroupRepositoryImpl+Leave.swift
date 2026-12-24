@@ -101,7 +101,8 @@ extension GroupRepositoryImpl {
     // can wait on rosterLock behind a reconnect sweep; a screen closed in that wait would
     // otherwise cancel both, and nothing sends that advertise later: the re-advertise pass lists
     // the DIDs of our member rows, and this one is gone. Everything in here is local work
-    // (database, packing, handing frames to the socket), never a network round trip.
+    // (database, packing, handing frames to the socket), but for the few seconds a leave at Maximum
+    // waits for the other devices of the account to be told first.
     await Task {
       await self.reportingCancellation {
         do {
@@ -125,6 +126,9 @@ extension GroupRepositoryImpl {
     // The new DID's link is dialled before the leave picks the DIDs it goes from, and never inside
     // the transaction
     await groupMoves?().beforeLeave(groupId: groupId)
+    if try await canLeave(groupId: groupId, heard: heard) {
+      await sync?.leaving(groupId: groupId, erase: eraseMine, heard: heard)
+    }
     // The checks share the transaction with the writes they guard, and rosterLock keeps an accept
     // or a roster delivery from working on the group's rows halfway through.
     let left = try await rosterLock.withLock {
@@ -163,6 +167,18 @@ extension GroupRepositoryImpl {
     return .success(delivered ?? GroupFanOutResult(sent: 0, queued: left.recipients))
   }
 
+  /// Whether we can leave `groupId`: only an ACTIVE group conversation for which we hold our own
+  /// member row, and not by a leave another device of ours made (`heard`) before we joined, which
+  /// was of an earlier membership.
+  private func canLeave(groupId: String, heard: HeardAction?) async throws -> Bool {
+    guard let conversation = try await conversationStore.getConversationById(groupId),
+      conversation.type == ConversationType.group.rawValue,
+      conversation.status == ConversationStatus.active.rawValue,
+      let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId)
+    else { return false }
+    return heard.map { $0.at >= ourRow.addedAt } ?? true
+  }
+
   /// What `applyOwnLeave` committed: the group DID we left from and how many members are owed the
   /// leave. Its description names no DID.
   private struct OwnLeave: CustomStringConvertible {
@@ -177,9 +193,7 @@ extension GroupRepositoryImpl {
 
   /// The body of `leaveGroup`'s transaction. The caller holds `rosterLock`.
   ///
-  /// - Only an ACTIVE group conversation for which we hold our own member row can be left, and not
-  ///   by a leave another device of ours made before we joined: that one was of an earlier
-  ///   membership.
+  /// - `canLeave` is asked again here, since it was read outside the transaction.
   /// - The members owed the leave are read before their rows go: every current member other than
   ///   us. A member who already left has a tombstone and gets nothing.
   /// - The roster queue goes with the members it was for, and so do the answers we still owed to
@@ -202,13 +216,9 @@ extension GroupRepositoryImpl {
   private func applyOwnLeave(
     groupId: String, leftAt: Int64, eraseMine: Bool, heard: HeardAction?
   ) async throws -> OwnLeave? {
-    guard let conversation = try await conversationStore.getConversationById(groupId),
-      conversation.type == ConversationType.group.rawValue,
-      conversation.status == ConversationStatus.active.rawValue,
-      let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId)
+    guard try await canLeave(groupId: groupId, heard: heard),
+      let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
     else { return nil }
-    if let heard, heard.at < ourRow.addedAt { return nil }
-    let ourGroupDid = ourRow.groupDid
 
     let recipients = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
     // A group that is moving has two DIDs of ours: each member is told from the one they know

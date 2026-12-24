@@ -535,6 +535,41 @@ struct GroupMembersViewModelTests {
     #expect(state.removedDids.isEmpty)
   }
 
+  @Test("should open the group and say who sent them once the main device sent the invites")
+  func sentByTheMainDevice() async {
+    stubConversations([Self.directConversation("c1", Self.aliceDid, "Alice")])
+    groupRepository.stub {
+      $0.sendGroupInvite = { _, _, _ in .error(GroupFailure.doneOnMainDevice.appError) }
+    }
+    let vm = await loadedViewModel()
+    var notices = vm.notices.makeAsyncIterator()
+    vm.onCandidateToggled(Self.aliceDid)
+    vm.onInviteClicked()
+    #expect(await advanceUntilIdle(vm))
+
+    #expect(await notices.next() == .groupInviteSentByMainDevice)
+    #expect(vm.state.failedDids.isEmpty && vm.state.selectedDids.isEmpty)
+  }
+
+  @Test("should stop at the first invite the main device cannot take, with every one still picked")
+  func mainDeviceAway() async {
+    stubConversations([
+      Self.directConversation("c1", Self.aliceDid, "Alice"),
+      Self.directConversation("c2", Self.bobDid, "Bob"),
+    ])
+    groupRepository.stub {
+      $0.sendGroupInvite = { _, _, _ in .error(GroupFailure.mainDeviceOutdated.appError) }
+    }
+    let vm = await loadedViewModel()
+    vm.onCandidateToggled(Self.aliceDid)
+    vm.onCandidateToggled(Self.bobDid)
+    vm.onInviteClicked()
+    #expect(await advanceUntilIdle(vm))
+
+    #expect(invites().count == 1)
+    #expect(vm.state.failedDids == [Self.aliceDid, Self.bobDid])
+  }
+
   // MARK: Fixtures
 
   private func makeViewModel(savedState: GroupMembersSavedState = GroupMembersSavedState())

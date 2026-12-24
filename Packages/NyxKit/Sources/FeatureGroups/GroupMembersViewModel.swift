@@ -1,4 +1,6 @@
 import NyxDomain
+import NyxFoundation
+import NyxL10n
 import Observation
 
 /// The navigation the member picker asks for, which the composition root carries out: where
@@ -60,6 +62,7 @@ public final class GroupMembersViewModel: BaseViewModel {
   private let sendGroupInviteUseCase: SendGroupInviteUseCase
   private let savedState: GroupMembersSavedState
   private let eventSource = ViewModelEvents<GroupMembersEvent>()
+  private let noticeSource = ViewModelEvents<L10nKey>()
 
   /// Live collection of the conversation list; cancelled and replaced on every retry.
   @ObservationIgnored private var candidatesJob: Task<Void, Never>?
@@ -91,6 +94,9 @@ public final class GroupMembersViewModel: BaseViewModel {
   /// The picker's navigation. Each read subscribes anew; an event sent with no subscriber is
   /// dropped, as Android's navigation call goes nowhere with no screen.
   public var events: AsyncStream<GroupMembersEvent> { eventSource.stream }
+
+  /// What the screen shows as a notice: the main device sent the invites.
+  public var notices: AsyncStream<L10nKey> { noticeSource.stream }
 
   /// The screen has appeared: starts loading the candidates the first time, as Android's `init`
   /// does, and does nothing on later calls.
@@ -208,10 +214,10 @@ public final class GroupMembersViewModel: BaseViewModel {
 
   /// Sends one invite per selected person.
   ///
-  /// Every invite is attempted even if earlier ones fail, but for one that finds no connection:
-  /// the rest are marked failed with it and a banner says so. When all of them land the picker is
-  /// replaced by the group chat; otherwise we stay put so the failures are readable and
-  /// retryable.
+  /// Every invite is attempted even if earlier ones fail, but for one that finds no connection, or
+  /// no main device to send it: the rest are marked failed with it and a banner says so. When all of
+  /// them land the picker is replaced by the group chat; otherwise we stay put so the failures are
+  /// readable and retryable.
   public func onInviteClicked() {
     let current = state
     let selected = current.candidates.filter { current.isSelected($0.pairwiseDid) }
@@ -226,6 +232,7 @@ public final class GroupMembersViewModel: BaseViewModel {
       // Invites sent again less than a minute ago, or to a member already: nothing went out, and
       // nothing failed
       var tooSoon: Set<String> = []
+      var sentByMain = false
       for (index, candidate) in selected.enumerated() {
         let result = await sendGroupInviteUseCase(
           groupId: groupId, contactPairwiseDid: candidate.pairwiseDid,
@@ -233,6 +240,10 @@ public final class GroupMembersViewModel: BaseViewModel {
         if case .success = result { continue }
         if result.isNothingToSend {
           tooSoon.insert(candidate.pairwiseDid)
+          continue
+        }
+        if result.groupFailure == .doneOnMainDevice {
+          sentByMain = true
           continue
         }
         // A cancellation ends the fan-out; it is not a failed invite
@@ -247,11 +258,11 @@ public final class GroupMembersViewModel: BaseViewModel {
           log.warning("Group invite failed for one member")
         }
         failed.insert(candidate.pairwiseDid)
-        if result.isSocketNotConnected {
-          // No connection: none of the others can go either, and the person is told so rather
-          // than left to read it from the failed marks
+        if let stop = Self.stop(of: result.groupFailure) {
+          // None of the others can go either, and the person is told why rather than left to read
+          // it from the failed marks
           failed.formUnion(selected[index...].map(\.pairwiseDid))
-          handleError(RequireConnectionUseCase.needsConnection)
+          handleError(stop)
           break
         }
       }
@@ -261,6 +272,7 @@ public final class GroupMembersViewModel: BaseViewModel {
       }
 
       state.isInviting = false
+      if sentByMain { noticeSource.send(.groupInviteSentByMainDevice) }
       state.invitedDids.formUnion(invited)
       if failed.isEmpty && invited.isEmpty {
         state.selectedDids = []
@@ -276,6 +288,20 @@ public final class GroupMembersViewModel: BaseViewModel {
         state.failedDids = failed
         state.allInvitesFailed = failed.count == selected.count - tooSoon.count
       }
+    }
+  }
+
+  /// What the person is told when `failure` stops the rest of the invites too, nil when they go on.
+  private static func stop(of failure: GroupFailure?) -> AppError? {
+    switch failure {
+    case .socketNotConnected: RequireConnectionUseCase.needsConnection
+    case .mainDeviceAway:
+      .actionFailed(
+        message: "The main device is away", messageKey: L10nKey.wordCodeErrorMainDevice.rawValue)
+    case .mainDeviceOutdated:
+      .actionFailed(
+        message: "The main device is outdated", messageKey: L10nKey.mainDeviceOutdated.rawValue)
+    default: nil
     }
   }
 

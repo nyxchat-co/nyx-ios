@@ -33,7 +33,16 @@ public protocol SyncRecording: Sendable {
   /// it too. Called as `memberRemoved` is.
   func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws
 
-  /// Sends what `memberRemoved` and `groupLeft` queued in `conversationId`.
+  /// We are about to leave `groupId`. Where the items of a chat travel on the chat's own mailbox, the
+  /// leave closes it: the other devices are told now, and `groupLeft` then only drops what did not
+  /// go. Does nothing at the other levels.
+  func leaving(groupId: String, erase: Bool, heard: HeardAction?) async
+
+  /// Our member list `envelope` of `groupId` reached a member. Queues it for the linked devices,
+  /// which are no members to be sent one; only the main device does.
+  func rosterSent(groupId: String, envelope: String) async
+
+  /// Sends what `memberRemoved`, `groupLeft` and `rosterSent` queued in `conversationId`.
   func flushChat(_ conversationId: String) async
 
   /// The account's name or privacy level (`standard`, `medium`, `maximum`) was changed here.

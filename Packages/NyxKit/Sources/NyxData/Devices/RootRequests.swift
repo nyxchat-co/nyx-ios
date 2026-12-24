@@ -33,12 +33,15 @@ public actor RootRequests {
   public static let errorInvalid = "invalid"
   public static let errorKnown = "known"
   private static let maxMembers = 100
+  /// An `ask` can wait hours for this device, and the person has long given up on the invite then.
+  private static let inviteMaxAgeMs: Int64 = 10 * 60 * 1_000
 
   private let store: DeviceStore
   private let directory: DeviceDirectory
   private let outbox: SyncOutbox
   private let ops: any RootOps
   private let now: @Sendable () -> ContinuousClock.Instant
+  private let clock: any NyxClock
   private let log = NyxLog(.chat)
 
   private var waiting: [String: CheckedContinuation<Answer?, Never>] = [:]
@@ -46,8 +49,10 @@ public actor RootRequests {
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    clock: any NyxClock = SystemClock()
   ) {
+    self.clock = clock
     self.now = now
     self.store = store
     self.directory = directory
@@ -128,6 +133,13 @@ public actor RootRequests {
         let groupId = await ops.createGroup(name: name, members: members(of: ask.args))
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["group_id": .string(groupId)]))
+    case Ask.inviteGroup:
+      let invited = members(of: ask.args)
+      let age = clock.currentTimeMillis - ask.args.optLong("at", fallback: 0)
+      guard let groupId = ask.args.optNonEmptyString("group_id"), !invited.isEmpty,
+        age <= Self.inviteMaxAgeMs, await ops.inviteToGroup(groupId, members: invited)
+      else { return failed(ask.id, Self.errorFailed) }
+      return done(ask.id, JSONObject())
     case Ask.acceptGroup:
       guard let groupId = ask.args.optNonEmptyString("group_id"), await ops.acceptGroup(groupId)
       else { return failed(ask.id, Self.errorFailed) }

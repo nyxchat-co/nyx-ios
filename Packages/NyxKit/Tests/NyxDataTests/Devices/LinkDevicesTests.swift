@@ -348,6 +348,24 @@ struct LinkDevicesTests {
     #expect(wire.sent[0].envelope.contains(error))
   }
 
+  @Test("the main device invites for a linked device, but not for an ask that waited too long")
+  func mainInvitesIntoAGroup() async throws {
+    let device = try await linkedDevice()
+    let now = SystemClock().currentTimeMillis
+    func answer(at: Int64?) async throws -> Bool {
+      var args = JSONObject([
+        "group_id": .string("g1"), "members": .array(JSONArray([.string("did:peer:ana")])),
+      ])
+      if let at { args.put("at", at) }
+      await requests().take(from: device, Ask(id: "a6", op: Ask.inviteGroup, args: args))
+      return try #require(wire.sent.last).envelope.contains("failed") == false
+    }
+
+    #expect(try await answer(at: now))
+    #expect(try await !answer(at: now - 11 * 60 * 1_000))
+    #expect(try await !answer(at: nil))
+  }
+
   @Test("the main device answers a history ask with the QR text of the LAN transfer")
   func mainAnswersHistory() async throws {
     let device = try await linkedDevice()
@@ -409,6 +427,9 @@ private struct FakeRootOps: RootOps {
   }
   func createGroup(name: String, members: [String]) async -> String? { nil }
   func acceptGroup(_ groupId: String) async -> Bool { false }
+  func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
+    groupId == "g1" && members == ["did:peer:ana"]
+  }
   func history() async -> String? { "lan-qr" }
 }
 

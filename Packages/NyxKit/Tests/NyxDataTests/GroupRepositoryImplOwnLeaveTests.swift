@@ -129,7 +129,11 @@ struct GroupRepositoryImplOwnLeaveTests {
     let repository = harness.repository
     let caller = Task { await repository.leaveGroup(groupId: Self.groupID) }
     try await packing.wait()
-    #expect(sync.calls == ["left \(Self.groupID) erase=false -"], "owed before the first frame")
+    #expect(
+      sync.calls == [
+        "leaving \(Self.groupID) erase=false -", "left \(Self.groupID) erase=false -",
+      ],
+      "told while the group's DID is ours, and owed before the first frame")
     caller.cancel()
     release.open()
     _ = await caller.value
@@ -147,9 +151,13 @@ struct GroupRepositoryImplOwnLeaveTests {
     let joinedAt = try #require(
       try await harness.members.getSelfMember(groupId: Self.groupID)?.addedAt)
 
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+
     let old = await harness.repository.leaveGroup(
       groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "old", at: joinedAt - 1))
     #expect(try groupFailure(old).cause is GroupFailure)
+    #expect(sync.calls.isEmpty)
     #expect(try await harness.conversations.getConversationById(Self.groupID)?.status == "ACTIVE")
 
     _ = try groupSuccess(

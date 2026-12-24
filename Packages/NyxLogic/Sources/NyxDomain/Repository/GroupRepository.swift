@@ -311,8 +311,10 @@ public protocol GroupRepository: Sendable {
   /// - Parameter senderGroupDid: the `from` DID of the group-members frame.
   /// - Parameter receivedAt: when the mediator received the frame, which times the "joined" lines
   ///   for the members who join after us; nil takes our clock.
+  /// - Parameter own: the list came from our main device, by `sync`: `senderGroupDid` is ours, so
+  ///   the second check does not apply.
   func updateGroupMembers(
-    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64?, own: Bool
   ) async -> AppResult<Void>
 
   /// Records a `group-leave`: `memberGroupDid` left `groupId` (`docs/protocols/groups.md`, "Leaving
@@ -525,12 +527,14 @@ extension GroupRepository {
       accepterPairwiseDid: accepterPairwiseDid, receivedAt: nil)
   }
 
-  /// `updateGroupMembers(groupId:senderGroupDid:members:receivedAt:)` stamped by our own clock.
-  public func updateGroupMembers(groupId: String, senderGroupDid: String, members: [GroupMember])
-    async -> AppResult<Void>
-  {
+  /// `updateGroupMembers(groupId:senderGroupDid:members:receivedAt:own:)` for a list another member
+  /// sent, stamped by our own clock unless `receivedAt` is given.
+  public func updateGroupMembers(
+    groupId: String, senderGroupDid: String, members: [GroupMember], receivedAt: Int64? = nil
+  ) async -> AppResult<Void> {
     await updateGroupMembers(
-      groupId: groupId, senderGroupDid: senderGroupDid, members: members, receivedAt: nil)
+      groupId: groupId, senderGroupDid: senderGroupDid, members: members, receivedAt: receivedAt,
+      own: false)
   }
 
   /// `recordMemberLeft(groupId:memberGroupDid:receivedAt:)` stamped by our own clock.
