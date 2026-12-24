@@ -83,9 +83,6 @@ enum AppLayoutDirection: Hashable {
 private struct AppRootContent: View {
   let shell: AppShell
 
-  /// The app's one notifier: the banner above everything, sheets included, shows what reaches it.
-  @State private var notifier = InAppNotifier()
-
   /// The call screen's state, over the app while a call is up.
   @State private var call: CallScreenModel
   @State private var callPin: LogInViewModel
@@ -223,18 +220,23 @@ private struct AppRootContent: View {
     }
     .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)
     .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
+    .onChange(of: showsCall || showsGroupCall || groupRing.offer != nil, initial: true) { _, isUp in
+      shell.notifier.isCallUp = isUp
+    }
     .task { await call.observe() }
     .task { await answerAtTheResume() }
     .task { await groupCall.observe() }
     .task { await groupRing.observe() }
     .task {
       for await _ in shell.container.presenceCheck.uncountedUnlocks {
-        notifier.show(.error, .presenceUnlockNotCounted)
+        shell.notifier.show(
+          Notice(
+            tone: .error, title: L10n.string(.presenceUnlockNotCounted), showsOverCalls: true))
       }
     }
     .task {
       for await isLocked in shell.container.authenticationStateManager.observeIsLocked() {
-        notifier.isLocked = isLocked
+        shell.notifier.isLocked = isLocked
       }
     }
     .task { await shell.banner.collectStatus() }
@@ -269,7 +271,7 @@ private struct AppRootContent: View {
       }
     )
     .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { shell.inviteLinks.open($0.webpageURL) }
-    .inAppNotices(notifier)
+    .inAppNotices(shell.notifier)
     .task { await screenSecurity.observe() }
     .privacyCover(isEnabled: screenSecurity.isEnabled)
   }
@@ -281,13 +283,6 @@ struct AppBannerView: View {
 
   var body: some View {
     switch viewModel.banner {
-    case .error(let message):
-      ErrorBanner(
-        message: message.resolve(), actionLabel: viewModel.errorAction?.label,
-        onAction: viewModel.errorAction == nil ? nil : { viewModel.onErrorActionClicked() }
-      )
-      .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-      .padding(.vertical, NyxDimensions.spacingSmall)
     case .connection(let strip):
       WhistleBanner(message: L10n.string(strip.messageKey)) {
         if strip.offersTorSettings {

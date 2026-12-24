@@ -75,8 +75,8 @@ struct WelcomeViewModelAppearTests {
     #expect(fixture.viewModel.state.currentLanguage == english)
   }
 
-  @Test("should show one banner for a failed load, however many times the screen appears")
-  func failedLoadShowsOneBanner() async {
+  @Test("should load once and raise no banner for a failed load, however often the screen appears")
+  func failedLoadRaisesNoBanner() async {
     // Given
     let fixture = WelcomeFixture(languages: .error(message: "store unavailable"))
     await advanceUntilIdle(fixture.viewModel)
@@ -87,7 +87,7 @@ struct WelcomeViewModelAppearTests {
 
     // Then
     #expect(fixture.getAvailableLanguages.callCount == 1)
-    #expect(fixture.errorHandler.errors.count == 1)
+    #expect(fixture.errorHandler.errors.isEmpty)
   }
 }
 
@@ -449,9 +449,6 @@ struct WelcomeViewModelTests {
     #expect(state.showLanguageModal, "Should show the modal the button opened")
     #expect(state.availableLanguages.isEmpty, "Should have empty language list")
     #expect(state.currentLanguage == nil, "Should not have current language")
-
-    // Error should be handled by error handler
-    #expect(fixture.errorHandler.errors.count == 1)
   }
 
   @Test("set language error is handled gracefully")

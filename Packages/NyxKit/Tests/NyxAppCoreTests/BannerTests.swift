@@ -1,4 +1,5 @@
 import LocalAuthentication
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 import NyxL10n
@@ -183,25 +184,22 @@ struct ErrorMessageConverterTests {
   }
 }
 
-/// The banner the root shows, and how long an error stays: the banner half of nyx-android's
-/// `AppViewModel` and `AppContent`, which `AppViewModelTest` does not test.
+/// What the root shows in its banner slot, and the errors it hands to the notifier.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct AppBannerTests {
-  @Test("should show an error, then the connection strip, then the clock")
+  private let notifier = InAppNotifier(announce: { _ in })
+
+  @Test("should show the connection strip, then the clock")
   func precedence() {
-    let error = BannerMessage.resource(.errorGeneralSomethingWrong)
-    func banner(
-      _ errorMessage: BannerMessage?, _ connection: ConnectionIndicator, clock: Bool
-    ) -> AppBanner? {
-      AppBanner.current(errorMessage: errorMessage, connection: connection, isClockFault: clock)
+    func banner(_ connection: ConnectionIndicator, clock: Bool) -> AppBanner? {
+      AppBanner.current(connection: connection, isClockFault: clock)
     }
 
-    #expect(banner(error, .waitingForNetwork, clock: true) == .error(error))
-    #expect(banner(nil, .waitingForNetwork, clock: true) == .connection(.waitingForNetwork))
-    #expect(banner(nil, .connecting, clock: false) == .connection(.connecting))
-    #expect(banner(nil, .hidden, clock: true) == .clockFault)
-    #expect(banner(nil, .hidden, clock: false) == nil)
+    #expect(banner(.waitingForNetwork, clock: true) == .connection(.waitingForNetwork))
+    #expect(banner(.connecting, clock: false) == .connection(.connecting))
+    #expect(banner(.hidden, clock: true) == .clockFault)
+    #expect(banner(.hidden, clock: false) == nil)
   }
 
   @Test(
@@ -227,8 +225,8 @@ struct AppBannerTests {
     let (faults, fault) = AsyncStream.makeStream(of: Bool.self)
     let viewModel = AppBannerViewModel(
       errorHandler: ErrorHandlerImpl(), qrErrorProvider: RecordingQrErrorProvider(),
-      observeConnection: { AsyncStream { $0.yield(.hidden) } },
-      observeClockFault: { faults }, clock: TestClock())
+      notifier: notifier, observeConnection: { AsyncStream { $0.yield(.hidden) } },
+      observeClockFault: { faults })
     let collector = Task { await viewModel.collectStatus() }
 
     fault.yield(true)
@@ -239,92 +237,39 @@ struct AppBannerTests {
     collector.cancel()
   }
 
-  @Test("should show a handled error and take it down after three seconds")
-  func errorTimesOut() async {
-    let clock = TestClock()
+  @Test("should show a handled error as an error notice, with a retry when it has an action")
+  func errorNotice() async {
     let errors = ErrorHandlerImpl()
     let viewModel = AppBannerViewModel(
-      errorHandler: errors, qrErrorProvider: RecordingQrErrorProvider(),
-      observeConnection: { AsyncStream { $0.yield(.hidden) } },
-      clock: clock)
-    viewModel.start()
-
-    errors.handleError(AppError.networkError())
-
-    #expect(await waitUntil { viewModel.errorMessage == .resource(.errorNoInternet) })
-    #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .milliseconds(2_999))
-    #expect(viewModel.errorMessage != nil)
-    clock.advance(by: .milliseconds(1))
-    #expect(await waitUntil { viewModel.errorMessage == nil })
-  }
-
-  @Test("should keep an error with an action for eight seconds and run its action once on a tap")
-  func errorWithAction() async {
-    let clock = TestClock()
-    let errors = ErrorHandlerImpl()
-    let viewModel = AppBannerViewModel(
-      errorHandler: errors, qrErrorProvider: RecordingQrErrorProvider(),
-      observeConnection: { AsyncStream { $0.yield(.hidden) } },
-      clock: clock)
+      errorHandler: errors, qrErrorProvider: RecordingQrErrorProvider(), notifier: notifier,
+      observeConnection: { AsyncStream { $0.yield(.hidden) } })
     viewModel.start()
     var retries = 0
 
-    errors.handleError(
-      AppError.networkError(), actionLabel: "Retry", action: { retries += 1 })
+    errors.handleError(AppError.networkError(), actionLabel: nil, action: { retries += 1 })
 
-    #expect(await waitUntil { viewModel.errorAction?.label == "Retry" })
-    #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .seconds(7))
-    #expect(viewModel.errorMessage != nil)
-
-    viewModel.onErrorActionClicked()
-
+    #expect(await waitUntil { notifier.current != nil })
+    let notice = notifier.current?.notice
+    #expect(notice?.tone == .error)
+    #expect(notice?.title == L10n.string(.errorNoInternet))
+    #expect(notice?.action?.label == L10n.string(.errorActionRetry))
+    notice?.action?.perform()
     #expect(retries == 1)
-    #expect(viewModel.errorMessage == nil)
-    #expect(viewModel.errorAction == nil)
-    clock.advance(by: .seconds(1))
-    viewModel.onErrorActionClicked()
-    #expect(retries == 1)
-  }
-
-  @Test("should not let the wait of an earlier error end a later one")
-  func laterErrorKeepsItsWait() async {
-    let clock = TestClock()
-    let errors = ErrorHandlerImpl()
-    let viewModel = AppBannerViewModel(
-      errorHandler: errors, qrErrorProvider: RecordingQrErrorProvider(),
-      observeConnection: { AsyncStream { $0.yield(.hidden) } },
-      clock: clock)
-    viewModel.start()
-
-    errors.handleError(AppError.networkError())
-    #expect(await waitUntil { viewModel.errorMessage == .resource(.errorNoInternet) })
-    #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .seconds(2))
-    errors.handleError(AppError.databaseError())
-    #expect(await waitUntil { viewModel.errorMessage == .resource(.errorDatabaseSaveFailed) })
-    #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .seconds(2))
-
-    #expect(viewModel.errorMessage == .resource(.errorDatabaseSaveFailed))
   }
 
   @Test("should show a QR error's message as it came")
   func qrErrorText() async {
     let qrErrors = RecordingQrErrorProvider()
     let viewModel = AppBannerViewModel(
-      errorHandler: ErrorHandlerImpl(), qrErrorProvider: qrErrors,
-      observeConnection: { AsyncStream { $0.yield(.hidden) } },
-      clock: TestClock())
+      errorHandler: ErrorHandlerImpl(), qrErrorProvider: qrErrors, notifier: notifier,
+      observeConnection: { AsyncStream { $0.yield(.hidden) } })
     viewModel.start()
+    let message = BannerMessage.resource(.inviteErrorQrGenerationFailed, formatArgs: [3])
 
-    qrErrors.showQrError(.resource(.inviteErrorQrGenerationFailed, formatArgs: [3]))
+    qrErrors.showQrError(message)
 
-    #expect(
-      await waitUntil {
-        viewModel.errorMessage == .resource(.inviteErrorQrGenerationFailed, formatArgs: [3])
-      })
+    #expect(await waitUntil { notifier.current?.notice.title == message.resolve() })
+    #expect(notifier.current?.notice.tone == .error)
   }
 
   @Test("should follow the connection strip while collected")
@@ -332,7 +277,7 @@ struct AppBannerTests {
     let (indicators, indicator) = AsyncStream.makeStream(of: ConnectionIndicator.self)
     let viewModel = AppBannerViewModel(
       errorHandler: ErrorHandlerImpl(), qrErrorProvider: RecordingQrErrorProvider(),
-      observeConnection: { indicators }, clock: TestClock())
+      notifier: notifier, observeConnection: { indicators })
     let collector = Task { await viewModel.collectStatus() }
 
     indicator.yield(.waitingForNetwork)

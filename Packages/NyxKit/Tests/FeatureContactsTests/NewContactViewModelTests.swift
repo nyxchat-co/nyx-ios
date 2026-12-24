@@ -191,13 +191,14 @@ struct NewContactViewModelTests {
     #expect(!viewModel.state.isLoading)
   }
 
-  @Test("a failed load also shows the banner")
-  func failedLoadShowsBanner() async {
+  @Test("a failed load raises no banner")
+  func failedLoadRaisesNoBanner() async {
     fixture.getAllContactsGrouped.stub(throwing: KotlinException("Network error"))
 
-    _ = await fixture.loadedViewModel()
+    let viewModel = await fixture.loadedViewModel()
 
-    #expect(fixture.errorHandler.errors.map(\.message) == ["Network error"])
+    #expect(viewModel.state.error == "Network error")
+    #expect(fixture.errorHandler.errors.isEmpty)
   }
 
   @Test("a failed toggle keeps the contacts and the selection")

@@ -76,7 +76,7 @@ public final class NewContactViewModel: BaseViewModel {
       } catch {
         state.isLoading = false
         state.error = throwableMessage(error)
-        handleError(error)
+        handleError(error, showGlobalBanner: false)
       }
     }
   }

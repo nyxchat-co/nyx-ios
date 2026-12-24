@@ -130,7 +130,57 @@ struct InAppNotifierTests {
 
     #expect(notifier.current?.notice.tone == .error)
     #expect(notifier.current?.id != first)
-    #expect(announced.texts == ["Copied", "Copied"])
+    #expect(announced.texts == ["Copied", "\(L10n.string(.contentDescError)), Copied"])
+  }
+
+  @Test("a notice that waits for the person is back once a later one has gone")
+  func lastingNoticeReturns() async {
+    let notifier = makeNotifier()
+    var putAway = 0
+    notifier.show(Notice(tone: .info, title: "Unfinished", onDismiss: { putAway += 1 }))
+
+    notifier.show(notice("Failed", tone: .error))
+    await clock.armed(1)
+    clock.advance(.seconds(4))
+    await eventually { notifier.current?.notice.title == "Unfinished" }
+
+    notifier.show(notice("Failed", tone: .error))
+    notifier.putAway()
+    #expect(notifier.current?.notice.title == "Unfinished")
+
+    notifier.putAway()
+    #expect(notifier.current == nil)
+    #expect(putAway == 1)
+  }
+
+  @Test("an error waits for the end of a call, unless it is the app's own")
+  func errorWaitsForCallEnd() {
+    let notifier = makeNotifier()
+    notifier.show(notice("Failed", tone: .error))
+
+    notifier.isCallUp = true
+    #expect(notifier.current == nil)
+    notifier.show(notice("Copied"))
+    #expect(notifier.current?.notice.title == "Copied")
+    notifier.show(Notice(tone: .error, title: "Not counted", showsOverCalls: true))
+    #expect(notifier.current?.notice.title == "Not counted")
+
+    notifier.isCallUp = false
+    #expect(notifier.current?.notice.title == "Failed")
+  }
+
+  @Test("an error older than its own time at the end of a call is dropped")
+  func staleErrorIsDropped() async {
+    let notifier = makeNotifier()
+    notifier.isCallUp = true
+
+    notifier.show(notice("Failed", tone: .error))
+    await clock.armed(1)
+    clock.advance(.seconds(4))
+    await eventually { notifier.waiting == nil }
+    notifier.isCallUp = false
+
+    #expect(notifier.current == nil)
   }
 
   @Test("a touch holds the notice and the full time runs again after it")

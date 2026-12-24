@@ -35,6 +35,7 @@ public enum NyxIcon: String, CaseIterable, Sendable {
   case dotsVertical
   case download
   case droplet
+  case exclamationMark
   case externalLink
   case eye
   case eyeOff
@@ -194,6 +195,8 @@ public enum NyxIcon: String, CaseIterable, Sendable {
       "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
     case .download:
       "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2 M7 11l5 5l5 -5 M12 4l0 12"
+    case .exclamationMark:
+      "M12 19h.01 M12 15v-10"
     case .externalLink:
       "M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6 M11 13l9 -9 M15 4h5v5"
     case .eye:

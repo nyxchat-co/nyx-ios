@@ -88,7 +88,7 @@ public final class WelcomeViewModel: BaseViewModel {
   }
 
   /// "Set up": decides where onboarding goes from here. A failed check still goes on to the PIN
-  /// setup, with the error shown as a banner.
+  /// setup, with nothing to tell.
   ///
   /// `isLoading`, which disables the button, is set before the job is launched: Android sets it
   /// inside the tap (`Dispatchers.Main.immediate`), and a `Task` starts a main-actor turn later,
@@ -103,9 +103,8 @@ public final class WelcomeViewModel: BaseViewModel {
       do {
         let result = try await getStartDestinationUseCase()
 
-        // An error of the check itself, shown as a banner.
         if let error = result.error {
-          handleError(KotlinException(error))
+          handleError(KotlinException(error), showGlobalBanner: false)
         }
 
         // `.login`: onboarding already finished on this device, so unlock instead of setting up
@@ -126,7 +125,7 @@ public final class WelcomeViewModel: BaseViewModel {
         state.isLoading = false
         state.shouldNavigateToSetup = true
         state.navigationDestination = .pinCodeSetUp
-        handleError(error)
+        handleError(error, showGlobalBanner: false)
       }
     }
   }
@@ -198,7 +197,7 @@ public final class WelcomeViewModel: BaseViewModel {
         state.currentLanguage = updatedLanguages.first(where: \.isSelected)
       case .error(let message):
         log.error("Failed to load languages")
-        handleError(KotlinException(message))
+        handleError(KotlinException(message), showGlobalBanner: false)
       }
     }
   }

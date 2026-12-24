@@ -36,7 +36,7 @@ extension LogInViewModelTests {
     expectNoErrors(viewModel)
   }
 
-  @Test("should ask for the PIN with no user, and show the banner when the user cannot be read")
+  @Test("should ask for the PIN with no user, and raise no banner when the user cannot be read")
   func loadUserDataWithoutAUser() async {
     // Given - no user
     let viewModel = makeViewModel()
@@ -55,9 +55,9 @@ extension LogInViewModelTests {
     viewModel.loadUserData()
     await advanceUntilIdle(viewModel)
 
-    // Then - the same, and the banner
+    // Then - the same, and the failure is only kept on the view model
     #expect(viewModel.state.showPinInput)
-    #expect(errorHandler.errors.count == 1)
+    #expect(errorHandler.errors.isEmpty)
     #expect(viewModel.error != nil)
   }
 
