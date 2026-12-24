@@ -56,6 +56,12 @@ struct GroupRepositoryImplResendTests {
       DeviceRecord(
         rootDid: Self.ourG1Did, deviceDid: deviceDid, ik: Data(count: 32), thisDevice: true))
 
+    let mailboxes = MailboxRepositoryImpl(
+      store: MailboxStore(database: harness.testDatabase.database),
+      conversationStore: harness.testDatabase.conversations,
+      groupMemberStore: harness.testDatabase.groupMembers, messages: { fatalError("not used") })
+    harness.funding.place(by: { try await mailboxes.socket(ofMarkOn: $0) })
+
     _ = try groupSuccess(
       await harness.repository.sendGroupInvite(
         groupId: Self.g1, contactPairwiseDid: Self.davidPairwiseDid, contactName: "David"))

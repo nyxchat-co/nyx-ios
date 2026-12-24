@@ -279,12 +279,14 @@ extension MessageRepositoryImpl {
   }
 
   /// Answers the `payment_required` NACKs of `frames` in one request: the marks of all of them go
-  /// in one `fund` frame. A frame with no marks to pay for (a whistle's) or a build with no wallet
-  /// cannot pay.
+  /// in one `fund` frame, on the main socket they came on: a copy may be for a device of the peer,
+  /// whose DID no lookup knows. A frame with no marks to pay for (a whistle's) or a build with no
+  /// wallet cannot pay.
   private func fundMarks(of frames: [RoutedFrame]) async -> PayFundResult {
     let required = frames.flatMap(\.payRequired)
     guard let payFunding, !required.isEmpty else { return .unavailable }
-    return await payFunding.fund(required: required, optional: frames.flatMap(\.payOptional))
+    return await payFunding.fund(
+      required: required, optional: frames.flatMap(\.payOptional), on: .main)
   }
 
   /// The mediator's answer to each of `frames`, each written alone, one after the other, as a plain

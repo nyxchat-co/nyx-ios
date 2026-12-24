@@ -108,4 +108,17 @@ extension InviteRepositoryImplTests {
     #expect(harness.store.recorded() == nil)
     #expect(try await harness.conversations().isEmpty)
   }
+
+  @Test("an invite whose accept is still being finished is marked until that accept runs out")
+  func inviteWithALiveAcceptIsMarked() async throws {
+    let old = now - AppConstants.Invite.pendingRequestTTL.wholeMilliseconds - 1
+    harness.store[Fixture.nonce] = Fixture.recordWithAccept(createdAt: old, acceptedAt: now)
+    harness.store.index((Fixture.nonce, old))
+    let funding = FakePayFunding()
+
+    await harness.repository(payFunding: funding).markOpenInvites()
+
+    let accept = AppConstants.Invite.unconfirmedAcceptTTL.wholeMilliseconds
+    #expect(funding.askedInvites.map { $0.map(\.until) } == [[now + accept]])
+  }
 }

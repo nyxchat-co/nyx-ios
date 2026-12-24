@@ -39,3 +39,36 @@ struct PayNotBefore: Sendable {
     try? preferences.putString(Self.holdPrefix + key, "")
   }
 }
+
+/// Marks nobody waits for stay away from a batch that has just arrived: between `shortest` and
+/// `longest` after it. The issuer sees the purchase and the mediator the marks, and a burst of marks
+/// seconds after a purchase would say whose account paid. A mark the mediator refused a send for, and
+/// that of an invite made just now, do not wait.
+struct PayMarkHold: Sendable {
+  static let shortest = Int64(60 * 60 * 1000)
+  static let longest = PayIssuePlanner.renewalSpreadMillis
+  private static let key = "marks"
+
+  private let notBefore: PayNotBefore
+  let nowMillis: @Sendable () -> Int64
+
+  init(preferences: any AutoDownloadPreferences, nowMillis: @escaping @Sendable () -> Int64) {
+    notBefore = PayNotBefore(preferences: preferences)
+    self.nowMillis = nowMillis
+  }
+
+  func start(jitter: (ClosedRange<Int64>) -> Int64) {
+    notBefore.hold(key: Self.key, untilMillis: nowMillis() + jitter(Self.shortest...Self.longest))
+  }
+
+  /// What is left of it, in milliseconds; more than it ever draws is a clock that was set back.
+  var left: Int64 {
+    let left = notBefore.waitMillis(key: Self.key, delayMillis: 0, now: nowMillis())
+    return left <= Self.longest ? left : 0
+  }
+
+  /// Whether a batch has arrived since `millis`.
+  func startedSince(_ millis: Int64) -> Bool {
+    notBefore.waitMillis(key: Self.key, delayMillis: 0, now: millis) > 0
+  }
+}

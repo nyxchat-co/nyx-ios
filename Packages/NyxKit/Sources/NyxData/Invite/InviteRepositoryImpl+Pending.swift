@@ -79,7 +79,10 @@ extension InviteRepositoryImpl {
           now <= pending.answeredUntil || pending.hasLiveAccept(now: now), !pending.declined,
           try await mailboxes?.wire.carries(pending.myPairwiseDid) != true
         else { continue }
-        open.append(OpenInvite(did: pending.myPairwiseDid, until: pending.answeredUntil))
+        open.append(
+          OpenInvite(
+            did: pending.myPairwiseDid, until: pending.writtenToUntil(now: now),
+            made: pending.createdAt))
       }
     } catch {
       log.debug("The open invites were not read (\(errorTypeName(error)))")

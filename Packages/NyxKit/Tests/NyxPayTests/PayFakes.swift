@@ -44,7 +44,7 @@ final class ScriptedFundSender: PayFundSending {
   func fund(_ items: [PayFundCodec.Item]) async throws -> PayFundClient.Reply {
     state.withLock { state in
       state.sent.append(items)
-      return state.replies.isEmpty ? .unavailable : state.replies.removeFirst()
+      return state.replies.isEmpty ? .unanswered : state.replies.removeFirst()
     }
   }
 }

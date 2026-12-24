@@ -188,4 +188,38 @@ struct PayFunderTests {
     #expect(sender.sent.map { $0.map(\.did) } == [(4...9).map { "did:peer:2.Ez\($0)" }])
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 2)
   }
+
+  @Test(
+    "a token written to one link is never written to another, whatever was answered",
+    arguments: [
+      PayFundClient.Reply.answers([.ok]), .answers([.already]), .answers([.spent]),
+      .answers([.invalid]), .answers([.gone]), .rateLimited, .unanswered,
+    ])
+  func tokenStaysOnItsLink(reply: PayFundClient.Reply) async throws {
+    try await wallet.store.addTokens(epoch: Self.epoch, tokens: (10..<60).map { payToken($0) })
+    let main = ScriptedFundSender(Array(repeating: reply, count: 50))
+    let boxes = [
+      "box-1": ScriptedFundSender(Array(repeating: reply, count: 50)),
+      "box-2": ScriptedFundSender(Array(repeating: reply, count: 50)),
+    ]
+    // A new funder for each, as after a restart; the chat of "peer" moves from the main socket to
+    // the first mailbox
+    for (socket, peer) in [
+      (MarkSocket.main, "peer"), (.mailbox("box-1"), "peer"), (.mailbox("box-2"), "peer-2"),
+      (.main, "peer-3"), (.mailbox("box-1"), "peer-4"),
+    ] {
+      let funder = PayFunder(
+        store: wallet.store, client: main,
+        routing: PayMailboxRouting(socket: { _ in .unknown }, client: { boxes[$0]! }),
+        currentEpoch: { PayEpoch(id: Self.epoch)! })
+      _ = await funder.fund(
+        required: [PayMark(did: peer, kind: .in)], optional: [], on: socket)
+    }
+
+    let seen = [main, boxes["box-1"]!, boxes["box-2"]!].map { Set($0.sent.joined().map(\.token)) }
+    #expect(seen.allSatisfy { !$0.isEmpty })
+    #expect(seen[0].isDisjoint(with: seen[1]))
+    #expect(seen[0].isDisjoint(with: seen[2]))
+    #expect(seen[1].isDisjoint(with: seen[2]))
+  }
 }

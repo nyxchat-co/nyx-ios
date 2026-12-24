@@ -1,4 +1,5 @@
 import Foundation
+import NyxFoundation
 import NyxPersistence
 import Testing
 
@@ -54,7 +55,7 @@ struct PayActiveChatsTests {
     "live chats with traffic are named, a peer only once we wrote to it from the DID we have now"
   )
   func directChats() async throws {
-    try await chat("wrote", at: 900)
+    try await chat("wrote", at: 890)
     try await wrote("wrote", from: "own-wrote", at: 800)
     try await chat("answered", at: 800)
     try await wrote("answered", from: "peer-answered", at: 800, status: "READ")
@@ -65,10 +66,14 @@ struct PayActiveChatsTests {
     try await chat("quiet", at: Self.since - 1)
     try await chat("blocked", at: 900, blocked: true)
     try await chat("asked", at: 900, status: "PENDING")
+    try await chat(
+      "expired", at: 900 - AppConstants.Invite.pendingRequestTTL.wholeMilliseconds,
+      status: "PENDING")
     try await chat("whistle", at: 900, type: "WHISTLE")
 
     #expect(
       try await active() == [
+        PayActiveChat(own: "own-asked", peers: []),
         PayActiveChat(own: "own-wrote", peers: ["peer-wrote"]),
         PayActiveChat(own: "own-answered", peers: []), PayActiveChat(own: "own-moved", peers: []),
         PayActiveChat(own: "own-failed", peers: []),

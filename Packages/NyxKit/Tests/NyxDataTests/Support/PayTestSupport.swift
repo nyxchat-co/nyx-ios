@@ -33,6 +33,27 @@ final class FakePayFunding: PayFunding {
 
   func keepInviteMark(of did: String) async { invites.withLock { $0.kept.append(did) } }
 
+  private let lookup = OSAllocatedUnfairLock(
+    initialState: (@Sendable (String) async throws -> MarkSocket)?.none)
+
+  /// Drops the marks `lookup` finds no socket for, as the wallet's funder does.
+  func place(by lookup: @escaping @Sendable (String) async throws -> MarkSocket) {
+    self.lookup.withLock { $0 = lookup }
+  }
+
+  func fundIfMissing(_ marks: [PayMark]) async -> PayFundResult {
+    if let lookup = lookup.withLock({ $0 }) {
+      for mark in marks where (try? await lookup(mark.did)) ?? .unknown == .unknown {
+        return .unavailable
+      }
+    }
+    return await fund(required: marks, optional: [])
+  }
+
+  func fundIfMissing(_ marks: [PayMark], on socket: MarkSocket) async -> PayFundResult {
+    await fund(required: marks, optional: [])
+  }
+
   func script(_ results: PayFundResult...) {
     state.withLock { $0.results = results }
   }

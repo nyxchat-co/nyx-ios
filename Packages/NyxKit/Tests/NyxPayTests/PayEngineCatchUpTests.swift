@@ -19,6 +19,7 @@ struct PayEngineCatchUpTests {
   let wallet: PayTestDatabase
   let sleeps = SleepLog()
   let due = OSAllocatedUnfairLock(initialState: Int64(0))
+  let isUp = OSAllocatedUnfairLock(initialState: true)
 
   init() throws {
     wallet = try PayTestDatabase()
@@ -64,10 +65,12 @@ struct PayEngineCatchUpTests {
       preferences: preferences, nowMillis: clock, sleep: sleep,
       jitter: { $0.upperBound },
       renewal: PayMailboxRenewal(
-        isUp: { _ in true }, dueAt: { [due] did in did == "mailbox" ? due.withLock { $0 } : nil },
+        isUp: { [isUp] _ in isUp.withLock { $0 } },
+        dueAt: { [due] did in did == "mailbox" ? due.withLock { $0 } : nil },
         setDue: { [due] _, at in due.withLock { $0 = at } }),
       chats: { since in
-        #expect(since == PayEpoch(unixMillis: clock()).previous.startMillis)
+        let month = PayEpoch(unixMillis: clock())
+        #expect([month, month.previous].map(\.startMillis).contains(since))
         return chats
       })
   }
@@ -200,5 +203,75 @@ struct PayEngineCatchUpTests {
       #expect(try await wallet.store.isFunded(PayMark(did: "own-1", kind: .in), epoch: epoch))
     }
     #expect(try await wallet.store.freshCount(epoch: december.id) == 100)
+  }
+
+  @Test(
+    "a mailbox whose link is down at its time is marked by the first link after it, in the last week too",
+    arguments: [secondOfJanuary, january.startMillis - 5 * 24 * 3_600_000])
+  func linkDownAtItsTime(start: Int64) async throws {
+    try await wallet.store.addTokens(
+      epoch: PayEpoch(unixMillis: start).id, tokens: (0..<100).map { Data("token-\($0)".utf8) })
+    let now = OSAllocatedUnfairLock(initialState: start)
+    let mailbox = ScriptedFundSender([.answers([.ok, .ok])])
+    let clock: @Sendable () -> Int64 = { now.withLock { $0 } }
+    let chat = PayActiveChat(own: "mailbox", peers: ["peer"])
+    await engine(
+      clock: clock,
+      sleep: { [isUp] duration in
+        now.withLock { $0 += duration.wholeMilliseconds }
+        isUp.withLock { $0 = false }
+      }, main: ScriptedFundSender([]), mailbox: mailbox, [chat]
+    ).renewMailbox("mailbox")
+    #expect(mailbox.sent.isEmpty)
+
+    isUp.withLock { $0 = true }
+    now.withLock { $0 = PayEpoch(unixMillis: start).next.startMillis - 1 }
+    await engine(
+      clock: clock, sleep: { [sleeps] in await sleeps.record($0) }, main: ScriptedFundSender([]),
+      mailbox: mailbox, [chat]
+    ).renewMailbox("mailbox")
+
+    #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
+    #expect(await sleeps.values.isEmpty)
+  }
+
+  @Test("in the last week a mailbox renews before its catch-up waits, not after")
+  func renewsBeforeTheWait() async throws {
+    let december = PayEpoch(id: "2026-12")!
+    try await give(100)
+    try await wallet.store.addTokens(
+      epoch: december.id, tokens: (0..<100).map { Data("december-\($0)".utf8) })
+    try await wallet.store.recordFunded(
+      [PayMark(did: "peer", kind: .in)], epoch: december.id, on: .mailbox("mailbox"))
+    let lastWeek = Self.january.startMillis - 5 * 24 * 3_600_000
+    due.withLock { $0 = lastWeek - 1 }
+    let mailbox = ScriptedFundSender([.answers([.ok])])
+
+    // The link goes down during the wait of the catch-up
+    await engine(
+      clock: { lastWeek }, sleep: { [isUp] _ in isUp.withLock { $0 = false } },
+      main: ScriptedFundSender([]), mailbox: mailbox,
+      [PayActiveChat(own: "mailbox", peers: ["peer"])]
+    ).renewMailbox("mailbox")
+
+    #expect(mailbox.sent.map { $0.map(\.did) } == [["peer"]])
+    #expect(
+      try await wallet.store.isFunded(PayMark(did: "peer", kind: .in), epoch: Self.january.id))
+  }
+
+  @Test("in the last week only the marks of chats still in use renew, the latest chat first")
+  func renewsChatsInUse() async throws {
+    let december = PayEpoch(id: "2026-12")!
+    try await give(100)
+    try await wallet.store.recordFunded(
+      ["quiet", "peer", "own"].map { PayMark(did: $0, kind: .in) }, epoch: december.id, on: .main)
+    let main = ScriptedFundSender([.answers([.ok, .ok])])
+
+    await engine(
+      now: Self.january.startMillis - 5 * 24 * 3_600_000, main: main,
+      PayActiveChat(own: "own", peers: ["peer"])
+    ).sessionOpened()
+
+    #expect(main.sent.map { $0.map(\.did) } == [["own", "peer"]])
   }
 }
