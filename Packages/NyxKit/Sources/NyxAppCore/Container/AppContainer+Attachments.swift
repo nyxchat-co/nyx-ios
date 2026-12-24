@@ -230,6 +230,10 @@ extension AppContainer {
           settings: storageSettings, clock: systemClock, notifier: backupReminderNotifier))
     }
   }
+  var markBackupOutdated: MarkBackupOutdatedUseCase {
+    MarkBackupOutdatedUseCase(
+      settings: storageSettings, clock: systemClock, planner: backupReminderPlanner)
+  }
   /// The one request a tap on the backup reminder leaves for the signed-in shell, in memory.
   public var pendingBackupRequestStore: PendingBackupRequestStore {
     single { PendingBackupRequestStore() }

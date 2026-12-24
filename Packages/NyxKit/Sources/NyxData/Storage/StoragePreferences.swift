@@ -24,13 +24,14 @@ public final class StoragePreferences: StorageSettings, BackupReminderSettings, 
   static let reminderStartedAtKey = "backup_reminder_started_at"
   static let lastRemindedAtKey = "backup_last_reminded_at"
   static let pendingRemindedAtKey = "backup_reminder_pending_at"
+  static let backupOutdatedAtKey = "backup_outdated_at"
   static let dismissedUpdateBuildKey = "dismissed_update_build"
 
   /// Every key of the file, which `clear()` forgets.
   static let allKeys = [
     autoDeletePeriodKey, lowSpaceDismissedAtKey, lastAutoDeleteAtKey, reminderIntervalKey,
     lastBackupAtKey, reminderStartedAtKey, lastRemindedAtKey, pendingRemindedAtKey,
-    dismissedUpdateBuildKey,
+    backupOutdatedAtKey, dismissedUpdateBuildKey,
   ]
 
   // UserDefaults is safe to call from any thread; Foundation does not mark it Sendable
@@ -99,6 +100,12 @@ public final class StoragePreferences: StorageSettings, BackupReminderSettings, 
 
   public func clearPendingRemindedAt() {
     defaults.removeObject(forKey: Self.pendingRemindedAtKey)
+  }
+
+  public func outdatedAt() -> Int64? { value(Self.backupOutdatedAtKey) }
+
+  public func setOutdatedAt(_ at: Int64?) {
+    defaults.set(at.map { NSNumber(value: $0) }, forKey: Self.backupOutdatedAtKey)
   }
 
   public func dismissedBuild() -> Int {

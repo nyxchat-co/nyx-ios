@@ -42,6 +42,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   private let groupMoves: (@Sendable () -> any GroupMoveLeave)?
   private let chatMoves: @Sendable () -> any ChatMoves
   private let readvertise: @Sendable (String) -> Void
+  private let backupOutdated: @Sendable () -> Void
   private let rosterLock: AsyncLock
   private let log: NyxLog
 
@@ -56,6 +57,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil,
     chatMoves: @escaping @Sendable () -> any ChatMoves = { NoChatMoves() },
     readvertise: @escaping @Sendable (String) -> Void = { _ in },
+    backupOutdated: @escaping @Sendable () -> Void = {},
     rosterLock: AsyncLock = AsyncLock()
   ) {
     self.init(
@@ -64,7 +66,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       mediatorDidRepository: mediatorDidRepository, mediatorDID: mediatorDID,
       log: NyxLog(.chat), forgetMarks: forgetMarks, followDevices: followDevices,
       groupMoves: groupMoves, chatMoves: chatMoves, readvertise: readvertise,
-      rosterLock: rosterLock)
+      backupOutdated: backupOutdated, rosterLock: rosterLock)
   }
 
   init(
@@ -78,11 +80,13 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil,
     chatMoves: @escaping @Sendable () -> any ChatMoves = { NoChatMoves() },
     readvertise: @escaping @Sendable (String) -> Void = { _ in },
+    backupOutdated: @escaping @Sendable () -> Void = {},
     rosterLock: AsyncLock = AsyncLock()
   ) {
     self.followDevices = followDevices
     self.chatMoves = chatMoves
     self.readvertise = readvertise
+    self.backupOutdated = backupOutdated
     self.forgetMarks = forgetMarks
     self.groupMoves = groupMoves
     self.rosterLock = rosterLock
@@ -193,6 +197,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       if case .error(.validationError) = moved { return drop("bundle refused") }
       throw RatchetSessionNotStartedError()
     }
+    backupOutdated()
     if crossed { await chatMoves().giveUp(conversationId: conversation.id) }
     // The peer's old DID is closed: no mark naming it is renewed
     await forgetMarks(oldDid)
@@ -252,6 +257,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         if case .error(.validationError) = moved { return drop("bundle refused") }
         throw RatchetSessionNotStartedError()
       }
+      backupOutdated()
       await followWithDevices(ourDid: ourDid, oldDid: oldDid, newDid: newDid, list: devices)
       log.info("A group member moved to a new DID")
     }

@@ -898,6 +898,7 @@ public final class SessionContainer: Sendable {
         channel: app.mailboxLinks,
         hasSession: { [unowned self] ours, peer in
           (try? await ratchetService.hasSession(ourDid: ours, peerDid: peer)) ?? false
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         },
         closeDid: { [unowned self] did in
           // The closing advertise: nothing receives on the old DID any more
@@ -963,6 +964,7 @@ public final class SessionContainer: Sendable {
       return migrator
     }
   }
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
   var mainSocketWantedUseCase: MainSocketWantedUseCase {
     MainSocketWantedUseCase(
       inviteRepository: inviteRepository, mediatorRoutingRepository: mediatorRoutingRepository,
