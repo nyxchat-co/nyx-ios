@@ -251,6 +251,10 @@ public enum CodeRelayAnswer: Sendable, Equatable {
   case refused
   /// The app on the main device is too old to know the request.
   case outdated
+  /// The main device does this only when the person asks it there.
+  case mainOnly
+  /// The clocks of the two devices are too far apart to tell a new request from an old one.
+  case clocksDiffer
 }
 
 /// The archive of the snapshot that links a device (protocol 7.7), under a 32-byte key both ends

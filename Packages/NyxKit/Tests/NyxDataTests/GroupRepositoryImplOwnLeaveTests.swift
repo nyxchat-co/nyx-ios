@@ -165,6 +165,44 @@ struct GroupRepositoryImplOwnLeaveTests {
         groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "new", at: joinedAt)))
   }
 
+  @Test("should finish a leave the app died in, and none of an earlier membership")
+  func finishesALeave() async throws {
+    let joinedAt = try #require(
+      try await harness.members.getSelfMember(groupId: Self.groupID)?.addedAt)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+    func queue(at: Int64) {
+      sync.leaves.withLock { $0 = [QueuedLeave(groupId: Self.groupID, erase: true, at: at)] }
+    }
+
+    queue(at: joinedAt - 1)
+    await harness.repository.finishLeaves()
+    #expect(sync.calls.isEmpty)
+
+    queue(at: joinedAt)
+    await harness.repository.finishLeaves()
+    #expect(
+      sync.calls.prefix(2) == [
+        "leaving \(Self.groupID) erase=true -", "left \(Self.groupID) erase=true -",
+      ])
+    #expect(try await harness.conversations.getConversationById(Self.groupID)?.status == "CLOSED")
+  }
+
+  @Test("should not start a second leave of a group that is being left")
+  func leavesOnce() async throws {
+    let joinedAt = try #require(
+      try await harness.members.getSelfMember(groupId: Self.groupID)?.addedAt)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+    sync.leaves.withLock { $0 = [QueuedLeave(groupId: Self.groupID, erase: false, at: joinedAt)] }
+    let repository = harness.repository
+    sync.whileLeaving.withLock { $0 = { await repository.finishLeaves() } }
+
+    _ = try groupSuccess(await repository.leaveGroup(groupId: Self.groupID))
+
+    #expect(sync.calls.filter { $0.hasPrefix("leaving") }.count == 1)
+  }
+
   @Test("should refuse to leave a group we already left, and change nothing")
   func refusesToLeaveTwice() async throws {
     // Given

@@ -195,6 +195,63 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").isEmpty)
   }
 
+  @Test("an item of linking leaves the waiting items of the chats where they are")
+  func linkingSendsNoChat() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+    await outbox.read(conversationId: "c1", until: 5)
+
+    await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])])
+
+    #expect(wire.sent.map(\.from) == [Self.ourLink])
+    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["read"])
+  }
+
+  @Test("a leave that was cut off is known by its queued item, and leaving again sends one")
+  func queuedLeave() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+    wire.answer(.held)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+
+    #expect(
+      try await outbox.queuedLeaves() == [QueuedLeave(groupId: "c1", erase: true, at: 10_000)])
+
+    wire.answer(.acked)
+    let before = wire.sent.count
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    #expect(wire.sent.count == before + 1)
+    #expect(try await outbox.queuedLeaves().isEmpty)
+  }
+
+  @Test("a leave waits for the pass that is running, which sends it")
+  func leaveBesideARunningPass() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(
+      Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:t1"), "c2": ("did:mb:ours2", "did:mb:t2")]))
+    await outbox.read(conversationId: "c2", until: 5)
+    let sending = TestGate()
+    let release = TestGate()
+    wire.onSend { [wire] in
+      if wire.sent.count == 1 {
+        sending.open()
+        try? await release.wait()
+      }
+    }
+    let running = Task { await outbox.flush() }
+    try await sending.wait()
+
+    let leaving = Task { await outbox.leaving(groupId: "c1", erase: true, heard: nil) }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(wire.sent.count == 1, "one pass at a time")
+    release.open()
+    await leaving.value
+    await running.value
+
+    #expect(wire.sent.map(\.from) == ["did:mb:ours2", "did:mb:ours1"])
+    #expect(try await outbox.queuedLeaves().isEmpty)
+  }
+
   @Test("below Maximum a leave waits for its transaction")
   func leaveBelowMaximum() async throws {
     try await pairWith(main: false)

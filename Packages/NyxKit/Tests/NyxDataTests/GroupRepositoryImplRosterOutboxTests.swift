@@ -5,6 +5,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 
@@ -133,7 +134,18 @@ struct GroupRepositoryImplRosterOutboxTests {
     #expect(sync.calls.isEmpty)
 
     harness.webSocket.connected = true
+    let owed = OSAllocatedUnfairLock(initialState: Set<String>())
+    let outbox = harness.rosterOutbox
+    sync.whileListing.withLock {
+      $0 = {
+        let recipients = try? await outbox.getQueuedRecipients(groupId: Self.groupID)
+        owed.withLock { $0 = Set(recipients ?? []) }
+      }
+    }
     _ = await harness.repository.broadcastMemberList(groupId: Self.groupID)
+    #expect(
+      owed.withLock { $0 } == [Self.bobGroupDID, Self.carolGroupDID],
+      "queued before a member is struck off")
     #expect(sync.calls == ["roster \(Self.groupID)", "flush \(Self.groupID)"])
   }
 

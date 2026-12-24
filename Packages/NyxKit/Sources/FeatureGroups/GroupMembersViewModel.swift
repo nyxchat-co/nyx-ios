@@ -302,6 +302,14 @@ public final class GroupMembersViewModel: BaseViewModel {
     case .mainDeviceOutdated:
       .actionFailed(
         message: "The main device is outdated", messageKey: L10nKey.mainDeviceOutdated.rawValue)
+    case .inviteOnMainDevice:
+      .actionFailed(
+        message: "Only the main device invites at Maximum",
+        messageKey: L10nKey.groupInviteFromMainDevice.rawValue)
+    case .deviceClocksDiffer:
+      .actionFailed(
+        message: "The clocks of the devices differ",
+        messageKey: L10nKey.deviceClocksDiffer.rawValue)
     default: nil
     }
   }

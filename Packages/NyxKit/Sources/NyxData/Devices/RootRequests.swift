@@ -32,6 +32,10 @@ public actor RootRequests {
   public static let errorUnsupported = "unsupported"
   public static let errorInvalid = "invalid"
   public static let errorKnown = "known"
+  /// The main device does this only when the person asks it there.
+  public static let errorMainOnly = "main-only"
+  /// The request was made too long ago by the clock of the main device, or ahead of it.
+  public static let errorStale = "stale"
   private static let maxMembers = 100
   /// An `ask` can wait hours for this device, and the person has long given up on the invite then.
   private static let inviteMaxAgeMs: Int64 = 10 * 60 * 1_000
@@ -40,6 +44,7 @@ public actor RootRequests {
   private let directory: DeviceDirectory
   private let outbox: SyncOutbox
   private let ops: any RootOps
+  private let anonymity: any MaximumAnonymityRepository
   private let now: @Sendable () -> ContinuousClock.Instant
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
@@ -49,9 +54,11 @@ public actor RootRequests {
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
+    anonymity: any MaximumAnonymityRepository,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     clock: any NyxClock = SystemClock()
   ) {
+    self.anonymity = anonymity
     self.clock = clock
     self.now = now
     self.store = store
@@ -134,10 +141,17 @@ public actor RootRequests {
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["group_id": .string(groupId)]))
     case Ask.inviteGroup:
+      // The request on the link pair and the invite on the contact's mailbox would tie the two for
+      // the mediator
+      if anonymity.isOn { return failed(ask.id, Self.errorMainOnly) }
+      let at = ask.args.optLong("at", fallback: 0)
+      let now = clock.currentTimeMillis
+      guard max(now, at) - min(now, at) <= Self.inviteMaxAgeMs else {
+        return failed(ask.id, Self.errorStale)
+      }
       let invited = members(of: ask.args)
-      let age = clock.currentTimeMillis - ask.args.optLong("at", fallback: 0)
       guard let groupId = ask.args.optNonEmptyString("group_id"), !invited.isEmpty,
-        age <= Self.inviteMaxAgeMs, await ops.inviteToGroup(groupId, members: invited)
+        await ops.inviteToGroup(groupId, members: invited)
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject())
     case Ask.acceptGroup:

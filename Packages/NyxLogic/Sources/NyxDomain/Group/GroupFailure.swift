@@ -47,6 +47,12 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
   case mainDeviceAway
   /// This is a linked device and the app on the main device is too old to do what it was asked.
   case mainDeviceOutdated
+  /// This is a linked device at Maximum, where only the main device invites into a group: asking it
+  /// would tie the account's devices to the contact.
+  case inviteOnMainDevice
+  /// This is a linked device and its clock and the main device's are too far apart to tell a new
+  /// request from an old one.
+  case deviceClocksDiffer
   /// This is a linked device and the main device did it, so there is no result to hand back.
   case doneOnMainDevice
   /// Navia could not pack the invite; `errorType` is the Navia error's type, never its text.
@@ -78,6 +84,8 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .resendTooSoon: "ResendTooSoon"
     case .mainDeviceAway: "MainDeviceAway"
     case .mainDeviceOutdated: "MainDeviceOutdated"
+    case .inviteOnMainDevice: "InviteOnMainDevice"
+    case .deviceClocksDiffer: "DeviceClocksDiffer"
     case .doneOnMainDevice: "DoneOnMainDevice"
     case .invitePackFailed: "InvitePackFailed"
     case .acceptPackFailed: "AcceptPackFailed"
@@ -107,6 +115,8 @@ public enum GroupFailure: Error, Sendable, Hashable, CustomStringConvertible {
     case .resendTooSoon: "The invite was sent again too soon"
     case .mainDeviceAway: "The main device did not answer"
     case .mainDeviceOutdated: "The main device does not know this request"
+    case .inviteOnMainDevice: "Only the main device invites at this level"
+    case .deviceClocksDiffer: "The clocks of the two devices differ"
     case .doneOnMainDevice: "Done on the main device"
     case .invitePackFailed(let errorType): "Failed to send invite: \(errorType)"
     case .acceptPackFailed(let errorType): "Failed to send accept: \(errorType)"

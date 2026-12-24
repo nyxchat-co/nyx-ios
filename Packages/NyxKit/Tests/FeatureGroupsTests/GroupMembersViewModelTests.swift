@@ -575,14 +575,20 @@ struct GroupMembersViewModelTests {
     #expect(vm.state.failedDids.isEmpty && vm.state.selectedDids.isEmpty)
   }
 
-  @Test("should stop at the first invite the main device cannot take, with every one still picked")
-  func mainDeviceAway() async {
+  @Test(
+    "should stop at the first invite the main device cannot take, with every one still picked",
+    arguments: [
+      (GroupFailure.mainDeviceOutdated, "main_device_outdated"),
+      (.inviteOnMainDevice, "group_invite_from_main_device"),
+      (.deviceClocksDiffer, "device_clocks_differ"),
+    ])
+  func mainDeviceAway(failure: GroupFailure, text: String) async {
     stubConversations([
       Self.directConversation("c1", Self.aliceDid, "Alice"),
       Self.directConversation("c2", Self.bobDid, "Bob"),
     ])
     groupRepository.stub {
-      $0.sendGroupInvite = { _, _, _ in .error(GroupFailure.mainDeviceOutdated.appError) }
+      $0.sendGroupInvite = { _, _, _ in .error(failure.appError) }
     }
     let vm = await loadedViewModel()
     vm.onCandidateToggled(Self.aliceDid)
@@ -592,6 +598,11 @@ struct GroupMembersViewModelTests {
 
     #expect(invites().count == 1)
     #expect(vm.state.failedDids == [Self.aliceDid, Self.bobDid])
+    guard case .actionFailed(_, let messageKey, _)? = vm.error else {
+      Issue.record("The person is told nothing")
+      return
+    }
+    #expect(messageKey == text)
   }
 
   // MARK: Fixtures

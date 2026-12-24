@@ -89,6 +89,8 @@ public struct SendGroupInviteUseCase: Sendable {
         case .taken: .doneOnMainDevice
         case .mainAway: .mainDeviceAway
         case .outdated: .mainDeviceOutdated
+        case .mainOnly: .inviteOnMainDevice
+        case .clocksDiffer: .deviceClocksDiffer
         case .refused, .invalid, .known: .unexpectedResult
         }
       return .error(failure.appError)

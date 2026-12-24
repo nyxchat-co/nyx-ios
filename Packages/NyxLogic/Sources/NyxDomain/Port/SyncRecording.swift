@@ -38,6 +38,10 @@ public protocol SyncRecording: Sendable {
   /// go. Does nothing at the other levels.
   func leaving(groupId: String, erase: Bool, heard: HeardAction?) async
 
+  /// The leaves the other devices are still to be told of. One of a group we are still in was cut
+  /// off between `leaving` and the leave itself.
+  func queuedLeaves() async throws -> [QueuedLeave]
+
   /// Our member list `envelope` of `groupId` reached a member. Queues it for the linked devices,
   /// which are no members to be sent one; only the main device does.
   func rosterSent(groupId: String, envelope: String) async
@@ -50,6 +54,20 @@ public protocol SyncRecording: Sendable {
 
   /// Sends what is queued. Called at connect, and when a ratchet session is made.
   func flush() async
+}
+
+/// A leave of `groupId` made here `at` (epoch ms) that is queued for the other devices; `erase` is
+/// what it asks the members.
+public struct QueuedLeave: Sendable, Hashable {
+  public let groupId: String
+  public let erase: Bool
+  public let at: Int64
+
+  public init(groupId: String, erase: Bool, at: Int64) {
+    self.groupId = groupId
+    self.erase = erase
+    self.at = at
+  }
 }
 
 /// What another device of ours did, as its `sent` item carries it: the `id` of the frame and when

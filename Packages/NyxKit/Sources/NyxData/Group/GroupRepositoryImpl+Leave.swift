@@ -104,7 +104,9 @@ extension GroupRepositoryImpl {
     // (database, packing, handing frames to the socket), but for the few seconds a leave at Maximum
     // waits for the other devices of the account to be told first.
     await Task {
-      await self.reportingCancellation {
+      self.leavesUnderWay.withLock { _ = $0.insert(groupId) }
+      defer { self.leavesUnderWay.withLock { _ = $0.remove(groupId) } }
+      return await self.reportingCancellation {
         do {
           return try await self.leaveAndTell(groupId: groupId, eraseMine: eraseMine, heard: heard)
         } catch let cancellation as CancellationError {
@@ -115,6 +117,20 @@ extension GroupRepositoryImpl {
         }
       }
     }.value
+  }
+
+  public func finishLeaves() async {
+    do {
+      for leave in try await sync?.queuedLeaves() ?? [] {
+        guard let joined = try await groupMemberStore.getSelfMember(groupId: leave.groupId),
+          joined.addedAt <= leave.at,
+          !leavesUnderWay.withLock({ $0.contains(leave.groupId) })
+        else { continue }
+        _ = await leaveGroup(groupId: leave.groupId, eraseMine: leave.erase)
+      }
+    } catch {
+      log.error("A leave that was cut off could not be finished: \(errorTypeName(error))")
+    }
   }
 
   /// The body of `leaveGroup`: the leave's transaction, then its closing advertise and its first

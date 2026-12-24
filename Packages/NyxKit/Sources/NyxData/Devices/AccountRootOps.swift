@@ -67,7 +67,11 @@ public struct AccountRootOps: RootOps {
     for member in members {
       let result: AppResult<GroupInvite>
       do {
-        if let chat = try await messages.findConversationByParticipantDid(member) {
+        // Whom the picker does not list here is answered as a stranger, so a request finds out no
+        // hidden chat
+        if let chat = try await messages.findConversationByParticipantDid(member),
+          chat.type == .direct, chat.status == .active, !chat.isHidden
+        {
           result = await sendInvite(
             groupId: groupId, contactPairwiseDid: member, contactName: chat.name ?? "")
         } else {

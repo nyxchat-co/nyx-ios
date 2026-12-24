@@ -42,6 +42,10 @@ struct SessionSyncRecorder: SyncRecording {
     await target().leaving(groupId: groupId, erase: erase, heard: heard)
   }
 
+  func queuedLeaves() async throws -> [QueuedLeave] {
+    try await target().queuedLeaves()
+  }
+
   func rosterSent(groupId: String, envelope: String) async {
     await target().rosterSent(groupId: groupId, envelope: envelope)
   }

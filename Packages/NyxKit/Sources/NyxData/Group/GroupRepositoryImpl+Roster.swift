@@ -465,11 +465,13 @@ extension GroupRepositoryImpl {
         }
         if try await !copyToDevices(envelope, from: ourGroupDid, root: recipientDid) { continue }
       }
+      // Queued before the first row goes: a pass that is cut off after it would owe the linked
+      // devices nothing
+      if sent == 0 { await sync?.rosterSent(groupId: groupId, envelope: envelope) }
       try await groupRosterOutboxStore.remove(groupId: groupId, recipientDid: recipientDid)
       sent += 1
     }
 
-    if sent > 0 { await sync?.rosterSent(groupId: groupId, envelope: envelope) }
     if sent < pending.count {
       log.warning("Roster reached \(sent) of \(pending.count) queued member(s)")
     }

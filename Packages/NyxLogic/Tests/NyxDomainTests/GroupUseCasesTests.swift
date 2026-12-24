@@ -180,6 +180,7 @@ struct NetworkOnlyGroupUseCasesTests {
     arguments: [
       (CodeRelayAnswer.taken, GroupFailure.doneOnMainDevice), (.mainAway, .mainDeviceAway),
       (.outdated, .mainDeviceOutdated), (.refused, .unexpectedResult),
+      (.mainOnly, .inviteOnMainDevice), (.clocksDiffer, .deviceClocksDiffer),
     ])
   func inviteFromALinkedDevice(answer: CodeRelayAnswer, failure: GroupFailure) async {
     let result = await SendGroupInviteUseCase(

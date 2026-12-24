@@ -51,6 +51,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// How long a leave waits for the other devices to be told of it first.
   static let leaveWait: Duration = .seconds(5)
+  private static let passPoll: Duration = .milliseconds(20)
 
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
   /// the scope does not narrow it.
@@ -162,9 +163,13 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
     guard await routes.perConversation() else { return }
     do {
+      // One queued by a leave that was cut off is replaced
+      try await dropLeaves(of: groupId)
       try await queueLeave(groupId: groupId, erase: erase, heard: heard)
       _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
-        await pass(.conversation(groupId))
+        await flush(.conversation(groupId))
+        // A pass that was running took the request over
+        while state.withLock({ $0.running }) { try await Task.sleep(for: Self.passPoll) }
       }
     } catch {
       log.warning("The other devices were not told of a leave: \(errorTypeName(error))")
@@ -180,15 +185,34 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Drops the leaves of `groupId` that did not go: the mailbox they would have gone on closes with
   /// the group.
   private func dropLeaves(of groupId: String) async throws {
-    for device in try await devices.ownDevices() {
-      let rows = try await store.pending(deviceId: device.id).filter { row in
-        guard row.conversationId == groupId, case .sent(_, let inner) = decode(row) else {
-          return false
-        }
-        return inner.optString("type") == DIDCommType.groupLeave.rawValue
-      }
-      try await store.remove(ids: rows.compactMap(\.id))
+    let rows = try await leaveRows().filter { $0.conversationId == groupId }
+    try await store.remove(ids: rows.compactMap(\.row.id))
+  }
+
+  public func queuedLeaves() async throws -> [QueuedLeave] {
+    try await leaveRows().compactMap { leave in
+      guard let body = leave.inner.optNonEmptyString("body"),
+        let erase = try? JSONObject(parsing: body).optBoolean("erase")
+      else { return nil }
+      return QueuedLeave(
+        groupId: leave.conversationId, erase: erase,
+        at: leave.inner.optLong("created_time", fallback: 0))
     }
+  }
+
+  private func leaveRows() async throws -> [(
+    row: SyncOutboxRecord, conversationId: String, inner: JSONObject
+  )] {
+    var leaves: [(SyncOutboxRecord, String, JSONObject)] = []
+    for device in try await devices.ownDevices() {
+      for row in try await store.pending(deviceId: device.id) {
+        guard case .sent(let conversation, let inner) = decode(row),
+          inner.optString("type") == DIDCommType.groupLeave.rawValue
+        else { continue }
+        leaves.append((row, conversation, inner))
+      }
+    }
+    return leaves
   }
 
   public func rosterSent(groupId: String, envelope: String) async {
