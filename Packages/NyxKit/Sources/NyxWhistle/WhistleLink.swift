@@ -880,7 +880,10 @@ final class WhistleLink: Sendable {
       ackTracker.onAckReceived(ids)
       correlator.onAck(connectionID: live.connectionId, ids: ids)
       let isAuthAck = ids.contains(authId)
-      if isAuthAck { live.setMediatorSession(MediatorDirectFrame.sessionOf(unpacked.body)) }
+      if isAuthAck {
+        live.setMediatorSession(
+          MediatorDirectFrame.sessionOf(unpacked.body, aheadMillis: live.clockAheadMillis))
+      }
       return isAuthAck
     case MediatorPlaintext.typeNack:
       let nack = MediatorDirectFrame.nackOf(unpacked.body)

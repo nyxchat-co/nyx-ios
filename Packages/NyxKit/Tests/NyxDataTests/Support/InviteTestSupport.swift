@@ -543,6 +543,7 @@ final class InviteHarness: Sendable {
     mailboxes: MailboxFlows? = nil,
     mailboxCloser: (any MailboxClosing)? = nil,
     newContactRings: (any NewContactRings)? = nil,
+    payFunding: (any PayFunding)? = nil,
     bringUpMainSocket: @escaping @Sendable () async -> Void = {}
   ) -> InviteRepositoryImpl {
     let db = db
@@ -560,7 +561,7 @@ final class InviteHarness: Sendable {
       clock: messages.wallClock,
       newID: WireLimits.newID, randomBytes: { try SecureRandom.bytes(count: $0) },
       log: logs.log(.contacts), flowLog: flowLogs.log(.contacts), mailboxes: mailboxes,
-      mailboxCloser: mailboxCloser, newContactRings: newContactRings,
+      mailboxCloser: mailboxCloser, newContactRings: newContactRings, payFunding: payFunding,
       bringUpMainSocket: bringUpMainSocket)
   }
 

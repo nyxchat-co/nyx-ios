@@ -132,4 +132,23 @@ struct PayIssueReplyTests {
   func notYetDelay(draw: Int64, delay: Int64) {
     #expect(PayIssuePlanner.notYetDelay(jitter: { _ in draw }) == delay)
   }
+
+  @Test("the month is the one of the mediator's clock, whatever this phone's clock says")
+  func monthByTheMediatorsClock() {
+    let dec = PayEpoch(id: "2026-12")!
+    let january = dec.next.startMillis
+    let minute = Int64(60_000)
+    let window = PayWindow(epoch: dec, nextFromMillis: january - PayEpoch.earlyMillis)
+    for (ahead, now, month) in [
+      (Int64?.some(0), january, dec.next), (0, january - 1, dec),
+      (5 * minute, january + minute, dec), (5 * minute, january + 5 * minute, dec.next),
+      (-5 * minute, january - 5 * minute, dec.next), (nil, january, dec),
+      (0, dec.next.next.startMillis, dec),
+    ] {
+      #expect(window.at(now, aheadMillis: ahead).epoch == month, "\(ahead ?? -1) at \(now)")
+    }
+    #expect(
+      window.at(january, aheadMillis: 0).nextFromMillis
+        == dec.next.next.startMillis - PayEpoch.earlyMillis)
+  }
 }

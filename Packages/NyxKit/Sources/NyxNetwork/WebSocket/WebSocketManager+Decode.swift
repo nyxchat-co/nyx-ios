@@ -507,7 +507,8 @@ extension WebSocketManager {
       return auth.authMessageID
     }
     guard let authID, ackedIDs.contains(where: { Self.same($0, authID) }) else { return }
-    let session = MediatorDirectFrame.sessionOf(body)
+    let session = MediatorDirectFrame.sessionOf(
+      body, aheadMillis: clockOffset(of: generation).aheadMillis)
     stateLock.withLock { state in
       guard var auth = state.connectionAuth, auth.generation == generation,
         Self.same(auth.authMessageID, authID), !auth.ackSeen

@@ -74,6 +74,38 @@ extension InviteRepositoryImpl {
     return dids
   }
 
+  /// Puts the payment mark on the DID of every invite that can still be answered, when this account
+  /// has tokens: a free account that scans one has none to pay with. Nobody waits for it, and what
+  /// fails is tried again on the next connection.
+  public func markInvites() {
+    guard payFunding != nil else { return }
+    Task { await markOpenInvites() }
+  }
+
+  /// `markInvites`, awaited. It never opens Navia, so a lock ends it quietly. The mailboxes of the
+  /// maximum anonymity mode are left out: each is marked on its own link when it is made.
+  func markOpenInvites() async {
+    guard let payFunding else { return }
+    let now = clock.currentTimeMillis
+    var open: [OpenInvite] = []
+    do {
+      for entry in try await possiblyLiveIndexEntries(now: now, .openOnly) {
+        guard case .success(let pending?) = try await readPendingConnection(entry.nonce, .openOnly),
+          now <= pending.answeredUntil || pending.hasLiveAccept(now: now), !pending.declined,
+          try await mailboxes?.wire.carries(pending.myPairwiseDid) != true
+        else { continue }
+        open.append(
+          OpenInvite(
+            did: pending.myPairwiseDid, until: pending.writtenToUntil(now: now),
+            made: pending.createdAt))
+      }
+    } catch {
+      log.debug("The open invites were not read (\(errorTypeName(error)))")
+      return
+    }
+    if !open.isEmpty { await payFunding.fundInvites(open) }
+  }
+
   public func parkMerge(ourDid: String, peerDid: String, oldChatId: String) async -> Bool {
     let now = clock.currentTimeMillis
     for entry in (try? await possiblyLiveIndexEntries(now: now, .onDemand)) ?? [] {

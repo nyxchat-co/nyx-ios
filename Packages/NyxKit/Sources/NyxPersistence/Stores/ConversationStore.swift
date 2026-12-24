@@ -678,6 +678,24 @@ public struct ConversationStore: Sendable {
     }
   }
 
+  /// The ACTIVE chats and groups with traffic since `since`, blocked contacts left out, and the
+  /// PENDING direct ones made since `askedSince`, whose accept may still come; the most recent first.
+  public func getActiveConversations(since: Int64, askedSince: Int64) async throws
+    -> [ConversationRecord]
+  {
+    try await database.read { db in
+      try ConversationRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM conversations WHERE blocked = 0 AND ( \
+          type IN ('DIRECT', 'GROUP') AND status = 'ACTIVE' AND timestamp >= :since \
+          OR type = 'DIRECT' AND status = 'PENDING' AND timestamp >= :askedSince) \
+          ORDER BY timestamp DESC
+          """,
+        arguments: ["since": since, "askedSince": askedSince])
+    }
+  }
+
   /// Every ACTIVE direct chat that is not hidden, the most recently active first.
   public func getActiveDirectConversations() async throws -> [ConversationRecord] {
     try await database.read { db in

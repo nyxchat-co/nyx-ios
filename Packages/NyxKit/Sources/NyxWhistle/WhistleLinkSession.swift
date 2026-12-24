@@ -56,6 +56,8 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
       serverTime: Int64(time.now(on: clock)) * 1_000, now: clock.currentTimeMillis)
   }
 
+  var clockAheadMillis: Int64? { clockOffset.aheadMillis }
+
   func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64 {
     clockOffset.adjust(receivedAt, now: now)
   }

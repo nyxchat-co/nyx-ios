@@ -559,6 +559,23 @@ public struct MessageStore: Sendable {
     }
   }
 
+  /// When we last wrote in the chat from `ownDid`, since `since`, counting only what the mediator
+  /// took; nil for never.
+  public func lastSent(conversationId: String, from ownDid: String, since: Int64) async throws
+    -> Int64?
+  {
+    try await database.read { db in
+      try Int64.fetchOne(
+        db,
+        sql: """
+          SELECT MAX(timestamp) FROM messages WHERE conversation_id = :conversationId \
+          AND wire_sender_id = :ownDid AND status IN ('SENT', 'DELIVERED', 'READ') \
+          AND timestamp >= :since
+          """,
+        arguments: ["conversationId": conversationId, "ownDid": ownDid, "since": since])
+    }
+  }
+
   /// The messages that failed to send, the newest first, for the outbox to retry.
   ///
   /// A `CLOSED` conversation is left out: a closed whistle and a group we left take no new

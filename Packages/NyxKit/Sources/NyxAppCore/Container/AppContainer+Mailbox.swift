@@ -55,6 +55,9 @@ extension AppContainer {
         migrator: { [unowned self] in session().mailboxMigrator },
         opened: { [unowned self] in scheduleWakeRefresh() },
         issuePayTokens: { [unowned self] in await session().pay.engine.sessionOpened() },
+        followMonths: { [unowned self] turned in
+          await session().pay.engine.followMonths(turned: turned)
+        },
         closeOrphans: { [unowned self] in await session().closeOrphanMailboxes() },
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
@@ -262,6 +265,7 @@ final class MailboxMaintenance: WhistleSession {
   private let migrator: @Sendable () -> MailboxMigrator
   private let opened: @Sendable () -> Void
   private let issuePayTokens: @Sendable () async -> Void
+  private let followMonths: @Sendable (_ turned: @Sendable () -> Void) async -> Void
   private let closeOrphans: @Sendable () async -> Void
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
@@ -273,6 +277,7 @@ final class MailboxMaintenance: WhistleSession {
   private let demandWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let followWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let wakeWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+  private let monthWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let watch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let quietWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
@@ -280,6 +285,7 @@ final class MailboxMaintenance: WhistleSession {
     links: AccountLinks, scheduler: MailboxScheduler,
     migrator: @escaping @Sendable () -> MailboxMigrator, opened: @escaping @Sendable () -> Void,
     issuePayTokens: @escaping @Sendable () async -> Void,
+    followMonths: @escaping @Sendable (_ turned: @Sendable () -> Void) async -> Void,
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
@@ -293,6 +299,7 @@ final class MailboxMaintenance: WhistleSession {
     self.demand = demand
     self.renewMarks = renewMarks
     self.issuePayTokens = issuePayTokens
+    self.followMonths = followMonths
     self.closeOrphans = closeOrphans
     self.links = links
     self.scheduler = scheduler
@@ -323,6 +330,16 @@ final class MailboxMaintenance: WhistleSession {
     watch.withLock {
       $0?.cancel()
       $0 = task
+    }
+    let monthTask = Task { [followMonths, links, weak self] in
+      // The mailbox links that are open may not authenticate again soon
+      await followMonths { [weak self] in
+        for did in links.openMailboxes() { self?.renewMarksLater(of: did) }
+      }
+    }
+    monthWatch.withLock {
+      $0?.cancel()
+      $0 = monthTask
     }
     let quiet = links.quietMailboxes()
     let quietTask = Task { [dropUnanswered] in
@@ -396,6 +413,10 @@ final class MailboxMaintenance: WhistleSession {
       tasks.removeAll()
     }
     watch.withLock {
+      $0?.cancel()
+      $0 = nil
+    }
+    monthWatch.withLock {
       $0?.cancel()
       $0 = nil
     }
