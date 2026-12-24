@@ -212,6 +212,36 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(ackPacks == 0)
   }
 
+  @Test("a handler that meets a refused database gives its attempt back and leaves the message unACKed")
+  func refusedDatabaseKeepsTheAttempt() async throws {
+    let manager = fixture.manager()
+    manager.addMessageHandler(id: Inbound.handlerID) { _ in throw ChatsDamagedError() }
+
+    for _ in 0..<5 {
+      manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+      try await waitForIdle(manager)
+    }
+
+    #expect(fixture.journal.state(of: "m-1") == .pending)
+    #expect(fixture.journal.row(of: "m-1")?.attempts == 0)
+    #expect(ackPacks == 0)
+  }
+
+  @Test("a journal that refuses to settle a message is given its attempt back by the next replay")
+  func refusedJournalOwesTheAttempt() async throws {
+    let (manager, _) = recordingManager()
+    fixture.journal.failMarkDone(with: ChatsDamagedError())
+    manager.onInboundFrame(Inbound.delivery("delivery-1", frame("f-1", Inbound.message("m-1"))))
+    try await waitForIdle(manager)
+    #expect(ackPacks == 0)
+
+    fixture.journal.failMarkDone(with: nil)
+    await manager.replayInbox()
+
+    #expect(fixture.journal.state(of: "m-1") == .done)
+    #expect(fixture.journal.row(of: "m-1")?.attempts == 1)
+  }
+
   // MARK: - Replay
 
   @Test("a replay runs the handlers over a PENDING row and settles it DONE, unACKed")

@@ -8,7 +8,7 @@ import NyxDomain
 /// Both calls run off the main actor (`@concurrent`): opening derives six SQLCipher keys, and
 /// closing waits for a connection.
 final class SessionDatabaseLock: DatabaseLock {
-  private let open: @Sendable () async throws -> Void
+  private let open: @Sendable (Bool, @escaping @Sendable () -> Void) async throws -> Void
   private let isOpened: @Sendable () -> Bool
   private let close: @Sendable () async -> Void
 
@@ -17,7 +17,7 @@ final class SessionDatabaseLock: DatabaseLock {
   ///   - isOpened: Whether the session's graph is built.
   ///   - close: Closes the session's database for the lock.
   init(
-    open: @escaping @Sendable () async throws -> Void,
+    open: @escaping @Sendable (Bool, @escaping @Sendable () -> Void) async throws -> Void,
     isOpened: @escaping @Sendable () -> Bool,
     close: @escaping @Sendable () async -> Void
   ) {
@@ -27,8 +27,8 @@ final class SessionDatabaseLock: DatabaseLock {
   }
 
   @concurrent
-  func openForSession() async throws {
-    try await open()
+  func openForSession(mustExist: Bool, onDamaged: @escaping @Sendable () -> Void) async throws {
+    try await open(mustExist, onDamaged)
   }
 
   @concurrent

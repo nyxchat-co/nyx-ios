@@ -433,6 +433,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case chatTimerSetUnknown = "chat_timer_set_unknown"
   case chatTimerSetYou = "chat_timer_set_you"
   case chatUnknownUser = "chat_unknown_user"
+  case chatsDamaged = "chats_damaged"
+  case chatsDamagedTitle = "chats_damaged_title"
   case chatsEmptySubtitle = "chats_empty_subtitle"
   case chatsEmptyTitle = "chats_empty_title"
   case chatsScreenTitle = "chats_screen_title"
