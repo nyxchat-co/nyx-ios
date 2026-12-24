@@ -48,6 +48,17 @@ public enum AppLanguage: String, CaseIterable, Sendable {
     }
   }
 
+  /// Whether titles are drawn with the negative letter spacing of the type tokens. Arabic joins its
+  /// letters and the brand fonts have no Arabic, Persian or CJK glyphs, so the system font that
+  /// draws them comes out wider than the tight spacing measured and a last letter wraps onto its
+  /// own line; those scripts get no spacing. Android's `Locale.isTracked` is the same list.
+  public var isTracked: Bool {
+    switch self {
+    case .arabic, .persian, .japanese, .korean, .chinese: false
+    default: true
+    }
+  }
+
   /// The locale of the language, for its plural rules and for formatting dates and numbers.
   public var locale: Locale { Locale(identifier: rawValue) }
 }

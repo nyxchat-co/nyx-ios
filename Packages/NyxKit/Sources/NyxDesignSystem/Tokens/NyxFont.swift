@@ -1,4 +1,5 @@
 import CoreText
+import NyxL10n
 import SwiftUI
 import UIKit
 
@@ -231,7 +232,7 @@ private struct NyxTextStyleModifier: ViewModifier {
     let fontLineHeight = NyxFont.uiFont(for: style, size: size).lineHeight
     content
       .font(NyxFont.font(for: style, size: size))
-      .tracking(style.letterSpacing * point)
+      .tracking(L10n.language.isTracked ? style.letterSpacing * point : 0)
       .lineSpacing(max(0, style.lineHeight * point - fontLineHeight))
   }
 }

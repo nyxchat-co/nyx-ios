@@ -36517,13 +36517,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ضبط %1$@ الرسائل لتختفي بعد %2$@."
+            "value" : "ضبط %1$@ اختفاء الرسائل: %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ hat festgelegt, dass Nachrichten nach %2$@ verschwinden."
+            "value" : "%1$@ hat verschwindende Nachrichten auf %2$@ festgelegt."
           }
         },
         "en" : {
@@ -36577,13 +36577,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ настроил(а) исчезновение сообщений через %2$@."
+            "value" : "%1$@ настроил(а) исчезновение сообщений: %2$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ je podesio/la da poruke nestaju posle %2$@."
+            "value" : "%1$@ je podesio/la nestajanje poruka: %2$@."
           }
         },
         "zh-Hans" : {
@@ -36600,13 +36600,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أصبحت الرسائل تختفي الآن بعد %1$@."
+            "value" : "أصبح اختفاء الرسائل مضبوطًا الآن: %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nachrichten verschwinden jetzt nach %1$@."
+            "value" : "Verschwindende Nachrichten sind jetzt auf %1$@ festgelegt."
           }
         },
         "en" : {
@@ -36660,13 +36660,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Теперь сообщения исчезают через %1$@."
+            "value" : "Исчезновение сообщений теперь настроено: %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poruke sada nestaju posle %1$@."
+            "value" : "Nestajanje poruka je sada podešeno: %1$@."
           }
         },
         "zh-Hans" : {
@@ -36683,13 +36683,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لقد ضبطت الرسائل لتختفي بعد %1$@."
+            "value" : "لقد ضبطت اختفاء الرسائل: %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du hast festgelegt, dass Nachrichten nach %1$@ verschwinden."
+            "value" : "Du hast verschwindende Nachrichten auf %1$@ festgelegt."
           }
         },
         "en" : {
@@ -36743,13 +36743,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Вы настроили исчезновение сообщений через %1$@."
+            "value" : "Вы настроили исчезновение сообщений: %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Podesili ste da poruke nestaju posle %1$@."
+            "value" : "Podesili ste nestajanje poruka: %1$@."
           }
         },
         "zh-Hans" : {
@@ -73101,7 +73101,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "ساعتان"
+                  "value" : "ساعتين"
                 }
               },
               "zero" : {
@@ -73388,7 +73388,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "دقيقتان"
+                  "value" : "دقيقتين"
                 }
               },
               "zero" : {
@@ -73592,7 +73592,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld минута"
+                  "value" : "%lld минуту"
                 }
               },
               "other" : {
@@ -73616,7 +73616,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld minuta"
+                  "value" : "%lld minutu"
                 }
               },
               "other" : {
@@ -73675,7 +73675,7 @@
               "two" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "ثانيتان"
+                  "value" : "ثانيتين"
                 }
               },
               "zero" : {
@@ -73879,7 +73879,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld секунда"
+                  "value" : "%lld секунду"
                 }
               },
               "other" : {
@@ -73903,7 +73903,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sekunda"
+                  "value" : "%lld sekundu"
                 }
               },
               "other" : {
@@ -91204,7 +91204,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Если вы не сможете разблокировать Nyx в течение %1$@ (потерянная зарядка, больница, поездка без телефона), всё содержимое Nyx на этом телефоне будет стёрто безвозвратно. Сначала сделайте резервную копию, если хотите иметь возможность восстановить данные."
+            "value" : "Срок: %1$@. Если вы не сможете разблокировать Nyx за это время (потерянная зарядка, больница, поездка без телефона), всё содержимое Nyx на этом телефоне будет стёрто безвозвратно. Сначала сделайте резервную копию, если хотите иметь возможность восстановить данные."
           }
         },
         "sr-Latn" : {
@@ -115075,13 +115075,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сообщения и медиафайлы старше %1$@ будут удалены с этого телефона сейчас, а затем примерно раз в день."
+            "value" : "Сообщения и медиафайлы старше выбранного срока (%1$@) будут удалены с этого телефона сейчас, а затем примерно раз в день."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poruke i mediji stariji od %1$@ biće uklonjeni sa ovog telefona odmah, a zatim otprilike jednom dnevno."
+            "value" : "Poruke i mediji stariji od izabranog roka (%1$@) biće uklonjeni sa ovog telefona odmah, a zatim otprilike jednom dnevno."
           }
         },
         "zh-Hans" : {
@@ -115158,13 +115158,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Удалить сообщения старше %1$@?"
+            "value" : "Удалить сообщения старше выбранного срока (%1$@)?"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Obrisati poruke starije od %1$@?"
+            "value" : "Obrisati poruke starije od izabranog roka (%1$@)?"
           }
         },
         "zh-Hans" : {
@@ -116653,13 +116653,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Медиафайлы старше %1$@ будут удалены с этого телефона. Сообщения останутся. Полученный элемент можно скачать снова, только пока он доступен, то есть менее 30 дней после отправки."
+            "value" : "Медиафайлы старше выбранного срока (%1$@) будут удалены с этого телефона. Сообщения останутся. Полученный элемент можно скачать снова, только пока он доступен, то есть менее 30 дней после отправки."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mediji stariji od %1$@ biće obrisani sa ovog telefona. Poruke ostaju. Primljena stavka može se ponovo preuzeti samo dok je još dostupna, manje od 30 dana nakon slanja."
+            "value" : "Mediji stariji od izabranog roka (%1$@) biće obrisani sa ovog telefona. Poruke ostaju. Primljena stavka može se ponovo preuzeti samo dok je još dostupna, manje od 30 dana nakon slanja."
           }
         },
         "zh-Hans" : {
