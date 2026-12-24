@@ -50,6 +50,15 @@ public struct ContactStore: Sendable {
     }
   }
 
+  /// The contact `contactId` is reached at `did` now.
+  public func setDid(contactId: String, did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE contacts SET did = :did WHERE id = :contactId",
+        arguments: ["did": did, "contactId": contactId])
+    }
+  }
+
   /// Deletes the row with `contact`'s id.
   public func deleteContact(_ contact: ContactRecord) async throws {
     try await database.write { db in _ = try contact.delete(db) }

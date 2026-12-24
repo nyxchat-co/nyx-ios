@@ -48,7 +48,7 @@ struct ScanVerificationUseCasesTests {
     let set = try #require(KnownTags(bytes: [UInt8](repeating: 1, count: KnownTags.byteCount)))
     invites.stub { $0.fetchKnownTags = { _, _, _ in set } }
     verification.stub {
-      $0.recognise = { _, _, _, _ in KnownChat(conversationId: "chat", contactName: "Sara") }
+      $0.recognise = { _, _, _ in KnownChat(conversationId: "chat", contactName: "Sara") }
     }
 
     let chat = try await recognise(codeDid: "did:code", nonce: "n", via: "did:scan")
@@ -60,7 +60,7 @@ struct ScanVerificationUseCasesTests {
       ])
     #expect(
       verification.calls == [
-        .recognise(codeDid: "did:code", nonce: "n", excluding: nil, includingBlocked: true)
+        .recognise(codeDid: "did:code", nonce: "n")
       ])
   }
 
@@ -73,7 +73,7 @@ struct ScanVerificationUseCasesTests {
       $0.fetchKnownTags = { _, _, _ in set }
     }
     verification.stub {
-      $0.recognise = { _, _, _, _ in KnownChat(conversationId: "chat", contactName: "Sara") }
+      $0.recognise = { _, _, _ in KnownChat(conversationId: "chat", contactName: "Sara") }
     }
 
     #expect(try await recognise(codeDid: "did:code", nonce: "n", via: "did:scan") == nil)

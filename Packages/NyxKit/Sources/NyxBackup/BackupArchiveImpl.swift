@@ -277,12 +277,12 @@ extension BackupArchiveImpl: ContactRowSource {
     }
   }
 
-  public func file(_ rows: [ContactRow]) async -> [String] {
+  public func file(_ rows: [ContactRow]) async -> FiledChats {
     do {
       return try await importer.fileContacts(rows)
     } catch {
       log.warning("A contact item could not be filed: \(errorTypeName(error))")
-      return []
+      return FiledChats()
     }
   }
 }

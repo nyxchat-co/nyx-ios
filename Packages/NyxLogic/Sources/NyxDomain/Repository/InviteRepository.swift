@@ -138,12 +138,12 @@ public protocol InviteRepository: Sendable {
   func deletePendingConnection(nonce: String) async -> Result<Void, any Error>
 
   /// Keeps on the pending record of the accept that made the chat of `ourDid` and `peerDid` that
-  /// this chat folds into `oldChatId`, for a `contact-merge` that came before the chat was
-  /// active. The accept does the fold once the chat is active. Not taken under the accept's lock:
+  /// this chat folds into `oldChatId`, or with `mends` that the old chat goes on with its DIDs, for
+  /// a `contact-merge` that came before the chat was active. The accept does the fold once the chat is active. Not taken under the accept's lock:
   /// the frame is handled while the accept waits for the mediator.
   ///
   /// - Returns: whether an accept of that peer on that DID is recorded and the merge was kept.
-  func parkMerge(ourDid: String, peerDid: String, oldChatId: String) async -> Bool
+  func parkMerge(ourDid: String, peerDid: String, oldChatId: String, mends: Bool) async -> Bool
 
   /// The pairwise DID of every pending connection this device offered that has not expired (the
   /// QR codes a scanner may still answer with an INVITE), and of every one whose recorded accept

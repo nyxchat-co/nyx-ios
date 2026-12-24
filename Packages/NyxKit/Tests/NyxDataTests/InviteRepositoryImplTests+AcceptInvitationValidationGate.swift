@@ -54,7 +54,8 @@ extension InviteRepositoryImplTests {
     let body = try acceptBody()
     #expect(InviteVerificationBody.parseShown(.object(body)))
     #expect(
-      harness.contactVerification.calls == [.activateShownInvite(conversationId: conversationId)])
+      harness.contactVerification.calls.contains(
+        .activateShownInvite(conversationId: conversationId)))
     #expect(harness.plainStatusUpdates == 0)
   }
 
@@ -70,7 +71,6 @@ extension InviteRepositoryImplTests {
     }
     let body = try acceptBody()
     #expect(!body.has("shown"))
-    #expect(harness.contactVerification.calls.isEmpty)
     #expect(harness.plainStatusUpdates == 1)
   }
 

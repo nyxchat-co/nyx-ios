@@ -548,20 +548,15 @@ struct ProcessInviteAcceptUseCaseTests {
   )
   func recognisedAcceptMerges() async throws {
     givenPendingConversationBecomesActive()
-    verification.stub { stubs in
-      stubs.recognise = { _, _, _, _ in KnownChat(conversationId: "old-chat", contactName: "Sara") }
-    }
+    verification.stub { $0.foldIntoKnown = { _ in "old-chat" } }
 
     let result = try await useCase(inviteAccept(pair: Self.pair, known: Self.known))
 
     #expect(result == .success(conversationId: "old-chat", senderName: "Bojana"))
     #expect(
       verification.calls.contains(
-        .recognise(
-          codeDid: Self.peerDid, nonce: Self.nonce, excluding: Self.conversationId,
-          includingBlocked: false)))
-    #expect(
-      verification.calls.contains(.mergeChats(keeping: "old-chat", folding: Self.conversationId)))
+        .foldIntoKnown(
+          conversationId: Self.conversationId, codeDid: Self.peerDid, nonce: Self.nonce)))
   }
 
   @Test("a redelivered accept whose row is already active still makes its merge")
@@ -574,40 +569,27 @@ struct ProcessInviteAcceptUseCaseTests {
       unreadCount: 0,
       isPinned: false, createdAt: 0, updatedAt: 0, type: .direct, status: .active, avatarUrl: nil)
     messageRepository.stub { $0.findConversationByParticipantDid = { _ in active } }
-    verification.stub { stubs in
-      stubs.recognise = { _, _, _, _ in KnownChat(conversationId: "old-chat", contactName: "Sara") }
-    }
+    verification.stub { $0.foldIntoKnown = { _ in "old-chat" } }
 
     let result = try await useCase(inviteAccept(known: Self.known))
 
     #expect(result == .success(conversationId: "old-chat", senderName: "Bojana"))
     #expect(
-      verification.calls.contains(.mergeChats(keeping: "old-chat", folding: Self.conversationId)))
+      verification.calls.contains(
+        .foldIntoKnown(
+          conversationId: Self.conversationId, codeDid: Self.peerDid, nonce: Self.nonce)))
   }
 
   @Test("an accept with no known set, or one that names no chat, merges nothing")
   func unrecognisedAcceptKeepsItsChat() async throws {
     givenPendingConversationBecomesActive()
 
-    let plain = try await useCase(inviteAccept(pair: Self.pair))
     let stranger = try await useCase(inviteAccept(pair: Self.pair, known: Self.known))
+    verification.stub { $0.foldIntoKnown = { _ in "old-chat" } }
+    let plain = try await useCase(inviteAccept(pair: Self.pair))
 
-    #expect(plain == .success(conversationId: Self.conversationId, senderName: "Bojana"))
-    #expect(stranger == plain)
-    #expect(!verification.calls.contains { if case .mergeChats = $0 { true } else { false } })
-  }
-
-  @Test("a merge that was not done leaves the new chat as it is")
-  func failedMergeKeepsTheNewChat() async throws {
-    givenPendingConversationBecomesActive()
-    verification.stub { stubs in
-      stubs.recognise = { _, _, _, _ in KnownChat(conversationId: "old-chat", contactName: "Sara") }
-      stubs.mergeChats = { _, _ in false }
-    }
-
-    let result = try await useCase(inviteAccept(known: Self.known))
-
-    #expect(result == .success(conversationId: Self.conversationId, senderName: "Bojana"))
+    #expect(stranger == .success(conversationId: Self.conversationId, senderName: "Bojana"))
+    #expect(plain == stranger)
   }
 }
 

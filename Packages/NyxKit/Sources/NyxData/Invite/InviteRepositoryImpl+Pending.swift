@@ -59,7 +59,9 @@ extension InviteRepositoryImpl {
     return distinctTexts(dids)
   }
 
-  public func parkMerge(ourDid: String, peerDid: String, oldChatId: String) async -> Bool {
+  public func parkMerge(ourDid: String, peerDid: String, oldChatId: String, mends: Bool) async
+    -> Bool
+  {
     let now = clock.currentTimeMillis
     for entry in (try? await possiblyLiveIndexEntries(now: now, .onDemand)) ?? [] {
       guard case .success(let record) = (try? await readPendingConnection(entry.nonce, .onDemand)),
@@ -67,6 +69,7 @@ extension InviteRepositoryImpl {
         pending.acceptedSenderDid == peerDid
       else { continue }
       pending.mergeInto = oldChatId
+      pending.mergeMends = mends
       let stored = try? await update(
         entry.nonce, value: Self.serializePendingConnection(pending), .onDemand)
       if case .success? = stored { return true }
@@ -81,10 +84,10 @@ extension InviteRepositoryImpl {
     -> String
   {
     guard case .success(let record) = try await readPendingConnection(nonce, mode),
-      let oldChatId = record?.mergeInto
+      let pending = record, let oldChatId = pending.mergeInto
     else { return conversationId }
-    return try await contactVerification.foldInto(folding: conversationId, keeping: oldChatId)
-      ?? conversationId
+    return try await contactVerification.foldInto(
+      folding: conversationId, keeping: oldChatId, mends: pending.mergeMends) ?? conversationId
   }
 
   /// The QR codes this device still shows and never exported. A `contact-confirm` proves that its
@@ -446,7 +449,8 @@ extension InviteRepositoryImpl {
       requestNote: Self.nilIfBlank(json.optString(Self.fieldRequestNote)),
       declined: json.optBoolean(Self.fieldDeclined, fallback: false),
       pairSecret: Self.nilIfBlank(json.optString(Self.fieldPairSecret)),
-      mergeInto: Self.nilIfBlank(json.optString(Self.fieldMergeInto)))
+      mergeInto: Self.nilIfBlank(json.optString(Self.fieldMergeInto)),
+      mergeMends: json.optBoolean(Self.fieldMergeMends, fallback: false))
   }
 
   /// The stored form of `pending`, as `parsePendingConnection` reads it back.
@@ -473,6 +477,7 @@ extension InviteRepositoryImpl {
     if pending.declined { json.put(fieldDeclined, true) }
     if let pairSecret = pending.pairSecret { json.put(fieldPairSecret, pairSecret) }
     if let mergeInto = pending.mergeInto { json.put(fieldMergeInto, mergeInto) }
+    if pending.mergeMends { json.put(fieldMergeMends, true) }
     return text(of: json)
   }
 

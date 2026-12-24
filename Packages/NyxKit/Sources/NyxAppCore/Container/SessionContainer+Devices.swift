@@ -232,6 +232,10 @@ extension SessionContainer {
         deviceReady: { [unowned self] in await linkDeviceUseCase.deviceReady($0) },
         left: { [unowned self] in await unlinkDeviceUseCase.left(ownDeviceId: $0) },
         contacts: app.backupArchiveImpl,
+        bringBack: { [unowned self] chat in
+          (try? await messageRepository.mendDirectConversation(
+            chat.fresh, into: chat.kept, contactRestored: false, alongside: {})) ?? false
+        },
         contactsFiled: { [unowned self] in
           // The new chats get a DID of this device each, as the chats of the snapshot did
           let limit =

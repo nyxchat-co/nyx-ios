@@ -86,12 +86,33 @@ final class BackupHistoryTests {
 
     let filed = try await linked.importer().fileContacts([direct, group])
 
-    #expect(filed == ["c-direct"])
+    #expect(filed.filed == ["c-direct"] && filed.broughtBack.isEmpty)
     #expect(try await ids(linked, "contacts") == ["contact-bob"])
     #expect(try await ids(linked, "conversations") == ["c-direct", "c-group"])
     let chat = try await linked.dump("conversations").first { $0["id"] == .text("c-direct") }
     #expect(chat?["pair_secret"] == RowValue.null && chat?["draft_text"] == RowValue.null)
     #expect(try await linked.count("group_members") == 0)
+  }
+
+  @Test("a chat the device holds is brought back when the main device names it with two new DIDs")
+  func broughtBackChat() async throws {
+    try await Seed.populate(main, whistle: false)
+    let before = try #require(await main.exporter().contactRow(of: "c-direct"))
+    _ = try await linked.importer().fileContacts([before])
+    try await main.backupDatabase.write { session in
+      try session.execute(
+        "UPDATE conversations SET participants = ? WHERE id = 'c-direct'",
+        [BackupKit.participants("did:new-me", "did:new-bob")])
+    }
+    let after = try #require(await main.exporter().contactRow(of: "c-direct"))
+
+    let first = try await linked.importer().fileContacts([before, after])
+    let again = try await linked.importer().fileContacts([after])
+
+    #expect(first.filed.isEmpty && first.broughtBack.map(\.kept) == ["c-direct"])
+    #expect(again == first)
+    let fresh = try #require(first.broughtBack.first?.fresh)
+    #expect(Set(try await ids(linked, "conversations")) == ["c-direct", fresh])
   }
 
   @Test(

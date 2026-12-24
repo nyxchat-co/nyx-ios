@@ -18,7 +18,8 @@ import NyxFoundation
 ///   device from verifying with its own link.
 /// - Tag: HMAC-SHA256 keyed with the chat's 32-byte pair secret over a context string, the code's
 ///   DID and the code's nonce (UTF-8, `0x00` between), the first `tagBytes` bytes. Only the other
-///   end of the chat holds the secret, so only it can tell the tag from a random one.
+///   end of the chat holds the secret, so only it can tell the tag from a random one. One context
+///   names a chat that works, the other a chat its owner can bring back with this code.
 /// - Confirm proof: HMAC-SHA256 keyed with the code's nonce over a context string, `pair_fp` and the
 ///   code's DID (UTF-8). It is sent in the chat by the contact who read a code in person, and the
 ///   device that displayed the code checks it against the codes it still shows, never exported.
@@ -42,6 +43,7 @@ public enum ContactFingerprint {
 
   private static let fpContext = "NyxContact/v1"
   private static let knownContext = "nyx-known/3"
+  private static let mendContext = "nyx-known/4"
   private static let mergeContext = "nyx-merge/1"
   private static let confirmContext = "nyx-confirm/v1"
   private static let linkVersion: UInt8 = 0x01
@@ -79,8 +81,20 @@ public enum ContactFingerprint {
   /// The recognition tag of the chat that holds `pair` for the code of `codeDid` and `nonce`: the
   /// first `tagBytes` bytes of the HMAC.
   public static func knownTag(pair: [UInt8], codeDid: String, nonce: String) -> [UInt8] {
+    tag(knownContext, pair, codeDid, nonce)
+  }
+
+  /// The tag that says its sender can bring back the chat that holds `pair` with the code of
+  /// `codeDid` and `nonce`.
+  public static func mendTag(pair: [UInt8], codeDid: String, nonce: String) -> [UInt8] {
+    tag(mendContext, pair, codeDid, nonce)
+  }
+
+  private static func tag(
+    _ context: String, _ pair: [UInt8], _ codeDid: String, _ nonce: String
+  ) -> [UInt8] {
     var mac = HMAC<SHA256>(key: SymmetricKey(data: pair))
-    mac.update(data: Data(knownContext.utf8))
+    mac.update(data: Data(context.utf8))
     mac.update(data: Data([0]))
     mac.update(data: Data(codeDid.utf8))
     mac.update(data: Data([0]))

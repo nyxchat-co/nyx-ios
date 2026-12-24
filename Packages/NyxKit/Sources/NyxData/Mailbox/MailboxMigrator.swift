@@ -670,6 +670,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       peerDids = (try? await groupMemberStore.getOtherMemberDids(groupId: group.id)) ?? []
       isGroup = true
     } else if let chat = try? await chat(conversationId) {
+      let own = chat.conversation.participants.first(where: \.isCurrentUser)?.userId
+      guard own == move.old || own == move.new else {
+        // A chat brought back by a new invite went on with other DIDs, and the move is over
+        await undo(move, conversationId: conversationId)
+        return
+      }
       peerDids = [chat.peerDid]
       isGroup = false
     } else {

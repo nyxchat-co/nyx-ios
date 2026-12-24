@@ -193,8 +193,16 @@ public final class SessionContainer: Sendable {
         advertiser: app.mediatorAuthAdvertiser, naviaManager: app.naviaManager,
         folding: messageRepository,
         shownCodes: { [unowned self] in await inviteRepository.shownCodes() },
-        parkMerge: { [unowned self] ours, peer, old in
-          await inviteRepository.parkMerge(ourDid: ours, peerDid: peer, oldChatId: old)
+        parkMerge: { [unowned self] ours, peer, old, mends in
+          await inviteRepository.parkMerge(
+            ourDid: ours, peerDid: peer, oldChatId: old, mends: mends)
+        },
+        sessionCount: { [ratchetStore] ours, peer in
+          try await ratchetStore.sessionCount(ourDid: ours, peerDid: peer)
+        },
+        mended: { [unowned self] conversationId, ours, peer in
+          try? await ratchetService.oweResend(ourDid: ours, peerDid: peer)
+          await contactSync.contactActive(conversationId: conversationId)
         })
     }
   }

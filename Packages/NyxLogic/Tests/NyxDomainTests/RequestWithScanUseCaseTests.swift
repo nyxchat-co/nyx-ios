@@ -65,7 +65,7 @@ struct RequestWithScanUseCaseTests {
     let set = try #require(KnownTags(bytes: [UInt8](repeating: 1, count: KnownTags.byteCount)))
     invites.stub { $0.fetchKnownTags = { _, _, _ in set } }
     verification.stub {
-      $0.recognise = { _, _, _, _ in KnownChat(conversationId: "chat", contactName: "Ana") }
+      $0.recognise = { _, _, _ in KnownChat(conversationId: "chat", contactName: "Ana") }
     }
 
     #expect(await useCase()(Self.qr, ownName: "Sara") == .known)

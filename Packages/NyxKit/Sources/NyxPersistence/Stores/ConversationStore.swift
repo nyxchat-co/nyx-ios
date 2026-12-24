@@ -367,6 +367,30 @@ public struct ConversationStore: Sendable {
       ["conversationId": conversationId, "participants": participants])
   }
 
+  /// `conversationId` goes on as the chat `fresh`: with these `participants`, and with the pair
+  /// secret, the verification and the mailbox of `fresh`. Without a new secret it keeps its own.
+  public func takePairing(
+    conversationId: String, participants: String, of fresh: ConversationRecord
+  ) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE conversations SET participants = :participants, \
+          pair_secret = COALESCE(:pair, pair_secret), verified_via = :via, verified_at = :at \
+          WHERE id = :conversationId
+          """,
+        arguments: [
+          "conversationId": conversationId, "participants": participants, "pair": fresh.pairSecret,
+          "via": fresh.verifiedVia, "at": fresh.verifiedAt,
+        ])
+      for did in ConversationMapper.currentUserIds(fresh.participants) {
+        try db.execute(
+          sql: "UPDATE mailboxes SET conversation = :conversationId WHERE did = :did",
+          arguments: ["conversationId": conversationId, "did": did])
+      }
+    }
+  }
+
   /// Adds one to the unread count of `conversationId` in one statement, so two messages that land
   /// at once both count. `mentionsUs` says whether the message mentions us: the first unread
   /// message of a cycle sets the mention mark to that, a later one can only raise it.
