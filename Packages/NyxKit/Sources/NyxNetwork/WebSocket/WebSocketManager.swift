@@ -232,6 +232,9 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// Ratchet frames settled without a handler (duplicates, stale frames, refusals), counted and
   /// logged by `admit(_:candidate:)`.
   let ratchetDropped = OSAllocatedUnfairLock(initialState: 0)
+  /// The rows whose spent attempt a refusing database did not take back, given back first by the
+  /// next replay.
+  let unreleasedAttempts = OSAllocatedUnfairLock(initialState: Set<String>())
 
   /// Guards `State`. Held only for plain reads and writes, never across a suspension point. The
   /// socket's calls made under it only enqueue work.

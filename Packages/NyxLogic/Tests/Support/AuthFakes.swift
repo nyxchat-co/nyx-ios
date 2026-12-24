@@ -223,6 +223,8 @@ public final class RecordingDatabaseLock: DatabaseLock {
   }
 
   private let state = FakeState<Call, Stubs>(Stubs())
+  private let damageReport = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+  private let required = OSAllocatedUnfairLock<[Bool]>(initialState: [])
 
   public init() {}
 
@@ -230,7 +232,17 @@ public final class RecordingDatabaseLock: DatabaseLock {
 
   public func stub(_ update: (inout Stubs) -> Void) { state.stub(update) }
 
-  public func openForSession() async throws {
+  /// The `mustExist` of each open, oldest first.
+  public var mustExist: [Bool] { required.withLock { $0 } }
+
+  /// What a query of the open database does when it meets a damaged page: tells the session.
+  public func damage() { damageReport.withLock { $0 }?() }
+
+  public func openForSession(mustExist: Bool, onDamaged: @escaping @Sendable () -> Void)
+    async throws
+  {
+    required.withLock { $0.append(mustExist) }
+    damageReport.withLock { $0 = onDamaged }
     try await state.record(.openForSession, \.openForSession)()
   }
 

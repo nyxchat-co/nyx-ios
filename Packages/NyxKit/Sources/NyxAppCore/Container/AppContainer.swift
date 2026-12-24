@@ -130,7 +130,9 @@ public final class AppContainer: Sendable {
   var sessionDatabaseLock: SessionDatabaseLock {
     single {
       SessionDatabaseLock(
-        open: { [unowned self] in try await session().database.openForSession() },
+        open: { [unowned self] mustExist, onDamaged in
+          try await session().database.openForSession(mustExist: mustExist, onDamaged: onDamaged)
+        },
         isOpened: { [unowned self] in isSessionOpened },
         close: { [unowned self] in await session().database.closeForLock() })
     }

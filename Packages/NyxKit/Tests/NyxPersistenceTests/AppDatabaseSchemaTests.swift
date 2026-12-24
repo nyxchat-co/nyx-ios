@@ -58,7 +58,6 @@ struct AppDatabaseSchemaTests {
       name: "a file with tables and user_version 0", version: 0,
       sql: ["CREATE TABLE contacts (id TEXT NOT NULL PRIMARY KEY)"])
 
-    static let all = [migrator, newer, roomVersion, versionOnly, schemaOnly]
   }
 
   @Test("a new database is at the app's version, with the schema's tables")
@@ -94,14 +93,27 @@ struct AppDatabaseSchemaTests {
     #expect(try contents(of: directory.databaseURL) == before)
   }
 
+  @Test("a database of a newer version is refused for an update and left as it was")
+  func newerVersionIsLeftAlone() throws {
+    let directory = try TestDirectory()
+    try plant(.newer, in: directory)
+    let before = try contents(of: directory.databaseURL)
+
+    #expect(throws: ChatsUnreadableError()) { try openDatabase(in: directory) }
+
+    #expect(try contents(of: directory.databaseURL) == before)
+    #expect(try storedVersion(in: directory) == Planted.newer.version)
+  }
+
   @Test(
-    "a database no migration leads from is refused and left as it was", arguments: Planted.all)
-  func unknownVersionIsLeftAlone(planted: Planted) throws {
+    "a database that is not newer and no migration leads from is refused as damaged, and left as it was",
+    arguments: [Planted.migrator, .roomVersion, .versionOnly, .schemaOnly])
+  func otherUnknownVersionIsLeftAlone(planted: Planted) throws {
     let directory = try TestDirectory()
     try plant(planted, in: directory)
     let before = try contents(of: directory.databaseURL)
 
-    #expect(throws: ChatsUnreadableError()) { try openDatabase(in: directory) }
+    #expect(throws: ChatsDamagedError()) { try openDatabase(in: directory) }
 
     #expect(try contents(of: directory.databaseURL) == before)
     #expect(try storedVersion(in: directory) == planted.version)
@@ -189,11 +201,10 @@ struct AppDatabaseSchemaTests {
     let before = try contents(of: directory.databaseURL)
     #expect(before.contains { $0.contains("call-1") })
 
-    let error = #expect(throws: DatabaseError.self) {
+    #expect(throws: ChatsDamagedError()) {
       try openDatabase(in: directory, passphrase: otherPassphrase)
     }
 
-    #expect(error?.resultCode == .SQLITE_NOTADB)
     #expect(try contents(of: directory.databaseURL) == before)
   }
 

@@ -36843,6 +36843,172 @@
         }
       }
     },
+    "chats_damaged" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الملف الذي يحتوي على دردشاتك على هذا الهاتف تالف. لم يحذف Nyx أي شيء. أعد تشغيل الهاتف وأدخل PIN مرة أخرى. إذا لم ينجح ذلك وكان لديك ملف نسخة احتياطية، فأعد تثبيت Nyx واسترد الملف. إعادة التثبيت تمسح الدردشات على هذا الهاتف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Datei mit Ihren Chats auf diesem Telefon ist beschädigt. Nyx hat nichts gelöscht. Starten Sie das Telefon neu und geben Sie Ihre PIN noch einmal ein. Wenn das nicht hilft und Sie eine Backup-Datei haben, installieren Sie Nyx neu und stellen Sie sie wieder her. Die Neuinstallation löscht die Chats auf diesem Telefon."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The file with your chats on this phone is damaged. Nyx has deleted nothing. Restart the phone and enter your PIN again. If that doesn't help and you have a backup file, reinstall Nyx and restore it. Reinstalling erases the chats on this phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo con tus chats en este teléfono está dañado. Nyx no ha borrado nada. Reinicia el teléfono e introduce tu PIN de nuevo. Si no funciona y tienes una copia de seguridad, reinstala Nyx y restáurala. Al reinstalar se borran los chats de este teléfono."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فایل چت‌های شما روی این گوشی آسیب دیده است. Nyx چیزی را حذف نکرده است. گوشی را دوباره راه‌اندازی کنید و PIN را دوباره وارد کنید. اگر کمک نکرد و فایل پشتیبان دارید، Nyx را دوباره نصب کنید و آن را بازیابی کنید. نصب دوباره چت‌های این گوشی را پاک می‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le fichier de vos conversations sur ce téléphone est endommagé. Nyx n'a rien supprimé. Redémarrez le téléphone et saisissez de nouveau votre PIN. Si cela ne suffit pas et que vous avez un fichier de sauvegarde, réinstallez Nyx et restaurez-le. La réinstallation efface les conversations de ce téléphone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il file con le tue chat su questo telefono è danneggiato. Nyx non ha eliminato nulla. Riavvia il telefono e inserisci di nuovo il PIN. Se non basta e hai un file di backup, reinstalla Nyx e ripristinalo. La reinstallazione cancella le chat su questo telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このスマートフォンにあるチャットのファイルが破損しています。Nyx は何も削除していません。スマートフォンを再起動し、もう一度 PIN を入力してください。それでも解決せず、バックアップファイルがある場合は、Nyx を再インストールして復元してください。再インストールすると、このスマートフォンのチャットは消去されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰의 채팅 파일이 손상되었습니다. Nyx는 아무것도 삭제하지 않았습니다. 휴대폰을 다시 시작하고 PIN을 다시 입력하세요. 그래도 안 되고 백업 파일이 있으면 Nyx를 다시 설치하고 백업을 복원하세요. 다시 설치하면 이 휴대폰의 채팅이 지워집니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O arquivo com suas conversas neste celular está danificado. O Nyx não apagou nada. Reinicie o celular e digite seu PIN de novo. Se não resolver e você tiver um arquivo de backup, reinstale o Nyx e restaure o backup. Reinstalar apaga as conversas deste celular."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Файл с вашими чатами на этом телефоне повреждён. Nyx ничего не удалил. Перезапустите телефон и снова введите PIN. Если это не поможет и у вас есть файл резервной копии, переустановите Nyx и восстановите её. Переустановка сотрёт чаты на этом телефоне."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fajl sa tvojim razgovorima na ovom telefonu je oštećen. Nyx ništa nije obrisao. Ponovo pokreni telefon i unesi PIN još jednom. Ako to ne pomogne, a imaš fajl rezervne kopije, ponovo instaliraj Nyx i vrati razgovore iz nje. Ponovna instalacija briše razgovore na ovom telefonu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台手机上保存聊天记录的文件已损坏。Nyx 没有删除任何内容。请重启手机，然后再次输入 PIN。如果仍然无效且你有备份文件，请重新安装 Nyx 并恢复备份。重新安装会清除这台手机上的聊天记录。"
+          }
+        }
+      }
+    },
+    "chats_damaged_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة دردشاتك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ihre Chats konnten nicht gelesen werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your chats could not be read"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer tus chats"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "چت‌های شما خوانده نشد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos conversations n'ont pas pu être lues"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere le tue chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャットを読み取れませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅을 읽을 수 없습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler suas conversas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать ваши чаты"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvoji razgovori nisu mogli da se pročitaju"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取你的聊天记录"
+          }
+        }
+      }
+    },
     "chats_empty_subtitle" : {
       "extractionState" : "manual",
       "localizations" : {

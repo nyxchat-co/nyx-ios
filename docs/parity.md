@@ -1346,10 +1346,16 @@ under each version, so a change to the statements without a new version fails th
 `NyxDatabase.open` brings the file to that version through `AppDatabaseSchema.apply(to:)`: a new
 file gets the schema; a file at the current version is left as it is; an older one goes through
 `AppDatabaseSchema.migrations`, each step in one transaction with its version number. A file no step
-leads from (a newer build's, one with no `user_version`) stays as it was and fails the open with
-`ChatsUnreadableError`: the login says "This version of Nyx can't open your chats" and offers the App
-Store, where Android's says the same when Room refuses the file. A file the passphrase does not open
-stays as it was too. `AppDatabaseSchemaTests` holds each case to it on encrypted files, and
+leads from stays as it was. A newer build's fails the open with `ChatsUnreadableError`: the login says
+"This version of Nyx can't open your chats" and offers the App Store, where Android's says the same
+when Room refuses the file. Any other file, one with no `user_version`, an older one with no step,
+one the passphrase does not open, a damaged first page or a file cut short, fails it with
+`ChatsDamagedError`: the login says "Your chats could not be read", with the text of Android's
+`chats_damaged`, and the file is never deleted or made again. A page that fails its check in an
+open session (`NyxDatabase.isDamage`: `SQLITE_CORRUPT` and `SQLITE_NOTADB` only, never a busy file,
+a full disk or low memory) is told to the session once, `AuthenticationStateManager` locks it, and
+the access fails with `closed`; the next PIN opens the file again and reads what is intact.
+`AppDatabaseSchemaTests` and `DamagedDatabaseTests` hold each case to it on encrypted files, and
 `SchemaUseTests` holds the sources to it:
 `NyxDatabase` opens through `AppDatabaseSchema.apply(to:)`, and no other source names `erase()`,
 `eraseDatabaseOnSchemaChange` or `dropAllDatabaseObjects`.

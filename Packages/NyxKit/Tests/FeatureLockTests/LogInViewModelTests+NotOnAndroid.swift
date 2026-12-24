@@ -80,6 +80,62 @@ extension LogInViewModelTests {
     await session.settle()
   }
 
+  @Test("should say the chats could not be read, with no session, when the file is damaged")
+  func chatsDamaged() async {
+    session.databaseLock.stub { $0.openForSession = { throw ChatsDamagedError() } }
+    let viewModel = makeViewModel()
+
+    viewModel.onPinChange("123456")
+    await advanceUntilIdle(viewModel)
+
+    #expect(viewModel.state.chatsDamaged)
+    #expect(!viewModel.state.chatsUnreadable)
+    #expect(viewModel.state.shouldResetPin)
+    #expect(!viewModel.state.loginSuccess)
+    #expect(!session.manager.isAuthenticated)
+    expectNoErrors(viewModel)
+
+    viewModel.onChatsDamagedDismissed()
+    #expect(!viewModel.state.chatsDamaged)
+    await session.settle()
+  }
+
+  @Test("should not go on to the chat list when the session locked at damage while it started")
+  func damageDuringTheStart() async {
+    let databaseLock = session.databaseLock
+    databaseLock.stub { $0.openForSession = { databaseLock.damage() } }
+    let viewModel = makeViewModel()
+
+    viewModel.onPinChange("123456")
+    await advanceUntilIdle(viewModel)
+
+    #expect(viewModel.state.chatsDamaged)
+    #expect(!viewModel.state.loginSuccess)
+
+    // The login screen that the lock brings up says it too
+    let again = makeViewModel()
+    again.onScreenAppeared()
+    #expect(again.state.chatsDamaged)
+    await session.settle()
+  }
+
+  @Test("should leave the fingerprint prompt to its button while the damage is told")
+  func noPromptAfterDamage() async {
+    getLockScreenProfileUseCase.stub(.success(profile(biometricsEnabled: true)))
+    let databaseLock = session.databaseLock
+    databaseLock.stub { $0.openForSession = { databaseLock.damage() } }
+    let viewModel = makeViewModel()
+    viewModel.start()
+    viewModel.onPinChange("123456")
+    await advanceUntilIdle(viewModel)
+
+    viewModel.loadUserData()
+    await advanceUntilIdle(viewModel)
+
+    #expect(prepareCount == 0)
+    await session.settle()
+  }
+
   @Test("should keep only the count of the digits, and check the PIN at the sixth")
   func pinLength() async {
     // Given

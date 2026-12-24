@@ -43,7 +43,8 @@ public struct LoginView: View {
       onFingerprintClicked: viewModel.requestBiometricAuthentication,
       onWrongPinModalDismissed: viewModel.onWrongPinModalDismissed,
       onUpdate: onUpdate,
-      onChatsUnreadableDismissed: viewModel.onChatsUnreadableDismissed
+      onChatsUnreadableDismissed: viewModel.onChatsUnreadableDismissed,
+      onChatsDamagedDismissed: viewModel.onChatsDamagedDismissed
     )
     // Android has no app bar here, and nothing to go back to: the login screen replaces the
     // stack.
@@ -174,6 +175,7 @@ struct LoginContent: View {
   let onWrongPinModalDismissed: () -> Void
   var onUpdate: (() -> Void)?
   var onChatsUnreadableDismissed: () -> Void = {}
+  var onChatsDamagedDismissed: () -> Void = {}
 
   var body: some View {
     if state.isLoading {
@@ -203,7 +205,7 @@ struct LoginContent: View {
             )
           }
         }
-        .modalBlur(state.showWrongPinModal || state.chatsUnreadable)
+        .modalBlur(state.showWrongPinModal || state.chatsUnreadable || state.chatsDamaged)
 
         let modal = LoginModal(state)
         InfoModal(
@@ -222,6 +224,14 @@ struct LoginContent: View {
           primaryButtonText: onUpdate == nil ? nil : L10n.string(.updateRequiredAction),
           onPrimaryClick: { onUpdate?() },
           onDismiss: onChatsUnreadableDismissed
+        )
+        InfoModal(
+          isVisible: state.chatsDamaged,
+          title: L10n.string(.chatsDamagedTitle),
+          message: L10n.string(.chatsDamaged),
+          primaryButtonText: L10n.string(.modalIUnderstand),
+          onPrimaryClick: onChatsDamagedDismissed,
+          onDismiss: onChatsDamagedDismissed
         )
       }
     }

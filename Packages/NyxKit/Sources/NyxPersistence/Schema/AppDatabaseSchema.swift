@@ -638,8 +638,9 @@ enum AppDatabaseSchema {
   ///
   /// A passphrase that does not open the file fails before this runs, when the pool opens it.
   ///
-  /// - Throws: `ChatsUnreadableError` for a database this build has no way to read, before
-  ///   anything is written; otherwise what reading the version or running a statement throws.
+  /// - Throws: `ChatsUnreadableError` for a database of a newer build, and `ChatsDamagedError` for
+  ///   any other this build has no way to read, before anything is written; otherwise what reading
+  ///   the version or running a statement throws.
   static func apply(to writer: some DatabaseWriter, migrations: [Migration] = migrations) throws {
     // On the writer's own connection: a reader opened before the schema exists would keep its
     // empty schema
@@ -660,7 +661,8 @@ enum AppDatabaseSchema {
     guard steps.last?.to == version else {
       NyxLog(.persistence).warning(
         "The database is at schema version \(stored.version), which this build cannot read")
-      throw ChatsUnreadableError()
+      // An update helps only against a newer build's file
+      throw stored.version > version ? ChatsUnreadableError() : ChatsDamagedError()
     }
     try writer.writeWithoutTransaction { db in
       // A step that rebuilds a table drops the old one, which would take the rows that refer to it

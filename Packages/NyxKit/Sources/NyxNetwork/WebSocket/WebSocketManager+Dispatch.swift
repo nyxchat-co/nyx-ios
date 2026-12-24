@@ -228,14 +228,23 @@ extension WebSocketManager {
     if await dropsForBlock(handlerJSON) { return .completed }
     let refusalsBefore = keyGate.refusalCount(.naviaOpen)
     var failed = false
+    var refused = false
     for handler in handlers {
-      if try await !runHandler(handler, handlerJSON) { failed = true }
+      do {
+        if try await !runHandler(handler, handlerJSON) { failed = true }
+      } catch is DatabaseRefused {
+        refused = true
+        break
+      }
     }
     let gateRefused = keyGate.refusalCount(.naviaOpen) != refusalsBefore
     if gateRefused {
       log.warning("Inbound message handlers met the closed key gate - message left incomplete")
     }
-    if gateRefused || generation.map({ isRetired($0, origin: origin) }) == true {
+    if refused {
+      log.warning("Inbound message handlers met a refused database - message left incomplete")
+    }
+    if gateRefused || refused || generation.map({ isRetired($0, origin: origin) }) == true {
       return .interrupted
     }
     return failed ? .failed : .completed
@@ -271,16 +280,31 @@ extension WebSocketManager {
       log.error("Inbound handler raised a stray CancellationError - continuing")
       return false
     } catch {
+      // A database that refuses its access says nothing about the message: it keeps its attempt
+      if (error as? any DatabaseRefusal)?.refusesSession == true { throw DatabaseRefused() }
       log.error("Inbound handler failed: \(errorTypeName(error))")
       return false
     }
   }
+
+  /// A handler met a database that refuses its access: the lock's close, or damage.
+  private struct DatabaseRefused: Error {}
 
   /// Settles the `PENDING` journal `row` after a run of the handlers ended as `outcome`.
   ///
   /// - Returns: True when the delivery may be ACKed: the row is `DONE`, or the attempt was the last
   ///   one and the row is `DEAD`.
   private func settle(_ row: InboxRow, _ outcome: HandlerOutcome) async throws -> Bool {
+    do {
+      return try await record(row, outcome)
+    } catch let refusal as any DatabaseRefusal where refusal.refusesSession {
+      // The journal is refused too: the attempt is owed back, and the delivery stays unACKed
+      unreleasedAttempts.withLock { _ = $0.insert(row.frameDigest) }
+      return false
+    }
+  }
+
+  private func record(_ row: InboxRow, _ outcome: HandlerOutcome) async throws -> Bool {
     let journal = inboxJournal()
     switch outcome {
     case .completed:
@@ -328,6 +352,10 @@ extension WebSocketManager {
         if handlers.isEmpty {
           self.log.debug("No message handler registered - journal replay skipped")
           return
+        }
+        for digest in self.unreleasedAttempts.withLock({ Array($0) }) {
+          _ = try await self.inboxJournal().releaseAttempt(digest)
+          self.unreleasedAttempts.withLock { _ = $0.remove(digest) }
         }
         let pending = try await self.inboxJournal().pending()
         if !pending.isEmpty {

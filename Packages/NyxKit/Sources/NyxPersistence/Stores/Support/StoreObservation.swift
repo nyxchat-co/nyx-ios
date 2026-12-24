@@ -30,6 +30,7 @@ enum StoreObservation {
   static func stream<Value: Sendable>(
     in pool: DatabasePool,
     registry: ObservationRegistry,
+    failure: @escaping @Sendable (any Error) -> any Error = { $0 },
     _ fetch: @escaping @Sendable (Database) throws -> Value
   ) -> AsyncThrowingStream<Value, any Error> {
     AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
@@ -43,7 +44,7 @@ enum StoreObservation {
           if registry.isLocked {
             continuation.finish()
           } else {
-            continuation.finish(throwing: error)
+            continuation.finish(throwing: failure(error))
           }
         },
         onChange: { value in continuation.yield(value) })
