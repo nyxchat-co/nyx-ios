@@ -247,14 +247,14 @@ public struct Conversation: Sendable, Hashable {
   /// nil for any other conversation: a direct conversation that is still `pending` is waiting for
   /// the inviter's INVITE-ACCEPT.
   ///
-  /// `PendingConnectionState.expired` once `AppConstants.Invite.pendingConnectionTTL` has passed
-  /// since the row was created: the inviter refuses an INVITE that old, so no accept is expected
+  /// `PendingConnectionState.expired` once `AppConstants.Invite.pendingRequestTTL` has passed since
+  /// the row was created: the inviter can accept no INVITE that old, so no accept is expected
   /// any more. The state is only a label. An accept that does arrive late still turns the row
   /// active, because the accept handler has no age check on purpose
   /// (`ProcessInviteAcceptUseCase`), and the row leaves this state with it.
   public func pendingConnectionState(now: Int64) -> PendingConnectionState? {
     guard type == .direct, status == .pending else { return nil }
-    return now - createdAt > AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+    return now - createdAt > AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
       ? .expired : .waiting
   }
 }
@@ -297,9 +297,9 @@ extension Conversation {
 /// The state of a connection this device asked for and the other person has not accepted:
 /// `Conversation.pendingConnectionState(now:)`.
 public enum PendingConnectionState: Sendable, Hashable, CaseIterable {
-  /// The invitation is within its lifetime; an accept may still come.
+  /// The other person can still accept.
   case waiting
-  /// The invitation outlived its lifetime without an accept.
+  /// The other person can no longer accept.
   case expired
 }
 

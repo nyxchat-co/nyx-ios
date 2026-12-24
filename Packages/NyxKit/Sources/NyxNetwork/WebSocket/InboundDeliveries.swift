@@ -20,6 +20,10 @@ public protocol InboundOrigin: Sendable {
   /// Sends the ACK of the delivery `target` names (its `delivery_id`, or the inner message id) on
   /// this socket. Returns at once.
   func ack(target: String)
+
+  /// The mediator's time `receivedAt` on the device clock, never later than `now`, by the clock
+  /// reading of this origin's own socket: no link lends its estimate to another.
+  func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64
 }
 
 /// Where a whistle link hands the queued deliveries it reads: the one inbound pipeline, so a
@@ -33,4 +37,6 @@ public protocol InboundDeliveries: Sendable {
 
 extension InboundOrigin {
   public var isMailbox: Bool { false }
+
+  public func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64 { min(receivedAt, now) }
 }

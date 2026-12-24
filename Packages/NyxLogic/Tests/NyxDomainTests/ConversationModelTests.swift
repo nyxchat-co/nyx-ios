@@ -68,7 +68,7 @@ struct ConversationModelTests {
 
   // MARK: A connection the other person has not accepted
 
-  private static let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+  private static let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
 
   private func scanned(
     _ type: ConversationType = .direct, status: ConversationStatus = .pending,
