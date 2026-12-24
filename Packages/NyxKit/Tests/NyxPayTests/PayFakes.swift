@@ -89,10 +89,12 @@ struct FixedCredentials: EntitlementSource {
 /// Unblinds any response into the tokens `payToken(1)` and `payToken(2)`.
 struct FakeBlinding: PayBlinding {
   var failsFinalize: (any Error)?
+  let batch: Int
   private let blinded = OSAllocatedUnfairLock(initialState: 0)
 
-  init(failsFinalize: (any Error)? = nil) {
+  init(failsFinalize: (any Error)? = nil, batch: Int = 2) {
     self.failsFinalize = failsFinalize
+    self.batch = batch
   }
 
   /// Every call blinds a new request, as the real blinding draws a new factor.
@@ -108,7 +110,7 @@ struct FakeBlinding: PayBlinding {
 
   func finalize(state: Data, response: Data) throws -> [Data] {
     if let failsFinalize { throw failsFinalize }
-    return [payToken(1), payToken(2)]
+    return (1...batch).map { payToken(UInt8($0)) }
   }
 }
 

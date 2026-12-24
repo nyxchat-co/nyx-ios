@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
@@ -68,25 +69,27 @@ struct PayEngineTests {
     now: Int64 = december, jitter: (@Sendable (ClosedRange<Int64>) -> Int64)? = nil,
     routing: PayMailboxRouting? = nil, renewal: PayMailboxRenewal? = nil,
     chats: [PayActiveChat] = [PayActiveChat(own: mark.did, peers: [])], hasSession: Bool = true,
-    sleep: (@Sendable (Duration) async throws -> Void)? = nil
+    sleep: (@Sendable (Duration) async throws -> Void)? = nil,
+    batch: Int = 2, clock: (@Sendable () -> Int64)? = nil
   ) -> (PayEngine, PayLapse) {
+    let clock = clock ?? { now }
     let lapse = PayLapse(preferences: preferences)
     let issuer = PayIssuer(
       store: wallet.store,
       keys: FixedKeys(document: payKeysDocument(epochs: ["2026-12", "2027-01"])),
-      blinding: FakeBlinding(), transport: PayIssueTransport(routes: { [route] }),
+      blinding: FakeBlinding(batch: batch), transport: PayIssueTransport(routes: { [route] }),
       sources: [FixedCredentials(PayCredential(kind: "code", value: "CODE-1"))],
-      preferences: preferences, nowMillis: { now })
+      preferences: preferences, nowMillis: clock)
     let funder = PayFunder(
       store: wallet.store, client: sender, routing: routing,
-      currentEpoch: { PayEpoch(unixMillis: now) })
+      currentEpoch: { PayEpoch(unixMillis: clock()) })
     let session = MediatorSession(
       nonce: "n", features: [.pay],
       pay: .init(enforce: true, epoch: "2026-12", nextFrom: "2026-12-25"))
     let engine = PayEngine(
       store: wallet.store, issuer: issuer, session: { hasSession ? session : nil }, lapse: lapse,
       funder: funder,
-      preferences: preferences, nowMillis: { now },
+      preferences: preferences, nowMillis: clock,
       sleep: sleep ?? { [sleeps] in await sleeps.record($0) },
       jitter: jitter ?? { _ in Self.renewalWait }, renewal: renewal, chats: { _ in chats })
     return (engine, lapse)
@@ -187,6 +190,23 @@ struct PayEngineTests {
     #expect(
       PayNotBefore(preferences: preferences).waitMillis(key: "2027-01", delayMillis: 0, now: 0) == 0
     )
+  }
+
+  @Test("a batch marks the chats an hour or more after it arrives")
+  func batchThenMarks() async throws {
+    let now = OSAllocatedUnfairLock(initialState: Self.december)
+    let sender = ScriptedFundSender([.answers([.ok, .ok])])
+    let (engine, _) = engine(
+      route: ScriptedRoute([Self.issued]), sender: sender, jitter: { $0.lowerBound },
+      chats: [PayActiveChat(own: "own", peers: ["peer"])],
+      sleep: { duration in now.withLock { $0 += duration.wholeMilliseconds } },
+      batch: 40, clock: { now.withLock { $0 } })
+
+    await engine.resume()
+    await waitUntil { sender.sent.count == 1 }
+
+    #expect(sender.sent.map { $0.map(\.did) } == [["own", "peer"]])
+    #expect(now.withLock { $0 } - Self.december == PayMarkHold.shortest)
   }
 
   @Test("a code redeemed during a pass leaves one batch")
@@ -350,11 +370,12 @@ struct PayEngineTests {
   @Test("resume asks for a renewal's batch at once and leaves the funding to the next session")
   func resumeDoesNotWait() async throws {
     try await holdOldBatch()
-    let (engine, _) = engine(route: ScriptedRoute([Self.issued]), now: Self.afterNextOpens)
+    let (engine, _) = engine(
+      route: ScriptedRoute([Self.issued]), now: Self.afterNextOpens, jitter: { $0.upperBound })
 
     await engine.resume()
 
-    #expect(await sleeps.values.filter { $0 > .seconds(1) }.isEmpty)
+    #expect(await sleeps.values.allSatisfy { $0 <= .milliseconds(PayEngine.monthCheck) })
     #expect(try await wallet.store.freshCount(epoch: "2026-12") == 2)
   }
 
@@ -611,14 +632,14 @@ actor SleepGate {
   private var sleeping = false
   private var opened = false
   private var began: CheckedContinuation<Void, Never>?
-  private var wake: CheckedContinuation<Void, Never>?
+  private var wakes: [CheckedContinuation<Void, Never>] = []
 
   func sleep() async {
     sleeping = true
     began?.resume()
     began = nil
     if opened { return }
-    await withCheckedContinuation { wake = $0 }
+    await withCheckedContinuation { wakes.append($0) }
   }
 
   func waitUntilSleeping() async {
@@ -628,7 +649,7 @@ actor SleepGate {
 
   func open() {
     opened = true
-    wake?.resume()
-    wake = nil
+    for wake in wakes { wake.resume() }
+    wakes = []
   }
 }

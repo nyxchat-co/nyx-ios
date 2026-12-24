@@ -393,6 +393,7 @@ public final class PayEngine: Sendable {
           catchUp()
         case .lapsed where step.epoch == current:
           lapse.set(true)
+          notBefore.hold(key: Self.lapseAskedKey, untilMillis: nowMillis() + Self.day)
           return
         case .lapsed:
           notBefore.hold(key: Self.unpaidKey(step.epoch), untilMillis: step.epoch.startMillis)
