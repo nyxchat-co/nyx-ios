@@ -76,7 +76,7 @@ extension InviteRepositoryImpl {
     do {
       for entry in try await possiblyLiveIndexEntries(now: now, .openOnly) {
         guard case .success(let pending?) = try await readPendingConnection(entry.nonce, .openOnly),
-          pending.isLive(now: now), !pending.declined,
+          now <= pending.answeredUntil || pending.hasLiveAccept(now: now), !pending.declined,
           try await mailboxes?.wire.carries(pending.myPairwiseDid) != true
         else { continue }
         open.append(OpenInvite(did: pending.myPairwiseDid, until: pending.answeredUntil))
