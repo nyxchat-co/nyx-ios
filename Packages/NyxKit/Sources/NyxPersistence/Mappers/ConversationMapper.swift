@@ -195,7 +195,14 @@ public enum ConversationMapper {
       }
       text += ",\"role\":" + GsonText.quoted(participant.role.rawValue)
       text += ",\"joinedAt\":\(participant.joinedAt)"
-      text += ",\"isCurrentUser\":\(participant.isCurrentUser)}"
+      text += ",\"isCurrentUser\":\(participant.isCurrentUser)"
+      if let formerDid = participant.formerDid {
+        text += ",\"formerDid\":" + GsonText.quoted(formerDid)
+      }
+      if let formerUntil = participant.formerUntil {
+        text += ",\"formerUntil\":\(formerUntil)"
+      }
+      text += "}"
     }
     return text + "]"
   }
@@ -229,7 +236,9 @@ public enum ConversationMapper {
     else { return nil }
     return Participant(
       userId: userId, displayName: displayName, avatarUrl: avatarUrl, role: role,
-      joinedAt: joinedAt, isCurrentUser: isCurrentUser)
+      joinedAt: joinedAt, isCurrentUser: isCurrentUser,
+      formerDid: optionalString(object.opt("formerDid")) ?? nil,
+      formerUntil: object.has("formerUntil") ? long(object.opt("formerUntil")) : nil)
   }
 
   /// The names the members of one participant carry. Android's release builds up to 1.0.2 wrote the
