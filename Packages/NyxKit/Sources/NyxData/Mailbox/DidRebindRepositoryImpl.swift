@@ -119,6 +119,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       guard let newDid = rebind.did else { return drop("no did") }
       guard let bundle = rebind.bundle else { return drop("no whole bundle") }
 
+      // Only a row an older version journaled carries no time
       let movedAt =
         InboundChannel.createdTime(of: message).map { $0 * 1_000 }
         ?? SystemClock().currentTimeMillis

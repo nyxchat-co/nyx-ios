@@ -39,6 +39,10 @@ public protocol RatchetPeerDirectory: Sendable {
   /// follow, and the former DID is forgotten.
   func moveBack(_ moved: MovedPeer, to formerDid: String) async throws
 
+  /// The contact that has just moved away from `formerDid` had sent an `init` from it at `at`
+  /// (epoch ms): the move counts as no earlier than that.
+  func movedAfterInit(formerDid: String, at: Int64) async throws
+
   /// `peerDid` restored their device and our `ourDid` has taken the key it pinned now: the chat
   /// with them says so in a neutral line, and its verified flag is cleared, since the key that was
   /// verified is not the one in use.
@@ -221,6 +225,22 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
       conversationId: record.id,
       participants: ConversationMapper.serializeParticipants(participants))
     try await deviceStore.moveRoot(from: moved.peerDid, to: formerDid)
+  }
+
+  public func movedAfterInit(formerDid: String, at: Int64) async throws {
+    for record in try await conversationStore.findAnyConversationCandidates(formerDid) {
+      let participants = ConversationMapper.toDomainModel(record).participants
+      let later = participants.map { participant in
+        var participant = participant
+        if participant.formerDid == formerDid {
+          participant.formerUntil = max(participant.formerUntil ?? 0, at)
+        }
+        return participant
+      }
+      guard later != participants else { continue }
+      try await conversationStore.updateParticipants(
+        conversationId: record.id, participants: ConversationMapper.serializeParticipants(later))
+    }
   }
 
   public func peerRestoredDevice(

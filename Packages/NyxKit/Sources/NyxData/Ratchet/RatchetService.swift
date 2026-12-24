@@ -363,6 +363,8 @@ public final class RatchetService: RatchetReceiving, Sendable {
     alongside: @Sendable () async throws -> Void = {}
   ) async throws -> Bool {
     let made = try await transaction {
+      let lastInitTime =
+        try await store.getPeer(ourDid: ourDid, peerDid: oldPeerDid)?.lastInitTime ?? 0
       try await store.deleteSessionsOf(ourDid: ourDid, peerDid: oldPeerDid)
       try await store.deletePeer(ourDid: ourDid, peerDid: oldPeerDid)
       let peer = try await store.getPeer(ourDid: ourDid, peerDid: newPeerDid)
@@ -376,6 +378,10 @@ public final class RatchetService: RatchetReceiving, Sendable {
           owed: Owed(hello: true, resend: true, haveUntil: nil))
       }
       try await alongside()
+      // The record of the last init goes with the old peer, and a replayed one must stay refused
+      if lastInitTime > 0 {
+        try await directory.movedAfterInit(formerDid: oldPeerDid, at: lastInitTime * 1_000)
+      }
       return !kept
     }
     if made { emit(SessionReady(ourDid: ourDid, peerDid: newPeerDid)) }

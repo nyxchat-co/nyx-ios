@@ -51,7 +51,7 @@ import NyxFoundation
 ///
 /// ## Why the document carries the channel
 /// A peer message reaches the handlers either as the inner message of a ratchet frame or bare
-/// (`InboundChannel`). The pipeline writes which, and the outer `created_time` of a bare frame, and
+/// (`InboundChannel`). The pipeline writes which, and the outer `created_time` of the frame, and
 /// nothing a peer sends can name either: the document is built from the unpacked fields.
 ///
 /// ## Why the document carries the mediator's received time
