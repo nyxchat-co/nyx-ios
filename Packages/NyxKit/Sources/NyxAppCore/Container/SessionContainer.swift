@@ -92,6 +92,9 @@ public final class SessionContainer: Sendable {
   var deviceDirectory: DeviceDirectory {
     single { DeviceDirectory(store: deviceStore) }
   }
+  var linkedPairSecrets: LinkedPairSecrets {
+    LinkedPairSecrets(directory: deviceDirectory, conversations: conversationStore)
+  }
   var ratchetPeerDirectory: StoreRatchetPeerDirectory {
     single {
       StoreRatchetPeerDirectory(

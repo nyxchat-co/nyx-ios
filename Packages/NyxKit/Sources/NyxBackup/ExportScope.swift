@@ -31,13 +31,18 @@ struct TableSpec: Sendable, Equatable {
   /// aliased `t`; they follow the table's own columns.
   let columns: [String]
 
+  /// Columns that leave as null.
+  let blanked: Set<String>
+
   init(
-    _ name: String, _ condition: String?, didColumn: String? = nil, columns: [String] = []
+    _ name: String, _ condition: String?, didColumn: String? = nil, columns: [String] = [],
+    blanked: Set<String> = []
   ) {
     self.name = name
     self.condition = condition
     self.didColumn = didColumn
     self.columns = columns
+    self.blanked = blanked
   }
 
   /// The query for the rows of the table that may leave, in the order they were inserted.
@@ -235,7 +240,8 @@ struct ExportScope: Sendable {
   /// The tables of the link snapshot, an allow-list: what a new device needs to know its account's
   /// chats and who it talks to. `own_devices` is carried empty: a link pair belongs to the two
   /// devices that made it. The messages and attachments, the frames this device owes, the entered
-  /// codes and the mailboxes stay on the main device.
+  /// codes and the mailboxes stay on the main device. So does the pair secret of a chat: only
+  /// the main device shows and scans codes, and an unlinked device would keep it.
   private static let linkTableNames: Set<String> = [
     "contacts", "conversations", "conversation_avatars", "account_avatar", "message_tombstones",
     "device_lists", "devices", "own_devices", "group_invites", "incoming_group_invites",
@@ -243,7 +249,12 @@ struct ExportScope: Sendable {
   ]
 
   static let linkTables: [TableSpec] = tables.filter { linkTableNames.contains($0.name) }.map {
-    $0.name == "own_devices" ? TableSpec($0.name, "0 = 1") : $0
+    switch $0.name {
+    case "own_devices": TableSpec($0.name, "0 = 1")
+    case "conversations":
+      TableSpec($0.name, $0.condition, columns: $0.columns, blanked: ["pair_secret"])
+    default: $0
+    }
   }
 
   // A history archive leaves out a message still being sent and an item that is mid-transfer: the

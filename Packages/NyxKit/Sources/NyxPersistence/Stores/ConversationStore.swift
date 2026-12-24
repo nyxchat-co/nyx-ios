@@ -690,6 +690,13 @@ public struct ConversationStore: Sendable {
     }
   }
 
+  public func clearPairSecrets() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE conversations SET pair_secret = NULL WHERE pair_secret IS NOT NULL")
+    }
+  }
+
   /// The chats a code's recognition tags are made of and matched against: ACTIVE direct, not
   /// hidden, holding a pair secret, the most recently active first. A hidden chat stays out, so a
   /// scanned code never shows that it exists. `includingBlocked` keeps the chats of blocked
