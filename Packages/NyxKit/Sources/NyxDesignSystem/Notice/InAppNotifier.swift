@@ -29,20 +29,34 @@ public struct Notice {
   public let action: NoticeAction?
   /// Shows only while the app is unlocked: the banner's window is above the login screen too.
   public let isPastPinOnly: Bool
+  /// An error of the app itself rather than of a screen behind a call, so it does not wait for the
+  /// call to end.
+  public let showsOverCalls: Bool
   /// Set for a notice that stays until the person puts it away, and called when they do.
   public let onDismiss: (@MainActor () -> Void)?
 
   public init(
     tone: NoticeTone, title: String, body: String? = nil, action: NoticeAction? = nil,
-    isPastPinOnly: Bool = false, onDismiss: (@MainActor () -> Void)? = nil
+    isPastPinOnly: Bool = false, showsOverCalls: Bool = false,
+    onDismiss: (@MainActor () -> Void)? = nil
   ) {
     self.tone = tone
     self.title = title
     self.body = body
     self.action = action
     self.isPastPinOnly = isPastPinOnly
+    self.showsOverCalls = showsOverCalls
     self.onDismiss = onDismiss
   }
+
+  /// How long it stays, or nil until the person puts it away.
+  var time: Duration? {
+    guard onDismiss == nil else { return nil }
+    return action == nil ? InAppNotifier.duration : InAppNotifier.durationWithAction
+  }
+
+  /// Whether it would cover the ring or the controls of a call it has nothing to do with.
+  var waitsForCallEnd: Bool { tone == .error && !showsOverCalls && onDismiss == nil }
 
   /// Two notices that read the same collapse into one on screen.
   func reads(as other: Notice) -> Bool {
@@ -59,12 +73,12 @@ public struct Notice {
 /// One notice at a time: a different one replaces the current, the latest feedback being the one
 /// that matters, and one that reads the same only restarts the clock. It stays while the user
 /// touches it and goes after `duration`, or `durationWithAction` when it carries an action; one with
-/// `onDismiss` has no clock.
+/// `onDismiss` has no clock, and is back once a notice over it has gone.
 @MainActor
 @Observable
 public final class InAppNotifier {
-  public static let duration = Duration.seconds(4)
-  public static let durationWithAction = Duration.seconds(6)
+  public nonisolated static let duration = Duration.seconds(4)
+  public nonisolated static let durationWithAction = Duration.seconds(6)
 
   /// A notice on screen; `id` changes with each new message and not when a duplicate extends the time.
   public struct Shown: Identifiable {
@@ -83,6 +97,27 @@ public final class InAppNotifier {
     }
   }
 
+  /// Whether a ring or a call is up, which the root keeps. An error from the screens behind it waits
+  /// for its end, and is dropped once its own time has passed.
+  @ObservationIgnored public var isCallUp = false {
+    didSet {
+      guard isCallUp != oldValue else { return }
+      if isCallUp {
+        guard let notice = current?.notice, notice.waitsForCallEnd else { return }
+        dismiss()
+        waitForCallEnd(notice)
+      } else if let notice = waiting {
+        waiting = nil
+        waitingTimer?.cancel()
+        show(notice)
+      }
+    }
+  }
+
+  /// The notice with `onDismiss`, on screen or under a later one.
+  @ObservationIgnored private var lasting: Shown?
+  @ObservationIgnored private(set) var waiting: Notice?
+  @ObservationIgnored private var waitingTimer: Task<Void, Never>?
   @ObservationIgnored private var timer: Task<Void, Never>?
   @ObservationIgnored private var isTouched = false
   @ObservationIgnored private var lastID = 0
@@ -100,6 +135,7 @@ public final class InAppNotifier {
 
   public func show(_ notice: Notice) {
     if notice.isPastPinOnly, isLocked { return }
+    if isCallUp, notice.waitsForCallEnd { return waitForCallEnd(notice) }
     if let showing = current, showing.notice.reads(as: notice) {
       current = Shown(id: showing.id, notice: notice)
     } else {
@@ -110,6 +146,7 @@ public final class InAppNotifier {
         [notice.tone.spokenLabel, notice.title, notice.body].compactMap { $0 }.joined(
           separator: ", "))
     }
+    if notice.onDismiss != nil { lasting = current }
     arm()
   }
 
@@ -120,7 +157,8 @@ public final class InAppNotifier {
   public func dismiss() {
     timer?.cancel()
     isTouched = false
-    current = nil
+    if current?.id == lasting?.id { lasting = nil }
+    current = lasting
   }
 
   /// The person put the notice away.
@@ -132,6 +170,7 @@ public final class InAppNotifier {
 
   /// Takes `notice` down with the screen it belongs to.
   public func withdraw(_ notice: Notice) {
+    if lasting?.notice.reads(as: notice) == true, lasting?.id != current?.id { lasting = nil }
     if current?.notice.reads(as: notice) == true { dismiss() }
   }
 
@@ -149,12 +188,22 @@ public final class InAppNotifier {
 
   private func arm() {
     timer?.cancel()
-    guard let shown = current, !isTouched, shown.notice.onDismiss == nil else { return }
-    let time = shown.notice.action == nil ? Self.duration : Self.durationWithAction
+    guard let shown = current, !isTouched, let time = shown.notice.time else { return }
     timer = Task { [sleep] in
       do { try await sleep(time) } catch { return }
       guard !Task.isCancelled else { return }
-      if current?.id == shown.id { current = nil }
+      if current?.id == shown.id { current = lasting }
+    }
+  }
+
+  private func waitForCallEnd(_ notice: Notice) {
+    guard let time = notice.time else { return }
+    waiting = notice
+    waitingTimer?.cancel()
+    waitingTimer = Task { [sleep] in
+      do { try await sleep(time) } catch { return }
+      guard !Task.isCancelled else { return }
+      waiting = nil
     }
   }
 

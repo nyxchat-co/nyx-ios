@@ -301,7 +301,7 @@ public final class LogInViewModel: BaseViewModel {
   /// Loads whether there is a user and whether biometrics unlock the app, which picks the layout,
   /// and offers the biometric login (`prepareBiometricLogin()`). The name and the avatar are not
   /// read onto the screen: they are in the database, which only the PIN opens. With no user, or
-  /// one that cannot be read, the screen asks for the PIN; a failure also goes to the banner.
+  /// one that cannot be read, the screen asks for the PIN, and a failure raises no banner.
   ///
   /// While the session is parked (`AuthenticationStateManager.isParked`) the screen shows the
   /// spinner and nothing else: the return to the foreground resumes the session and puts the

@@ -218,13 +218,18 @@ private struct AppRootContent: View {
     }
     .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)
     .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
+    .onChange(of: showsCall || showsGroupCall || groupRing.offer != nil, initial: true) { _, isUp in
+      shell.notifier.isCallUp = isUp
+    }
     .task { await call.observe() }
     .task { await answerAtTheResume() }
     .task { await groupCall.observe() }
     .task { await groupRing.observe() }
     .task {
       for await _ in shell.container.presenceCheck.uncountedUnlocks {
-        shell.notifier.show(.error, .presenceUnlockNotCounted)
+        shell.notifier.show(
+          Notice(
+            tone: .error, title: L10n.string(.presenceUnlockNotCounted), showsOverCalls: true))
       }
     }
     .task {
