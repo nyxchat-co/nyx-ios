@@ -170,6 +170,36 @@ public final class PayEngine: Sendable {
     await giveToDevices()
   }
 
+  /// Runs `sessionOpened` again each time a month turns while the session is open, and `turned` with
+  /// it. It waits the random time `markChats` waits on the first day, so the phones with an open
+  /// session do not all ask at midnight, and looks at the clock every `monthCheck`: a wait does not
+  /// count the time a phone sleeps. Ends when it is cancelled.
+  public func followMonths(turned: @Sendable () -> Void) async {
+    var epoch = PayEpoch(unixMillis: nowMillis())
+    do {
+      while true {
+        let now = nowMillis()
+        let current = PayEpoch(unixMillis: now)
+        if current == epoch.next {
+          let wait = chatsWait(current, now: now)
+          if wait > 0 { try await sleep(.milliseconds(wait)) }
+          turned()
+          await sessionOpened()
+        }
+        epoch = current
+        let left = current.next.startMillis - nowMillis()
+        try await sleep(.milliseconds(min(max(left, 1), Self.monthCheck)))
+      }
+    } catch {
+      return
+    }
+  }
+
+  private func chatsWait(_ epoch: PayEpoch, now: Int64) -> Int64 {
+    notBefore.waitMillis(
+      key: "chats-" + epoch.id, delayMillis: jitter(1...Self.catchUpSpread), now: now)
+  }
+
   /// The marks the wallet can pay for and that nothing has asked for yet: a new month, a restore, a
   /// first batch. Nobody waits for them.
   private func catchUp() {
@@ -199,8 +229,7 @@ public final class PayEngine: Sendable {
         if due.isEmpty { return }
         let now = nowMillis()
         if now - epoch.startMillis < Self.day {
-          let wait = notBefore.waitMillis(
-            key: "chats-" + epoch.id, delayMillis: jitter(1...Self.catchUpSpread), now: now)
+          let wait = chatsWait(epoch, now: now)
           if wait > 0 { try await sleep(.milliseconds(wait)) }
         }
         for start in stride(from: 0, to: due.count, by: PayFundCodec.maxItems) {
@@ -246,9 +275,10 @@ public final class PayEngine: Sendable {
       let chat = try await chats(epoch.previous.startMillis).first(where: { $0.own == mailboxDid }),
       case let missing = try await unmarked(chat.peers + [mailboxDid], epoch), !missing.isEmpty
     else { return }
-    // A time drawn for this month, by last month's renewal or by an earlier link, stands
+    // A time drawn by an earlier link of this month stands. One drawn by last month's renewal has
+    // passed for every mailbox at once when the month turns
     var due = kept
-    if renewing || due < epoch.startMillis - PayEpoch.earlyMillis {
+    if renewing || due < epoch.startMillis {
       due = now + jitter(0...(Self.mailboxSpread - 1))
       if !renewing { try await renewal.setDue(mailboxDid, due) }
     }
@@ -450,6 +480,7 @@ public final class PayEngine: Sendable {
   static let chatReserve = 32
   static let catchUpSpread = Int64(10 * 60 * 1000)
   static let mailboxSpread = Int64(60 * 60 * 1000)
+  static let monthCheck = Int64(60 * 60 * 1000)
   /// The mediator takes 10 `fund` frames a minute; the rest are left to the messages of that minute.
   static let frameGap = Duration.seconds(10)
   private static let day = Int64(24 * 60 * 60 * 1000)

@@ -386,6 +386,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     authenticatedLink(mailboxDid) != nil
   }
 
+  public func openMailboxes() -> [String] {
+    state.withLock { Array($0.links.values) }.filter(\.isAuthenticated).map(\.whistleDid)
+  }
+
   /// Asks the link of `mailboxDid` to connect at once and pick up what is owed.
   public func wake(_ mailboxDid: String) {
     guard state.withLock({ $0.sessionOpen }) else { return }

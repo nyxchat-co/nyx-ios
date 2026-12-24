@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxNetwork
 import NyxPersistence
 import NyxProtocol
@@ -32,15 +33,25 @@ struct PayEngineCatchUpTests {
     now: Int64 = secondOfJanuary, main: ScriptedFundSender, mailbox: ScriptedFundSender? = nil,
     _ chats: PayActiveChat...
   ) -> PayEngine {
+    engine(
+      clock: { now }, sleep: { [sleeps] in await sleeps.record($0) }, main: main, mailbox: mailbox,
+      chats)
+  }
+
+  private func engine(
+    clock: @escaping @Sendable () -> Int64,
+    sleep: @escaping @Sendable (Duration) async throws -> Void,
+    main: ScriptedFundSender, mailbox: ScriptedFundSender? = nil, _ chats: [PayActiveChat]
+  ) -> PayEngine {
     let preferences = InMemoryAutoDownloadPreferences()
     let issuer = PayIssuer(
       store: wallet.store, keys: FixedKeys(document: nil), blinding: FakeBlinding(),
       transport: PayIssueTransport(routes: { [] }), sources: [], preferences: preferences,
-      nowMillis: { now })
+      nowMillis: clock)
     let routing = mailbox.map { sender in
       PayMailboxRouting(socket: { _ in .unknown }, client: { _ in sender })
     }
-    let month = PayEpoch(unixMillis: now)
+    let month = PayEpoch(unixMillis: clock())
     let session = MediatorSession(
       nonce: "n", features: [.pay],
       pay: .init(enforce: true, epoch: month.id, nextFrom: month.id + "-25"))
@@ -49,14 +60,14 @@ struct PayEngineCatchUpTests {
       lapse: PayLapse(preferences: preferences),
       funder: PayFunder(
         store: wallet.store, client: main, routing: routing,
-        currentEpoch: { PayEpoch(unixMillis: now) }),
-      preferences: preferences, nowMillis: { now }, sleep: { [sleeps] in await sleeps.record($0) },
+        currentEpoch: { PayEpoch(unixMillis: clock()) }),
+      preferences: preferences, nowMillis: clock, sleep: sleep,
       jitter: { $0.upperBound },
       renewal: PayMailboxRenewal(
         isUp: { _ in true }, dueAt: { [due] did in did == "mailbox" ? due.withLock { $0 } : nil },
         setDue: { [due] _, at in due.withLock { $0 = at } }),
       chats: { since in
-        #expect(since == month.previous.startMillis)
+        #expect(since == PayEpoch(unixMillis: clock()).previous.startMillis)
         return chats
       })
   }
@@ -106,6 +117,48 @@ struct PayEngineCatchUpTests {
 
     #expect(main.sent.map(\.count) == [64, 7])
     #expect(await sleeps.values == [.milliseconds(PayEngine.catchUpSpread), PayEngine.frameGap])
+  }
+
+  @Test("a session open when the month turns marks its chats for the new month, with no reconnect")
+  func monthTurns() async throws {
+    try await give(100)
+    let midnight = Self.january.startMillis
+    let now = OSAllocatedUnfairLock(initialState: midnight - 90 * 60_000)
+    let turnedAt = OSAllocatedUnfairLock(initialState: [Int64]())
+    let main = ScriptedFundSender([.answers([.ok, .ok])])
+    let engine = engine(
+      clock: { now.withLock { $0 } },
+      sleep: { duration in
+        let at = now.withLock {
+          $0 += duration.wholeMilliseconds
+          return $0
+        }
+        if at > midnight + PayEngine.catchUpSpread {
+          await waitUntil { main.sent.count == 1 }
+          throw CancellationError()
+        }
+      },
+      main: main, [PayActiveChat(own: "own", peers: ["peer"])])
+
+    await engine.followMonths { turnedAt.withLock { $0.append(now.withLock { $0 }) } }
+
+    #expect(main.sent.map { $0.map(\.did) } == [["own", "peer"]])
+    #expect(turnedAt.withLock { $0 } == [midnight + PayEngine.catchUpSpread])
+    #expect(try await wallet.store.isFunded(PayMark(did: "own", kind: .in), epoch: Self.january.id))
+  }
+
+  @Test("mailboxes open when the month turns are not marked together, after last month's renewal")
+  func mailboxesAtTheTurn() async throws {
+    try await give(100)
+    due.withLock { $0 = Self.january.startMillis - 1 }
+    let mailbox = ScriptedFundSender([.answers([.ok, .ok])])
+
+    await engine(
+      now: Self.january.startMillis + 1, main: ScriptedFundSender([]), mailbox: mailbox,
+      PayActiveChat(own: "mailbox", peers: ["peer"])
+    ).renewMailbox("mailbox")
+
+    #expect(await sleeps.values == [.milliseconds(PayEngine.mailboxSpread - 1)])
   }
 
   @Test("a mailbox chat is marked on its own link alone, at a time of its own")
