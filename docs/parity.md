@@ -1329,8 +1329,9 @@ which registers every stream with the lock, as Android exposes each DAO `Flow` t
 `endOnLock()`.
 
 `AppDatabaseSchema` is Room's schema 25 as iOS's schema version 10, with Room's own
-`createSql` for each table and index, in Room's order: nothing is installed from before it, so
-there are no migrations, as nyx-android keeps none.
+`createSql` for each table and index, in Room's order. There are no migrations yet, on either
+platform: the first public release shipped iOS's 41 and Room's 35, and `scripts/ci-hygiene.sh schema`
+fails for a later version that has no migration from it.
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
 reads Room's export (`room_35.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each

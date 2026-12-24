@@ -43,10 +43,11 @@ import NyxFoundation
 /// (the `chat_delete_outbox` table and the `erase` column of `group_leave_outbox`); its 26 the
 /// `blocked` mark of `conversations`; its 27 the call tables and the pinned columns of `messages`, and the `nickname` of `contacts`.
 ///
-/// Nothing is installed from before it, so there are no migrations: a file written under any other
-/// `version` is erased in place and created again (`apply(to:)`), and a later schema change
-/// replaces `statements` and raises `version` in one step (`SchemaParityTests` fails until it
-/// does).
+/// Version 41 is the first public release's, and there are no migrations yet: a file written under
+/// any other `version` is erased in place and created again (`apply(to:)`), with every chat in it.
+/// So a later schema change replaces `statements`, raises `version` (`SchemaParityTests` fails
+/// until it does), adds a `Migration(from: 41, to: 42)` and stops erasing, all in one step:
+/// `scripts/ci-hygiene.sh schema` fails until it does.
 ///
 /// Each statement is the `createSql` of its table or index in
 /// `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/30.json`, with `${TABLE_NAME}`

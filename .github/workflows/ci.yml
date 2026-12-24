@@ -26,6 +26,9 @@ jobs:
       - name: Denied paths
         run: scripts/ci-hygiene.sh paths
 
+      - name: Database version
+        run: scripts/ci-hygiene.sh schema
+
       - name: Commit messages
         if: github.event_name == 'pull_request'
         run: scripts/ci-hygiene.sh messages "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"
