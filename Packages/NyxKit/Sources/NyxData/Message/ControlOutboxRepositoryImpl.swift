@@ -115,7 +115,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private struct State: Sendable {
     var running = false
     var requested = false
-    /// The mailboxes whose link came up since the last pass.
+    /// The mailboxes whose link came up since the last pass: it sends what is owed from them.
     var mailboxes: Set<String> = []
     var releases = 0
     var released: [String: Int] = [:]
@@ -845,9 +845,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     await recorder.sent(conversationId: conversationId, inner: inner)
   }
 
-  /// Runs passes while a request, a mailbox or a release waits. A pass that is only a release sends
-  /// nothing but the quiet rows of the recipients released, and one of mailboxes only what is owed
-  /// from them.
+  /// Runs passes while a request or a release waits. A pass that is only a release sends nothing
+  /// but the quiet rows of the recipients released.
   private func runPasses() async throws -> ControlFlushSummary {
     var sent = 0
     var dropped = 0
