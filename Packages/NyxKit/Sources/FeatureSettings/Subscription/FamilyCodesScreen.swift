@@ -39,9 +39,23 @@ public struct FamilyCodesScreen: View {
             L10n.string(.familyReset), enabled: !state.isBusy, action: viewModel.onResetClicked)
         }
       }
-      .modalBlur(state.removing != nil || state.confirmingReset)
+      .modalBlur(state.removing != nil || state.confirmingReset || state.confirmingAdd)
 
-      if state.confirmingReset {
+      if state.confirmingAdd {
+        BottomSheetModal(
+          title: L10n.string(.familyAddTitle), onDismiss: viewModel.onAddDismissed
+        ) {
+          VStack(alignment: .leading, spacing: NyxDimensions.sectionGap) {
+            Text(L10n.string(.familyAddBody))
+              .settingsTextStyle(NyxTypography.bodyMedium)
+              .foregroundStyle(theme.colorScheme.onBackground.color)
+            ModalButtons(
+              primary: L10n.string(.familyAddConfirm), onPrimary: viewModel.onAddConfirmed,
+              cancel: L10n.string(.familyCancel), onCancel: viewModel.onAddDismissed)
+          }
+          .padding(.horizontal, NyxDimensions.spacingSmall)
+        }
+      } else if state.confirmingReset {
         BottomSheetModal(
           title: L10n.string(.familyReset), onDismiss: viewModel.onResetDismissed
         ) {

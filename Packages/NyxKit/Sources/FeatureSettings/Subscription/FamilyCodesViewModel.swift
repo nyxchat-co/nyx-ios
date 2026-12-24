@@ -13,6 +13,8 @@ public struct FamilyCodesUiState: Sendable, Equatable {
   public var removing: String?
   /// The person is asked to confirm the removal of every code.
   public var confirmingReset = false
+  /// The person is asked whether to add a code, which may cancel codes this phone does not know.
+  public var confirmingAdd = false
 
   public init() {}
 }
@@ -53,7 +55,17 @@ public final class FamilyCodesViewModel: BaseViewModel {
   }
 
   public func onAddClicked() {
-    run { await $0.add() }
+    run { await $0.add(confirmed: false) }
+  }
+
+  public func onAddDismissed() {
+    state.confirmingAdd = false
+  }
+
+  public func onAddConfirmed() {
+    guard state.confirmingAdd else { return }
+    state.confirmingAdd = false
+    run { await $0.add(confirmed: true) }
   }
 
   public func onRemoveClicked(_ code: String) {
@@ -95,6 +107,7 @@ public final class FamilyCodesViewModel: BaseViewModel {
         state.codes = codes
         state.isRejected = false
       case .noFamilyPurchase: state.error = .noPurchase
+      case .unconfirmed: state.confirmingAdd = true
       case .full: state.error = .full
       case .rejected:
         state.error = .rejected

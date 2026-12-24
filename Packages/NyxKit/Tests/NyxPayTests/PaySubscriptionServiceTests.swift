@@ -18,6 +18,7 @@ struct PaySubscriptionServiceTests {
       var purchaseResult = SubscriptionPurchaseResult.purchased
       var synced = 0
       var reachable = true
+      var boughtFirstFamily = false
       var onTransaction: (@Sendable () async -> Void)?
     }
 
@@ -44,6 +45,9 @@ struct PaySubscriptionServiceTests {
     func showManageSubscriptions() async {}
     func credentials() async -> [PayCredential] { [] }
     func familyCredential() async -> PayCredential? { nil }
+    func boughtFirstFamily(since start: Date) async -> Bool {
+      state.withLock { $0.boughtFirstFamily }
+    }
     func entitlement() async -> StoreEntitlement? { state.withLock { $0.entitlement } }
     func lastBought() async -> SubscriptionPlan? { state.withLock { $0.entitlement?.plan } }
 
@@ -65,7 +69,7 @@ struct PaySubscriptionServiceTests {
   }
 
   private func service(
-    route: ScriptedRoute = ScriptedRoute([]), enforce: Bool = true
+    route: ScriptedRoute = ScriptedRoute([]), enforce: Bool = true, family: FamilySlots? = nil
   ) -> (PaySubscriptionService, PayEngine) {
     let issuer = PayIssuer(
       store: wallet.store,
@@ -88,7 +92,8 @@ struct PaySubscriptionServiceTests {
       nowMillis: { Self.december })
     let service = PaySubscriptionService(
       billing: billing, store: wallet.store, engine: engine, keys: keys,
-      paidThrough: PayPaidThrough(preferences: preferences), nowMillis: { Self.december })
+      paidThrough: PayPaidThrough(preferences: preferences), family: family,
+      nowMillis: { Self.december })
     return (service, engine)
   }
 
@@ -108,6 +113,24 @@ struct PaySubscriptionServiceTests {
     #expect(status.tier == .active)
     #expect(status.plan == .yearly)
     #expect(status.tokensLeft == 2)
+  }
+
+  @Test("only a first family plan bought here lets the first code be made unasked")
+  func firstFamilyPurchase() async {
+    let family = FamilySlots(
+      store: wallet.store,
+      transport: PayIssueTransport(routes: {
+        [ScriptedRoute([.respond(200, #"{"slots":1}"#)])]
+      }), familyCredential: { PayCredential(kind: "apple", value: "JWS") }, newCode: { "code" })
+    let (service, _) = service(
+      route: ScriptedRoute([Self.issued, Self.issued]), family: family)
+
+    _ = await service.purchase(offerId: "f")
+    #expect(await family.add(confirmed: false) == .unconfirmed)
+
+    billing.state.withLock { $0.boughtFirstFamily = true }
+    _ = await service.purchase(offerId: "f")
+    #expect(await family.add(confirmed: false) == .done(["code"]))
   }
 
   @Test("a purchase that waits for approval asks the issuer for nothing")

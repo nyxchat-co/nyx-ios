@@ -20,9 +20,9 @@ public final class FakeFamilyCodesService: FamilyCodesService {
 
   public func list() async -> [String] { box.withLock { $0.codes } }
 
-  public func add() async -> SlotsResult {
+  public func add(confirmed: Bool) async -> SlotsResult {
     box.withLock {
-      $0.calls.append("add")
+      $0.calls.append(confirmed ? "add:confirmed" : "add")
       return $0.result ?? .done($0.codes + ["new"])
     }
   }

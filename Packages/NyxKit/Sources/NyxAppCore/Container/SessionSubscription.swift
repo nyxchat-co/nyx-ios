@@ -25,7 +25,7 @@ struct SessionFamilyCodes: FamilyCodesService {
   let family: @Sendable () -> FamilySlots
 
   func list() async -> [String] { await family().list() }
-  func add() async -> SlotsResult { await family().add() }
+  func add(confirmed: Bool) async -> SlotsResult { await family().add(confirmed: confirmed) }
   func remove(_ code: String) async -> SlotsResult { await family().remove(code) }
   func reset() async -> SlotsResult { await family().reset() }
 }

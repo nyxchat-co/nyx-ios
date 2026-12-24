@@ -3,6 +3,7 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
+import os
 
 /// The codes the payer of a family plan makes: up to `FamilyPlan.maxCodes`, each handed to one
 /// person, who redeems it as a family code. The issuer holds only their hashes, and the set is
@@ -14,6 +15,9 @@ public final class FamilySlots: FamilyCodesService {
   private let familyCredential: @Sendable () async -> PayCredential?
   private let newCode: @Sendable () -> String
   private let lock = AsyncLock()
+  /// The issuer is known to hold no code: the last set it took from here in this run was empty, or
+  /// the plan was just bought for the first time.
+  private let issuerHoldsNone = OSAllocatedUnfairLock(initialState: false)
 
   init(
     store: PayStore, transport: PayIssueTransport,
@@ -30,39 +34,57 @@ public final class FamilySlots: FamilyCodesService {
     (try? await lock.withLock { try await store.slotCodes() }) ?? []
   }
 
-  public func add() async -> SlotsResult {
+  public func add(confirmed: Bool) async -> SlotsResult {
     await change { held in
-      guard held.count < FamilyPlan.maxCodes else { return nil }
+      guard held.count < FamilyPlan.maxCodes else { return .refuse(.full) }
+      guard !held.isEmpty || confirmed || self.issuerHoldsNone.withLock({ $0 }) else {
+        return .refuse(.unconfirmed)
+      }
       let code = self.newCode()
-      return (held + [code], { try await self.store.addCode(code, kind: Self.kind) })
+      return .send(held + [code], { try await self.store.addCode(code, kind: Self.kind) })
     }
+  }
+
+  /// The family plan was bought on this phone by an account that never had a plan, so no code of
+  /// it exists yet.
+  func boughtFirst() {
+    issuerHoldsNone.withLock { $0 = true }
   }
 
   public func remove(_ code: String) async -> SlotsResult {
     await change { held in
-      (held.filter { $0 != code }, { try await self.store.dropCode(code, kind: Self.kind) })
+      .send(held.filter { $0 != code }, { try await self.store.dropCode(code, kind: Self.kind) })
     }
   }
 
   public func reset() async -> SlotsResult {
-    await change { _ in ([], { try await self.store.dropCodes(kind: Self.kind) }) }
+    await change { _ in .send([], { try await self.store.dropCodes(kind: Self.kind) }) }
   }
 
   private static let kind = "slot"
 
-  private func change(
-    _ next: @escaping @Sendable ([String]) -> (set: [String], keep: () async throws -> Void)?
-  ) async -> SlotsResult {
+  private enum Change {
+    case send(_ set: [String], _ keep: () async throws -> Void)
+    case refuse(SlotsResult)
+  }
+
+  private func change(_ next: @escaping @Sendable ([String]) -> Change) async -> SlotsResult {
     // A task of its own, so leaving the screen does not cancel a change the issuer may have taken
     await Task {
       do {
         return try await lock.withLock {
           let held = try await store.slotCodes()
-          guard let (set, keep) = next(held) else { return .full }
+          let set: [String]
+          let keep: () async throws -> Void
+          switch next(held) {
+          case .refuse(let result): return result
+          case .send(let codes, let then): (set, keep) = (codes, then)
+          }
           guard let credential = await familyCredential() else { return .noFamilyPurchase }
           let body = try Self.body(credential: credential, codes: set)
           switch try await transport.familySlots(body) {
           case .ok:
+            issuerHoldsNone.withLock { $0 = set.isEmpty }
             try await keep()
             return .done(try await store.slotCodes())
           case .notEntitled: return .noFamilyPurchase

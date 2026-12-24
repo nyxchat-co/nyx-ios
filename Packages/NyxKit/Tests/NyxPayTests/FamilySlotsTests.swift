@@ -46,8 +46,8 @@ struct FamilySlotsTests {
   func addKeepsAfterAcceptance() async throws {
     let (slots, route) = slots([Self.ok, Self.ok])
 
-    #expect(await slots.add() == .done(["code-0"]))
-    #expect(await slots.add() == .done(["code-0", "code-1"]))
+    #expect(await slots.add(confirmed: true) == .done(["code-0"]))
+    #expect(await slots.add(confirmed: true) == .done(["code-0", "code-1"]))
 
     let second = try sent(route, 1)
     let credential = try #require(second["credential"] as? [String: String])
@@ -55,6 +55,23 @@ struct FamilySlotsTests {
     #expect(
       second["slots"] as? [String] == ["code-0", "code-1"].map(FamilySlots.hashHex))
     #expect(route.requests.allSatisfy { $0.endpoint == .familySlots })
+  }
+
+  @Test("the first code here is asked about, unless the issuer is known to hold none")
+  func firstCodeIsAskedAbout() async throws {
+    let (slots, route) = slots(Array(repeating: Self.ok, count: 4))
+    #expect(await slots.add(confirmed: false) == .unconfirmed)
+    #expect(route.requests.isEmpty)
+
+    #expect(await slots.add(confirmed: true) == .done(["code-0"]))
+    #expect(await slots.add(confirmed: false) == .done(["code-0", "code-1"]))
+
+    // The codes were lost here, and the issuer still holds them
+    try await wallet.store.dropCodes(kind: "slot")
+    #expect(await slots.add(confirmed: false) == .unconfirmed)
+
+    _ = await slots.reset()
+    #expect(await slots.add(confirmed: false) == .done(["code-2"]))
   }
 
   @Test("the hash is the lowercase hex of the SHA-256 of the code")
@@ -83,14 +100,14 @@ struct FamilySlotsTests {
   func refusedKeepsNothing(step: ScriptedRoute.Step, result: SlotsResult) async throws {
     let (slots, _) = slots([step])
 
-    #expect(await slots.add() == result)
+    #expect(await slots.add(confirmed: true) == result)
     #expect(try await wallet.store.slotCodes().isEmpty)
   }
 
   @Test("a refused removal keeps the code listed")
   func refusedRemovalKeepsTheCode() async throws {
     let (slots, _) = slots([Self.ok, .respond(400, #"{"error":"bad_request"}"#)])
-    _ = await slots.add()
+    _ = await slots.add(confirmed: true)
 
     #expect(await slots.remove("code-0") == .rejected)
 
@@ -100,8 +117,8 @@ struct FamilySlotsTests {
   @Test("a reset sends an empty set, then drops the rows")
   func resetDropsRows() async throws {
     let (slots, route) = slots([Self.ok, Self.ok, Self.ok])
-    _ = await slots.add()
-    _ = await slots.add()
+    _ = await slots.add(confirmed: true)
+    _ = await slots.add(confirmed: true)
 
     #expect(await slots.reset() == .done([]))
 
@@ -112,7 +129,7 @@ struct FamilySlotsTests {
   @Test("a reset the issuer did not take keeps the rows")
   func failedResetKeepsRows() async throws {
     let (slots, _) = slots([Self.ok, .respond(400, #"{"error":"bad_request"}"#)])
-    _ = await slots.add()
+    _ = await slots.add(confirmed: true)
 
     #expect(await slots.reset() == .rejected)
 
@@ -123,7 +140,7 @@ struct FamilySlotsTests {
   func resetKeepsRedeemedCodes() async throws {
     try await wallet.store.addCode("FAM-1", kind: "family")
     let (slots, _) = slots([Self.ok, Self.ok])
-    _ = await slots.add()
+    _ = await slots.add(confirmed: true)
 
     _ = await slots.reset()
 
@@ -133,17 +150,17 @@ struct FamilySlotsTests {
   @Test("the fifth code is refused before anything is sent")
   func fifthRefused() async {
     let (slots, route) = slots(Array(repeating: Self.ok, count: 4))
-    for _ in 0..<FamilyPlan.maxCodes { _ = await slots.add() }
+    for _ in 0..<FamilyPlan.maxCodes { _ = await slots.add(confirmed: true) }
 
-    #expect(await slots.add() == .full)
+    #expect(await slots.add(confirmed: true) == .full)
     #expect(route.requests.count == FamilyPlan.maxCodes)
   }
 
   @Test("removing a code sends the set without it")
   func removeSendsTheRest() async throws {
     let (slots, route) = slots([Self.ok, Self.ok, Self.ok])
-    _ = await slots.add()
-    _ = await slots.add()
+    _ = await slots.add(confirmed: true)
+    _ = await slots.add(confirmed: true)
 
     #expect(await slots.remove("code-0") == .done(["code-1"]))
 
@@ -156,7 +173,7 @@ struct FamilySlotsTests {
     credential.withLock { $0 = nil }
     let (slots, route) = slots([Self.ok])
 
-    #expect(await slots.add() == .noFamilyPurchase)
+    #expect(await slots.add(confirmed: true) == .noFamilyPurchase)
     #expect(route.requests.isEmpty)
   }
 }

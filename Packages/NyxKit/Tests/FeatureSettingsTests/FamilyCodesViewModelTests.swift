@@ -62,6 +62,31 @@ struct FamilyCodesViewModelTests {
     #expect(service.calls == ["add"])
   }
 
+  @Test("an add the service wants confirmed is asked first, and only the confirmed one is sent")
+  func addAsks() async {
+    let (viewModel, service) = makeViewModel(codes: [])
+    service.update { $0.result = .unconfirmed }
+    viewModel.onAddClicked()
+    await settle(viewModel)
+    #expect(viewModel.state.confirmingAdd)
+    #expect(viewModel.state.error == nil)
+
+    viewModel.onAddDismissed()
+    viewModel.onAddConfirmed()
+    await settle(viewModel)
+    #expect(service.calls == ["add"])
+
+    viewModel.onAddClicked()
+    await settle(viewModel)
+    service.update { $0.result = nil }
+    viewModel.onAddConfirmed()
+    await settle(viewModel)
+
+    #expect(service.calls == ["add", "add", "add:confirmed"])
+    #expect(viewModel.state.codes == ["new"])
+    #expect(!viewModel.state.confirmingAdd)
+  }
+
   @Test("a removal is asked first, and only the confirmed one is sent")
   func removeAsks() async {
     let (viewModel, service) = makeViewModel(codes: ["a", "b"])
