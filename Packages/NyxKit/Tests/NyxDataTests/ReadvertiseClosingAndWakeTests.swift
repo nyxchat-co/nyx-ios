@@ -220,6 +220,10 @@ final class CountingRoutingRepository: MediatorRoutingRepository {
     try await repository.conversationReceiveDids()
   }
 
+  func waitingReceiveDids(olderThan age: Duration) async throws -> [String] {
+    try await repository.waitingReceiveDids(olderThan: age)
+  }
+
   func agedOutPendingDids() async throws -> [String] {
     try await repository.agedOutPendingDids()
   }

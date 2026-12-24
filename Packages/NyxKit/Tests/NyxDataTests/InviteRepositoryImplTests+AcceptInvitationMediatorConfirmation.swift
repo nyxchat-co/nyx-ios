@@ -386,6 +386,25 @@ extension InviteRepositoryImplTests {
     #expect(harness.store.recorded() != nil, "Expected the nonce to be kept")
   }
 
+  @Test("should dial the main socket for an answer that waited while the socket was let go")
+  func dialsForAnAnswerThatWaited() async throws {
+    // Given
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+    let up = OSAllocatedUnfairLock(initialState: false)
+    harness.socket.stub { $0.awaitConnected = { _ in up.withLock { $0 } } }
+    let repository = harness.repository(bringUpMainSocket: { up.withLock { $0 = true } })
+
+    // When
+    let result = try await repository.acceptInvitation(Fixture.acceptRequest())
+
+    // Then
+    guard case .success = result else {
+      Issue.record("Expected success but was \(result)")
+      return
+    }
+    #expect(harness.confirmedSends.count == 1)
+  }
+
   @Test(
     "should propagate cancellation while the INVITE-ACCEPT awaits the mediator and keep the nonce")
   func propagatesCancellationWhileAwaitingTheMediator() async throws {

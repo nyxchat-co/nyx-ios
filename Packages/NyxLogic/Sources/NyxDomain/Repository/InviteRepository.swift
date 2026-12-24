@@ -153,6 +153,11 @@ public protocol InviteRepository: Sendable {
   /// Read-only: expired records are left for `sweepExpiredInvites()`.
   func pendingInviteDids() async throws -> [String]
 
+  /// Those of `pendingInviteDids()` that have had `AppConstants.Invite.inviteKeyTTL` and only wait:
+  /// for our answer to a stored request, or to be dropped because no request can come any more. One
+  /// with a recorded accept is not among them, since that accept is still to be finished. Read-only.
+  func waitingInviteDids() async throws -> [String]
+
   /// `pendingInviteDids`, but a record that cannot be read ends it with an error instead of
   /// leaving the invite out: a caller that must name every DID, as the account delete does, must
   /// not take a live invite for none.

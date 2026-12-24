@@ -227,6 +227,25 @@ struct MediatorRoutingRepositoryImplTests {
     #expect(receiving == [Self.pendingDID, Self.activeDID])
   }
 
+  @Test("should list a scan as waiting from the given age until it ages out")
+  func listsAWaitingScan() async throws {
+    // Given
+    let age = AppConstants.Invite.inviteKeyTTL
+    let waits = Self.now - age.wholeMilliseconds
+    try await rows(
+      directRow(
+        id: "fresh", ourDid: Self.closedDID, status: .pending, createdAt: waits + 60_000),
+      directRow(
+        id: "waits", ourDid: Self.pendingDID, status: .pending, createdAt: waits - 60_000),
+      directRow(
+        id: "over", ourDid: Self.agedOutDID, status: .pending,
+        createdAt: Self.now - Self.ttl - 60_000),
+      directRow(id: "chat", ourDid: Self.activeDID, status: .active, createdAt: 0))
+
+    // When / Then
+    #expect(try await repository.waitingReceiveDids(olderThan: age) == [Self.pendingDID])
+  }
+
   @Test("should stop listing an aged-out DID once the mediator no longer holds a wake for it")
   func stopsListingPastThePurge() async throws {
     // Given two aged-out rows, one inside the mediator's purge window and one past it

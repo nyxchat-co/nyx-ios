@@ -53,6 +53,15 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
     return distinctTexts(dids.filter { !AndroidText.isBlank($0) })
   }
 
+  public func waitingReceiveDids(olderThan age: Duration) async throws -> [String] {
+    let now = clock.currentTimeMillis
+    return try await speakingAs(
+      try await directConversations()
+        .filter { $0.status == .pending && Self.canStillReceive($0, now: now) }
+        .filter { now - $0.createdAt > age.wholeMilliseconds }
+        .compactMap(Self.ourDid))
+  }
+
   /// The DIDs this install receives on for the conversation DIDs `roots`: the main device (and an
   /// account of one device) speaks as the roots themselves, a linked device as the DID it minted
   /// under each root, and has none for a root it has not minted one under yet.

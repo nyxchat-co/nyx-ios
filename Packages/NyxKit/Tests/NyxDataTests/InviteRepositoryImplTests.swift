@@ -341,6 +341,12 @@ struct InviteRepositoryImplTests {
         inviteId: "requested", senderName: "Bojana", senderDid: Fixture.contactDid,
         receiverDid: Fixture.myDid, message: "", timestamp: now))
 
+    // Then only those that have had their time and hold no accept wait
+    #expect(
+      try await repository.waitingInviteDids() == [
+        Fixture.myDid, Fixture.myDid, Fixture.secondPairwiseDid,
+      ])
+
     // When
     let dropped = try await repository.dropUnansweredInvites(since: now) { $0 == Fixture.myDid }
 

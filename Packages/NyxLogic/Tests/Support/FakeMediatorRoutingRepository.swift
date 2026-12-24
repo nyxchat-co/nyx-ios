@@ -18,6 +18,7 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
     var outcome: Outcome = { _ in .success(()) }
     var attributes = false
     var agedOutDids: [String] = []
+    var waitingDids: [String] = []
     var conversationReads = 0
     var agedOutReads = 0
     var attributeChecks = 0
@@ -106,6 +107,14 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
       return state.conversationDids
     }
   }
+
+  /// What `waitingReceiveDids(olderThan:)` answers.
+  public var waitingDids: [String] {
+    get { state.withLock { $0.waitingDids } }
+    set { state.withLock { $0.waitingDids = newValue } }
+  }
+
+  public func waitingReceiveDids(olderThan age: Duration) async throws -> [String] { waitingDids }
 
   public func agedOutPendingDids() async throws -> [String] {
     state.withLock { state in
