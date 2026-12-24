@@ -346,6 +346,50 @@ struct ReadvertiseReceiveDidsUseCaseTests {
     #expect(routing.maxInFlight == 1)
   }
 
+  // MARK: The unanswered invites
+
+  @Test(
+    "an invite nobody answered is closed once the connection has settled, and the main socket let go"
+  )
+  func unansweredInviteLetsTheMainSocketGo() async throws {
+    // Given an unanswered invite on the main socket and one on a mailbox
+    mailboxes.dids = [Self.direct1]
+    let asked = OSAllocatedUnfairLock<[[Bool]]>(initialState: [])
+    inviteRepository.stub {
+      $0.dropUnansweredInvites = { _, receivedOn in
+        let onMain = [receivedOn(Self.invite1), receivedOn(Self.direct1)]
+        let first = asked.withLock {
+          $0.append(onMain)
+          return $0.count == 1
+        }
+        return first ? [Self.invite1] : []
+      }
+    }
+    let released = OSAllocatedUnfairLock(initialState: 0)
+    let settling = TestClock()
+    let useCase = ReadvertiseReceiveDidsUseCase(
+      inviteRepository: inviteRepository,
+      mediatorRoutingRepository: routing, webSocketRepository: webSocketRepository,
+      pushRegistration: push, mailboxRegistry: mailboxes,
+      mainSocketDemandChanged: { released.withLock { $0 += 1 } },
+      clock: ManualClock(wallMillis: 1_000), sleeper: clock, drainSleeper: settling,
+      jitter: { .zero }, log: sink.log(.websocket))
+    let running = Task { try await useCase.readvertiseUntilCancelled() }
+    defer { running.cancel() }
+    #expect(await settling.waitForSleepers(1))
+    #expect(settling.nextDeadline == .at(AppConstants.Invite.drainSettle))
+    #expect(asked.withLock { $0.isEmpty })
+
+    // When
+    settling.advance(by: AppConstants.Invite.drainSettle)
+
+    // Then
+    #expect(await waitUntil { released.withLock { $0 } == 1 })
+    #expect(asked.withLock { $0 } == [[true, false]])
+    #expect(inviteRepository.calls.contains(.dropUnansweredInvites(since: 1_000)))
+    #expect(routing.request(for: Self.invite1) == .changed)
+  }
+
   // MARK: The daily pass
 
   private static let day = Duration.seconds(24 * 60 * 60)

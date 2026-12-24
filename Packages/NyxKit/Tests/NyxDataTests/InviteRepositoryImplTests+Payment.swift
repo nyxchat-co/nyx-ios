@@ -81,4 +81,31 @@ extension InviteRepositoryImplTests {
     #expect(funding.asked == [[scanner]])
     #expect(funding.keptInvites == [Fixture.myDid])
   }
+
+  @Test("an INVITE-ACCEPT paid for and then refused because the requester is gone ends the accept")
+  func paidAcceptToARequesterThatIsGone() async throws {
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+    harness.store.index((Fixture.nonce, now))
+    harness.navia.stub { stubs in
+      stubs.packRouted = { _, _, _ in
+        .success(
+          RoutedFrame(
+            frame: "packed-jwe", ackId: "ack",
+            payRequired: [PayMark(did: Fixture.contactDid, kind: .in)]))
+      }
+    }
+    let codes = OSAllocatedUnfairLock(initialState: [NackCode.paymentRequired, .gone])
+    harness.socket.stub { stubs in
+      stubs.sendRoutedAndConfirm = { _, _ in
+        .nacked(code: codes.withLock { $0.removeFirst() }, retryAfterSeconds: nil)
+      }
+    }
+
+    let result = try await harness.repository(payFunding: FakePayFunding())
+      .acceptInvitation(Fixture.acceptRequest())
+
+    #expect(result == .rejected(reason: .requesterGone))
+    #expect(harness.store.recorded() == nil)
+    #expect(try await harness.conversations().isEmpty)
+  }
 }
