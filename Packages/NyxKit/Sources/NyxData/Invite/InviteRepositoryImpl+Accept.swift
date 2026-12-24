@@ -248,6 +248,7 @@ extension InviteRepositoryImpl {
     // The accept cannot go without the mediator: with no connection it says so now, before
     // anything is packed, instead of after the wait a send gets
     let onMailbox = try await mailboxes?.wire.carries(request.receiverDid) ?? false
+    if !onMailbox { await bringUpMainSocket() }
     if !onMailbox,
       !(try await webSocketRepository.awaitConnected(
         timeoutMs: AppConstants.WebSocket.networkActionGrace.wholeMilliseconds))

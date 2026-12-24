@@ -21,6 +21,10 @@ public protocol MediatorRoutingRepository: Sendable {
   /// Distinct, blanks dropped. Read-only.
   func conversationReceiveDids() async throws -> [String]
 
+  /// Those of `conversationReceiveDids()` whose PENDING conversation has waited for the inviter's
+  /// accept longer than `age`. Read-only.
+  func waitingReceiveDids(olderThan age: Duration) async throws -> [String]
+
   /// Our DID on every PENDING DIRECT conversation that `conversationReceiveDids()` left out for
   /// its age, from the moment it passes the invite TTL until `AppConstants.Mediator.attributePurge`
   /// after that. A row that ages out counts as deleted, and its DID gets the closing advertise

@@ -543,7 +543,8 @@ final class InviteHarness: Sendable {
     mailboxes: MailboxFlows? = nil,
     mailboxCloser: (any MailboxClosing)? = nil,
     newContactRings: (any NewContactRings)? = nil,
-    payFunding: (any PayFunding)? = nil
+    payFunding: (any PayFunding)? = nil,
+    bringUpMainSocket: @escaping @Sendable () async -> Void = {}
   ) -> InviteRepositoryImpl {
     let db = db
     let writer: any MediatorAdvertising = advertiser ?? self.advertiser
@@ -560,7 +561,8 @@ final class InviteHarness: Sendable {
       clock: messages.wallClock,
       newID: WireLimits.newID, randomBytes: { try SecureRandom.bytes(count: $0) },
       log: logs.log(.contacts), flowLog: flowLogs.log(.contacts), mailboxes: mailboxes,
-      mailboxCloser: mailboxCloser, newContactRings: newContactRings, payFunding: payFunding)
+      mailboxCloser: mailboxCloser, newContactRings: newContactRings, payFunding: payFunding,
+      bringUpMainSocket: bringUpMainSocket)
   }
 
   /// Fails the next conversation status update, once, as `fail` does: false, or a throw.

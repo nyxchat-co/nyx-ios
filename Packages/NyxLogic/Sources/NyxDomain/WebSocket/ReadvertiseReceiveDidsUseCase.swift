@@ -282,7 +282,7 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
   }
 
   /// Drops the invites on this connection that nobody answered in time, closes their DIDs and lets
-  /// the main socket go if they were all that held it (`InviteRepository.dropUnansweredInvites`).
+  /// the main socket go if nothing holds it any more (`InviteRepository.dropUnansweredInvites`).
   /// An invite is judged by a moment the connection had been up for, `Invite.drainSettle` later,
   /// when all that waited at the mediator then has come. Runs until cancelled.
   private func dropUnansweredInvites() async throws {
@@ -296,10 +296,9 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
         }
       }
       for did in dropped { _ = try await advertise(did, request: .changed) }
-      if !dropped.isEmpty {
-        // On a task of its own: the disconnect cancels this one
-        Task { [mainSocketDemandChanged] in await mainSocketDemandChanged() }
-      }
+      // Every time: a DID that is left may have come to only wait. On a task of its own: the
+      // disconnect cancels this one
+      Task { [mainSocketDemandChanged] in await mainSocketDemandChanged() }
       try await drainSleeper.sleep(for: Self.unansweredInterval)
     }
   }

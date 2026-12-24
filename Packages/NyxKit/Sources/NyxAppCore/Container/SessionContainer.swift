@@ -445,7 +445,13 @@ public final class SessionContainer: Sendable {
         onFirstCommit: { [unowned self] conversationId in
           Task { await applyDefaultChatTimerUseCase(conversationId: conversationId) }
         },
-        newContactRings: newContactHooks, payFunding: pay.funder)
+        newContactRings: newContactHooks, payFunding: pay.funder,
+        bringUpMainSocket: { [unowned self] in
+          if await mainSocketWantedUseCase() { return }
+          try? await app.webSocketRepository.connect()
+          _ = try? await app.webSocketRepository.awaitConnected(
+            timeoutMs: AppConstants.Mailbox.bringUpTimeout.wholeMilliseconds)
+        })
     }
   }
   var mediatorRoutingRepository: MediatorRoutingRepositoryImpl {
@@ -996,6 +1002,7 @@ public final class SessionContainer: Sendable {
       mailboxRegistry: mailboxRepository, anonymity: app.maximumAnonymity,
       pushWithdrawalOwed: { [store = app.platform.pushStateStore] in
         store.read().pendingUnregister
-      })
+      },
+      isDraining: { [dial = app.dailyMainDial] in dial.isDraining })
   }
 }

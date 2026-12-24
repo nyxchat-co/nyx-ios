@@ -482,6 +482,22 @@ public enum AppConstants {
     public static let sweepGapMin: Duration = .seconds(30)
     public static let sweepGapMax: Duration = .seconds(90)
 
+    /// The daily main connection at Maximum: the next is due a random time after the last one.
+    public static let mainDialGapMin: Duration = .seconds(12 * 60 * 60)
+    public static let mainDialGapMax: Duration = .seconds(36 * 60 * 60)
+
+    /// A due one first waits this long, at random, apart from the mailbox links an opened app dials;
+    /// at most `mainDialApartLate` when a scan is within `mainDialLate` of its end.
+    public static let mainDialApartMin: Duration = .seconds(30)
+    public static let mainDialApartMax: Duration = .seconds(180)
+    public static let mainDialApartLate: Duration = .seconds(60)
+    public static let mainDialLate: Duration = .seconds(48 * 60 * 60)
+
+    /// The wait for it to connect, for another try if it did not, and its length: past `drainSettle`.
+    public static let mainDialWait: Duration = .seconds(5 * 60)
+    public static let mainDialRetry: Duration = .seconds(60 * 60)
+    public static let mainDialHold: Duration = .seconds(180)
+
     /// How long a new mailbox may take to authenticate, Tor start and proof of work included,
     /// before the contact that wanted it is told it could not be made.
     public static let bringUpTimeout: Duration = .seconds(60)

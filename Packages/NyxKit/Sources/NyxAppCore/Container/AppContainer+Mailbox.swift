@@ -29,6 +29,24 @@ extension AppContainer {
     }
   }
 
+  var dailyMainDial: DailyMainDial {
+    single {
+      DailyMainDial(
+        store: wakeTagStore, isMaximum: { [unowned self] in maximumAnonymity.isOn },
+        isWanted: { [unowned self] in await session().mainSocketWantedUseCase() },
+        settle: { [unowned self] in try? await webSocketInitializer.mainSocketDemandChanged() },
+        isUp: { [unowned self] in
+          (try? await webSocketRepository.awaitConnected(timeoutMs: $0.wholeMilliseconds)) ?? false
+        },
+        isLate: { [unowned self] in
+          let age = AppConstants.Invite.pendingRequestTTL - AppConstants.Mailbox.mainDialLate
+          let late = try? await session().mediatorRoutingRepository.waitingReceiveDids(
+            olderThan: age)
+          return late?.isEmpty == false
+        })
+    }
+  }
+
   /// Follows the session: the scheduler and the chat mover run while it is open.
   var mailboxMaintenance: MailboxMaintenance {
     single {
@@ -61,7 +79,8 @@ extension AppContainer {
           follower: WakeFollower(
             tor: torController, bridges: torBridgeStore.current, streamer: wakeLogClient,
             hits: wakeHits, store: wakeTagStore,
-            onHits: { [scheduler = mailboxScheduler] in await scheduler.hits($0) })),
+            onHits: { [scheduler = mailboxScheduler] in await scheduler.hits($0) }),
+          dial: dailyMainDial),
         demand: MainSocketDemand(
           signal: { [unowned self] in session().mailboxStore.observeSocketDemand() },
           modes: { [unowned self] in maximumAnonymity.observe() },
@@ -84,16 +103,18 @@ struct SchedulerActivity: MailboxLinkActivity {
   }
 }
 
-/// Follows the wake log while the app is on screen: the stream runs from each return to the
+/// Follows the wake log and makes the daily main connection while the app is on screen: both run from each return to the
 /// foreground until the app leaves it, and no longer than the session.
 final class WakeGate: Sendable {
   private let visibility: any WhistleVisibility
   private let follower: WakeFollower
+  private let dial: DailyMainDial
   private let running = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
-  init(visibility: any WhistleVisibility, follower: WakeFollower) {
+  init(visibility: any WhistleVisibility, follower: WakeFollower, dial: DailyMainDial) {
     self.visibility = visibility
     self.follower = follower
+    self.dial = dial
   }
 
   /// Runs until cancelled.
@@ -115,7 +136,11 @@ final class WakeGate: Sendable {
   private func start() {
     running.withLock { task in
       guard task == nil else { return }
-      task = Task { [follower] in await follower.run() }
+      task = Task { [follower, dial] in
+        async let dialling: Void = dial.run()
+        await follower.run()
+        await dialling
+      }
     }
   }
 
