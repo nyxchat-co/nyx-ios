@@ -31,6 +31,21 @@ public enum MarkSocket: Sendable, Hashable {
   case unknown
 }
 
+/// An invite of ours that can still be answered: its DID, and the last instant somebody may write
+/// to it, in milliseconds since 1970.
+public struct OpenInvite: Sendable, Equatable, CustomStringConvertible {
+  public let did: String
+  public let until: Int64
+
+  public init(did: String, until: Int64) {
+    self.did = did
+    self.until = until
+  }
+
+  /// No DID, so that none ends in a log line.
+  public var description: String { "OpenInvite" }
+}
+
 /// How a request to fund ended.
 public enum PayFundResult: Sendable, Equatable {
   /// Every mark stands: set now, or set before.
@@ -67,6 +82,16 @@ public protocol PayFunding: Sendable {
   /// whether every mark stands.
   func fundIfMissing(_ marks: [PayMark]) async -> PayFundResult
 
+  /// Puts an `in` mark on the DID of each of `invites`, so that a free account can answer them, for
+  /// every month they are open in. Costs one token for a DID and month, none for one that is marked,
+  /// and leaves the last quarter of the month's tokens to the chats. No failure is told: the next call
+  /// tries again. No renewal takes these marks over until `keepInviteMark` says the invite became a
+  /// chat.
+  func fundInvites(_ invites: [OpenInvite]) async
+
+  /// The invite of `did` became a chat: its mark renews with the others from now on.
+  func keepInviteMark(of did: String) async
+
   /// Forgets every mark that names one of `dids`, in every month, so that no renewal puts it
   /// anywhere: the chat or the membership they belonged to is gone.
   func forgetMarks(of dids: [String]) async
@@ -78,6 +103,10 @@ extension PayFunding {
   {
     await fund(required: required, optional: optional)
   }
+
+  public func fundInvites(_ invites: [OpenInvite]) async {}
+
+  public func keepInviteMark(of did: String) async {}
 
   public func forgetMarks(of dids: [String]) async {}
 

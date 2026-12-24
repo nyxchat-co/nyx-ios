@@ -151,4 +151,41 @@ struct PayFunderTests {
 
     #expect(sender.sent[0][0].token != sender.sent[1][0].token)
   }
+
+  @Test("an open invite costs one token a month, and its mark renews only once it is a chat")
+  func openInvites() async throws {
+    let next = "2027-01"
+    try await wallet.store.savePending(
+      PayStore.Pending(epoch: next, state: Data(), request: Data()))
+    try await wallet.store.completeIssue(epoch: next, tokens: [payToken(11), payToken(12)])
+    let (funder, sender) = funder([.answers([.ok, .ok]), .answers([.ok])])
+    let newYear = PayEpoch(id: next)!.startMillis
+    let invites = [
+      OpenInvite(did: Self.mark.did, until: newYear - 1),
+      OpenInvite(did: Self.other.did, until: newYear),
+    ]
+
+    await funder.fundInvites(invites)
+    await funder.fundInvites(invites)
+
+    #expect(
+      sender.sent.map { $0.map(\.did) } == [[Self.mark.did, Self.other.did], [Self.other.did]])
+    #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 1)
+    #expect(try await wallet.store.fundedMarks(epoch: Self.epoch).isEmpty)
+    #expect(try await wallet.store.markedDidCount(epoch: Self.epoch) == 0)
+
+    await funder.keepInviteMark(of: Self.mark.did)
+    #expect(try await wallet.store.fundedMarks(epoch: Self.epoch).map(\.mark) == [Self.mark])
+  }
+
+  @Test("invites leave the last quarter of the tokens to the chats, the newest invite first")
+  func invitesLeaveTokens() async throws {
+    try await wallet.store.addTokens(epoch: Self.epoch, tokens: (4...8).map { payToken($0) })
+    let (funder, sender) = funder([.answers(Array(repeating: .ok, count: 6))])
+
+    await funder.fundInvites((1...9).map { OpenInvite(did: "did:peer:2.Ez\($0)", until: .max) })
+
+    #expect(sender.sent.map { $0.map(\.did) } == [(4...9).map { "did:peer:2.Ez\($0)" }])
+    #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 2)
+  }
 }

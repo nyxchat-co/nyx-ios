@@ -34,7 +34,8 @@ public struct PayModule: Sendable {
     mailboxRenewal: PayMailboxRenewal? = nil,
     mailboxSession: @escaping @Sendable () -> MediatorSession? = { nil },
     devices: any PayDevices = PayAlone(),
-    tokensTaken: @escaping @Sendable () async -> Void = {}
+    tokensTaken: @escaping @Sendable () async -> Void = {},
+    markInvites: @escaping @Sendable () -> Void = {}
   ) {
     let nowMillis: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     let sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -71,7 +72,8 @@ public struct PayModule: Sendable {
       store: store, issuer: issuer,
       session: { controlClient.connection?.session ?? mailboxSession() }, lapse: lapse,
       funder: funder, preferences: preferences, nowMillis: nowMillis, sleep: sleep,
-      renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken)
+      renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken,
+      markInvites: markInvites)
     let family = FamilySlots(
       store: store, transport: transport, familyCredential: { await billing.familyCredential() })
     self.family = family

@@ -52,6 +52,10 @@ public struct PayStore: Sendable {
   /// What `pay_funded.socket` holds for the main socket; every other value is a mailbox DID.
   private static let mainSocket = "main"
 
+  /// What it holds for the mark of an invite of ours, which went out on the main socket and is not
+  /// renewed: most invites are over before the month is.
+  private static let inviteSocket = "invite"
+
   private let database: NyxDatabase
 
   public init(database: NyxDatabase) {
@@ -126,6 +130,14 @@ public struct PayStore: Sendable {
     }
   }
 
+  /// How many tokens of `epoch` this device was issued or given, spent ones included.
+  public func tokenCount(epoch: String) async throws -> Int {
+    try await database.read { db in
+      try Int.fetchOne(
+        db, sql: "SELECT COUNT(*) FROM pay_tokens WHERE epoch = ?", arguments: [epoch]) ?? 0
+    }
+  }
+
   /// How many unspent tokens of `epoch` no mark holds.
   public func freeCount(epoch: String) async throws -> Int {
     try await database.read { db in
@@ -174,12 +186,12 @@ public struct PayStore: Sendable {
   }
 
   /// How many different DIDs this device marked for `epoch`: what the other devices of the account
-  /// are likely to need as well.
+  /// are likely to need as well. Invites are left out: they are this device's alone.
   public func markedDidCount(epoch: String) async throws -> Int {
     try await database.read { db in
       try Int.fetchOne(
-        db, sql: "SELECT COUNT(DISTINCT did) FROM pay_funded WHERE epoch = ?", arguments: [epoch])
-        ?? 0
+        db, sql: "SELECT COUNT(DISTINCT did) FROM pay_funded WHERE epoch = ? AND socket <> ?",
+        arguments: [epoch, Self.inviteSocket]) ?? 0
     }
   }
 
@@ -275,10 +287,14 @@ public struct PayStore: Sendable {
   // MARK: - Marks
 
   /// Records that `marks` stand for `epoch`, put on `socket`. A mark whose socket is not known is
-  /// not recorded: nothing may renew it later.
-  public func recordFunded(_ marks: [PayMark], epoch: String, on socket: MarkSocket) async throws {
+  /// not recorded: nothing may renew it later. With `ofInvites` the marks are those of open invites,
+  /// which `fundedMarks` leaves out until `keepInviteMark(did:)`.
+  public func recordFunded(
+    _ marks: [PayMark], epoch: String, on socket: MarkSocket, ofInvites: Bool = false
+  ) async throws {
     let stored: String
     switch socket {
+    case .main where ofInvites: stored = Self.inviteSocket
     case .main: stored = Self.mainSocket
     case .mailbox(let did): stored = did
     case .unknown: return
@@ -292,12 +308,24 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// The marks put on `epoch`, each with the socket it was put on.
+  /// The invite of `did` became a chat: its marks are the main socket's, like those of any chat.
+  public func keepInviteMark(did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE pay_funded SET socket = ? WHERE did = ? AND socket = ?",
+        arguments: [Self.mainSocket, did, Self.inviteSocket])
+    }
+  }
+
+  /// The marks put on `epoch` that renew, each with the socket it was put on.
   public func fundedMarks(epoch: String) async throws -> [FundedMark] {
     try await database.read { db in
       try Row.fetchAll(
-        db, sql: "SELECT did, kind, socket FROM pay_funded WHERE epoch = ? ORDER BY rowid",
-        arguments: [epoch]
+        db,
+        sql: """
+          SELECT did, kind, socket FROM pay_funded WHERE epoch = ? AND socket <> ? ORDER BY rowid
+          """,
+        arguments: [epoch, Self.inviteSocket]
       ).compactMap { row in
         guard let kind = PayMarkKind(rawValue: row["kind"]) else { return nil }
         let socket: String = row["socket"]

@@ -107,9 +107,13 @@ public struct PendingConnection: Sendable, Hashable {
   ///
   /// A word code is answered until `AppConstants.Invite.codeRequestWindow` past its slot's expiry:
   /// a requester that took the slot in time may be offline.
-  public func isExpired(now: Int64) -> Bool {
-    if isCode { return now - expiresAt > AppConstants.Invite.codeRequestWindow.milliseconds }
-    return now - createdAt > AppConstants.Invite.pendingConnectionTTL.milliseconds
+  public func isExpired(now: Int64) -> Bool { now > answeredUntil }
+
+  /// The last instant an INVITE is answered against this record (`isExpired(now:)`).
+  public var answeredUntil: Int64 {
+    isCode
+      ? expiresAt + AppConstants.Invite.codeRequestWindow.milliseconds
+      : createdAt + AppConstants.Invite.pendingConnectionTTL.milliseconds
   }
 
   /// True when an accept is recorded and still has time to be finished at `now`: at most

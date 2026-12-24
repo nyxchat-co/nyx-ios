@@ -366,7 +366,8 @@ public final class SessionContainer: Sendable {
         mailboxSession: { [unowned self] in app.mailboxLinks.anyMediatorSession() },
         devices: OwnPayDevices(
           directory: deviceDirectory, store: deviceStore, outbox: { [unowned self] in syncOutbox }),
-        tokensTaken: { [unowned self] in await messageRepository.resendParked() })
+        tokensTaken: { [unowned self] in await messageRepository.resendParked() },
+        markInvites: { [unowned self] in inviteRepository.markInvites() })
     }
   }
   var whistleAttachmentsRepository: WhistleAttachmentsRepositoryImpl {

@@ -20,6 +20,19 @@ final class FakePayFunding: PayFunding {
 
   func forgetMarks(of dids: [String]) async { forgottenLists.withLock { $0.append(dids) } }
 
+  private let invites = OSAllocatedUnfairLock(
+    initialState: (asked: [[OpenInvite]](), kept: [String]()))
+
+  /// The open invites of each request to mark them.
+  var askedInvites: [[OpenInvite]] { invites.withLock { $0.asked } }
+
+  /// The invites whose mark was kept for a chat.
+  var keptInvites: [String] { invites.withLock { $0.kept } }
+
+  func fundInvites(_ open: [OpenInvite]) async { invites.withLock { $0.asked.append(open) } }
+
+  func keepInviteMark(of did: String) async { invites.withLock { $0.kept.append(did) } }
+
   func script(_ results: PayFundResult...) {
     state.withLock { $0.results = results }
   }

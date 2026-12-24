@@ -78,6 +78,10 @@ public actor PayFunder: PayFunding {
   /// wallet restored from a backup with spent tokens in it still gets through.
   static let rounds = 8
 
+  /// The part of a month's tokens that invites never take, one in this many: a person who opens the QR
+  /// screen all day must still be able to write.
+  static let inviteReserve = 4
+
   private let store: PayStore
   private let client: any PayFundSending
   private let routing: PayMailboxRouting?
@@ -156,6 +160,43 @@ public actor PayFunder: PayFunding {
       socketOf: { placed[$0] ?? .unknown })
   }
 
+  /// The newest invites go first when the wallet is short. The marks go on the main socket, so the
+  /// caller leaves out the invites of mailboxes.
+  public func fundInvites(_ invites: [OpenInvite]) async {
+    let current = currentEpoch()
+    do {
+      for epoch in [current, current.next] {
+        let marks = invites.filter { $0.until >= epoch.startMillis }
+          .map { PayMark(did: $0.did, kind: .in) }
+        if marks.isEmpty { continue }
+        try await lock.withLock {
+          var missing: [PayMark] = []
+          for mark in marks {
+            if try await !store.isFunded(mark, epoch: epoch.id) { missing.append(mark) }
+          }
+          let reserve = try await store.tokenCount(epoch: epoch.id) / Self.inviteReserve
+          let spare = try await store.freeCount(epoch: epoch.id) - reserve
+          if missing.isEmpty || spare <= 0 { return }
+          _ = try await fundLocked(
+            required: [], optional: missing.suffix(spare), epoch: epoch.id, forget: false,
+            ofInvites: true, socketOf: { _ in .main })
+        }
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.warning("The invites were not marked (\(errorTypeName(error)))")
+    }
+  }
+
+  public func keepInviteMark(of did: String) async {
+    do {
+      try await lock.withLock { try await store.keepInviteMark(did: did) }
+    } catch {
+      log.warning("The mark of an accepted invite was not kept (\(errorTypeName(error)))")
+    }
+  }
+
   /// Forgets every mark that names one of `dids`, or that was put on the socket of one.
   public func forgetMarks(of dids: [String]) async {
     do {
@@ -186,7 +227,7 @@ public actor PayFunder: PayFunding {
 
   private func fundLocked(
     required: [PayMark], optional: [PayMark], epoch: String, forget: Bool,
-    socketOf: @Sendable (PayMark) async -> MarkSocket
+    ofInvites: Bool = false, socketOf: @Sendable (PayMark) async -> MarkSocket
   ) async throws -> PayFundResult {
     var all: [PayMark] = []
     for mark in required + optional where !all.contains(mark) { all.append(mark) }
@@ -214,7 +255,8 @@ public actor PayFunder: PayFunding {
       }
       for start in stride(from: 0, to: marks.count, by: PayFundCodec.maxItems) {
         let chunk = Array(marks[start..<min(start + PayFundCodec.maxItems, marks.count)])
-        let outcome = try await fundChunk(chunk, epoch: epoch, socket: socket, client: sender)
+        let outcome = try await fundChunk(
+          chunk, epoch: epoch, socket: socket, ofInvites: ofInvites, client: sender)
         standing.formUnion(outcome.standing)
         if outcome.stopped != .funded {
           if stopped != .noToken { stopped = outcome.stopped }
@@ -251,7 +293,8 @@ public actor PayFunder: PayFunding {
   }
 
   private func fundChunk(
-    _ marks: [PayMark], epoch: String, socket: MarkSocket, client: any PayFundSending
+    _ marks: [PayMark], epoch: String, socket: MarkSocket, ofInvites: Bool,
+    client: any PayFundSending
   )
     async throws -> (
       standing: Set<PayMark>, stopped: PayFundResult
@@ -294,7 +337,7 @@ public actor PayFunder: PayFunding {
         }
         try await store.markSpent(ids: burnt)
         try await store.release(ids: kept)
-        try await store.recordFunded(done, epoch: epoch, on: socket)
+        try await store.recordFunded(done, epoch: epoch, on: socket, ofInvites: ofInvites)
         standing.formUnion(done)
         if gone { return (standing, .unavailable) }
         let sent = Set(slots.map(\.mark))

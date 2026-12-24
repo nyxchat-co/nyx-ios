@@ -46,6 +46,8 @@ public final class PayEngine: Sendable {
   private let devices: any PayDevices
   private let given: PayGiven
   private let tokensTaken: @Sendable () async -> Void
+  /// Asks for the marks of our open invites, without waiting for them.
+  private let markInvites: @Sendable () -> Void
   private let giveLock = AsyncLock()
   private let issueLock = AsyncLock()
   private let log: NyxLog
@@ -58,10 +60,12 @@ public final class PayEngine: Sendable {
     sleep: @escaping @Sendable (Duration) async throws -> Void,
     jitter: @escaping @Sendable (ClosedRange<Int64>) -> Int64 = { .random(in: $0) },
     renewal: PayMailboxRenewal? = nil, devices: any PayDevices = PayAlone(),
-    tokensTaken: @escaping @Sendable () async -> Void = {}, log: NyxLog = NyxLog(.pay)
+    tokensTaken: @escaping @Sendable () async -> Void = {},
+    markInvites: @escaping @Sendable () -> Void = {}, log: NyxLog = NyxLog(.pay)
   ) {
     self.devices = devices
     self.tokensTaken = tokensTaken
+    self.markInvites = markInvites
     given = PayGiven(preferences: preferences)
     self.renewal = renewal
     self.store = store
@@ -152,7 +156,11 @@ public final class PayEngine: Sendable {
   /// wait, or at once when `immediate`, which leaves the renewal of the funding to the next
   /// session. Returns when they are done, the issuer said `not_entitled`, or the caller is
   /// cancelled. A failure ends the pass quietly; the next session tries again.
+  ///
+  /// The invites that are still open get their marks with the tokens the wallet holds already, before
+  /// any wait, and again with each batch that arrives.
   public func sessionOpened(immediate: Bool = false) async {
+    markInvites()
     await issueAndRenew(immediate: immediate)
     await giveToDevices()
   }
@@ -192,6 +200,7 @@ public final class PayEngine: Sendable {
         case .issued:
           notBefore.clear(key: step.epoch.id)
           lapse.set(false)
+          markInvites()
         case .lapsed where step.epoch == current:
           lapse.set(true)
           return
@@ -284,6 +293,7 @@ public final class PayEngine: Sendable {
       log.warning("Given tokens were not kept (\(errorTypeName(error)))")
       return
     }
+    markInvites()
     await tokensTaken()
   }
 

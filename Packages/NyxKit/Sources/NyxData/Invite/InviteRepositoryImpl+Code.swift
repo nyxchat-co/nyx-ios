@@ -70,6 +70,7 @@ extension InviteRepositoryImpl {
         if case .error(let error) = outcome { return .error(error) }
         return .error(.generalError(message: "The slot was not stored"))
       }
+      markInvites()
       return .success(InviteCode(nonce: nonce, words: wordCode.words(of: sealed.code)))
     } catch {
       if !(error is CancellationError) {
