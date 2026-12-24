@@ -187,57 +187,60 @@ struct OwnMessageRow: View {
     }
 
     VStack(alignment: .trailing, spacing: 0) {
-      VStack(alignment: .trailing, spacing: 0) {
+      ReplyColumn(alignment: .trailing) {
         if let quote {
           QuoteBlock(quote: quote, author: quoteAuthor, onBubble: onBubble, onClick: onQuoteClick)
-          Spacer().frame(height: NyxDimensions.messageRowSpacing)
+            .padding(.bottom, NyxDimensions.messageRowSpacing)
+            .replyQuote()
         }
 
-        if let media {
-          AttachmentItems(
-            media: media, onBubble: onBubble, edgeToEdge: edge,
-            meta: MediaMeta.onPicture(
-              edgeToEdge: edge, content: content, time: time, timed: timed,
-              failed: status == .failed, scheduledAt: scheduledAt),
-            inlineMeta: inlineMeta ? AnyView(metaLine) : nil,
-            playback: playback, onAction: onAttachmentAction,
-            onSeek: onVoiceSeek, onSpeedCycle: onVoiceSpeedCycle)
-          if !KotlinText.isBlank(content) && !edge {
-            Spacer().frame(height: NyxDimensions.messageRowSpacing)
-          }
-        }
-
-        if !metaOnPicture {
-          // Under edge-to-edge pictures the caption and the time line keep the bubble's padding
-          VStack(alignment: .trailing, spacing: 0) {
-            if let viewOnce {
-              ViewOnceBubble(viewOnce: viewOnce, onBubble: onBubble, onClick: onViewOnceClick) {
-                metaLine
-              }
-            } else {
-              if media == nil || !KotlinText.isBlank(content) {
-                MessageBodyText(
-                  text: content, color: onBubble, searchQuery: searchQuery,
-                  isCurrentSearchMatch: isCurrentSearchMatch,
-                  onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
-                  emojiSize: emojiSize)
-              }
-
-              if let preview {
-                Spacer().frame(height: NyxDimensions.messageRowSpacing)
-                LinkPreviewCard(
-                  preview: preview, messageId: messageId, onBubble: onBubble,
-                  onClick: { onLinkClick(preview.url) })
-              }
-
-              if !inlineMeta {
-                Spacer().frame(height: NyxDimensions.messageRowSpacing)
-
-                metaLine
-              }
+        VStack(alignment: .trailing, spacing: 0) {
+          if let media {
+            AttachmentItems(
+              media: media, onBubble: onBubble, edgeToEdge: edge,
+              meta: MediaMeta.onPicture(
+                edgeToEdge: edge, content: content, time: time, timed: timed,
+                failed: status == .failed, scheduledAt: scheduledAt),
+              inlineMeta: inlineMeta ? AnyView(metaLine) : nil,
+              playback: playback, onAction: onAttachmentAction,
+              onSeek: onVoiceSeek, onSpeedCycle: onVoiceSpeedCycle)
+            if !KotlinText.isBlank(content) && !edge {
+              Spacer().frame(height: NyxDimensions.messageRowSpacing)
             }
           }
-          .padding(edge ? NyxDimensions.messageBubblePadding : 0)
+
+          if !metaOnPicture {
+            // Under edge-to-edge pictures the caption and the time line keep the bubble's padding
+            VStack(alignment: .trailing, spacing: 0) {
+              if let viewOnce {
+                ViewOnceBubble(viewOnce: viewOnce, onBubble: onBubble, onClick: onViewOnceClick) {
+                  metaLine
+                }
+              } else {
+                if media == nil || !KotlinText.isBlank(content) {
+                  MessageBodyText(
+                    text: content, color: onBubble, searchQuery: searchQuery,
+                    isCurrentSearchMatch: isCurrentSearchMatch,
+                    onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
+                    emojiSize: emojiSize)
+                }
+
+                if let preview {
+                  Spacer().frame(height: NyxDimensions.messageRowSpacing)
+                  LinkPreviewCard(
+                    preview: preview, messageId: messageId, onBubble: onBubble,
+                    onClick: { onLinkClick(preview.url) })
+                }
+
+                if !inlineMeta {
+                  Spacer().frame(height: NyxDimensions.messageRowSpacing)
+
+                  metaLine
+                }
+              }
+            }
+            .padding(edge ? NyxDimensions.messageBubblePadding : 0)
+          }
         }
       }
       // Bare emoji is not dimmed by its fill, so the pending state dims the emoji and its time. The
@@ -369,74 +372,80 @@ struct OtherMessageRow: View {
     }
 
     HStack(alignment: .top, spacing: 0) {
-      VStack(alignment: .leading, spacing: 0) {
-        if showSenderName {
-          Text(senderName)
-            .nyxTextStyle(NyxTypography.bodySmall)
-            .foregroundStyle(onSurface.copy(alpha: MessageItemDefaults.metaAlpha))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(edge ? NyxDimensions.messageBubblePadding : 0)
-            .padding(.top, !edge && viewOnce != nil ? NyxDimensions.messageBubblePadding : 0)
-          if !edge { Spacer().frame(height: NyxDimensions.messageRowSpacing) }
-        } else if !senderName.isEmpty {
-          // No label is drawn, but VoiceOver still names the sender
-          Color.clear.frame(width: 0, height: 0)
-            .accessibilityElement()
-            .accessibilityLabel(senderName)
+      ReplyColumn(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 0) {
+          if showSenderName {
+            Text(senderName)
+              .nyxTextStyle(NyxTypography.bodySmall)
+              .foregroundStyle(onSurface.copy(alpha: MessageItemDefaults.metaAlpha))
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .padding(edge ? NyxDimensions.messageBubblePadding : 0)
+              .padding(.top, !edge && viewOnce != nil ? NyxDimensions.messageBubblePadding : 0)
+            if !edge { Spacer().frame(height: NyxDimensions.messageRowSpacing) }
+          } else if !senderName.isEmpty {
+            // No label is drawn, but VoiceOver still names the sender
+            Color.clear.frame(width: 0, height: 0)
+              .accessibilityElement()
+              .accessibilityLabel(senderName)
+          }
         }
         if let quote {
           QuoteBlock(
             quote: quote, author: quoteAuthor, onBubble: onSurface, onClick: onQuoteClick,
-            bubbleFill: fill)
-          Spacer().frame(height: NyxDimensions.messageRowSpacing)
+            bubbleFill: fill
+          )
+          .padding(.bottom, NyxDimensions.messageRowSpacing)
+          .replyQuote()
         }
 
-        if let media {
-          AttachmentItems(
-            media: media, onBubble: onSurface, edgeToEdge: edge,
-            meta: MediaMeta.onPicture(
-              edgeToEdge: edge, content: content, time: time, timed: timed, failed: false),
-            inlineMeta: inlineMeta ? AnyView(metaLine) : nil,
-            playback: playback, onAction: onAttachmentAction,
-            onSeek: onVoiceSeek, onSpeedCycle: onVoiceSpeedCycle)
-          if !KotlinText.isBlank(content) && !edge {
-            Spacer().frame(height: NyxDimensions.messageRowSpacing)
-          }
-        }
-
-        if !metaOnPicture {
-          // Under edge-to-edge pictures the caption and the time line keep the bubble's padding
-          VStack(alignment: .leading, spacing: 0) {
-            if let viewOnce {
-              ViewOnceBubble(viewOnce: viewOnce, onBubble: onSurface, onClick: onViewOnceClick) {
-                metaLine
-              }
-            } else {
-              if media == nil || !KotlinText.isBlank(content) {
-                MessageBodyText(
-                  text: content, color: MessageItemDefaults.dimmedText(onSurface, over: fill),
-                  markColor: onSurface,
-                  searchQuery: searchQuery, isCurrentSearchMatch: isCurrentSearchMatch,
-                  onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
-                  emojiSize: emojiSize)
-              }
-
-              if let preview {
-                Spacer().frame(height: NyxDimensions.messageRowSpacing)
-                LinkPreviewCard(
-                  preview: preview, messageId: messageId, onBubble: onSurface,
-                  onClick: { onLinkClick(preview.url) }, bubbleFill: fill)
-              }
-
-              if !inlineMeta {
-                Spacer().frame(height: NyxDimensions.messageRowSpacing)
-
-                metaLine
-              }
+        VStack(alignment: .leading, spacing: 0) {
+          if let media {
+            AttachmentItems(
+              media: media, onBubble: onSurface, edgeToEdge: edge,
+              meta: MediaMeta.onPicture(
+                edgeToEdge: edge, content: content, time: time, timed: timed, failed: false),
+              inlineMeta: inlineMeta ? AnyView(metaLine) : nil,
+              playback: playback, onAction: onAttachmentAction,
+              onSeek: onVoiceSeek, onSpeedCycle: onVoiceSpeedCycle)
+            if !KotlinText.isBlank(content) && !edge {
+              Spacer().frame(height: NyxDimensions.messageRowSpacing)
             }
           }
-          .padding(edge ? NyxDimensions.messageBubblePadding : 0)
+
+          if !metaOnPicture {
+            // Under edge-to-edge pictures the caption and the time line keep the bubble's padding
+            VStack(alignment: .leading, spacing: 0) {
+              if let viewOnce {
+                ViewOnceBubble(viewOnce: viewOnce, onBubble: onSurface, onClick: onViewOnceClick) {
+                  metaLine
+                }
+              } else {
+                if media == nil || !KotlinText.isBlank(content) {
+                  MessageBodyText(
+                    text: content, color: MessageItemDefaults.dimmedText(onSurface, over: fill),
+                    markColor: onSurface,
+                    searchQuery: searchQuery, isCurrentSearchMatch: isCurrentSearchMatch,
+                    onLinkClick: onLinkClick, onLinkCopy: onLinkCopy, mentions: mentions,
+                    emojiSize: emojiSize)
+                }
+
+                if let preview {
+                  Spacer().frame(height: NyxDimensions.messageRowSpacing)
+                  LinkPreviewCard(
+                    preview: preview, messageId: messageId, onBubble: onSurface,
+                    onClick: { onLinkClick(preview.url) }, bubbleFill: fill)
+                }
+
+                if !inlineMeta {
+                  Spacer().frame(height: NyxDimensions.messageRowSpacing)
+
+                  metaLine
+                }
+              }
+            }
+            .padding(edge ? NyxDimensions.messageBubblePadding : 0)
+          }
         }
       }
       .bubblePadding(edgeToEdge: edge, viewOnce: viewOnce != nil, bare: emojiSize != nil)

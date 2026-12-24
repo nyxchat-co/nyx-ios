@@ -59,11 +59,16 @@ enum DecodeKind: String, Sendable, Hashable, CaseIterable {
   }
 }
 
-/// The two formats a peer's image may render as inline. WebP, HEIF and GIF are not among
-/// them. The raw value is the Kotlin name.
+/// The formats the decoder reads. A peer's image may render as JPEG or PNG only (`peerFormats`);
+/// WebP is read only for a link preview's picture, which this device fetched itself
+/// (`linkPreviewFormats`). HEIF and GIF are in neither. The raw value is the Kotlin name.
 enum ImageFormat: String, Sendable, Hashable, CaseIterable {
   case jpeg = "JPEG"
   case png = "PNG"
+  case webp = "WEBP"
+
+  static let peerFormats: [ImageFormat] = [.jpeg, .png]
+  static let linkPreviewFormats: [ImageFormat] = [.jpeg, .png, .webp]
 
   /// The media type an image of this format claims.
   var mediaType: String { sniffedType.mediaType }
@@ -73,6 +78,7 @@ enum ImageFormat: String, Sendable, Hashable, CaseIterable {
     switch self {
     case .jpeg: .jpeg
     case .png: .png
+    case .webp: .webp
     }
   }
 
@@ -81,12 +87,18 @@ enum ImageFormat: String, Sendable, Hashable, CaseIterable {
     switch self {
     case .jpeg: "public.jpeg"
     case .png: "public.png"
+    case .webp: "org.webmproject.webp"
     }
   }
 
-  /// The format bytes sniffed as `type` may be decoded as, or nil when they may not.
+  /// The format a peer's bytes sniffed as `type` may be decoded as, or nil when they may not.
   static func of(_ type: SniffedType) -> ImageFormat? {
-    allCases.first { $0.sniffedType == type }
+    peerFormats.first { $0.sniffedType == type }
+  }
+
+  /// The format a link preview's picture sniffed as `type` may be decoded as, or nil.
+  static func ofLinkPreview(_ type: SniffedType) -> ImageFormat? {
+    linkPreviewFormats.first { $0.sniffedType == type }
   }
 }
 

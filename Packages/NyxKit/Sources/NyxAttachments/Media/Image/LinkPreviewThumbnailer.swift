@@ -1,7 +1,7 @@
 import Foundation
 
 /// The JPEG thumbnail of a link preview's fetched picture (`docs/protocols/whistles.md`, "Messages,
-/// receipts and the ratchet"): the picture must sniff as JPEG or PNG, is decoded by
+/// receipts and the ratchet"): the picture must sniff as JPEG, PNG or WebP (first frame only), is decoded by
 /// `HardenedImageDecoder` to fit 256 px, and comes out as a `Thumbnailer.forLinkPreview()` JPEG, at
 /// most 32 768 bytes. Nyx-android's `LinkPreviewFetcher.thumbnailOf`, with its isolated image
 /// decoder.
@@ -18,7 +18,7 @@ public struct LinkPreviewThumbnailer: Sendable {
   ///
   /// - Throws: `CancellationError` when the caller is cancelled; nothing else.
   public func thumbnail(of bytes: [UInt8]) async throws -> [UInt8]? {
-    guard let source = ImageSource.of(Data(bytes)) else { return nil }
+    guard let source = ImageSource.ofLinkPreview(Data(bytes)) else { return nil }
     let result: DecodeResult
     do {
       result = try await decoder.decode(
