@@ -57,15 +57,20 @@ struct PayIssuer: Sendable {
     self.log = log
   }
 
-  /// With `only`, that credential is the single one asked with.
-  func issue(epoch: PayEpoch, only: PayCredential? = nil) async throws -> Outcome {
+  /// With `only`, that credential is the single one asked with. `lapsed` leaves out a purchase the
+  /// store itself says is over.
+  func issue(epoch: PayEpoch, only: PayCredential? = nil, lapsed: Bool = false) async throws
+    -> Outcome
+  {
     let held = try await store.pending().first { $0.epoch == epoch.id }
     var credentials: [PayCredential] = []
     if let only {
       credentials = [only]
     } else {
       for source in sources { credentials += try await source.credentials() }
-      if credentials.contains(where: { !$0.stale }) { credentials.removeAll(where: \.stale) }
+      if lapsed || credentials.contains(where: { !$0.stale }) {
+        credentials.removeAll(where: \.stale)
+      }
       credentials = ordered(credentials, held: held, epoch: epoch)
     }
     guard !credentials.isEmpty else { return .noCredential }
@@ -74,7 +79,7 @@ struct PayIssuer: Sendable {
     // Each credential is asked with a request of its own: one request under two credentials would
     // tie them together. A credential that is not good for the epoch never hides a valid one.
     var notYet = false
-    var lapsed = false
+    var notEntitled = false
     var alreadyIssued = false
     for credential in credentials {
       let pending = try await pending(for: credential, epoch: epoch, document: document)
@@ -83,7 +88,7 @@ struct PayIssuer: Sendable {
         owner.clear(epoch: epoch.id)
         return .issued
       case .notYet: notYet = true
-      case .lapsed: lapsed = true
+      case .lapsed: notEntitled = true
       case .refused: continue
       case .alreadyIssued: alreadyIssued = true
       case .retry(let seconds): return .retry(afterSeconds: seconds)
@@ -91,7 +96,7 @@ struct PayIssuer: Sendable {
       }
     }
     if notYet { return .notYet }
-    if lapsed { return .lapsed }
+    if notEntitled { return .lapsed }
     try await drop(epoch: epoch.id)
     return alreadyIssued ? .alreadyIssued : .later
   }

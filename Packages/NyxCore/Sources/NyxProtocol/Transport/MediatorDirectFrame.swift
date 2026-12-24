@@ -80,8 +80,9 @@ public enum MediatorDirectFrame {
   /// none: `session` is not an object, or its `nonce` is not a string of 1–128 printable ASCII
   /// characters (`!`–`~`). The nonce is opaque here and goes back as it came. Of `features`, the
   /// string entries this app knows are kept and every other entry skipped; a missing or ill-typed
-  /// `features` lists nothing.
-  public static func sessionOf(_ ackBody: String) -> MediatorSession? {
+  /// `features` lists nothing. `aheadMillis` is this phone's clock ahead of the mediator's on the
+  /// connection, or nil when it is not known.
+  public static func sessionOf(_ ackBody: String, aheadMillis: Int64? = nil) -> MediatorSession? {
     guard let session = objectOf(ackBody)?.optJSONObject(fieldSession),
       case .string(let nonce) = session.opt(fieldNonce),
       (1...maxNonceLength) ~= nonce.utf16.count,
@@ -99,19 +100,21 @@ public enum MediatorDirectFrame {
     return MediatorSession(
       nonce: nonce, features: features, minClient: buildOf(session, fieldMinClient),
       recommendedClient: buildOf(session, fieldRecommendedClient),
-      latestClient: buildOf(session, fieldLatestClient), pay: payOf(session))
+      latestClient: buildOf(session, fieldLatestClient),
+      pay: payOf(session, aheadMillis: aheadMillis))
   }
 
   /// The `pay` member of `session`: the month that is current and the first day of the next
   /// month's window, or nil when it is missing or not of that shape.
-  private static func payOf(_ session: JSONObject) -> MediatorSession.Pay? {
+  private static func payOf(_ session: JSONObject, aheadMillis: Int64?) -> MediatorSession.Pay? {
     guard let pay = session.optJSONObject(fieldPay),
       case .string(let epoch) = pay.opt(fieldPayEpoch),
       case .string(let nextFrom) = pay.opt(fieldPayNextFrom)
     else { return nil }
     var enforce = false
     if case .bool(let value) = pay.opt(fieldPayEnforce) { enforce = value }
-    return MediatorSession.Pay(enforce: enforce, epoch: epoch, nextFrom: nextFrom)
+    return MediatorSession.Pay(
+      enforce: enforce, epoch: epoch, nextFrom: nextFrom, aheadMillis: aheadMillis)
   }
 
   /// The challenge of `frame`, the mediator's hello (`{"type": typeHello, "challenge":
@@ -244,16 +247,19 @@ public struct MediatorSession: Sendable, Hashable {
 
   /// The `pay` member of the session: whether the mediator refuses unmarked forwards, the month
   /// that is current (`YYYY-MM`) and the first day (`YYYY-MM-DD`) tokens of the next month are
-  /// accepted from.
+  /// accepted from, all by the mediator's clock when the connection opened. `aheadMillis` is how far
+  /// this phone's clock ran ahead of that one then, nil when the mediator did not say its time.
   public struct Pay: Sendable, Hashable {
     public let enforce: Bool
     public let epoch: String
     public let nextFrom: String
+    public let aheadMillis: Int64?
 
-    public init(enforce: Bool, epoch: String, nextFrom: String) {
+    public init(enforce: Bool, epoch: String, nextFrom: String, aheadMillis: Int64? = nil) {
       self.enforce = enforce
       self.epoch = epoch
       self.nextFrom = nextFrom
+      self.aheadMillis = aheadMillis
     }
   }
 

@@ -88,6 +88,9 @@ public final class AccountLinks: WhistleWire, WhistleSession, WhistleControl, Se
       timeout: timeout)
   }
 
+  /// The mailboxes whose link is up now.
+  public func openMailboxes() -> [String] { mailboxes.openMailboxes() }
+
   /// The accounts of both kinds whose links authenticate from now on.
   public func authentications() -> AsyncStream<String> {
     let (stream, continuation) = AsyncStream.makeStream(of: String.self)

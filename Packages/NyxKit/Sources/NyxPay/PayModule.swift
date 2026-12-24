@@ -34,7 +34,8 @@ public struct PayModule: Sendable {
     mailboxRenewal: PayMailboxRenewal? = nil,
     mailboxSession: @escaping @Sendable () -> MediatorSession? = { nil },
     devices: any PayDevices = PayAlone(),
-    tokensTaken: @escaping @Sendable () async -> Void = {}
+    tokensTaken: @escaping @Sendable () async -> Void = {},
+    markInvites: @escaping @Sendable () -> Void = {}, chats: PayActiveChats
   ) {
     let nowMillis: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     let sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -70,15 +71,23 @@ public struct PayModule: Sendable {
       preferences: preferences, nowMillis: nowMillis)
     self.store = store
     self.lapse = lapse
+    let session: @Sendable () -> MediatorSession? = {
+      controlClient.connection?.session ?? mailboxSession()
+    }
     let funder = PayFunder(
       store: store, client: PayFundClient(controlClient: controlClient),
-      routing: mailboxRouting, currentEpoch: { PayEpoch(unixMillis: nowMillis()) })
+      routing: mailboxRouting,
+      currentEpoch: {
+        session()?.payWindow(now: nowMillis())?.epoch ?? PayEpoch(unixMillis: nowMillis())
+      },
+      hold: PayMarkHold(preferences: preferences, nowMillis: nowMillis))
     self.funder = funder
     engine = PayEngine(
       store: store, issuer: issuer,
-      session: { controlClient.connection?.session ?? mailboxSession() }, lapse: lapse,
+      session: session, lapse: lapse,
       funder: funder, preferences: preferences, nowMillis: nowMillis, sleep: sleep,
-      renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken)
+      renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken,
+      markInvites: markInvites, chats: { try await chats.since($0) })
     let family = FamilySlots(
       store: store, transport: transport, familyCredential: { await billing.familyCredential() },
       preferences: preferences)

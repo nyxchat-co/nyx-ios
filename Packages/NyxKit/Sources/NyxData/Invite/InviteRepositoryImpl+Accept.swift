@@ -230,6 +230,7 @@ extension InviteRepositoryImpl {
       try await storeContact(conversationId, request)
       let kept = try await foldParkedMerge(
         nonce: request.inviteId, conversationId: conversationId, mode)
+      await payFunding?.keepInviteMark(of: request.receiverDid)
       _ = try await removePendingConnection(request.inviteId, mode)
       return .success(conversationId: kept)
     }
@@ -326,7 +327,8 @@ extension InviteRepositoryImpl {
     let timeoutMs = AppConstants.WebSocket.sendConfirmTimeout.wholeMilliseconds
     let sent: AckResult
     if let routedAccept {
-      sent = try await webSocketRepository.sendRoutedAndConfirm(routedAccept, timeoutMs: timeoutMs)
+      sent = try await webSocketRepository.sendPaidAndConfirm(
+        routedAccept, timeoutMs: timeoutMs, with: payFunding)
     } else {
       sent =
         try await mailboxes?.send(
@@ -389,6 +391,7 @@ extension InviteRepositoryImpl {
     // holds it is burned.
     let kept = try await foldParkedMerge(
       nonce: request.inviteId, conversationId: conversationId, mode)
+    await payFunding?.keepInviteMark(of: request.receiverDid)
     _ = try await removePendingConnection(request.inviteId, mode)
     if !pending.isCode {
       await dropKnownTags(did: request.receiverDid, nonce: request.inviteId)

@@ -15,6 +15,17 @@ public struct PayWindow: Sendable, Equatable {
     }
     self.init(epoch: epoch, nextFromMillis: from)
   }
+
+  /// The window by the mediator's clock when this phone's says `now`: that of the month after once
+  /// its time has come, whatever this phone's own clock says. Any other month is a phone clock that
+  /// was set meanwhile, and so is one with no `aheadMillis`, how far this phone's clock ran ahead.
+  public func at(_ now: Int64, aheadMillis: Int64?) -> PayWindow {
+    guard let aheadMillis, PayEpoch(unixMillis: now - aheadMillis) == epoch.next else {
+      return self
+    }
+    return PayWindow(
+      epoch: epoch.next, nextFromMillis: epoch.next.next.startMillis - PayEpoch.earlyMillis)
+  }
 }
 
 /// One batch to ask the issuer for.

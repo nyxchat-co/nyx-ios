@@ -327,6 +327,7 @@ public final class InviteRepositoryImpl: InviteRepository {
         // the Olm session from
         qrData.put("rk", bundle.inviteKeys().encoded())
         log.debug("Generated QR code data")
+        markInvites()
         return .success(Self.text(of: qrData))
       case .error(let error):
         log.error("Failed to store pending connection (\(errorTypeName(error)))")

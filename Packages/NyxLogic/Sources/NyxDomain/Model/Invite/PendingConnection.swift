@@ -128,6 +128,15 @@ public struct PendingConnection: Sendable, Hashable {
       && now - (acceptedAt ?? createdAt) <= AppConstants.Invite.unconfirmedAcceptTTL.milliseconds
   }
 
+  /// The last instant a frame to this invite's DID still matters, in milliseconds since 1970:
+  /// `answeredUntil`, or the end of a live accept (`hasLiveAccept(now:)`).
+  public func writtenToUntil(now: Int64) -> Int64 {
+    guard hasLiveAccept(now: now) else { return answeredUntil }
+    return max(
+      answeredUntil,
+      (acceptedAt ?? createdAt) + AppConstants.Invite.unconfirmedAcceptTTL.milliseconds)
+  }
+
   /// True when an accept of `senderDid`'s INVITE can no longer be made against this record at
   /// `now`.
   ///

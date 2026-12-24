@@ -19,4 +19,8 @@ struct SessionPayFunding: PayFunding {
   func fundIfMissing(_ marks: [PayMark]) async -> PayFundResult {
     await funder().fundIfMissing(marks)
   }
+
+  func fundIfMissing(_ marks: [PayMark], on socket: MarkSocket) async -> PayFundResult {
+    await funder().fundIfMissing(marks, on: socket)
+  }
 }
