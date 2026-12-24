@@ -193,8 +193,8 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// Keeps the tokens another device of the account gave for `epoch`. One the wallet already holds
-  /// is not added twice.
+  /// Keeps the tokens another device of the account gave for `epoch`. One the wallet already held,
+  /// spent or not, is not added again: an item with tokens may arrive twice.
   public func addTokens(epoch: String, tokens: [Data]) async throws {
     try await database.write { db in
       for token in tokens {
@@ -224,12 +224,13 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// Spends the tokens `ids`: the row stays, with no bytes, so the month is still known as issued.
+  /// Spends the tokens `ids`. The rows stay, so the month is still known as issued, and so do their
+  /// bytes, by which `addTokens` knows a token it was given before.
   public func markSpent(ids: [Int64]) async throws {
     try await database.write { db in
       for id in ids {
         try db.execute(
-          sql: "UPDATE pay_tokens SET state = 1, token = x'', did = NULL, kind = NULL WHERE id = ?",
+          sql: "UPDATE pay_tokens SET state = 1, did = NULL, kind = NULL WHERE id = ?",
           arguments: [id])
       }
     }
@@ -418,7 +419,7 @@ public struct PayStore: Sendable {
         sql: "DELETE FROM pay_funded WHERE did = ? OR socket = ?", arguments: [did, did])
       try db.execute(
         sql: """
-          UPDATE pay_tokens SET state = 1, token = x'', did = NULL, kind = NULL \
+          UPDATE pay_tokens SET state = 1, did = NULL, kind = NULL \
           WHERE substr(kind, -length(?)) = ?
           """,
         arguments: ["@" + did, "@" + did])
