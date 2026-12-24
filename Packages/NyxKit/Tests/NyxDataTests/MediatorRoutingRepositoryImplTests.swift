@@ -26,7 +26,7 @@ struct MediatorRoutingRepositoryImplTests {
   static let groupDID = "did:peer:2.Ez6LSgroup"
   static let secondGroupDID = "did:peer:2.Ez6LSgroup2"
   static let now: Int64 = 1_700_000_000_000
-  static let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+  static let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
   static let purge = AppConstants.Mediator.attributePurge.wholeMilliseconds
 
   let storage: TestDatabase

@@ -59,8 +59,8 @@ extension InviteRepositoryImpl {
   /// of its own: that conversation has just gone active.
   ///
   /// A recorded accept is finished for `AppConstants.Invite.unconfirmedAcceptTTL` from when it was
-  /// recorded (`PendingConnection.hasLiveAccept(now:)`), past its QR code's TTL: the scanner went
-  /// live the moment the INVITE-ACCEPT reached it, whatever this device saw of that.
+  /// recorded (`PendingConnection.hasLiveAccept(now:)`), past its record's own time: the scanner
+  /// went live the moment the INVITE-ACCEPT reached it, whatever this device saw of that.
   ///
   /// This runs in the background, on each authenticated connection, and the app lock closes Navia
   /// on its way to the login screen. So it returns at once while the socket is not connected,
@@ -197,8 +197,8 @@ extension InviteRepositoryImpl {
       flowLog.warning("Refusing accept - invitation addressed to an unexpected DID")
       return .rejected(reason: .didMismatch)
     }
-    // The QR code's TTL, or, once an accept of this sender is recorded, the time that accept has
-    // to be finished: the scanner may be live on it past the QR code's TTL.
+    // The record's own time, or, once an accept of this sender is recorded, the time that accept has
+    // to be finished: the scanner may be live on it past the record's time.
     if pending.isExpiredFor(request.senderDid, now: clock.currentTimeMillis) {
       flowLog.warning("Refusing accept - pending connection expired")
       return .rejected(reason: .expired)

@@ -18,6 +18,15 @@ struct ImageSource: Sendable {
     }
   }
 
+  /// `bytes`, when their first bytes are JPEG, PNG or WebP: the formats of a picture a link
+  /// preview fetched; nil otherwise.
+  static func ofLinkPreview(_ bytes: Data) -> ImageSource? {
+    ImageFormat.ofLinkPreview(MediaSniffer.sniff([UInt8](bytes.prefix(MediaSniffer.headSize)))).map
+    {
+      format in ImageSource(format: format) { DataByteSource(bytes) }
+    }
+  }
+
   /// A stream whose first bytes the caller has already sniffed as `format`. The decoder checks
   /// them again.
   static func sniffed(

@@ -36,7 +36,7 @@ enum InviteFixture {
   /// The time every test runs at: `MessageHarness`'s wall clock.
   static let now: Int64 = 1_700_000_000_000
 
-  static let pendingTtlMs = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+  static let pendingTtlMs = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
   static let unconfirmedAcceptTtlMs = AppConstants.Invite.unconfirmedAcceptTTL.wholeMilliseconds
   static let sendWaitForAuthMs = AppConstants.WebSocket.sendWaitForAuth.wholeMilliseconds
   static let networkActionGraceMs = AppConstants.WebSocket.networkActionGrace.wholeMilliseconds
