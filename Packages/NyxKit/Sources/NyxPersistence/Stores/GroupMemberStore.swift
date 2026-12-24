@@ -535,7 +535,8 @@ public struct GroupMemberStore: Sendable {
       var first: [String: String] = [:]
       for did in previous.keys {
         var current = did
-        for _ in 0..<8 {
+        // A chain is never longer than the moves there are; the bound only ends a loop in bad data
+        for _ in 0..<previous.count {
           guard let before = previous[current] else { break }
           current = before
         }

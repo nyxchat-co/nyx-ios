@@ -25,4 +25,9 @@ struct AvatarGradientTests {
     #expect(gradient.pair == pair)
     #expect(abs(gradient.angle - angle) < 1e-12)
   }
+
+  @Test("the note to self tile is the gradient of the own seed")
+  func noteToSelfUsesOwnSeed() {
+    #expect(NoteToSelfAvatar.gradient == AvatarGradient(seed: AvatarGradient.ownSeed))
+  }
 }

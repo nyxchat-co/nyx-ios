@@ -44,6 +44,11 @@ struct CallStoreTests {
           timestamp: 1_000, type: "DIRECT", isHidden: hidden))
       try await storage.contacts.insertContact(
         ContactRecord(id: id, displayName: "Ana", did: "peer-\(id)", nickname: "Mum"))
+      // Writing the chat again took its calls with it
+      try await storage.calls.file(
+        CallLogEntry(
+          callID: "call-\(id)", conversationID: id, direction: .incoming, media: [.audio],
+          outcome: .missed, createdAt: 2_000, connectedAt: nil, endedAt: 2_000))
     }
 
     var rows = storage.calls.observeLogRows().makeAsyncIterator()

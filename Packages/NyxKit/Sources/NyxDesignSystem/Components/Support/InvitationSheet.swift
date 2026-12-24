@@ -65,8 +65,8 @@ struct InvitationSheet: View {
 
   /// What the initials of the avatar come from.
   let avatarName: String
-  /// No chat exists yet, so the colour comes from an id this view makes for itself.
-  @State private var avatarSeed = UUID().uuidString
+  /// What colours the avatar: the group's id for a group invite, else an id the modal made for itself.
+  let avatarSeed: String
   let field: String
   /// The lines the field takes at most, or nil for as many as it needs.
   let fieldLineLimit: Int?

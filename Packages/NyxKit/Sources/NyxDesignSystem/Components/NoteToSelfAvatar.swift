@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The tile of the note to self, where another conversation shows a person's or a group's avatar
-/// (`NoteToSelfAvatar.kt`): the placeholder tile of a direct chat with no avatar, holding a
+/// (`NoteToSelfAvatar.kt`): the gradient of the own seed, the one our own avatar has, holding a
 /// bookmark. The title next to it names the conversation, so the icon carries no spoken label.
 public struct NoteToSelfAvatar: View {
   let size: CGFloat
@@ -13,10 +13,12 @@ public struct NoteToSelfAvatar: View {
   }
 
   public var body: some View {
-    AvatarTile(size: size, cornerRadius: cornerRadius) {
+    AvatarTile(size: size, cornerRadius: cornerRadius, gradient: Self.gradient) {
       NyxIconView(icon: .bookmark)
     }
   }
+
+  static let gradient = AvatarGradient(seed: AvatarGradient.ownSeed)
 }
 
 /// The tile of a person with no picture yet: the theatre masks, nearly three quarters of the tile, in the

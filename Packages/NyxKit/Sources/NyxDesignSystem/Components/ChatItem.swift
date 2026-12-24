@@ -15,7 +15,7 @@ public struct ChatItemModel: Identifiable, Hashable, Sendable {
     case group(imageURL: URL?, picture: AttachmentImageRef? = nil)
     /// A whistle: the organisation's logo, or its initials (`OrgLogo`).
     case organization(logoURL: URL?)
-    /// The note to self: a bookmark on a grey tile (`NoteToSelfAvatar`).
+    /// The note to self: a bookmark on the gradient of the own seed (`NoteToSelfAvatar`).
     case noteToSelf
   }
 

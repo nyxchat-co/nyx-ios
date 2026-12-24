@@ -63,6 +63,54 @@ struct GroupRepositoryImplMemberContactTests {
     #expect(try await pendingInvite().shownInviterName == "Ana")
   }
 
+  @Test("people search folds a contact's rows into one, and not once the chat is hidden or deleted")
+  func peopleSearch() async throws {
+    let people = RecentContactsRepositoryImpl(
+      conversationStore: harness.conversations,
+      memberLooks: { [repository = harness.repository] in
+        (try? await repository.getMemberLooks(groupId: $0)) ?? [:]
+      })
+    let other = "did:key:zAnaOtherGroup000000"
+    func givenAnaInTwoGroups() async throws {
+      try await givenContact()
+      try await harness.invites.insertGroupInvite(
+        GroupInviteRecord(
+          id: "i2", groupId: "group-uuid-2", inviteePairwiseDid: Self.pairwiseDid,
+          inviterGroupDid: Self.us, nonce: "n2", contactName: "Ana", createdAt: 0,
+          status: "ACCEPTED", accepterGroupDid: other))
+      try await harness.members.insertMember(
+        GroupMemberRecord(
+          groupId: "group-uuid-2", groupDid: other, displayName: "Name", isSelf: false, addedAt: 0))
+      for (group, did) in [(Self.groupId, Self.linked), ("group-uuid-2", other)] {
+        var chat = directConversation(
+          group, ourDid: Self.us, peerDid: did, peerName: "Name")
+        chat.type = "GROUP"
+        try await harness.conversations.insertConversation(chat)
+      }
+    }
+    try await givenAnaInTwoGroups()
+    let shown = try await firstValue(of: people.searchPeople(query: "name", limit: 10))
+    #expect(shown.map(\.displayName) == ["Mum"])
+    #expect(shown.map(\.picture) == [.avatar(of: Self.chatId, rev: 5)])
+
+    for delete in [false, true] {
+      try await givenAnaInTwoGroups()
+      if delete {
+        try await harness.conversations.deleteConversationById(Self.chatId)
+      } else {
+        try await harness.conversations.setHidden(ids: [Self.chatId], hidden: true)
+      }
+
+      let found = try await firstValue(of: people.searchPeople(query: "name", limit: 10))
+      #expect(Set(found.map(\.conversationId)) == [Self.linked, other])
+      #expect(found.map(\.displayName) == ["Name", "Name"])
+      #expect(found.map(\.picture) == [nil, nil])
+      #expect(try await firstValue(of: people.searchPeople(query: "mum", limit: 10)).isEmpty)
+      #expect(try await firstValue(of: people.getRecentContacts(limit: 10)).isEmpty)
+      #expect(try await harness.repository.getMemberNicknames().isEmpty)
+    }
+  }
+
   @Test("an invite shows the inviter's nickname and keeps their own name for the group")
   func inviterNickname() async throws {
     try await givenContact()
