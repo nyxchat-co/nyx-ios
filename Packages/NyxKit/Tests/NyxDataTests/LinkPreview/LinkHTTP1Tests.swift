@@ -7,7 +7,7 @@ import Testing
 /// the head it reads and the three framings of a body.
 @Suite(.timeLimit(.minutes(1)))
 struct LinkHTTP1Tests {
-  private func request(_ text: String, accept: String = "text/html") throws -> [UInt8] {
+  private func request(_ text: String, accept: String? = nil) throws -> [UInt8] {
     LinkHTTP1.requestBytes(LinkRequest(url: try #require(LinkURL(text)), accept: accept))
   }
 
@@ -15,13 +15,13 @@ struct LinkHTTP1Tests {
     try LinkHTTP1.parseHead(Array(text.utf8)[...])
   }
 
-  @Test("the request carries a Host, the preview client agent, what it accepts and nothing else")
+  @Test("the request carries a Host, the preview client agent and nothing else")
   func theRequestCarriesNothingElse() throws {
     let text = String(decoding: try request("https://example.org/a?b=c"), as: UTF8.self)
 
     #expect(
       text
-        == "GET /a?b=c HTTP/1.1\r\nHost: example.org\r\nUser-Agent: WhatsApp/2\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        == "GET /a?b=c HTTP/1.1\r\nHost: example.org\r\nUser-Agent: WhatsApp/2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
     )
     for name in ["Cookie", "Referer", "Authorization", "Origin"] {
       #expect(!text.contains(name))

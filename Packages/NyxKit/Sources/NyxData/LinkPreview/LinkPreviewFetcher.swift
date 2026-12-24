@@ -42,7 +42,6 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   static let callTimeout = Duration.seconds(10)
 
   private static let redirectCodes: Set<Int> = [301, 302, 303, 307, 308]
-  private static let acceptHTML = "text/html"
   private static let acceptImage = "image/jpeg,image/png,image/webp"
 
   private let resolver: any HostResolver
@@ -118,7 +117,7 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   }
 
   private func build(_ url: String, _ start: LinkURL) async throws -> LinkPreview? {
-    guard let html = try await get(start, accept: Self.acceptHTML, read: readPage) else {
+    guard let html = try await get(start, accept: nil, read: readPage) else {
       return nil
     }
     let meta = HeadTagScanner.scan(html)
@@ -147,7 +146,7 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   /// GETs `start`, following redirects by hand, and hands the 200's `read` result back; nil for
   /// anything else.
   private func get<Value: Sendable>(
-    _ start: LinkURL, accept: String,
+    _ start: LinkURL, accept: String?,
     read: @escaping @Sendable (LinkResponse) async throws -> Value?
   ) async throws -> Value? {
     var current = start

@@ -18,16 +18,17 @@ enum LinkHTTP1 {
     let url = request.url
     let authority =
       url.port == (url.scheme == "https" ? 443 : 80) ? url.host : "\(url.host):\(url.port)"
-    let lines = [
-      "GET \(url.requestTarget) HTTP/1.1",
-      "Host: \(authority)",
-      "User-Agent: \(LinkRequest.userAgent)",
-      "Accept: \(request.accept)",
-      "Accept-Encoding: identity",
-      "Connection: close",
-      "",
-      "",
-    ]
+    let lines =
+      [
+        "GET \(url.requestTarget) HTTP/1.1",
+        "Host: \(authority)",
+        "User-Agent: \(LinkRequest.userAgent)",
+      ] + (request.accept.map { ["Accept: \($0)"] } ?? []) + [
+        "Accept-Encoding: identity",
+        "Connection: close",
+        "",
+        "",
+      ]
     return Array(lines.joined(separator: "\r\n").utf8)
   }
 

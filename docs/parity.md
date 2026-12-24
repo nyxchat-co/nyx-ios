@@ -4716,8 +4716,10 @@ Each entry: what Android does, what iOS does instead, and why.
   process, on a worker thread of its own, one decode at a time, behind the same checks, all made
   before ImageIO decodes a pixel: the request (a target within 1 to 16 384 px on a side and
   50 MP, a thumbnail JPEG only), the byte cap (16 MiB, 2 048 bytes for a thumbnail), the first
-  bytes sniffed as the JPEG or PNG the request names, so no HEIF, WebP or GIF reaches ImageIO, the
-  header read by Nyx's own code (`JpegFrame`, the PNG's IHDR) within 16 384 px on a side and 50 MP
+  bytes sniffed as the JPEG or PNG the request names, so no HEIF, WebP or GIF of a peer reaches
+  ImageIO (a link preview's picture, which this device fetched itself, may also be a WebP, read
+  for its first frame only: `ImageSource.ofLinkPreview`), the
+  header read by Nyx's own code (`JpegFrame`, the PNG's IHDR, the WebP's first chunk) within 16 384 px on a side and 50 MP
   (128 px for a thumbnail), and ImageIO's own reading of that header, without a pixel, as one
   image of those dimensions. It then decodes with `CGImageSourceCreateThumbnailAtIndex` and
   `kCGImageSourceThumbnailMaxPixelSize` straight to the output size, and draws that into an 8-bit

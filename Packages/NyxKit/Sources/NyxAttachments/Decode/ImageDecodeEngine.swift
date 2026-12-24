@@ -20,12 +20,14 @@ enum DecodeResult: Equatable, Sendable {
 ///
 /// 1. the request: a target inside the caps, and a thumbnail only as JPEG;
 /// 2. the input, read up to the kind's byte cap and refused one byte past it;
-/// 3. the first bytes, which must be the JPEG or PNG the request names;
+/// 3. the first bytes, which must be the format the request names: JPEG or PNG, or WebP for a
+///    link preview's picture;
 /// 4. the header, read by this code before ImageIO sees a byte: the JPEG's frame header
-///    (`JpegFrame`) or the PNG's IHDR, whose dimensions must be within the kind's side cap and
+///    (`JpegFrame`), the PNG's IHDR or the WebP's first chunk, whose dimensions must be within the kind's side cap and
 ///    50 MP;
 /// 5. ImageIO's own reading of the same header, without a pixel: its type is that same format, it
-///    holds one image only (an APNG or an MPO counts as animated), and its dimensions are the ones
+///    holds one image only (an APNG or an MPO counts as animated; a WebP is read for its first
+///    frame whatever follows), and its dimensions are the ones
 ///    step 4 read.
 ///
 /// Only then does it decode, straight to the request's output size through
@@ -33,7 +35,8 @@ enum DecodeResult: Equatable, Sendable {
 /// itself (never a thumbnail embedded in it), without the image's orientation and with no cache,
 /// and draws the result into 8-bit sRGB RGBA of exactly that size. The image that comes back is
 /// those pixels alone: no metadata, colour profile or embedded thumbnail of the source goes with
-/// it. The format checks keep HEIF, WebP and GIF away from ImageIO.
+/// it. The format checks keep HEIF and GIF away from ImageIO, and WebP unless the request is for a
+/// link preview's picture.
 struct ImageDecodeEngine: Sendable {
   /// The decode of an `imageSource` whose header passed, to `size`; nil when it does not decode.
   /// `thumbnail(_:_:)` outside tests.

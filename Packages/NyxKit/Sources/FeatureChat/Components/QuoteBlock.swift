@@ -119,7 +119,9 @@ struct ReplyColumn: Layout {
       let x = quote ? bounds.minX : bounds.minX + fraction * (width - size.width)
       subview.place(
         at: CGPoint(x: x, y: y), anchor: .topLeading,
-        proposal: ProposedViewSize(width: quote ? width : size.width, height: size.height))
+        // No height: a child taking the height it is placed at would share it out among its own
+        // parts, and cut the text of a bubble that has a picture or a card
+        proposal: ProposedViewSize(width: quote ? width : size.width, height: nil))
       y += size.height
     }
   }

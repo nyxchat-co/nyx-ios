@@ -1,3 +1,4 @@
+import NyxDesignSystem
 import NyxTestSupport
 import SwiftUI
 import Testing
@@ -58,5 +59,50 @@ struct ReplyColumnTests {
     let other = recorder.frames["other"]
     #expect(other?.width == test.otherWidth)
     #expect(other?.minX == (test.alignment == .leading ? 0 : test.column - test.otherWidth))
+  }
+
+  private static let paragraph = String(
+    repeating: "A caption long enough to wrap onto several lines of the bubble. ", count: 4)
+
+  private static func card() -> some View {
+    LinkPreviewCard(
+      preview: LinkPreviewUi(
+        url: "https://example.org/a", title: "A page with a long title that wraps",
+        pageDescription: "What the page says about itself, long enough for two or three lines.",
+        host: "example.org", hasThumb: false),
+      messageId: "m1", onBubble: NyxTheme.dark.colorScheme.onSurface, onClick: {})
+  }
+
+  @Test(
+    "a card keeps its full height under the text, and the text under a photo",
+    arguments: [true, false])
+  func partsKeepTheirHeight(aboveCard: Bool) throws {
+    let recorder = FrameRecorder()
+    let text = Text(Self.paragraph + Self.paragraph).frame(maxWidth: .infinity, alignment: .leading)
+    let card = Self.card()
+    let content = ReplyColumn(alignment: .leading) {
+      Color.blue.frame(idealWidth: 60, maxWidth: .infinity).frame(height: 20).replyQuote()
+      VStack(alignment: .leading, spacing: 0) {
+        if aboveCard {
+          text
+          card.reportsFrame("part", to: recorder)
+        } else {
+          Color.gray.aspectRatio(16 / 9, contentMode: .fit)
+          text.reportsFrame("part", to: recorder)
+        }
+      }
+    }
+    .frame(maxWidth: 300, alignment: .topLeading)
+    .nyxTheme()
+
+    LayoutHost.layOut(content, size: CGSize(width: 300, height: 900))
+
+    let placed = try #require(recorder.frames["part"])
+    let alone = aboveCard ? AnyView(card) : AnyView(text)
+    let natural = LayoutHost.fittingSize(
+      of: alone.frame(width: placed.width).nyxTheme(),
+      proposal: CGSize(width: placed.width, height: .infinity))
+    // The hosting controller rounds its size up to a pixel
+    #expect(abs(placed.height - natural.height) <= 0.5)
   }
 }

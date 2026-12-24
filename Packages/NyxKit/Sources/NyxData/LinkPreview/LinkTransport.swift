@@ -6,11 +6,14 @@ import NyxNetwork
 struct LinkRequest: Sendable, Hashable {
   /// What this client calls itself, for the page and the picture: the name of a messenger's
   /// preview client. X, YouTube, TikTok and Reddit give their `og:` tags only to known preview
-  /// clients, and Signal sends this same string, so the request does not single out Nyx.
+  /// clients (Reddit answers a page request that has `Accept: text/html` with a 404, so a page
+  /// is asked for with no `Accept`). Signal sends the same `User-Agent`; the rest of the request
+  /// (`Accept-Encoding: identity`, `Connection: close`) is this client's own.
   static let userAgent = "WhatsApp/2"
 
   let url: LinkURL
-  let accept: String
+  /// What the client accepts; nil sends no `Accept` header, as for a page.
+  let accept: String?
 }
 
 /// The status line and the headers of an answer.
