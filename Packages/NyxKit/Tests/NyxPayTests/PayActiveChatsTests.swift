@@ -47,7 +47,8 @@ struct PayActiveChatsTests {
 
   private func active() async throws -> [PayActiveChat] {
     try await PayActiveChats(
-      conversations: conversations, messages: messages, members: members, devices: devices
+      conversations: conversations, messages: messages, members: members, devices: devices,
+      nowMillis: { 1_000 }
     ).since(Self.since)
   }
 

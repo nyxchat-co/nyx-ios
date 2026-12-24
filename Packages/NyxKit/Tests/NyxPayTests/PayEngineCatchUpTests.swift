@@ -55,7 +55,7 @@ struct PayEngineCatchUpTests {
     let month = PayEpoch(unixMillis: clock())
     let session = MediatorSession(
       nonce: "n", features: [.pay],
-      pay: .init(enforce: true, epoch: month.id, nextFrom: month.id + "-25"))
+      pay: .init(enforce: true, epoch: month.id, nextFrom: month.id + "-25", aheadMillis: 0))
     return PayEngine(
       store: wallet.store, issuer: issuer, session: { session },
       lapse: PayLapse(preferences: preferences),
@@ -179,7 +179,7 @@ struct PayEngineCatchUpTests {
     #expect(main.sent.isEmpty)
     #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
     #expect(await sleeps.values == [.milliseconds(PayEngine.mailboxSpread - 1)])
-    #expect(due.withLock { $0 } == Self.secondOfJanuary + PayEngine.mailboxSpread - 1)
+    #expect(due.withLock { $0 } == 0, "the row keeps the time of the renewal")
   }
 
   @Test(

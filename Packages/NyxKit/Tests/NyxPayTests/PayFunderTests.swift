@@ -3,6 +3,7 @@ import NyxDomain
 import NyxNetwork
 import NyxPersistence
 import NyxProtocol
+import NyxTestSupport
 import Testing
 
 @testable import NyxPay
@@ -176,6 +177,24 @@ struct PayFunderTests {
 
     await funder.keepInviteMark(of: Self.mark.did)
     #expect(try await wallet.store.fundedMarks(epoch: Self.epoch).map(\.mark) == [Self.mark])
+  }
+
+  @Test("after a batch only an invite made just now is marked at once")
+  func inviteOnTheScreen() async throws {
+    let now = Int64(1_796_860_800_000)
+    let hold = PayMarkHold(preferences: InMemoryAutoDownloadPreferences(), nowMillis: { now })
+    hold.start { $0.lowerBound }
+    let sender = ScriptedFundSender([.answers([.ok])])
+    let funder = PayFunder(
+      store: wallet.store, client: sender, currentEpoch: { PayEpoch(id: Self.epoch)! }, hold: hold)
+    let old = OpenInvite(
+      did: Self.mark.did, until: now + 1, made: now - PayFunder.inviteShown)
+
+    await funder.fundInvites([old])
+    #expect(sender.sent.isEmpty)
+    await funder.fundInvites([old, OpenInvite(did: Self.other.did, until: now + 1, made: now)])
+
+    #expect(sender.sent.map { $0.map(\.did) } == [[Self.other.did]])
   }
 
   @Test("invites leave the last quarter of the tokens to the chats, the newest invite first")

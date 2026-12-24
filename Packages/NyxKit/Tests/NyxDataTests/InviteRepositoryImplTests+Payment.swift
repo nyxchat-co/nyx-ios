@@ -31,8 +31,8 @@ extension InviteRepositoryImplTests {
     let window = AppConstants.Invite.codeRequestWindow.wholeMilliseconds
     #expect(
       funding.askedInvites.max { $0.count < $1.count } == [
-        OpenInvite(did: Fixture.myDid, until: now + key),
-        OpenInvite(did: Fixture.secondPairwiseDid, until: now + day + window),
+        OpenInvite(did: Fixture.myDid, until: now + key, made: now),
+        OpenInvite(did: Fixture.secondPairwiseDid, until: now + day + window, made: now),
       ])
   }
 
