@@ -50,7 +50,10 @@ struct PayEngineDevicesTests {
     wallet = try PayTestDatabase()
   }
 
-  private func engine(devices: FakeDevices, route: ScriptedRoute = ScriptedRoute([])) -> PayEngine {
+  private func engine(
+    devices: FakeDevices, route: ScriptedRoute = ScriptedRoute([]),
+    sender: ScriptedFundSender = ScriptedFundSender([]), chats: [PayActiveChat] = []
+  ) -> PayEngine {
     let now = Self.december
     let issuer = PayIssuer(
       store: wallet.store,
@@ -59,7 +62,7 @@ struct PayEngineDevicesTests {
       sources: [FixedCredentials(PayCredential(kind: "code", value: "CODE-1"))],
       preferences: preferences, nowMillis: { now })
     let funder = PayFunder(
-      store: wallet.store, client: ScriptedFundSender([]),
+      store: wallet.store, client: sender,
       currentEpoch: { PayEpoch(unixMillis: now) })
     return PayEngine(
       store: wallet.store, issuer: issuer,
@@ -70,7 +73,7 @@ struct PayEngineDevicesTests {
       },
       lapse: PayLapse(preferences: preferences), funder: funder, preferences: preferences,
       nowMillis: { now }, sleep: { _ in }, jitter: { _ in 0 }, devices: devices,
-      tokensTaken: { [taken] in taken.withLock { $0 += 1 } })
+      tokensTaken: { [taken] in taken.withLock { $0 += 1 } }, chats: { _ in chats })
   }
 
   private func fill(_ count: Int) async throws {
@@ -175,5 +178,18 @@ struct PayEngineDevicesTests {
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 0)
     #expect(taken.withLock { $0 } == 0)
+  }
+
+  @Test("a linked device marks the DID its chats write to when it is given tokens")
+  func linkedDeviceMarksItsOwnDid() async throws {
+    let sender = ScriptedFundSender([.answers([.ok])])
+    let engine = engine(
+      devices: FakeDevices(main: false), sender: sender,
+      chats: [PayActiveChat(own: "device", peers: [])])
+
+    await engine.take(GivenTokens(epoch: Self.epoch, tokens: (0..<64).map { Data([$0]) }))
+    await waitUntil { sender.sent.count == 1 }
+
+    #expect(sender.sent.map { $0.map(\.did) } == [["device"]])
   }
 }
