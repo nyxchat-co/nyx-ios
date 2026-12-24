@@ -96,7 +96,17 @@ public final class SessionContainer: Sendable {
     single {
       StoreRatchetPeerDirectory(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
-        messageStore: messageStore, history: app.restoredHistory, devices: deviceDirectory)
+        messageStore: messageStore, history: app.restoredHistory, devices: deviceDirectory,
+        groupCatchUp: groupCatchUp)
+    }
+  }
+  var groupCatchUp: GroupCatchUp {
+    single {
+      GroupCatchUp(
+        members: groupMemberStore, rosterOutbox: groupRosterOutboxStore,
+        removeOutbox: GroupRemoveOutboxStore(database: database),
+        preferences: app.autoDownloadPreferences, history: app.restoredHistory,
+        clock: app.systemClock)
     }
   }
   /// The pairwise Olm sessions, over the app's pickle-key provider and the journal's transaction.
@@ -798,7 +808,8 @@ public final class SessionContainer: Sendable {
   var retryPendingGroupFramesUseCase: RetryPendingGroupFramesUseCase {
     single {
       RetryPendingGroupFramesUseCase(
-        groupRepository: groupRepository, webSocketRepository: app.webSocketRepository)
+        groupRepository: groupRepository, webSocketRepository: app.webSocketRepository,
+        catchUps: groupCatchUp)
     }
   }
   var resumeUnconfirmedInviteAcceptsUseCase: ResumeUnconfirmedInviteAcceptsUseCase {
@@ -887,6 +898,7 @@ public final class SessionContainer: Sendable {
         groupMoves: { [unowned self] in mailboxMigrator },
         chatMoves: { [unowned self] in mailboxMigrator },
         readvertise: { [unowned self] did in app.mediatorAuthAdvertiser.advertiseLater(did) },
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         rosterLock: rosterLock)
     }
   }
@@ -898,7 +910,6 @@ public final class SessionContainer: Sendable {
         channel: app.mailboxLinks,
         hasSession: { [unowned self] ours, peer in
           (try? await ratchetService.hasSession(ourDid: ours, peerDid: peer)) ?? false
-        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         },
         closeDid: { [unowned self] did in
           // The closing advertise: nothing receives on the old DID any more
@@ -953,6 +964,7 @@ public final class SessionContainer: Sendable {
         devicesPending: { [unowned self] in (try? await deviceMinter.pending()) ?? 0 },
         mintDevice: { [unowned self] in _ = try? await deviceMinter.mintAll(limit: 1) },
         isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         groupMemberStore: groupMemberStore, messageStore: messageStore,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: database),
         transaction: transaction, rosterLock: rosterLock,
@@ -964,7 +976,6 @@ public final class SessionContainer: Sendable {
       return migrator
     }
   }
-        backupOutdated: { [unowned self] in app.markBackupOutdated() },
   var mainSocketWantedUseCase: MainSocketWantedUseCase {
     MainSocketWantedUseCase(
       inviteRepository: inviteRepository, mediatorRoutingRepository: mediatorRoutingRepository,

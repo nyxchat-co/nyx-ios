@@ -321,7 +321,8 @@ public final class FakeGroupRepository: GroupRepository {
   }
 
   public func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
+    left: Bool
   ) async -> AppResult<GroupRemoveOutcome> {
     await record(
       .recordMemberRemoved(

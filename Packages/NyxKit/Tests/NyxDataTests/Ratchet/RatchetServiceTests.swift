@@ -678,6 +678,29 @@ struct RatchetServiceTests {
     #expect(sessions.count == 1)
   }
 
+  @Test("the first frame or init after a silence longer than the mediator keeps is reported once")
+  func longSilenceIsReportedOnce() async throws {
+    let (alice, bob) = try await started()
+    let day: Int64 = 24 * 60 * 60 * 1_000
+    _ = try await bob.receive(try await alice.seal("m-1", to: bob), from: alice)
+
+    clock.advance(by: .seconds(28 * 24 * 60 * 60))
+    _ = try await bob.receive(try await alice.seal("m-2", to: bob), from: alice)
+    #expect(bob.directory.returns.isEmpty)
+
+    clock.advance(by: .seconds(32 * 24 * 60 * 60))
+    _ = try await bob.receive(try await alice.seal("m-3", to: bob), from: alice)
+    _ = try await bob.receive(try await alice.seal("m-4", to: bob), from: alice)
+    #expect(bob.directory.returns == [Self.now + 28 * day])
+
+    clock.advance(by: .seconds(35 * 24 * 60 * 60))
+    let body = try await newKeyInit(reason: .restored, from: alice, to: bob)
+    _ = try await bob.service.acceptInit(
+      ourDid: bob.did, peerDid: alice.did,
+      createdTimeSeconds: clock.currentTimeMillis / 1_000, body: body)
+    #expect(bob.directory.returns == [Self.now + 28 * day, Self.now + 60 * day])
+  }
+
   @Test("a phone restored from before its chat moved cannot reach the peer that applied the move")
   func restoredInitFromAReplacedDid() async throws {
     let (alice, bob) = try await started()

@@ -362,9 +362,11 @@ public protocol GroupRepository: Sendable {
   ///
   /// - Returns: success with what happened; failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "removed" line; nil
-  /// takes our clock.
+  /// takes our clock. With `left` the creator tells us of a member who left while we were away: the
+  /// same checks and writes, with reason `left`.
   func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
+    left: Bool
   ) async -> AppResult<GroupRemoveOutcome>
 
   /// Removes `memberGroupDid` from `groupId` as the group's creator, and tells every member
@@ -520,13 +522,13 @@ extension GroupRepository {
     await recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: nil)
   }
 
-  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:)` stamped by our own
-  /// clock.
-  public func recordMemberRemoved(groupId: String, senderGroupDid: String, removedGroupDid: String)
-    async -> AppResult<GroupRemoveOutcome>
-  {
+  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:)` for a removal,
+  /// stamped by our own clock unless `receivedAt` is given.
+  public func recordMemberRemoved(
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil
+  ) async -> AppResult<GroupRemoveOutcome> {
     await recordMemberRemoved(
       groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid,
-      receivedAt: nil)
+      receivedAt: receivedAt, left: false)
   }
 }

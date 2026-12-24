@@ -9,7 +9,8 @@ import NyxProtocol
 /// Removing a member from a group, being removed, and the keys of ended memberships.
 extension GroupRepositoryImpl {
   public func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
+    left: Bool
   ) async -> AppResult<GroupRemoveOutcome> {
     do {
       try Task.checkCancellation()
@@ -19,7 +20,7 @@ extension GroupRepositoryImpl {
         try await transaction {
           try await applyMemberRemoval(
             groupId: groupId, senderGroupDid: senderGroupDid, removedDid: removedGroupDid,
-            removedAt: removedAt, lineAt: receivedAt ?? removedAt)
+            removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: left)
         }
       }
       // Nothing receives on the DID we were removed from any more: its one closing advertise, as
@@ -64,7 +65,8 @@ extension GroupRepositoryImpl {
     senderGroupDid: String,
     removedDid: String,
     removedAt: Int64,
-    lineAt: Int64
+    lineAt: Int64,
+    left: Bool
   ) async throws -> RemovalApplied {
     // A member who moved to a new DID is removed through the DID they moved to
     let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
@@ -87,7 +89,7 @@ extension GroupRepositoryImpl {
     }
     return try await applyCreatorRemoval(
       groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
-      removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt)
+      removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt, left: left)
   }
 
   /// Keeps a removal that arrived while `ourRow` records no creator, inside `applyMemberRemoval`'s
@@ -200,6 +202,9 @@ extension GroupRepositoryImpl {
   /// elsewhere (`isDidClaimedElsewhere`): it is a member we have not heard of yet, and a roster
   /// that still lists it, sent before its sender applied the removal, then finds the tombstone and
   /// does not add it.
+  ///
+  /// With `left` the creator says that the member left, to somebody who may have missed it: the
+  /// same writes, recorded as a leave. It never closes the group on us as a leave of our own.
   private func applyCreatorRemoval(
     groupId: String,
     ourRow: GroupMemberRecord,
@@ -207,8 +212,10 @@ extension GroupRepositoryImpl {
     creatorDid: String,
     removedDid: String,
     removedAt: Int64,
-    lineAt: Int64
+    lineAt: Int64,
+    left: Bool = false
   ) async throws -> RemovalApplied {
+    let reason: GroupMemberLeftReason = left ? .left : .removed
     let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
     let sender = try await groupMemberStore.getMember(groupId: groupId, groupDid: creatorDid)
     if let sender, sender.isSelf || sender.leftAt != nil {
@@ -240,15 +247,16 @@ extension GroupRepositoryImpl {
           groupId: groupId, groupDid: removedGroupDid,
           // Nobody has named them to us, and nothing of theirs will reach the group
           displayName: "", isSelf: false, addedAt: removedAt, leftAt: removedAt,
-          leftReason: GroupMemberLeftReason.removed.rawValue))
+          leftReason: reason.rawValue))
       return RemovalApplied(outcome: .removedUnknown)
     }
     if member.leftAt != nil { return RemovalApplied(outcome: .alreadyGone) }
 
     try await tombstoneMember(
-      groupId: groupId, memberGroupDid: removedGroupDid, at: removedAt, reason: .removed)
+      groupId: groupId, memberGroupDid: removedGroupDid, at: removedAt, reason: reason)
     try await writeMemberLine(
-      groupId: groupId, event: .removed, memberDid: removedGroupDid, byDid: creatorDid, at: lineAt)
+      groupId: groupId, event: left ? .left : .removed, memberDid: removedGroupDid,
+      byDid: left ? nil : creatorDid, at: lineAt)
     return RemovalApplied(outcome: .removed)
   }
 
@@ -460,9 +468,23 @@ extension GroupRepositoryImpl {
   /// As `deliverQueuedLeave` does: one envelope per removed member and group DID of ours, under a
   /// fresh message id, addressed to every member it is still owed to, and a row removed only once
   /// its frame has been ACKed by the mediator. A second removal at a member who already applied one
-  /// changes nothing there.
+  /// changes nothing there. A row a `GroupCatchUp` queued for later waits for its time, and one
+  /// whose recipient is no longer a member goes unsent, unless it is the removed member's own.
   private func deliverQueuedRemove(groupId: String) async throws -> GroupFanOutResult {
-    let pending = try await groupRemoveOutboxStore.getQueued(groupId: groupId)
+    let now = clock.currentTimeMillis
+    var pending: [GroupRemoveOutboxRecord] = []
+    for row in try await groupRemoveOutboxStore.getQueued(groupId: groupId)
+    where !GroupCatchUp.isForLater(row.queuedAt, now: now) {
+      if !KotlinText.equals(row.recipientDid, row.removedDid),
+        try await groupMemberStore.getMember(groupId: groupId, groupDid: row.recipientDid)?.leftAt
+          != nil
+      {
+        try await groupRemoveOutboxStore.remove(
+          groupId: groupId, removedDid: row.removedDid, recipientDid: row.recipientDid)
+      } else {
+        pending.append(row)
+      }
+    }
     if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: 0) }
 
     if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {
@@ -474,9 +496,13 @@ extension GroupRepositoryImpl {
     deliveries: for rows in Self.grouped(pending, by: { [$0.ourGroupDid, $0.removedDid] }) {
       let ourGroupDid = rows[0].ourGroupDid
       let removedDid = rows[0].removedDid
+      let gone = try await groupMemberStore.getMember(groupId: groupId, groupDid: removedDid)
       let envelope = Self.envelope(
         type: .groupRemove, from: ourGroupDid, to: rows.map(\.recipientDid),
-        body: GroupRemoveBody(groupId: groupId, did: removedDid).encoded())
+        body: GroupRemoveBody(
+          groupId: groupId, did: removedDid,
+          left: gone?.leftReason == GroupMemberLeftReason.left.rawValue
+        ).encoded())
       for row in rows {
         try Task.checkCancellation()
         let viaMailbox = try await sentOnMailbox(

@@ -31,7 +31,7 @@ struct RetryPendingGroupFramesUseCaseTests {
   private static let oldestGroup = "group-oldest"
   private static let middleGroup = "group-middle"
   private static let newestGroup = "group-newest"
-  private static let now: Int64 = 1_760_000_000_000
+  fileprivate static let now: Int64 = 1_760_000_000_000
   private static let maxAttempts = RetryPendingGroupFramesUseCase.maxAttemptsPerGroup
 
   private static let complete: AppResult<GroupFanOutResult> = .success(
@@ -60,6 +60,27 @@ struct RetryPendingGroupFramesUseCaseTests {
       webSocketRepository: webSocketRepository,
       clock: ManualClock(wallMillis: Self.now),
       log: NyxLog(.groups, sink: RecordingLogSink(), debugLevelsEnabled: true))
+  }
+
+  @Test("sweeps when the time of a frame queued for later comes")
+  func sweepsWhenDue() async throws {
+    struct Schedule: GroupCatchUpSchedule {
+      func due() async throws -> AsyncStream<Int64> {
+        AsyncStream {
+          $0.yield(RetryPendingGroupFramesUseCaseTests.now + 50)
+          $0.finish()
+        }
+      }
+    }
+    groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
+    let sweeps = RetryPendingGroupFramesUseCase(
+      groupRepository: groupRepository, webSocketRepository: webSocketRepository,
+      catchUps: Schedule(), clock: ManualClock(wallMillis: Self.now),
+      log: NyxLog(.groups, sink: RecordingLogSink(), debugLevelsEnabled: true))
+
+    try await sweeps.sweepWhenDue()
+
+    #expect(Self.replays(in: groupRepository.calls) == ["roster:\(Self.oldestGroup)"])
   }
 
   private func summary(_ attempted: Int, _ completed: Int, _ skipped: Int)
