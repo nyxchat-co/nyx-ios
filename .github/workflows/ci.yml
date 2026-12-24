@@ -15,7 +15,7 @@ concurrency:
 jobs:
   hygiene:
     name: Hygiene
-    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -49,7 +49,7 @@ jobs:
   # swift-format ships in the Swift toolchain; 6.2.3 is the one in Xcode 26.3, so Linux lints the same as a Mac
   lint:
     name: swift-format lint
-    runs-on: ${{ vars.RUNNER_LINUX || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     container: swift:6.2.3-noble@sha256:6dd90eb2359663a2cde8f03e9951f488b23134b3b8fce20e9dcb6cada75dd803
     timeout-minutes: 15
     steps:
@@ -64,7 +64,7 @@ jobs:
 
   host-tests:
     name: Host tests
-    runs-on: ${{ vars.RUNNER_MAC || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -74,7 +74,7 @@ jobs:
 
   build-for-testing:
     name: Build for testing
-    runs-on: ${{ vars.RUNNER_MAC || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
