@@ -20,12 +20,14 @@ enum DecodeResult: Equatable, Sendable {
 ///
 /// 1. the request: a target inside the caps, and a thumbnail only as JPEG;
 /// 2. the input, read up to the kind's byte cap and refused one byte past it;
-/// 3. the first bytes, which must be the JPEG or PNG the request names;
+/// 3. the first bytes, which must be the format the request names: JPEG or PNG, or WebP for a
+///    link preview's picture;
 /// 4. the header, read by this code before ImageIO sees a byte: the JPEG's frame header
-///    (`JpegFrame`) or the PNG's IHDR, whose dimensions must be within the kind's side cap and
+///    (`JpegFrame`), the PNG's IHDR or the WebP's first chunk, whose dimensions must be within the kind's side cap and
 ///    50 MP;
 /// 5. ImageIO's own reading of the same header, without a pixel: its type is that same format, it
-///    holds one image only (an APNG or an MPO counts as animated), and its dimensions are the ones
+///    holds one image only (an APNG or an MPO counts as animated; a WebP is read for its first
+///    frame whatever follows), and its dimensions are the ones
 ///    step 4 read.
 ///
 /// Only then does it decode, straight to the request's output size through
@@ -33,7 +35,8 @@ enum DecodeResult: Equatable, Sendable {
 /// itself (never a thumbnail embedded in it), without the image's orientation and with no cache,
 /// and draws the result into 8-bit sRGB RGBA of exactly that size. The image that comes back is
 /// those pixels alone: no metadata, colour profile or embedded thumbnail of the source goes with
-/// it. The format checks keep HEIF, WebP and GIF away from ImageIO.
+/// it. The format checks keep HEIF and GIF away from ImageIO, and WebP unless the request is for a
+/// link preview's picture.
 struct ImageDecodeEngine: Sendable {
   /// The decode of an `imageSource` whose header passed, to `size`; nil when it does not decode.
   /// `thumbnail(_:_:)` outside tests.
@@ -82,7 +85,8 @@ struct ImageDecodeEngine: Sendable {
     }?.mediaType
     if let problem = Self.headerProblem(
       request, width: width, height: height, mediaType: mediaType,
-      animated: CGImageSourceGetCount(imageSource) > 1)
+      // A WebP is read for its first frame only, whatever follows it
+      animated: request.format != .webp && CGImageSourceGetCount(imageSource) > 1)
     {
       return .failed(problem)
     }
@@ -97,6 +101,28 @@ struct ImageDecodeEngine: Sendable {
       return .failed(.undecodable)
     }
     return .decoded(image)
+  }
+
+  /// The canvas of the WebP in `bytes`, from its first chunk (`VP8 `, `VP8L` or `VP8X`), or nil
+  /// when there is none to read.
+  static func webpSize(_ bytes: [UInt8]) -> PixelSize? {
+    guard bytes.count >= 30 else { return nil }
+    func le(_ offset: Int, _ length: Int) -> Int {
+      (0..<length).reduce(0) { $0 | Int(bytes[offset + $1]) << (8 * $1) }
+    }
+    switch String(decoding: bytes[12..<16], as: UTF8.self) {
+    case "VP8 ":
+      guard bytes[23..<26].elementsEqual([0x9D, 0x01, 0x2A]) else { return nil }
+      return PixelSize(width: le(26, 2) & 0x3FFF, height: le(28, 2) & 0x3FFF)
+    case "VP8L":
+      guard bytes[20] == 0x2F else { return nil }
+      let bits = le(21, 4)
+      return PixelSize(width: (bits & 0x3FFF) + 1, height: ((bits >> 14) & 0x3FFF) + 1)
+    case "VP8X":
+      return PixelSize(width: le(24, 3) + 1, height: le(27, 3) + 1)
+    default:
+      return nil
+    }
   }
 
   /// The JPEG's frame header or the PNG's IHDR in `bytes`, or nil when there is none to read.
@@ -115,6 +141,8 @@ struct ImageDecodeEngine: Sendable {
         bytes[start + offset..<start + offset + 4].reduce(0) { $0 << 8 | Int($1) }
       }
       return PixelSize(width: uint32(16), height: uint32(20))
+    case .webp:
+      return webpSize([UInt8](bytes))
     }
   }
 
