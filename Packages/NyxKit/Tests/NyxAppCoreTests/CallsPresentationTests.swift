@@ -26,6 +26,17 @@ struct CallsPresentationTests {
     #expect(CallScreen.title(outgoing) != "Alice")
   }
 
+  @Test("a call in a hidden chat names nobody and shows no picture, open session or not")
+  func hiddenChatIsNeverNamed() {
+    var state = Self.state(named: true)
+    state.peer = CallPeer(
+      conversationID: "c1", ourDid: "did:ours", peerDid: "did:theirs", displayName: "Alice",
+      picture: .avatar(of: "c1", rev: 1), isHidden: true)
+    #expect(CallScreen.title(state) == CallScreen.title(Self.state(named: false)))
+    #expect(CallScreen.picture(state) == nil)
+    #expect(CallScreen.avatarSeed(state) == "")
+  }
+
   @Test("an unnamed call, as on a locked phone, takes no avatar seed, so the colour names no chat")
   func unnamedCallHasNoAvatarSeed() {
     #expect(CallScreen.avatarSeed(Self.state(named: false)) == "")

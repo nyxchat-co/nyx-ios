@@ -146,6 +146,7 @@ public final class ChatViewModel: BaseViewModel {
   let observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase
   let observeUpdateRequired: @Sendable () -> AsyncStream<UpdateRequired?>
   let observeWhistleBusy: @Sendable (String) -> AsyncStream<Int64?>
+  let observeOwnPicture: @Sendable () -> AsyncThrowingStream<AttachmentImageRef?, any Error>
   let whistleTransport: any WhistleTransport
   let whistleVoiceWarning: (any WhistleVoiceWarningRepository)?
   let setGroupPictureUseCase: SetGroupPictureUseCase?
@@ -411,6 +412,10 @@ public final class ChatViewModel: BaseViewModel {
     observeWhistleBusy: @escaping @Sendable (String) -> AsyncStream<Int64?> = { _ in
       AsyncStream { $0.finish() }
     },
+    observeOwnPicture:
+      @escaping @Sendable () -> AsyncThrowingStream<
+        AttachmentImageRef?, any Error
+      > = { AsyncThrowingStream { $0.finish() } },
     clock: any Clock<Duration> = ContinuousClock(),
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
@@ -472,6 +477,7 @@ public final class ChatViewModel: BaseViewModel {
     self.photoEditor = photoEditor
     self.observeUpdateRequired = observeUpdateRequired
     self.observeWhistleBusy = observeWhistleBusy
+    self.observeOwnPicture = observeOwnPicture
     self.whistleTransport = whistleTransport
     self.whistleVoiceWarning = whistleVoiceWarning
     self.setGroupPictureUseCase = setGroupPictureUseCase

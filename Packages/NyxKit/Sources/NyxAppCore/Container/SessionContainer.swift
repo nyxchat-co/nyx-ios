@@ -217,10 +217,7 @@ public final class SessionContainer: Sendable {
   var recentContactsRepository: RecentContactsRepositoryImpl {
     single {
       RecentContactsRepositoryImpl(
-        conversationStore: conversationStore,
-        memberLooks: { [unowned self] in
-          (try? await groupRepository.getMemberLooks(groupId: $0)) ?? [:]
-        })
+        conversationStore: conversationStore, groupMemberStore: groupMemberStore)
     }
   }
   var groupRepository: GroupRepositoryImpl {

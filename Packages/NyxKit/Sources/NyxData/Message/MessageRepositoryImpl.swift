@@ -323,16 +323,28 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
   private func withLastMessages(
     _ rows: AsyncThrowingStream<[ConversationStore.Nicknamed], any Error>
   ) -> AsyncThrowingStream<[Conversation], any Error> {
+    let members = distinctUntilChanged(
+      mapStream(conversationStore.observeMemberContacts()) { $0.compactMapValues(\.nickname) })
     let ticked = combineLatest([
       mapStream(rows) { Tick.rows($0) },
+      mapStream(members) { Tick.memberNicknames($0) },
       mapStream(expiryTicks()) { _ in Tick.time },
     ])
     return mapStreamAsync(ticked) { [self] sources in
       var entities: [ConversationStore.Nicknamed] = []
-      for case .rows(let value) in sources { entities = value }
+      var memberNicknames: [String: String] = [:]
+      for source in sources {
+        switch source {
+        case .rows(let value): entities = value
+        case .memberNicknames(let value): memberNicknames = value
+        case .time: break
+        }
+      }
       var conversations: [Conversation] = []
       for row in entities {
-        conversations.append(try await withLastMessage(row.record, nickname: row.nickname))
+        var conversation = try await withLastMessage(row.record, nickname: row.nickname)
+        if conversation.type == .group { conversation.memberNicknames = memberNicknames }
+        conversations.append(conversation)
       }
       return conversations
     }
@@ -340,6 +352,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
 
   private enum Tick: Sendable {
     case rows([ConversationStore.Nicknamed])
+    case memberNicknames([String: String])
     case time
   }
 

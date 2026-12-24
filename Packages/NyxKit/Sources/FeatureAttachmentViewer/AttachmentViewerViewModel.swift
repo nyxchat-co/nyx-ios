@@ -330,7 +330,8 @@ public final class AttachmentViewerViewModel: BaseViewModel {
     let offered = conversation != nil && !holder.viewOnce
     return ViewerMessage(
       id: holder.id,
-      sender: conversation?.participants.first { $0.userId == holder.senderId }
+      sender: conversation?.nicknameOf(holder.senderId)
+        ?? conversation?.participants.first { $0.userId == holder.senderId }
         .flatMap { $0.displayName.isEmpty ? nil : $0.displayName },
       isOwn: isOwn,
       sentAt: holder.timestamp,

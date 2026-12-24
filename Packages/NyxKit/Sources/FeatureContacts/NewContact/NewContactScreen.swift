@@ -221,7 +221,7 @@ public struct NewContactScreen: View {
                 ContactItem(
                   ContactItemModel(
                     id: contact.id, displayName: contact.displayName,
-                    isSelected: contact.isSelected)
+                    picture: contact.picture, isSelected: contact.isSelected)
                 ) { viewModel.onContactClicked(contact.id) }
               }
             }

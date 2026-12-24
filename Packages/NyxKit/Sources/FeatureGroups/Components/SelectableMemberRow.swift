@@ -1,4 +1,5 @@
 import NyxDesignSystem
+import NyxDomain
 import NyxL10n
 import SwiftUI
 
@@ -65,7 +66,7 @@ struct SelectableMemberRow: View {
   let seed: String
   let isSelected: Bool
   let onToggle: () -> Void
-  var avatarUrl: String?
+  var picture: AttachmentImageRef?
   var inviteFailed = false
   var alreadyInvited = false
   var alreadyInGroup = false
@@ -89,7 +90,7 @@ struct SelectableMemberRow: View {
       onToggle: onToggle
     ) {
       AvatarImage(
-        name: name, seed: seed, imageURL: avatarUrl.flatMap(URL.init(string:)),
+        name: name, seed: seed, picture: picture,
         size: NyxDimensions.avatarSizeListItem,
         // The row already announces the person's name
         contentDescription: nil)
