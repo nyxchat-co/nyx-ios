@@ -145,12 +145,16 @@ public struct SearchMessagesUseCase: UseCase {
       }
     }
 
-    // The names of the members who left each group, read only when a group is among the matches.
+    // The names of the members who left each group, read only when a group is among the matches,
+    // and what the user calls the members they know.
     let leftMemberNames: [String: [String: String]]
+    let memberNicknames: [String: String]
     if conversationsMap.values.contains(where: { $0.type == .group }) {
       leftMemberNames = try await firstLeftMemberNames()
+      memberNicknames = try await groupRepository.getMemberNicknames()
     } else {
       leftMemberNames = [:]
+      memberNicknames = [:]
     }
 
     let results = matchingMessages.compactMap { message -> MessageSearchResult? in
@@ -176,12 +180,14 @@ public struct SearchMessagesUseCase: UseCase {
         return nil
       }
 
-      // The sender's name from the participants, then from the members who left a group.
+      // The user's name for the sender, then theirs from the participants, then from the members
+      // who left a group.
       let sender = conversation.participants.first { $0.userId.isSameText(as: message.senderId) }
       let leftMemberName = value(in: leftMemberNames, forText: conversation.id)
         .flatMap { value(in: $0, forText: message.senderId) }
         .flatMap { $0.isBlank ? nil : $0 }
-      let senderName = sender?.displayName ?? leftMemberName ?? "Unknown"
+      let nickname = memberNicknames[message.senderId] ?? conversation.nicknameOf(message.senderId)
+      let senderName = nickname ?? sender?.displayName ?? leftMemberName ?? "Unknown"
 
       return MessageSearchResult(
         messageId: message.id,

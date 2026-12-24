@@ -110,7 +110,8 @@ private struct AppRootContent: View {
       initialValue: GroupCallScreenModel(
         calls: shell.container.groupCallsService,
         groupName: { [container = shell.container] in await container.groupName($0) },
-        memberSeeds: { [container = shell.container] in await container.groupMemberSeeds($0) },
+        members: { [container = shell.container] in container.groupMembers($0) },
+        observeOwnPicture: { [container = shell.container] in container.ownPicture() },
         locked: shell.container.authenticationStateManager.observeIsLocked(),
         onNeedsSubscription: { shell.container.openPaywall(.call) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
@@ -466,7 +467,7 @@ struct GlobalModalsView: View {
     let groupInvite = manager.groupInviteModalState
     if groupInvite.isVisible, let invite = groupInvite.invite {
       GroupInviteModal(
-        inviterName: invite.inviterName,
+        inviterName: invite.shownInviterName,
         groupName: invite.groupName,
         isLoading: groupInvite.isLoading,
         error: groupInvite.error,

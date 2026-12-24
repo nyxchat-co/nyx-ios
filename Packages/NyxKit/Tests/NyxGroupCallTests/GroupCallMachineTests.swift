@@ -8,7 +8,7 @@ import Testing
 
   private func machine() -> Machine {
     Machine(
-      callId: "c", groupId: "g", members: ["did:a": Machine.Member(name: "Ana", avatar: nil)])
+      callId: "c", groupId: "g", members: ["did:a": Machine.Member(name: "Ana")])
   }
 
   private func peer(_ pid: String, screen: Bool = false) -> GroupCallPeerSnapshot {
@@ -52,7 +52,7 @@ import Testing
     #expect(
       m.state.participants == [
         GroupCallParticipant(
-          pid: "pa", memberDid: "did:a", name: "Ana", avatar: nil, muted: true, camera: false,
+          pid: "pa", memberDid: "did:a", name: "Ana", muted: true, camera: false,
           speaking: false)
       ])
   }
@@ -74,7 +74,7 @@ import Testing
     _ = m.handle(.proven(["pa": "did:a", "pn": "did:new"]))
     #expect(m.state.participants.map(\.name) == ["Ana", ""])
 
-    _ = m.handle(.members(["did:new": Machine.Member(name: "Nia", avatar: nil)]))
+    _ = m.handle(.members(["did:new": Machine.Member(name: "Nia")]))
     #expect(m.state.participants.map(\.name) == ["", "Nia"])
 
     _ = m.handle(.proven(["pn": "did:new"]))

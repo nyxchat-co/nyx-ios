@@ -342,7 +342,7 @@ struct CallScreen: View {
     GeometryReader { proxy in
       VStack(spacing: 0) {
         CallAvatar(
-          name: Self.title(state), seed: state.peer?.conversationID ?? "",
+          name: Self.title(state), seed: Self.namedPeer(state)?.conversationID ?? "",
           picture: Self.picture(state), rings: rings(state)
         )
         .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
@@ -417,18 +417,19 @@ struct CallScreen: View {
     }
   }
 
-  /// The name on the screen: the contact's while the session is open, "Nyx" otherwise.
-  static func title(_ state: CallState) -> String {
-    guard state.isNamed, let name = state.peer?.displayName else {
-      return L10n.string(.callCallerGeneric)
-    }
-    return name
+  /// The contact the screen may name: nobody while the session is closed, nor in a hidden chat.
+  static func namedPeer(_ state: CallState) -> CallPeer? {
+    guard state.isNamed, let peer = state.peer, !peer.isHidden else { return nil }
+    return peer
   }
 
-  /// The contact's picture, shown with their name: not while the session is closed.
-  static func picture(_ state: CallState) -> AttachmentImageRef? {
-    state.isNamed ? state.peer?.picture : nil
+  /// The name on the screen: the contact's when it may name them, "Nyx" otherwise.
+  static func title(_ state: CallState) -> String {
+    namedPeer(state)?.displayName ?? L10n.string(.callCallerGeneric)
   }
+
+  /// The contact's picture, shown with their name.
+  static func picture(_ state: CallState) -> AttachmentImageRef? { namedPeer(state)?.picture }
 
   static func duration(_ seconds: TimeInterval) -> String {
     let whole = max(0, Int(seconds))

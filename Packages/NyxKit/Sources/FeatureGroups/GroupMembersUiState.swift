@@ -11,19 +11,25 @@ public struct MemberCandidate: Sendable, Hashable, CustomStringConvertible,
   /// The other participant's DID in our one-to-one conversation. This is the address the invite is
   /// sent to, and it doubles as the selection key.
   public var pairwiseDid: String
+  /// The name shown for the person: the nickname, else the one they chose.
   public var displayName: String
-  public var avatarUrl: String?
+  /// The name they chose, which the invite carries: a nickname stays on this phone.
+  public var ownName: String
+  public var picture: AttachmentImageRef?
 
-  public init(conversationId: String, pairwiseDid: String, displayName: String, avatarUrl: String?)
-  {
+  public init(
+    conversationId: String, pairwiseDid: String, displayName: String, ownName: String? = nil,
+    picture: AttachmentImageRef? = nil
+  ) {
     self.conversationId = conversationId
     self.pairwiseDid = pairwiseDid
     self.displayName = displayName
-    self.avatarUrl = avatarUrl
+    self.ownName = ownName ?? displayName
+    self.picture = picture
   }
 
   // Fixed text only: the DID and the name are what this app keeps out of logs
-  public var description: String { "MemberCandidate(hasAvatar=\(avatarUrl != nil))" }
+  public var description: String { "MemberCandidate(hasPicture=\(picture != nil))" }
 
   public var debugDescription: String { description }
 }
@@ -70,7 +76,7 @@ public struct GroupMembersUiState: Sendable, Hashable {
   public var visibleCandidates: [MemberCandidate] {
     if KotlinText.isBlank(searchQuery) { return candidates }
     let matches = SearchText.matcher(for: searchQuery)
-    return candidates.filter { matches($0.displayName) }
+    return candidates.filter { matches($0.displayName) || matches($0.ownName) }
   }
 
   public var selectedCount: Int { selectedDids.count }

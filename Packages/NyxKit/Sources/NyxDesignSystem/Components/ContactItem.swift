@@ -1,3 +1,4 @@
+import NyxDomain
 import SwiftUI
 
 /// What a contact's row in a picker shows: the values `ContactItem.kt` reads from a `Contact`.
@@ -6,11 +7,16 @@ public struct ContactItemModel: Identifiable, Hashable, Sendable {
   public var id: String
   /// The contact's name, which the initials of the generated avatar come from.
   public var displayName: String
+  /// The picture the contact set, nil for a generated avatar.
+  public var picture: AttachmentImageRef?
   public var isSelected: Bool
 
-  public init(id: String, displayName: String, isSelected: Bool = false) {
+  public init(
+    id: String, displayName: String, picture: AttachmentImageRef? = nil, isSelected: Bool = false
+  ) {
     self.id = id
     self.displayName = displayName
+    self.picture = picture
     self.isSelected = isSelected
   }
 }
@@ -51,7 +57,7 @@ public struct ContactItem: View {
 
   private var selected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(name: contact.displayName, seed: contact.id, size: .ui(48))
+      avatar
       name
         .frame(maxWidth: .infinity, alignment: .leading)
       GlowCheckmark(iconSize: Self.checkGlyphSize, containerSize: Self.checkSize)
@@ -65,11 +71,16 @@ public struct ContactItem: View {
 
   private var unselected: some View {
     HStack(spacing: .ui(16)) {
-      AvatarImage(name: contact.displayName, seed: contact.id, size: .ui(48))
+      avatar
       name
     }
     .padding(.ui(4))
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var avatar: some View {
+    AvatarImage(
+      name: contact.displayName, seed: contact.id, picture: contact.picture, size: .ui(48))
   }
 
   private var name: some View {

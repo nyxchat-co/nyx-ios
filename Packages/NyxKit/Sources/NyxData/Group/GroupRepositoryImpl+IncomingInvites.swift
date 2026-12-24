@@ -408,9 +408,31 @@ extension GroupRepositoryImpl {
   }
 
   public func getPendingIncomingInvites() -> AsyncThrowingStream<[IncomingGroupInvite], any Error> {
-    mapStream(groupInviteStore.getPendingIncomingInvites()) {
-      GroupMapper.toIncomingDomainModels($0)
-    }
+    let combined = combineLatest([
+      mapStream(groupInviteStore.getPendingIncomingInvites()) { InviteSource.rows($0) },
+      mapStream(conversationStore.observeKnownContacts()) { InviteSource.contacts($0) },
+    ])
+    return distinctUntilChanged(
+      mapStream(combined) { sources in
+        var invites: [IncomingGroupInvite] = []
+        var contacts: [String: KnownContact] = [:]
+        for source in sources {
+          switch source {
+          case .rows(let value): invites = GroupMapper.toIncomingDomainModels(value)
+          case .contacts(let value): contacts = value
+          }
+        }
+        return invites.map { invite in
+          var invite = invite
+          invite.inviterNickname = contacts[invite.inviterPairwiseDid]?.nickname
+          return invite
+        }
+      })
+  }
+
+  private enum InviteSource: Sendable {
+    case rows([IncomingGroupInviteRecord])
+    case contacts([String: KnownContact])
   }
 
   public func acceptIncomingInvite(inviteId: String, ourDisplayName: String) async -> AppResult<

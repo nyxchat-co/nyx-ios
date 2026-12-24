@@ -16,32 +16,6 @@ public struct GroupInviteStore: Sendable {
     self.database = database
   }
 
-  /// A group DID that an invite tied to a contact's pairwise DID.
-  public struct GroupDidLink: Sendable, Hashable {
-    public let groupDid: String
-    public let pairwiseDid: String
-  }
-
-  /// The group DIDs of `groupId` that an invite tied to a contact's pairwise DID, from the invites
-  /// we sent and the ones we accepted. Nothing else links a member to a contact, so nothing else
-  /// is guessed.
-  public func linksForGroup(groupId: String) async throws -> [GroupDidLink] {
-    try await database.read { db in
-      try Row.fetchAll(
-        db,
-        sql: """
-          SELECT accepter_group_did AS groupDid, invitee_pairwise_did AS pairwiseDid \
-          FROM group_invites WHERE group_id = :groupId AND accepter_group_did IS NOT NULL \
-          AND invitee_pairwise_did != '' \
-          UNION SELECT inviter_group_did AS groupDid, inviter_pairwise_did AS pairwiseDid \
-          FROM incoming_group_invites WHERE group_id = :groupId AND status = 'ACCEPTED' \
-          AND inviter_pairwise_did != ''
-          """,
-        arguments: ["groupId": groupId]
-      ).map { GroupDidLink(groupDid: $0["groupDid"], pairwiseDid: $0["pairwiseDid"]) }
-    }
-  }
-
   // MARK: - Outgoing invites (we sent)
 
   /// Inserts a new outgoing group invite, in place of any row with its id or its nonce (REPLACE).

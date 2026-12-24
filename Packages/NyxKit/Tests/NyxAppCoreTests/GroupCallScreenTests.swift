@@ -39,35 +39,55 @@ struct GroupCallScreenTests {
   func paging() {
     let people = (0..<13).map {
       GroupCallParticipant(
-        pid: "p\($0)", memberDid: "did:\($0)", name: "", avatar: nil, muted: false,
+        pid: "p\($0)", memberDid: "did:\($0)", name: "", muted: false,
         camera: false, speaking: false)
     }
     #expect(GroupCallScreenModel.pages(people).map(\.count) == [6, 6, 1])
     #expect(GroupCallScreenModel.pages([]).isEmpty)
   }
 
-  @Test("our own tile comes first, named You, with our mute and camera")
-  func ownTile() {
+  @Test("our own tile comes first, named You, and a contact's tile is as in the member list")
+  func ownTile() async {
     let other = GroupCallParticipant(
-      pid: "p", memberDid: "did:b", name: "Ana", avatar: nil, muted: false, camera: false,
+      pid: "p", memberDid: "did:b", name: "Ana", muted: false, camera: false,
       speaking: false)
     var state = GroupCallState()
+    state.phase = .active
+    state.groupId = "g"
     state.participants = [other]
     state.controls = GroupCallControls(muted: true, camera: true)
-    let tiles = GroupCallScreenModel.tiles(state)
+    let model = GroupCallScreenModel(
+      calls: RunningFacade(state: state),
+      members: { _ in
+        AsyncThrowingStream { continuation in
+          continuation.yield([
+            GroupMember(
+              name: "Ana", groupDid: "did:b", picture: .avatar(of: "chat", rev: 2),
+              nickname: "Mum", avatarSeed: "chat")
+          ])
+        }
+      },
+      observeOwnPicture: { AsyncThrowingStream { $0.yield(.avatar(of: nil, rev: 4)) } },
+      onNeedsSubscription: {})
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    await waitUntil { model.tiles.count == 2 && model.tiles.allSatisfy { $0.picture != nil } }
+    let tiles = model.tiles
     #expect(tiles.map(\.pid) == [GroupCallScreenModel.ownPid, "p"])
     #expect(GroupCallTile.name(tiles[0]) == L10n.string(.gcallYou))
     #expect(tiles[0].muted && tiles[0].camera)
     // The initials come from the name shown, never from the DID or the pid, as on Android
     #expect(AvatarInitials.initials(for: GroupCallTile.name(tiles[0])) == "Y")
-    #expect(AvatarInitials.initials(for: GroupCallTile.name(tiles[1])) == "A")
+    #expect(AvatarInitials.initials(for: GroupCallTile.name(tiles[1])) == "M")
+    #expect(tiles[1].picture == .avatar(of: "chat", rev: 2))
+    #expect(tiles.map(model.seed) == [AvatarGradient.ownSeed, "chat"])
   }
 
   @Test("the speaker layout shows the chosen tile, else the loudest speaker, else the first other")
   func focusedTile() {
     func person(_ pid: String, speaking: Bool = false) -> GroupCallParticipant {
       GroupCallParticipant(
-        pid: pid, memberDid: "did:\(pid)", name: pid, avatar: nil, muted: false, camera: false,
+        pid: pid, memberDid: "did:\(pid)", name: pid, muted: false, camera: false,
         speaking: speaking)
     }
     let own = person(GroupCallScreenModel.ownPid)
@@ -88,10 +108,10 @@ struct GroupCallScreenTests {
   @Test("a tile of a member whose profile is not known shows the unknown label")
   func unknownName() {
     let nameless = GroupCallParticipant(
-      pid: "p", memberDid: "did:a", name: "", avatar: nil, muted: false, camera: false,
+      pid: "p", memberDid: "did:a", name: "", muted: false, camera: false,
       speaking: false)
     let known = GroupCallParticipant(
-      pid: "p", memberDid: "did:a", name: "Ana", avatar: nil, muted: false, camera: false,
+      pid: "p", memberDid: "did:a", name: "Ana", muted: false, camera: false,
       speaking: false)
     #expect(GroupCallTile.name(nameless) != "")
     #expect(GroupCallTile.name(known) == "Ana")

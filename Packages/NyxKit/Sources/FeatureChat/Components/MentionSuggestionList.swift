@@ -23,12 +23,13 @@ struct MentionSuggestionList: View {
       }
       ForEach(members, id: \.groupDid) { member in
         SelectablePickerRow(
-          name: member.name, isSelected: false, accessibilityState: "", accessibilityAction: "",
+          name: member.shownName, isSelected: false, accessibilityState: "",
+          accessibilityAction: "",
           horizontalPadding: NyxDimensions.paddingMedium, showsMark: false,
           onToggle: { onPick(member) }
         ) {
           AvatarImage(
-            name: member.name, seed: member.avatarSeed, imageURL: nil,
+            name: member.shownName, seed: member.avatarSeed, picture: member.picture,
             size: NyxDimensions.avatarSizeListItem,
             contentDescription: nil)
         }

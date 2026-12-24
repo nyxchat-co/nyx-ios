@@ -19,7 +19,7 @@ public struct ConversationStore: Sendable {
     }
   }
 
-  private let database: NyxDatabase
+  let database: NyxDatabase
 
   public init(database: NyxDatabase) {
     self.database = database

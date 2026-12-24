@@ -94,6 +94,9 @@ public struct Conversation: Sendable, Hashable {
   /// What the user calls the other person of a direct chat, kept on the contact and read with the
   /// chat; nil when they gave none.
   public var nickname: String?
+  /// What the user calls the members of a group who are contacts of theirs, by group DID. The lists
+  /// of conversations fill it. It stays on this phone.
+  public var memberNicknames: [String: String]
 
   public init(
     id: String,
@@ -129,7 +132,8 @@ public struct Conversation: Sendable, Hashable {
     draftAt: Int64? = nil,
     unreadMention: Bool = false,
     lastReaction: ConversationReaction? = nil,
-    nickname: String? = nil
+    nickname: String? = nil,
+    memberNicknames: [String: String] = [:]
   ) {
     self.id = id
     self.name = name
@@ -165,6 +169,16 @@ public struct Conversation: Sendable, Hashable {
     self.draftAt = draftAt
     self.lastReaction = lastReaction
     self.nickname = nickname
+    self.memberNicknames = memberNicknames
+  }
+
+  /// What the user calls the person `did` names in this conversation, nil when they gave no
+  /// nickname and for ourselves.
+  public func nicknameOf(_ did: String) -> String? {
+    guard let nickname, let other = getOtherParticipant(), other.userId.isSameText(as: did) else {
+      return memberNicknames[did]
+    }
+    return nickname
   }
 
   /// This conversation as the chat list shows it given the call log's newest call with it: a
@@ -191,7 +205,8 @@ public struct Conversation: Sendable, Hashable {
       return peerName ?? "Unknown"
     case .group:
       return name
-        ?? participants.filter { !$0.isCurrentUser }.prefix(3).map(\.displayName)
+        ?? participants.filter { !$0.isCurrentUser }.prefix(3)
+        .map { memberNicknames[$0.userId] ?? $0.displayName }
         .joined(separator: ", ")
     case .whistle:
       return name ?? participants.first { !$0.isCurrentUser }?.displayName ?? "Unknown"

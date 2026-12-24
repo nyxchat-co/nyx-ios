@@ -22,10 +22,14 @@ public final class GroupCallScreenModel {
   private(set) var externalRoutes: [CallAudioRoute] = []
   private let calls: any GroupCallsFacade
   private let groupName: @Sendable (String) async -> String?
-  private let memberSeeds: @Sendable (String) async -> [String: String]
-  /// The avatar seed of each member of the call's group, by group DID, read once for the call.
-  private var seeds: [String: String] = [:]
-  private var seedsFor: String?
+  private let members: @Sendable (String) -> AsyncThrowingStream<[GroupMember], any Error>
+  private let observeOwnPicture: @Sendable () -> AsyncThrowingStream<AttachmentImageRef?, any Error>
+  /// The members of the call's group as its member list shows them, by group DID, followed while
+  /// the call runs and the app is open.
+  private var people: [String: GroupMember] = [:]
+  private var ownPicture: AttachmentImageRef?
+  private var peopleOf: String?
+  private var peopleTasks: [Task<Void, Never>] = []
   private let locked: AsyncStream<Bool>
   private let onNeedsSubscription: @MainActor () -> Void
   private var hideTask: Task<Void, Never>?
@@ -35,13 +39,20 @@ public final class GroupCallScreenModel {
   public init(
     calls: any GroupCallsFacade,
     groupName: @escaping @Sendable (String) async -> String? = { _ in nil },
-    memberSeeds: @escaping @Sendable (String) async -> [String: String] = { _ in [:] },
+    members: @escaping @Sendable (String) -> AsyncThrowingStream<[GroupMember], any Error> = { _ in
+      AsyncThrowingStream { $0.finish() }
+    },
+    observeOwnPicture:
+      @escaping @Sendable () -> AsyncThrowingStream<
+        AttachmentImageRef?, any Error
+      > = { AsyncThrowingStream { $0.finish() } },
     locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
     onNeedsSubscription: @escaping @MainActor () -> Void
   ) {
     self.calls = calls
     self.groupName = groupName
-    self.memberSeeds = memberSeeds
+    self.members = members
+    self.observeOwnPicture = observeOwnPicture
     self.locked = locked
     self.onNeedsSubscription = onNeedsSubscription
   }
@@ -88,22 +99,49 @@ public final class GroupCallScreenModel {
     loadTitle(of: next.groupId)
   }
 
-  /// What colours the tile of `participant`: the seed of the member they are, else their DID.
+  /// What colours the tile of `participant`: the seed of the member they are, else their DID. Our
+  /// own tile takes the seed of our own avatar.
   func seed(of participant: GroupCallParticipant) -> String {
-    seeds[participant.memberDid] ?? participant.memberDid
+    if participant.pid == Self.ownPid { return AvatarGradient.ownSeed }
+    return people[participant.memberDid]?.avatarSeed ?? participant.memberDid
   }
 
-  private func loadSeeds(of groupId: String) {
-    guard !isLocked, !groupId.isEmpty, groupId != seedsFor else { return }
-    seedsFor = groupId
-    Task { [weak self, memberSeeds] in
-      let loaded = await memberSeeds(groupId)
-      if self?.seedsFor == groupId { self?.seeds = loaded }
-    }
+  private func followPeople(of groupId: String) {
+    let wanted = isLocked || groupId.isEmpty || state.phase == .ended ? nil : groupId
+    guard wanted != peopleOf else { return }
+    peopleOf = wanted
+    for task in peopleTasks { task.cancel() }
+    peopleTasks = []
+    people = [:]
+    ownPicture = nil
+    guard let wanted else { return }
+    // The tiles keep the names the call itself knows when either read fails
+    peopleTasks = [
+      Task { [weak self, members] in
+        do {
+          for try await list in members(wanted) { self?.show(list, in: wanted) }
+        } catch {}
+      },
+      Task { [weak self, observeOwnPicture] in
+        do {
+          for try await picture in observeOwnPicture() { self?.show(own: picture, in: wanted) }
+        } catch {}
+      },
+    ]
+  }
+
+  private func show(_ list: [GroupMember], in groupId: String) {
+    guard peopleOf == groupId else { return }
+    people = Dictionary(list.map { ($0.groupDid, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  private func show(own picture: AttachmentImageRef?, in groupId: String) {
+    guard peopleOf == groupId else { return }
+    ownPicture = picture
   }
 
   private func loadTitle(of groupId: String) {
-    loadSeeds(of: groupId)
+    followPeople(of: groupId)
     guard !isLocked else {
       title = nil
       titleFor = nil
@@ -192,12 +230,21 @@ public final class GroupCallScreenModel {
   /// The pid of our own tile, which no participant has.
   static let ownPid = ""
 
-  /// Our own tile first, named "You", with our camera and mute, then the participants.
-  static func tiles(_ state: GroupCallState) -> [GroupCallParticipant] {
+  /// Our own tile first, named "You", with our picture, camera and mute, then the participants as
+  /// the group's member list shows them.
+  var tiles: [GroupCallParticipant] {
     let own = GroupCallParticipant(
-      pid: ownPid, memberDid: "", name: L10n.string(.gcallYou), avatar: nil,
+      pid: Self.ownPid, memberDid: "", name: L10n.string(.gcallYou), picture: ownPicture,
       muted: state.controls.muted, camera: state.controls.camera, speaking: false)
-    return [own] + state.participants
+    return [own]
+      + state.participants.map { participant in
+        var shown = participant
+        if let member = people[participant.memberDid] {
+          shown.name = member.nickname ?? participant.name
+          shown.picture = member.picture
+        }
+        return shown
+      }
   }
 
   static func pages(_ participants: [GroupCallParticipant]) -> [[GroupCallParticipant]] {
@@ -324,8 +371,8 @@ struct GroupCallScreen: View {
   }
 
   @ViewBuilder private var stage: some View {
-    let tiles = GroupCallScreenModel.tiles(model.state)
-    let sharer = model.state.participants.first { $0.pid == model.state.screenSharer }
+    let tiles = model.tiles
+    let sharer = tiles.first { $0.pid == model.state.screenSharer }
     if tiles.count == 1 {
       Text(L10n.string(model.state.phase == .active ? .gcallWaiting : .callConnecting))
         .nyxTextStyleInLineBox(NyxTypography.bodyLarge)
@@ -433,12 +480,11 @@ struct GroupCallScreen: View {
 
   private var participantsSheet: some View {
     BottomSheetModal(title: L10n.string(.gcallParticipants), onDismiss: hideParticipants) {
-      ForEach(GroupCallScreenModel.tiles(model.state)) { participant in
+      ForEach(model.tiles) { participant in
         HStack(spacing: NyxDimensions.spacingMedium) {
           AvatarImage(
             name: GroupCallTile.name(participant), seed: model.seed(of: participant),
-            imageURL: participant.avatar.flatMap(URL.init(string:)), size: .ui(40),
-            cornerRadius: .ui(20))
+            picture: participant.picture, size: .ui(40), cornerRadius: .ui(20))
           Text(GroupCallTile.name(participant))
             .nyxTextStyleInLineBox(NyxTypography.bodyLarge)
             .foregroundStyle(theme.colors.content.color)
@@ -483,7 +529,7 @@ struct GroupCallTile: View {
       } else {
         AvatarImage(
           name: GroupCallTile.name(participant), seed: seed,
-          imageURL: participant.avatar.flatMap(URL.init(string:)), size: Self.avatar,
+          picture: participant.picture, size: Self.avatar,
           cornerRadius: Self.avatar / 2
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)

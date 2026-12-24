@@ -26,8 +26,8 @@ enum MentionDraft {
     return (start, query)
   }
 
-  /// The members whose name starts, or has a word that starts, with `query`, in the list's order,
-  /// without ourselves and without a member who has no name to write.
+  /// The members whose name or nickname starts, or has a word that starts, with `query`, in the
+  /// list's order, without ourselves and without a member who has no name to write.
   static func suggestions(_ members: [GroupMember], ownDid: String?, query: String)
     -> [GroupMember]
   {
@@ -39,16 +39,21 @@ enum MentionDraft {
       query.isEmpty
       ? named
       : named.filter { member in
-        member.name.split(whereSeparator: \.isWhitespace).contains {
-          $0.range(of: query, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-        }
-          || member.name.range(
-            of: query, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
+        starts(member.name, with: query) || member.nickname.map { starts($0, with: query) } == true
       }
     return Array(matching.prefix(maxSuggestions))
   }
 
-  /// `text` with the query that starts at `start` replaced by the `@name` of `member` and a space,
+  private static func starts(_ name: String, with query: String) -> Bool {
+    let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive]
+    return name.range(of: query, options: options) != nil
+      || name.split(whereSeparator: \.isWhitespace).contains {
+        $0.range(of: query, options: options) != nil
+      }
+  }
+
+  /// `text` with the query that starts at `start` replaced by the `@name` of `member`, the name the
+  /// group knows and never the nickname, and a space,
   /// and `mentions` with the new one at its end: the query is always the end of the text.
   static func picking(
     _ member: GroupMember, startingAt start: Int, in text: String, mentions: [Mention]

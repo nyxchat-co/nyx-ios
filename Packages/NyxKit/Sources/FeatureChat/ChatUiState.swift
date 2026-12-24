@@ -145,6 +145,8 @@ public struct ChatUiState: Sendable {
   public var scrollJumpTicket = 0
   /// Group chats only; empty for one-to-one conversations.
   public var groupMembers: [GroupMember] = []
+  /// Our own picture, for our row of the member list.
+  public var ownPicture: AttachmentImageRef?
   /// Group chats only: every member the group has listed, those who left included, for naming
   /// senders.
   public var groupSenders: [GroupMember] = []
@@ -596,15 +598,16 @@ public struct ChatUiState: Sendable {
       return groupMembers.map { member in
         let isSelf = ownDid.map { KotlinText.equals(member.groupDid, $0) } ?? false
         return GroupMemberUi(
-          groupDid: member.groupDid, name: member.name, isSelf: isSelf,
-          canRemove: canRemove && !isSelf, picture: isSelf ? nil : member.picture,
+          groupDid: member.groupDid, name: isSelf ? member.name : member.shownName, isSelf: isSelf,
+          canRemove: canRemove && !isSelf, picture: isSelf ? ownPicture : member.picture,
           avatarSeed: isSelf ? AvatarGradient.ownSeed : member.avatarSeed)
       }
     }
     return (conversation?.participants ?? []).map { participant in
       GroupMemberUi(
-        groupDid: participant.userId, name: participant.displayName,
-        isSelf: participant.isCurrentUser)
+        groupDid: participant.userId,
+        name: conversation?.nicknameOf(participant.userId) ?? participant.displayName,
+        isSelf: participant.isCurrentUser, picture: participant.isCurrentUser ? ownPicture : nil)
     }
   }
 
@@ -665,12 +668,13 @@ public struct ChatUiState: Sendable {
 
   /// Resolves a message sender to a display name.
   ///
-  /// Falls back through the member table (members who left included, so their old messages keep
-  /// the name), then the conversation participants, then a short tail of the sender DID: enough to
-  /// tell two unnamed senders apart without inventing a name. Returns nil when there is nothing at
-  /// all to show.
+  /// The nickname the user gave the person wins. Else it goes through the member table (members who
+  /// left included, so their old messages keep the name), then the conversation participants, then a
+  /// short tail of the sender DID: enough to tell two unnamed senders apart without inventing a
+  /// name. Returns nil when there is nothing at all to show.
   public func senderNameFor(_ senderId: String) -> String? {
     if KotlinText.isBlank(senderId) { return nil }
+    if let nickname = conversation?.nicknameOf(senderId) { return nickname }
     let member =
       groupMembers.first { KotlinText.equals($0.groupDid, senderId) }
       ?? groupSenders.first { KotlinText.equals($0.groupDid, senderId) }

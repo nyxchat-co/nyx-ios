@@ -37,7 +37,7 @@ public enum ChatListPreview {
 
   /// Who to credit a group message to in the list preview: `groupPreviewSender`.
   ///
-  /// Reads the conversation's participants first, then `leftMemberNames`, the names of the members
+  /// The user's nickname for the sender wins. Else it reads the conversation's participants, then `leftMemberNames`, the names of the members
   /// who left by group DID: a member who left is no longer a participant, and their old messages
   /// keep their name. Falls back to a short DID tail rather than a placeholder name, so two unnamed
   /// senders still read as different people. The ids are compared by their code units, as Kotlin
@@ -50,7 +50,9 @@ public enum ChatListPreview {
     let participant = conversation.participants.first { KotlinText.equals($0.userId, senderId) }
     if participant?.isCurrentUser == true { return .you }
     let leftName = leftMemberNames.first { KotlinText.equals($0.key, senderId) }?.value
-    if let name = nonBlank(participant?.displayName) ?? nonBlank(leftName) {
+    if let name = conversation.nicknameOf(senderId) ?? nonBlank(participant?.displayName)
+      ?? nonBlank(leftName)
+    {
       return .named(name)
     }
     if !KotlinText.isBlank(senderId) {
@@ -74,7 +76,7 @@ public enum ChatListPreview {
     } else if let other = conversation.getOtherParticipant(),
       KotlinText.equals(other.userId, reaction.reactorDid)
     {
-      reactor = .named(other.displayName)
+      reactor = .named(conversation.peerName ?? other.displayName)
     } else {
       reactor = .you
     }
