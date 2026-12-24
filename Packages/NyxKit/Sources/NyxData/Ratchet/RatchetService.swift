@@ -873,8 +873,7 @@ public final class RatchetService: RatchetReceiving, Sendable {
   /// One sender that is not a peer is let in: the DID the contact of a direct chat had before its
   /// last move, with reason `restored` and a `created_time` after that move. Its device came back
   /// from a backup older than the move. The pair and the chat go back to that DID in the same
-  /// transaction, it counts as a new device whatever its key, and what was sent to the DID nobody
-  /// reads any more is owed again, as far back as `have_until`.
+  /// transaction, and it counts as a new device whatever its key.
   public func acceptInit(
     ourDid: String, peerDid: String, createdTimeSeconds: Int64?, body: JSONObject?
   ) async throws -> InitOutcome {
@@ -924,20 +923,18 @@ public final class RatchetService: RatchetReceiving, Sendable {
         // a session even when we have nothing to send it. A peer on the key we hold, that says it
         // lost messages, is owed the resend. Another key is a new device: it is owed no history,
         // whatever the reason and whatever `have_until` says.
-        // The contact on its former DID is owed what we sent to the one it moved to.
         let newKey = moved != nil || (peer?.peerIk.map { $0 != bundle.ik } ?? false)
         if let moved {
           try await store.deleteSessionsOf(ourDid: ourDid, peerDid: moved.peerDid)
           try await store.deletePeer(ourDid: ourDid, peerDid: moved.peerDid)
           try await directory.moveBack(moved, to: peerDid)
         }
-        let owesHistory = moved != nil || !newKey
         try await noteReturn(
           ourDid: ourDid, peerDid: peerDid,
           sessions: try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid))
         let owed = Owed(
-          hello: true, resend: owesHistory && (reason == .restored || reason == .failed),
-          haveUntil: owesHistory && body.has("have_until") ? body.optLong("have_until") : nil)
+          hello: true, resend: !newKey && (reason == .restored || reason == .failed),
+          haveUntil: !newKey && body.has("have_until") ? body.optLong("have_until") : nil)
         try await makeOutbound(
           ourDid: ourDid, peerDid: peerDid, bundle: bundle, replace: true,
           lastInitTime: createdTimeSeconds, owed: owed)

@@ -162,7 +162,7 @@ struct MovedChatRestoreTests {
   }
 
   @Test(
-    "the restored phone gets its chat back on the DID it had before, is owed the history, and is no longer verified, in a hidden chat too",
+    "the restored phone gets its chat back on the DID it had before, is owed no history, and is no longer verified, in a hidden chat too",
     arguments: [false, true])
   func takenBack(hidden: Bool) async throws {
     try await move(by: alice)
@@ -197,7 +197,7 @@ struct MovedChatRestoreTests {
     #expect(
       try await invites.getIncomingInviteById("i-1")?.inviterPairwiseDid == Self.former)
     let owed = try #require(try await service.owedOf(ourDid: Self.bob, peerDid: Self.former))
-    #expect(owed.hello && owed.resend && owed.haveUntil == 1_000)
+    #expect(owed.hello && !owed.resend && owed.haveUntil == nil)
     let messages = try await storage.database.read { db in try MessageRecord.fetchAll(db) }
     #expect(messages.first { $0.id == "m-1" }?.senderId == Self.former)
     #expect(
