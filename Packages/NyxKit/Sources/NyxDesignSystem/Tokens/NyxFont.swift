@@ -230,9 +230,10 @@ private struct NyxTextStyleModifier: ViewModifier {
   func body(content: Content) -> some View {
     let size = style.fontSize * point
     let fontLineHeight = NyxFont.uiFont(for: style, size: size).lineHeight
+    let spacing = L10n.language.isTracked ? style.letterSpacing : max(0, style.letterSpacing)
     content
       .font(NyxFont.font(for: style, size: size))
-      .tracking((L10n.language.isTracked ? style.letterSpacing : max(0, style.letterSpacing)) * point)
+      .tracking(spacing * point)
       .lineSpacing(max(0, style.lineHeight * point - fontLineHeight))
   }
 }
