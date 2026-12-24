@@ -11,19 +11,23 @@ import Testing
 @testable import NyxPersistence
 
 /// Alice's chat moved to another DID, and then her phone was restored from a backup older than the
-/// move: it speaks as the DID she had before. Bob's service, over the real directory and stores.
+/// move: it speaks as the DID she had before. Bob's device, over the real inbound pipeline, ratchet
+/// service, peer directory and stores.
 @Suite(.timeLimit(.minutes(1)))
 struct MovedChatRestoreTests {
   private static let bob = "did:peer:2.EzBob"
   private static let elsewhere = "did:peer:2.EzBobElsewhere"
   private static let former = "did:peer:2.EzAlice"
-  private static let moved = "did:peer:2.EzAliceMoved"
+  private static let moved = "did:peer:2.EzMoved"
   private static let carol = "did:peer:2.EzCarol"
-  private static let movedAt: Int64 = 1_700_000_000_000
+  /// An hour ago in whole seconds, so that a time read off the device's own clock shows.
+  private static let movedAt =
+    (SystemClock().currentTimeMillis / 1_000 - 3_600) * 1_000
 
   private let storage: TestDatabase
   private let clock = ManualClock(wallMillis: MovedChatRestoreTests.movedAt + 60_000)
   private let service: RatchetService
+  private let pipeline: InboundPipelineFixture
   /// Alice's phone; each account in it has keys of its own.
   private let alice: RatchetPeer
 
@@ -44,36 +48,104 @@ struct MovedChatRestoreTests {
         devices: storage.devices),
       initSender: { RecordingInitSender() }, clock: clock)
     alice = try RatchetPeer(did: Self.former, clock: clock, seed: 5)
+    pipeline = try InboundPipelineFixture(database: storage, ratchet: service)
 
-    var contact = participant(Self.moved, "Alice", isCurrentUser: false)
-    contact.formerDid = Self.former
-    contact.formerUntil = Self.movedAt
     try await storage.insert(
       conversationRecord(
-        id: "c-alice", participants: [participant(Self.bob, "", isCurrentUser: true), contact]),
+        id: "c-alice",
+        participants: [
+          participant(Self.bob, "", isCurrentUser: true),
+          participant(Self.former, "Alice", isCurrentUser: false),
+        ]),
       conversationRecord(
         id: "c-carol",
         participants: [
           participant(Self.elsewhere, "", isCurrentUser: true),
           participant(Self.carol, "Carol", isCurrentUser: false),
         ]))
-    try await storage.messages.insertNewMessage(
-      MessageRecord(
-        id: "m-1", wireId: "m-1", conversationId: "c-alice", senderId: Self.moved,
-        content: "from the mailbox", timestamp: Self.movedAt + 1, status: "DELIVERED",
-        type: "TEXT"))
-    try await service.rebindPeer(
-      ourDid: Self.bob, oldPeerDid: Self.former, newPeerDid: Self.moved,
-      bundle: try await alice.service.mintBundle(ourDid: Self.moved))
+    try await pipeline.fakes.signIn()
+    handleMovesAndInits()
+  }
+
+  /// Registers the receivers of a `did-rebind` and an `init`, over the ratchet service.
+  private func handleMovesAndInits() {
+    let service = service
+    let navia = FakeNaviaRepository()
+    navia.stub {
+      $0.rebindRatchetPeer = { ourDid, oldPeerDid, newPeerDid, bundle, alongside in
+        do {
+          try await service.rebindPeer(
+            ourDid: ourDid, oldPeerDid: oldPeerDid, newPeerDid: newPeerDid, bundle: bundle,
+            alongside: alongside)
+          return .success(())
+        } catch { return .error(.generalError(message: "no")) }
+      }
+    }
+    let moves = DidRebindRepositoryImpl(
+      naviaRepository: navia, conversationStore: storage.conversations,
+      messageStore: storage.messages, contactStore: storage.contacts,
+      groupMemberStore: storage.groupMembers,
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      mediatorDidRepository: FakeMediatorDidRepository(),
+      mediatorDID: InboundPipelineFixture.mediatorDID)
+    let directory = FakeRatchetDirectory()
+    let sessions = RatchetSessionsImpl(
+      service: { service }, messages: { FakeMessageRepository() }, directory: directory,
+      initSender: { RatchetSessionsImplTests.StubHelloSender() },
+      control: { FakeControlOutboxRepository() },
+      clock: clock)
+    pipeline.manager.addMessageHandler(id: "moves") { json in
+      if try JSONObject(parsing: json).optString("type") == DIDCommType.didRebind.rawValue {
+        try await moves.applyDidRebind(messageJson: json)
+      }
+    }
+    pipeline.manager.addMessageHandler(id: "inits") { await sessions.handleInit($0) }
+  }
+
+  /// A frame of Alice's former DID, taken off the socket.
+  private func deliver(
+    _ delivery: String, type: String, body: String, createdAt millis: Int64
+  ) async throws {
+    pipeline.navia.stubUnpack(
+      delivery,
+      to: InboundPipelineFixture.message(
+        "id-" + delivery, type: type, body: body, from: Self.former, to: Self.bob,
+        createdTime: UInt64(millis / 1_000)))
+    try await pipeline.receive(InboundPipelineFixture.delivery(delivery, delivery))
+  }
+
+  /// `phone` tells Bob, in the ratchet, that the chat goes on under the new DID.
+  private func move(
+    by phone: RatchetPeer, at millis: Int64 = MovedChatRestoreTests.movedAt
+  ) async throws {
+    _ = try await phone.service.startOutbound(
+      ourDid: Self.former, peerDid: Self.bob,
+      bundle: try await service.mintBundle(ourDid: Self.bob))
+    let body = DidRebindBody.encoded(
+      did: Self.moved, bundle: try await phone.service.mintBundle(ourDid: Self.moved))
+    let ct = try await phone.service.encrypt(
+      ourDid: Self.former, peerDid: Self.bob,
+      plaintext: RatchetWire.innerBytes(
+        id: "move", type: DIDCommType.didRebind.rawValue, body: body.serialized() ?? "",
+        createdTime: millis))
+    try await deliver(
+      "move", type: RatchetWire.typeMsg, body: RatchetWire.outerBody(ct), createdAt: millis)
+  }
+
+  private func initBody(
+    of phone: RatchetPeer, as did: String = former, reason: String = "restored"
+  ) async throws -> JSONObject {
+    var body = try await phone.service.mintBundle(ourDid: did).encoded()
+    body.put("reason", reason)
+    body.put("have_until", Int64(1_000))
+    return body
   }
 
   private func initFrom(
     _ from: String = former, to ourDid: String = bob, reason: String = "restored",
     at millis: Int64? = nil, spoil: (inout JSONObject) -> Void = { _ in }
   ) async throws -> InitOutcome {
-    var body = try await alice.service.mintBundle(ourDid: from).encoded()
-    body.put("reason", reason)
-    body.put("have_until", Int64(1_000))
+    var body = try await initBody(of: alice, as: from, reason: reason)
     spoil(&body)
     return try await service.acceptInit(
       ourDid: ourDid, peerDid: from,
@@ -93,6 +165,12 @@ struct MovedChatRestoreTests {
     "the restored phone gets its chat back on the DID it had before, is owed the history, and is no longer verified, in a hidden chat too",
     arguments: [false, true])
   func takenBack(hidden: Bool) async throws {
+    try await move(by: alice)
+    try await storage.messages.insertNewMessage(
+      MessageRecord(
+        id: "m-1", wireId: "m-1", conversationId: "c-alice", senderId: Self.moved,
+        content: "from the mailbox", timestamp: Self.movedAt + 1, status: "DELIVERED",
+        type: "TEXT"))
     try await storage.database.write { db in
       try db.execute(
         sql: "UPDATE conversations SET verified_via = 'SCAN', verified_at = 1, is_hidden = ?",
@@ -132,6 +210,7 @@ struct MovedChatRestoreTests {
 
   @Test("an init from the former DID changes nothing unless a restore of that chat sent it later")
   func refused() async throws {
+    try await move(by: alice)
     let before = try await contact()
 
     for reason in ["failed", "new", "rekey"] {
@@ -158,5 +237,39 @@ struct MovedChatRestoreTests {
     try await storage.conversations.deleteConversationById("c-alice")
     clock.advance(by: .seconds(3_600))
     #expect(try await initFrom() == .refusedUnknownPeer)
+  }
+
+  @Test("a move and a restore made while Bob was offline are both applied, the restore last")
+  func restoredWhileThePeerWasOffline() async throws {
+    let restored = try RatchetPeer(did: Self.former, clock: clock, seed: 6)
+    let body = try await initBody(of: restored).serialized() ?? ""
+
+    try await move(by: alice)
+    try await deliver(
+      "init", type: RatchetWire.typeInit, body: body, createdAt: Self.movedAt + 60_000)
+
+    #expect(try await contact() == participant(Self.former, "Alice", isCurrentUser: false))
+  }
+
+  @Test(
+    "an init taken before the move and played again after it changes nothing, though its clock ran ahead and the journal has forgotten it"
+  )
+  func replayedInitIsRefused() async throws {
+    let restored = try RatchetPeer(did: Self.former, clock: clock, seed: 6)
+    let body = try await initBody(of: restored).serialized() ?? ""
+    let ahead = Self.movedAt + 5 * 86_400_000
+    try await deliver("init", type: RatchetWire.typeInit, body: body, createdAt: ahead)
+    #expect(
+      try await storage.ratchet.getPeer(ourDid: Self.bob, peerDid: Self.former)?.lastInitTime
+        == ahead / 1_000)
+
+    try await move(by: restored)
+    #expect(try await contact()?.userId == Self.moved)
+    clock.advance(by: .seconds(32 * 86_400))
+    _ = try await storage.inboxJournal.pruneSettledBefore(.max)
+    try await deliver("init-again", type: RatchetWire.typeInit, body: body, createdAt: ahead)
+
+    #expect(try await contact()?.userId == Self.moved)
+    #expect(try await sessions(with: Self.moved) == 1)
   }
 }

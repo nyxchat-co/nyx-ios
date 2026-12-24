@@ -37,8 +37,11 @@ final class InboundPipelineFixture: Sendable {
   }
 
   /// A pipeline over `database`, which another pipeline may have written: a second process
-  /// opening the database the first one died on.
-  init(database: TestDatabase) throws {
+  /// opening the database the first one died on. With `ratchet`, peer frames are opened by it and
+  /// a frame outside the ratchet is dropped unless its type goes bare.
+  init(
+    database: TestDatabase, ratchet: (any RatchetReceiving)? = nil
+  ) throws {
     self.database = database
     let endpoint = try #require(
       MediatorEndpoint(webSocketURL: "wss://mediator.nyx.test/ws", mediatorDID: Self.mediatorDID))
@@ -53,7 +56,7 @@ final class InboundPipelineFixture: Sendable {
       ackTracker: AckTracker(), controlCorrelator: ControlCorrelator(),
       lockDeadlineCheck: FakeLockDeadlineCheck(), keyGate: fakes.keyGate,
       isInForeground: { true }, deviceEpoch: FakeDeviceEpoch(), supersededState: FakeSuperseded(),
-      buildNumber: 1)
+      buildNumber: 1, ratchet: ratchet)
     self.manager = manager
     let repository = WebSocketRepositoryImpl(webSocketManager: manager)
     let fakes = fakes
@@ -133,10 +136,11 @@ final class InboundPipelineFixture: Sendable {
   /// A message as Navia unpacks it from `from` to `to`: only a frame whose sender it proved
   /// unpacks at all.
   static func message(
-    _ id: String, type: String, body: String, from: String, to: String
+    _ id: String, type: String, body: String, from: String, to: String,
+    createdTime: UInt64 = 1_750_000_000
   ) -> UnpackedMessage {
     UnpackedMessage(
       id: id, msgType: type, body: body, from: from, to: [to],
-      createdTime: 1_750_000_000, expiresTime: 1_750_086_400)
+      createdTime: createdTime, expiresTime: createdTime + 86_400)
   }
 }
