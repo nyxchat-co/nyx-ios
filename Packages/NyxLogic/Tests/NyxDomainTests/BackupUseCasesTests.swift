@@ -29,6 +29,20 @@ struct BackupUseCasesTests {
     #expect(archive.includeMedia == false)
   }
 
+  @Test("a new backup settles the chat moves before it, and not one made while it was written")
+  func createSettlesEarlierMoves() async {
+    let settings = InMemoryStorageSettings()
+    let create = createBackup(settings: settings, clock: FixedClock(now: 100))
+
+    settings.setOutdatedAt(99)
+    _ = await create(output: FakeArchiveSink(), passphrase: "correct horse", includeMedia: false)
+    #expect(settings.outdatedAt() == nil)
+
+    settings.setOutdatedAt(100)
+    _ = await create(output: FakeArchiveSink(), passphrase: "correct horse", includeMedia: false)
+    #expect(settings.outdatedAt() == 100)
+  }
+
   @Test("RestoreBackupUseCase restores with the passphrase")
   func restoreUsesThePassphrase() async {
     let result = await RestoreBackupUseCase(archive: archive)(

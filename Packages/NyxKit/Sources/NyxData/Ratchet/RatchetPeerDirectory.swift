@@ -35,6 +35,10 @@ public protocol RatchetPeerDirectory: Sendable {
   /// with them says so in a neutral line, and its verified flag is cleared, since the key that was
   /// verified is not the one in use.
   func peerRestoredDevice(ourDid: String, peerDid: String, at: Int64) async throws
+
+  /// A frame of `peerDid` to `ourDid` opened, the first since `previousAt`, after a silence longer
+  /// than the mediator keeps a frame. Runs in the transaction that took the frame.
+  func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws
 }
 
 /// A pair and the time (epoch ms) it began.
@@ -55,16 +59,19 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
   private let messageStore: MessageStore
   private let history: any RestoredHistory
   private let devices: DeviceDirectory
+  private let groupCatchUp: GroupCatchUp?
 
   public init(
     conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
-    messageStore: MessageStore, history: any RestoredHistory, devices: DeviceDirectory
+    messageStore: MessageStore, history: any RestoredHistory, devices: DeviceDirectory,
+    groupCatchUp: GroupCatchUp? = nil
   ) {
     self.conversationStore = conversationStore
     self.groupMemberStore = groupMemberStore
     self.messageStore = messageStore
     self.history = history
     self.devices = devices
+    self.groupCatchUp = groupCatchUp
   }
 
   /// A DID of ours or of a peer is asked about by its device DID too: both are taken back to the
@@ -141,6 +148,14 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
 
   public func haveUntil() async throws -> Int64? {
     try history.get()
+  }
+
+  /// Our main device answers for all of ours: it makes the removals, and a linked device may have
+  /// missed one.
+  public func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws {
+    guard try await devices.isMain() else { return }
+    try await groupCatchUp?.heard(
+      ourDid: ourDid, memberDid: try await devices.rootOf(peerDid), previousAt: previousAt)
   }
 
   public func peerRestoredDevice(ourDid: String, peerDid: String, at: Int64) async throws {

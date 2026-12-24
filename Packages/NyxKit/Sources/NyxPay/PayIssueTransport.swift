@@ -156,6 +156,35 @@ protocol PayTor: Sendable {
 
 extension TorController: PayTor {}
 
+/// Remembers that Tor did not come up for a payment request, so that somebody on a network that
+/// blocks Tor, who opens the app for less than the full wait, still gets a token. Nothing is
+/// remembered or used while `gate` is closed (all chats go through Tor): there is no other route to
+/// hurry to.
+struct TorFailureMemory: Sendable {
+  static let key = "pay_tor_failed_at"
+  static let keepMillis: Int64 = 24 * 60 * 60 * 1000
+
+  let preferences: any AutoDownloadPreferences
+  let gate: ClearnetGate
+  let nowMillis: @Sendable () -> Int64
+
+  /// Whether Tor failed in the last day. The mark is not renewed by a later failure, so Tor gets
+  /// its full wait again after that.
+  var isFresh: Bool {
+    guard let stored = try? preferences.getString(Self.key), let at = Int64(stored) else {
+      return false
+    }
+    return (0..<Self.keepMillis).contains(nowMillis() - at)
+  }
+
+  func failed() { try? preferences.putString(Self.key, String(nowMillis())) }
+
+  func cameUp() {
+    guard let stored = try? preferences.getString(Self.key), !stored.isEmpty else { return }
+    try? preferences.putString(Self.key, "")
+  }
+}
+
 /// The mediator's onion service over Tor, on an isolation key of its own that no whistle, the
 /// directory or the main account shares, so the circuit never carries anything else. The mediator
 /// proxies `/pay/v1/issue` to the issuer inside its own network.
@@ -164,23 +193,34 @@ extension TorController: PayTor {}
 /// picks the route: a client that runs for that choice is used as it is, and the release at the end
 /// stops Tor only when `TorHold.pay` was the last holder. The request goes to the next route when
 /// the client does not become ready in time.
+///
+/// A Tor that is not ready after `firstWait` is noted in `memory` at once, not after the full wait,
+/// which a short session never sees the end of. With a fresh note the request goes on to the plain
+/// network there and then.
 struct TorPayRoute: PayRoute {
   static let isolationKey = "nyx-pay"
-  static let readyWait: Duration = .seconds(150)
 
   private let tor: any PayTor
   private let torHttp: TorHttp
   private let choice: @Sendable () throws -> TorBridgeChoice
   private let onionHost: String
+  private let memory: TorFailureMemory?
+  private let firstWait: Duration
+  private let readyWait: Duration
 
+  /// - Parameter memory: nil when the build names no plain address of the issuer to go on to.
   init(
     tor: any PayTor, torHttp: TorHttp, choice: @escaping @Sendable () throws -> TorBridgeChoice,
-    onionHost: String
+    onionHost: String, memory: TorFailureMemory?, firstWait: Duration = .seconds(30),
+    readyWait: Duration = .seconds(150)
   ) {
     self.tor = tor
     self.torHttp = torHttp
     self.choice = choice
     self.onionHost = onionHost
+    self.memory = memory
+    self.firstWait = firstWait
+    self.readyWait = readyWait
   }
 
   func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
@@ -204,7 +244,7 @@ struct TorPayRoute: PayRoute {
   }
 
   private func carry(_ request: PayHttpRequest) async throws -> PayHttpResponse {
-    guard await ready() else { throw PayRouteError.torNotReady }
+    guard try await ready(request) else { throw PayRouteError.torNotReady }
     guard let url = URL(string: "http://\(onionHost)\(Self.path(of: request.endpoint))") else {
       throw PayRouteError.badRequest
     }
@@ -214,14 +254,29 @@ struct TorPayRoute: PayRoute {
     return PayHttpResponse(status: http.statusCode, body: data)
   }
 
-  private func ready() async -> Bool {
+  private func ready(_ request: PayHttpRequest) async throws -> Bool {
+    if await !isReady(within: firstWait) {
+      try Task.checkCancellation()
+      // The keys document is raced over both routes and its Tor request is cancelled early, which
+      // says nothing about Tor
+      if request.endpoint != .keys, let memory, !memory.gate.isClosed {
+        if memory.isFresh { return false }
+        memory.failed()
+      }
+      guard await isReady(within: readyWait - firstWait) else { return false }
+    }
+    memory?.cameUp()
+    return true
+  }
+
+  private func isReady(within wait: Duration) async -> Bool {
     await withTaskGroup(of: Bool.self) { group in
       group.addTask {
         for await status in tor.statusUpdates() where status == .ready { return true }
         return false
       }
       group.addTask {
-        try? await Task.sleep(for: Self.readyWait)
+        try? await Task.sleep(for: wait)
         return false
       }
       let first = await group.next() ?? false

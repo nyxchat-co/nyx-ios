@@ -624,6 +624,26 @@ public enum AppConstants {
     /// sender, one row each.
     public static let maxPendingRemovalsFromNonMembers = 16
 
+    /// How long a member has to have been silent before what it may have missed is sent again
+    /// (`docs/protocols/groups.md`, "A member who was away"): the 30 days the mediator keeps a
+    /// frame, less one.
+    public static let catchUpAbsence: Duration = .seconds(29 * 24 * 60 * 60)
+
+    /// How long before we took a frame its sender may have been away already: the 30 days the
+    /// mediator keeps a frame, and one more.
+    public static let catchUpLookBack: Duration = .seconds(31 * 24 * 60 * 60)
+
+    /// A change noted more recently than this still waits for every member at the mediator, even
+    /// when we heard of it a week late.
+    public static let catchUpKept: Duration = .seconds(23 * 24 * 60 * 60)
+
+    /// How many members of a group answer one who is back, on average, besides the creator.
+    public static let catchUpHelpers = 10
+
+    /// Each answer leaves at a random moment between these two, so they do not arrive together.
+    public static let catchUpMinDelay: Duration = .seconds(30)
+    public static let catchUpMaxDelay: Duration = .seconds(180)
+
     /// The most chat and attachment frames one group keeps for senders its roster does not name
     /// yet. A new one past the bound pushes out the oldest.
     public static let maxPendingFramesPerGroup = 200

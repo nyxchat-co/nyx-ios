@@ -33,11 +33,16 @@ public struct CreateBackupUseCase: Sendable {
     progress: @escaping @Sendable (BackupProgress) -> Void = { _ in },
     delivered: @escaping @Sendable () async -> Bool = { true }
   ) async -> BackupResult<BackupSummary> {
+    let startedAt = clock.currentTimeMillis
     let result = await archive.create(
       output: output, source: .passphrase(passphrase), includeMedia: includeMedia,
       progress: progress)
     if case .success = result, await delivered() {
       reminder.setLastBackupAt(clock.currentTimeMillis)
+      // A chat that moved while the archive was being written may be in it on its old DID
+      if let outdatedAt = reminder.outdatedAt(), outdatedAt < startedAt {
+        reminder.setOutdatedAt(nil)
+      }
       scheduler.refresh()
     }
     return result

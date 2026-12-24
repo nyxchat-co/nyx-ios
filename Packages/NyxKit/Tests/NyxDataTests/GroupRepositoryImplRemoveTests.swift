@@ -45,6 +45,67 @@ struct GroupRepositoryImplRemoveTests {
     harness = try GroupHarness()
   }
 
+  // MARK: - A member who was away
+
+  @Test("sends what a returning member missed when its time comes, nothing to one removed since")
+  func catchesUpAReturningMember() async throws {
+    // Given we created the group, Dave left it, and Bob, back after a long absence, is owed that
+    try await givenGroup(creator: Self.ourGroupDID)
+    _ = await harness.repository.recordMemberLeft(
+      groupId: Self.groupID, memberGroupDid: Self.daveGroupDID)
+    try await harness.rosterOutbox.clearGroup(groupId: Self.groupID)
+    try await harness.rosterOutbox.enqueueIfAbsent(
+      GroupRosterOutboxRecord(
+        groupId: Self.groupID, recipientDid: Self.bobGroupDID, queuedAt: GroupHarness.now + 60_000))
+    func leave(to recipient: String, at: Int64) -> GroupRemoveOutboxRecord {
+      GroupRemoveOutboxRecord(
+        groupId: Self.groupID, removedDid: Self.daveGroupDID, recipientDid: recipient,
+        ourGroupDid: Self.ourGroupDID, queuedAt: at)
+    }
+    try await harness.removeOutbox.enqueue([
+      leave(to: Self.bobGroupDID, at: GroupHarness.now + 60_000)
+    ])
+
+    // When a sweep comes before that time
+    try await harness.sweep()
+    #expect(harness.navia.packs.isEmpty)
+
+    // And one after it, with Carol, who was owed it too, removed since
+    try await harness.members.markLeft(
+      groupId: Self.groupID, groupDid: Self.carolGroupDID, leftAt: 5_000, reason: "REMOVED")
+    try await harness.rosterOutbox.clearGroup(groupId: Self.groupID)
+    try await harness.removeOutbox.remove(
+      groupId: Self.groupID, removedDid: Self.daveGroupDID, recipientDid: Self.bobGroupDID)
+    try await harness.removeOutbox.enqueue([
+      leave(to: Self.bobGroupDID, at: 1_000), leave(to: Self.carolGroupDID, at: 1_000),
+    ])
+    try await harness.sweep()
+
+    // Then only Bob hears of it, as a leave, and nothing stays queued for Carol
+    let pack = try #require(harness.navia.packs.first)
+    #expect(harness.navia.packs.count == 1)
+    #expect(pack.to == Self.bobGroupDID)
+    let body = try #require(try packedJSON(pack.message).optJSONObject("body"))
+    #expect(body.optString("did") == Self.daveGroupDID)
+    #expect(body.optBoolean("left"))
+    #expect(try await harness.removeOutbox.getAllQueued().isEmpty)
+  }
+
+  @Test(
+    "records a leave the creator passes on as a leave, and a removal when we were never away",
+    arguments: [(true, "LEFT"), (false, "REMOVED")])
+  func recordsALeavePassedOn(justBack: Bool, reason: String) async throws {
+    harness.absence.justBack = justBack
+    try await givenGroup(creator: Self.bobGroupDID)
+    var body = jsonObject(["group_id": Self.groupID, "did": Self.carolGroupDID])
+    body.put("left", true)
+
+    try await harness.handle(
+      groupFrame(.groupRemove, id: "remove-1", from: Self.bobGroupDID, body: body))
+
+    #expect(try await leftReason(Self.carolGroupDID) == reason)
+  }
+
   // MARK: - Receiving: accepted only from the creator
 
   @Test(

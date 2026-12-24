@@ -25,6 +25,10 @@ public struct GroupRemoveOutboxStore: Sendable {
     }
   }
 
+  public func getAllQueued() async throws -> [GroupRemoveOutboxRecord] {
+    try await database.read { db in try GroupRemoveOutboxRecord.fetchAll(db) }
+  }
+
   /// Every removal still owed for `groupId`, oldest first.
   public func getQueued(groupId: String) async throws -> [GroupRemoveOutboxRecord] {
     try await database.read { db in

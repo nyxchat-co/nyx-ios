@@ -60,6 +60,7 @@ public final class InMemoryStorageSettings: StorageSettings, BackupReminderSetti
     var started: Int64?
     var lastReminded: Int64?
     var pendingReminded: Int64?
+    var outdated: Int64?
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -105,6 +106,10 @@ public final class InMemoryStorageSettings: StorageSettings, BackupReminderSetti
     get { state.withLock { $0.pendingReminded } }
     set { state.withLock { $0.pendingReminded = newValue } }
   }
+
+  public func outdatedAt() -> Int64? { state.withLock { $0.outdated } }
+
+  public func setOutdatedAt(_ at: Int64?) { state.withLock { $0.outdated = at } }
 
   public func interval() -> BackupReminderInterval { reminderInterval }
 

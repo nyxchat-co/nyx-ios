@@ -393,6 +393,19 @@ extension GroupRepositoryImplRemoveTests {
     #expect(try await harness.repository.getGroupsWithPendingRemove().isEmpty)
   }
 
+  @Test("should remove a member who moved when named by the DID they moved from")
+  func removesAMovedMember() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    let moved = "did:key:zCarolNewGroupDid000"
+    try await harness.members.moveDid(
+      groupId: Self.groupID, from: Self.carolGroupDID, to: moved, at: 5_000)
+
+    _ = await harness.repository.removeMember(
+      groupId: Self.groupID, memberGroupDid: Self.carolGroupDID)
+
+    #expect(try await leftReason(moved) == "REMOVED")
+  }
+
   @Test(
     "should keep the removal queued while offline and deliver it, to the removed member too, on the next connection"
   )
@@ -632,6 +645,27 @@ extension GroupRepositoryImplRemoveTests {
     // Then her session goes after the send, and nobody else's
     #expect(harness.sentMessages.contains(Self.packedFor(Self.carolGroupDID)))
     #expect(peersRemoved() == [[Self.carolGroupDID]])
+  }
+
+  @Test(
+    "should owe the removal to our other devices, and not remove a member they cannot be told of")
+  func owesTheRemovalToOurOtherDevices() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+
+    sync.failing = true
+    _ = try groupFailure(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.carolGroupDID))
+    #expect(try await leftReason(Self.carolGroupDID) == nil)
+    #expect(try await harness.removeOutbox.getAllQueued().isEmpty)
+
+    sync.failing = false
+    _ = try groupSuccess(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.carolGroupDID))
+    #expect(sync.calls == ["removed \(Self.carolGroupDID) -", "flush \(Self.groupID)"])
   }
 
   @Test("should observe whether we created the group")

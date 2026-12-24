@@ -47,6 +47,8 @@ struct MailboxMigratorTests {
 
   private var store: MailboxStore { MailboxStore(database: storage.database) }
 
+  private let backupMarks = OSAllocatedUnfairLock(initialState: 0)
+
   private func migrator(
     on: Bool = true, lists: any RebindLists = NoRebindLists(),
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
@@ -63,6 +65,7 @@ struct MailboxMigratorTests {
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
       devicesPending: devicesPending,
       mintDevice: mintDevice, isMain: { isMain },
+      backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } },
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
@@ -96,6 +99,7 @@ struct MailboxMigratorTests {
 
     await migrator.run()
     #expect(channel.rotations.count == 1)
+    #expect(backupMarks.withLock { $0 } == 1)
     await migrator.run()
     #expect(channel.rotations.count == 1)
 

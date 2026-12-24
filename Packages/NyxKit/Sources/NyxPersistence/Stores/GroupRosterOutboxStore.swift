@@ -26,6 +26,15 @@ public struct GroupRosterOutboxStore: Sendable {
     }
   }
 
+  /// Queues the roster for one member, unless it is queued for them already.
+  public func enqueueIfAbsent(_ row: GroupRosterOutboxRecord) async throws {
+    try await database.write { db in try row.insert(db, onConflict: .ignore) }
+  }
+
+  public func getAllQueued() async throws -> [GroupRosterOutboxRecord] {
+    try await database.read { db in try GroupRosterOutboxRecord.fetchAll(db) }
+  }
+
   /// The group DIDs of every member still waiting for `groupId`'s roster.
   public func getQueuedRecipients(groupId: String) async throws -> [String] {
     try await database.read { db in

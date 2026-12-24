@@ -22,9 +22,11 @@ public struct SyncEffects: Sendable {
   /// Deletes the direct chat the way a `chat-delete` of its peer does, without telling anyone.
   public var deleteChat: @Sendable (_ conversationId: String) async throws -> Void
   /// Leaves the group as the other device did, `erase` asking the members to delete what we wrote.
-  public var leaveGroup: @Sendable (_ groupId: String, _ erase: Bool) async throws -> Void
+  public var leaveGroup:
+    @Sendable (_ groupId: String, _ erase: Bool, _ heard: HeardAction) async throws -> Void
   /// Removes the member `memberDid` of a group we created, as the other device did.
-  public var removeMember: @Sendable (_ groupId: String, _ memberDid: String) async throws -> Void
+  public var removeMember:
+    @Sendable (_ groupId: String, _ memberDid: String, _ heard: HeardAction) async throws -> Void
   /// Files the descriptor of an attachment message the other device sent, as ours and sent: its
   /// items wait to be downloaded. `body` is the descriptor and `bodyBytes` its size on the wire.
   public var storeAttachment:
@@ -44,8 +46,12 @@ public struct SyncEffects: Sendable {
     applySettings: @escaping @Sendable (String?, PrivacyLevel?) async throws -> Void,
     linking: @escaping @Sendable (SyncItem, OwnDeviceRecord) async throws -> Void = { _, _ in },
     deleteChat: @escaping @Sendable (String) async throws -> Void = { _ in },
-    leaveGroup: @escaping @Sendable (String, Bool) async throws -> Void = { _, _ in },
-    removeMember: @escaping @Sendable (String, String) async throws -> Void = { _, _ in },
+    leaveGroup: @escaping @Sendable (String, Bool, HeardAction) async throws -> Void = {
+      _, _, _ in
+    },
+    removeMember: @escaping @Sendable (String, String, HeardAction) async throws -> Void = {
+      _, _, _ in
+    },
     storeAttachment:
       @escaping @Sendable (String, String, String, JSONObject, Int, Int64) async throws -> Void = {
         _, _, _, _, _, _ in
@@ -75,7 +81,11 @@ public struct SyncEffects: Sendable {
 /// items, the receiver keeps those that kind of sender may send (`SyncKind.sender`) and drops the
 /// rest: only the main device sends `recv`, `lists`, `snapshot`, `tokens`, `ring`, `answer`,
 /// `unlink` and `account-delete`; only a linked device sends `device-keys` and `ask`, and only to
-/// the main device. An item of `settings` never lowers the privacy level. A frame of a main device
+/// the main device. A removal of a group member by a linked device counts only while that device is
+/// in the list signed for our DID in the group, as the members check it. A leave counts from any
+/// device still linked: one linked a moment ago is not in that list yet, and its leave would be
+/// lost. An item of `settings` never
+/// lowers the privacy level. A frame of a main device
 /// whose identity key changed is dropped whole until the person confirms it.
 ///
 /// ## What an item changes
@@ -90,7 +100,8 @@ public struct SyncEffects: Sendable {
 /// - what linking owns goes to `SyncEffects.linking`.
 ///
 /// Everything a frame changes runs with `SyncOutbox.applyingRemote` set, so the change is not told
-/// back to the device that made it.
+/// back to the device that made it. A removal and a leave are the exception: the main device passes
+/// them on to its linked devices, which have no pair with each other.
 public final class SyncApplier: SyncFramesRepository {
   private let store: SyncStore
   private let devices: DeviceStore
@@ -191,7 +202,8 @@ public final class SyncApplier: SyncFramesRepository {
 
   /// A frame between our two devices on the mailboxes of `conversation` (Maximum). It carries items
   /// of that chat only: a linking item or a setting, and an item of any other chat, is dropped, so
-  /// a chat's mailbox never does what the link pair does.
+  /// a chat's mailbox never does what the link pair does. Only a device in the list of this chat's
+  /// root resolves to `conversation`, so a group removal needs no check of its own here.
   private func applyInConversation(
     _ conversation: String, body: JSONValue?, receiverIsMain: Bool
   ) async throws {
@@ -208,7 +220,7 @@ public final class SyncApplier: SyncFramesRepository {
           log.debug("A sync item that does not belong on this chat's mailboxes was dropped")
           continue
         }
-        try await apply(item, senderIsMain: !receiverIsMain)
+        try await applyItem(item)
       }
     }
   }
@@ -218,13 +230,20 @@ public final class SyncApplier: SyncFramesRepository {
       try await effects.linking(item, sender)
       return
     }
-    try await apply(item, senderIsMain: sender.main)
+    if case .sent(let conv, let inner) = item, !sender.main,
+      inner.optString("type") == DIDCommType.groupRemove.rawValue,
+      try await !devices.isListed(sender.id, inGroup: conv)
+    {
+      log.warning("A group removal of a device that is not listed in the group was dropped")
+      return
+    }
+    try await applyItem(item)
   }
 
-  private func apply(_ item: SyncItem, senderIsMain: Bool) async throws {
+  private func applyItem(_ item: SyncItem) async throws {
     switch item {
     case .sent(let conv, let inner):
-      try await applySent(conv: conv, inner: inner, senderIsMain: senderIsMain)
+      try await applySent(conv: conv, inner: inner)
     case .recv(let conv, let from, let receivedAt, let inner):
       try await applyRecv(conv: conv, from: from, receivedAt: receivedAt, inner: inner)
     case .read(let conv, let until):
@@ -248,11 +267,11 @@ public final class SyncApplier: SyncFramesRepository {
     conv == Conversation.noteToSelfSyncId ? try await effects.noteToSelf() : conv
   }
 
-  private func applySent(conv named: String, inner: JSONObject, senderIsMain: Bool) async throws {
+  private func applySent(conv named: String, inner: JSONObject) async throws {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record), let id = inner.optNonEmptyString("id"),
-      let type = inner.optNonEmptyString("type"), case .string(let text)? = inner.opt("body")
+      let type = inner.optNonEmptyString("type"), let text = SyncInner.text(of: inner)
     else {
       log.debug("A synced message of a chat this device does not hold dropped")
       return
@@ -294,12 +313,11 @@ public final class SyncApplier: SyncFramesRepository {
       try await effects.deleteChat(conv)
     case DIDCommType.groupLeave.rawValue:
       guard let leave = GroupLeaveBody.decode(body), leave.groupId == conv else { return }
-      try await effects.leaveGroup(leave.groupId, leave.erase)
+      try await effects.leaveGroup(leave.groupId, leave.erase, HeardAction(id: id, at: created))
     case DIDCommType.groupRemove.rawValue:
-      // Removing a member is a root operation: only our main device makes one
-      guard senderIsMain, let removal = GroupRemoveBody.decode(body), removal.groupId == conv
-      else { return }
-      try await effects.removeMember(removal.groupId, removal.did)
+      guard let removal = GroupRemoveBody.decode(body), removal.groupId == conv else { return }
+      try await effects.removeMember(
+        removal.groupId, removal.did, HeardAction(id: id, at: created))
     default:
       log.debug("A synced frame of a type this build does not apply dropped")
     }

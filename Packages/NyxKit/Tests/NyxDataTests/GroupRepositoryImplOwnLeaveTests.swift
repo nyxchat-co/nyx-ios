@@ -115,6 +115,8 @@ struct GroupRepositoryImplOwnLeaveTests {
     "should advertise and deliver the leave even when the caller is cancelled while it delivers")
   func deliversWhenTheCallerIsCancelled() async throws {
     // Given packing waits until released, as when the reconnect sweep holds the lock
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
     let packing = TestGate()
     let release = TestGate()
     harness.navia.answerPacks { pack in
@@ -127,15 +129,32 @@ struct GroupRepositoryImplOwnLeaveTests {
     let repository = harness.repository
     let caller = Task { await repository.leaveGroup(groupId: Self.groupID) }
     try await packing.wait()
+    #expect(sync.calls == ["left \(Self.groupID) erase=false -"], "owed before the first frame")
     caller.cancel()
     release.open()
     _ = await caller.value
 
-    // Then the closing advertise was handed over, and both frames still went out
+    // Then our other devices are told, the closing advertise was handed over, and both frames still went out
     #expect(harness.advertiser.advertisedLater == [Self.ourGroupDID])
     #expect(harness.sentMessages.contains(Self.packedFor(Self.bobGroupDID)))
     #expect(harness.sentMessages.contains(Self.packedFor(Self.carolGroupDID)))
     #expect(try await harness.leaveOutbox.getQueued(groupId: Self.groupID).isEmpty)
+    #expect(sync.calls.last == "flush \(Self.groupID)")
+  }
+
+  @Test("should ignore a leave another device made before we joined, and carry out one made since")
+  func ignoresAnOldLeaveOfAnotherDevice() async throws {
+    let joinedAt = try #require(
+      try await harness.members.getSelfMember(groupId: Self.groupID)?.addedAt)
+
+    let old = await harness.repository.leaveGroup(
+      groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "old", at: joinedAt - 1))
+    #expect(try groupFailure(old).cause is GroupFailure)
+    #expect(try await harness.conversations.getConversationById(Self.groupID)?.status == "ACTIVE")
+
+    _ = try groupSuccess(
+      await harness.repository.leaveGroup(
+        groupId: Self.groupID, eraseMine: false, heard: HeardAction(id: "new", at: joinedAt)))
   }
 
   @Test("should refuse to leave a group we already left, and change nothing")

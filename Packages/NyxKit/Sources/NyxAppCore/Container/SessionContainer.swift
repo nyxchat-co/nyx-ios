@@ -96,7 +96,17 @@ public final class SessionContainer: Sendable {
     single {
       StoreRatchetPeerDirectory(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
-        messageStore: messageStore, history: app.restoredHistory, devices: deviceDirectory)
+        messageStore: messageStore, history: app.restoredHistory, devices: deviceDirectory,
+        groupCatchUp: groupCatchUp)
+    }
+  }
+  var groupCatchUp: GroupCatchUp {
+    single {
+      GroupCatchUp(
+        members: groupMemberStore, rosterOutbox: groupRosterOutboxStore,
+        removeOutbox: GroupRemoveOutboxStore(database: database), messages: messageStore,
+        preferences: app.autoDownloadPreferences, history: app.restoredHistory,
+        clock: app.systemClock)
     }
   }
   /// The pairwise Olm sessions, over the app's pickle-key provider and the journal's transaction.
@@ -216,7 +226,7 @@ public final class SessionContainer: Sendable {
         receiveDids: receiveDidFactory, mailboxWire: app.accountLinks, payFunding: pay.funder,
         mailboxCloser: mailboxCloser,
         groupMoves: { [unowned self] in mailboxMigrator }, devices: deviceDirectory,
-        newChat: newContactHooks, rosterLock: rosterLock)
+        newChat: newContactHooks, catchUps: groupCatchUp, rosterLock: rosterLock)
       repository.setSyncRecorder(syncOutbox)
       return repository
     }
@@ -326,11 +336,14 @@ public final class SessionContainer: Sendable {
                 conversationId: conversationId, leftovers: leftovers, withdrawNotifications: true)
             }
           },
-          leaveGroup: { [unowned self] groupId, erase in
-            _ = await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase)
+          leaveGroup: { [unowned self] groupId, erase, heard in
+            try await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase, heard: heard)
+              .retryUnlessRefused()
           },
-          removeMember: { [unowned self] groupId, memberDid in
-            _ = await groupRepository.removeMember(groupId: groupId, memberGroupDid: memberDid)
+          removeMember: { [unowned self] groupId, memberDid, heard in
+            try await groupRepository.removeMember(
+              groupId: groupId, memberGroupDid: memberDid, heard: heard
+            ).retryUnlessRefused()
           },
           storeAttachment: { [unowned self] conversationId, ourDid, wireId, body, bytes, at in
             guard let conversation = try await messageRepository.getConversationById(conversationId)
@@ -809,7 +822,8 @@ public final class SessionContainer: Sendable {
   var retryPendingGroupFramesUseCase: RetryPendingGroupFramesUseCase {
     single {
       RetryPendingGroupFramesUseCase(
-        groupRepository: groupRepository, webSocketRepository: app.webSocketRepository)
+        groupRepository: groupRepository, webSocketRepository: app.webSocketRepository,
+        catchUps: groupCatchUp)
     }
   }
   var resumeUnconfirmedInviteAcceptsUseCase: ResumeUnconfirmedInviteAcceptsUseCase {
@@ -901,6 +915,7 @@ public final class SessionContainer: Sendable {
         groupMoves: { [unowned self] in mailboxMigrator },
         chatMoves: { [unowned self] in mailboxMigrator },
         readvertise: { [unowned self] did in app.mediatorAuthAdvertiser.advertiseLater(did) },
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         rosterLock: rosterLock)
     }
   }
@@ -966,6 +981,7 @@ public final class SessionContainer: Sendable {
         devicesPending: { [unowned self] in (try? await deviceMinter.pending()) ?? 0 },
         mintDevice: { [unowned self] in _ = try? await deviceMinter.mintAll(limit: 1) },
         isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
+        backupOutdated: { [unowned self] in app.markBackupOutdated() },
         groupMemberStore: groupMemberStore, messageStore: messageStore,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: database),
         transaction: transaction, rosterLock: rosterLock,
