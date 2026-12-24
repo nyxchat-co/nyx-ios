@@ -349,7 +349,10 @@ struct SettingsStateView: View {
           isSaving: state.isSavingDisplayName,
           errorMessage: state.displayNameError.map(SettingsCopy.message(for:)),
           onDraftChange: actions.onDisplayNameDraftChange, onSave: actions.onDisplayNameSave,
-          onCancel: actions.onDisplayNameCancel
+          onCancel: actions.onDisplayNameCancel,
+          avatarUrl: state.avatarUrl, picture: state.pictureRef, pictureDraft: state.pictureDraft,
+          isMakingPicture: state.isSavingPicture,
+          onPictureChosen: actions.onPictureChosen, onPictureRemoved: actions.onPictureRemoved
         )
       }
 

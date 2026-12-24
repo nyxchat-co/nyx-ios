@@ -69,13 +69,10 @@ struct SettingsContent: View {
         displayName: state.displayName,
         avatarUrl: state.avatarUrl,
         picture: state.pictureRef,
-        isSavingPicture: state.isSavingPicture,
         avatarContentDescription: L10n.string(.settingsProfileAvatarDescription),
         displayNameLabel: L10n.string(.settingsProfileDisplayNameLabel),
         editActionLabel: L10n.string(.settingsProfileEdit),
-        onEditClick: actions.onEditDisplayName,
-        onPictureChosen: actions.onPictureChosen,
-        onPictureRemoved: actions.onPictureRemoved
+        onEditClick: actions.onEditDisplayName
       )
     }
   }

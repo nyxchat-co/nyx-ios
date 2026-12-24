@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 
 /// Everything the Settings tab renders.
@@ -16,6 +17,8 @@ public struct SettingsUiState: Sendable, Hashable {
   public var isEditingDisplayName: Bool
   public var displayNameDraft: String
   public var isSavingDisplayName: Bool
+  /// What saving the profile does to the picture; nil leaves it as it is.
+  public var pictureDraft: PictureDraft?
   public var displayNameError: DisplayNameError?
   /// The user's own picture; nil while there is none.
   public var pictureRef: AttachmentImageRef?
@@ -195,4 +198,10 @@ public enum DisplayNameError: String, Sendable, Hashable, CaseIterable {
   case empty = "EMPTY"
   case tooLong = "TOO_LONG"
   case saveFailed = "SAVE_FAILED"
+}
+
+/// A picture chosen in the profile editor, or the removal of the one there is.
+public enum PictureDraft: Hashable, Sendable {
+  case chosen(Data)
+  case removed
 }
