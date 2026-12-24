@@ -13,14 +13,14 @@ public struct PayFundClient: Sendable {
   public enum Reply: Sendable, Equatable {
     /// One word for each item, in order.
     case answers([PayFundCodec.Answer])
-    /// The frame was written and no answer came, or the connection ended first. An item may have
-    /// taken effect: the same frame sent again finds it `spent`.
+    /// The frame was written and nobody can say what became of it: no answer, a lost connection, or
+    /// a store that failed part of the way. An item may have taken effect: the same frame sent again
+    /// finds it `spent`.
     case unanswered
-    /// The account sent too many `fund` frames this minute.
+    /// The frame was refused whole by the rate limit: it was read, and no token was taken.
     case rateLimited
-    /// The mediator did not take the frame: it does not serve `pay/1` on this connection, the
-    /// frame was refused, or nothing could be written.
-    case unavailable
+    /// Nothing was written.
+    case notSent
   }
 
   private let request: @Sendable (JSONObject) async throws -> ControlResult
@@ -55,22 +55,22 @@ public struct PayFundClient: Sendable {
 
   /// Sends `items`, at most `PayFundCodec.maxItems`, as one frame.
   public func fund(_ items: [PayFundCodec.Item]) async throws -> Reply {
-    guard let members = PayFundCodec.members(items: items) else { return .unavailable }
+    guard let members = PayFundCodec.members(items: items) else { return .notSent }
     let result = try await request(members)
     guard case .replied(let type, let body) = result, type == PayFundCodec.typeFunded else {
       let err = if case .nacked(let code, _) = result { 1 + Diag.nack(code) } else { 0 }
       Diag.event(.payFund, (.outcome, 1), (.err, err))
       switch result {
       case .nacked(.rateLimited, _): return .rateLimited
-      case .timedOut, .connectionLost: return .unanswered
+      case .notSent: return .notSent
       default:
-        log.debug("Fund not taken: \(result)")
-        return .unavailable
+        log.debug("Fund not answered: \(result)")
+        return .unanswered
       }
     }
     guard let answers = PayFundCodec.answers(of: body, count: items.count) else {
       Diag.event(.payFund, (.outcome, 2), (.err, 0))
-      return .unavailable
+      return .unanswered
     }
     return .answers(answers)
   }

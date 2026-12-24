@@ -6,6 +6,12 @@ import NyxDomain
 /// tokens (`docs/protocols/pay.md`). It lives in the encrypted database, so it is closed until the
 /// PIN opens it.
 ///
+/// A token whose bytes were written to one socket is never written to another: the mediator would see
+/// that the two are the same person. `kind` names the one that may show a token after an `@`: `main` or
+/// a mailbox's DID. A token set aside for a mark holds `kind@socket` and the DID, one that came back
+/// `@socket` and an empty DID, and one no socket has shown neither. A `kind` with no socket is from 1.0,
+/// which did not say where it was shown: that token is never sent again.
+///
 /// Nothing here logs, and no description names a token, a code or a DID.
 public struct PayStore: Sendable {
   /// A batch asked for and not answered: what the engine sends again, and what it unblinds the
@@ -31,11 +37,13 @@ public struct PayStore: Sendable {
 
   /// A token set aside for one mark before the `fund` frame that carries it is written.
   /// `resumed` says an earlier frame already carried it for the same mark, so the mediator's
-  /// `spent` for it means the mark stands.
+  /// `spent` for it means the mark stands. `shown` says its socket has seen it before, for this mark
+  /// or another.
   public struct Reservation: Sendable, Equatable {
     public let mark: PayMark
     public let token: Token
     public let resumed: Bool
+    public let shown: Bool
   }
 
   /// A mark that stands for a month, with the socket it was put on.
@@ -55,6 +63,10 @@ public struct PayStore: Sendable {
   /// What it holds for the mark of an invite of ours, which went out on the main socket and is not
   /// renewed: most invites are over before the month is.
   private static let inviteSocket = "invite"
+
+  /// The kind of a `pay_funded` row that is no mark: its socket holds the time, in epoch milliseconds,
+  /// that the marks of the mailbox wait for.
+  private static let catchUpKind = "catchup"
 
   private let database: NyxDatabase
 
@@ -138,7 +150,7 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// How many unspent tokens of `epoch` no mark holds.
+  /// How many unspent tokens of `epoch` no socket has shown and no mark holds.
   public func freeCount(epoch: String) async throws -> Int {
     try await database.read { db in
       try Int.fetchOne(
@@ -147,15 +159,29 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// Takes up to `count` unreserved tokens of `epoch` out of the wallet, oldest first, to hand them
-  /// to another device. The rows stay spent, with no bytes, so the month is still known as issued.
+  /// The free tokens of `epoch`, and those that came back to `socket`.
+  public func freeCount(epoch: String, on socket: MarkSocket) async throws -> Int {
+    guard let tie = Self.tie(socket) else { return 0 }
+    return try await database.read { db in
+      try Int.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*) FROM pay_tokens \
+          WHERE epoch = ? AND state = 0 AND (did IS NULL OR did = '' AND kind = ?)
+          """,
+        arguments: [epoch, tie]) ?? 0
+    }
+  }
+
+  /// Takes up to `count` free tokens of `epoch` out of the wallet, newest first, to hand them to
+  /// another device. The rows stay spent, with no bytes, so the month is still known as issued.
   public func takeFree(epoch: String, count: Int) async throws -> [Data] {
     try await database.write { db in
       let rows = try Row.fetchAll(
         db,
         sql: """
           SELECT id, token FROM pay_tokens \
-          WHERE epoch = ? AND state = 0 AND did IS NULL ORDER BY id LIMIT ?
+          WHERE epoch = ? AND state = 0 AND did IS NULL ORDER BY id DESC LIMIT ?
           """,
         arguments: [epoch, count])
       for row in rows {
@@ -190,8 +216,11 @@ public struct PayStore: Sendable {
   public func markedDidCount(epoch: String) async throws -> Int {
     try await database.read { db in
       try Int.fetchOne(
-        db, sql: "SELECT COUNT(DISTINCT did) FROM pay_funded WHERE epoch = ? AND socket <> ?",
-        arguments: [epoch, Self.inviteSocket]) ?? 0
+        db,
+        sql: """
+          SELECT COUNT(DISTINCT did) FROM pay_funded WHERE epoch = ? AND socket <> ? AND kind <> ?
+          """,
+        arguments: [epoch, Self.inviteSocket, Self.catchUpKind]) ?? 0
     }
   }
 
@@ -206,57 +235,71 @@ public struct PayStore: Sendable {
     }
   }
 
-  /// Sets a fresh token of `epoch` aside for each of `marks`, in order, as far as the wallet
-  /// has tokens: the token a mark was set aside with before, if there is one, else the oldest one
-  /// no mark holds. The choice is stored in the same step, so a frame written after it carries
-  /// the same token on every attempt, and no two requests take the same one.
-  public func reserve(marks: [PayMark], epoch: String) async throws -> [Reservation] {
-    try await database.write { db in
+  /// Sets a token of `epoch` aside for each of `marks` to go out on `socket`, in order: the one the
+  /// mark was set aside with before on that socket, else one that socket has shown and that came back,
+  /// else the newest free one. (1.0 took the oldest first and gave them back without a word of the
+  /// socket that showed them, so any of those come last.) A mark with none of them is left out. The
+  /// choice is stored in the same step, so a frame written after it carries the same token on every
+  /// attempt, and no two requests take the same one.
+  public func reserve(marks: [PayMark], epoch: String, on socket: MarkSocket) async throws
+    -> [Reservation]
+  {
+    guard let tie = Self.tie(socket) else { return [] }
+    return try await database.write { db in
+      func first(_ condition: String, _ arguments: StatementArguments) throws -> Token? {
+        try Row.fetchOne(
+          db,
+          sql: "SELECT id, token FROM pay_tokens WHERE epoch = ? AND state = 0 AND " + condition,
+          arguments: [epoch] + arguments
+        ).map { Token(id: $0["id"], epoch: epoch, bytes: $0["token"]) }
+      }
       var reservations: [Reservation] = []
       for mark in marks {
-        let held = try Row.fetchOne(
-          db,
-          sql: """
-            SELECT id, token FROM pay_tokens \
-            WHERE epoch = ? AND state = 0 AND did = ? AND kind = ?
-            """,
-          arguments: [epoch, mark.did, mark.kind.rawValue])
-        if let held {
-          reservations.append(
-            Reservation(
-              mark: mark, token: Token(id: held["id"], epoch: epoch, bytes: held["token"]),
-              resumed: true))
+        let kind = mark.kind.rawValue + tie
+        if let held = try first("did = ? AND kind = ?", [mark.did, kind]) {
+          reservations.append(Reservation(mark: mark, token: held, resumed: true, shown: true))
           continue
         }
-        guard
-          let free = try Row.fetchOne(
-            db,
-            sql: """
-              SELECT id, token FROM pay_tokens \
-              WHERE epoch = ? AND state = 0 AND did IS NULL ORDER BY id LIMIT 1
-              """,
-            arguments: [epoch])
-        else { break }
-        let id: Int64 = free["id"]
+        let shown = try first("did = '' AND kind = ? ORDER BY id LIMIT 1", [tie])
+        guard let token = try shown ?? first("did IS NULL ORDER BY id DESC LIMIT 1", [])
+        else { continue }
         try db.execute(
           sql: "UPDATE pay_tokens SET did = ?, kind = ? WHERE id = ?",
-          arguments: [mark.did, mark.kind.rawValue, id])
+          arguments: [mark.did, kind, token.id])
         reservations.append(
-          Reservation(
-            mark: mark, token: Token(id: id, epoch: epoch, bytes: free["token"]), resumed: false))
+          Reservation(mark: mark, token: token, resumed: false, shown: shown != nil))
       }
       return reservations
     }
   }
 
-  /// Gives the tokens `ids` back to the wallet, for a frame the mediator did not take.
+  /// The tokens `ids`, which `socket` has shown, came back: it may show them again, and no other.
+  public func keep(ids: [Int64], for socket: MarkSocket) async throws {
+    guard let tie = Self.tie(socket) else { return }
+    try await setAside(ids, did: "", kind: tie)
+  }
+
+  /// The tokens `ids`, which no socket has shown, are free again.
   public func release(ids: [Int64]) async throws {
+    try await setAside(ids, did: nil, kind: nil)
+  }
+
+  private func setAside(_ ids: [Int64], did: String?, kind: String?) async throws {
     try await database.write { db in
       for id in ids {
         try db.execute(
-          sql: "UPDATE pay_tokens SET did = NULL, kind = NULL WHERE id = ? AND state = 0",
-          arguments: [id])
+          sql: "UPDATE pay_tokens SET did = ?, kind = ? WHERE id = ? AND state = 0",
+          arguments: [did, kind, id])
       }
+    }
+  }
+
+  /// How `pay_tokens.kind` names the one socket that may show a token.
+  private static func tie(_ socket: MarkSocket) -> String? {
+    switch socket {
+    case .main: "@" + mainSocket
+    case .mailbox(let did): "@" + did
+    case .unknown: nil
     }
   }
 
@@ -347,12 +390,38 @@ public struct PayStore: Sendable {
     }
   }
 
+  /// The time the catch-up of the mailbox `did` for `epoch` was drawn to wait for, or nil before it is
+  /// drawn. Dropped with the mailbox.
+  public func catchUpAt(mailbox did: String, epoch: String) async throws -> Int64? {
+    try await database.read { db in
+      try String.fetchOne(
+        db, sql: "SELECT socket FROM pay_funded WHERE did = ? AND kind = ? AND epoch = ?",
+        arguments: [did, Self.catchUpKind, epoch]
+      ).flatMap { Int64($0) }
+    }
+  }
+
+  public func setCatchUpAt(_ at: Int64, mailbox did: String, epoch: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO pay_funded (did, kind, epoch, socket) VALUES (?, ?, ?, ?)",
+        arguments: [did, Self.catchUpKind, epoch, String(at)])
+    }
+  }
+
   /// Forgets every mark that names `did` or was put on the socket of the mailbox `did`, in every
-  /// epoch: the DID is gone, or its chat moved on, and no renewal may put its marks anywhere.
+  /// epoch: the DID is gone, or its chat moved on, and no renewal may put its marks anywhere. The
+  /// tokens only that socket may show end with it.
   public func forgetFunded(did: String) async throws {
     try await database.write { db in
       try db.execute(
         sql: "DELETE FROM pay_funded WHERE did = ? OR socket = ?", arguments: [did, did])
+      try db.execute(
+        sql: """
+          UPDATE pay_tokens SET state = 1, token = x'', did = NULL, kind = NULL \
+          WHERE substr(kind, -length(?)) = ?
+          """,
+        arguments: ["@" + did, "@" + did])
     }
   }
 

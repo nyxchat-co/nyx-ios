@@ -14,7 +14,9 @@ struct PeopleSearchResultViewTests {
   private static func snapshot(name: String, query: String) -> ViewSnapshot {
     ViewSnapshot(
       PeopleSearchResult(
-        contact: RecentContact(userId: "u1", displayName: name, avatarUrl: nil, lastContactedAt: 0),
+        contact: RecentContact(
+          userId: "u1", conversationId: "chat-u1", displayName: name, avatarUrl: nil,
+          lastContactedAt: 0),
         searchQuery: query
       ) { _ in }
       .padding(.horizontal, 20)
@@ -58,7 +60,9 @@ struct RecentContactAvatarViewTests {
   private static func snapshot(name: String) -> ViewSnapshot {
     ViewSnapshot(
       RecentContactAvatar(
-        contact: RecentContact(userId: "u1", displayName: name, avatarUrl: nil, lastContactedAt: 0),
+        contact: RecentContact(
+          userId: "u1", conversationId: "chat-u1", displayName: name, avatarUrl: nil,
+          lastContactedAt: 0),
         onTap: {}, onLongPress: nil
       )
       .frame(width: size.width, alignment: .center)

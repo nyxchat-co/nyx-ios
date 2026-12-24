@@ -1,5 +1,4 @@
 import CoreGraphics
-import NyxDesignSystem
 import NyxDomain
 import NyxTestSupport
 import Testing
@@ -139,11 +138,6 @@ struct AvatarRepositoryImplTests {
     #expect(AvatarRepositoryImpl.colorFromSeed("polygenelubricants") == nil)
 
     #expect(try await repository.generateAvatar(seed: "polygenelubricants", size: 64) == nil)
-  }
-
-  @Test("the palette is the design system's")
-  func paletteMatchesDesignSystem() {
-    #expect(AvatarRepositoryImpl.darkColors == NyxPalette.dark.avatarPalette.map(\.argb))
   }
 
   // MARK: The initials

@@ -18,6 +18,13 @@ public protocol MailboxLinkActivity: Sendable {
   func sending(_ mailboxDid: String)
 }
 
+/// The mailbox `did` has had everything the mediator held for it when its link authenticated, at
+/// `since`.
+public struct QuietMailbox: Sendable, Equatable {
+  public let did: String
+  public let since: Int64
+}
+
 /// The owner of the mailbox links of the maximum anonymity mode (`docs/protocols/mailboxes.md`):
 /// one `WhistleLink` of kind `.mailbox` per mailbox DID, made when something first asks for it, each
 /// on its own Tor isolation key (the mailbox DID) and its own socket. Nothing is shared between two
@@ -57,6 +64,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
 
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let authenticated = EventBroadcast<String>()
+  private let quieted = EventBroadcast<QuietMailbox>()
   private let sessionOpens = EventBroadcast<Void>()
 
   private struct State {
@@ -278,6 +286,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
         clock: clock, wallClock: wallClock,
         restoreCount: { [registry] in try? await registry().restoreCount(of: mailboxDid) },
         onFrame: { [weak self] in self?.activity()?.frame(mailboxDid) },
+        onQuiet: { [quieted] in quieted.send(QuietMailbox(did: mailboxDid, since: $0)) },
         randomUnit: randomUnit, log: log)
       state.links[mailboxDid] = link
       return (link, true)
@@ -358,6 +367,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   // MARK: WhistleControl
 
   public func authentications() -> AsyncStream<String> { authenticated.stream() }
+
+  /// Each mailbox whose link closes because nothing more came on it, from now on.
+  public func quiet() -> AsyncStream<QuietMailbox> { quieted.stream() }
 
   public func request(
     whistleDid: String, type: String, requires: Set<MediatorFeature>, members: JSONObject,
@@ -457,13 +469,20 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
       : try await navia.packLinkRoutedIfOpen(envelope, from: mailboxDid, to: to, kind: .mailbox)
     let result = await link.send(packed, timeout: AppConstants.Whistle.sendConfirmTimeout)
     // A mark is paid for on the socket the NACK came on, which no lookup of a chat can change
-    guard case .nacked(.paymentRequired, _) = result, mayPay, let payFunding = payFunding() else {
+    guard case .nacked(.paymentRequired, _) = result, let payFunding = payFunding() else {
       return result
     }
+    // Refused although a mark was just set, or with no word on the mark: a later try may work, and
+    // only an empty wallet is a missing subscription
+    guard mayPay else { return .nacked(code: .unavailable, retryAfterSeconds: nil) }
     let funded = await payFunding.fund(
       required: [PayMark(did: to, kind: .in)], optional: [PayMark(did: mailboxDid, kind: .in)],
       on: .mailbox(mailboxDid))
-    guard funded == .funded else { return result }
+    switch funded {
+    case .funded: break
+    case .noToken: return result
+    case .unavailable: return .nacked(code: .unavailable, retryAfterSeconds: nil)
+    }
     return try await send(
       mailboxDid: mailboxDid, to: to, envelope: envelope, openNavia: openNavia, mayPay: false)
   }

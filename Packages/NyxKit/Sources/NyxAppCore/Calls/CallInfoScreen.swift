@@ -253,7 +253,8 @@ struct CallInfoScreen: View {
     let name = viewModel.name
     return VStack(spacing: NyxDimensions.spacingMedium) {
       AvatarImage(
-        seed: name, picture: viewModel.conversation?.pictureRef, size: .ui(96),
+        name: name, seed: viewModel.conversationId, picture: viewModel.conversation?.pictureRef,
+        size: .ui(96),
         cornerRadius: .ui(32),
         contentDescription: nil)
       Text(name)

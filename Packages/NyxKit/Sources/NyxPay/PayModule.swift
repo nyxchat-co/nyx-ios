@@ -64,13 +64,20 @@ public struct PayModule: Sendable {
       preferences: preferences, nowMillis: nowMillis)
     self.store = store
     self.lapse = lapse
+    let session: @Sendable () -> MediatorSession? = {
+      controlClient.connection?.session ?? mailboxSession()
+    }
     let funder = PayFunder(
       store: store, client: PayFundClient(controlClient: controlClient),
-      routing: mailboxRouting, currentEpoch: { PayEpoch(unixMillis: nowMillis()) })
+      routing: mailboxRouting,
+      currentEpoch: {
+        session()?.payWindow(now: nowMillis())?.epoch ?? PayEpoch(unixMillis: nowMillis())
+      },
+      hold: PayMarkHold(preferences: preferences, nowMillis: nowMillis))
     self.funder = funder
     engine = PayEngine(
       store: store, issuer: issuer,
-      session: { controlClient.connection?.session ?? mailboxSession() }, lapse: lapse,
+      session: session, lapse: lapse,
       funder: funder, preferences: preferences, nowMillis: nowMillis, sleep: sleep,
       renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken,
       markInvites: markInvites, chats: { try await chats.since($0) })

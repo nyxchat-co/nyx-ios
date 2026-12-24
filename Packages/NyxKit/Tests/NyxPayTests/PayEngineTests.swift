@@ -66,7 +66,8 @@ struct PayEngineTests {
   private func engine(
     route: ScriptedRoute, sender: ScriptedFundSender = ScriptedFundSender([]),
     now: Int64 = december, jitter: (@Sendable (ClosedRange<Int64>) -> Int64)? = nil,
-    routing: PayMailboxRouting? = nil, renewal: PayMailboxRenewal? = nil, hasSession: Bool = true,
+    routing: PayMailboxRouting? = nil, renewal: PayMailboxRenewal? = nil,
+    chats: [PayActiveChat] = [PayActiveChat(own: mark.did, peers: [])], hasSession: Bool = true,
     sleep: (@Sendable (Duration) async throws -> Void)? = nil
   ) -> (PayEngine, PayLapse) {
     let lapse = PayLapse(preferences: preferences)
@@ -87,7 +88,7 @@ struct PayEngineTests {
       funder: funder,
       preferences: preferences, nowMillis: { now },
       sleep: sleep ?? { [sleeps] in await sleeps.record($0) },
-      jitter: jitter ?? { _ in Self.renewalWait }, renewal: renewal)
+      jitter: jitter ?? { _ in Self.renewalWait }, renewal: renewal, chats: { _ in chats })
     return (engine, lapse)
   }
 
@@ -491,32 +492,47 @@ struct PayEngineTests {
     try await wallet.store.completeIssue(epoch: "2027-01", tokens: [payToken(2), payToken(3)])
     try await wallet.store.recordFunded(
       [PayMark(did: Self.mailboxPeer, kind: .in)], epoch: "2026-12", on: .mailbox(Self.mailbox))
+    return mailboxEngine(over: mailboxes, now: now, jitter: jitter)
+  }
+
+  private func mailboxEngine(
+    over mailboxes: Mailboxes, now: Int64, jitter: @escaping @Sendable (ClosedRange<Int64>) -> Int64
+  ) -> (PayEngine, ScriptedFundSender, ScriptedFundSender) {
     let main = ScriptedFundSender([])
     let socket = ScriptedFundSender([.answers([.ok])])
     let routing = PayMailboxRouting(
       socket: { _ in .unknown }, client: { _ in socket })
     let (engine, _) = engine(
       route: ScriptedRoute([]), sender: main, now: now, jitter: jitter, routing: routing,
-      renewal: mailboxes.renewal())
+      renewal: mailboxes.renewal(),
+      chats: [PayActiveChat(own: Self.mailbox, peers: [Self.mailboxPeer])])
     return (engine, main, socket)
   }
 
-  @Test("a mailbox's marks wait for a due time drawn over what is left of the window, and keep it")
+  @Test(
+    "a mailbox's marks are renewed once a time drawn in the last week has passed, never waited for")
   func mailboxDueTimeIsDrawnOnceAndKept() async throws {
     let mailboxes = Mailboxes()
-    let (engine, main, socket) = try await mailboxEngine(
-      mailboxes: mailboxes, jitter: { $0.lowerBound + ($0.upperBound - $0.lowerBound) / 2 })
+    let half: @Sendable (ClosedRange<Int64>) -> Int64 = {
+      $0.lowerBound + ($0.upperBound - $0.lowerBound) / 2
+    }
+    let opens = Self.monthEnd - PayEpoch.earlyMillis
+    let due = opens + (PayEpoch.earlyMillis - 1) / 2
+    let (early, _, before) = try await mailboxEngine(
+      mailboxes: mailboxes, now: due - 1, jitter: half)
 
-    await engine.renewMailbox(Self.mailbox)
+    await early.renewMailbox(Self.mailbox)
 
-    let due = Self.afterNextOpens + (Self.monthEnd - Self.afterNextOpens - 1) / 2
     #expect(mailboxes.writes == [due])
-    #expect(await sleeps.values == [.milliseconds(due - Self.afterNextOpens)])
-    #expect(socket.sent.map { $0.map(\.did) } == [[Self.mailboxPeer]])
+    #expect(before.sent.isEmpty)
+
+    let (late, main, after) = mailboxEngine(over: mailboxes, now: due, jitter: half)
+    await late.renewMailbox(Self.mailbox)
+
+    #expect(mailboxes.writes == [due])
+    #expect(after.sent.map { $0.map(\.did) } == [[Self.mailboxPeer]])
     #expect(main.sent.isEmpty)
-
-    await engine.renewMailbox(Self.mailbox)
-    #expect(mailboxes.writes == [due])
+    #expect(await sleeps.values.isEmpty)
   }
 
   @Test("the session's renewal leaves the marks of a mailbox to its own due time")
@@ -541,16 +557,6 @@ struct PayEngineTests {
     #expect(await sleeps.values.isEmpty)
   }
 
-  @Test("a link that went down while the mailbox waited for its due time is not renewed")
-  func linkLostDuringTheWait() async throws {
-    let mailboxes = Mailboxes(ups: [true, false])
-    let (engine, _, socket) = try await mailboxEngine(mailboxes: mailboxes)
-
-    await engine.renewMailbox(Self.mailbox)
-
-    #expect(socket.sent.isEmpty)
-  }
-
   @Test("before the next month opens a mailbox's marks are not touched")
   func mailboxNotRenewedEarly() async throws {
     let mailboxes = Mailboxes()
@@ -570,6 +576,25 @@ struct PayEngineTests {
 
     #expect(socket.sent.isEmpty)
     #expect(await sleeps.values.isEmpty)
+  }
+
+  @Test("a lapse ends when the kept code is paid again, asked for once a day")
+  func lapseEndsWhenTheCodeIsPaid() async throws {
+    let refused = ScriptedRoute.Step.respond(403, #"{"error":"not_entitled"}"#)
+    let route = ScriptedRoute([refused, Self.issued])
+    let hour = Int64(3_600_000)
+    for (now, asked) in [(Self.december, 1), (Self.december + hour, 1)] {
+      let (engine, lapse) = self.engine(route: route, now: now)
+      await engine.sessionOpened()
+      #expect(lapse.isLapsed)
+      #expect(route.requests.count == asked)
+    }
+
+    let (engine, lapse) = self.engine(route: route, now: Self.december + 25 * hour)
+    await engine.sessionOpened()
+
+    #expect(!lapse.isLapsed)
+    #expect(try await wallet.store.freshCount(epoch: "2026-12") == 2)
   }
 }
 

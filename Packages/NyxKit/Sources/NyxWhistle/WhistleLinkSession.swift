@@ -18,11 +18,12 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
   private let onEnded: @Sendable (Int) -> Void
   private let onWrite: @Sendable () -> Void
   private let state = OSAllocatedUnfairLock(initialState: State())
+  private let clockOffset = MediatorClockOffset()
 
   private struct State {
     var mediatorSession: MediatorSession?
     var mediatorTime: MediatorTime?
-    var authenticated = false
+    var authenticatedAt: Int64?
     var retired = false
     var inFlight = 0
     var acksOwed = 0
@@ -49,17 +50,27 @@ final class WhistleLinkSession: InboundOrigin, Sendable {
   /// The mediator's clock as this socket's upgrade gave it, or nil until the hello has come.
   var mediatorTime: MediatorTime? { state.withLock { $0.mediatorTime } }
 
-  func setMediatorTime(_ time: MediatorTime) {
+  func setMediatorTime(_ time: MediatorTime, on clock: any NyxClock) {
     state.withLock { $0.mediatorTime = time }
+    clockOffset.seed(
+      serverTime: Int64(time.now(on: clock)) * 1_000, now: clock.currentTimeMillis)
+  }
+
+  var clockAheadMillis: Int64? { clockOffset.aheadMillis }
+
+  func onDeviceClock(_ receivedAt: Int64, now: Int64) -> Int64 {
+    clockOffset.adjust(receivedAt, now: now)
   }
 
   func setMediatorSession(_ session: MediatorSession?) {
     state.withLock { $0.mediatorSession = session }
   }
 
-  var isAuthenticated: Bool { state.withLock { $0.authenticated } }
+  var isAuthenticated: Bool { state.withLock { $0.authenticatedAt != nil } }
 
-  func markAuthenticated() { state.withLock { $0.authenticated = true } }
+  var authenticatedAt: Int64 { state.withLock { $0.authenticatedAt ?? 0 } }
+
+  func markAuthenticated(at time: Int64) { state.withLock { $0.authenticatedAt = time } }
 
   func isRetired() -> Bool { state.withLock { $0.retired } }
 

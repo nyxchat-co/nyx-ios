@@ -81,4 +81,44 @@ extension InviteRepositoryImplTests {
     #expect(funding.asked == [[scanner]])
     #expect(funding.keptInvites == [Fixture.myDid])
   }
+
+  @Test("an INVITE-ACCEPT paid for and then refused because the requester is gone ends the accept")
+  func paidAcceptToARequesterThatIsGone() async throws {
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+    harness.store.index((Fixture.nonce, now))
+    harness.navia.stub { stubs in
+      stubs.packRouted = { _, _, _ in
+        .success(
+          RoutedFrame(
+            frame: "packed-jwe", ackId: "ack",
+            payRequired: [PayMark(did: Fixture.contactDid, kind: .in)]))
+      }
+    }
+    let codes = OSAllocatedUnfairLock(initialState: [NackCode.paymentRequired, .gone])
+    harness.socket.stub { stubs in
+      stubs.sendRoutedAndConfirm = { _, _ in
+        .nacked(code: codes.withLock { $0.removeFirst() }, retryAfterSeconds: nil)
+      }
+    }
+
+    let result = try await harness.repository(payFunding: FakePayFunding())
+      .acceptInvitation(Fixture.acceptRequest())
+
+    #expect(result == .rejected(reason: .requesterGone))
+    #expect(harness.store.recorded() == nil)
+    #expect(try await harness.conversations().isEmpty)
+  }
+
+  @Test("an invite whose accept is still being finished is marked until that accept runs out")
+  func inviteWithALiveAcceptIsMarked() async throws {
+    let old = now - AppConstants.Invite.pendingRequestTTL.wholeMilliseconds - 1
+    harness.store[Fixture.nonce] = Fixture.recordWithAccept(createdAt: old, acceptedAt: now)
+    harness.store.index((Fixture.nonce, old))
+    let funding = FakePayFunding()
+
+    await harness.repository(payFunding: funding).markOpenInvites()
+
+    let accept = AppConstants.Invite.unconfirmedAcceptTTL.wholeMilliseconds
+    #expect(funding.askedInvites.map { $0.map(\.until) } == [[now + accept]])
+  }
 }

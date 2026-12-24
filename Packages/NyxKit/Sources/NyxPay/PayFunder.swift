@@ -72,7 +72,8 @@ struct LinkedOnlyControl: WhistleControl {
 /// is written: a frame whose answer was lost is written again with the same token for the same
 /// mark, and the mediator's `spent` for such a token means the mark stands. A `spent` for any
 /// other token (one restored from a backup, or spent elsewhere) only burns it, and the mark is
-/// funded again with the next one.
+/// funded again with the next one. A token that comes back stays with the socket that showed it
+/// (`PayStore`).
 public actor PayFunder: PayFunding {
   /// How many rounds one chunk of marks takes: a token the mediator did not take is replaced, so a
   /// wallet restored from a backup with spent tokens in it still gets through.
@@ -82,21 +83,27 @@ public actor PayFunder: PayFunding {
   /// screen all day must still be able to write.
   static let inviteReserve = 4
 
+  /// An invite made this recently may be on the screen.
+  static let inviteShown = Int64(10 * 60 * 1000)
+
   private let store: PayStore
   private let client: any PayFundSending
   private let routing: PayMailboxRouting?
   private let currentEpoch: @Sendable () -> PayEpoch
+  private let hold: PayMarkHold?
   private let lock = AsyncLock()
   private let log: NyxLog
 
   init(
     store: PayStore, client: any PayFundSending, routing: PayMailboxRouting? = nil,
-    currentEpoch: @escaping @Sendable () -> PayEpoch, log: NyxLog = NyxLog(.pay)
+    currentEpoch: @escaping @Sendable () -> PayEpoch, hold: PayMarkHold? = nil,
+    log: NyxLog = NyxLog(.pay)
   ) {
     self.store = store
     self.client = client
     self.routing = routing
     self.currentEpoch = currentEpoch
+    self.hold = hold
     self.log = log
   }
 
@@ -120,44 +127,51 @@ public actor PayFunder: PayFunding {
       })
   }
 
+  public func fundIfMissing(_ marks: [PayMark], on socket: MarkSocket) async -> PayFundResult {
+    await run(
+      required: marks, optional: [], epoch: currentEpoch().id, forget: false,
+      socketOf: named(socket))
+  }
+
   public func fund(required: [PayMark], optional: [PayMark], on socket: MarkSocket) async
     -> PayFundResult
   {
     await run(
       required: required, optional: optional, epoch: currentEpoch().id, forget: true,
-      socketOf: { _ in socket })
+      socketOf: named(socket))
   }
 
-  /// Puts the marks that stand for `current` on `next`, with tokens of `next`: the renewal that
-  /// keeps every chat sendable across the month's turn.
-  ///
-  /// A mark goes on the socket it was put on before, never on one looked up now: a chat that is
-  /// gone cannot turn a mailbox's mark into a main-socket one. The marks of the main socket renew
-  /// always; those of a mailbox only when it is in `mailboxes`, which the caller keeps to the
-  /// mailboxes that are up already and due, and `includeMain` says whether the main socket's marks
-  /// go too. This never wakes a link.
-  public func renew(
-    from current: PayEpoch, to next: PayEpoch, mailboxes: Set<String> = [],
-    includeMain: Bool = true
-  ) async -> PayFundResult {
-    guard let funded = try? await store.fundedMarks(epoch: current.id) else { return .unavailable }
-    var sockets: [PayMark: MarkSocket] = [:]
-    var marks: [PayMark] = []
-    for entry in funded {
-      switch entry.socket {
-      case .main where includeMain:
-        sockets[entry.mark] = .main
-      case .mailbox(let did) where mailboxes.contains(did):
-        sockets[entry.mark] = entry.socket
-      default:
-        continue
-      }
-      marks.append(entry.mark)
+  /// The socket the caller names, but never the main one for a DID a mailbox is known to carry.
+  private func named(_ socket: MarkSocket) -> @Sendable (PayMark) async -> MarkSocket {
+    let routing = routing
+    return { mark in
+      guard socket == .main, case .mailbox? = await routing?.socket(mark.did) else { return socket }
+      return .unknown
     }
-    let placed = sockets
-    return await run(
-      required: marks, optional: [], epoch: next.id, forget: false,
-      socketOf: { placed[$0] ?? .unknown })
+  }
+
+  /// The marks of `dids` that stand for `current` on `socket` and are missing in `next`, in the order
+  /// of `dids`.
+  ///
+  /// A mark goes on the socket it was put on before, never on one looked up now: a chat that is gone
+  /// cannot turn a mailbox's mark into a main-socket one.
+  func toRenew(from current: PayEpoch, to next: PayEpoch, dids: [String], on socket: MarkSocket)
+    async throws -> [PayMark]
+  {
+    let funded = try await store.fundedMarks(epoch: current.id).filter { $0.socket == socket }
+    let byDid = Dictionary(grouping: funded.map(\.mark), by: \.did)
+    var marks: [PayMark] = []
+    for mark in dids.flatMap({ byDid[$0] ?? [] }) where !marks.contains(mark) {
+      if try await !store.isFunded(mark, epoch: next.id) { marks.append(mark) }
+    }
+    return marks
+  }
+
+  /// Puts `marks` on `next`, with tokens of `next`: the renewal that keeps a chat sendable across the
+  /// month's turn. This never wakes a link.
+  func renew(_ marks: [PayMark], to next: PayEpoch, on socket: MarkSocket) async -> PayFundResult {
+    await run(
+      required: marks, optional: [], epoch: next.id, forget: false, socketOf: { _ in socket })
   }
 
   /// Marks `dids` for `epoch` on `socket`, those that have no mark yet.
@@ -171,6 +185,10 @@ public actor PayFunder: PayFunding {
   /// caller leaves out the invites of mailboxes.
   public func fundInvites(_ invites: [OpenInvite]) async {
     let current = currentEpoch()
+    var invites = invites
+    if let hold, hold.left > 0 {
+      invites = invites.suffix(1).filter { hold.nowMillis() - $0.made < Self.inviteShown }
+    }
     do {
       for epoch in [current, current.next] {
         let marks = invites.filter { $0.until >= epoch.startMillis }
@@ -182,7 +200,7 @@ public actor PayFunder: PayFunding {
             if try await !store.isFunded(mark, epoch: epoch.id) { missing.append(mark) }
           }
           let reserve = try await store.tokenCount(epoch: epoch.id) / Self.inviteReserve
-          let spare = try await store.freeCount(epoch: epoch.id) - reserve
+          let spare = try await store.freeCount(epoch: epoch.id, on: .main) - reserve
           if missing.isEmpty || spare <= 0 { return }
           _ = try await fundLocked(
             required: [], optional: missing.suffix(spare), epoch: epoch.id, forget: false,
@@ -310,7 +328,7 @@ public actor PayFunder: PayFunding {
     var standing = Set<PayMark>()
     var pending = marks
     for _ in 0..<Self.rounds where !pending.isEmpty {
-      let slots = try await store.reserve(marks: pending, epoch: epoch)
+      let slots = try await store.reserve(marks: pending, epoch: epoch, on: socket)
       if slots.isEmpty { return (standing, .noToken) }
       let items = slots.map {
         PayFundCodec.Item(
@@ -343,7 +361,7 @@ public actor PayFunder: PayFunding {
           }
         }
         try await store.markSpent(ids: burnt)
-        try await store.release(ids: kept)
+        try await store.keep(ids: kept, for: socket)
         try await store.recordFunded(done, epoch: epoch, on: socket, ofInvites: ofInvites)
         standing.formUnion(done)
         if gone { return (standing, .unavailable) }
@@ -351,8 +369,14 @@ public actor PayFunder: PayFunding {
         pending = retry + pending.filter { !sent.contains($0) }
       case .unanswered:
         return (standing, .unavailable)
-      case .rateLimited, .unavailable:
-        try await store.release(ids: slots.map(\.token.id))
+      case .rateLimited:
+        // What an earlier frame may have used up stays set aside for its mark
+        try await store.keep(ids: slots.filter { !$0.resumed }.map(\.token.id), for: socket)
+        return (standing, .unavailable)
+      case .notSent:
+        let fresh = slots.filter { !$0.resumed }
+        try await store.keep(ids: fresh.filter(\.shown).map(\.token.id), for: socket)
+        try await store.release(ids: fresh.filter { !$0.shown }.map(\.token.id))
         return (standing, .unavailable)
       }
     }

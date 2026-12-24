@@ -62,6 +62,7 @@ public final class FakeMessageRepository: MessageRepository {
     case deleteConversation(String)
     case deleteConversationForEveryone(String)
     case removePendingDirectConversation(String, moveMessagesTo: String)
+    case removeEmptyPendingDirect(String)
     case foldDirectConversation(String, into: String)
     case setConversationMuted(conversationId: String, mutedUntil: Int64?)
     case setConversationDraft(conversationId: String, text: String?, replyToId: String?)
@@ -197,6 +198,8 @@ public final class FakeMessageRepository: MessageRepository {
       @Sendable (_ conversationId: String, _ moveMessagesTo: String) async throws -> Bool = {
         _, _ in false
       }
+    public var removeEmptyPendingDirect: @Sendable (_ conversationId: String) async throws -> Bool =
+      { _ in false }
     public var foldDirectConversation:
       @Sendable (_ conversationId: String, _ keptId: String) async throws -> Bool = { _, _ in
         false
@@ -520,6 +523,11 @@ public final class FakeMessageRepository: MessageRepository {
     try await record(
       .removePendingDirectConversation(conversationId, moveMessagesTo: moveMessagesTo),
       \.removePendingDirectConversation)(conversationId, moveMessagesTo)
+  }
+
+  public func removeEmptyPendingDirect(_ conversationId: String) async throws -> Bool {
+    try await record(.removeEmptyPendingDirect(conversationId), \.removeEmptyPendingDirect)(
+      conversationId)
   }
 
   public func foldDirectConversation(_ conversationId: String, into keptId: String) async throws

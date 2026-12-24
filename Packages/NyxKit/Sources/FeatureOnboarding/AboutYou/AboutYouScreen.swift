@@ -156,7 +156,7 @@ struct AboutYouContent: View {
 
   private var pictureChooser: some View {
     PictureChooser(
-      seed: displayName, picture: picture, isEncoding: isEncodingPicture,
+      name: displayName, picture: picture, isEncoding: isEncodingPicture,
       onChosen: pictureActions.onChosen)
   }
 
@@ -178,7 +178,7 @@ struct AboutYouContent: View {
 /// The optional profile picture: a silhouette until one is chosen, then the photo. The tile is
 /// the button that opens the picker, for choosing and for changing.
 private struct PictureChooser: View {
-  let seed: String
+  let name: String
   let picture: Data?
   let isEncoding: Bool
   let onChosen: (Data) -> Void
@@ -196,7 +196,8 @@ private struct PictureChooser: View {
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem)
       } else {
         AvatarImage(
-          seed: seed,
+          name: name,
+          seed: AvatarGradient.ownSeed,
           pictureData: picture,
           size: NyxDimensions.avatarSizeLarge,
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem)

@@ -31,13 +31,13 @@ struct MailboxLinksTests {
   let registry = FakeMailboxRegistry(dids: [Self.did, Self.didB])
   let links: MailboxLinks
 
-  init() {
+  init(funding: (any PayFunding)? = nil) {
     sockets.greet(with: ScriptedSockets.hello(box: Self.box))
     links = MailboxLinks(
       tor: tor, bridges: { TorBridgeChoice() }, sockets: sockets, pow: pow, navia: navia,
       deliveries: deliveries, visibility: visibility, registry: { [registry] in registry },
-      receipts: RecordingDeliveredReceiptQueue(), mediatorDID: Self.mediator, clock: clock,
-      wallClock: clocks, randomUnit: { 0.5 },
+      receipts: RecordingDeliveredReceiptQueue(), payFunding: { funding },
+      mediatorDID: Self.mediator, clock: clock, wallClock: clocks, randomUnit: { 0.5 },
       log: RecordingLogSink().log(.whistles))
   }
 
@@ -233,6 +233,46 @@ struct MailboxLinksTests {
     #expect(await waitUntil { rig.sockets.released == [Self.did] })
   }
 
+  @Test("a mailbox link that closes for want of traffic says since when it was up")
+  func quietMailbox() async throws {
+    let rig = Self()
+    let quiet = Recorded<QuietMailbox>()
+    let stream = rig.links.quiet()
+    let reader = Task { for await mailbox in stream { quiet.append(mailbox) } }
+    defer { reader.cancel() }
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await waitUntil { rig.clock.deadlines.contains(.at(.seconds(120))) })
+    rig.clocks.advance(by: .seconds(120))
+    #expect(quiet.values.isEmpty)
+
+    rig.clock.advance(by: .seconds(120))
+
+    #expect(await waitUntil { !quiet.values.isEmpty })
+    #expect(quiet.values == [QuietMailbox(did: Self.did, since: 1_000)])
+  }
+
+  @Test("a delivery's time is moved onto the device clock by the Date of its own link")
+  func deliveryTimeByTheLinksClock() async throws {
+    // Given a device that runs two hours ahead of the mediator
+    let rig = Self()
+    let now: Int64 = 1_700_000_000_000
+    let hour: Int64 = 3_600_000
+    rig.clocks.setWall(Date(timeIntervalSince1970: Double(now) / 1_000))
+    rig.sockets.upgrade(at: Date(timeIntervalSince1970: Double(now - 2 * hour) / 1_000))
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await waitUntil { rig.links.isUp(Self.did) })
+    rig.sockets.sockets[0].push(#"{"delivery_id":"d-1","json":"{}"}"#)
+    #expect(await waitUntil { rig.deliveries.offered.count == 1 })
+
+    // When a delivery waited an hour at the mediator
+    let stamp = rig.deliveries.offered[0].origin.onDeviceClock(now - 3 * hour, now: now)
+
+    // Then
+    #expect(stamp == now - hour)
+  }
+
   @Test("closing the session gives back only the mailboxes' hold on Tor, so the wake log keeps it")
   func closingKeepsTheWakeLogsTor() async throws {
     let rig = Self()
@@ -406,7 +446,42 @@ struct MailboxLinksTests {
     #expect(rig.sockets.opened.map(\.whistleDid) == [Self.did])
   }
 
+  @Test(
+    "a send refused for payment says so only when the wallet is empty",
+    arguments: [
+      (PayFundResult.noToken, NackCode.paymentRequired), (.unavailable, .unavailable),
+      (.funded, .unavailable),
+    ])
+  func refusedForPayment(funded: PayFundResult, code: NackCode) async throws {
+    let rig = Self(funding: FixedFunding(result: funded))
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+    let socket = rig.sockets.sockets[0]
+
+    let sending = Task {
+      try await rig.links.send(
+        mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    }
+    for frame in 2...(funded == .funded ? 3 : 2) {
+      #expect(await waitUntil { socket.sent.count == frame })
+      socket.push(rig.mediatorNack(for: "m-1", to: Self.did, code: .paymentRequired))
+    }
+
+    #expect(try await sending.value == .nacked(code: code, retryAfterSeconds: nil))
+  }
+
   // MARK: Support
+
+  private struct FixedFunding: PayFunding {
+    let result: PayFundResult
+
+    func fund(required: [PayMark], optional: [PayMark]) async -> PayFundResult { result }
+  }
+
+  func mediatorNack(for id: String, to did: String, code: NackCode) -> String {
+    #"{"id":"nack-\#(id)","type":"\#(MediatorPlaintext.typeNack)","from":"\#(Self.mediator)","to":["\#(did)"],"body":{"ids":["\#(id)"],"code":"\#(code.rawValue)"}}"#
+  }
 
   struct RecordingActivity: MailboxLinkActivity {
     let seen: Recorded<String>

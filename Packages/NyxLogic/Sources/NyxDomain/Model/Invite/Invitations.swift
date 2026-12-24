@@ -98,4 +98,8 @@ public enum InvitationRejectionReason: String, Sendable, Hashable, CaseIterable 
 
   /// Another sender already made the request this word code answers.
   case codeAnotherRequest = "CODE_ANOTHER_REQUEST"
+
+  /// Nothing receives on the requester's DID any more: they deleted the chat, or their app gave up
+  /// waiting.
+  case requesterGone = "REQUESTER_GONE"
 }

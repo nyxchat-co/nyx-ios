@@ -19,7 +19,7 @@ private final class MarkRecorder: PayFunding {
 
   func fund(required: [PayMark], optional: [PayMark]) async -> PayFundResult { .funded }
 
-  func fundIfMissing(_ wanted: [PayMark]) async -> PayFundResult {
+  func fundIfMissing(_ wanted: [PayMark], on socket: MarkSocket) async -> PayFundResult {
     marks.withLock { $0 += wanted }
     return answer
   }

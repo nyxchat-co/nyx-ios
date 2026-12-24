@@ -106,7 +106,7 @@ public final class GroupCallGate: Sendable {
           case .noToken: return isPayEnforced() ? .needsSubscription : .unavailable
           case .unavailable: return .unavailable
           }
-        case .paymentRequired: return .needsSubscription
+        case .paymentRequired: return .unavailable
         case .rateLimited: return .rateLimited
         case .forbidden, .invalid, .notCallable: return .notSupported
         default: return .unavailable

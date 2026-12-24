@@ -43,6 +43,11 @@ extension AppContainer {
         closeOrphans: { [unowned self] in await session().closeOrphanMailboxes() },
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
+        dropUnanswered: { [unowned self] mailbox in
+          _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
+            $0 == mailbox.did
+          }
+        },
         wake: WakeSync(
           store: wakeTagStore,
           keys: { [unowned self] in session().mailboxStore.observeWakeKeys() },
@@ -239,6 +244,7 @@ final class MailboxMaintenance: WhistleSession {
   private let closeOrphans: @Sendable () async -> Void
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
+  private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let wake: WakeSync
   private let follower: WakeGate
@@ -248,6 +254,7 @@ final class MailboxMaintenance: WhistleSession {
   private let wakeWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let monthWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let watch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+  private let quietWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
   init(
     links: AccountLinks, scheduler: MailboxScheduler,
@@ -256,10 +263,12 @@ final class MailboxMaintenance: WhistleSession {
     followMonths: @escaping @Sendable (_ turned: @Sendable () -> Void) async -> Void,
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
-    retryUnlinks: @escaping @Sendable (String) async -> Void, wake: WakeSync, follower: WakeGate,
-    demand: MainSocketDemand
+    retryUnlinks: @escaping @Sendable (String) async -> Void,
+    dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
+    follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
+    self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
     self.demand = demand
@@ -306,6 +315,14 @@ final class MailboxMaintenance: WhistleSession {
     monthWatch.withLock {
       $0?.cancel()
       $0 = monthTask
+    }
+    let quiet = links.quietMailboxes()
+    let quietTask = Task { [dropUnanswered] in
+      for await mailbox in quiet { await dropUnanswered(mailbox) }
+    }
+    quietWatch.withLock {
+      $0?.cancel()
+      $0 = quietTask
     }
     let wakeTask = Task { [wake] in await wake.run() }
     wakeWatch.withLock {
@@ -375,6 +392,10 @@ final class MailboxMaintenance: WhistleSession {
       $0 = nil
     }
     monthWatch.withLock {
+      $0?.cancel()
+      $0 = nil
+    }
+    quietWatch.withLock {
       $0?.cancel()
       $0 = nil
     }

@@ -10,7 +10,9 @@ struct GroupMemberRowModel: Hashable, Identifiable {
   var groupDid: String
   /// The member's name, or "You" for our own row.
   var displayName: String
-  /// What the avatar is generated from: the name, or the group DID for a member with none.
+  /// What the initials of the avatar come from: the name, or the group DID for a member with none.
+  var avatarName: String
+  /// What colours the avatar (`GroupMemberUi.avatarSeed`).
   var avatarSeed: String
   /// The picture of the contact the member is, nil for a letter avatar.
   var picture: AttachmentImageRef?
@@ -28,7 +30,8 @@ struct GroupMemberRowModel: Hashable, Identifiable {
       return GroupMemberRowModel(
         groupDid: member.groupDid,
         displayName: displayName,
-        avatarSeed: KotlinText.isBlank(member.name) ? member.groupDid : member.name,
+        avatarName: KotlinText.isBlank(member.name) ? member.groupDid : member.name,
+        avatarSeed: member.avatarSeed,
         picture: member.picture,
         removeLabel: canRemove && member.canRemove
           ? L10n.string(.groupRemoveMemberAction, displayName) : nil)
@@ -48,6 +51,8 @@ struct GroupMemberRowModel: Hashable, Identifiable {
 /// which edits the name in place and hands the new one to `onRenameGroup`: only the creator's sheet
 /// is given it.
 struct GroupMembersSheet: View {
+  /// The id of the group, which colours its generated avatar.
+  let groupId: String
   let members: [GroupMemberUi]
   let onDismiss: () -> Void
   let onAddMembersClick: (() -> Void)?
@@ -61,7 +66,7 @@ struct GroupMembersSheet: View {
   var body: some View {
     BottomSheetModal(title: L10n.string(.groupMembersTitle), onDismiss: onDismiss, scrolls: false) {
       GroupMembersSheetContent(
-        members: members, onAddMembersClick: onAddMembersClick,
+        groupId: groupId, members: members, onAddMembersClick: onAddMembersClick,
         onRemoveMemberClick: onRemoveMemberClick, groupName: groupName,
         onRenameGroup: onRenameGroup, groupPicture: groupPicture, onGroupPicture: onGroupPicture,
         onRemoveGroupPicture: onRemoveGroupPicture)
@@ -71,6 +76,7 @@ struct GroupMembersSheet: View {
 
 /// The list and its footer action, without the sheet chrome: the previewable half.
 struct GroupMembersSheetContent: View {
+  let groupId: String
   let members: [GroupMemberUi]
   let onAddMembersClick: (() -> Void)?
   var onRemoveMemberClick: ((String) -> Void)?
@@ -89,7 +95,7 @@ struct GroupMembersSheetContent: View {
       }
       if let onGroupPicture, let onRemoveGroupPicture {
         GroupPictureRow(
-          seed: groupName, picture: groupPicture, onChosen: onGroupPicture,
+          name: groupName, seed: groupId, picture: groupPicture, onChosen: onGroupPicture,
           onRemove: onRemoveGroupPicture)
       }
 
@@ -175,6 +181,7 @@ private struct GroupNameRow: View {
 /// The group's picture beside its label; a tap offers a new one from the photo picker, and its
 /// removal when there is one.
 private struct GroupPictureRow: View {
+  let name: String
   let seed: String
   let picture: AttachmentImageRef?
   let onChosen: (Data) -> Void
@@ -191,7 +198,7 @@ private struct GroupPictureRow: View {
     } label: {
       HStack(spacing: NyxDimensions.listItemSpacing) {
         AvatarImage(
-          seed: seed, picture: picture, size: NyxDimensions.avatarSizeChatHeader,
+          name: name, seed: seed, picture: picture, size: NyxDimensions.avatarSizeChatHeader,
           cornerRadius: NyxDimensions.cornerRadiusXLarge, contentDescription: nil)
         Text(L10n.string(.groupEditPicture))
           .nyxTextStyle(NyxTypography.titleMedium)
@@ -233,6 +240,7 @@ private struct MemberRow: View {
   var body: some View {
     HStack(spacing: NyxDimensions.listItemSpacing) {
       AvatarImage(
+        name: row.avatarName,
         seed: row.avatarSeed,
         picture: row.picture,
         size: NyxDimensions.avatarSizeChatHeader,
@@ -288,6 +296,7 @@ private struct AddMembersRow: View {
   ZStack {
     NyxPalette.dark.background.color.ignoresSafeArea()
     GroupMembersSheet(
+      groupId: "group-1",
       members: [
         GroupMemberUi(groupDid: "did:peer:me", name: "Me", isSelf: true),
         GroupMemberUi(groupDid: "did:peer:alice", name: "Alice", isSelf: false, canRemove: true),

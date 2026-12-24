@@ -82,6 +82,10 @@
         "argb": "0xFF2A2D3A"
       },
       {
+        "name": "photoHairline",
+        "argb": "0x40FFFFFF"
+      },
+      {
         "name": "errorText",
         "argb": "0xFFEF4444"
       },
@@ -144,19 +148,27 @@
       {
         "name": "avatarPalette",
         "argbs": [
-          "0xFF3D5C93",
+          "0xFF4A6FB0",
           "0xFF2F4087",
-          "0xFF802F45",
-          "0xFF34594D",
-          "0xFF5E4A2A",
-          "0xFF41522E",
+          "0xFF536AC2",
           "0xFF522E41",
+          "0xFFB24F68",
+          "0xFF552F3D",
+          "0xFF4D796B",
           "0xFF2E4152",
+          "0xFF846C45",
           "0xFF553D2F",
-          "0xFF3D552F",
+          "0xFF62774B",
+          "0xFF34594D",
+          "0xFF91637A",
           "0xFF2F3D55",
-          "0xFF552F3D"
+          "0xFF5B7389",
+          "0xFF3D5C93"
         ]
+      },
+      {
+        "name": "onAvatar",
+        "argb": "0xFFFFFFFF"
       },
       {
         "name": "mediaScrim",
@@ -242,6 +254,10 @@
         "argb": "0xFFDDE2EE"
       },
       {
+        "name": "photoHairline",
+        "argb": "0x2E090C10"
+      },
+      {
         "name": "errorText",
         "argb": "0xFFC62828"
       },
@@ -304,19 +320,27 @@
       {
         "name": "avatarPalette",
         "argbs": [
-          "0xFF3D5C93",
+          "0xFF4A6FB0",
           "0xFF2F4087",
-          "0xFF802F45",
-          "0xFF34594D",
-          "0xFF5E4A2A",
-          "0xFF41522E",
+          "0xFF536AC2",
           "0xFF522E41",
+          "0xFFB24F68",
+          "0xFF552F3D",
+          "0xFF4D796B",
           "0xFF2E4152",
+          "0xFF846C45",
           "0xFF553D2F",
-          "0xFF3D552F",
+          "0xFF62774B",
+          "0xFF34594D",
+          "0xFF91637A",
           "0xFF2F3D55",
-          "0xFF552F3D"
+          "0xFF5B7389",
+          "0xFF3D5C93"
         ]
+      },
+      {
+        "name": "onAvatar",
+        "argb": "0xFFFFFFFF"
       },
       {
         "name": "mediaScrim",

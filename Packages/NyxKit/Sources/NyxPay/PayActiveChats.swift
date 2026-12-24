@@ -1,3 +1,5 @@
+import Foundation
+import NyxFoundation
 import NyxPersistence
 
 /// A chat or a group as the catch-up of its marks sees it: our DID in it, and the DIDs this device
@@ -14,24 +16,31 @@ public struct PayActiveChats: Sendable {
   private let messages: MessageStore
   private let members: GroupMemberStore
   private let devices: DeviceStore
+  private let nowMillis: @Sendable () -> Int64
 
   public init(
     conversations: ConversationStore, messages: MessageStore, members: GroupMemberStore,
-    devices: DeviceStore
+    devices: DeviceStore,
+    nowMillis: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.conversations = conversations
     self.messages = messages
     self.members = members
     self.devices = devices
+    self.nowMillis = nowMillis
   }
 
-  /// Those with traffic since `millis`, the most recent first: no blocked contact, no group that was
-  /// left, nothing still waiting for an answer. The peers are only those the mediator has already
+  /// Those with traffic since `millis`, the most recent first, no blocked contact and no group that
+  /// was left; and a code this person scanned that may still be accepted, with no peer: the accept
+  /// comes to `own`. The peers are only those the mediator has already
   /// seen this device write to from `own`, so a `fund` frame made of them tells it nothing new.
   func since(_ millis: Int64) async throws -> [PayActiveChat] {
     let linked = try await devices.ownDevices().contains(where: \.main)
     var chats: [PayActiveChat] = []
-    for row in try await conversations.getActiveConversations(since: millis) {
+    for row in try await conversations.getActiveConversations(
+      since: millis,
+      askedSince: nowMillis() - AppConstants.Invite.pendingRequestTTL.wholeMilliseconds)
+    {
       guard let own = try await ownDid(row) else { continue }
       if linked {
         // A linked device is written to on a DID of its own; the one the chat names is the main
@@ -42,8 +51,9 @@ public struct PayActiveChats: Sendable {
         continue
       }
       var peers: [String] = []
-      if let wrote = try await messages.lastSent(
-        conversationId: row.id, from: own, since: millis)
+      if row.status == "ACTIVE",
+        let wrote = try await messages.lastSent(
+          conversationId: row.id, from: own, since: millis)
       {
         peers = try await self.peers(row, wrote: wrote)
       }

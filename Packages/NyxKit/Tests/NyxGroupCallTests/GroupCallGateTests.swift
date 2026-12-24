@@ -326,4 +326,15 @@ struct GroupCallGateTests {
     #expect(Set(body.keys) == ["room", "auth", "pid"])
     #expect(body.optString("auth") == secret.joinAuth)
   }
+
+  @Test("a refusal that a mark did not lift is no missing subscription")
+  func refusedAfterPaying() async {
+    let refused = ControlResult.nacked(code: .paymentRequired, retryAfterSeconds: nil)
+
+    let result = await gate(
+      control: ScriptedControl([refused, refused]), funding: ScriptedFunding(.funded)
+    ).open(secret: secret, ourDid: Self.mailbox)
+
+    #expect(result == .unavailable)
+  }
 }

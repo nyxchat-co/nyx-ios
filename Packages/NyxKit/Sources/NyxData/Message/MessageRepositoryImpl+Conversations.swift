@@ -326,6 +326,22 @@ extension MessageRepositoryImpl {
     return true
   }
 
+  public func removeEmptyPendingDirect(_ conversationId: String) async throws -> Bool {
+    let forgotten: [String]? = try await transaction {
+      guard let entity = try await conversationStore.getConversationById(conversationId),
+        KotlinText.equals(entity.type, ConversationType.direct.rawValue),
+        KotlinText.equals(entity.status, ConversationStatus.pending.rawValue),
+        try await messageStore.getLatestMessageForConversation(conversationId) == nil
+      else { return nil }
+      try await conversationStore.deleteConversationById(conversationId)
+      return try await peerDidsListedNowhereElse(
+        [Self.peerDidOf(entity)].compactMap(\.self), conversationId)
+    }
+    guard let forgotten else { return false }
+    await payFunding?.forgetMarks(of: forgotten)
+    return true
+  }
+
   /// Those of `peerDids` that no conversation other than `conversationId` lists as a participant
   /// and no other group has a row for, so the delete of `conversationId` may end the DIDs it held
   /// for them.

@@ -121,6 +121,27 @@ struct GroupCallScreenTests {
     observing.cancel()
   }
 
+  @Test("our own tile takes the own seed, a participant the seed of the member they are")
+  func tileSeeds() async {
+    let other = GroupCallParticipant(
+      pid: "p", memberDid: "did:b", name: "Ana", avatar: nil, muted: false, camera: false,
+      speaking: false)
+    var state = GroupCallState()
+    state.phase = .active
+    state.callId = "c"
+    state.groupId = "g"
+    state.participants = [other]
+    let model = GroupCallScreenModel(
+      calls: RunningFacade(state: state), memberSeeds: { _ in ["did:b": "chat-b"] },
+      onNeedsSubscription: {})
+    let observing = Task { await model.observe() }
+    await waitUntil { model.seed(of: other) == "chat-b" }
+
+    let own = GroupCallScreenModel.tiles(state)[0]
+    #expect(model.seed(of: own) == AvatarGradient.ownSeed)
+    observing.cancel()
+  }
+
   @Test("a ring join under the IP warning asks first, then joins with the warning accepted")
   func ringJoinAsksTheIpWarning() async {
     let facade = RecordingFacade()

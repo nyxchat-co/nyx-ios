@@ -4,10 +4,11 @@ import NyxFoundation
 import NyxNetwork
 import NyxPersistence
 import NyxProtocol
+import os
 
-/// What the engine needs to renew the marks of a mailbox without waking its link: whether the link
-/// is up, and the due time kept on the mailbox's row, in epoch milliseconds (nil for a DID that is
-/// no mailbox).
+/// What the engine needs to put the marks of a mailbox on without waking its link: whether the link
+/// is up, and the due time of the renewal kept on the mailbox's row, in epoch milliseconds (nil for a
+/// DID that is no mailbox).
 public struct PayMailboxRenewal: Sendable {
   let isUp: @Sendable (String) -> Bool
   let dueAt: @Sendable (String) async throws -> Int64?
@@ -21,6 +22,15 @@ public struct PayMailboxRenewal: Sendable {
     self.isUp = isUp
     self.dueAt = dueAt
     self.setDue = setDue
+  }
+}
+
+extension MediatorSession {
+  /// The month by the mediator's clock when this phone's says `now`, and the day the next one opens.
+  func payWindow(now: Int64) -> PayWindow? {
+    pay.flatMap { pay in
+      PayWindow(epoch: pay.epoch, nextFrom: pay.nextFrom)?.at(now, aheadMillis: pay.aheadMillis)
+    }
   }
 }
 
@@ -40,6 +50,7 @@ public final class PayEngine: Sendable {
   private let funder: PayFunder
   private let renewal: PayMailboxRenewal?
   private let notBefore: PayNotBefore
+  private let hold: PayMarkHold
   private let nowMillis: @Sendable () -> Int64
   private let sleep: @Sendable (Duration) async throws -> Void
   private let jitter: @Sendable (ClosedRange<Int64>) -> Int64
@@ -50,6 +61,8 @@ public final class PayEngine: Sendable {
   private let markInvites: @Sendable () -> Void
   private let chats: @Sendable (Int64) async throws -> [PayActiveChat]
   private let catchUpLock = AsyncLock()
+  /// Whether a catch-up of the chats waits or runs in this process.
+  private let catchingUp = OSAllocatedUnfairLock(initialState: false)
   private let giveLock = AsyncLock()
   private let issueLock = AsyncLock()
   private let log: NyxLog
@@ -79,6 +92,7 @@ public final class PayEngine: Sendable {
     self.lapse = lapse
     self.funder = funder
     notBefore = PayNotBefore(preferences: preferences)
+    hold = PayMarkHold(preferences: preferences, nowMillis: nowMillis)
     enforce = PayEnforce(preferences: preferences)
     self.nowMillis = nowMillis
     self.sleep = sleep
@@ -93,6 +107,12 @@ public final class PayEngine: Sendable {
   var isLinked: Bool {
     get async { !(await devices.isMain()) }
   }
+
+  /// The month by the mediator's clock and the day the next one opens, or nil while no connection
+  /// says.
+  private var window: PayWindow? { currentSession()?.payWindow(now: nowMillis()) }
+
+  private var month: PayEpoch { window?.epoch ?? PayEpoch(unixMillis: nowMillis()) }
 
   /// Whether the mediator of the last session refuses unmarked forwards.
   public var isEnforced: Bool { enforce.isEnforced }
@@ -116,10 +136,8 @@ public final class PayEngine: Sendable {
     lapse.set(false)
     guard let session = currentSession(), session.features.contains(.pay) else { return .unknown }
     do {
-      let window = session.pay.flatMap { PayWindow(epoch: $0.epoch, nextFrom: $0.nextFrom) }
-      let current = window?.epoch ?? PayEpoch(unixMillis: nowMillis())
       let outcome = try await issue(
-        epoch: current, only: PayCredential(kind: kind.rawValue, value: trimmed))
+        epoch: month, only: PayCredential(kind: kind.rawValue, value: trimmed))
       switch outcome {
       case .issued:
         await sessionOpened(immediate: true)
@@ -148,9 +166,7 @@ public final class PayEngine: Sendable {
   public func resume() async {
     lapse.set(false)
     // A `too_early` hold would otherwise outlive the credential that was just brought
-    let current =
-      currentSession()?.pay.flatMap { PayWindow(epoch: $0.epoch, nextFrom: $0.nextFrom) }?.epoch
-      ?? PayEpoch(unixMillis: nowMillis())
+    let current = month
     notBefore.clear(key: current.id)
     notBefore.clear(key: current.next.id)
     notBefore.clear(key: Self.unpaidKey(current.next))
@@ -163,7 +179,7 @@ public final class PayEngine: Sendable {
   /// cancelled. A failure ends the pass quietly; the next session tries again.
   ///
   /// The marks nothing has asked for yet are caught up with the tokens the wallet holds already,
-  /// before any wait, and again with each batch that arrives.
+  /// before any wait, and some hours after each batch that arrives (`PayMarkHold`).
   public func sessionOpened(immediate: Bool = false) async {
     catchUp()
     await issueAndRenew(immediate: immediate)
@@ -172,23 +188,23 @@ public final class PayEngine: Sendable {
 
   /// Runs `sessionOpened` again each time a month turns while the session is open, and `turned` with
   /// it. It waits the random time `markChats` waits on the first day, so the phones with an open
-  /// session do not all ask at midnight, and looks at the clock every `monthCheck`: a wait does not
-  /// count the time a phone sleeps. Ends when it is cancelled.
+  /// session do not all ask at midnight. The month is the mediator's while a connection is up. The
+  /// clock is looked at every `monthCheck`, as a wait does not count the time a phone sleeps, and
+  /// every minute while this phone's is ahead. Ends when it is cancelled.
   public func followMonths(turned: @Sendable () -> Void) async {
-    var epoch = PayEpoch(unixMillis: nowMillis())
+    var epoch = month
     do {
       while true {
-        let now = nowMillis()
-        let current = PayEpoch(unixMillis: now)
+        let current = month
         if current == epoch.next {
-          let wait = chatsWait(current, now: now)
+          let wait = chatsWait(current, now: nowMillis())
           if wait > 0 { try await sleep(.milliseconds(wait)) }
           turned()
           await sessionOpened()
         }
         epoch = current
         let left = current.next.startMillis - nowMillis()
-        try await sleep(.milliseconds(min(max(left, 1), Self.monthCheck)))
+        try await sleep(.milliseconds(min(max(left, Self.minute), Self.monthCheck)))
       }
     } catch {
       return
@@ -201,31 +217,54 @@ public final class PayEngine: Sendable {
   }
 
   /// The marks the wallet can pay for and that nothing has asked for yet: a new month, a restore, a
-  /// first batch. Nobody waits for them.
+  /// batch. Nobody waits for them.
   private func catchUp() {
     markInvites()
-    Task { await markChats() }
+    let starts = catchingUp.withLock { running in
+      defer { running = true }
+      return !running
+    }
+    guard starts else { return }
+    Task {
+      defer { catchingUp.withLock { $0 = false } }
+      if (try? await awaitHold()) == true { markInvites() }
+      await markChats()
+    }
+  }
+
+  /// Waits the hold of a batch out and says whether there was anything to wait for. Looks at the clock
+  /// every `monthCheck`, like `followMonths`.
+  private func awaitHold() async throws -> Bool {
+    var waited = false
+    for _ in 0...(PayMarkHold.longest / Self.monthCheck) {
+      let left = hold.left
+      if left == 0 { break }
+      try await sleep(.milliseconds(min(left, Self.monthCheck)))
+      waited = true
+    }
+    return waited
   }
 
   /// Marks for this month our own DID and the peers' of every chat with traffic in this month or the
   /// last, most recent first, when they have no mark yet, and leaves `chatReserve` tokens for new
   /// contacts. The chats come from the chat tables, so it works when the marks of last month are
   /// gone. On the first day of a month it waits a random time of up to `catchUpSpread`, drawn once;
-  /// on any other day it starts at once. Chats on a mailbox are left to `renewMailbox`.
+  /// on any other day it starts at once, and never during the hold of a batch. Chats on a mailbox are
+  /// left to `renewMailbox`.
   func markChats() async {
     do {
       try await catchUpLock.withLock {
-        guard canFund else { return }
-        let epoch = PayEpoch(unixMillis: nowMillis())
+        guard canFund, hold.left == 0 else { return }
+        let epoch = month
         var missing: [String] = []
         for chat in try await chats(epoch.previous.startMillis) {
-          if try await renewal?.dueAt(chat.own) != nil { continue }
+          if try await socket(of: chat) != .main { continue }
           for did in try await unmarked([chat.own] + chat.peers, epoch) where !missing.contains(did)
           {
             missing.append(did)
           }
         }
-        let due = Array(missing.prefix(try await spareTokens(epoch)))
+        let due = Array(missing.prefix(try await spareTokens(epoch, on: .main)))
         if due.isEmpty { return }
         let now = nowMillis()
         if now - epoch.startMillis < Self.day {
@@ -234,7 +273,7 @@ public final class PayEngine: Sendable {
         }
         for start in stride(from: 0, to: due.count, by: PayFundCodec.maxItems) {
           if start > 0 { try await sleep(Self.frameGap) }
-          guard canFund, PayEpoch(unixMillis: nowMillis()) == epoch else { return }
+          guard canFund, month == epoch else { return }
           await funder.mark(
             Array(due[start..<min(start + PayFundCodec.maxItems, due.count)]), epoch: epoch,
             on: .main)
@@ -249,8 +288,12 @@ public final class PayEngine: Sendable {
 
   private var canFund: Bool { currentSession()?.features.contains(.pay) == true }
 
-  private func spareTokens(_ epoch: PayEpoch) async throws -> Int {
-    max(0, try await store.freeCount(epoch: epoch.id) - Self.chatReserve)
+  private func socket(of chat: PayActiveChat) async throws -> MarkSocket {
+    try await renewal?.dueAt(chat.own) == nil ? .main : .mailbox(chat.own)
+  }
+
+  private func spareTokens(_ epoch: PayEpoch, on socket: MarkSocket) async throws -> Int {
+    max(0, try await store.freeCount(epoch: epoch.id, on: socket) - Self.chatReserve)
   }
 
   private func unmarked(_ dids: [String], _ epoch: PayEpoch) async throws -> [String] {
@@ -263,39 +306,64 @@ public final class PayEngine: Sendable {
     return missing
   }
 
-  /// `markChats` for the one chat of a mailbox, on its own link: at a random time of its own within
-  /// `mailboxSpread`, so two mailboxes are not marked together. `renewing` is the last week of a
-  /// month, when the one time the row keeps is that of the renewal.
-  private func markMailboxChat(
-    _ mailboxDid: String, _ renewal: PayMailboxRenewal, renewing: Bool
-  ) async throws {
-    let now = nowMillis()
-    let epoch = PayEpoch(unixMillis: now)
-    guard let kept = try await renewal.dueAt(mailboxDid), try await spareTokens(epoch) > 0,
+  /// `markChats` for the one chat of a mailbox, on its own link, at a random time of its own that is
+  /// drawn once a month and kept under a key of its own (`PayStore.catchUpAt`). When the link is down
+  /// at that time nothing is dialled: the first link up after it marks at once.
+  ///
+  /// The time is within `mailboxSpread` in the first week of a month, when the mailboxes of everybody
+  /// catch up. After it, or once a batch has arrived in the month, only this person's do, so theirs
+  /// are spread over a week, and from the end of the batch's hold on.
+  private func markMailboxChat(_ mailboxDid: String, _ renewal: PayMailboxRenewal) async throws {
+    let epoch = month
+    let socket = MarkSocket.mailbox(mailboxDid)
+    guard try await renewal.dueAt(mailboxDid) != nil,
+      try await spareTokens(epoch, on: socket) > 0,
       let chat = try await chats(epoch.previous.startMillis).first(where: { $0.own == mailboxDid }),
-      case let missing = try await unmarked(chat.peers + [mailboxDid], epoch), !missing.isEmpty
+      try await !unmarked(chat.peers + [mailboxDid], epoch).isEmpty
     else { return }
-    // A time drawn by an earlier link of this month stands. One drawn by last month's renewal has
-    // passed for every mailbox at once when the month turns
-    var due = kept
-    if renewing || due < epoch.startMillis {
-      due = now + jitter(0...(Self.mailboxSpread - 1))
-      if !renewing { try await renewal.setDue(mailboxDid, due) }
+    let now = nowMillis()
+    let due: Int64
+    if let kept = try await store.catchUpAt(mailbox: mailboxDid, epoch: epoch.id) {
+      due = kept
+    } else {
+      due = drawCatchUp(epoch, now: now)
+      try await store.setCatchUpAt(due, mailbox: mailboxDid, epoch: epoch.id)
     }
+    guard due - now <= Self.mailboxSpread else { return }
     if due > now { try await sleep(.milliseconds(due - now)) }
-    guard renewal.isUp(mailboxDid) else { return }
-    await funder.mark(missing, epoch: epoch, on: .mailbox(mailboxDid))
+    guard renewal.isUp(mailboxDid), month == epoch else { return }
+    await funder.mark(
+      try await unmarked(chat.peers + [mailboxDid], epoch), epoch: epoch, on: socket)
+  }
+
+  private func drawCatchUp(_ epoch: PayEpoch, now: Int64) -> Int64 {
+    let start = epoch.startMillis
+    let alone = now - start > PayEpoch.earlyMillis || hold.startedSince(start)
+    let from = now + hold.left
+    let spread =
+      alone ? min(PayEpoch.earlyMillis, epoch.next.startMillis - from) : Self.mailboxSpread
+    return from + jitter(0...(max(spread, 1) - 1))
+  }
+
+  /// The marks of `current` on `socket` that the next month has not and that a chat with traffic in
+  /// `current` still uses, the most recent chat first.
+  private func marksToRenew(_ current: PayEpoch, on socket: MarkSocket) async throws -> [PayMark] {
+    var dids: [String] = []
+    for chat in try await chats(current.startMillis) {
+      if try await self.socket(of: chat) == socket { dids += [chat.own] + chat.peers }
+    }
+    return try await funder.toRenew(from: current, to: current.next, dids: dids, on: socket)
   }
 
   private func issueAndRenew(immediate: Bool) async {
     // A session without `pay` says payment is off
     if let session = currentSession() { enforce.set(session.pay?.enforce == true) }
-    guard !lapse.isLapsed, let session = currentSession(), session.features.contains(.pay)
-    else { return }
+    guard canFund else { return }
     do {
       let now = nowMillis()
-      let window = session.pay.flatMap { PayWindow(epoch: $0.epoch, nextFrom: $0.nextFrom) }
+      let window = window
       let current = window?.epoch ?? PayEpoch(unixMillis: now)
+      if lapse.isLapsed, try await !liftLapse(current, now: now) { return }
       try await store.purge(before: current.id)
       let batched = epochs(try await store.epochsWithBatch())
       let pending = epochs(Set(try await store.pending().map(\.epoch)))
@@ -336,6 +404,8 @@ public final class PayEngine: Sendable {
         }
       }
       if !immediate {
+        // The renewal may wait for hours, and the linked devices do not
+        await giveToDevices()
         try await renewFunding(current: current, window: window, now: nowMillis(), steps: steps)
       }
     } catch is CancellationError {
@@ -345,16 +415,38 @@ public final class PayEngine: Sendable {
     }
   }
 
+  /// Ends a lapse when the wallet has the month's tokens after all, or when a purchase or a code kept
+  /// here is paid again and the issuer signs for it. Neither tells the app when it comes back, so the
+  /// issuer is asked about them, once a day.
+  private func liftLapse(_ epoch: PayEpoch, now: Int64) async throws -> Bool {
+    if try await store.tokenCount(epoch: epoch.id) == 0 {
+      // More than a day away is a clock that was set back
+      let held = notBefore.waitMillis(key: Self.lapseAskedKey, delayMillis: 0, now: now)
+      guard await devices.isMain(), !(1...Self.day).contains(held) else { return false }
+      switch try await issue(epoch: epoch, lapsed: true) {
+      case .issued: catchUp()
+      case .noCredential, nil: return false
+      case .lapsed, .later, .notYet, .alreadyIssued, .retry:
+        notBefore.hold(key: Self.lapseAskedKey, untilMillis: now + Self.day)
+        return false
+      }
+    }
+    lapse.set(false)
+    return true
+  }
+
   /// One run of the issuer under the issue lock, and again after the wait a rate limit asks for,
   /// which is slept with the lock free. Nil when `skippingBatched` and the epoch holds a batch by
   /// the time the lock is taken.
-  private func issue(epoch: PayEpoch, only: PayCredential? = nil, skippingBatched: Bool = false)
-    async throws -> PayIssuer.Outcome?
-  {
+  private func issue(
+    epoch: PayEpoch, only: PayCredential? = nil, lapsed: Bool = false, skippingBatched: Bool = false
+  ) async throws -> PayIssuer.Outcome? {
     for attempt in 0..<PayIssuer.rateLimitedTries {
       let outcome = try await issueLock.withLock { () -> PayIssuer.Outcome? in
         if skippingBatched, try await store.epochsWithBatch().contains(epoch.id) { return nil }
-        return try await issuer.issue(epoch: epoch, only: only)
+        let outcome = try await issuer.issue(epoch: epoch, only: only, lapsed: lapsed)
+        if outcome == .issued { hold.start(jitter: jitter) }
+        return outcome
       }
       guard case .retry(let seconds) = outcome else { return outcome }
       if attempt < PayIssuer.rateLimitedTries - 1 { try await sleep(.seconds(seconds)) }
@@ -376,7 +468,7 @@ public final class PayEngine: Sendable {
     if linked.isEmpty { return }
     do {
       try await giveLock.withLock {
-        let current = PayEpoch(unixMillis: nowMillis())
+        let current = month
         for epoch in [current, current.next] {
           let need = TokenShares.need(markedDids: try await store.markedDidCount(epoch: epoch.id))
           let alreadyGiven = linked.reduce(0) { $0 + given.count(device: $1, epoch: epoch.id) }
@@ -407,9 +499,11 @@ public final class PayEngine: Sendable {
   /// and the chats that waited for a token try again.
   public func take(_ tokens: GivenTokens) async {
     guard !(await devices.isMain()) else { return }
-    let current = PayEpoch(unixMillis: nowMillis())
+    let current = month
     guard [current.id, current.next.id].contains(tokens.epoch) else { return }
     do {
+      // The first of a month follow a purchase as closely as a batch does
+      if try await store.tokenCount(epoch: tokens.epoch) == 0 { hold.start(jitter: jitter) }
       try await store.addTokens(epoch: tokens.epoch, tokens: tokens.tokens)
     } catch {
       log.warning("Given tokens were not kept (\(errorTypeName(error)))")
@@ -419,33 +513,17 @@ public final class PayEngine: Sendable {
     await tokensTaken()
   }
 
-  /// The marks of `mailboxDid` are put on the next month, once its link is up for another reason
-  /// and a due time of its own has passed: drawn at random over what is left of the 7 days before
-  /// the month turns, and kept on the mailbox's row. The funder never wakes a link, so the
-  /// mailboxes are not dialled one after the other for their marks. A link that went down meanwhile
-  /// leaves the marks for its next time up.
+  /// Called when the link of `mailboxDid` has just come up. First the renewal of its marks for the next
+  /// month, once a due time of its own has passed: drawn at random in the 7 days before the month
+  /// turns, and kept on the mailbox's row; a link that comes up before it waits for its next time up.
+  /// Then the marks its chat still lacks this month, which may wait and so never hold the renewal back.
+  /// No link is woken for either, so the mailboxes are not dialled one after the other for their marks.
+  /// The caller cancels the call before for the same mailbox.
   public func renewMailbox(_ mailboxDid: String) async {
-    guard !lapse.isLapsed, let renewal, renewal.isUp(mailboxDid), let session = currentSession(),
-      session.features.contains(.pay)
-    else { return }
+    guard !lapse.isLapsed, let renewal, renewal.isUp(mailboxDid), canFund else { return }
     do {
-      let now = nowMillis()
-      let window = session.pay.flatMap { PayWindow(epoch: $0.epoch, nextFrom: $0.nextFrom) }
-      let current = window?.epoch ?? PayEpoch(unixMillis: now)
-      let opens = PayIssuePlanner.nextOpensMillis(window: window, current: current)
-      let closes = current.next.startMillis
-      try await markMailboxChat(mailboxDid, renewal, renewing: now >= opens)
-      guard now >= opens, now < closes, var due = try await renewal.dueAt(mailboxDid) else {
-        return
-      }
-      if due < opens {
-        due = now + jitter(0...(closes - now - 1))
-        try await renewal.setDue(mailboxDid, due)
-      }
-      if due > now { try await sleep(.milliseconds(due - now)) }
-      guard renewal.isUp(mailboxDid) else { return }
-      _ = await funder.renew(
-        from: current, to: current.next, mailboxes: [mailboxDid], includeMain: false)
+      try await renewMarks(of: mailboxDid, renewal)
+      try await markMailboxChat(mailboxDid, renewal)
     } catch is CancellationError {
       return
     } catch {
@@ -453,21 +531,48 @@ public final class PayEngine: Sendable {
     }
   }
 
-  /// From the day the next month's tokens are taken, puts the marks of this month on the next one,
-  /// after the wait of a renewal unless the batch of the next month was just asked for after one.
+  private func renewMarks(of mailboxDid: String, _ renewal: PayMailboxRenewal) async throws {
+    let now = nowMillis()
+    let window = window
+    let current = window?.epoch ?? PayEpoch(unixMillis: now)
+    let opens = PayIssuePlanner.nextOpensMillis(window: window, current: current)
+    let closes = current.next.startMillis
+    guard now >= opens, now < closes, hold.left == 0,
+      try await store.tokenCount(epoch: current.next.id) > 0,
+      var due = try await renewal.dueAt(mailboxDid),
+      case let marks = try await marksToRenew(current, on: .mailbox(mailboxDid)), !marks.isEmpty
+    else { return }
+    if due < opens {
+      due = opens + jitter(0...(closes - opens - 1))
+      try await renewal.setDue(mailboxDid, due)
+    }
+    if now >= due {
+      _ = await funder.renew(marks, to: current.next, on: .mailbox(mailboxDid))
+    }
+  }
+
+  /// From the day the next month's tokens are taken, puts the marks of this month that chats still use
+  /// on the next one, after the hold of a batch and the wait of a renewal unless the batch of the next
+  /// month was just asked for after one.
   private func renewFunding(
     current: PayEpoch, window: PayWindow?, now: Int64, steps: [PayIssueStep]
   ) async throws {
-    guard now >= PayIssuePlanner.nextOpensMillis(window: window, current: current) else { return }
+    guard now >= PayIssuePlanner.nextOpensMillis(window: window, current: current),
+      try await store.tokenCount(epoch: current.next.id) > 0
+    else { return }
+    _ = try await awaitHold()
     // A phone restored from a backup has none of this month's marks to renew until its chats are
     // asked for
     await markChats()
+    if try await marksToRenew(current, on: .main).isEmpty { return }
     let delay = PayIssuePlanner.renewalFundingDelay(
       jitter: jitter,
       alreadyWaited: steps.contains { $0.epoch == current.next && $0.delayMillis > 0 })
     let key = "fund-" + current.next.id
-    try await sleep(.milliseconds(notBefore.waitMillis(key: key, delayMillis: delay, now: now)))
-    if await funder.renew(from: current, to: current.next) == .funded {
+    try await sleep(
+      .milliseconds(notBefore.waitMillis(key: key, delayMillis: delay, now: nowMillis())))
+    let marks = try await marksToRenew(current, on: .main)
+    if await funder.renew(marks, to: current.next, on: .main) == .funded {
       notBefore.clear(key: key)
     }
   }
@@ -484,6 +589,8 @@ public final class PayEngine: Sendable {
   /// The mediator takes 10 `fund` frames a minute; the rest are left to the messages of that minute.
   static let frameGap = Duration.seconds(10)
   private static let day = Int64(24 * 60 * 60 * 1000)
+  private static let minute = Int64(60 * 1000)
+  private static let lapseAskedKey = "lapse-asked"
 
   private static func unpaidKey(_ epoch: PayEpoch) -> String { "unpaid-" + epoch.id }
 }

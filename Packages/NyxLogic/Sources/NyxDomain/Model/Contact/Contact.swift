@@ -34,14 +34,23 @@ public enum ContactFilter: String, Sendable, Hashable, CaseIterable {
 /// Someone recently contacted, as search lists them.
 public struct RecentContact: Sendable, Hashable {
   public var userId: String
+  /// What colours their generated avatar: the id of the direct chat with the person, else how they look in the group they were found in.
+  public var conversationId: String
   public var displayName: String
   public var avatarUrl: String?
   public var lastContactedAt: Int64
+  /// The picture the chat list draws for them: their direct chat's, or the one their member row shows in the group they were found in.
+  public var picture: AttachmentImageRef?
 
-  public init(userId: String, displayName: String, avatarUrl: String?, lastContactedAt: Int64) {
+  public init(
+    userId: String, conversationId: String, displayName: String, avatarUrl: String?,
+    lastContactedAt: Int64, picture: AttachmentImageRef? = nil
+  ) {
     self.userId = userId
+    self.conversationId = conversationId
     self.displayName = displayName
     self.avatarUrl = avatarUrl
     self.lastContactedAt = lastContactedAt
+    self.picture = picture
   }
 }
