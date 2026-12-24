@@ -34,7 +34,7 @@ struct ReadvertiseClosingAndWakeTests {
   static let nonce = "nxOV5L-Q5IU1RQVVwZqaVg"
   static let connectionID = 5
   static let now: Int64 = 1_700_000_000_000
-  static let agedOutAt = now - AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds - 60_000
+  static let agedOutAt = now - AppConstants.Invite.pendingRequestTTL.wholeMilliseconds - 60_000
 
   let storage: TestDatabase
   let correlator = ControlCorrelator()

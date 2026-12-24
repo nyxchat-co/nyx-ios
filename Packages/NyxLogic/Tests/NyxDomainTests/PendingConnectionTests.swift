@@ -3,10 +3,11 @@ import Testing
 
 @testable import NyxDomain
 
-/// `PendingConnection`: the QR code's TTL, the longer life of a recorded accept, and the sender a
+/// `PendingConnection`: how long a QR code can be answered and accepted, the longer life of a recorded accept, and the sender a
 /// recorded accept binds the nonce to.
 struct PendingConnectionTests {
-  private static let qrTTL: Int64 = 24 * 60 * 60 * 1_000
+  private static let day: Int64 = 24 * 60 * 60 * 1_000
+  private static let requestTTL: Int64 = 8 * day
   private static let acceptTTL: Int64 = 30 * 24 * 60 * 60 * 1_000
   private static let createdAt: Int64 = 1_700_000_000_000
 
@@ -27,24 +28,26 @@ struct PendingConnectionTests {
 
   @Test("should take its TTLs from the invite constants, in milliseconds")
   func ttls() {
-    #expect(AppConstants.Invite.pendingConnectionTTL.milliseconds == Self.qrTTL)
+    #expect(AppConstants.Invite.pendingConnectionTTL.milliseconds == Self.day)
+    #expect(AppConstants.Invite.pendingRequestTTL.milliseconds == Self.requestTTL)
     #expect(AppConstants.Invite.unconfirmedAcceptTTL.milliseconds == Self.acceptTTL)
   }
 
-  @Test("should expire a QR code only once more than its TTL has passed")
+  @Test("should answer a QR code while its key lives and accept its request for eight days")
   func qrExpiry() {
     let connection = pending()
 
+    #expect(connection.answeredUntil == Self.createdAt + 26 * 60 * 60 * 1_000)
     #expect(!connection.isExpired(now: Self.createdAt))
-    #expect(!connection.isExpired(now: Self.createdAt + Self.qrTTL))
-    #expect(connection.isExpired(now: Self.createdAt + Self.qrTTL + 1))
-    #expect(connection.isLive(now: Self.createdAt + Self.qrTTL))
-    #expect(!connection.isLive(now: Self.createdAt + Self.qrTTL + 1))
+    #expect(!connection.isExpired(now: Self.createdAt + Self.requestTTL))
+    #expect(connection.isExpired(now: Self.createdAt + Self.requestTTL + 1))
+    #expect(connection.isLive(now: Self.createdAt + Self.requestTTL))
+    #expect(!connection.isLive(now: Self.createdAt + Self.requestTTL + 1))
   }
 
   @Test("should keep a recorded accept live for its own TTL from when it was recorded")
   func acceptLife() {
-    let acceptedAt = Self.createdAt + Self.qrTTL
+    let acceptedAt = Self.createdAt + Self.requestTTL
     let connection = pending(acceptedSenderDid: "did:bob", acceptedAt: acceptedAt)
 
     #expect(connection.hasLiveAccept(now: acceptedAt + Self.acceptTTL))
@@ -67,16 +70,16 @@ struct PendingConnectionTests {
     #expect(!pending(acceptedAt: Self.createdAt).hasLiveAccept(now: Self.createdAt))
   }
 
-  @Test("should let the accepted sender finish past the QR code's TTL, and nobody else")
+  @Test("should let the accepted sender finish past the record's own time, and nobody else")
   func expiredFor() {
     let connection = pending(acceptedSenderDid: "did:bob", acceptedAt: Self.createdAt)
-    let pastQR = Self.createdAt + Self.qrTTL + 1
+    let pastRecord = Self.createdAt + Self.requestTTL + 1
 
-    #expect(!connection.isExpiredFor("did:bob", now: pastQR))
-    #expect(connection.isExpiredFor("did:carol", now: pastQR))
+    #expect(!connection.isExpiredFor("did:bob", now: pastRecord))
+    #expect(connection.isExpiredFor("did:carol", now: pastRecord))
     #expect(!connection.isExpiredFor("did:carol", now: Self.createdAt))
     #expect(connection.isExpiredFor("did:bob", now: Self.createdAt + Self.acceptTTL + 1))
-    #expect(pending().isExpiredFor("did:bob", now: pastQR))
+    #expect(pending().isExpiredFor("did:bob", now: pastRecord))
     #expect(!pending().isExpiredFor("did:bob", now: Self.createdAt))
   }
 

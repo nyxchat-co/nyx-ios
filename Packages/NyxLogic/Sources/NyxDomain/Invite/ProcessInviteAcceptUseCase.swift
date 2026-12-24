@@ -19,9 +19,9 @@ import NyxProtocol
 /// (`ContactVerificationRepository.activateScan(conversationId:shown:pair:)`). The other PENDING rows for the same peer are removed: the inviter answers one scan per
 /// code (it refuses every other scan once an accept is recorded, and burns the nonce when the accept
 /// commits), so they can never go live, and left in place they would keep their DIDs advertised to
-/// the mediator for 24 h. A message is filed by its `from` alone, so one of the peer's messages
-/// that arrived before this accept may sit in such a row; it moves to the row that went live
-/// rather than being deleted with the other. Each row is removed only if it is still PENDING when
+/// the mediator until the wait for an accept ends. A message is filed by its `from` alone, so one
+/// of the peer's messages that arrived before this accept may sit in such a row; it moves to the
+/// row that went live rather than being deleted with the other. Each row is removed only if it is still PENDING when
 /// the delete runs, so an accept can never remove a row that is ACTIVE.
 ///
 /// Known limitation: the `delivered` receipt for such a message is not recovered. The receipt goes

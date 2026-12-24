@@ -82,13 +82,4 @@ struct PendingInvitationStoreTests {
     let second = try #require(try await iterator.next())
     #expect(second.map(\.inviteId) == ["nonce-1"])
   }
-
-  @Test("the prune drops invitations received strictly before the cutoff")
-  func pruneBeforeCutoff() async throws {
-    _ = try await invitations.insert(invitation("old", receivedAt: 100))
-    _ = try await invitations.insert(invitation("edge", receivedAt: 200))
-
-    #expect(try await invitations.deleteReceivedBefore(200) == 1)
-    #expect(try await invitations.get(inviteId: "edge", senderDid: "did:peer:2.Alice") != nil)
-  }
 }

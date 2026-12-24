@@ -104,6 +104,9 @@ public final class AccountLinks: WhistleWire, WhistleSession, WhistleControl, Se
     return stream
   }
 
+  /// The mailboxes whose links close because nothing more came on them, from now on.
+  public func quietMailboxes() -> AsyncStream<QuietMailbox> { mailboxes.quiet() }
+
   public func holdFor(_ whistleDid: String, duration: Duration) {
     whistles.holdFor(whistleDid, duration: duration)
   }

@@ -71,7 +71,8 @@ public struct ProcessIncomingInvitationUseCase: Sendable {
       log.info("[RECEIVER] INVITE message detected")
 
       switch try parseInvitation(messageJson) {
-      case .success(let invitation): return try await validate(invitation)
+      case .success(let invitation):
+        return try await validate(invitation, receivedAt: InboundReceivedAt.of(messageJson))
       case let parsed: return parsed
       }
     } catch let cancellation as CancellationError {
@@ -89,7 +90,13 @@ public struct ProcessIncomingInvitationUseCase: Sendable {
 
   /// Matches a parsed invitation against the pending connection this device created when it
   /// generated the QR code that carries `ConnectionInvitation.inviteId` as its nonce.
-  private func validate(_ invitation: ConnectionInvitation) async throws -> Result {
+  ///
+  /// This device may see the INVITE days after it was sent, so the code's lifetime is judged by
+  /// `receivedAt`, when the mediator took the frame. The sender cannot set that time. A frame that
+  /// carries none counts as sent now.
+  private func validate(_ invitation: ConnectionInvitation, receivedAt: Int64?) async throws
+    -> Result
+  {
     guard let pending = try await inviteRepository.findPendingConnection(nonce: invitation.inviteId)
     else {
       log.warning("[RECEIVER] INVITE dropped - no pending connection for this nonce")
@@ -103,7 +110,8 @@ public struct ProcessIncomingInvitationUseCase: Sendable {
       return .rejected(reason: .didMismatch)
     }
 
-    if pending.isExpired(now: clock.currentTimeMillis) {
+    let now = clock.currentTimeMillis
+    if pending.isExpired(now: now) || (receivedAt ?? now) > pending.answeredUntil {
       log.warning("[RECEIVER] INVITE dropped - pending connection expired")
       return .rejected(reason: .expired)
     }
