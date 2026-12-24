@@ -166,31 +166,6 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
     }
   }
 
-  /// Replays once what is owed from the mailbox `did`, whose link has just come up, and nothing owed
-  /// from another DID of ours. It charges no budget: a mailbox link comes up a few times a day.
-  ///
-  /// - Throws: `CancellationError` only.
-  public func fromMailbox(_ did: String) async throws {
-    do {
-      for groupId in try await groupRepository.getGroupsWithPendingRoster() {
-        _ = await groupRepository.resendPendingRoster(groupId: groupId, from: did)
-      }
-      for groupId in try await groupRepository.getGroupsWithPendingInviteAnswer() {
-        _ = await groupRepository.resendPendingInviteAnswer(groupId: groupId, from: did)
-      }
-      for groupId in try await groupRepository.getGroupsWithPendingRemove() {
-        _ = await groupRepository.resendPendingRemove(groupId: groupId, from: did)
-      }
-      for groupId in try await groupRepository.getGroupsWithPendingLeave() {
-        _ = await groupRepository.resendPendingLeave(groupId: groupId, from: did)
-      }
-    } catch let cancellation as CancellationError {
-      throw cancellation
-    } catch {
-      log.warning("The group outbox of a mailbox was not replayed: \(errorTypeName(error))")
-    }
-  }
-
   private func sweep() async throws -> Summary {
     let summary = try await replayQueues()
     try await deleteKeysOfEndedMemberships()
@@ -259,6 +234,31 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
     try Task.checkCancellation()
     if let failure = result.failure {
       log.warning("Deleting the keys of ended memberships failed: \(errorTypeName(failure))")
+    }
+  }
+
+  /// Replays once what is owed from the mailbox `did`, whose link has just come up, and nothing owed
+  /// from another DID of ours. It charges no budget: a mailbox link comes up a few times a day.
+  ///
+  /// - Throws: `CancellationError` only.
+  public func fromMailbox(_ did: String) async throws {
+    do {
+      for groupId in try await groupRepository.getGroupsWithPendingRoster() {
+        _ = await groupRepository.resendPendingRoster(groupId: groupId, from: did)
+      }
+      for groupId in try await groupRepository.getGroupsWithPendingInviteAnswer() {
+        _ = await groupRepository.resendPendingInviteAnswer(groupId: groupId, from: did)
+      }
+      for groupId in try await groupRepository.getGroupsWithPendingRemove() {
+        _ = await groupRepository.resendPendingRemove(groupId: groupId, from: did)
+      }
+      for groupId in try await groupRepository.getGroupsWithPendingLeave() {
+        _ = await groupRepository.resendPendingLeave(groupId: groupId, from: did)
+      }
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      log.warning("The group outbox of a mailbox was not replayed: \(errorTypeName(error))")
     }
   }
 
