@@ -42,6 +42,26 @@ public struct GroupInviteStore: Sendable {
     }
   }
 
+  /// Follows a contact whose chat moved from `from` to `to`: the accepted invites that tie a group
+  /// member to the contact by `from` tie them by `to` instead, so the member keeps the chat, the
+  /// picture and the colour of the contact.
+  public func repointPairwise(from: String, to: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_invites SET invitee_pairwise_did = :to \
+          WHERE invitee_pairwise_did = :from AND accepter_group_did IS NOT NULL
+          """,
+        arguments: ["from": from, "to": to])
+      try db.execute(
+        sql: """
+          UPDATE incoming_group_invites SET inviter_pairwise_did = :to \
+          WHERE inviter_pairwise_did = :from AND status = 'ACCEPTED'
+          """,
+        arguments: ["from": from, "to": to])
+    }
+  }
+
   // MARK: - Outgoing invites (we sent)
 
   /// Inserts a new outgoing group invite, in place of any row with its id or its nonce (REPLACE).

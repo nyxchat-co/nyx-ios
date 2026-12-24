@@ -20,7 +20,7 @@ struct GroupMembersSheetLayoutTests {
 
     LayoutHost.layOut(
       BottomSheetModal(title: "Members", onDismiss: {}, scrolls: false) {
-        GroupMembersSheetContent(members: members, onAddMembersClick: {})
+        GroupMembersSheetContent(groupId: "group-1", members: members, onAddMembersClick: {})
           .reportsFrame("content", to: recorder)
       }
       .nyxTheme(),

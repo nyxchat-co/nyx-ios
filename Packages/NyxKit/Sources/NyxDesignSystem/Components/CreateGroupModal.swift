@@ -19,7 +19,7 @@ import SwiftUI
 /// gesture call `onCancel`. The app-wide modal host keeps the name, the picture, the progress and
 /// the error, as Android's `GlobalModalManager` does.
 public struct CreateGroupModal: View {
-  /// The initials seed when the name is blank, Android's literal.
+  /// The initials source when the name is blank, Android's literal.
   static let defaultSeed = "GR"
   /// White at 0.75: the placeholder and the subtitle.
   static let secondaryAlpha: Float = 0.75
@@ -36,6 +36,8 @@ public struct CreateGroupModal: View {
 
   @FocusState private var isFieldFocused: Bool
   @State private var isPickingPhoto = false
+  /// The group has no id yet, so its colour comes from one this view makes for itself.
+  @State private var avatarSeed = UUID().uuidString
   @State private var photo: PhotosPickerItem?
   @Environment(\.nyxTheme) private var theme
 
@@ -118,7 +120,8 @@ public struct CreateGroupModal: View {
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem)
       } else {
         AvatarImage(
-          seed: KotlinText.isBlank(groupName) ? Self.defaultSeed : groupName,
+          name: KotlinText.isBlank(groupName) ? Self.defaultSeed : groupName,
+          seed: avatarSeed,
           pictureData: picture,
           size: NyxDimensions.avatarSizeLarge,
           cornerRadius: NyxDimensions.avatarCornerRadiusListItem)

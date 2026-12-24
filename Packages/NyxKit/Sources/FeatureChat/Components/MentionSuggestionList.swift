@@ -28,7 +28,8 @@ struct MentionSuggestionList: View {
           onToggle: { onPick(member) }
         ) {
           AvatarImage(
-            seed: member.name, imageURL: nil, size: NyxDimensions.avatarSizeListItem,
+            name: member.name, seed: member.avatarSeed, imageURL: nil,
+            size: NyxDimensions.avatarSizeListItem,
             contentDescription: nil)
         }
       }

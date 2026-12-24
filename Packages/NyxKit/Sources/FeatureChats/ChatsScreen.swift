@@ -588,7 +588,9 @@ enum ChatsPreview {
     state: ChatsPreview.state {
       $0.isSearchActive = true
       $0.recentContacts = [
-        RecentContact(userId: "ana", displayName: "Ana Marić", avatarUrl: nil, lastContactedAt: 0)
+        RecentContact(
+          userId: "ana", conversationId: "chat-ana", displayName: "Ana Marić", avatarUrl: nil,
+          lastContactedAt: 0)
       ]
     },
     bottomContentPadding: NyxDimensions.bottomNavHeight, actions: ChatsActions()

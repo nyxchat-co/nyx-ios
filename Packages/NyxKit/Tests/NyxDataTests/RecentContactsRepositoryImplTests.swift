@@ -49,6 +49,33 @@ struct RecentContactsRepositoryImplTests {
     #expect(found.isEmpty)
   }
 
+  @Test("a person found in a group looks as in the member list, the chat's picture and colour once")
+  func peopleSearchLooks() async throws {
+    let picture = AttachmentImageRef.avatar(of: "chat-ana", rev: 5)
+    let seeded = RecentContactsRepositoryImpl(
+      conversationStore: database.conversations,
+      memberLooks: {
+        $0 == "g-1" ? ["did:key:zAnaGroup": MemberLook(seed: "chat-ana", picture: picture)] : [:]
+      })
+    var directAna = direct("chat-ana", Self.ana, timestamp: 100)
+    directAna.hasAvatar = true
+    directAna.avatarRev = 5
+    try await database.insert(
+      directAna,
+      conversationRecord(
+        id: "g-1", type: .group,
+        participants: [
+          Self.me, participant("did:key:zAnaGroup", "Ana", isCurrentUser: false), Self.carol,
+        ], timestamp: 500))
+
+    let found = try #require(try await first(seeded.searchPeople(query: "a", limit: 10)))
+
+    #expect(found.map(\.displayName) == ["Ana", "Carol"])  // once, as the group first has her
+    #expect(found.map(\.conversationId) == ["chat-ana", "did:key:zCarol"])
+    #expect(found[0].picture == picture)
+    #expect(found[1].picture == nil)
+  }
+
   // MARK: getRecentContacts
 
   @Test("the other participant of each direct conversation, the most recent first")
@@ -65,9 +92,11 @@ struct RecentContactsRepositoryImplTests {
     #expect(
       contacts == [
         RecentContact(
-          userId: "did:key:zAna", displayName: "Ana", avatarUrl: nil, lastContactedAt: 300),
+          userId: "did:key:zAna", conversationId: "c-ana",
+          displayName: "Ana", avatarUrl: nil, lastContactedAt: 300),
         RecentContact(
-          userId: "did:key:zBob", displayName: "Bob", avatarUrl: nil, lastContactedAt: 100),
+          userId: "did:key:zBob", conversationId: "c-bob",
+          displayName: "Bob", avatarUrl: nil, lastContactedAt: 100),
       ])
   }
 
@@ -171,7 +200,7 @@ struct RecentContactsRepositoryImplTests {
     let found = try #require(try await first(repository.searchPeople(query: "A", limit: 10)))
 
     // Ana where she first stands, in the group, at its timestamp; "Me" is never matched
-    #expect(found.map(\.displayName) == ["Ana", "Carol"])
+    #expect(found.map(\.displayName) == ["Ana", "Carol"])  // once, as the group first has her
     #expect(found.map(\.lastContactedAt) == [500, 500])
     #expect(try await first(repository.searchPeople(query: "me", limit: 10)) == [])
   }
