@@ -141,6 +141,10 @@ public final class FakeControlOutboxRepository: ControlOutboxRepository {
   public func flush() async throws -> ControlFlushSummary {
     try await record(.flush, \.flush)()
   }
+
+  public func flush(from ourDid: String) async throws -> ControlFlushSummary {
+    try await record(.flush, \.flush)()
+  }
 }
 
 /// An in-memory `MessageControlRepository`, recorded and stubbed as `FakeControlOutboxRepository`.

@@ -61,13 +61,11 @@ extension InviteRepositoryImpl {
 
   public func waitingInviteDids() async throws -> [String] {
     let now = clock.currentTimeMillis
-    let requested = Set(try await pendingInvitationStore.getAll().map(\.inviteId))
     var dids: [String] = []
     for entry in try await possiblyLiveIndexEntries(now: now, .onDemand) {
       guard case .success(let record) = try await readPendingConnection(entry.nonce, .onDemand),
         let pending = record, pending.acceptedSenderDid == nil,
-        now - pending.createdAt > AppConstants.Invite.inviteKeyTTL.wholeMilliseconds,
-        now > pending.answeredUntil || requested.contains(pending.nonce)
+        now - pending.createdAt > AppConstants.Invite.inviteKeyTTL.wholeMilliseconds
       else { continue }
       dids.append(pending.myPairwiseDid)
     }

@@ -138,6 +138,10 @@ public protocol ControlOutboxRepository: Sendable {
   /// `flush()` as the connection comes up: what is owed to the account's other devices goes after
   /// the peers' frames. Any other pass leaves that to the frames the person writes.
   func flushAtConnect() async throws -> ControlFlushSummary
+
+  /// Sends what is owed from the mailbox `ourDid`, whose link has just come up, and nothing of a chat
+  /// that speaks from another DID.
+  func flush(from ourDid: String) async throws -> ControlFlushSummary
 }
 
 extension ControlOutboxRepository {

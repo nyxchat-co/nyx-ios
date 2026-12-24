@@ -116,6 +116,8 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
 
   public func waitingReceiveDids(olderThan age: Duration) async throws -> [String] { waitingDids }
 
+  public func scansEndAt() async throws -> [Int64] { [] }
+
   public func agedOutPendingDids() async throws -> [String] {
     state.withLock { state in
       state.agedOutReads += 1

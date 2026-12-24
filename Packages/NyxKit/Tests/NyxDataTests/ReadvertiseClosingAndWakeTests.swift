@@ -224,6 +224,8 @@ final class CountingRoutingRepository: MediatorRoutingRepository {
     try await repository.waitingReceiveDids(olderThan: age)
   }
 
+  func scansEndAt() async throws -> [Int64] { try await repository.scansEndAt() }
+
   func agedOutPendingDids() async throws -> [String] {
     try await repository.agedOutPendingDids()
   }

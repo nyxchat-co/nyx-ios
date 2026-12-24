@@ -38,6 +38,13 @@ public final class FlushControlOutboxUseCase: Sendable {
     return summary
   }
 
+  /// The pass of the mailbox `did`, whose link has just come up: what is owed from it goes on that
+  /// link, and no sync item does.
+  @discardableResult
+  public func fromMailbox(_ did: String) async throws -> ControlFlushSummary {
+    try await run { try await $0.flush(from: did) }
+  }
+
   private func run(_ pass: (any ControlOutboxRepository) async throws -> ControlFlushSummary)
     async throws -> ControlFlushSummary
   {

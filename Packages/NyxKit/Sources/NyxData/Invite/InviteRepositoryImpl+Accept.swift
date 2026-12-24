@@ -74,6 +74,7 @@ extension InviteRepositoryImpl {
   /// first Navia read. One that Navia closed on after its conversation went ACTIVE is finished
   /// then without a second send.
   public func resumeUnconfirmedAccepts(
+    from mailboxDid: String? = nil,
     onCommitted: @escaping @Sendable (_ conversationId: String) -> Void
   ) async throws -> Int {
     // With the mode on the accepts of mailboxes go on their own links, so the main socket's state
@@ -86,7 +87,8 @@ extension InviteRepositoryImpl {
       var unconfirmed: [(nonce: String, pending: PendingConnection)] = []
       for entry in try await possiblyLiveIndexEntries(now: now, .openOnly) {
         guard case .success(let pending?) = try await readPendingConnection(entry.nonce, .openOnly),
-          pending.hasLiveAccept(now: now)
+          pending.hasLiveAccept(now: now),
+          mailboxDid.map({ KotlinText.equals($0, pending.myPairwiseDid) }) ?? true
         else { continue }
         unconfirmed.append((entry.nonce, pending))
       }

@@ -115,6 +115,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private struct State: Sendable {
     var running = false
     var requested = false
+    /// The mailboxes whose link came up since the last pass: it sends what is owed from them.
+    var mailboxes: Set<String> = []
     var releases = 0
     var released: [String: Int] = [:]
     var immediate: Set<CodeUnitKey> = []
@@ -124,6 +126,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var told: [CodeUnitKey: Int64] = [:]
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
+
+    var isAsked: Bool { requested || !mailboxes.isEmpty || !released.isEmpty }
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -812,6 +816,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return try await runPasses()
   }
 
+  public func flush(from ourDid: String) async throws -> ControlFlushSummary {
+    state.withLock { _ = $0.mailboxes.insert(ourDid) }
+    return try await runPasses()
+  }
+
   /// The pass at connect: what is owed to the other devices of the account goes after the peers'
   /// frames. A pass that an inbound frame or a session starts sends none of it.
   public func flushAtConnect() async throws -> ControlFlushSummary {
@@ -857,22 +866,25 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var dropped = 0
     var owed = 0
     while true {
-      let claimed = state.withLock { state -> (full: Bool, released: [String: Int])? in
+      let claimed = state.withLock {
+        state -> (full: Bool, mailboxes: Set<String>, released: [String: Int])? in
         // Nothing asked, or somebody else is running the pass and will see the request
-        if (!state.requested && state.released.isEmpty) || state.running { return nil }
-        let full = state.requested
+        if !state.isAsked || state.running { return nil }
+        let (full, mailboxes) = (state.requested, state.mailboxes)
         state.requested = false
+        state.mailboxes = []
         state.running = true
-        return (full, state.released)
+        return (full, mailboxes, state.released)
       }
       guard let claimed else { break }
       let pass: ControlFlushSummary
       do {
-        pass = try await runPass(full: claimed.full, released: claimed.released)
+        pass = try await runPass(
+          full: claimed.full, mailboxes: claimed.mailboxes, released: claimed.released)
       } catch {
         let waiting = state.withLock { state -> Bool in
           state.running = false
-          return state.requested || !state.released.isEmpty
+          return state.isAsked
         }
         // A request left while this pass ran has no runner now: a task of its own takes it
         if waiting { Task { [self] in _ = try? await runPasses() } }
@@ -886,7 +898,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return ControlFlushSummary(sent: sent, dropped: dropped, owed: owed)
   }
 
-  private func runPass(full: Bool, released: [String: Int]) async throws -> ControlFlushSummary {
+  private func runPass(full: Bool, mailboxes: Set<String>, released: [String: Int]) async throws
+    -> ControlFlushSummary
+  {
     let now = clock.currentTimeMillis
     defer {
       state.withLock { state in
@@ -904,16 +918,18 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     let deleteRows = queued.filter { KotlinText.equals($0.kind, ControlOutboxKind.delete.rawValue) }
     let chatDeleteRows = try await chatDeletes.getAll()
     var tally = Tally(owed: rows.count + deleteRows.count + chatDeleteRows.count)
+    var due = Set(queued.map(\.conversationId))
+    if !full { due = try await conversations(due, speakingFrom: mailboxes) }
 
     // A deleted chat's request first: nothing else for that chat is owed once it is gone
-    for row in chatDeleteRows where full {
+    for row in chatDeleteRows where full || mailboxes.contains(row.ourDid) {
       if !(try await flushChatDelete(row, now: now, tally: &tally)) { break }
     }
 
     // Deletes next: a message deleted for everyone should reach the peer before a lifetime change
     // does
     var deletes: [(key: CodeUnitKey, rows: [MessageControlOutboxRecord])] = []
-    for row in deleteRows {
+    for row in deleteRows where due.contains(row.conversationId) {
       let key = CodeUnitKey("\(row.conversationId)|\(row.recipientDid)")
       if let index = deletes.firstIndex(where: { $0.key == key }) {
         deletes[index].rows.append(row)
@@ -921,24 +937,25 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         deletes.append((key, [row]))
       }
     }
-    if !tally.held, full {
+    if !tally.held {
       for group in deletes {
         if !(try await flushDeletes(group.rows, now: now, tally: &tally)) { break }
       }
     }
     if !tally.held {
       for row in rows {
+        let isDue = due.contains(row.conversationId)
         if Self.quietKinds.contains(row.kind) {
-          let atOnce = full && state.withLock { $0.immediate.contains(keyOf(row)) }
+          let atOnce = isDue && state.withLock { $0.immediate.contains(keyOf(row)) }
           if released[row.recipientDid] == nil, !atOnce {
             // Held until a frame follows; one that has become moot is not held for ever
-            if full, try await frameFor(row) == nil {
+            if isDue, try await frameFor(row) == nil {
               tally.dropped += try await drop(row)
               tally.owed -= 1
             }
             continue
           }
-        } else if !full {
+        } else if !isDue {
           continue
         }
         if !(try await flushRow(row, now: now, tally: &tally)) { break }
@@ -1440,6 +1457,22 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       id: target.wireId, at: at, text: target.content, linkPreview: preview,
       mentions: MentionsCodec.decode(stored: target.mentions, text: target.content))
     return Frame(envelope: body.frame(from: party.ourDid, to: row.recipientDid), from: party.ourDid)
+  }
+
+  /// Those of `ids` whose control frames leave from one of `mailboxes`.
+  private func conversations(_ ids: Set<String>, speakingFrom mailboxes: Set<String>) async throws
+    -> Set<String>
+  {
+    if mailboxes.isEmpty { return [] }
+    var speaking: Set<String> = []
+    for id in ids {
+      guard let entity = try await conversationStore.getConversationById(id),
+        let party = try await partyOf(ConversationMapper.toDomainModel(entity)),
+        mailboxes.contains(party.ourDid)
+      else { continue }
+      speaking.insert(id)
+    }
+    return speaking
   }
 
   private struct Party {

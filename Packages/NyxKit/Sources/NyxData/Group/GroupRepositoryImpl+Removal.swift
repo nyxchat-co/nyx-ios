@@ -469,18 +469,24 @@ extension GroupRepositoryImpl {
     try await groupRemoveOutboxStore.getGroupsWithQueuedRemove()
   }
 
-  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await reportingCancellation { try await self.deliverRemove(groupId: groupId) }
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await reportingCancellation { try await self.deliverRemove(groupId: groupId, from: ourDid) }
   }
 
   /// Works through `groupId`'s remove outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  func deliverRemove(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+  func deliverRemove(groupId: String, from ourDid: String? = nil) async throws
+    -> AppResult<GroupFanOutResult>
+  {
     do {
       try Task.checkCancellation()
       return .success(
-        try await rosterLock.withLock { try await deliverQueuedRemove(groupId: groupId) })
+        try await rosterLock.withLock {
+          try await deliverQueuedRemove(groupId: groupId, from: ourDid)
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -497,11 +503,15 @@ extension GroupRepositoryImpl {
   /// its frame has been ACKed by the mediator. A second removal at a member who already applied one
   /// changes nothing there. A row a `GroupCatchUp` queued for later waits for its time, and one
   /// whose recipient is no longer a member goes unsent, unless it is the removed member's own.
-  private func deliverQueuedRemove(groupId: String) async throws -> GroupFanOutResult {
+  private func deliverQueuedRemove(groupId: String, from ourDid: String?) async throws
+    -> GroupFanOutResult
+  {
     let now = clock.currentTimeMillis
     var pending: [GroupRemoveOutboxRecord] = []
     for row in try await groupRemoveOutboxStore.getQueued(groupId: groupId)
-    where !GroupCatchUp.isForLater(row.queuedAt, now: now) {
+    where !GroupCatchUp.isForLater(row.queuedAt, now: now)
+      && (ourDid == nil || row.ourGroupDid == ourDid)
+    {
       if !KotlinText.equals(row.recipientDid, row.removedDid),
         try await groupMemberStore.getMember(groupId: groupId, groupDid: row.recipientDid)?.leftAt
           != nil

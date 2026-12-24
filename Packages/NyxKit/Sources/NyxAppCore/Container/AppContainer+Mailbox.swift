@@ -32,17 +32,15 @@ extension AppContainer {
   var dailyMainDial: DailyMainDial {
     single {
       DailyMainDial(
-        store: wakeTagStore, isMaximum: { [unowned self] in maximumAnonymity.isOn },
+        store: wakeTagStore,
+        isMaximum: { [unowned self] in maximumAnonymity.isLevelChosen && maximumAnonymity.isOn },
         isWanted: { [unowned self] in await session().mainSocketWantedUseCase() },
         settle: { [unowned self] in try? await webSocketInitializer.mainSocketDemandChanged() },
         isUp: { [unowned self] in
           (try? await webSocketRepository.awaitConnected(timeoutMs: $0.wholeMilliseconds)) ?? false
         },
-        isLate: { [unowned self] in
-          let age = AppConstants.Invite.pendingRequestTTL - AppConstants.Mailbox.mainDialLate
-          let late = try? await session().mediatorRoutingRepository.waitingReceiveDids(
-            olderThan: age)
-          return late?.isEmpty == false
+        scansEndAt: { [unowned self] in
+          (try? await session().mediatorRoutingRepository.scansEndAt()) ?? []
         })
     }
   }
@@ -64,6 +62,12 @@ extension AppContainer {
         closeOrphans: { [unowned self] in await session().closeOrphanMailboxes() },
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
+        replayOutbox: { [unowned self] did in
+          let session = session()
+          try? await session.resumeUnconfirmedInviteAcceptsUseCase(from: did)
+          try? await session.retryPendingGroupFramesUseCase.fromMailbox(did)
+          _ = try? await session.flushControlOutboxUseCase.fromMailbox(did)
+        },
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
             $0 == mailbox.did
@@ -272,8 +276,10 @@ final class MailboxMaintenance: WhistleSession {
   private let closeOrphans: @Sendable () async -> Void
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
+  private let replayOutbox: @Sendable (String) async -> Void
   private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
+  private let replays = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let wake: WakeSync
   private let follower: WakeGate
   private let demand: MainSocketDemand
@@ -292,10 +298,12 @@ final class MailboxMaintenance: WhistleSession {
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
+    replayOutbox: @escaping @Sendable (String) async -> Void,
     dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
     follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
+    self.replayOutbox = replayOutbox
     self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
@@ -327,6 +335,7 @@ final class MailboxMaintenance: WhistleSession {
         }
         firstAuthentication = false
         self?.renewMarksLater(of: did)
+        self?.replayOutboxLater(of: did)
         if let retry = self?.retryUnlinks { Task { await retry(did) } }
       }
     }
@@ -410,7 +419,18 @@ final class MailboxMaintenance: WhistleSession {
     }
   }
 
+  /// What the mailbox owes besides its messages goes on its link, in a task of its own, so no mailbox
+  /// waits for another.
+  private func replayOutboxLater(of did: String) {
+    let task = Task { [replayOutbox] in await replayOutbox(did) }
+    replays.withLock { $0.updateValue(task, forKey: did) }?.cancel()
+  }
+
   func onSessionClosed() async {
+    replays.withLock { tasks in
+      for task in tasks.values { task.cancel() }
+      tasks.removeAll()
+    }
     renewals.withLock { tasks in
       for task in tasks.values { task.cancel() }
       tasks.removeAll()

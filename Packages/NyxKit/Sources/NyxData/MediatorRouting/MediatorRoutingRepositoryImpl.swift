@@ -56,10 +56,19 @@ public final class MediatorRoutingRepositoryImpl: MediatorRoutingRepository {
   public func waitingReceiveDids(olderThan age: Duration) async throws -> [String] {
     let now = clock.currentTimeMillis
     return try await speakingAs(
-      try await directConversations()
-        .filter { $0.status == .pending && Self.canStillReceive($0, now: now) }
+      try await waitingScans(now: now)
         .filter { now - $0.createdAt > age.wholeMilliseconds }
         .compactMap(Self.ourDid))
+  }
+
+  public func scansEndAt() async throws -> [Int64] {
+    try await waitingScans(now: clock.currentTimeMillis)
+      .map { $0.createdAt + AppConstants.Invite.pendingRequestTTL.wholeMilliseconds }
+  }
+
+  private func waitingScans(now: Int64) async throws -> [Conversation] {
+    try await directConversations()
+      .filter { $0.status == .pending && Self.canStillReceive($0, now: now) }
   }
 
   /// The DIDs this install receives on for the conversation DIDs `roots`: the main device (and an

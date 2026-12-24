@@ -138,6 +138,7 @@ public final class FakeInviteRepository: InviteRepository {
   }
 
   public func resumeUnconfirmedAccepts(
+    from mailboxDid: String?,
     onCommitted: @escaping @Sendable (_ conversationId: String) -> Void
   ) async throws -> Int {
     try await state.record(.resumeUnconfirmedAccepts, \.resumeUnconfirmedAccepts)(onCommitted)

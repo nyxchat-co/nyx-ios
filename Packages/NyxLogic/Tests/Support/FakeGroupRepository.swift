@@ -392,6 +392,33 @@ public final class FakeGroupRepository: GroupRepository {
   }
 }
 
+/// The replays for one mailbox, recorded and answered like those for every DID.
+extension FakeGroupRepository {
+  public func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingRoster(groupId: groupId)
+  }
+
+  public func resendPendingInviteAnswer(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingInviteAnswer(groupId: groupId)
+  }
+
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingRemove(groupId: groupId)
+  }
+
+  public func resendPendingLeave(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await resendPendingLeave(groupId: groupId)
+  }
+}
+
 /// The failure an unstubbed `AppResult` member answers with.
 private func notStubbed<Value>(_ member: String) -> AppResult<Value> {
   .error(AppError.generalError(message: "\(member) is not stubbed"))

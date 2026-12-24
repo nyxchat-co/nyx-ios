@@ -167,6 +167,22 @@ struct GroupRepositoryImplRosterOutboxTests {
     #expect(try await queued() == [Self.bobGroupDID, Self.carolGroupDID])
   }
 
+  @Test("should replay for a mailbox only the rosters owed from it")
+  func replaysForOneMailbox() async throws {
+    try await givenGroupWith(("Bob", Self.bobGroupDID))
+    try await givenQueued(Self.bobGroupDID)
+
+    _ = try groupSuccess(
+      await harness.repository.resendPendingRoster(
+        groupId: Self.groupID, from: "did:key:zOtherMailbox0000000"))
+    #expect(harness.sentMessages.isEmpty)
+    #expect(try await queued() == [Self.bobGroupDID])
+
+    _ = try groupSuccess(
+      await harness.repository.resendPendingRoster(groupId: Self.groupID, from: Self.ourGroupDID))
+    #expect(try await queued().isEmpty)
+  }
+
   @Test("should keep a member queued while one of its linked devices has no session")
   func keepsAMemberWhoseDeviceAwaitsASession() async throws {
     // Given Bob has a linked device that no session reaches yet, and Carol has none
