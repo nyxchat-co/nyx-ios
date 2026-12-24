@@ -31,7 +31,7 @@ struct RetryPendingGroupFramesUseCaseTests {
   private static let oldestGroup = "group-oldest"
   private static let middleGroup = "group-middle"
   private static let newestGroup = "group-newest"
-  private static let now: Int64 = 1_760_000_000_000
+  fileprivate static let now: Int64 = 1_760_000_000_000
   private static let maxAttempts = RetryPendingGroupFramesUseCase.maxAttemptsPerGroup
 
   private static let complete: AppResult<GroupFanOutResult> = .success(
@@ -59,6 +59,62 @@ struct RetryPendingGroupFramesUseCaseTests {
       groupRepository: groupRepository,
       webSocketRepository: webSocketRepository,
       clock: ManualClock(wallMillis: Self.now),
+      log: NyxLog(.groups, sink: RecordingLogSink(), debugLevelsEnabled: true))
+  }
+
+  @Test("sweeps when the time of a frame queued for later comes")
+  func sweepsWhenDue() async throws {
+    groupRepository.stub { $0.getGroupsWithPendingRoster = { [Self.oldestGroup] } }
+
+    try await sweeping(at: Self.now + 50).sweepWhenDue()
+
+    #expect(Self.replays(in: groupRepository.calls) == ["roster:\(Self.oldestGroup)"])
+  }
+
+  @Test("sweeps a due frame after the sweep that is running, which may have read too early")
+  func sweepsAfterARunningOne() async throws {
+    let gate = TestGate()
+    let reads = OSAllocatedUnfairLock(initialState: 0)
+    groupRepository.stub {
+      $0.getGroupsWithPendingRoster = {
+        let first = reads.withLock { reads in
+          reads += 1
+          return reads == 1
+        }
+        if first { try await gate.wait() }
+        return []
+      }
+    }
+    let sweeps = sweeping(at: Self.now)
+    let running = Task { try await sweeps() }
+    #expect(await waitUntil { reads.withLock { $0 } == 1 })
+
+    let waiting = Task { try await sweeps.sweepWhenDue() }
+    try await Task.sleep(for: .milliseconds(50))
+    gate.open()
+    _ = try await running.value
+    try await waiting.value
+
+    #expect(reads.withLock { $0 } == 2)
+  }
+
+  private struct Schedule: GroupCatchUpSchedule {
+    let dueAt: Int64
+
+    func due() -> AsyncStream<Int64> {
+      AsyncStream {
+        $0.yield(dueAt)
+        $0.finish()
+      }
+    }
+
+    func isJustBack() -> Bool { false }
+  }
+
+  private func sweeping(at dueAt: Int64) -> RetryPendingGroupFramesUseCase {
+    RetryPendingGroupFramesUseCase(
+      groupRepository: groupRepository, webSocketRepository: webSocketRepository,
+      catchUps: Schedule(dueAt: dueAt), clock: ManualClock(wallMillis: Self.now),
       log: NyxLog(.groups, sink: RecordingLogSink(), debugLevelsEnabled: true))
   }
 

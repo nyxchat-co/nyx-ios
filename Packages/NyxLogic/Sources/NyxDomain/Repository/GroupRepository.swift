@@ -366,9 +366,11 @@ public protocol GroupRepository: Sendable {
   ///
   /// - Returns: success with what happened; failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "removed" line; nil
-  /// takes our clock.
+  /// takes our clock. With `left` the creator tells us of a member who left while we were away: the
+  /// same checks and writes, with reason `left`.
   func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
+    left: Bool
   ) async -> AppResult<GroupRemoveOutcome>
 
   /// Removes `memberGroupDid` from `groupId` as the group's creator, and tells every member
@@ -390,7 +392,11 @@ public protocol GroupRepository: Sendable {
   ///   failure when we did not create `groupId`, the group is not `active`, `memberGroupDid` is
   ///   not a current member other than us, or the transaction failed, in which case nothing
   ///   changed.
-  func removeMember(groupId: String, memberGroupDid: String) async -> AppResult<GroupFanOutResult>
+  ///
+  /// The transaction also owes the removal to our other devices (`SyncRecording`). `heard` is the
+  /// removal of one of them, which this device carries out as its own.
+  func removeMember(groupId: String, memberGroupDid: String, heard: HeardAction?) async
+    -> AppResult<GroupFanOutResult>
 
   /// Groups whose `group-remove` is still owed to at least one member, oldest queue first.
   func getGroupsWithPendingRemove() async throws -> [String]
@@ -440,7 +446,12 @@ public protocol GroupRepository: Sendable {
   /// With `eraseMine` every queued leave carries `"erase": true`, which asks the members to delete
   /// the messages we sent to the group. The flag is stored with each outbox row, so every retry
   /// carries it.
-  func leaveGroup(groupId: String, eraseMine: Bool) async -> AppResult<GroupFanOutResult>
+  ///
+  /// The transaction also owes the leave to our other devices (`SyncRecording`). `heard` is the
+  /// leave of one of them; one from before we joined is refused, since it meant a membership that
+  /// is over.
+  func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
+    -> AppResult<GroupFanOutResult>
 
   /// Groups we left whose `group-leave` is still owed to at least one member, oldest queue first.
   func getGroupsWithPendingLeave() async throws -> [String]
@@ -481,9 +492,18 @@ public protocol GroupRepository: Sendable {
 }
 
 extension GroupRepository {
-  /// `leaveGroup(groupId:eraseMine:)` that leaves the members' copies of our messages alone.
-  public func leaveGroup(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await leaveGroup(groupId: groupId, eraseMine: false)
+  /// The removal of a member the person made on this device.
+  public func removeMember(groupId: String, memberGroupDid: String) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await removeMember(groupId: groupId, memberGroupDid: memberGroupDid, heard: nil)
+  }
+
+  /// The leave the person made on this device.
+  public func leaveGroup(groupId: String, eraseMine: Bool = false) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await leaveGroup(groupId: groupId, eraseMine: eraseMine, heard: nil)
   }
 
   /// `markInviteAccepted(nonce:accepterGroupDid:accepterName:accepterPairwiseDid:)` for an accept
@@ -524,13 +544,13 @@ extension GroupRepository {
     await recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: nil)
   }
 
-  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:)` stamped by our own
-  /// clock.
-  public func recordMemberRemoved(groupId: String, senderGroupDid: String, removedGroupDid: String)
-    async -> AppResult<GroupRemoveOutcome>
-  {
+  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:)` for a removal,
+  /// stamped by our own clock unless `receivedAt` is given.
+  public func recordMemberRemoved(
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil
+  ) async -> AppResult<GroupRemoveOutcome> {
     await recordMemberRemoved(
       groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid,
-      receivedAt: nil)
+      receivedAt: receivedAt, left: false)
   }
 }

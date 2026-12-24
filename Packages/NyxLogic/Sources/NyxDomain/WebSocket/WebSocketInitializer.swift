@@ -348,7 +348,14 @@ public final class WebSocketInitializer: Sendable {
       // Rosters go out as early as possible: every missing roster silently drops other members'
       // messages at that member (an unknown group DID routes nowhere, and the frame is ACKed and
       // lost), so each roster that lands ends that loss.
-      _ = try await retryPendingGroupFramesUseCase()()
+      let retryPendingGroupFrames = try retryPendingGroupFramesUseCase()
+      _ = try await retryPendingGroupFrames()
+      // The rosters owed to members who are back after a long absence, each when its random delay
+      // is over
+      steps.addTask {
+        try Task.checkCancellation()
+        try await retryPendingGroupFrames.sweepWhenDue()
+      }
       // The chat timers owed to peers, small frames that settle what a chat's next message is
       // stamped with
       _ = try await flushControlOutboxUseCase().atConnect()

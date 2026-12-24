@@ -52,6 +52,12 @@ public protocol BackupReminderSettings: Sendable {
   func setPendingRemindedAt(_ at: Int64)
 
   func clearPendingRemindedAt()
+
+  /// When a chat last moved to another DID after the last backup (`MarkBackupOutdatedUseCase`), or
+  /// nil.
+  func outdatedAt() -> Int64?
+
+  func setOutdatedAt(_ at: Int64?)
 }
 
 /// What the reminder says when it shows.
@@ -73,17 +79,41 @@ public enum BackupReminderPolicy {
 
   /// Remind once the interval has passed since the last backup, or since the reminder started when
   /// there is none, and at most once per interval.
+  ///
+  /// A backup that a chat has moved past (`outdatedAt`) is reminded of sooner, once per backup and
+  /// a day after the last move, so a run of moves asks once and not after each chat.
   public static func decide(
     now: Int64, interval: BackupReminderInterval, lastBackupAt: Int64?, startedAt: Int64?,
-    lastRemindedAt: Int64?
+    lastRemindedAt: Int64?, outdatedAt: Int64? = nil
   ) -> ReminderDecision {
     guard let period = period(of: interval) else { return .nothing }
     guard let reference = lastBackupAt ?? startedAt else { return .nothing }
+    if let lastBackupAt,
+      let due = outdatedDue(
+        lastBackupAt: lastBackupAt, lastRemindedAt: lastRemindedAt, outdatedAt: outdatedAt),
+      now >= due
+    {
+      return daysSince(lastBackupAt, now: now)
+    }
     // Kotlin's `Long` arithmetic wraps
     if now &- reference < period { return .nothing }
     if let lastRemindedAt, now &- lastRemindedAt < period { return .nothing }
     guard let lastBackupAt else { return .neverBackedUp }
-    return .daysSinceBackup(Int((now &- lastBackupAt) / StorageDay.milliseconds))
+    return daysSince(lastBackupAt, now: now)
+  }
+
+  private static func daysSince(_ lastBackupAt: Int64, now: Int64) -> ReminderDecision {
+    .daysSinceBackup(Int((now &- lastBackupAt) / StorageDay.milliseconds))
+  }
+
+  /// When a backup that a chat has moved past is reminded of; nil when it was already, or none was.
+  private static func outdatedDue(
+    lastBackupAt: Int64?, lastRemindedAt: Int64?, outdatedAt: Int64?
+  ) -> Int64? {
+    guard let lastBackupAt, let outdatedAt, (lastRemindedAt ?? .min) < lastBackupAt else {
+      return nil
+    }
+    return outdatedAt &+ StorageDay.milliseconds
   }
 
   /// The first instant `decide` is not `.nothing` for these settings, or nil when it never is: the
@@ -91,6 +121,20 @@ public enum BackupReminderPolicy {
   /// each time; the system shows a notification at an instant it is told, so iOS asks for that
   /// instant.
   public static func nextDue(
+    interval: BackupReminderInterval, lastBackupAt: Int64?, startedAt: Int64?,
+    lastRemindedAt: Int64?, outdatedAt: Int64? = nil
+  ) -> Int64? {
+    let regular = nextRegular(
+      interval: interval, lastBackupAt: lastBackupAt, startedAt: startedAt,
+      lastRemindedAt: lastRemindedAt)
+    guard interval != .off,
+      let outdated = outdatedDue(
+        lastBackupAt: lastBackupAt, lastRemindedAt: lastRemindedAt, outdatedAt: outdatedAt)
+    else { return regular }
+    return min(regular ?? outdated, outdated)
+  }
+
+  private static func nextRegular(
     interval: BackupReminderInterval, lastBackupAt: Int64?, startedAt: Int64?,
     lastRemindedAt: Int64?
   ) -> Int64? {
@@ -107,6 +151,28 @@ public enum BackupReminderPolicy {
   /// `TimeUnit.DAYS.toMillis(days)`.
   private static func period(of interval: BackupReminderInterval) -> Int64? {
     interval.days.map { Int64($0) * StorageDay.milliseconds }
+  }
+}
+
+/// Told when a chat moves to another DID: a backup made before that restores the chat on a DID the
+/// contact no longer answers. A user who never made a backup has none to redo.
+public struct MarkBackupOutdatedUseCase: Sendable {
+  private let settings: any BackupReminderSettings
+  private let clock: any NyxClock
+  private let planner: any BackupReminderPlanning
+
+  public init(
+    settings: any BackupReminderSettings, clock: any NyxClock, planner: any BackupReminderPlanning
+  ) {
+    self.settings = settings
+    self.clock = clock
+    self.planner = planner
+  }
+
+  public func callAsFunction() {
+    guard settings.lastBackupAt() != nil else { return }
+    settings.setOutdatedAt(clock.currentTimeMillis)
+    planner.replan()
   }
 }
 
@@ -161,17 +227,18 @@ public struct RunBackupReminderUseCase: Sendable {
       settings.clearPendingRemindedAt()
     }
     let lastRemindedAt = settings.lastRemindedAt()
+    let outdatedAt = settings.outdatedAt()
     guard
       let due = BackupReminderPolicy.nextDue(
         interval: interval, lastBackupAt: lastBackupAt, startedAt: startedAt,
-        lastRemindedAt: lastRemindedAt)
+        lastRemindedAt: lastRemindedAt, outdatedAt: outdatedAt)
     else {
       return await withdraw()
     }
     let showAt = max(due, now &+ BackupReminderPolicy.minimumLead)
     let decision = BackupReminderPolicy.decide(
       now: showAt, interval: interval, lastBackupAt: lastBackupAt, startedAt: startedAt,
-      lastRemindedAt: lastRemindedAt)
+      lastRemindedAt: lastRemindedAt, outdatedAt: outdatedAt)
     guard decision != .nothing else { return await withdraw() }
     if let lastBackupAt, let lastRemindedAt, lastBackupAt > lastRemindedAt {
       // The reminder on screen asks for a backup that was made since

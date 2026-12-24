@@ -38,16 +38,23 @@ public struct PayModule: Sendable {
   ) {
     let nowMillis: @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     let sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    let issuerOrigin = PayIssuerOrigin.checked(issuerURL)
+    let torFailures = issuerOrigin.map { _ in
+      TorFailureMemory(preferences: preferences, gate: gate, nowMillis: nowMillis)
+    }
     let transport = PayIssueTransport(routes: {
       // A choice that cannot be read starts no Tor: it is not read as "no bridge"
       let onion: [any PayRoute] =
         if (try? bridges()) != nil, let host = onionHosts.hosts.first {
-          [TorPayRoute(tor: tor, torHttp: torHttp, choice: bridges, onionHost: host)]
+          [
+            TorPayRoute(
+              tor: tor, torHttp: torHttp, choice: bridges, onionHost: host, memory: torFailures)
+          ]
         } else { [] }
       return onion + [
         ClearnetPayRoute(
           session: pinnedSession.session, gate: gate, mediator: origin,
-          issuerOrigin: PayIssuerOrigin.checked(issuerURL))
+          issuerOrigin: issuerOrigin)
       ]
     })
     let keys = PayKeysProvider(

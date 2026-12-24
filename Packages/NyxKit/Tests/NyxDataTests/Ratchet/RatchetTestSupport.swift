@@ -19,6 +19,7 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
     var restored: [RatchetPair] = []
     var failingRestore = false
     var used: Set<String> = []
+    var returns: [Int64] = []
   }
   struct RestoreFailed: Error {}
 
@@ -56,6 +57,13 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
   func allPeers() async throws -> [RatchetPairAge] { state.withLock { $0.peers } }
 
   func haveUntil() async throws -> Int64? { state.withLock { $0.haveUntil } }
+
+  /// The last frame before each long silence the directory was told of.
+  var returns: [Int64] { state.withLock { $0.returns } }
+
+  func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws {
+    state.withLock { $0.returns.append(previousAt) }
+  }
 
   /// The pairs that were told a peer restored its device.
   var restored: [RatchetPair] { state.withLock { $0.restored } }

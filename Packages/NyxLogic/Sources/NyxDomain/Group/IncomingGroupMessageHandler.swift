@@ -415,7 +415,7 @@ public final class IncomingGroupMessageHandler: Sendable {
 
     let result = await groupRepository.recordMemberRemoved(
       groupId: groupId, senderGroupDid: from, removedGroupDid: removedDid,
-      receivedAt: receivedAt(of: messageJson))
+      receivedAt: receivedAt(of: messageJson), left: body?.optBoolean("left") ?? false)
     try Task.checkCancellation()
     if let outcome = result.value {
       switch outcome {

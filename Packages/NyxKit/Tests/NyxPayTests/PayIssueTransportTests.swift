@@ -1,6 +1,9 @@
 import Foundation
 import NyxDomain
+import NyxNetwork
 import NyxOnion
+import NyxProtocol
+import NyxTestSupport
 import NyxTor
 import Testing
 import os
@@ -97,7 +100,7 @@ struct PayIssueTransportTests {
     let choice = TorBridgeChoice()
     let route = TorPayRoute(
       tor: tor, torHttp: TorHttp(ports: NoPorts(), onionHosts: .none), choice: { choice },
-      onionHost: "x.onion")
+      onionHost: "x.onion", memory: nil)
 
     await #expect(throws: (any Error).self) { try await route.send(Self.request) }
 
@@ -106,17 +109,83 @@ struct PayIssueTransportTests {
   }
 }
 
+struct TorPayRouteWaitTests {
+  private let preferences = InMemoryAutoDownloadPreferences()
+  private static let keptMark = [TorFailureMemory.key: "999"]
+
+  private func route(wait: Duration, torOnly: Bool = false, now: Int64 = 1000) -> TorPayRoute {
+    TorPayRoute(
+      tor: FakePayTor(comesUp: false), torHttp: TorHttp(ports: NoPorts(), onionHosts: .none),
+      choice: { TorBridgeChoice() }, onionHost: "x.onion",
+      memory: TorFailureMemory(
+        preferences: preferences, gate: ClearnetGate(torRoute: { torOnly }), nowMillis: { now }),
+      firstWait: .milliseconds(10), readyWait: wait)
+  }
+
+  private func fails(_ route: TorPayRoute, _ endpoint: PayEndpoint = .issue) async {
+    await #expect(throws: PayRouteError.torNotReady) {
+      try await route.send(PayHttpRequest(endpoint: endpoint, body: nil))
+    }
+  }
+
+  @Test(
+    "a Tor that did not come up is noted once the first wait is over, and the next request does not wait",
+    .timeLimit(.minutes(1)))
+  func remembersAFailedTor() async throws {
+    await fails(route(wait: .milliseconds(20)), .keys)
+    #expect(preferences.values.isEmpty)
+
+    let short = Task { [route = route(wait: .seconds(600))] in
+      try await route.send(PayHttpRequest(endpoint: .issue, body: nil))
+    }
+    while preferences.values.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    short.cancel()
+    _ = try? await short.value
+
+    await fails(route(wait: .seconds(600), now: 2000))
+    #expect(preferences.values == [TorFailureMemory.key: "1000"])
+
+    // A day later Tor gets its full wait again, and the note is of that failure
+    let later = 1000 + TorFailureMemory.keepMillis
+    await fails(route(wait: .milliseconds(20), now: later))
+    #expect(preferences.values == [TorFailureMemory.key: String(later)])
+  }
+
+  @Test("with every chat over Tor the wait stays whole and nothing goes to the plain network")
+  func neverHurriesAtTheTorLevels() async throws {
+    preferences.values = Self.keptMark
+    let plain = ClearnetPayRoute(
+      session: .shared, gate: ClearnetGate(torRoute: { true }),
+      mediator: MediatorOriginConfig(origin: "https://m.invalid"),
+      issuerOrigin: "https://i.invalid")
+    let start = ContinuousClock.now
+
+    await fails(route(wait: .milliseconds(200), torOnly: true))
+
+    #expect(ContinuousClock.now - start >= .milliseconds(200))
+    #expect(preferences.values == Self.keptMark)
+    await #expect(throws: ClearnetRefusedError.self) {
+      try await plain.send(PayHttpRequest(endpoint: .issue, body: nil))
+    }
+  }
+}
+
 /// A Tor controller that records what the pay route asks of it.
 final class FakePayTor: PayTor {
   private let state = OSAllocatedUnfairLock(
     initialState: (starts: [TorBridgeChoice](), releases: 0))
+
+  private let comesUp: Bool
+
+  init(comesUp: Bool = true) { self.comesUp = comesUp }
 
   var starts: [TorBridgeChoice] { state.withLock { $0.starts } }
   var releases: Int { state.withLock { $0.releases } }
   var status: TorStatus { .ready }
 
   func statusUpdates() -> AsyncStream<TorStatus> {
-    AsyncStream { continuation in
+    AsyncStream { [comesUp] continuation in
+      guard comesUp else { return }
       continuation.yield(.ready)
       continuation.finish()
     }

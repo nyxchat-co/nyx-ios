@@ -23,9 +23,34 @@ public protocol SyncRecording: Sendable {
   /// too, as the peer's own `chat-delete` would.
   func chatDeleted(conversationId: String) async
 
+  /// We removed `memberDid` from our group `groupId`: the other devices remove the member too.
+  /// Called in the transaction of the removal, which fails with this, and sends nothing:
+  /// `flushChat(_:)` does. `heard` is the removal of another device this one carried out; only the
+  /// main device passes it on, since the linked ones have a pair with nobody else.
+  func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws
+
+  /// We left `groupId`, asking the members to erase what we wrote or not: the other devices leave
+  /// it too. Called as `memberRemoved` is.
+  func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws
+
+  /// Sends what `memberRemoved` and `groupLeft` queued in `conversationId`.
+  func flushChat(_ conversationId: String) async
+
   /// The account's name or privacy level (`standard`, `medium`, `maximum`) was changed here.
   func settingsChanged(name: String?, level: String?) async
 
   /// Sends what is queued. Called at connect, and when a ratchet session is made.
   func flush() async
+}
+
+/// What another device of ours did, as its `sent` item carries it: the `id` of the frame and when
+/// it was, `at` (epoch ms).
+public struct HeardAction: Sendable, Hashable {
+  public let id: String
+  public let at: Int64
+
+  public init(id: String, at: Int64) {
+    self.id = id
+    self.at = at
+  }
 }

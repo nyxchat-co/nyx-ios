@@ -109,6 +109,29 @@ struct SyncOutboxTests {
     #expect(try await store.pending(deviceId: "d2").count == 1)
   }
 
+  @Test(
+    "the main device alone passes on what another device did, with the id and time it came with")
+  func heardActions() async throws {
+    let heard = HeardAction(id: "g1", at: 500)
+    try await link("d2")
+    try await link("d3")
+    try await outbox.groupLeft(groupId: Self.conversation, erase: true, heard: heard)
+
+    #expect(wire.sent.isEmpty, "called in a transaction")
+    for id in ["d2", "d3"] {
+      let row = try #require(try await store.pending(deviceId: id).first)
+      guard case .sent(_, let inner)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {
+        Issue.record("not a sent item")
+        return
+      }
+      #expect(inner.optString("id", fallback: "") == "g1" && inner.optLong("created_time") == 500)
+    }
+
+    try await link("d2", main: true)
+    try await outbox.memberRemoved(groupId: Self.conversation, memberDid: "m1", heard: heard)
+    #expect(try await store.pending(deviceId: "d3").count == 1)
+  }
+
   @Test("a read marker waits for the next frame, and a newer one replaces it")
   func readWaits() async throws {
     try await seedChat()

@@ -105,6 +105,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private let devicesPending: @Sendable () async -> Int
   private let mintDevice: @Sendable () async -> Void
   private let isMain: @Sendable () async -> Bool
+  private let backupOutdated: @Sendable () -> Void
   private let serviceEndpoint: @Sendable () -> String?
   private let mediatorDID: String
   private let now: @Sendable () -> Int64
@@ -141,6 +142,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
     isMain: @escaping @Sendable () async -> Bool = { true },
+    backupOutdated: @escaping @Sendable () -> Void = {},
     groupMemberStore: GroupMemberStore, messageStore: MessageStore,
     groupLeaveOutboxStore: GroupLeaveOutboxStore, transaction: any DatabaseTransactionRunner,
     rosterLock: AsyncLock = AsyncLock(),
@@ -177,6 +179,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     self.devicesPending = devicesPending
     self.mintDevice = mintDevice
     self.isMain = isMain
+    self.backupOutdated = backupOutdated
     self.serviceEndpoint = serviceEndpoint
     self.mediatorDID = mediatorDID
     self.now = now
@@ -519,6 +522,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
     if record, acked > 0 || unsure || peerDids.isEmpty {
       try await store.recordRebindSent(did: move.row.did, at: now())
+      backupOutdated()
     }
     return acked
   }
