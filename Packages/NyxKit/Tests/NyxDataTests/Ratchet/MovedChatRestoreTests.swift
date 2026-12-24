@@ -6,6 +6,7 @@ import NyxNavia
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 @testable import NyxPersistence
@@ -28,6 +29,8 @@ struct MovedChatRestoreTests {
   private let clock = ManualClock(wallMillis: MovedChatRestoreTests.movedAt + 60_000)
   private let service: RatchetService
   private let pipeline: InboundPipelineFixture
+  /// For each time the backup was marked as out of date, whether that was inside a transaction.
+  private let backupMarks = OSAllocatedUnfairLock(initialState: [Bool]())
   /// Alice's phone; each account in it has keys of its own.
   private let alice: RatchetPeer
 
@@ -93,7 +96,9 @@ struct MovedChatRestoreTests {
       service: { service }, messages: { FakeMessageRepository() }, directory: directory,
       initSender: { RatchetSessionsImplTests.StubHelloSender() },
       control: { FakeControlOutboxRepository() },
-      clock: clock)
+      backupOutdated: { [backupMarks] in
+        backupMarks.withLock { $0.append(TransactionSession.current != nil) }
+      }, clock: clock)
     pipeline.manager.addMessageHandler(id: "moves") { json in
       if try JSONObject(parsing: json).optString("type") == DIDCommType.didRebind.rawValue {
         try await moves.applyDidRebind(messageJson: json)
@@ -249,6 +254,8 @@ struct MovedChatRestoreTests {
       "init", type: RatchetWire.typeInit, body: body, createdAt: Self.movedAt + 60_000)
 
     #expect(try await contact() == participant(Self.former, "Alice", isCurrentUser: false))
+    // The mark is made with the move back, so a crash cannot lose it
+    #expect(backupMarks.withLock { $0 } == [true])
   }
 
   @Test(

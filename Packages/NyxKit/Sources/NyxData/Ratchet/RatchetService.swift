@@ -873,9 +873,10 @@ public final class RatchetService: RatchetReceiving, Sendable {
   /// One sender that is not a peer is let in: the DID the contact of a direct chat had before its
   /// last move, with reason `restored` and a `created_time` after that move. Its device came back
   /// from a backup older than the move. The pair and the chat go back to that DID in the same
-  /// transaction, and it counts as a new device whatever its key.
+  /// transaction, in which `onMovedBack` runs, and it counts as a new device whatever its key.
   public func acceptInit(
-    ourDid: String, peerDid: String, createdTimeSeconds: Int64?, body: JSONObject?
+    ourDid: String, peerDid: String, createdTimeSeconds: Int64?, body: JSONObject?,
+    onMovedBack: @Sendable () -> Void = {}
   ) async throws -> InitOutcome {
     guard let createdTimeSeconds, let body else { return .refusedMalformed }
     guard let bundle = PeerBundle.decode(body),
@@ -941,7 +942,9 @@ public final class RatchetService: RatchetReceiving, Sendable {
         if newKey {
           try await newIdentityKey(ourDid: ourDid, peerDid: peerDid, body: body)
           try await directory.peerRestoredDevice(ourDid: ourDid, peerDid: peerDid, at: t)
-          return moved == nil ? .acceptedNewKey : .acceptedFormerDid
+          if moved == nil { return .acceptedNewKey }
+          onMovedBack()
+          return .acceptedFormerDid
         }
         return .accepted
       }
