@@ -25,8 +25,11 @@ struct QuoteBlock: View {
   var bubbleFill: NyxColor?
 
   var body: some View {
-    let shape = RoundedRectangle(
-      cornerRadius: NyxDimensions.cornerRadiusMedium, style: .circular)
+    // Square at the bar, so the fill runs straight into it
+    let shape = UnevenRoundedRectangle(
+      topLeadingRadius: 0, bottomLeadingRadius: 0,
+      bottomTrailingRadius: NyxDimensions.cornerRadiusMedium,
+      topTrailingRadius: NyxDimensions.cornerRadiusMedium, style: .circular)
     let block = HStack(alignment: .top, spacing: 0) {
       QuoteBlockDefaults.barColor(on: onBubble).color
         .frame(width: QuoteBlockDefaults.barWidth)
@@ -44,6 +47,7 @@ struct QuoteBlock: View {
       }
       .padding(.horizontal, NyxDimensions.spacingSmall)
       .padding(.vertical, NyxDimensions.spacingXSmall)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .fixedSize(horizontal: false, vertical: true)
     .background(onBubble.copy(alpha: QuoteBlockDefaults.fillAlpha).color, in: shape)
@@ -59,6 +63,71 @@ struct QuoteBlock: View {
         .accessibilityElement(children: .combine)
     }
   }
+}
+
+/// The column of a reply bubble: its children one under the other, aligned to `alignment`, with the
+/// one marked `replyQuote()` as wide as the column.
+///
+/// The column is as wide as its widest other child, or as the quote's own natural width when that
+/// is wider, never past the proposed width, so a quote neither narrows the bubble nor grows it
+/// beyond what its text needs. Keep a flexible `Spacer` out of the children, which would take the
+/// whole proposed width: group it in a `VStack` instead.
+struct ReplyColumn: Layout {
+  let alignment: HorizontalAlignment
+
+  private struct IsQuote: LayoutValueKey {
+    static let defaultValue = false
+  }
+
+  /// Marks the child that spans the column.
+  static func quoteMark(_ view: some View) -> some View {
+    view.layoutValue(key: IsQuote.self, value: true)
+  }
+
+  private func width(of subviews: Subviews, proposal: ProposedViewSize) -> CGFloat {
+    let others = subviews.filter { !$0[IsQuote.self] }
+    var width =
+      others.map { $0.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)).width }
+      .max() ?? 0
+    for quote in subviews where quote[IsQuote.self] {
+      let ideal = quote.sizeThatFits(.unspecified).width
+      width = max(width, min(ideal, proposal.width ?? ideal))
+    }
+    return width
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = width(of: subviews, proposal: proposal)
+    let height = subviews.reduce(CGFloat(0)) {
+      $0 + $1.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+    }
+    return CGSize(width: width, height: height)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    let width = bounds.width
+    let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+    var y = bounds.minY
+    for (subview, size) in zip(subviews, sizes) {
+      let quote = subview[IsQuote.self]
+      // Where the child's alignment guide falls across its own width says where it sits in the
+      // column: 0 at the leading edge, 1 at the trailing one
+      let fraction =
+        size.width > 0 ? subview.dimensions(in: ProposedViewSize(size))[alignment] / size.width : 0
+      let x = quote ? bounds.minX : bounds.minX + fraction * (width - size.width)
+      subview.place(
+        at: CGPoint(x: x, y: y), anchor: .topLeading,
+        proposal: ProposedViewSize(width: quote ? width : size.width, height: size.height))
+      y += size.height
+    }
+  }
+}
+
+extension View {
+  /// The reply's quote, which `ReplyColumn` makes as wide as the column.
+  func replyQuote() -> some View { ReplyColumn.quoteMark(self) }
 }
 
 /// The quoted message's kind and text, shared by the block in a bubble and the bar above the
