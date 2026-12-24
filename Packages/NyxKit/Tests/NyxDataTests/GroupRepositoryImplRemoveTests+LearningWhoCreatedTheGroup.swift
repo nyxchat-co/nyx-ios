@@ -393,6 +393,19 @@ extension GroupRepositoryImplRemoveTests {
     #expect(try await harness.repository.getGroupsWithPendingRemove().isEmpty)
   }
 
+  @Test("should remove a member who moved when named by the DID they moved from")
+  func removesAMovedMember() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+    let moved = "did:key:zCarolNewGroupDid000"
+    try await harness.members.moveDid(
+      groupId: Self.groupID, from: Self.carolGroupDID, to: moved, at: 5_000)
+
+    _ = await harness.repository.removeMember(
+      groupId: Self.groupID, memberGroupDid: Self.carolGroupDID)
+
+    #expect(try await leftReason(moved) == "REMOVED")
+  }
+
   @Test(
     "should keep the removal queued while offline and deliver it, to the removed member too, on the next connection"
   )
