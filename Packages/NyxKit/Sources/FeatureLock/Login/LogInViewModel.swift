@@ -327,7 +327,8 @@ public final class LogInViewModel: BaseViewModel {
         throw cancellation
       } catch {
         showEmptyUser()
-        handleError(error)
+        // The PIN pad works without the profile, so there is nothing to tell
+        handleError(error, showGlobalBanner: false)
       }
     }
   }
