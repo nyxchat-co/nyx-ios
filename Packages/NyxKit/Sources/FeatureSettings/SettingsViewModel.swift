@@ -305,8 +305,8 @@ public final class SettingsViewModel: BaseViewModel {
 
   // MARK: Profile
 
-  /// The user picked a photo for their profile: it is made into a picture, and the first one
-  /// waits for the notice to be accepted.
+  /// The user picked a photo for their profile: it is made into a picture, which waits for Save
+  /// like the name does. The first one also waits for the notice to be accepted.
   public func onPictureChosen(_ photo: Data) {
     guard !state.isSavingPicture else { return }
     state.isSavingPicture = true
@@ -316,22 +316,24 @@ public final class SettingsViewModel: BaseViewModel {
         state.pictureFailed = true
         return
       }
+      // The editor was left while the picture was being made
+      guard state.isEditingDisplayName else { return }
       if (try? pictureNotice?.hasSeen()) == false {
         pendingPicture = jpeg
         state.showPictureNotice = true
         return
       }
-      try await savePicture(jpeg)
+      state.pictureDraft = .chosen(jpeg)
     }
   }
 
-  /// The notice was accepted: it is not shown again and the picture goes out.
+  /// The notice was accepted: it is not shown again.
   public func onPictureNoticeAccepted() {
     guard let jpeg = pendingPicture else { return }
     pendingPicture = nil
     state.showPictureNotice = false
     try? pictureNotice?.markSeen()
-    launchWithErrorHandling { [self] in try await savePicture(jpeg) }
+    state.pictureDraft = .chosen(jpeg)
   }
 
   public func onPictureFailedDismissed() { state.pictureFailed = false }
@@ -342,18 +344,25 @@ public final class SettingsViewModel: BaseViewModel {
   }
 
   public func onPictureRemoved() {
-    guard state.pictureRef != nil, !state.isSavingPicture else { return }
-    state.isSavingPicture = true
-    launchWithErrorHandling { [self] in
-      defer { state.isSavingPicture = false }
-      try await savePicture(nil)
-    }
+    state.pictureDraft = state.pictureRef == nil ? nil : .removed
   }
 
-  private func savePicture(_ jpeg: Data?) async throws {
-    guard try await setProfilePicture?(jpeg) == true else { return }
-    if case .success(let user) = try await getUserProfileUseCase() {
-      state.pictureRef = user.pictureRef
+  /// A picture that cannot be stored is told once the editor is gone; the name keeps.
+  private func savePicture(_ draft: PictureDraft?) async {
+    guard let draft else { return }
+    let jpeg: Data? = if case .chosen(let data) = draft { data } else { nil }
+    do {
+      guard try await setProfilePicture?(jpeg) == true else {
+        state.pictureFailed = true
+        return
+      }
+      if case .success(let user) = try await getUserProfileUseCase() {
+        state.pictureRef = user.pictureRef
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      state.pictureFailed = true
     }
   }
 
@@ -363,6 +372,7 @@ public final class SettingsViewModel: BaseViewModel {
     state.isEditingDisplayName = true
     state.displayNameDraft = state.displayName
     state.displayNameError = nil
+    state.pictureDraft = nil
   }
 
   public func onDisplayNameDraftChanged(_ draft: String) {
@@ -376,14 +386,17 @@ public final class SettingsViewModel: BaseViewModel {
     state.isEditingDisplayName = false
     state.displayNameDraft = state.displayName
     state.displayNameError = nil
+    state.pictureDraft = nil
   }
 
   /// Saves the draft as it is typed: trimming is the use case's rule to own. The card shows the
   /// spinner from the tap on, so a second tap cannot start a second save.
   public func onDisplayNameSaveClicked() {
     let draft = state.displayNameDraft
-    // An unchanged name closes the editor: nothing to save, so no update and no notice.
-    if !draft.isEmpty && KotlinText.trim(draft) == state.displayName {
+    let picture = state.pictureDraft
+    let sameName = !draft.isEmpty && KotlinText.trim(draft) == state.displayName
+    // Nothing changed, so the editor closes with no update and no notice.
+    if sameName && picture == nil {
       onDisplayNameEditCancelled()
       return
     }
@@ -391,8 +404,15 @@ public final class SettingsViewModel: BaseViewModel {
     state.displayNameError = nil
 
     launchWithErrorHandling { [self] in
+      if sameName {
+        defer { state.isSavingDisplayName = false }
+        await savePicture(picture)
+        onDisplayNameEditCancelled()
+        return
+      }
       switch try await updateDisplayNameUseCase(.init(displayName: draft)) {
       case .success:
+        await savePicture(picture)
         clearDraft()
         let saved = KotlinText.trim(draft)
         state.isSavingDisplayName = false
@@ -400,6 +420,7 @@ public final class SettingsViewModel: BaseViewModel {
         state.displayName = saved
         state.displayNameDraft = saved
         state.displayNameError = nil
+        state.pictureDraft = nil
         eventSource.send(.displayNameSaved)
       case .invalid(let reason):
         state.isSavingDisplayName = false

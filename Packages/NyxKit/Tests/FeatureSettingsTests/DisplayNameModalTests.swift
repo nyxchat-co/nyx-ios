@@ -20,8 +20,15 @@ struct DisplayNameModalTests {
 
     for c in cases {
       #expect(
-        DisplayNameModal.canSave(currentName: c.current, draft: c.draft) == c.expected,
+        DisplayNameModal.canSave(currentName: c.current, draft: c.draft, pictureChanged: false)
+          == c.expected,
         "\(c.current) -> \(c.draft)")
     }
+  }
+
+  @Test("a new picture may be saved with the same name, but not without a name")
+  func canSavePicture() {
+    #expect(DisplayNameModal.canSave(currentName: "Alice", draft: "Alice", pictureChanged: true))
+    #expect(!DisplayNameModal.canSave(currentName: "Alice", draft: " ", pictureChanged: true))
   }
 }

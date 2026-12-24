@@ -57,7 +57,10 @@ struct SettingsFixture {
   let screenSecurityStore = ScreenSecurityStore(preferences: MemoryPreferences())
 
   /// A view model over the stubs, not yet on screen.
-  func makeViewModel(savedState: SettingsSavedState = SettingsSavedState()) -> SettingsViewModel {
+  func makeViewModel(
+    savedState: SettingsSavedState = SettingsSavedState(),
+    setProfilePicture: SetProfilePictureUseCase? = nil
+  ) -> SettingsViewModel {
     SettingsViewModel(
       getUserProfileUseCase: getUserProfile,
       updateDisplayNameUseCase: updateDisplayName,
@@ -82,6 +85,8 @@ struct SettingsFixture {
       messageTextSizeStore: messageTextSizeStore,
       screenSecurityStore: screenSecurityStore,
       pinStepUp: PinStepUpTesting.stepUp(validate: validatePin),
+      setProfilePicture: setProfilePicture,
+      makeAvatar: { $0 },
       savedState: savedState,
       globalErrorHandler: errorHandler
     )

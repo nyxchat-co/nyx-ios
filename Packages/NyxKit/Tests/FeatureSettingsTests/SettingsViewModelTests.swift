@@ -89,6 +89,34 @@ struct SettingsViewModelTests {
     #expect(log.events == [.displayNameSaved])
   }
 
+  @Test("a chosen picture waits for Save, and Cancel leaves the picture as it was")
+  func pictureWaitsForSave() async {
+    let outbox = FakeControlOutboxRepository()
+    let vm = fixture.makeViewModel(
+      setProfilePicture: SetProfilePictureUseCase(
+        controlOutbox: outbox, flush: FlushControlOutboxUseCase(repository: outbox)))
+    vm.onAppear()
+    await advanceUntilIdle(vm)
+
+    vm.onEditDisplayNameClicked()
+    vm.onPictureChosen(Data([1]))
+    await advanceUntilIdle(vm)
+    #expect(vm.state.pictureDraft == .chosen(Data([1])))
+    vm.onDisplayNameEditCancelled()
+    #expect(vm.state.pictureDraft == nil)
+    #expect(outbox.calls.isEmpty)
+
+    vm.onEditDisplayNameClicked()
+    vm.onPictureChosen(Data([2]))
+    await advanceUntilIdle(vm)
+    vm.onDisplayNameSaveClicked()
+    await advanceUntilIdle(vm)
+
+    #expect(outbox.calls.first == .setAvatar(Data([2])))
+    #expect(!vm.state.isEditingDisplayName)
+    #expect(fixture.updateDisplayName.calls.isEmpty)
+  }
+
   @Test("should close the editor without saving when the trimmed name is unchanged")
   func unchangedNameClosesEditor() async {
     // Given
