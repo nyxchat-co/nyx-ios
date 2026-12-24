@@ -40,9 +40,10 @@ struct PayEngineCatchUpTests {
     let routing = mailbox.map { sender in
       PayMailboxRouting(socket: { _ in .unknown }, client: { _ in sender })
     }
+    let month = PayEpoch(unixMillis: now)
     let session = MediatorSession(
       nonce: "n", features: [.pay],
-      pay: .init(enforce: true, epoch: Self.january.id, nextFrom: "2027-01-25"))
+      pay: .init(enforce: true, epoch: month.id, nextFrom: month.id + "-25"))
     return PayEngine(
       store: wallet.store, issuer: issuer, session: { session },
       lapse: PayLapse(preferences: preferences),
@@ -55,7 +56,7 @@ struct PayEngineCatchUpTests {
         isUp: { _ in true }, dueAt: { [due] did in did == "mailbox" ? due.withLock { $0 } : nil },
         setDue: { [due] _, at in due.withLock { $0 = at } }),
       chats: { since in
-        #expect(since == PayEpoch(id: "2026-12")!.startMillis)
+        #expect(since == month.previous.startMillis)
         return chats
       })
   }
@@ -123,5 +124,28 @@ struct PayEngineCatchUpTests {
     #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
     #expect(await sleeps.values == [.milliseconds(PayEngine.mailboxSpread - 1)])
     #expect(due.withLock { $0 } == Self.secondOfJanuary + PayEngine.mailboxSpread - 1)
+  }
+
+  @Test(
+    "a phone restored in the last week of a month marks its chats for both months, with no marks in the backup"
+  )
+  func restoredPhone() async throws {
+    let december = PayEpoch(id: "2026-12")!
+    try await give(100)
+    try await wallet.store.addTokens(
+      epoch: december.id, tokens: (0..<100).map { Data("december-\($0)".utf8) })
+    let main = ScriptedFundSender([.answers([.already, .already]), .answers([.ok, .ok])])
+
+    await engine(
+      now: Self.january.startMillis - 5 * 24 * 3_600_000, main: main,
+      PayActiveChat(own: "own-1", peers: []), PayActiveChat(own: "own-group", peers: [])
+    ).sessionOpened()
+
+    #expect(
+      main.sent.map { Set($0.map(\.did)) } == [["own-1", "own-group"], ["own-1", "own-group"]])
+    for epoch in [december.id, Self.january.id] {
+      #expect(try await wallet.store.isFunded(PayMark(did: "own-1", kind: .in), epoch: epoch))
+    }
+    #expect(try await wallet.store.freshCount(epoch: december.id) == 100)
   }
 }

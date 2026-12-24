@@ -429,6 +429,9 @@ public final class PayEngine: Sendable {
     current: PayEpoch, window: PayWindow?, now: Int64, steps: [PayIssueStep]
   ) async throws {
     guard now >= PayIssuePlanner.nextOpensMillis(window: window, current: current) else { return }
+    // A phone restored from a backup has none of this month's marks to renew until its chats are
+    // asked for
+    await markChats()
     let delay = PayIssuePlanner.renewalFundingDelay(
       jitter: jitter,
       alreadyWaited: steps.contains { $0.epoch == current.next && $0.delayMillis > 0 })
