@@ -153,7 +153,7 @@ public struct ChatMenuModal: View {
 
   private var header: some View {
     HStack(spacing: .ui(12)) {
-      ChatMenuAvatar(avatar: chat.avatar, title: chat.title)
+      ChatMenuAvatar(avatar: chat.avatar, title: chat.title, seed: chat.id)
       VStack(alignment: .leading, spacing: NyxDimensions.textGapTight) {
         Text(chat.title)
           .nyxTextStyle(ComponentTextStyles.rowName)
@@ -298,7 +298,7 @@ public struct ChatMenuModal: View {
 }
 
 /// The avatar of `ChatMenuModal`'s header (`UserInfoSection`): 36 points with 12 point corners.
-/// Unlike `ChatItem`, a whistle shows a generated avatar seeded by its name, labelled as a group's,
+/// Unlike `ChatItem`, a whistle shows a generated avatar of its name, labelled as a group's,
 /// and a direct chat whose other person is not known shows none.
 struct ChatMenuAvatar: View {
   /// 36 dp.
@@ -308,12 +308,15 @@ struct ChatMenuAvatar: View {
 
   let avatar: ChatItemModel.Avatar
   let title: String
+  /// The id of the chat, which colours a generated avatar.
+  let seed: String
 
   var body: some View {
     switch avatar {
     case .person(let name, let imageURL, let picture):
       AvatarImage(
-        seed: name,
+        name: name,
+        seed: seed,
         imageURL: imageURL,
         picture: picture,
         size: Self.size,
@@ -324,21 +327,16 @@ struct ChatMenuAvatar: View {
       EmptyView()
     case .group(let imageURL, let picture):
       AvatarImage(
-        seed: title,
+        name: title,
+        seed: seed,
         imageURL: imageURL,
         picture: picture,
         size: Self.size,
         cornerRadius: Self.cornerRadius,
         contentDescription: L10n.string(.contentDescGroupAvatar)
       )
-    case .organization(let imageURL):
-      AvatarImage(
-        seed: title,
-        imageURL: imageURL,
-        size: Self.size,
-        cornerRadius: Self.cornerRadius,
-        contentDescription: L10n.string(.contentDescGroupAvatar)
-      )
+    case .organization(let logoURL):
+      OrgLogo(name: title, logoURL: logoURL, size: Self.size, cornerRadius: Self.cornerRadius)
     case .noteToSelf:
       NoteToSelfAvatar(size: Self.size, cornerRadius: Self.cornerRadius)
     }

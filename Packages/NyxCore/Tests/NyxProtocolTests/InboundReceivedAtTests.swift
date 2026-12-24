@@ -115,6 +115,7 @@ struct InboundReceivedAtTests {
     let t0: Int64 = 1_700_000_000_000
     let ahead = 2 * Self.minute
     let offset = MediatorClockOffset()
+    offset.seed(serverTime: t0, now: t0 + ahead + 80)
 
     let openArrives = t0 + ahead + 50
     let openStamp = offset.adjust(t0, now: openArrives)
@@ -143,12 +144,13 @@ struct InboundReceivedAtTests {
     let offset = MediatorClockOffset()
     let sent: Int64 = 1_700_000_000_000
 
-    _ = offset.adjust(sent, now: sent + 100)
+    offset.seed(serverTime: sent, now: sent + 100)
 
     // A frame that sat in the queue for an hour is stamped with when it was sent
     #expect(offset.adjust(sent - 3_600_000, now: sent + 100) == sent - 3_600_000 + 100)
     // The next connection has an instance of its own and learns its clock offset again
     let next = MediatorClockOffset()
+    next.seed(serverTime: sent, now: sent + 5)
     #expect(next.adjust(sent, now: sent + 5) == sent + 5)
     // The first connection's estimate is untouched
     #expect(offset.adjust(sent, now: sent + 5) == sent + 5)
@@ -159,18 +161,28 @@ struct InboundReceivedAtTests {
     let offset = MediatorClockOffset()
     let sent: Int64 = 1_700_000_000_000
 
-    _ = offset.adjust(sent, now: sent + 10)
+    offset.seed(serverTime: sent, now: sent + 10)
 
     // The mediator's time runs ahead of anything seen: the stamp is held at now
     #expect(offset.adjust(sent + 900, now: sent + 500) == sent + 500)
   }
 
-  @Test("a seed after a frame only lowers the estimate")
+  @Test("a queued frame keeps its own time and makes no offset when the connection named no Date")
+  func queuedFrameWithoutADate() {
+    let offset = MediatorClockOffset()
+    let now: Int64 = 1_700_000_000_000
+
+    #expect(offset.adjust(now - 3_600_000, now: now) == now - 3_600_000)
+    #expect(offset.adjust(now - 1_800_000, now: now) == now - 1_800_000)
+    #expect(offset.adjust(now + 5_000, now: now) == now)
+  }
+
+  @Test("a second seed only lowers the estimate")
   func seedOnlyLowers() {
     let offset = MediatorClockOffset()
     let now: Int64 = 1_700_000_000_000
 
-    _ = offset.adjust(now - 100, now: now)  // estimate 100
+    offset.seed(serverTime: now - 100, now: now)  // estimate 100
     offset.seed(serverTime: now - 5_000, now: now)  // 5000: not lower, ignored
 
     #expect(offset.adjust(now - 100, now: now) == now)

@@ -59,8 +59,8 @@ extension InviteRepositoryImpl {
   /// of its own: that conversation has just gone active.
   ///
   /// A recorded accept is finished for `AppConstants.Invite.unconfirmedAcceptTTL` from when it was
-  /// recorded (`PendingConnection.hasLiveAccept(now:)`), past its QR code's TTL: the scanner went
-  /// live the moment the INVITE-ACCEPT reached it, whatever this device saw of that.
+  /// recorded (`PendingConnection.hasLiveAccept(now:)`), past its record's own time: the scanner
+  /// went live the moment the INVITE-ACCEPT reached it, whatever this device saw of that.
   ///
   /// This runs in the background, on each authenticated connection, and the app lock closes Navia
   /// on its way to the login screen. So it returns at once while the socket is not connected,
@@ -197,8 +197,8 @@ extension InviteRepositoryImpl {
       flowLog.warning("Refusing accept - invitation addressed to an unexpected DID")
       return .rejected(reason: .didMismatch)
     }
-    // The QR code's TTL, or, once an accept of this sender is recorded, the time that accept has
-    // to be finished: the scanner may be live on it past the QR code's TTL.
+    // The record's own time, or, once an accept of this sender is recorded, the time that accept has
+    // to be finished: the scanner may be live on it past the record's time.
     if pending.isExpiredFor(request.senderDid, now: clock.currentTimeMillis) {
       flowLog.warning("Refusing accept - pending connection expired")
       return .rejected(reason: .expired)
@@ -333,9 +333,17 @@ extension InviteRepositoryImpl {
           acceptText, from: myPairwiseDid, to: senderDid, openNavia: mode.opensNavia)
         ?? .notConnected
     }
+    var requesterGone = false
+    if case .nacked(.gone, _) = sent { requesterGone = true }
+    if requesterGone, try await endAcceptToNobody(request, conversationId: conversationId, mode) {
+      flowLog.warning("Refusing accept - nothing receives on the requester's DID any more")
+      return .rejected(reason: .requesterGone)
+    }
     let unconfirmed: String? =
       switch sent {
       case .acked: nil
+      // A requester that is gone but was reached before has the chat, so it is ours too
+      case .nacked(.gone, _): nil
       // update_required included: the accept stays recorded and goes again once the app is current
       case .nacked: "refused by the mediator"
       case .timedOut: "no answer in time"
@@ -389,6 +397,37 @@ extension InviteRepositoryImpl {
     flowLog.info("INVITATION ACCEPTED SUCCESSFULLY!")
     onFirstCommit(kept)
     return .success(conversationId: kept)
+  }
+
+  /// Ends the accept of `request`, whose sender's DID the mediator does not know: no retry can reach
+  /// it. The code is spent with it, unless another scan of the code still waits for an answer.
+  ///
+  /// - Returns: false when an earlier send of this accept did reach the sender, which wrote back or
+  ///   asked to merge the chat before it left; nothing is ended then.
+  private func endAcceptToNobody(
+    _ request: AcceptInvitationRequest, conversationId: String, _ mode: NaviaMode
+  ) async throws -> Bool {
+    guard case .success(let read) = try await readPendingConnection(request.inviteId, mode),
+      var pending = read, pending.mergeInto == nil,
+      try await messageRepository.removeEmptyPendingDirect(conversationId)
+    else { return false }
+
+    _ = try await pendingInvitationStore.delete(
+      inviteId: request.inviteId, senderDid: request.senderDid)
+    if try await pendingInvitationStore.getAll().contains(where: {
+      Self.same($0.inviteId, request.inviteId)
+    }) {
+      pending.acceptedSenderDid = nil
+      pending.acceptedSenderName = nil
+      pending.acceptedAt = nil
+      _ = try await update(
+        request.inviteId, value: Self.serializePendingConnection(pending), mode)
+      return true
+    }
+    _ = try await removePendingConnection(request.inviteId, mode)
+    if !pending.isCode { await dropKnownTags(did: pending.myPairwiseDid, nonce: request.inviteId) }
+    await withdraw(pending.myPairwiseDid)
+    return true
   }
 
   /// Makes an accept that is about to go out durable, before it is sent:

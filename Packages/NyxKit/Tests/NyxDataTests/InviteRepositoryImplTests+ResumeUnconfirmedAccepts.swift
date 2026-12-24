@@ -66,6 +66,31 @@ extension InviteRepositoryImplTests {
     #expect(harness.store.recorded()?.optString("accepted_sender_did") == Fixture.contactDid)
   }
 
+  @Test(
+    "should end a recorded accept to a requester that is gone, or open the chat it wrote in",
+    arguments: [false, true])
+  func endsARecordedAcceptToARequesterThatIsGone(wrote: Bool) async throws {
+    // Given
+    harness.store[Fixture.nonce] = Fixture.recordWithAccept()
+    harness.store.index((Fixture.nonce, now))
+    try await harness.insertDirectConversation("conversation-1", .pending)
+    if wrote {
+      try await harness.db.store(message("early-1", in: "conversation-1", from: Fixture.contactDid))
+    }
+    harness.socket.stub {
+      $0.sendRoutedAndConfirm = { _, _ in .nacked(code: .gone, retryAfterSeconds: nil) }
+    }
+    let activated = CommittedConversations()
+
+    // When
+    _ = try await harness.repository().resumeUnconfirmedAccepts { activated.append($0) }
+
+    // Then
+    #expect(activated.all == (wrote ? ["conversation-1"] : []))
+    #expect(try await harness.conversations().map(\.status) == (wrote ? [.active] : []))
+    #expect(harness.store.recorded() == nil)
+  }
+
   @Test("should report a committed accept before a cancellation at the next one can lose it")
   func reportsACommittedAcceptBeforeACancellation() async throws {
     // Given two unconfirmed accepts, and the connection drops while the second one waits for the

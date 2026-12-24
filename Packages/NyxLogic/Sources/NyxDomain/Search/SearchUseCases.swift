@@ -195,7 +195,8 @@ public struct SearchMessagesUseCase: UseCase {
         timestamp: message.timestamp,
         // Our own participant carries the DID we use in this conversation, which is what
         // senderId holds for messages we sent.
-        isFromCurrentUser: sender?.isCurrentUser == true)
+        isFromCurrentUser: sender?.isCurrentUser == true,
+        conversationPicture: conversation.pictureRef)
     }
     return results.stableSorted { $0.timestamp > $1.timestamp }
   }

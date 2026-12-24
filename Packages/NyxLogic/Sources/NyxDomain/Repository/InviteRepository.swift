@@ -52,7 +52,7 @@ public protocol InviteRepository: Sendable {
   /// process that died before the confirmation. Each is sent again and committed like
   /// `acceptInvitation`; the scanner applies an accept once, so a repeat changes nothing there.
   /// Each has `AppConstants.Invite.unconfirmedAcceptTTL` from the moment it was recorded, even past
-  /// its QR code's TTL; one older than that is left alone. Does nothing while the socket is not
+  /// its record's own time; one older than that is left alone. Does nothing while the socket is not
   /// connected.
   ///
   /// Runs in the background, so it never opens the secure store the app lock closes: a pass whose
@@ -163,9 +163,10 @@ public protocol InviteRepository: Sendable {
   /// read throws.
   func expiredInviteDidsOrThrow() async throws -> [String]
 
-  /// Removes every pending connection past the invite TTL, except one whose recorded accept can
-  /// still be finished, and asks for each removed offer's pairwise DID to be advertised again as
-  /// it now stands: with no conversation on it, the closing advertise of an expired invite
+  /// Removes every pending connection past its time, except one whose recorded accept can still be
+  /// finished, with the invitations stored for it, and asks for each removed offer's pairwise DID to
+  /// be advertised again as it now stands: with no conversation on it, the closing advertise of an
+  /// expired invite
   /// (`docs/protocols/push.md`, "Advertise attributes and hints"). That advertise goes out on the
   /// advertise writer's own scope, best effort, and only on a connection whose session lists
   /// `push/1`.
@@ -175,6 +176,20 @@ public protocol InviteRepository: Sendable {
   /// sweep takes it.
   func sweepExpiredInvites() async throws
 
+  /// Removes every pending connection that no request can reach any more:
+  /// `PendingConnection.answeredUntil` was before `since`, no request is stored for it and no
+  /// accept is recorded on it. The caller has had a connection up since `since` for long enough
+  /// that whatever the mediator still held for the DID has come, so a request made in time would be
+  /// stored by now. Until then the record keeps the DID, and the socket it is received on, in use.
+  ///
+  /// A removed mailbox is closed on the mediator; any other DID is left to the caller to advertise
+  /// as closed.
+  ///
+  /// - Parameter receivedOn: whether the connection the caller speaks of carries a DID.
+  /// - Returns: the DIDs of the removed records; none while an accept runs.
+  func dropUnansweredInvites(since: Int64, receivedOn: @Sendable (String) -> Bool) async throws
+    -> [String]
+
   /// Stores an incoming INVITE the user has still to answer, so the handler that parsed it can
   /// finish and the frame be ACKed: the accept sheet reads it from here after the PIN. The same
   /// invitation (nonce and sender) stored again changes nothing.
@@ -183,8 +198,8 @@ public protocol InviteRepository: Sendable {
   func storePendingInvitation(_ invitation: ConnectionInvitation) async throws -> Bool
 
   /// The invitations waiting for the user's answer, oldest first, read again on each change. Rows
-  /// older than `AppConstants.Invite.pendingConnectionTTL`, past the pending connection they
-  /// matched, are removed when the stream starts.
+  /// whose pending connection is gone or expired can no longer be accepted, and are removed when the
+  /// stream starts.
   func observePendingInvitations() -> AsyncThrowingStream<[ConnectionInvitation], any Error>
 
   /// The user answered the invitation of `inviteId` from `senderDid`, by ignoring it or by

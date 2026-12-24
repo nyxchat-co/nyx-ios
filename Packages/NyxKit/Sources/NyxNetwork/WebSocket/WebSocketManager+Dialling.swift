@@ -341,7 +341,7 @@ extension WebSocketManager {
     log.info("WEBSOCKET TRANSPORT OPEN - Waiting for the mediator's hello")
     Diag.event(.wsOpen)
     // The mediator's own clock reading, before any queued frame can mislead the estimate; a reply
-    // with no readable Date leaves the estimate to the frames
+    // with no readable Date leaves no estimate
     if let serverTime = socket.upgradeDateMillis {
       let now = wallClock.currentTimeMillis
       clockOffset(of: generation).seed(serverTime: serverTime, now: now)

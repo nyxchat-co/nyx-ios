@@ -85,7 +85,7 @@ public enum InvitationRejectionReason: String, Sendable, Hashable, CaseIterable 
   /// The nonce is ours, but the invitation names a different pairwise DID than we published.
   case didMismatch = "DID_MISMATCH"
 
-  /// The pending connection is older than the invite TTL.
+  /// The INVITE was sent after the code ran out, or the pending connection is past its time.
   case expired = "EXPIRED"
 
   /// The nonce is ours, but an accept of another INVITE carrying it (a second scan of the same QR
@@ -98,4 +98,8 @@ public enum InvitationRejectionReason: String, Sendable, Hashable, CaseIterable 
 
   /// Another sender already made the request this word code answers.
   case codeAnotherRequest = "CODE_ANOTHER_REQUEST"
+
+  /// Nothing receives on the requester's DID any more: they deleted the chat, or their app gave up
+  /// waiting.
+  case requesterGone = "REQUESTER_GONE"
 }

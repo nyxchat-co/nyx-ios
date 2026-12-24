@@ -153,7 +153,7 @@ public struct ReceiveDidAttributesReader: ReceiveDidAttributesReading {
         peer: peer,
         rings: AdvertiseAttrs.rings(mutedUntil: row.mutedUntil, hidden: row.isHidden, now: now()))
     case .pending:
-      let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+      let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
       return now() - row.createdAt <= ttl ? AdvertiseAttrs.of(.connection) : nil
     case .closed:
       return nil

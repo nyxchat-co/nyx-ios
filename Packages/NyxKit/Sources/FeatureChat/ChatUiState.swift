@@ -16,16 +16,20 @@ public struct GroupMemberUi: Sendable, Hashable, CustomStringConvertible,
   public var canRemove: Bool
   /// The picture of the contact an invite tied to the member, nil for a letter avatar.
   public var picture: AttachmentImageRef?
+  /// What colours the member's generated avatar (`GroupMember.avatarSeed`); our own row takes the
+  /// seed of our own avatar.
+  public var avatarSeed: String
 
   public init(
     groupDid: String, name: String, isSelf: Bool, canRemove: Bool = false,
-    picture: AttachmentImageRef? = nil
+    picture: AttachmentImageRef? = nil, avatarSeed: String? = nil
   ) {
     self.groupDid = groupDid
     self.name = name
     self.isSelf = isSelf
     self.canRemove = canRemove
     self.picture = picture
+    self.avatarSeed = avatarSeed ?? (isSelf ? AvatarGradient.ownSeed : groupDid)
   }
 
   // Fixed text only: the DID and the name are what this app keeps out of logs
@@ -593,7 +597,8 @@ public struct ChatUiState: Sendable {
         let isSelf = ownDid.map { KotlinText.equals(member.groupDid, $0) } ?? false
         return GroupMemberUi(
           groupDid: member.groupDid, name: member.name, isSelf: isSelf,
-          canRemove: canRemove && !isSelf, picture: isSelf ? nil : member.picture)
+          canRemove: canRemove && !isSelf, picture: isSelf ? nil : member.picture,
+          avatarSeed: isSelf ? AvatarGradient.ownSeed : member.avatarSeed)
       }
     }
     return (conversation?.participants ?? []).map { participant in

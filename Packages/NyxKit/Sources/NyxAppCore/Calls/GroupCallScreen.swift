@@ -22,6 +22,13 @@ public final class GroupCallScreenModel {
   private(set) var externalRoutes: [CallAudioRoute] = []
   private let calls: any GroupCallsFacade
   private let groupName: @Sendable (String) async -> String?
+  private let memberSeeds: @Sendable (String) async -> [String: String]
+  /// The avatar seed of each member of the call's group, by group DID, read for the call and again
+  /// when a participant turns up whose DID it did not hold.
+  private var seeds: [String: String] = [:]
+  private var seedsFor: String?
+  /// DIDs the last read did not know, so a member who is not in the group's table is not asked for again and again.
+  private var unknownDids: Set<String> = []
   private let locked: AsyncStream<Bool>
   private let onNeedsSubscription: @MainActor () -> Void
   private var hideTask: Task<Void, Never>?
@@ -31,11 +38,13 @@ public final class GroupCallScreenModel {
   public init(
     calls: any GroupCallsFacade,
     groupName: @escaping @Sendable (String) async -> String? = { _ in nil },
+    memberSeeds: @escaping @Sendable (String) async -> [String: String] = { _ in [:] },
     locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
     onNeedsSubscription: @escaping @MainActor () -> Void
   ) {
     self.calls = calls
     self.groupName = groupName
+    self.memberSeeds = memberSeeds
     self.locked = locked
     self.onNeedsSubscription = onNeedsSubscription
   }
@@ -66,7 +75,7 @@ public final class GroupCallScreenModel {
   private func observeLocks() async {
     for await locked in locked {
       isLocked = locked
-      loadTitle(of: state.groupId)
+      loadTitle(of: state.groupId, participants: state.participants)
     }
   }
 
@@ -78,11 +87,37 @@ public final class GroupCallScreenModel {
     } else if next.phase == .idle {
       connectedFor = nil
       connectedAt = nil
+      seeds = [:]
+      seedsFor = nil
+      unknownDids = []
     }
-    loadTitle(of: next.groupId)
+    loadTitle(of: next.groupId, participants: next.participants)
   }
 
-  private func loadTitle(of groupId: String) {
+  /// What colours the tile of `participant`: the seed of the member they are, else their DID. Our
+  /// own tile takes the seed every linked device shares.
+  func seed(of participant: GroupCallParticipant) -> String {
+    if participant.pid == GroupCallScreenModel.ownPid { return AvatarGradient.ownSeed }
+    return seeds[participant.memberDid] ?? participant.memberDid
+  }
+
+  private func loadSeeds(of groupId: String, participants: [GroupCallParticipant]) {
+    guard !isLocked, !groupId.isEmpty else { return }
+    let missing = participants.map(\.memberDid).filter {
+      !$0.isEmpty && seeds[$0] == nil && !unknownDids.contains($0)
+    }
+    guard groupId != seedsFor || !missing.isEmpty else { return }
+    seedsFor = groupId
+    Task { [weak self, memberSeeds] in
+      let loaded = await memberSeeds(groupId)
+      guard let self, self.seedsFor == groupId else { return }
+      self.seeds = loaded
+      self.unknownDids.formUnion(missing.filter { loaded[$0] == nil })
+    }
+  }
+
+  private func loadTitle(of groupId: String, participants: [GroupCallParticipant]) {
+    loadSeeds(of: groupId, participants: participants)
     guard !isLocked else {
       title = nil
       titleFor = nil
@@ -318,7 +353,7 @@ struct GroupCallScreen: View {
       pager(GroupCallScreenModel.pages(tiles))
     } else if let focused = GroupCallScreenModel.focused(tiles, chosen: focusedPid) {
       VStack(spacing: NyxDimensions.spacingSmall) {
-        GroupCallTile(participant: focused)
+        GroupCallTile(participant: focused, seed: model.seed(of: focused))
         strip(
           Array(tiles.filter { $0.pid != focused.pid }.prefix(GroupCallScreenModel.tilesPerPage))
         ) { focusedPid = $0 }
@@ -330,7 +365,7 @@ struct GroupCallScreen: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: NyxDimensions.spacingSmall) {
         ForEach(tiles) { tile in
-          GroupCallTile(participant: tile)
+          GroupCallTile(participant: tile, seed: model.seed(of: tile))
             .frame(width: Self.stripTile, height: Self.stripTile)
             .onTapGesture { onTap?(tile.pid) }
         }
@@ -358,7 +393,7 @@ struct GroupCallScreen: View {
       ForEach(0..<(GroupCallScreenModel.tilesPerPage / 2), id: \.self) { index in
         HStack(spacing: NyxDimensions.spacingSmall) {
           if index < rows.count {
-            ForEach(rows[index]) { GroupCallTile(participant: $0) }
+            ForEach(rows[index]) { GroupCallTile(participant: $0, seed: model.seed(of: $0)) }
             if rows[index].count == 1 { Color.clear }
           } else {
             Color.clear
@@ -415,7 +450,7 @@ struct GroupCallScreen: View {
       ForEach(GroupCallScreenModel.tiles(model.state)) { participant in
         HStack(spacing: NyxDimensions.spacingMedium) {
           AvatarImage(
-            seed: GroupCallTile.name(participant),
+            name: GroupCallTile.name(participant), seed: model.seed(of: participant),
             imageURL: participant.avatar.flatMap(URL.init(string:)), size: .ui(40),
             cornerRadius: .ui(20))
           Text(GroupCallTile.name(participant))
@@ -440,6 +475,8 @@ struct GroupCallScreen: View {
 struct GroupCallTile: View {
   @Environment(\.nyxTheme) private var theme
   let participant: GroupCallParticipant
+  /// What colours the participant's generated avatar.
+  let seed: String
 
   private static let avatar: CGFloat = .ui(64)
 
@@ -459,7 +496,7 @@ struct GroupCallTile: View {
         .clipShape(RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusXLarge))
       } else {
         AvatarImage(
-          seed: GroupCallTile.name(participant),
+          name: GroupCallTile.name(participant), seed: seed,
           imageURL: participant.avatar.flatMap(URL.init(string:)), size: Self.avatar,
           cornerRadius: Self.avatar / 2
         )

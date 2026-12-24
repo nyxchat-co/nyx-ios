@@ -159,10 +159,10 @@ struct ProcessIncomingInvitationUseCaseTests {
     #expect(result == .rejected(reason: .didMismatch))
   }
 
-  @Test("should reject an INVITE against a pending connection older than the TTL")
+  @Test("should reject an INVITE against a pending connection whose key is gone")
   func expired() async throws {
-    // A QR code generated just over 24 hours ago.
-    let expiredAt = Self.now - AppConstants.Invite.pendingConnectionTTL.milliseconds - 1_000
+    // A QR code generated just over 26 hours ago.
+    let expiredAt = Self.now - AppConstants.Invite.inviteKeyTTL.milliseconds - 1_000
     givenPending(pendingConnection(createdAt: expiredAt))
 
     let result = try await useCase(inviteMessage())
@@ -170,9 +170,31 @@ struct ProcessIncomingInvitationUseCaseTests {
     #expect(result == .rejected(reason: .expired))
   }
 
-  @Test("should accept an INVITE against a pending connection just inside the TTL")
+  @Test("should judge a link by when its INVITE was sent, not by when this device sees it")
+  func judgedByTheMediatorsTime() async throws {
+    // A link made 30 hours ago, on a device that is back only now
+    let hour: Int64 = 60 * 60 * 1_000
+    let made = Self.now - 30 * hour
+    givenPending(pendingConnection(createdAt: made))
+    func sent(at time: Int64) -> String {
+      var json = inviteJson()
+      json.put("received_at", time)
+      return json.serialized() ?? ""
+    }
+
+    // Two INVITEs reached the mediator while it still kept the link's key, one after
+    for age in [20, 25] as [Int64] {
+      let inTime = try await useCase(sent(at: made + age * hour))
+      if case .success = inTime {} else { Issue.record("Expected success but was \(inTime)") }
+    }
+    let late = try await useCase(sent(at: made + 27 * hour))
+
+    #expect(late == .rejected(reason: .expired))
+  }
+
+  @Test("should accept an INVITE against a pending connection whose key is about to go")
   func nearlyExpired() async throws {
-    let nearlyExpired = Self.now - AppConstants.Invite.pendingConnectionTTL.milliseconds + 60_000
+    let nearlyExpired = Self.now - AppConstants.Invite.inviteKeyTTL.milliseconds + 60_000
     givenPending(pendingConnection(createdAt: nearlyExpired))
 
     let result = try await useCase(inviteMessage())

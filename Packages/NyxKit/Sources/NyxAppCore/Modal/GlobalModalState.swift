@@ -119,7 +119,7 @@ extension InvitationRejectionReason {
   var messageKey: L10nKey {
     switch self {
     case .unknownNonce, .didMismatch, .anotherScanAccepted, .codeDeclined,
-      .codeAnotherRequest:
+      .codeAnotherRequest, .requesterGone:
       .inviteErrorNoLongerValid
     case .expired: .inviteErrorExpired
     }

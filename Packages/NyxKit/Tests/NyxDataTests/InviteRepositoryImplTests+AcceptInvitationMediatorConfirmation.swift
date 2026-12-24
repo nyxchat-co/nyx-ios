@@ -127,6 +127,70 @@ extension InviteRepositoryImplTests {
     #expect(harness.store.recorded()?.optString("accepted_sender_did") == Fixture.contactDid)
   }
 
+  @Test("should end an accept whose requester the mediator does not know any more")
+  func endsAnAcceptToARequesterThatIsGone() async throws {
+    // Given the requester's app closed its DID while the request waited
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+    harness.store.index((Fixture.nonce, now))
+    harness.socket.stub {
+      $0.sendRoutedAndConfirm = { _, _ in .nacked(code: .gone, retryAfterSeconds: nil) }
+    }
+    let repository = harness.repository()
+    _ = try await repository.storePendingInvitation(request(from: Fixture.contactDid))
+    let cues = repository.unconfirmedAccepts
+
+    // When
+    let result = try await repository.acceptInvitation(Fixture.acceptRequest())
+
+    // Then nothing is left that could send it again
+    #expect(result == .rejected(reason: .requesterGone))
+    #expect(!(await holdsCue(cues)))
+    #expect(harness.store.recorded() == nil)
+    #expect(harness.store.indexedNonces.isEmpty)
+    #expect(try await harness.conversations().isEmpty)
+    #expect(try await harness.db.pendingInvitations.getAll().isEmpty)
+    #expect(harness.advertiser.advertisedLater == [Fixture.myDid])
+  }
+
+  @Test("should answer the second scan of a code after the first one's requester is gone")
+  func answersTheSecondScanAfterTheFirstIsGone() async throws {
+    // Given the requester deleted the waiting chat and scanned the code again
+    harness.store[Fixture.nonce] = Fixture.storedRecord()
+    let gone = Replies(true, false)
+    harness.socket.stub {
+      $0.sendRoutedAndConfirm = { _, _ in
+        gone.next() ? .nacked(code: .gone, retryAfterSeconds: nil) : .acked
+      }
+    }
+    let repository = harness.repository()
+    for sender in [Fixture.contactDid, Fixture.secondScannerDid] {
+      _ = try await repository.storePendingInvitation(request(from: sender))
+    }
+
+    // When
+    let first = try await repository.acceptInvitation(Fixture.acceptRequest())
+    let waiting = try await harness.db.pendingInvitations.getAll().map(\.senderDid)
+    let second = try await repository.acceptInvitation(
+      AcceptInvitationRequest(
+        inviteId: Fixture.nonce, senderDid: Fixture.secondScannerDid, senderName: "Bojana",
+        receiverDid: Fixture.myDid))
+
+    // Then
+    #expect(first == .rejected(reason: .requesterGone))
+    #expect(waiting == [Fixture.secondScannerDid])
+    guard case .success = second else {
+      Issue.record("Expected success but was \(second)")
+      return
+    }
+    #expect(try await harness.conversations().count == 1)
+  }
+
+  private func request(from senderDid: String) -> ConnectionInvitation {
+    ConnectionInvitation(
+      inviteId: Fixture.nonce, senderName: "Bojana", senderDid: senderDid,
+      receiverDid: Fixture.myDid, timestamp: now)
+  }
+
   @Test("should send nothing when the accept cannot be recorded")
   func sendsNothingWhenTheAcceptCannotBeRecorded() async throws {
     // Given the secure store refuses the update
