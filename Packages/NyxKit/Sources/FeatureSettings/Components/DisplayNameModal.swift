@@ -85,7 +85,7 @@ struct DisplayNameModal: View {
   static let fieldID = "displayName"
 }
 
-/// The picture as Save would leave it, over the buttons that change it and take it away.
+/// The picture as Save would leave it: a tap picks another, and the button under one takes it away.
 private struct ProfilePictureEditor: View {
   let name: String
   let avatarUrl: String?
@@ -123,9 +123,8 @@ private struct ProfilePictureEditor: View {
       .buttonStyle(NyxPressStyle())
       .accessibilityLabel(L10n.string(.settingsProfileChangePicture))
 
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: NyxDimensions.spacingSmall) { buttons }
-        VStack(spacing: NyxDimensions.spacingSmall) { buttons }
+      if hasPicture {
+        FlatButton(L10n.string(.settingsProfileRemovePicture), size: .small, action: onRemoved)
       }
     }
     .frame(maxWidth: .infinity)
@@ -137,13 +136,6 @@ private struct ProfilePictureEditor: View {
       Task {
         if let bytes = try? await item.loadTransferable(type: Data.self) { onChosen(bytes) }
       }
-    }
-  }
-
-  @ViewBuilder private var buttons: some View {
-    FlatButton(L10n.string(.settingsProfileChangePicture), size: .small) { isPicking = true }
-    if hasPicture {
-      FlatButton(L10n.string(.settingsProfileRemovePicture), size: .small, action: onRemoved)
     }
   }
 }
