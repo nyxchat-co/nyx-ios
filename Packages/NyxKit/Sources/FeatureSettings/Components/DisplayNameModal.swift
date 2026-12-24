@@ -123,15 +123,9 @@ private struct ProfilePictureEditor: View {
       .buttonStyle(NyxPressStyle())
       .accessibilityLabel(L10n.string(.settingsProfileChangePicture))
 
-      HStack(spacing: NyxDimensions.spacingSmall) {
-        FlatButton(L10n.string(.settingsProfileChangePicture), size: .small, fitsOneLine: true) {
-          isPicking = true
-        }
-        if hasPicture {
-          FlatButton(
-            L10n.string(.settingsProfileRemovePicture), size: .small, fitsOneLine: true,
-            action: onRemoved)
-        }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: NyxDimensions.spacingSmall) { buttons }
+        VStack(spacing: NyxDimensions.spacingSmall) { buttons }
       }
     }
     .frame(maxWidth: .infinity)
@@ -143,6 +137,13 @@ private struct ProfilePictureEditor: View {
       Task {
         if let bytes = try? await item.loadTransferable(type: Data.self) { onChosen(bytes) }
       }
+    }
+  }
+
+  @ViewBuilder private var buttons: some View {
+    FlatButton(L10n.string(.settingsProfileChangePicture), size: .small) { isPicking = true }
+    if hasPicture {
+      FlatButton(L10n.string(.settingsProfileRemovePicture), size: .small, action: onRemoved)
     }
   }
 }
