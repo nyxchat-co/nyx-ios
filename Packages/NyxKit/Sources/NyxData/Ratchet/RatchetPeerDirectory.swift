@@ -31,6 +31,18 @@ public protocol RatchetPeerDirectory: Sendable {
   /// `0` when it held none, and nil on a device that never restored: the `have_until` of a restore.
   func haveUntil() async throws -> Int64?
 
+  /// The ACTIVE direct chat of `ourDid` whose contact was at `formerDid` before its last move, or
+  /// nil.
+  func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer?
+
+  /// The contact of `moved` is at `formerDid` again: its messages, its devices and the participant
+  /// follow, and the former DID is forgotten.
+  func moveBack(_ moved: MovedPeer, to formerDid: String) async throws
+
+  /// The contact that has just moved away from `formerDid` had sent an `init` from it at `at`
+  /// (epoch ms): the move counts as no earlier than that.
+  func movedAfterInit(formerDid: String, at: Int64) async throws
+
   /// `peerDid` restored their device and our `ourDid` has taken the key it pinned now: the chat
   /// with them says so in a neutral line, and its verified flag is cleared, since the key that was
   /// verified is not the one in use.
@@ -39,6 +51,14 @@ public protocol RatchetPeerDirectory: Sendable {
   /// A frame of `peerDid` to `ourDid` opened, the first since `previousAt`, after a silence longer
   /// than the mediator keeps a frame. Runs in the transaction that took the frame.
   func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws
+}
+
+/// The direct chat `conversationId` whose contact is at `peerDid` now and moved away from another
+/// DID at `until` (epoch ms).
+public struct MovedPeer: Sendable, Hashable {
+  public let conversationId: String
+  public let peerDid: String
+  public let until: Int64
 }
 
 /// A pair and the time (epoch ms) it began.
@@ -56,19 +76,27 @@ public struct RatchetPairAge: Sendable, Hashable {
 public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
   private let conversationStore: ConversationStore
   private let groupMemberStore: GroupMemberStore
+  private let groupInviteStore: GroupInviteStore
   private let messageStore: MessageStore
+  private let contactStore: ContactStore
+  private let deviceStore: DeviceStore
   private let history: any RestoredHistory
   private let devices: DeviceDirectory
   private let groupCatchUp: GroupCatchUp?
 
   public init(
     conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
-    messageStore: MessageStore, history: any RestoredHistory, devices: DeviceDirectory,
+    groupInviteStore: GroupInviteStore,
+    messageStore: MessageStore, contactStore: ContactStore, deviceStore: DeviceStore,
+    history: any RestoredHistory, devices: DeviceDirectory,
     groupCatchUp: GroupCatchUp? = nil
   ) {
     self.conversationStore = conversationStore
     self.groupMemberStore = groupMemberStore
+    self.groupInviteStore = groupInviteStore
     self.messageStore = messageStore
+    self.contactStore = contactStore
+    self.deviceStore = deviceStore
     self.history = history
     self.devices = devices
     self.groupCatchUp = groupCatchUp
@@ -158,7 +186,67 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
       ourDid: ourDid, memberDid: try await devices.rootOf(peerDid), previousAt: previousAt)
   }
 
-  public func peerRestoredDevice(ourDid: String, peerDid: String, at: Int64) async throws {
+  public func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer? {
+    let ourRoot = try await devices.rootOf(ourDid)
+    for record in try await conversationStore.findAnyConversationCandidates(formerDid) {
+      let conversation = ConversationMapper.toDomainModel(record)
+      guard conversation.type == .direct, conversation.status == .active,
+        conversation.participants.contains(where: { $0.isCurrentUser && $0.userId == ourRoot }),
+        let peer = conversation.participants.first(where: {
+          !$0.isCurrentUser && $0.formerDid == formerDid
+        }), let until = peer.formerUntil
+      else { continue }
+      return MovedPeer(conversationId: record.id, peerDid: peer.userId, until: until)
+    }
+    return nil
+  }
+
+  public func moveBack(_ moved: MovedPeer, to formerDid: String) async throws {
+    guard
+      let record = try await conversationStore.getConversationById(moved.conversationId)
+    else { return }
+    let participants = ConversationMapper.toDomainModel(record).participants.map { participant in
+      var participant = participant
+      if !participant.isCurrentUser {
+        participant.userId = formerDid
+        participant.formerDid = nil
+        participant.formerUntil = nil
+      }
+      return participant
+    }
+    try await messageStore.rebindSender(
+      conversationId: record.id, from: moved.peerDid, to: formerDid)
+    if var contact = try await contactStore.getContactById(record.id) {
+      contact.did = formerDid
+      try await contactStore.updateContact(contact)
+    }
+    try await groupInviteStore.repointPairwise(from: moved.peerDid, to: formerDid)
+    try await conversationStore.updateParticipants(
+      conversationId: record.id,
+      participants: ConversationMapper.serializeParticipants(participants))
+    try await deviceStore.moveRoot(from: moved.peerDid, to: formerDid)
+  }
+
+  public func movedAfterInit(formerDid: String, at: Int64) async throws {
+    for record in try await conversationStore.findAnyConversationCandidates(formerDid) {
+      let participants = ConversationMapper.toDomainModel(record).participants
+      let later = participants.map { participant in
+        var participant = participant
+        if participant.formerDid == formerDid {
+          participant.formerUntil = max(participant.formerUntil ?? 0, at)
+        }
+        return participant
+      }
+      guard later != participants else { continue }
+      try await conversationStore.updateParticipants(
+        conversationId: record.id, participants: ConversationMapper.serializeParticipants(later))
+    }
+  }
+
+  public func peerRestoredDevice(
+    ourDid deviceOurDid: String, peerDid: String, at: Int64
+  ) async throws {
+    let ourDid = try await devices.rootOf(deviceOurDid)
     var chats: [String] = []
     for record in try await conversationStore.findAnyConversationCandidates(peerDid) {
       let conversation = ConversationMapper.toDomainModel(record)

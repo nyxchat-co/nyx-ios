@@ -22,8 +22,9 @@ struct StoreRatchetPeerDirectoryTests {
   private func directory(_ history: FixedRestoredHistory) -> StoreRatchetPeerDirectory {
     StoreRatchetPeerDirectory(
       conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
-      messageStore: MessageStore(database: storage.database), history: history,
-      devices: storage.devices)
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      messageStore: MessageStore(database: storage.database), contactStore: storage.contacts,
+      deviceStore: storage.deviceStore, history: history, devices: storage.devices)
   }
 
   @Test("the have_until is the archive's reach, whatever the newest message is now")

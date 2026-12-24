@@ -20,6 +20,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   private let control: @Sendable () -> any ControlOutboxRepository
   private let parkSpare: @Sendable (_ ourDid: String, _ peerDid: String) async -> Void
   private let isMain: @Sendable () async -> Bool
+  private let movedBack: @Sendable (_ ourDid: String) -> Void
+  private let backupOutdated: @Sendable () -> Void
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
   private let log = NyxLog(.navia)
@@ -39,6 +41,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   /// - Parameters:
   ///   - control: owes a peer the chat's timer after a resend of history.
   ///   - isMain: false on a linked device, which announces nothing as restored.
+  ///   - movedBack: the contact of our DID is back on the DID it had before its last move.
+  ///   - backupOutdated: the same, inside the transaction that moves the chat.
   ///   - clock: the time the last resend of a pair is measured on.
   ///   - sleeper: what a resend put off waits on.
   public init(
@@ -49,6 +53,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     control: @escaping @Sendable () -> any ControlOutboxRepository,
     parkSpare: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     isMain: @escaping @Sendable () async -> Bool = { true },
+    movedBack: @escaping @Sendable (String) -> Void = { _ in },
+    backupOutdated: @escaping @Sendable () -> Void = {},
     clock: any NyxClock = SystemClock(),
     sleeper: any Clock<Duration> = ContinuousClock()
   ) {
@@ -59,6 +65,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     self.control = control
     self.parkSpare = parkSpare
     self.isMain = isMain
+    self.movedBack = movedBack
+    self.backupOutdated = backupOutdated
     self.clock = clock
     self.sleeper = sleeper
   }
@@ -78,7 +86,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     do {
       let outcome = try await service().acceptInit(
         ourDid: ourDid, peerDid: from, createdTimeSeconds: InboundChannel.createdTime(of: json),
-        body: json.optJSONObject("body"))
+        body: json.optJSONObject("body"), onMovedBack: backupOutdated)
+      if outcome == .acceptedFormerDid { movedBack(ourDid) }
       log.debug("Init settled: \(outcome.rawValue)")
     } catch is CancellationError {
       return

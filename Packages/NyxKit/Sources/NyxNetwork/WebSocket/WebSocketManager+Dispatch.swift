@@ -180,8 +180,9 @@ extension WebSocketManager {
       InboundMessageJson.render(
         InboundMessageJson.build(
           id: inner.id, type: inner.type, from: from, to: to, body: inner.body,
-          receivedAt: receivedAt, channel: InboundChannel.ratchet, sentAt: inner.sentAt, via: via,
-          dl: inner.dl, innerCreated: inner.createdTime))
+          receivedAt: receivedAt, channel: InboundChannel.ratchet,
+          createdTime: frame.createdTimeSeconds, sentAt: inner.sentAt, via: via, dl: inner.dl,
+          innerCreated: inner.createdTime))
     }
     switch outcome {
     case .admitted(let admission):
