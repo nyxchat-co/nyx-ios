@@ -98,7 +98,7 @@ struct LinkPreviewFetcherTests {
     #expect(request.header("Cookie") == nil)
     #expect(request.header("Authorization") == nil)
     #expect(request.header("Accept") == "text/html")
-    #expect(request.header("User-Agent") == "Mozilla/5.0 (iPhone; Mobile)")
+    #expect(request.header("User-Agent") == "WhatsApp/2")
     #expect(request.header("Host") == "localhost:\(server.portNumber)")
   }
 
@@ -460,7 +460,8 @@ struct LinkPreviewFetcherWiringTests {
 
     #expect(preview?.thumb == [7])
     #expect(seen.value == jpeg)
-    #expect(transport.recorded.map(\.request.accept) == ["text/html", "image/jpeg,image/png"])
+    #expect(
+      transport.recorded.map(\.request.accept) == ["text/html", "image/jpeg,image/png,image/webp"])
   }
 
   @Test("the app's production factory dials only after GuardedDns, on port 443")

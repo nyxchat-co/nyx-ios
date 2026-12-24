@@ -15,13 +15,13 @@ struct LinkHTTP1Tests {
     try LinkHTTP1.parseHead(Array(text.utf8)[...])
   }
 
-  @Test("the request carries a Host, a generic agent, what it accepts and nothing else")
+  @Test("the request carries a Host, the preview client agent, what it accepts and nothing else")
   func theRequestCarriesNothingElse() throws {
     let text = String(decoding: try request("https://example.org/a?b=c"), as: UTF8.self)
 
     #expect(
       text
-        == "GET /a?b=c HTTP/1.1\r\nHost: example.org\r\nUser-Agent: Mozilla/5.0 (iPhone; Mobile)\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        == "GET /a?b=c HTTP/1.1\r\nHost: example.org\r\nUser-Agent: WhatsApp/2\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
     )
     for name in ["Cookie", "Referer", "Authorization", "Origin"] {
       #expect(!text.contains(name))

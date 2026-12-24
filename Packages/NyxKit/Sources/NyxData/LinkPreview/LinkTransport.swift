@@ -4,8 +4,10 @@ import NyxNetwork
 /// A GET of one page or picture for the link preview client: the URL and what the client accepts.
 /// No cookie, no `Referer`, no credential and no other header is ever added to it.
 struct LinkRequest: Sendable, Hashable {
-  /// What this client calls itself: generic, with no app name and no version.
-  static let userAgent = "Mozilla/5.0 (iPhone; Mobile)"
+  /// What this client calls itself, for the page and the picture: the name of a messenger's
+  /// preview client. X, YouTube, TikTok and Reddit give their `og:` tags only to known preview
+  /// clients, and Signal sends this same string, so the request does not single out Nyx.
+  static let userAgent = "WhatsApp/2"
 
   let url: LinkURL
   let accept: String

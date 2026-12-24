@@ -82,7 +82,8 @@ struct ImageDecodeEngine: Sendable {
     }?.mediaType
     if let problem = Self.headerProblem(
       request, width: width, height: height, mediaType: mediaType,
-      animated: CGImageSourceGetCount(imageSource) > 1)
+      // A WebP is read for its first frame only, whatever follows it
+      animated: request.format != .webp && CGImageSourceGetCount(imageSource) > 1)
     {
       return .failed(problem)
     }
@@ -97,6 +98,28 @@ struct ImageDecodeEngine: Sendable {
       return .failed(.undecodable)
     }
     return .decoded(image)
+  }
+
+  /// The canvas of the WebP in `bytes`, from its first chunk (`VP8 `, `VP8L` or `VP8X`), or nil
+  /// when there is none to read.
+  static func webpSize(_ bytes: [UInt8]) -> PixelSize? {
+    guard bytes.count >= 30 else { return nil }
+    func le(_ offset: Int, _ length: Int) -> Int {
+      (0..<length).reduce(0) { $0 | Int(bytes[offset + $1]) << (8 * $1) }
+    }
+    switch String(decoding: bytes[12..<16], as: UTF8.self) {
+    case "VP8 ":
+      guard bytes[23..<26].elementsEqual([0x9D, 0x01, 0x2A]) else { return nil }
+      return PixelSize(width: le(26, 2) & 0x3FFF, height: le(28, 2) & 0x3FFF)
+    case "VP8L":
+      guard bytes[20] == 0x2F else { return nil }
+      let bits = le(21, 4)
+      return PixelSize(width: (bits & 0x3FFF) + 1, height: ((bits >> 14) & 0x3FFF) + 1)
+    case "VP8X":
+      return PixelSize(width: le(24, 3) + 1, height: le(27, 3) + 1)
+    default:
+      return nil
+    }
   }
 
   /// The JPEG's frame header or the PNG's IHDR in `bytes`, or nil when there is none to read.
@@ -115,6 +138,8 @@ struct ImageDecodeEngine: Sendable {
         bytes[start + offset..<start + offset + 4].reduce(0) { $0 << 8 | Int($1) }
       }
       return PixelSize(width: uint32(16), height: uint32(20))
+    case .webp:
+      return webpSize([UInt8](bytes))
     }
   }
 
