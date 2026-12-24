@@ -48,6 +48,7 @@ public struct MessageSearchResultItem: View {
             name: result.conversationName,
             seed: result.conversationId,
             imageURL: result.conversationAvatarUrl.flatMap(URL.init(string:)),
+            picture: result.conversationPicture,
             size: Self.avatarSize,
             cornerRadius: Self.avatarCornerRadius
           )

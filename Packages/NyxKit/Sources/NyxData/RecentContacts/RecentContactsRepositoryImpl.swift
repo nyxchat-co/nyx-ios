@@ -17,11 +17,18 @@ import NyxProtocol
 public final class RecentContactsRepositoryImpl: RecentContactsRepository {
   private let conversationStore: ConversationStore
   private let clock: any NyxClock
+  private let memberLooks: @Sendable (String) async -> [String: MemberLook]
 
-  /// `clock` is the "now" a conversation's stored time is held back to.
-  public init(conversationStore: ConversationStore, clock: any NyxClock = SystemClock()) {
+  /// `clock` is the "now" a conversation's stored time is held back to. `memberLooks` gives how the
+  /// members of a group look in it, by group DID (`GroupRepositoryImpl.getMemberLooks`), so a
+  /// person found in a group looks as in its member list.
+  public init(
+    conversationStore: ConversationStore, clock: any NyxClock = SystemClock(),
+    memberLooks: @escaping @Sendable (String) async -> [String: MemberLook] = { _ in [:] }
+  ) {
     self.conversationStore = conversationStore
     self.clock = clock
+    self.memberLooks = memberLooks
   }
 
   /// The other participant of each direct conversation, contacted at the conversation's
@@ -47,7 +54,8 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
               conversationId: conversation.id,
               displayName: nickname ?? otherParticipant.displayName,
               avatarUrl: nil,
-              lastContactedAt: conversation.timestamp))
+              lastContactedAt: conversation.timestamp,
+              picture: ConversationMapper.toDomainModel(conversation).pictureRef))
         }
       }
 
@@ -92,13 +100,17 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
     }
 
     // The people the user has actually talked to, as the recent contacts are
-    return mapStream(conversationStore.getVisibleConversationsWithNicknames()) { rows in
+    return mapStreamAsync(conversationStore.getVisibleConversationsWithNicknames()) {
+      [memberLooks] rows in
       let matches = SearchText.matcher(for: query)
       var matchingContacts: [RecentContact] = []
 
       // Direct and group conversations alike
       for (conversation, nickname) in rows.map({ ($0.record, $0.nickname) }) {
         let participants = ConversationMapper.toDomainModel(conversation).participants
+        let isDirect = KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
+        // Once per group that has a match: how its members look in the group
+        var looks: [String: MemberLook]?
         // A nickname belongs to the one other person of a direct chat
         let nicknameHere =
           KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
@@ -107,17 +119,26 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
         where !participant.isCurrentUser
           && (matches(participant.displayName) || nicknameHere.map(matches) == true)
         {
+          var seed = conversation.id
+          var picture = isDirect ? ConversationMapper.toDomainModel(conversation).pictureRef : nil
+          if !isDirect {
+            if looks == nil { looks = await memberLooks(conversation.id) }
+            let look = looks?[participant.userId]
+            seed = look?.seed ?? participant.userId
+            picture = look?.picture
+          }
           matchingContacts.append(
             RecentContact(
               userId: participant.userId,
-              conversationId: conversation.id,
+              conversationId: seed,
               displayName: nicknameHere ?? participant.displayName,
               avatarUrl: nil,
-              lastContactedAt: conversation.timestamp))
+              lastContactedAt: conversation.timestamp,
+              picture: picture))
         }
       }
 
-      let sorted = Self.distinctByUserId(matchingContacts)
+      let sorted = Self.distinctBySeed(Self.distinctByUserId(matchingContacts))
         .map { (contact: $0, key: AndroidText.lowercase($0.displayName)) }
         .sorted { KotlinText.precedes($0.key, $1.key) }
         .map(\.contact)
@@ -130,6 +151,13 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
   private static func distinctByUserId(_ contacts: [RecentContact]) -> [RecentContact] {
     var seen = Set<CodeUnitKey>()
     return contacts.filter { seen.insert(CodeUnitKey($0.userId)).inserted }
+  }
+
+  /// Each avatar seed once, where it first stands: the same chat reached by a pairwise and by a
+  /// group DID is one person.
+  private static func distinctBySeed(_ contacts: [RecentContact]) -> [RecentContact] {
+    var seen = Set<CodeUnitKey>()
+    return contacts.filter { seen.insert(CodeUnitKey($0.conversationId)).inserted }
   }
 
   /// Kotlin's `take(limit)`: the first `limit` contacts, all of them when there are fewer.

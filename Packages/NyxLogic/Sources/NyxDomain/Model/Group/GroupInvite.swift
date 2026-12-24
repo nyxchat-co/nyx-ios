@@ -205,3 +205,14 @@ public struct GroupMember: Sendable, Hashable, CustomStringConvertible,
 
   public var debugDescription: String { description }
 }
+
+/// How a member of a group looks: what colours their avatar and the picture their row shows.
+public struct MemberLook: Sendable, Hashable {
+  public var seed: String
+  public var picture: AttachmentImageRef?
+
+  public init(seed: String, picture: AttachmentImageRef?) {
+    self.seed = seed
+    self.picture = picture
+  }
+}

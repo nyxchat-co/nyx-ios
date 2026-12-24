@@ -33,6 +33,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   private let messageStore: MessageStore
   private let contactStore: ContactStore
   private let groupMemberStore: GroupMemberStore
+  private let groupInviteStore: GroupInviteStore
   private let mediatorDidRepository: any MediatorDidRepository
   private let mediatorDID: String
   private let forgetMarks: @Sendable (String) async -> Void
@@ -48,6 +49,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   public convenience init(
     naviaRepository: any NaviaRepository, conversationStore: ConversationStore,
     messageStore: MessageStore, contactStore: ContactStore, groupMemberStore: GroupMemberStore,
+    groupInviteStore: GroupInviteStore,
     mediatorDidRepository: any MediatorDidRepository, mediatorDID: String,
     forgetMarks: @escaping @Sendable (String) async -> Void = { _ in },
     followDevices: @escaping @Sendable (String, String, String, Data?) async throws -> Void = {
@@ -61,6 +63,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     self.init(
       naviaRepository: naviaRepository, conversationStore: conversationStore,
       messageStore: messageStore, contactStore: contactStore, groupMemberStore: groupMemberStore,
+      groupInviteStore: groupInviteStore,
       mediatorDidRepository: mediatorDidRepository, mediatorDID: mediatorDID,
       log: NyxLog(.chat), forgetMarks: forgetMarks, followDevices: followDevices,
       groupMoves: groupMoves, chatMoves: chatMoves, readvertise: readvertise,
@@ -70,6 +73,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   init(
     naviaRepository: any NaviaRepository, conversationStore: ConversationStore,
     messageStore: MessageStore, contactStore: ContactStore, groupMemberStore: GroupMemberStore,
+    groupInviteStore: GroupInviteStore,
     mediatorDidRepository: any MediatorDidRepository, mediatorDID: String, log: NyxLog,
     forgetMarks: @escaping @Sendable (String) async -> Void = { _ in },
     followDevices: @escaping @Sendable (String, String, String, Data?) async throws -> Void = {
@@ -91,6 +95,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     self.messageStore = messageStore
     self.contactStore = contactStore
     self.groupMemberStore = groupMemberStore
+    self.groupInviteStore = groupInviteStore
     self.mediatorDidRepository = mediatorDidRepository
     self.mediatorDID = mediatorDID
     self.log = log
@@ -183,6 +188,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
           conversationId: conversation.id, from: oldDid, to: newDid)
         try await self.rebindContact(conversation.id, to: newDid)
         try await self.rebindParticipant(current, to: newDid)
+        try await self.groupInviteStore.repointPairwise(from: oldDid, to: newDid)
       })
     guard case .success = moved else {
       if case .error(let error) = moved, error.cause is CancellationError {

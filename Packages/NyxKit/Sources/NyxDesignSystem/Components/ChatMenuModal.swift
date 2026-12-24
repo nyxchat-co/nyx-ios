@@ -335,15 +335,8 @@ struct ChatMenuAvatar: View {
         cornerRadius: Self.cornerRadius,
         contentDescription: L10n.string(.contentDescGroupAvatar)
       )
-    case .organization(let imageURL):
-      AvatarImage(
-        name: title,
-        seed: seed,
-        imageURL: imageURL,
-        size: Self.size,
-        cornerRadius: Self.cornerRadius,
-        contentDescription: L10n.string(.contentDescGroupAvatar)
-      )
+    case .organization(let logoURL):
+      OrgLogo(name: title, logoURL: logoURL, size: Self.size, cornerRadius: Self.cornerRadius)
     case .noteToSelf:
       NoteToSelfAvatar(size: Self.size, cornerRadius: Self.cornerRadius)
     }

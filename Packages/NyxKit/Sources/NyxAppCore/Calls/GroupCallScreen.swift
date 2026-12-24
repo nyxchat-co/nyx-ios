@@ -23,9 +23,12 @@ public final class GroupCallScreenModel {
   private let calls: any GroupCallsFacade
   private let groupName: @Sendable (String) async -> String?
   private let memberSeeds: @Sendable (String) async -> [String: String]
-  /// The avatar seed of each member of the call's group, by group DID, read once for the call.
+  /// The avatar seed of each member of the call's group, by group DID, read for the call and again
+  /// when a participant turns up whose DID it did not hold.
   private var seeds: [String: String] = [:]
   private var seedsFor: String?
+  /// DIDs the last read did not know, so a member who is not in the group's table is not asked for again and again.
+  private var unknownDids: Set<String> = []
   private let locked: AsyncStream<Bool>
   private let onNeedsSubscription: @MainActor () -> Void
   private var hideTask: Task<Void, Never>?
@@ -72,7 +75,7 @@ public final class GroupCallScreenModel {
   private func observeLocks() async {
     for await locked in locked {
       isLocked = locked
-      loadTitle(of: state.groupId)
+      loadTitle(of: state.groupId, participants: state.participants)
     }
   }
 
@@ -84,26 +87,37 @@ public final class GroupCallScreenModel {
     } else if next.phase == .idle {
       connectedFor = nil
       connectedAt = nil
+      seeds = [:]
+      seedsFor = nil
+      unknownDids = []
     }
-    loadTitle(of: next.groupId)
+    loadTitle(of: next.groupId, participants: next.participants)
   }
 
-  /// What colours the tile of `participant`: the seed of the member they are, else their DID.
+  /// What colours the tile of `participant`: the seed of the member they are, else their DID. Our
+  /// own tile takes the seed every linked device shares.
   func seed(of participant: GroupCallParticipant) -> String {
-    seeds[participant.memberDid] ?? participant.memberDid
+    if participant.pid == GroupCallScreenModel.ownPid { return AvatarGradient.ownSeed }
+    return seeds[participant.memberDid] ?? participant.memberDid
   }
 
-  private func loadSeeds(of groupId: String) {
-    guard !isLocked, !groupId.isEmpty, groupId != seedsFor else { return }
+  private func loadSeeds(of groupId: String, participants: [GroupCallParticipant]) {
+    guard !isLocked, !groupId.isEmpty else { return }
+    let missing = participants.map(\.memberDid).filter {
+      !$0.isEmpty && seeds[$0] == nil && !unknownDids.contains($0)
+    }
+    guard groupId != seedsFor || !missing.isEmpty else { return }
     seedsFor = groupId
     Task { [weak self, memberSeeds] in
       let loaded = await memberSeeds(groupId)
-      if self?.seedsFor == groupId { self?.seeds = loaded }
+      guard let self, self.seedsFor == groupId else { return }
+      self.seeds = loaded
+      self.unknownDids.formUnion(missing.filter { loaded[$0] == nil })
     }
   }
 
-  private func loadTitle(of groupId: String) {
-    loadSeeds(of: groupId)
+  private func loadTitle(of groupId: String, participants: [GroupCallParticipant]) {
+    loadSeeds(of: groupId, participants: participants)
     guard !isLocked else {
       title = nil
       titleFor = nil

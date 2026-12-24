@@ -38,6 +38,7 @@ public struct PeopleSearchResult: View {
           name: contact.displayName,
           seed: contact.conversationId,
           imageURL: contact.avatarUrl.flatMap(URL.init(string:)),
+          picture: contact.picture,
           size: Self.avatarSize,
           cornerRadius: Self.avatarCornerRadius,
           contentDescription: contact.displayName

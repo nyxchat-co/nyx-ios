@@ -352,19 +352,26 @@ public final class GroupRepositoryImpl: GroupRepository {
     }
   }
 
-  /// The avatar seed of each current member, by group DID, for a screen that names the members
-  /// itself (the group call): our own DID takes the seed of our own avatar.
-  public func getMemberAvatarSeeds(groupId: String) async throws -> [String: String] {
+  /// How each current member looks, by group DID, from the one lookup the member list uses: the
+  /// seed that colours the avatar and the picture. Our own DID takes the seed of our own avatar.
+  public func getMemberLooks(groupId: String) async throws -> [String: MemberLook] {
     let members = try await withContactTiles(
       GroupMapper.toMemberDomainModels(
         try await groupMemberStore.getMembersForGroupSnapshot(groupId: groupId)),
       groupId: groupId)
-    var seeds = Dictionary(
-      members.map { ($0.groupDid, $0.avatarSeed) }, uniquingKeysWith: { first, _ in first })
+    var looks = Dictionary(
+      members.map { ($0.groupDid, MemberLook(seed: $0.avatarSeed, picture: $0.picture)) },
+      uniquingKeysWith: { first, _ in first })
     if let ours = try await groupMemberStore.getOurGroupDid(groupId: groupId) {
-      seeds[ours] = Conversation.noteToSelfSyncId
+      looks[ours] = MemberLook(seed: Conversation.noteToSelfSyncId, picture: nil)
     }
-    return seeds
+    return looks
+  }
+
+  /// The avatar seed of each current member, by group DID, for a screen that names the members
+  /// itself (the group call).
+  public func getMemberAvatarSeeds(groupId: String) async throws -> [String: String] {
+    try await getMemberLooks(groupId: groupId).mapValues(\.seed)
   }
 
   /// `members` with the picture and the avatar seed of the contacts among them, found once for the

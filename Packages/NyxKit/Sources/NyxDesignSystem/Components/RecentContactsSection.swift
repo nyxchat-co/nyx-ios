@@ -76,6 +76,7 @@ struct RecentContactAvatar: View {
         name: contact.displayName,
         seed: contact.conversationId,
         imageURL: contact.avatarUrl.flatMap(URL.init(string:)),
+        picture: contact.picture,
         size: RecentContactsSection.avatarSize,
         cornerRadius: RecentContactsSection.avatarCornerRadius,
         contentDescription: contact.displayName

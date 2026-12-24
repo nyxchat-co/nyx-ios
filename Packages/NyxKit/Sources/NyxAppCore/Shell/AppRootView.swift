@@ -468,6 +468,7 @@ struct GlobalModalsView: View {
       GroupInviteModal(
         inviterName: invite.inviterName,
         groupName: invite.groupName,
+        groupId: invite.groupId,
         isLoading: groupInvite.isLoading,
         error: groupInvite.error,
         onIgnore: { manager.rejectGroupInvite() },
