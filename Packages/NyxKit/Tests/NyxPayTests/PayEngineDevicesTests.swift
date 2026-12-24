@@ -172,6 +172,26 @@ struct PayEngineDevicesTests {
     #expect(try await wallet.store.freshCount(epoch: "2025-01") == 0)
   }
 
+  @Test(
+    "a spent token, and one that ended with its mailbox, are not taken back from a repeated item")
+  func endedTokensStayEnded() async throws {
+    let engine = engine(devices: FakeDevices(main: false))
+    let given = GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])])
+    let peer = PayMark(did: "peer", kind: .in)
+    await engine.take(given)
+    let spent = try await wallet.store.reserve(marks: [peer], epoch: Self.epoch, on: .main)
+    try await wallet.store.markSpent(ids: spent.map(\.token.id))
+    let shown = try await wallet.store.reserve(
+      marks: [peer], epoch: Self.epoch, on: .mailbox("mailbox"))
+    try await wallet.store.keep(ids: shown.map(\.token.id), for: .mailbox("mailbox"))
+    try await wallet.store.forgetFunded(did: "mailbox")
+
+    await engine.take(given)
+
+    #expect(try await wallet.store.freeCount(epoch: Self.epoch) == 1)
+    #expect(try await wallet.store.tokenCount(epoch: Self.epoch) == 3)
+  }
+
   @Test("the main device does not take tokens")
   func mainDoesNotTake() async throws {
     await engine(devices: FakeDevices()).take(GivenTokens(epoch: Self.epoch, tokens: [Data([1])]))

@@ -41,7 +41,7 @@ struct PayStoreTests {
     #expect(try await store.freshCount(epoch: "2026-12") == 3)
   }
 
-  @Test("a spent token leaves no bytes behind and the month stays issued")
+  @Test("a spent token is not asked for again and the month stays issued")
   func spending() async throws {
     try await store.completeIssue(epoch: "2026-12", tokens: tokens(2))
     let fresh = try await store.freshTokens(epoch: "2026-12", limit: 1)

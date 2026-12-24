@@ -311,8 +311,10 @@ public final class PayEngine: Sendable {
   /// at that time nothing is dialled: the first link up after it marks at once.
   ///
   /// The time is within `mailboxSpread` in the first week of a month, when the mailboxes of everybody
-  /// catch up. After it, or once a batch has arrived in the month, only this person's do, so theirs
-  /// are spread over a week, and from the end of the batch's hold on.
+  /// catch up. Once a batch has arrived in the month only this person's do, and from the end of its
+  /// hold on: spread over a day in that week, when a contact without a subscription is refused until
+  /// the mark stands, and over a week after it. A time that falls in a hold is left to the first link
+  /// up after the hold.
   private func markMailboxChat(_ mailboxDid: String, _ renewal: PayMailboxRenewal) async throws {
     let epoch = month
     let socket = MarkSocket.mailbox(mailboxDid)
@@ -331,17 +333,22 @@ public final class PayEngine: Sendable {
     }
     guard due - now <= Self.mailboxSpread else { return }
     if due > now { try await sleep(.milliseconds(due - now)) }
-    guard renewal.isUp(mailboxDid), month == epoch else { return }
+    guard renewal.isUp(mailboxDid), month == epoch, hold.left == 0 else { return }
     await funder.mark(
       try await unmarked(chat.peers + [mailboxDid], epoch), epoch: epoch, on: socket)
   }
 
   private func drawCatchUp(_ epoch: PayEpoch, now: Int64) -> Int64 {
     let start = epoch.startMillis
-    let alone = now - start > PayEpoch.earlyMillis || hold.startedSince(start)
     let from = now + hold.left
     let spread =
-      alone ? min(PayEpoch.earlyMillis, epoch.next.startMillis - from) : Self.mailboxSpread
+      if now - start > PayEpoch.earlyMillis {
+        min(PayEpoch.earlyMillis, epoch.next.startMillis - from)
+      } else if hold.startedSince(start) {
+        Self.day
+      } else {
+        Self.mailboxSpread
+      }
     return from + jitter(0...(max(spread, 1) - 1))
   }
 

@@ -20,6 +20,7 @@ struct PayEngineCatchUpTests {
   let sleeps = SleepLog()
   let due = OSAllocatedUnfairLock(initialState: Int64(0))
   let isUp = OSAllocatedUnfairLock(initialState: true)
+  let preferences = InMemoryAutoDownloadPreferences()
 
   init() throws {
     wallet = try PayTestDatabase()
@@ -44,7 +45,6 @@ struct PayEngineCatchUpTests {
     sleep: @escaping @Sendable (Duration) async throws -> Void,
     main: ScriptedFundSender, mailbox: ScriptedFundSender? = nil, _ chats: [PayActiveChat]
   ) -> PayEngine {
-    let preferences = InMemoryAutoDownloadPreferences()
     let issuer = PayIssuer(
       store: wallet.store, keys: FixedKeys(document: nil), blinding: FakeBlinding(),
       transport: PayIssueTransport(routes: { [] }), sources: [], preferences: preferences,
@@ -144,6 +144,8 @@ struct PayEngineCatchUpTests {
       main: main, [PayActiveChat(own: "own", peers: ["peer"])])
 
     await engine.followMonths { turnedAt.withLock { $0.append(now.withLock { $0 }) } }
+    // Waits for the pass that is writing its marks down
+    await engine.markChats()
 
     #expect(main.sent.map { $0.map(\.did) } == [["own", "peer"]])
     #expect(turnedAt.withLock { $0 } == [midnight + PayEngine.catchUpSpread])
@@ -233,6 +235,51 @@ struct PayEngineCatchUpTests {
 
     #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
     #expect(await sleeps.values.isEmpty)
+  }
+
+  @Test(
+    "a mailbox whose time falls in the hold of a batch is marked by the first link after the hold",
+    arguments: [-1, 30 * 60_000] as [Int64])
+  func timeInTheHold(offset: Int64) async throws {
+    try await give(100)
+    let now = OSAllocatedUnfairLock(initialState: Self.secondOfJanuary)
+    let mailbox = ScriptedFundSender([.answers([.ok, .ok])])
+    let engine = engine(
+      clock: { now.withLock { $0 } },
+      sleep: { duration in now.withLock { $0 += duration.wholeMilliseconds } },
+      main: ScriptedFundSender([]), mailbox: mailbox,
+      [PayActiveChat(own: "mailbox", peers: ["peer"])])
+    try await wallet.store.setCatchUpAt(
+      Self.secondOfJanuary + offset, mailbox: "mailbox", epoch: Self.january.id)
+    PayMarkHold(preferences: preferences, nowMillis: { Self.secondOfJanuary })
+      .start { $0.lowerBound }
+
+    await engine.renewMailbox("mailbox")
+    #expect(mailbox.sent.isEmpty)
+    now.withLock { $0 = Self.secondOfJanuary + PayMarkHold.shortest }
+    await engine.renewMailbox("mailbox")
+
+    #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
+  }
+
+  @Test(
+    "after a batch a mailbox's time is within a day of the hold in the first week, then within a week or the month",
+    arguments: [
+      (secondOfJanuary, 24 * 3_600_000),
+      (january.startMillis + PayEpoch.earlyMillis + 1, PayEpoch.earlyMillis),
+      (january.next.startMillis - 3 * 3_600_000, 2 * 3_600_000),
+    ] as [(Int64, Int64)])
+  func spreadAfterABatch(now: Int64, spread: Int64) async throws {
+    try await give(100)
+    PayMarkHold(preferences: preferences, nowMillis: { now }).start { $0.lowerBound }
+
+    await engine(
+      now: now, main: ScriptedFundSender([]), mailbox: ScriptedFundSender([]),
+      PayActiveChat(own: "mailbox", peers: ["peer"])
+    ).renewMailbox("mailbox")
+
+    let at = try await wallet.store.catchUpAt(mailbox: "mailbox", epoch: Self.january.id)
+    #expect(at == now + PayMarkHold.shortest + spread - 1)
   }
 
   @Test("in the last week a mailbox renews before its catch-up waits, not after")
