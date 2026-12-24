@@ -1344,13 +1344,13 @@ Room's new export copied for the parity test; `SchemaParityTests` pins the diges
 under each version, so a change to the statements without a new version fails there.
 
 `NyxDatabase.open` brings the file to that version through `AppDatabaseSchema.apply(to:)`: a new
-file gets the schema; a file at the current version is left as it is; a file at any other version (an older
-iOS build's, one with no `user_version`, or a newer build's) is erased and gets the schema, and
-that erase is the only one in the sources. A file the passphrase does not open fails the open
-before anything is erased and stays as it was, as before, and so does a file whose version cannot
-be read inside `apply(to:reading:)`, which the test makes throw on an open file. The schema and the
-version are written in one transaction. `AppDatabaseSchemaTests` holds each case to it on encrypted files, the erased
-file to a new database's objects and rows, and `SchemaUseTests` holds the sources to it:
+file gets the schema; a file at the current version is left as it is; an older one goes through
+`AppDatabaseSchema.migrations`, each step in one transaction with its version number. A file no step
+leads from (a newer build's, one with no `user_version`) stays as it was and fails the open with
+`ChatsUnreadableError`: the login says "This version of Nyx can't open your chats" and offers the App
+Store, where Android's says the same when Room refuses the file. A file the passphrase does not open
+stays as it was too. `AppDatabaseSchemaTests` holds each case to it on encrypted files, and
+`SchemaUseTests` holds the sources to it:
 `NyxDatabase` opens through `AppDatabaseSchema.apply(to:)`, and no other source names `erase()`,
 `eraseDatabaseOnSchemaChange` or `dropAllDatabaseObjects`.
 
@@ -3367,9 +3367,8 @@ Each entry: what Android does, what iOS does instead, and why.
   writes an encrypted file, and Navia's store round-trips beside it.
 - **Schema version.** Room keeps its schema version (25) in `PRAGMA user_version` and its identity
   hash in `room_master_table`. iOS keeps its own version, 8, in `PRAGMA user_version`, and no
-  identity hash: `SchemaParityTests` stands in for it. A file at any other version is erased and
-  created again, where Room fails to open a file at a version it has no migration for; nothing is
-  live, so no data is lost.
+  identity hash: `SchemaParityTests` stands in for it. A file at a version with no migration fails
+  the open and stays as it is, as with Room.
 - **Database passphrase lifetime.** Android's `SupportOpenHelperFactory` clears its passphrase
   after the first open. `NyxDatabase` opens all of its connections in `open`, but a GRDB pool opens
   a new reader in place of one it discards, and SQLCipher needs the key on each, so `NyxDatabase`
@@ -6667,8 +6666,7 @@ chat list, the Whistles list and the hidden list select several rows at once.
   opens (`NewConversationChoicesTests`, `MessageRepositoryImplNoteToSelfTests`).
 - **Schema.** The three changes of Android's schema 22 that these features need (`is_hidden`,
   `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 35 (`room_35.json`).
-  Nothing is live, so there is no migration: a file at another version is erased and created
-  again. `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
+  `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
   `scope` section of the backup fixture, written by Android's own `ExportScope`, says.
 - **Differences.** The note to self (see Platform differences, Note to self) is kept out of the
   selection actions as on Android. The code is typed into masked fields on the system's number

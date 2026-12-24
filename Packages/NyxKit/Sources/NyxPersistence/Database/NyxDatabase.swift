@@ -52,9 +52,9 @@ public enum NyxDatabaseError: Error, Equatable, Sendable {
 ///   keeps the passphrase while it is open, for a reader GRDB opens in place of one it discarded,
 ///   and wipes it on close (`DatabasePassphrase`).
 /// - **Schema:** `AppDatabaseSchema.apply(to:)` leaves the file at `AppDatabaseSchema.version`
-///   before the open returns: a new file gets the schema, a file written under another version is
-///   erased and gets it, and a file the passphrase does not open makes the open throw and stays as
-///   it was.
+///   before the open returns: a new file gets the schema and an older one is migrated. A file this
+///   build has no way to read, or that the passphrase does not open, makes the open throw and
+///   stays as it was.
 /// - **Lock:** `closeForLock()` ends every observation without an error, gives the transactions
 ///   that are running `transactionWait` to end and then aborts them, closes the pool and wipes the
 ///   passphrase. While the database is closed, every read and write throws
@@ -159,9 +159,9 @@ public final class NyxDatabase: Sendable, DatabaseLock {
   /// - Throws: `KeyGateClosedError` when the key gate is closed, before anything is created;
   ///   `NyxDatabaseError.notSQLCipher`, or GRDB's `DatabaseError` `SQLITE_MISUSE`, when SQLCipher
   ///   is not the SQLite in use; a GRDB `DatabaseError` when the file is not a database or the
-  ///   passphrase does not open it (`SQLITE_NOTADB`), with the file left as it was; otherwise what
-  ///   creating the directory, erasing the file of another schema version or creating the schema
-  ///   throws.
+  ///   passphrase does not open it (`SQLITE_NOTADB`), and `ChatsUnreadableError` when this build
+  ///   has no way to read its schema version, both with the file left as it was; otherwise what
+  ///   creating the directory, creating the schema or migrating to it throws.
   public static func open(
     passphraseProvider: any DatabasePassphraseProvider,
     directory: URL? = nil

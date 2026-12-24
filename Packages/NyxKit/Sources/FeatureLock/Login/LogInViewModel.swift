@@ -27,6 +27,8 @@ public struct LogInUiState: Sendable, Hashable, CustomStringConvertible,
   public var showWrongPinModal: Bool
   /// True when the screen should clear the digits it holds.
   public var shouldResetPin: Bool
+  /// This build cannot read the chats on the phone, and the person is asked to update.
+  public var chatsUnreadable: Bool
 
   public init(
     isLoading: Bool = true,
@@ -41,7 +43,8 @@ public struct LogInUiState: Sendable, Hashable, CustomStringConvertible,
     lockoutTimeOnly: String = "",
     remainingAttempts: Int = FeatureConstants.maxPinAttempts,
     showWrongPinModal: Bool = false,
-    shouldResetPin: Bool = false
+    shouldResetPin: Bool = false,
+    chatsUnreadable: Bool = false
   ) {
     self.isLoading = isLoading
     self.biometricsEnabled = biometricsEnabled
@@ -56,13 +59,15 @@ public struct LogInUiState: Sendable, Hashable, CustomStringConvertible,
     self.remainingAttempts = remainingAttempts
     self.showWrongPinModal = showWrongPinModal
     self.shouldResetPin = shouldResetPin
+    self.chatsUnreadable = chatsUnreadable
   }
 
   public var description: String {
     "LogInUiState(isLoading: \(isLoading), biometricsEnabled: \(biometricsEnabled), "
       + "showPinInput: \(showPinInput), pinLength: \(pinLength), showError: \(showError), "
       + "loginSuccess: \(loginSuccess), isLockedOut: \(isLockedOut), remainingAttempts: \(remainingAttempts), "
-      + "showWrongPinModal: \(showWrongPinModal), shouldResetPin: \(shouldResetPin))"
+      + "showWrongPinModal: \(showWrongPinModal), shouldResetPin: \(shouldResetPin), "
+      + "chatsUnreadable: \(chatsUnreadable))"
   }
 
   public var debugDescription: String { description }
@@ -394,10 +399,25 @@ public final class LogInViewModel: BaseViewModel {
       }
     } catch let cancellation as CancellationError {
       _ = cancellation
+    } catch is ChatsUnreadableError {
+      showChatsUnreadable()
     } catch {
       state.showPinInput = true
       handleError(error)
     }
+  }
+
+  /// The PIN was right and the database stays closed: the pad is emptied, and the modal offers the
+  /// update.
+  private func showChatsUnreadable() {
+    state.showPinInput = true
+    state.pinLength = 0
+    state.shouldResetPin = true
+    state.chatsUnreadable = true
+  }
+
+  public func onChatsUnreadableDismissed() {
+    state.chatsUnreadable = false
   }
 
   /// The unlock failed after the user passed the prompt: the PIN pad says so. Biometrics stay on
@@ -467,6 +487,8 @@ public final class LogInViewModel: BaseViewModel {
         try await checkPin(enteredPin)
       } catch let cancellation as CancellationError {
         throw cancellation
+      } catch is ChatsUnreadableError {
+        showChatsUnreadable()
       } catch {
         state.pinLength = 0
         state.shouldResetPin = true

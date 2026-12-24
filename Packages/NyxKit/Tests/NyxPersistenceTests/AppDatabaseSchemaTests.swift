@@ -1,17 +1,16 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxFoundation
+import NyxTestSupport
 import Testing
 
 @testable import NyxPersistence
 
 /// `AppDatabaseSchema` leaves a database at its version: a new file gets the schema, a file at the
-/// version is left alone, a file written under any other version is erased and gets the schema,
-/// and a file the passphrase does not open is neither opened nor erased. Every case but one runs
-/// through `NyxDatabase.open(passphraseProvider:directory:)`, on encrypted files; the one that
-/// makes the read of the version throw calls `AppDatabaseSchema.apply(to:reading:)` on a queue of
-/// its own. nyx-android keeps no migrations either (docs/parity.md, Persistence), so no test here
-/// has an Android counterpart.
+/// version is left alone, an older file goes through its migrations, and a file no migration leads
+/// from, or that the passphrase does not open, is refused as it is. Every case runs through
+/// `NyxDatabase.open(passphraseProvider:directory:)`, on encrypted files.
 @Suite(.timeLimit(.minutes(1)))
 struct AppDatabaseSchemaTests {
   /// A file a build with a schema of its own left: the SQL it ran and the version it stored.
@@ -49,8 +48,7 @@ struct AppDatabaseSchemaTests {
         "INSERT INTO conversations (id, display_name) VALUES ('conversation-1', 'Ana')",
       ])
 
-    /// A file with a version and no schema, as an erase that was cut short before the schema was
-    /// created leaves it.
+    /// A file with a version and no schema.
     static let versionOnly = Planted(
       name: "a file at the version before the app's, with no tables",
       version: AppDatabaseSchema.version - 1, sql: [])
@@ -97,26 +95,94 @@ struct AppDatabaseSchemaTests {
   }
 
   @Test(
-    "a database written under another version is erased and created again",
-    arguments: Planted.all)
-  func otherVersionIsRecreated(planted: Planted) async throws {
+    "a database no migration leads from is refused and left as it was", arguments: Planted.all)
+  func unknownVersionIsLeftAlone(planted: Planted) throws {
     let directory = try TestDirectory()
     try plant(planted, in: directory)
-    let fresh = try TestDirectory()
-    try openDatabase(in: fresh).close()
+    let before = try contents(of: directory.databaseURL)
 
-    let database = try openDatabase(in: directory)
-    defer { try? database.close() }
+    #expect(throws: ChatsUnreadableError()) { try openDatabase(in: directory) }
 
-    #expect(try await database.read { db in try userVersion(db) } == AppDatabaseSchema.version)
-    #expect(try await database.read { db in try count(db, "conversations") } == 0)
-    #expect(try await database.read { db in try roomIndexCount(db, on: "messages") } == 8)
-    try database.close()
-    // Nothing of the old file is left: its objects and rows are those of a new database
-    #expect(try contents(of: directory.databaseURL) == contents(of: fresh.databaseURL))
+    #expect(try contents(of: directory.databaseURL) == before)
+    #expect(try storedVersion(in: directory) == planted.version)
   }
 
-  @Test("a database the passphrase does not open is not erased, whatever version it is at")
+  @Test("every version since the first release has a migration to the next")
+  func everyReleasedVersionHasAMigration() {
+    let steps = AppDatabaseSchema.migrations.map { [$0.from, $0.to] }
+    #expect(steps == (41..<AppDatabaseSchema.version).map { [$0, $0 + 1] })
+  }
+
+  @Test("an older database goes through each migration and keeps its rows")
+  func olderVersionIsMigrated() async throws {
+    let directory = try TestDirectory()
+    let first = try openDatabase(in: directory)
+    try await first.write { db in
+      try insertConversation(db, id: "conversation-1")
+      try insertMessage(db, id: "message-1", conversationId: "conversation-1")
+      try db.execute(sql: "PRAGMA user_version = \(AppDatabaseSchema.version - 2)")
+    }
+    try first.close()
+    let current = AppDatabaseSchema.version
+    // The second rebuilds a table that messages refer to, as a changed column needs
+    let migrations = [
+      AppDatabaseSchema.Migration(from: current - 2, to: current - 1) { db in
+        try db.execute(sql: "UPDATE conversations SET display_name = 'migrated'")
+      },
+      AppDatabaseSchema.Migration(from: current - 1, to: current) { db in
+        let sql = try #require(
+          try String.fetchOne(
+            db, sql: "SELECT sql FROM sqlite_master WHERE name = 'conversations'"))
+        try db.execute(sql: sql.replacing("conversations", with: "rebuilt", maxReplacements: 1))
+        try db.execute(sql: "INSERT INTO rebuilt SELECT * FROM conversations")
+        try db.execute(sql: "DROP TABLE conversations")
+        try db.execute(sql: "ALTER TABLE rebuilt RENAME TO conversations")
+      },
+    ]
+
+    let database = try openDatabase(in: directory) {
+      try AppDatabaseSchema.apply(to: $0, migrations: migrations)
+    }
+    defer { try? database.close() }
+
+    #expect(try await database.read { db in try userVersion(db) } == current)
+    #expect(try await database.read { db in try count(db, "messages") } == 1)
+    let name = try await database.read { db in
+      try String.fetchOne(db, sql: "SELECT display_name FROM conversations")
+    }
+    #expect(name == "migrated")
+  }
+
+  @Test("a migration that fails leaves the version it started from, and its rows")
+  func failedMigrationRollsBack() async throws {
+    let directory = try TestDirectory()
+    let older = AppDatabaseSchema.version - 1
+    let first = try openDatabase(in: directory)
+    try await first.write { db in
+      try insertConversation(db, id: "conversation-1")
+      try db.execute(sql: "PRAGMA user_version = \(older)")
+    }
+    try first.close()
+    let before = try contents(of: directory.databaseURL)
+
+    #expect(throws: TestFailure("step")) {
+      try openDatabase(in: directory) {
+        try AppDatabaseSchema.apply(
+          to: $0,
+          migrations: [
+            .init(from: older, to: older + 1) { db in
+              try db.execute(sql: "DELETE FROM conversations")
+              throw TestFailure("step")
+            }
+          ])
+      }
+    }
+
+    #expect(try contents(of: directory.databaseURL) == before)
+    #expect(try storedVersion(in: directory) == older)
+  }
+
+  @Test("a database the passphrase does not open is left alone, whatever version it is at")
   func wrongPassphraseKeepsFile() async throws {
     let directory = try TestDirectory()
     try plant(.newer, in: directory)
@@ -131,49 +197,37 @@ struct AppDatabaseSchemaTests {
     #expect(try contents(of: directory.databaseURL) == before)
   }
 
-  @Test("a database whose version cannot be read is not erased")
-  func unreadableVersionKeepsFile() throws {
-    let directory = try TestDirectory()
-    try plant(.newer, in: directory)
-    let before = try contents(of: directory.databaseURL)
-    #expect(before.contains { $0.contains("call-1") })
-    let holder = DatabasePassphrase(taking: SecretBytes(copying: testPassphrase))
-    defer { holder.wipe() }
-    let queue = try DatabaseQueue(
-      path: directory.databaseURL.path(percentEncoded: false),
-      configuration: NyxDatabase.configuration(holder))
-    defer { try? queue.close() }
-
-    // The file opens with its key; the read inside `apply` is what fails
-    let error = #expect(throws: DatabaseError.self) {
-      try AppDatabaseSchema.apply(to: queue) { _ in
-        throw DatabaseError(resultCode: .SQLITE_IOERR, message: "disk I/O error")
-      }
-    }
-
-    #expect(error?.resultCode == .SQLITE_IOERR)
-    #expect(try contents(of: directory.databaseURL) == before)
-    #expect(try queue.read { db in try userVersion(db) } == Planted.newer.version)
-  }
-
   /// The indices of `table` that Room's schema declares, which a connection reads through its own
   /// view of the schema; SQLite's automatic key index is not one of them.
   private func roomIndexCount(_ db: Database, on table: String) throws -> Int {
     try db.indexes(on: table).filter { $0.name.hasPrefix("index_") }.count
   }
 
+  private func storedVersion(in directory: TestDirectory) throws -> Int {
+    try withFile(of: directory) { queue in try queue.read(userVersion) }
+  }
+
   /// Writes `planted` into the database file of `directory`, keyed as the app keys it.
   private func plant(_ planted: Planted, in directory: TestDirectory) throws {
     try FileManager.default.createDirectory(at: directory.url, withIntermediateDirectories: true)
+    try withFile(of: directory) { queue in
+      try queue.writeWithoutTransaction { db in
+        for statement in planted.sql { try db.execute(sql: statement) }
+        try db.execute(sql: "PRAGMA user_version = \(planted.version)")
+      }
+    }
+  }
+
+  /// The database file of `directory`, past `AppDatabaseSchema`.
+  private func withFile<T>(of directory: TestDirectory, _ body: (DatabaseQueue) throws -> T) throws
+    -> T
+  {
     let holder = DatabasePassphrase(taking: SecretBytes(copying: testPassphrase))
     defer { holder.wipe() }
     let queue = try DatabaseQueue(
       path: directory.databaseURL.path(percentEncoded: false),
       configuration: NyxDatabase.configuration(holder))
     defer { try? queue.close() }
-    try queue.writeWithoutTransaction { db in
-      for statement in planted.sql { try db.execute(sql: statement) }
-      try db.execute(sql: "PRAGMA user_version = \(planted.version)")
-    }
+    return try body(queue)
   }
 }

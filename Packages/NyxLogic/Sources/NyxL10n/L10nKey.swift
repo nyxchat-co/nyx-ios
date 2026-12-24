@@ -437,6 +437,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case chatsEmptyTitle = "chats_empty_title"
   case chatsScreenTitle = "chats_screen_title"
   case chatsSearchFailedTitle = "chats_search_failed_title"
+  case chatsUnreadable = "chats_unreadable"
   case clearAppDataMessage = "clear_app_data_message"
   case clockFaultAction = "clock_fault_action"
   case clockFaultBanner = "clock_fault_banner"

@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxFoundation
 
 /// The schema of the app's database: the tables, columns, indices and foreign keys of nyx-android's
@@ -43,11 +44,10 @@ import NyxFoundation
 /// (the `chat_delete_outbox` table and the `erase` column of `group_leave_outbox`); its 26 the
 /// `blocked` mark of `conversations`; its 27 the call tables and the pinned columns of `messages`, and the `nickname` of `contacts`.
 ///
-/// Version 41 is the first public release's, and there are no migrations yet: a file written under
-/// any other `version` is erased in place and created again (`apply(to:)`), with every chat in it.
-/// So a later schema change replaces `statements`, raises `version` (`SchemaParityTests` fails
-/// until it does), adds a `Migration(from: 41, to: 42)` and stops erasing, all in one step:
-/// `scripts/ci-hygiene.sh schema` fails until it does.
+/// Version 41 is the first public release's. A later schema change replaces `statements`, raises
+/// `version` (`SchemaParityTests` fails until it does) and adds a `Migration(from: 41, to: 42)` to
+/// `migrations`, all in one step: `scripts/ci-hygiene.sh schema` fails until it does. A file no
+/// step leads from is left as it is, and the person is asked to update (`apply(to:)`).
 ///
 /// Each statement is the `createSql` of its table or index in
 /// `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/30.json`, with `${TABLE_NAME}`
@@ -617,40 +617,63 @@ enum AppDatabaseSchema {
     }
   }
 
-  /// Leaves the database `writer` opens at `version`, with `statements` run and nothing else in it.
+  /// One step from a schema version to the next.
+  struct Migration: Sendable {
+    let from: Int
+    let to: Int
+    let run: @Sendable (Database) throws -> Void
+  }
+
+  /// Every step from version 41, the first public release's.
+  static let migrations: [Migration] = []
+
+  /// Leaves the database `writer` opens at `version`, with everything it held.
   ///
   /// - A database with no schema and no version is new: the statements run.
   /// - A database at `version` is left as it is.
-  /// - A database at any other version is erased, tables, indices and rows, and the statements run
-  ///   on the empty file: the only destructive step, and the file keeps its key.
+  /// - An older one goes through `migrations`, each step in one transaction with its version
+  ///   number, so a step cut short runs again at the next open.
+  /// - Any other database is left untouched: one of a newer build, one no step starts from and one
+  ///   that never had a version.
   ///
-  /// The statements and the version are written in one transaction, so a file is at `version`
-  /// only with the whole schema. A failure to read the version throws before anything is erased.
   /// A passphrase that does not open the file fails before this runs, when the pool opens it.
   ///
-  /// - Throws: what reading the version, erasing the database or running a statement throws.
-  static func apply(to writer: some DatabaseWriter) throws {
-    try apply(to: writer, reading: readStored)
-  }
-
-  /// `apply(to:)` with the read of what the file holds as a parameter, which a test makes throw
-  /// to reach the step that runs on a file whose version cannot be read.
-  static func apply(
-    to writer: some DatabaseWriter, reading read: (Database) throws -> Stored
-  ) throws {
+  /// - Throws: `ChatsUnreadableError` for a database this build has no way to read, before
+  ///   anything is written; otherwise what reading the version or running a statement throws.
+  static func apply(to writer: some DatabaseWriter, migrations: [Migration] = migrations) throws {
     // On the writer's own connection: a reader opened before the schema exists would keep its
     // empty schema
-    let stored = try writer.writeWithoutTransaction(read)
+    let stored = try writer.writeWithoutTransaction(readStored)
     if stored.version == version { return }
 
-    if stored.version != 0 || stored.hasSchema {
-      NyxLog(.persistence).warning(
-        "The database was written under another schema version; recreating it")
-      try writer.erase()
+    guard stored.version != 0 || stored.hasSchema else {
+      return try writer.write { db in
+        try create(db)
+        try db.execute(sql: "PRAGMA user_version = \(version)")
+      }
     }
-    try writer.write { db in
-      try create(db)
-      try db.execute(sql: "PRAGMA user_version = \(version)")
+
+    var steps: [Migration] = []
+    while let step = migrations.first(where: { $0.from == steps.last?.to ?? stored.version }) {
+      steps.append(step)
+    }
+    guard steps.last?.to == version else {
+      NyxLog(.persistence).warning(
+        "The database is at schema version \(stored.version), which this build cannot read")
+      throw ChatsUnreadableError()
+    }
+    try writer.writeWithoutTransaction { db in
+      // A step that rebuilds a table drops the old one, which would take the rows that refer to it
+      try db.execute(sql: "PRAGMA foreign_keys = OFF")
+      defer { try? db.execute(sql: "PRAGMA foreign_keys = ON") }
+      for step in steps {
+        try db.inTransaction {
+          try step.run(db)
+          try db.checkForeignKeys()
+          try db.execute(sql: "PRAGMA user_version = \(step.to)")
+          return .commit
+        }
+      }
     }
   }
 

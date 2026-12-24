@@ -20,13 +20,17 @@ import SwiftUI
 /// reused view model never skips the PIN.
 public struct LoginView: View {
   @State private var viewModel: LogInViewModel
+  private let onUpdate: (() -> Void)?
   private let onLoginSuccess: () -> Void
 
+  /// - Parameter onUpdate: opens the App Store page of the app, nil while it has none.
   public init(
     viewModel: LogInViewModel,
+    onUpdate: (() -> Void)? = nil,
     onLoginSuccess: @escaping () -> Void
   ) {
     _viewModel = State(initialValue: viewModel)
+    self.onUpdate = onUpdate
     self.onLoginSuccess = onLoginSuccess
   }
 
@@ -37,7 +41,9 @@ public struct LoginView: View {
       onPinResetHandled: viewModel.onPinResetHandled,
       onSwitchToPin: viewModel.switchToPin,
       onFingerprintClicked: viewModel.requestBiometricAuthentication,
-      onWrongPinModalDismissed: viewModel.onWrongPinModalDismissed
+      onWrongPinModalDismissed: viewModel.onWrongPinModalDismissed,
+      onUpdate: onUpdate,
+      onChatsUnreadableDismissed: viewModel.onChatsUnreadableDismissed
     )
     // Android has no app bar here, and nothing to go back to: the login screen replaces the
     // stack.
@@ -166,6 +172,8 @@ struct LoginContent: View {
   let onSwitchToPin: () -> Void
   let onFingerprintClicked: () -> Void
   let onWrongPinModalDismissed: () -> Void
+  var onUpdate: (() -> Void)?
+  var onChatsUnreadableDismissed: () -> Void = {}
 
   var body: some View {
     if state.isLoading {
@@ -195,7 +203,7 @@ struct LoginContent: View {
             )
           }
         }
-        .modalBlur(state.showWrongPinModal)
+        .modalBlur(state.showWrongPinModal || state.chatsUnreadable)
 
         let modal = LoginModal(state)
         InfoModal(
@@ -206,6 +214,14 @@ struct LoginContent: View {
           onPrimaryClick: onWrongPinModalDismissed,
           onDismiss: onWrongPinModalDismissed,
           isDismissible: modal.isDismissible
+        )
+        InfoModal(
+          isVisible: state.chatsUnreadable,
+          title: L10n.string(.updateRequiredTitle),
+          message: L10n.string(.chatsUnreadable),
+          primaryButtonText: onUpdate == nil ? nil : L10n.string(.updateRequiredAction),
+          onPrimaryClick: { onUpdate?() },
+          onDismiss: onChatsUnreadableDismissed
         )
       }
     }

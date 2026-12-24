@@ -42,11 +42,14 @@ final class TestDirectory: Sendable {
 /// Opens the database in `directory` with `passphrase`.
 func openDatabase(
   in directory: TestDirectory,
-  passphrase: [UInt8] = testPassphrase
+  passphrase: [UInt8] = testPassphrase,
+  applySchema: @escaping @Sendable (DatabasePool) throws -> Void = {
+    try AppDatabaseSchema.apply(to: $0)
+  }
 ) throws -> NyxDatabase {
   try NyxDatabase.open(
     passphraseProvider: FakeDatabasePassphraseProvider(passphrase: passphrase),
-    directory: directory.url)
+    directory: directory.url, applySchema: applySchema)
 }
 
 /// A conversation row, every `NOT NULL` column set.

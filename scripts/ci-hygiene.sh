@@ -53,17 +53,13 @@ schema() {
         echo "FAIL: no schema version of $LAUNCH_SCHEMA or later in $DATABASE" >&2
         return 1
     fi
-    code="$(git grep -hE 'Migration\(|\.erase\(\)' -- 'Packages/NyxKit/Sources/NyxPersistence/*.swift' | grep -vE '^[[:space:]]*//' || true)"
+    code="$(git grep -hE 'Migration\(' -- 'Packages/NyxKit/Sources/NyxPersistence/*.swift' | grep -vE '^[[:space:]]*//' || true)"
     for ((from = LAUNCH_SCHEMA; from < version; from++)); do
         if ! grep -qE "Migration\(from: $from, to: $((from + 1))[^0-9]" <<< "$code"; then
             echo "FAIL: the schema is at version $version, and there is no Migration(from: $from, to: $((from + 1)))" >&2
             status=1
         fi
     done
-    if [ "$version" -gt "$LAUNCH_SCHEMA" ] && grep -q '\.erase()' <<< "$code"; then
-        echo "FAIL: the schema is at version $version, and a database of an earlier version is still erased" >&2
-        status=1
-    fi
     [ "$status" -eq 0 ] && echo "OK: schema version $version can be reached from $LAUNCH_SCHEMA"
     return "$status"
 }
