@@ -33,6 +33,35 @@ struct CallStoreTests {
   }
 
   @Test(
+    "should name a contact by nickname in the log and on the call, and mark a hidden chat's call")
+  func nicknamedPeer() async throws {
+    for (id, hidden) in [("shown", false), ("hidden", true)] {
+      try await storage.conversations.insertConversation(
+        ConversationRecord(
+          id: id, displayName: id,
+          participants:
+            #"[{"userId":"us","displayName":"Me","role":"OWNER","isCurrentUser":true,"joinedAt":1},{"userId":"peer-\#(id)","displayName":"Ana","role":"MEMBER","isCurrentUser":false,"joinedAt":1}]"#,
+          timestamp: 1_000, type: "DIRECT", isHidden: hidden))
+      try await storage.contacts.insertContact(
+        ContactRecord(id: id, displayName: "Ana", did: "peer-\(id)", nickname: "Mum"))
+      // Writing the chat again took its calls with it
+      try await storage.calls.file(
+        CallLogEntry(
+          callID: "call-\(id)", conversationID: id, direction: .incoming, media: [.audio],
+          outcome: .missed, createdAt: 2_000, connectedAt: nil, endedAt: 2_000))
+    }
+
+    var rows = storage.calls.observeLogRows().makeAsyncIterator()
+    #expect(await rows.next()?.map(\.displayName) == ["Mum"])
+    let outgoing = try #require(try await storage.calls.callPeer(conversationID: "shown"))
+    let incoming = try #require(try await storage.calls.peer(from: "peer-shown", to: "us"))
+    #expect([outgoing, incoming].map(\.displayName) == ["Mum", "Mum"])
+    #expect(!outgoing.isHidden && !incoming.isHidden)
+    #expect(try await storage.calls.callPeer(conversationID: "hidden")?.isHidden == true)
+    #expect(try await storage.calls.peer(from: "peer-hidden", to: "us")?.isHidden == true)
+  }
+
+  @Test(
     "should delete the calls of one contact only, or the calls asked for, or all that are visible")
   func deletesLocally() async throws {
     try await storage.calls.file(

@@ -44,8 +44,8 @@ struct GroupCallManagerTests {
         GroupCallContext(
           ourDid: Self.mailbox,
           members: [
-            Self.mailbox: GroupCallMemberInfo(name: "Me", avatar: nil),
-            "did:a": GroupCallMemberInfo(name: "Ana", avatar: nil),
+            Self.mailbox: GroupCallMemberInfo(name: "Me"),
+            "did:a": GroupCallMemberInfo(name: "Ana"),
           ])
       },
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },

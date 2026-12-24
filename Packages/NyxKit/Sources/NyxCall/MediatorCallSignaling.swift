@@ -89,7 +89,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
             signal,
             to: CallPeer(
               conversationID: peer.conversationID, ourDid: ours, peerDid: target,
-              displayName: peer.displayName, picture: peer.picture))
+              displayName: peer.displayName, picture: peer.picture, isHidden: peer.isHidden))
         }
       }
       var all: [CallRelayResult] = []

@@ -72,15 +72,20 @@ public struct GRDBCallStore: CallStore {
         for row in try Row.fetchAll(db, sql: Self.visibleLogSQL) {
           let entry = Self.entry(row)
           if conversations[entry.conversationID] == nil {
-            let record = try ConversationRecord.fetchOne(
-              db, sql: "SELECT * FROM conversations WHERE id = ?",
+            let named = try ConversationStore.Nicknamed.fetchOne(
+              db,
+              sql: """
+                SELECT conversations.*, contacts.nickname AS nickname FROM conversations \
+                LEFT JOIN contacts ON contacts.id = conversations.id WHERE conversations.id = ?
+                """,
               arguments: [entry.conversationID])
             conversations[entry.conversationID] =
-              record.map {
+              named.map { named in
                 let model = ConversationMapper.toDomainModel(
-                  $0, lastMessage: nil, log: NyxLog(.persistence))
+                  named.record, nickname: named.nickname)
                 return (
-                  model.displayName, $0.type == "DIRECT" && $0.status == "ACTIVE" && !$0.blocked,
+                  model.displayName,
+                  model.type == .direct && model.status == .active && !model.blocked,
                   model.pictureRef
                 )
               } ?? ("", false, nil)
@@ -110,7 +115,8 @@ public struct GRDBCallStore: CallStore {
       else { return nil }
       return CallPeer(
         conversationID: conversationID, ourDid: ours.userId, peerDid: theirs.userId,
-        displayName: theirs.displayName, picture: conversation.pictureRef)
+        displayName: try Self.nickname(conversationID, in: db) ?? theirs.displayName,
+        picture: conversation.pictureRef, isHidden: conversation.isHidden)
     }
   }
 
@@ -258,14 +264,20 @@ public struct GRDBCallStore: CallStore {
         let conversation = ConversationMapper.toDomainModel(
           row, lastMessage: nil, log: NyxLog(.persistence))
         let name =
-          conversation.participants.first { $0.userId == peerDid }?.displayName
+          try Self.nickname(row.id, in: db)
+          ?? conversation.participants.first { $0.userId == peerDid }?.displayName
           ?? conversation.displayName
         return CallPeer(
           conversationID: row.id, ourDid: ourDid, peerDid: peerDid, displayName: name,
-          picture: conversation.pictureRef)
+          picture: conversation.pictureRef, isHidden: conversation.isHidden)
       }
       return nil
     }
+  }
+
+  private static func nickname(_ conversationID: String, in db: Database) throws -> String? {
+    try String.fetchOne(
+      db, sql: "SELECT nickname FROM contacts WHERE id = ?", arguments: [conversationID])
   }
 
   // MARK: - Rows

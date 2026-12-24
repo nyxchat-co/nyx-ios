@@ -148,6 +148,12 @@ public enum ConversationMapper {
     deserializeParticipants(participantsJson).filter(\.isCurrentUser).map(\.userId)
   }
 
+  /// The DIDs a serialized participants column names beside ours, read as `participantIds(_:)`
+  /// reads them.
+  static func peerIds(_ participantsJson: String) -> [String] {
+    deserializeParticipants(participantsJson).filter { !$0.isCurrentUser }.map(\.userId)
+  }
+
   /// The first of `entities` that has `participantDid` as a participant (`hasParticipant(_:_:)`).
   public static func firstWithParticipant(
     _ entities: [ConversationRecord], _ participantDid: String

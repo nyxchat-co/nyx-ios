@@ -187,9 +187,8 @@ struct DidRebindRepositoryImplTests {
     try await repository.applyDidRebind(
       messageJson: rebind(rk: .object(testInviterBundle.encoded())))
 
-    let links = try await invites.linksForGroup(groupId: "group-1")
-    #expect(links.map(\.groupDid) == ["did:peer:2.EzAnaGroup"])
-    #expect(links.map(\.pairwiseDid) == [Self.newDid])
+    let contacts = try await firstValue(of: storage.conversations.observeMemberContacts())
+    #expect(contacts["did:peer:2.EzAnaGroup"]?.chatId == Self.conversationId)
   }
 
   @Test("the device list a rebind carries goes to the devices once the chat has moved")

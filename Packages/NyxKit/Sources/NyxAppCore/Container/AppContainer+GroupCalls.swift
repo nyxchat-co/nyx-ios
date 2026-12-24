@@ -101,10 +101,14 @@ extension AppContainer {
     try? await session().messageRepository.getConversationById(groupId)?.name
   }
 
-  /// The avatar seed of each member of the group `groupId`, by group DID: what colours the tile of a
-  /// participant of its call.
-  func groupMemberSeeds(_ groupId: String) async -> [String: String] {
-    (try? await session().groupRepository.getMemberAvatarSeeds(groupId: groupId)) ?? [:]
+  /// The members of the group `groupId` as its member list shows them, for the tiles of its call.
+  func groupMembers(_ groupId: String) -> AsyncThrowingStream<[GroupMember], any Error> {
+    session().groupRepository.getGroupMembers(groupId: groupId)
+  }
+
+  /// Our own picture, for our own row and tile.
+  func ownPicture() -> AsyncThrowingStream<AttachmentImageRef?, any Error> {
+    session().accountStore.observePicture()
   }
 
   /// The ring over the starts the session records: CallKit's incoming call and the in-app offer.
@@ -151,7 +155,7 @@ extension AppContainer {
           else { return nil }
           let members = Dictionary(
             conversation.participants.map {
-              ($0.userId, GroupCallMemberInfo(name: $0.displayName, avatar: $0.avatarUrl))
+              ($0.userId, GroupCallMemberInfo(name: $0.displayName))
             }, uniquingKeysWith: { first, _ in first })
           return GroupCallContext(ourDid: ours.userId, members: members)
         },

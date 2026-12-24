@@ -47,6 +47,30 @@ struct GroupMembersViewModelTests {
     #expect(!state.showEmptyState)
   }
 
+  @Test("a contact is listed by nickname and picture, and invited under the name they chose")
+  func nicknameStaysHere() async {
+    var chat = Self.directConversation("c1", Self.aliceDid, "Alice")
+    chat.nickname = "Mum"
+    chat.hasAvatar = true
+    chat.avatarRev = 3
+    stubConversations([chat])
+    groupRepository.stub {
+      $0.sendGroupInvite = { _, _, _ in .success(Self.groupInvite(Self.aliceDid)) }
+    }
+    let vm = await loadedViewModel()
+    #expect(vm.state.candidates.map(\.displayName) == ["Mum"])
+    #expect(vm.state.candidates.map(\.picture) == [.avatar(of: "c1", rev: 3)])
+
+    vm.onCandidateToggled(Self.aliceDid)
+    vm.onInviteClicked()
+    #expect(await advanceUntilIdle(vm))
+    #expect(
+      invites() == [
+        .sendGroupInvite(
+          groupId: Self.groupId, contactPairwiseDid: Self.aliceDid, contactName: "Alice")
+      ])
+  }
+
   @Test("should show the empty state when there are no direct conversations")
   func emptyState() async {
     // Given

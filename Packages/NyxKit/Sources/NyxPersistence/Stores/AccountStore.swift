@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxFoundation
 
 /// The one row of `account`, behind the data keys: the display name, the avatar and the mediator
@@ -98,6 +99,20 @@ public struct AccountStore: Sendable {
       try Bool.fetchOne(
         db, sql: "SELECT EXISTS(SELECT 1 FROM account_avatar WHERE id = :id)",
         arguments: ["id": Self.rowId]) ?? false
+    }
+  }
+
+  /// The reference of our picture, nil while none is set, and again when it changes.
+  public func observePicture() -> AsyncThrowingStream<AttachmentImageRef?, any Error> {
+    database.observe { db in
+      try Int64.fetchOne(
+        db,
+        sql: """
+          SELECT COALESCE((SELECT avatar_rev FROM account WHERE id = :id), 0) \
+          FROM account_avatar WHERE id = :id
+          """,
+        arguments: ["id": Self.rowId]
+      ).map { .avatar(of: nil, rev: $0) }
     }
   }
 

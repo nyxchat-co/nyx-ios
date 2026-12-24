@@ -40,6 +40,10 @@ public protocol GroupRepository: Sendable {
   /// until the caller stops iterating.
   func getLeftMemberNames() -> AsyncThrowingStream<[String: [String: String]], any Error>
 
+  /// The nickname the user gave each member who is a contact of theirs, by group DID, across every
+  /// group. A contact whose chat is hidden is left out.
+  func getMemberNicknames() async throws -> [String: String]
+
   /// Whether we created `groupId` (`docs/protocols/groups.md`, "Leaving and removal"): our own
   /// member row records our group DID there as the creator's. False while we are not in the group,
   /// and in a group we joined. Only the creator may remove a member (`removeMember`).

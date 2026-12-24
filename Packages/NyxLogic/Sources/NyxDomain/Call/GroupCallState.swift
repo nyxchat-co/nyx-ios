@@ -31,20 +31,20 @@ public struct GroupCallParticipant: Sendable, Equatable, Identifiable {
   public var id: String { pid }
   public let pid: String
   public let memberDid: String
-  public let name: String
-  public let avatar: String?
+  public var name: String
+  public var picture: AttachmentImageRef?
   public let muted: Bool
   public let camera: Bool
   public let speaking: Bool
 
   public init(
-    pid: String, memberDid: String, name: String, avatar: String?, muted: Bool, camera: Bool,
-    speaking: Bool
+    pid: String, memberDid: String, name: String, picture: AttachmentImageRef? = nil, muted: Bool,
+    camera: Bool, speaking: Bool
   ) {
     self.pid = pid
     self.memberDid = memberDid
     self.name = name
-    self.avatar = avatar
+    self.picture = picture
     self.muted = muted
     self.camera = camera
     self.speaking = speaking

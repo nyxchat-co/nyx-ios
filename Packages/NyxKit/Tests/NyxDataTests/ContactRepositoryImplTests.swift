@@ -335,6 +335,17 @@ struct ContactRepositoryImplTests {
     #expect(groups.map(\.letter) == ["E", "\u{C9}"])
   }
 
+  @Test("a contact carries the picture they set")
+  func contactPicture() async throws {
+    var chat = directConversation(id: "1")
+    chat.hasAvatar = true
+    chat.avatarRev = 4
+    try await database.conversations.insertConversation(chat)
+
+    let contacts = try await repository().getAllContactsGrouped().flatMap(\.contacts)
+    #expect(contacts.map(\.picture) == [.avatar(of: "1", rev: 4)])
+  }
+
   // MARK: Selection and search
 
   @Test("toggleContactSelection selects, then deselects, and the reads show it")

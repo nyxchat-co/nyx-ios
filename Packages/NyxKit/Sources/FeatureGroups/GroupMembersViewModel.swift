@@ -188,7 +188,8 @@ public final class GroupMembersViewModel: BaseViewModel {
     else { return nil }
     return MemberCandidate(
       conversationId: conversation.id, pairwiseDid: other.userId,
-      displayName: other.displayName, avatarUrl: other.avatarUrl)
+      displayName: conversation.displayName, ownName: other.displayName,
+      picture: conversation.pictureRef)
   }
 
   public func onSearchQueryChanged(_ query: String) {
@@ -236,7 +237,7 @@ public final class GroupMembersViewModel: BaseViewModel {
       for (index, candidate) in selected.enumerated() {
         let result = await sendGroupInviteUseCase(
           groupId: groupId, contactPairwiseDid: candidate.pairwiseDid,
-          contactName: candidate.displayName)
+          contactName: candidate.ownName)
         if case .success = result { continue }
         if result.isNothingToSend {
           tooSoon.insert(candidate.pairwiseDid)

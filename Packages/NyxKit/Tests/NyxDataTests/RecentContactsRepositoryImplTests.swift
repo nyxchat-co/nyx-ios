@@ -21,7 +21,9 @@ struct RecentContactsRepositoryImplTests {
 
   init() throws {
     database = try TestDatabase()
-    repository = RecentContactsRepositoryImpl(conversationStore: database.conversations)
+    repository = RecentContactsRepositoryImpl(
+      conversationStore: database.conversations,
+      groupMemberStore: database.groupMembers)
   }
 
   private func direct(
@@ -47,33 +49,6 @@ struct RecentContactsRepositoryImplTests {
 
     #expect(recent.map(\.userId) == ["did:key:zBob"])
     #expect(found.isEmpty)
-  }
-
-  @Test("a person found in a group looks as in the member list, the chat's picture and colour once")
-  func peopleSearchLooks() async throws {
-    let picture = AttachmentImageRef.avatar(of: "chat-ana", rev: 5)
-    let seeded = RecentContactsRepositoryImpl(
-      conversationStore: database.conversations,
-      memberLooks: {
-        $0 == "g-1" ? ["did:key:zAnaGroup": MemberLook(seed: "chat-ana", picture: picture)] : [:]
-      })
-    var directAna = direct("chat-ana", Self.ana, timestamp: 100)
-    directAna.hasAvatar = true
-    directAna.avatarRev = 5
-    try await database.insert(
-      directAna,
-      conversationRecord(
-        id: "g-1", type: .group,
-        participants: [
-          Self.me, participant("did:key:zAnaGroup", "Ana", isCurrentUser: false), Self.carol,
-        ], timestamp: 500))
-
-    let found = try #require(try await first(seeded.searchPeople(query: "a", limit: 10)))
-
-    #expect(found.map(\.displayName) == ["Ana", "Carol"])  // once, as the group first has her
-    #expect(found.map(\.conversationId) == ["chat-ana", "did:key:zCarol"])
-    #expect(found[0].picture == picture)
-    #expect(found[1].picture == nil)
   }
 
   // MARK: getRecentContacts
@@ -254,7 +229,9 @@ struct RecentContactsRepositoryImplTests {
     // The store's database is closed, so any read would fail
     let closed = try TestDatabase()
     try closed.database.close()
-    let repository = RecentContactsRepositoryImpl(conversationStore: closed.conversations)
+    let repository = RecentContactsRepositoryImpl(
+      conversationStore: closed.conversations,
+      groupMemberStore: closed.groupMembers)
 
     #expect(try await collect(repository.searchPeople(query: " \t\n", limit: 10)) == [[]])
     #expect(try await collect(repository.searchPeople(query: "", limit: -1)) == [[]])

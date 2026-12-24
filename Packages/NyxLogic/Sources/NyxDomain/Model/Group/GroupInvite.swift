@@ -116,6 +116,11 @@ public struct IncomingGroupInvite: Sendable, Hashable, CustomStringConvertible,
   /// The name we know the inviter by: from the DIRECT conversation we share with
   /// `inviterPairwiseDid`, else the name the invite body carries.
   public var inviterName: String
+  /// What the user calls the inviter, filled when a waiting invite is read to be shown; never
+  /// stored, and never the name the group gets for them.
+  public var inviterNickname: String?
+  /// The name to show for the inviter: the nickname, else `inviterName`.
+  public var shownInviterName: String { inviterNickname ?? inviterName }
   public var nonce: String
   public var receivedAt: Int64
   /// The local row id, which accepting and rejecting the invite take. Empty for an invite built
@@ -185,6 +190,11 @@ public struct GroupMember: Sendable, Hashable, CustomStringConvertible,
   public var isAdmin: Bool
   /// The picture of the contact an invite tied to this member, nil when none or no such contact.
   public var picture: AttachmentImageRef?
+  /// What the user calls the contact an invite tied to this member, nil when none or no such
+  /// contact. It stays on this phone: `name` is what the group knows and what goes out.
+  public var nickname: String?
+  /// The name to show for the member: the nickname, else the group's.
+  public var shownName: String { nickname ?? name }
   /// What colours the member's generated avatar: the id of our direct chat with them when there is
   /// one, else the first DID the group knew them by (a member who moved keeps it). It stays on
   /// this phone and is never logged. Without a lookup it is the group DID.
@@ -192,27 +202,17 @@ public struct GroupMember: Sendable, Hashable, CustomStringConvertible,
 
   public init(
     name: String, groupDid: String, isAdmin: Bool = false, picture: AttachmentImageRef? = nil,
-    avatarSeed: String? = nil
+    nickname: String? = nil, avatarSeed: String? = nil
   ) {
     self.name = name
     self.groupDid = groupDid
     self.isAdmin = isAdmin
     self.picture = picture
+    self.nickname = nickname
     self.avatarSeed = avatarSeed ?? groupDid
   }
 
   public var description: String { "GroupMember(isAdmin=\(isAdmin))" }
 
   public var debugDescription: String { description }
-}
-
-/// How a member of a group looks: what colours their avatar and the picture their row shows.
-public struct MemberLook: Sendable, Hashable {
-  public var seed: String
-  public var picture: AttachmentImageRef?
-
-  public init(seed: String, picture: AttachmentImageRef?) {
-    self.seed = seed
-    self.picture = picture
-  }
 }
