@@ -26,6 +26,14 @@ struct CallsPresentationTests {
     #expect(CallScreen.title(outgoing) != "Alice")
   }
 
+  @Test("an unnamed call, as on a locked phone, takes no avatar seed, so the colour names no chat")
+  func unnamedCallHasNoAvatarSeed() {
+    #expect(CallScreen.avatarSeed(Self.state(named: false)) == "")
+    #expect(
+      CallScreen.avatarSeed(Self.state(named: true)) == Self.state(named: true).peer?.conversationID
+    )
+  }
+
   @Test(
     "the call timer reads minutes and seconds",
     arguments: [(0.0, "00:00"), (9.9, "00:09"), (754, "12:34"), (-3, "00:00")])

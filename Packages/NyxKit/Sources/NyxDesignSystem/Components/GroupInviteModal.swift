@@ -16,6 +16,7 @@ import SwiftUI
 public struct GroupInviteModal: View {
   let inviterName: String
   let groupName: String
+  let groupId: String
   let isLoading: Bool
   let error: L10nKey?
   let onIgnore: () -> Void
@@ -27,6 +28,7 @@ public struct GroupInviteModal: View {
   public init(
     inviterName: String,
     groupName: String,
+    groupId: String,
     isLoading: Bool,
     error: L10nKey?,
     onIgnore: @escaping () -> Void,
@@ -35,6 +37,7 @@ public struct GroupInviteModal: View {
   ) {
     self.inviterName = inviterName
     self.groupName = groupName
+    self.groupId = groupId
     self.isLoading = isLoading
     self.error = error
     self.onIgnore = onIgnore
@@ -56,7 +59,8 @@ public struct GroupInviteModal: View {
 
   public var body: some View {
     InvitationSheet(
-      avatarSeed: Self.groupLabel(groupName),
+      avatarName: Self.groupLabel(groupName),
+      avatarSeed: groupId,
       field: Self.groupLabel(groupName),
       fieldLineLimit: 2,
       title: L10n.string(.groupInviteTitle, inviterName),
@@ -75,7 +79,7 @@ public struct GroupInviteModal: View {
   ZStack {
     NyxPalette.dark.background.color.ignoresSafeArea()
     GroupInviteModal(
-      inviterName: "Ana", groupName: "Book club", isLoading: false,
+      inviterName: "Ana", groupName: "Book club", groupId: "group-1", isLoading: false,
       error: nil, onIgnore: {}, onDismiss: {}, onJoin: {})
   }
   .nyxTheme()

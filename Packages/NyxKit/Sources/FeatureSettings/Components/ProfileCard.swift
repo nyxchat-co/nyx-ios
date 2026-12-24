@@ -29,8 +29,9 @@ struct ProfileCard: View {
         isChoosingPicture = true
       } label: {
         AvatarImage(
-          // Seeded on the name, so the initials and the colour follow a rename.
-          seed: displayName,
+          // The same seed on every linked device; the initials follow a rename, the colour does not.
+          name: displayName,
+          seed: AvatarGradient.ownSeed,
           imageURL: avatarUrl.flatMap(URL.init(string:)),
           picture: picture,
           size: NyxDimensions.settingsProfileAvatarSize,

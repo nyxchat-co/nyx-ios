@@ -24,7 +24,7 @@ struct InvitationModalTests {
 
   private func groupModal(isLoading: Bool, taps: Taps) -> GroupInviteModal {
     GroupInviteModal(
-      inviterName: "Ana", groupName: "Book club", isLoading: isLoading,
+      inviterName: "Ana", groupName: "Book club", groupId: "group-1", isLoading: isLoading,
       error: nil, onIgnore: { taps.ignores += 1 }, onDismiss: { taps.dismisses += 1 },
       onJoin: { taps.accepts += 1 })
   }

@@ -69,6 +69,25 @@ struct GroupMemberStoreTests {
     #expect(try await groupMemberStore.getMemberCount(groupId: Self.groupId) == 1)
   }
 
+  @Test("firstDids_followsAMemberMovedTwiceBackToTheirFirstDid")
+  func firstDidsFollowsTheMoveChain() async throws {
+    // Given Bob, who moved from his first DID to a second and then to a third
+    try await groupMemberStore.insertMember(member(Self.bobGroupDid, isSelf: false, name: "Bob"))
+    try await groupMemberStore.moveDid(
+      groupId: Self.groupId, from: Self.bobGroupDid, to: Self.carolGroupDid, at: 1_000)
+    try await groupMemberStore.moveDid(
+      groupId: Self.groupId, from: Self.carolGroupDid, to: Self.strangerDid, at: 2_000)
+
+    // When the first DIDs are read for the list
+    let first = try await groupMemberStore.firstDids(groupId: Self.groupId)
+
+    // Then every later DID leads back to the first, so the avatar colour never changes,
+    // and a DID that never moved is not in the map
+    #expect(first[Self.strangerDid] == Self.bobGroupDid)
+    #expect(first[Self.carolGroupDid] == Self.bobGroupDid)
+    #expect(first[Self.bobGroupDid] == nil)
+  }
+
   @Test("insertMember_neverTurnsOurOwnRowIntoAnotherMembers")
   func insertMemberNeverTurnsOurOwnRowIntoAnotherMembers() async throws {
     // Given our own membership row

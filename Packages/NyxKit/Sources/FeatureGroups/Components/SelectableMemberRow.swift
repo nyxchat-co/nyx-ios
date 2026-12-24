@@ -61,6 +61,8 @@ struct SelectableMemberRowModel: Hashable {
 /// it, and it wins over `alreadyInvited`: the row can be picked exactly when `isPickable` says so.
 struct SelectableMemberRow: View {
   let name: String
+  /// The id of the person's direct chat, which colours the generated avatar.
+  let seed: String
   let isSelected: Bool
   let onToggle: () -> Void
   var avatarUrl: String?
@@ -87,7 +89,7 @@ struct SelectableMemberRow: View {
       onToggle: onToggle
     ) {
       AvatarImage(
-        seed: name, imageURL: avatarUrl.flatMap(URL.init(string:)),
+        name: name, seed: seed, imageURL: avatarUrl.flatMap(URL.init(string:)),
         size: NyxDimensions.avatarSizeListItem,
         // The row already announces the person's name
         contentDescription: nil)
@@ -97,12 +99,16 @@ struct SelectableMemberRow: View {
 
 #Preview("SelectableMemberRow") {
   VStack(spacing: NyxDimensions.spacingXSmall) {
-    SelectableMemberRow(name: "Alice", isSelected: true, onToggle: {})
-    SelectableMemberRow(name: "Bob", isSelected: false, onToggle: {})
-    SelectableMemberRow(name: "Carol", isSelected: true, onToggle: {}, inviteFailed: true)
-    SelectableMemberRow(name: "Dan", isSelected: false, onToggle: {}, alreadyInvited: true)
-    SelectableMemberRow(name: "Eve", isSelected: false, onToggle: {}, alreadyInGroup: true)
-    SelectableMemberRow(name: "Frank", isSelected: false, onToggle: {}, removedByCreator: true)
+    SelectableMemberRow(name: "Alice", seed: "alice", isSelected: true, onToggle: {})
+    SelectableMemberRow(name: "Bob", seed: "bob", isSelected: false, onToggle: {})
+    SelectableMemberRow(
+      name: "Carol", seed: "carol", isSelected: true, onToggle: {}, inviteFailed: true)
+    SelectableMemberRow(
+      name: "Dan", seed: "dan", isSelected: false, onToggle: {}, alreadyInvited: true)
+    SelectableMemberRow(
+      name: "Eve", seed: "eve", isSelected: false, onToggle: {}, alreadyInGroup: true)
+    SelectableMemberRow(
+      name: "Frank", seed: "frank", isSelected: false, onToggle: {}, removedByCreator: true)
   }
   .background(NyxPalette.dark.background.color)
   .nyxTheme()

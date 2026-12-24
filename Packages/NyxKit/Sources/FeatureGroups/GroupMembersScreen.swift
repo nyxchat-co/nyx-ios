@@ -182,6 +182,7 @@ private struct CandidateList: View {
         ForEach(state.visibleCandidates, id: \.pairwiseDid) { candidate in
           SelectableMemberRow(
             name: candidate.displayName,
+            seed: candidate.conversationId,
             isSelected: state.isSelected(candidate.pairwiseDid),
             onToggle: { onCandidateToggle(candidate.pairwiseDid) },
             avatarUrl: candidate.avatarUrl,
