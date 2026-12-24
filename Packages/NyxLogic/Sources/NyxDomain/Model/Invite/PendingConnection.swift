@@ -112,12 +112,12 @@ public struct PendingConnection: Sendable, Hashable {
   }
 
   /// The last instant an INVITE may reach the mediator and still be answered. For a QR code or link
-  /// this is the end of its 24 hours. The mediator's copy of the ML-KEM key does not enforce that:
-  /// it lives two hours longer, and a scanner that fetched it can hold on to it.
+  /// this is when the mediator drops its ML-KEM key (`AppConstants.Invite.inviteKeyTTL`). The
+  /// missing key alone does not enforce that: a scanner that fetched it can hold on to it.
   public var answeredUntil: Int64 {
     isCode
       ? expiresAt + AppConstants.Invite.codeRequestWindow.milliseconds
-      : createdAt + AppConstants.Invite.pendingConnectionTTL.milliseconds
+      : createdAt + AppConstants.Invite.inviteKeyTTL.milliseconds
   }
 
   /// True when an accept is recorded and still has time to be finished at `now`: at most

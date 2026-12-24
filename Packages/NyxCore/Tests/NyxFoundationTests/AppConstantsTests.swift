@@ -94,6 +94,7 @@ struct AppConstantsTests {
   func invite() {
     typealias Invite = AppConstants.Invite
     #expect(Invite.pendingConnectionTTL == ms(86_400_000))
+    #expect(Invite.inviteKeyTTL == ms(93_600_000))
     #expect(Invite.pendingRequestTTL == ms(691_200_000))
     #expect(Invite.unconfirmedAcceptTTL == ms(2_592_000_000))
     #expect(Invite.unconfirmedAcceptRetryDelay == ms(30_000))

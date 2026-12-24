@@ -96,7 +96,8 @@ extension InviteRepositoryImpl {
     for entry in (try? await possiblyLiveIndexEntries(now: now, .onDemand)) ?? [] {
       guard case .success(let record) = (try? await readPendingConnection(entry.nonce, .onDemand)),
         let pending = record, !pending.isCode, !pending.exported,
-        now <= pending.answeredUntil || pending.hasLiveAccept(now: now)
+        now - pending.createdAt <= AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+          || pending.hasLiveAccept(now: now)
       else { continue }
       shown.append(ShownCode(nonce: pending.nonce, did: pending.myPairwiseDid))
     }

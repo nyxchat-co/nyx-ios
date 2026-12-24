@@ -532,9 +532,16 @@ public enum AppConstants {
 
   /// Invitations and pairing.
   public enum Invite {
-    /// How long a QR code or link can be opened, counted from when it was generated. An INVITE that
-    /// reached the mediator later than this is rejected without a modal.
+    /// How long a QR code or link works, as the app says it, counted from when it was generated. An
+    /// INVITE is judged by `inviteKeyTTL`.
     public static let pendingConnectionTTL: Duration = .seconds(24 * 60 * 60)
+
+    /// How long the mediator keeps the ML-KEM key of a QR code or link (`PREKEY_TTL` in
+    /// navia-server). An INVITE that reached the mediator later than this is rejected without a
+    /// modal. It is two hours longer than the 24 hours the app shows: until the key is gone the
+    /// other person's app still opens the code, and refusing it then would leave them waiting for an
+    /// accept that cannot come.
+    public static let inviteKeyTTL: Duration = .seconds(26 * 60 * 60)
 
     /// How long this device keeps trying to finish an accept whose INVITE-ACCEPT the mediator
     /// never confirmed, counted from when the accept was recorded.

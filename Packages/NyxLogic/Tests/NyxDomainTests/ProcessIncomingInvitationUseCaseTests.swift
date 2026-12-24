@@ -159,10 +159,10 @@ struct ProcessIncomingInvitationUseCaseTests {
     #expect(result == .rejected(reason: .didMismatch))
   }
 
-  @Test("should reject an INVITE against a pending connection older than the TTL")
+  @Test("should reject an INVITE against a pending connection whose key is gone")
   func expired() async throws {
-    // A QR code generated just over 24 hours ago.
-    let expiredAt = Self.now - AppConstants.Invite.pendingConnectionTTL.milliseconds - 1_000
+    // A QR code generated just over 26 hours ago.
+    let expiredAt = Self.now - AppConstants.Invite.inviteKeyTTL.milliseconds - 1_000
     givenPending(pendingConnection(createdAt: expiredAt))
 
     let result = try await useCase(inviteMessage())
@@ -182,17 +182,19 @@ struct ProcessIncomingInvitationUseCaseTests {
       return json.serialized() ?? ""
     }
 
-    // One INVITE reached the mediator in time, one after the link had run out
-    let inTime = try await useCase(sent(at: made + 20 * hour))
-    let late = try await useCase(sent(at: made + 25 * hour))
+    // Two INVITEs reached the mediator while it still kept the link's key, one after
+    for age in [20, 25] as [Int64] {
+      let inTime = try await useCase(sent(at: made + age * hour))
+      if case .success = inTime {} else { Issue.record("Expected success but was \(inTime)") }
+    }
+    let late = try await useCase(sent(at: made + 27 * hour))
 
-    if case .success = inTime {} else { Issue.record("Expected success but was \(inTime)") }
     #expect(late == .rejected(reason: .expired))
   }
 
-  @Test("should accept an INVITE against a pending connection just inside the TTL")
+  @Test("should accept an INVITE against a pending connection whose key is about to go")
   func nearlyExpired() async throws {
-    let nearlyExpired = Self.now - AppConstants.Invite.pendingConnectionTTL.milliseconds + 60_000
+    let nearlyExpired = Self.now - AppConstants.Invite.inviteKeyTTL.milliseconds + 60_000
     givenPending(pendingConnection(createdAt: nearlyExpired))
 
     let result = try await useCase(inviteMessage())

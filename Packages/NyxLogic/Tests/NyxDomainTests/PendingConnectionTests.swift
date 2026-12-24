@@ -33,11 +33,11 @@ struct PendingConnectionTests {
     #expect(AppConstants.Invite.unconfirmedAcceptTTL.milliseconds == Self.acceptTTL)
   }
 
-  @Test("should answer a QR code for a day and keep its request acceptable for seven more")
+  @Test("should answer a QR code while its key lives and accept its request for eight days")
   func qrExpiry() {
     let connection = pending()
 
-    #expect(connection.answeredUntil == Self.createdAt + Self.day)
+    #expect(connection.answeredUntil == Self.createdAt + 26 * 60 * 60 * 1_000)
     #expect(!connection.isExpired(now: Self.createdAt))
     #expect(!connection.isExpired(now: Self.createdAt + Self.requestTTL))
     #expect(connection.isExpired(now: Self.createdAt + Self.requestTTL + 1))
