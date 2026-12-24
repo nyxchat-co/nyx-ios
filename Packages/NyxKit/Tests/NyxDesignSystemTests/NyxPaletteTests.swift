@@ -49,20 +49,28 @@ struct NyxPaletteTests {
     #expect(
       argbs(dark.avatarPalette) == [
         0xFF4A_6FB0, 0xFF2F_4087,
+        0xFF7B_5CBF, 0xFF3B_2C6B,
         0xFF53_6AC2, 0xFF52_2E41,
+        0xFF28_8090, 0xFF1D_3A5C,
         0xFFB2_4F68, 0xFF55_2F3D,
+        0xFFAF_5F35, 0xFF5A_2A36,
         0xFF4D_796B, 0xFF2E_4152,
+        0xFFA2_4C94, 0xFF43_285E,
         0xFF84_6C45, 0xFF55_3D2F,
+        0xFF2E_8560, 0xFF1B_4348,
         0xFF62_774B, 0xFF34_594D,
+        0xFF8C_7120, 0xFF4F_3A1C,
         0xFF91_637A, 0xFF2F_3D55,
+        0xFF6E_737C, 0xFF33_373F,
         0xFF5B_7389, 0xFF3D_5C93,
+        0xFF5A_7F22, 0xFF2A_4A1C,
       ])
   }
 
   @Test("white initials read on every gradient of the avatar palette across the whole tile")
   func initialsOnAvatarGradients() {
     let colors = dark.avatarPalette
-    #expect(colors.count == 16)
+    #expect(colors.count == 2 * AvatarGradient.pairs)
     for pair in 0..<(colors.count / 2) {
       for step in 0...16 {
         let t = Double(step) / 16

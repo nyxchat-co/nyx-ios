@@ -12,7 +12,7 @@ public struct AvatarGradient: Hashable, Sendable {
   public static let ownSeed = Conversation.noteToSelfSyncId
 
   /// How many gradients the palette holds.
-  static let pairs = 8
+  static let pairs = 16
   /// How far past the tile's own diagonal the gradient runs, as a share of it.
   private static let reach = 1.2
   private static let baseAngles: [Double] = [0.25, 0.75, 1.25, 1.75]

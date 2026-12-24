@@ -3758,7 +3758,7 @@ Each entry: what Android does, what iOS does instead, and why.
   ICU reads as Unicode's White_Space, so a no-break or an ideographic space separates words: a
   Japanese name typed with U+3000 between its two parts gets two initials. OpenJDK's `\s`, which
   a JVM unit test of `AvatarImage.kt` runs, is ASCII only and gives one; iOS follows the device.
-  The colour is a gradient of the palette's eight pairs, picked from the id of the chat or the
+  The colour is a gradient of the palette's sixteen pairs, picked from the id of the chat or the
   group, never the name: FNV-1a 32 over its UTF-8 bytes seeds a mulberry32 generator that gives the
   pair and the angle, the same on both platforms (`AvatarGradientTests`, `AvatarGradientTest`). A
   group member or a call participant takes the id of the direct chat with them, else the first DID
