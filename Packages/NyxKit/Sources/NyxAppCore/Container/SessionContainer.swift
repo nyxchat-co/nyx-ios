@@ -170,10 +170,9 @@ public final class SessionContainer: Sendable {
           try? await spareParker.parkIfNone(ourDid: ours, peerDid: peer)
         }, isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
         movedBack: { [unowned self] ours in
-          app.markBackupOutdated()
           // The contact's `call_auth` is derived from both DIDs
           app.mediatorAuthAdvertiser.advertiseLater(ours)
-        },
+        }, backupOutdated: { [unowned self] in app.markBackupOutdated() },
         clock: app.systemClock)
     }
   }
