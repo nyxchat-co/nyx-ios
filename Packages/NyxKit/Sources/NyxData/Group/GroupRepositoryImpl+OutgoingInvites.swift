@@ -116,8 +116,10 @@ extension GroupRepositoryImpl {
 
       log.debug("Group invite message built")
 
-      // The invitee answers to our group DID, and may have no token of their own to mark it with
-      _ = await payFunding?.fundIfMissing([PayMark(did: ourGroupDid, kind: .in)])
+      // The invitee answers to our group DID, and may have no token of their own to mark it with. A
+      // linked device marks its own DID there, as the account's root is not its to name
+      let answered = try await devices.ourDeviceDid(ourGroupDid)
+      _ = await payFunding?.fundIfMissing([PayMark(did: answered, kind: .in)])
 
       // From a mailbox the invite leaves on that mailbox's own link, which is closed while idle:
       // the person waits on this send, so the link is brought up rather than the invite failed
