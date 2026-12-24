@@ -160,6 +160,13 @@ public actor PayFunder: PayFunding {
       socketOf: { placed[$0] ?? .unknown })
   }
 
+  /// Marks `dids` for `epoch` on `socket`, those that have no mark yet.
+  func mark(_ dids: [String], epoch: PayEpoch, on socket: MarkSocket) async {
+    _ = await run(
+      required: [], optional: dids.map { PayMark(did: $0, kind: .in) }, epoch: epoch.id,
+      forget: false, socketOf: { _ in socket })
+  }
+
   /// The newest invites go first when the wallet is short. The marks go on the main socket, so the
   /// caller leaves out the invites of mailboxes.
   public func fundInvites(_ invites: [OpenInvite]) async {

@@ -359,15 +359,19 @@ public final class SessionContainer: Sendable {
             (try? await mailboxRepository.socket(ofMarkOn: $0)) ?? .unknown
           },
           control: app.mailboxLinks, isUp: { [unowned self] in app.mailboxLinks.isUp($0) }),
+        // Not over `self`: the catch-up of the marks may sleep past the end of this session
         mailboxRenewal: PayMailboxRenewal(
-          isUp: { [unowned self] in app.mailboxLinks.isUp($0) },
-          dueAt: { [unowned self] in try await mailboxStore.renewDueAt(did: $0) },
-          setDue: { [unowned self] in _ = try await mailboxStore.setRenewDue(did: $0, at: $1) }),
-        mailboxSession: { [unowned self] in app.mailboxLinks.anyMediatorSession() },
+          isUp: { [unowned app] in app.mailboxLinks.isUp($0) },
+          dueAt: { [mailboxStore] in try await mailboxStore.renewDueAt(did: $0) },
+          setDue: { [mailboxStore] in _ = try await mailboxStore.setRenewDue(did: $0, at: $1) }),
+        mailboxSession: { [unowned app] in app.mailboxLinks.anyMediatorSession() },
         devices: OwnPayDevices(
           directory: deviceDirectory, store: deviceStore, outbox: { [unowned self] in syncOutbox }),
         tokensTaken: { [unowned self] in await messageRepository.resendParked() },
-        markInvites: { [unowned self] in inviteRepository.markInvites() })
+        markInvites: { [unowned self] in inviteRepository.markInvites() },
+        chats: PayActiveChats(
+          conversations: conversationStore, messages: messageStore, members: groupMemberStore,
+          devices: deviceStore))
     }
   }
   var whistleAttachmentsRepository: WhistleAttachmentsRepositoryImpl {

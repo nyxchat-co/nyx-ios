@@ -1,0 +1,127 @@
+import Foundation
+import NyxDomain
+import NyxNetwork
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxPay
+
+/// The marks of the chats that nothing else would ask for: a new month, a restore, a first batch.
+@Suite(.timeLimit(.minutes(1)))
+struct PayEngineCatchUpTests {
+  static let january = PayEpoch(id: "2027-01")!
+  static let secondOfJanuary = january.startMillis + 30 * 3_600_000
+
+  let wallet: PayTestDatabase
+  let sleeps = SleepLog()
+  let due = OSAllocatedUnfairLock(initialState: Int64(0))
+
+  init() throws {
+    wallet = try PayTestDatabase()
+  }
+
+  private func give(_ count: Int) async throws {
+    try await wallet.store.addTokens(
+      epoch: Self.january.id, tokens: (0..<count).map { Data("token-\($0)".utf8) })
+  }
+
+  private func engine(
+    now: Int64 = secondOfJanuary, main: ScriptedFundSender, mailbox: ScriptedFundSender? = nil,
+    _ chats: PayActiveChat...
+  ) -> PayEngine {
+    let preferences = InMemoryAutoDownloadPreferences()
+    let issuer = PayIssuer(
+      store: wallet.store, keys: FixedKeys(document: nil), blinding: FakeBlinding(),
+      transport: PayIssueTransport(routes: { [] }), sources: [], preferences: preferences,
+      nowMillis: { now })
+    let routing = mailbox.map { sender in
+      PayMailboxRouting(socket: { _ in .unknown }, client: { _ in sender })
+    }
+    let session = MediatorSession(
+      nonce: "n", features: [.pay],
+      pay: .init(enforce: true, epoch: Self.january.id, nextFrom: "2027-01-25"))
+    return PayEngine(
+      store: wallet.store, issuer: issuer, session: { session },
+      lapse: PayLapse(preferences: preferences),
+      funder: PayFunder(
+        store: wallet.store, client: main, routing: routing,
+        currentEpoch: { PayEpoch(unixMillis: now) }),
+      preferences: preferences, nowMillis: { now }, sleep: { [sleeps] in await sleeps.record($0) },
+      jitter: { $0.upperBound },
+      renewal: PayMailboxRenewal(
+        isUp: { _ in true }, dueAt: { [due] did in did == "mailbox" ? due.withLock { $0 } : nil },
+        setDue: { [due] _, at in due.withLock { $0 = at } }),
+      chats: { since in
+        #expect(since == PayEpoch(id: "2026-12")!.startMillis)
+        return chats
+      })
+  }
+
+  @Test(
+    "a session in a new month marks both sides of each active chat once, with no mark of last month"
+  )
+  func newMonth() async throws {
+    try await give(100)
+    let main = ScriptedFundSender([.answers([.ok, .already, .ok])])
+    let engine = engine(
+      main: main, PayActiveChat(own: "own-1", peers: ["peer-1"]),
+      PayActiveChat(own: "own-2", peers: []))
+
+    await engine.sessionOpened()
+    await waitUntil { main.sent.count == 1 }
+    await engine.markChats()
+
+    #expect(main.sent.map { $0.map(\.did) } == [["own-1", "peer-1", "own-2"]])
+    #expect(try await wallet.store.freshCount(epoch: Self.january.id) == 98)
+  }
+
+  @Test("tokens are left for new contacts, and the most recent chats go first")
+  func reserve() async throws {
+    try await give(PayEngine.chatReserve + 2)
+    let main = ScriptedFundSender([.answers([.ok, .ok])])
+
+    await engine(
+      main: main, PayActiveChat(own: "new", peers: ["new-peer"]),
+      PayActiveChat(own: "old", peers: ["old-peer"])
+    ).markChats()
+
+    #expect(main.sent.map { $0.map(\.did) } == [["new", "new-peer"]])
+  }
+
+  @Test("on the first day of a month the marks wait up to ten minutes, and frames keep a gap")
+  func spread() async throws {
+    try await give(200)
+    let main = ScriptedFundSender([
+      .answers(Array(repeating: .ok, count: 64)), .answers(Array(repeating: .ok, count: 7)),
+    ])
+
+    await engine(
+      now: Self.january.startMillis + 1, main: main,
+      PayActiveChat(own: "own", peers: (0..<70).map { "peer-\($0)" })
+    ).markChats()
+
+    #expect(main.sent.map(\.count) == [64, 7])
+    #expect(await sleeps.values == [.milliseconds(PayEngine.catchUpSpread), PayEngine.frameGap])
+  }
+
+  @Test("a mailbox chat is marked on its own link alone, at a time of its own")
+  func mailboxChat() async throws {
+    try await give(100)
+    let main = ScriptedFundSender([])
+    let mailbox = ScriptedFundSender([.answers([.ok, .ok])])
+    let engine = engine(
+      main: main, mailbox: mailbox, PayActiveChat(own: "mailbox", peers: ["peer"]))
+
+    await engine.markChats()
+    #expect(mailbox.sent.isEmpty)
+    await engine.renewMailbox("mailbox")
+
+    #expect(main.sent.isEmpty)
+    #expect(mailbox.sent.map { $0.map(\.did) } == [["peer", "mailbox"]])
+    #expect(await sleeps.values == [.milliseconds(PayEngine.mailboxSpread - 1)])
+    #expect(due.withLock { $0 } == Self.secondOfJanuary + PayEngine.mailboxSpread - 1)
+  }
+}
