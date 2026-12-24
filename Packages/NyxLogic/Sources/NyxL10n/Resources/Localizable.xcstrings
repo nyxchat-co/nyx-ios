@@ -73616,7 +73616,7 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld minutu"
+                  "value" : "%lld minut"
                 }
               },
               "other" : {

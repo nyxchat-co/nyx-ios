@@ -232,7 +232,7 @@ private struct NyxTextStyleModifier: ViewModifier {
     let fontLineHeight = NyxFont.uiFont(for: style, size: size).lineHeight
     content
       .font(NyxFont.font(for: style, size: size))
-      .tracking(L10n.language.isTracked ? style.letterSpacing * point : 0)
+      .tracking((L10n.language.isTracked ? style.letterSpacing : max(0, style.letterSpacing)) * point)
       .lineSpacing(max(0, style.lineHeight * point - fontLineHeight))
   }
 }
