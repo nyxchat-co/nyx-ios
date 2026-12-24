@@ -8,9 +8,14 @@ import os
 ///
 /// The mediator keeps a frame for 30 days, so a member away for longer has lost the rosters, leaves
 /// and removals of the meantime. The first frame a session opens after such a silence is the sign,
-/// and what is owed is queued in the transaction that opens it, so it is queued once per absence:
-/// the roster, and from the group's creator the removals and leaves as well. Every member may see
-/// the same frame, so few of a large group answer, each at a random moment.
+/// and what is owed is queued in the transaction that opens it: the roster when somebody joined, and
+/// from the group's creator a removal for each member who is gone. Every member may see the same
+/// frame, so few of a large group answer with the roster, each at a random moment.
+///
+/// A member who only reads sends nothing, receipts included, so its silence looks the same as an
+/// absence and nothing on this device tells them apart. Such a member is therefore told only what it
+/// can have missed, the changes between its last message and what the mediator still holds, and told
+/// it once.
 ///
 /// A roster goes to current members only, and this device may itself have missed a removal. So only
 /// a device that cannot have answers: one that joined after its own last absence or restore, or the
@@ -21,12 +26,15 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   static let backSinceKey = "group_frames_back_since"
   private static let seenEvery: Int64 = 60 * 60 * 1_000
   private static let absence = AppConstants.Group.catchUpAbsence.wholeMilliseconds
+  private static let lookBack = AppConstants.Group.catchUpLookBack.wholeMilliseconds
+  private static let kept = AppConstants.Group.catchUpKept.wholeMilliseconds
   private static let minDelay = AppConstants.Group.catchUpMinDelay.wholeMilliseconds
   private static let maxDelay = AppConstants.Group.catchUpMaxDelay.wholeMilliseconds
 
   private let members: GroupMemberStore
   private let rosterOutbox: GroupRosterOutboxStore
   private let removeOutbox: GroupRemoveOutboxStore
+  private let messages: MessageStore
   private let preferences: any AutoDownloadPreferences
   private let history: any RestoredHistory
   private let clock: any NyxClock
@@ -39,13 +47,14 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   /// - Parameter draw: a random number from 0 up to 1.
   public init(
     members: GroupMemberStore, rosterOutbox: GroupRosterOutboxStore,
-    removeOutbox: GroupRemoveOutboxStore, preferences: any AutoDownloadPreferences,
-    history: any RestoredHistory, clock: any NyxClock,
+    removeOutbox: GroupRemoveOutboxStore, messages: MessageStore,
+    preferences: any AutoDownloadPreferences, history: any RestoredHistory, clock: any NyxClock,
     draw: @escaping @Sendable () -> Double = { .random(in: 0..<1) }
   ) {
     self.members = members
     self.rosterOutbox = rosterOutbox
     self.removeOutbox = removeOutbox
+    self.messages = messages
     self.preferences = preferences
     self.history = history
     self.clock = clock
@@ -72,12 +81,12 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   func heard(ourDid: String, memberDid: String, previousAt: Int64) async throws {
     guard let groupId = try await members.findGroupIdByOurDid(ourDid) else { return }
     let rows = try await members.getAllRowsForGroup(groupId: groupId)
-    guard let ours = rows.first(where: \.isSelf),
-      rows.contains(where: {
+    guard let ours = rows.first(where: \.isSelf), let adminDid = ours.adminDid,
+      let member = rows.first(where: {
         !$0.isSelf && $0.leftAt == nil && KotlinText.equals($0.groupDid, memberDid)
       })
     else { return }
-    let creator = ours.adminDid.map { KotlinText.equals($0, ours.groupDid) } ?? false
+    let creator = KotlinText.equals(adminDid, ours.groupDid)
     // Without the notes nothing says that this device missed no removal
     let presence: Presence
     let restored: Bool
@@ -91,30 +100,55 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
     // The silence is our own: we were away ourselves
     if previousAt < presence.backSince { return }
 
-    // The frame may have waited for us as long as the mediator keeps one, so its sender may have
-    // left that much earlier
-    let since = previousAt - Self.absence
-    let peers = rows.filter { !$0.isSelf && !KotlinText.equals($0.groupDid, memberDid) }
-    let gone = peers.filter { ($0.leftAt ?? .min) >= since }
-    if gone.isEmpty, !peers.contains(where: { $0.leftAt == nil && $0.addedAt >= since }) { return }
-    let current = Double(peers.count { $0.leftAt == nil })
-    if !creator, draw() * current >= Double(AppConstants.Group.catchUpHelpers) { return }
+    // The member had everything up to its last message. That frame may have waited for us as long as
+    // the mediator keeps one
+    let earliest = previousAt - Self.lookBack
+    let lastSentAt = try await messages.lastMessageAt(
+      conversationId: groupId, senderDid: memberDid)
+    let toldUntil = max(min(max(lastSentAt ?? earliest, earliest), previousAt), member.addedAt)
+    let now = clock.currentTimeMillis
+    func missed(_ at: Int64) -> Bool { at > toldUntil && at <= now - Self.kept }
 
-    let at =
-      clock.currentTimeMillis + Self.minDelay
-      + Int64(draw() * Double(Self.maxDelay - Self.minDelay))
-    try await rosterOutbox.enqueueIfAbsent(
-      GroupRosterOutboxRecord(groupId: groupId, recipientDid: memberDid, queuedAt: at))
+    let peers = rows.filter { !$0.isSelf && !KotlinText.equals($0.groupDid, memberDid) }
+    let current = peers.filter { $0.leftAt == nil }
+    var rosterOwed = current.contains { missed($0.addedAt) }
+    var gone: [String] = []
+    for row in peers where row.leftAt.map(missed) == true {
+      // A member who moved is gone when the DID it has now is: the one who is back still knows it by
+      // the old one
+      let did = try await members.currentDidOf(groupId: groupId, did: row.groupDid)
+      if KotlinText.equals(did, memberDid) { continue }
+      if rows.contains(where: { $0.leftAt == nil && KotlinText.equals($0.groupDid, did) }) {
+        rosterOwed = true
+      } else {
+        gone.append(row.groupDid)
+      }
+    }
+    if !creator, draw() * Double(current.count) >= Double(AppConstants.Group.catchUpHelpers) {
+      rosterOwed = false
+    }
+    guard rosterOwed || (creator && !gone.isEmpty) else { return }
+
+    let at = now + Self.minDelay + Int64(draw() * Double(Self.maxDelay - Self.minDelay))
+    if rosterOwed {
+      try await rosterOutbox.enqueueIfAbsent(
+        GroupRosterOutboxRecord(groupId: groupId, recipientDid: memberDid, queuedAt: at))
+    }
     if creator {
       try await removeOutbox.enqueue(
-        gone.filter { $0.leftReason != GroupMemberLeftReason.moved.rawValue }.map {
+        gone.map {
           GroupRemoveOutboxRecord(
-            groupId: groupId, removedDid: $0.groupDid, recipientDid: memberDid,
+            groupId: groupId, removedDid: $0, recipientDid: memberDid,
             ourGroupDid: ours.groupDid, queuedAt: at)
         })
     }
     _ = waiting.withLock { $0?.yield(at) }
-    log.info("A group member is back after a long absence; its member list is queued")
+    log.info("A group member is back after a long absence; what it may have missed is queued")
+  }
+
+  public func isJustBack() -> Bool {
+    guard let backSince = try? presence().backSince, backSince > 0 else { return false }
+    return clock.currentTimeMillis - backSince < Self.lookBack
   }
 
   private struct Presence {

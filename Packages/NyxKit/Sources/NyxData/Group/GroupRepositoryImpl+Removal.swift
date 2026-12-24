@@ -15,12 +15,15 @@ extension GroupRepositoryImpl {
     do {
       try Task.checkCancellation()
       let removedAt = clock.currentTimeMillis
+      // Only a device that was away can have missed a leave: anywhere else the creator would be
+      // passing off a removal as one
+      let missedLeave = left && catchUps?.isJustBack() == true
       // The checks share the transaction with the writes they guard, as a leave's do
       let applied = try await rosterLock.withLock {
         try await transaction {
           try await applyMemberRemoval(
             groupId: groupId, senderGroupDid: senderGroupDid, removedDid: removedGroupDid,
-            removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: left)
+            removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: missedLeave)
         }
       }
       // Nothing receives on the DID we were removed from any more: its one closing advertise, as
@@ -496,7 +499,9 @@ extension GroupRepositoryImpl {
     deliveries: for rows in Self.grouped(pending, by: { [$0.ourGroupDid, $0.removedDid] }) {
       let ourGroupDid = rows[0].ourGroupDid
       let removedDid = rows[0].removedDid
-      let gone = try await groupMemberStore.getMember(groupId: groupId, groupDid: removedDid)
+      let gone = try await groupMemberStore.getMember(
+        groupId: groupId,
+        groupDid: groupMemberStore.currentDidOf(groupId: groupId, did: removedDid))
       let envelope = Self.envelope(
         type: .groupRemove, from: ourGroupDid, to: rows.map(\.recipientDid),
         body: GroupRemoveBody(

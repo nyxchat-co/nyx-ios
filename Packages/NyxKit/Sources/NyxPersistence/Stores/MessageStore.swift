@@ -302,6 +302,19 @@ public struct MessageStore: Sendable {
     }
   }
 
+  /// When the newest message of `senderDid` that `conversationId` still holds was sent.
+  public func lastMessageAt(conversationId: String, senderDid: String) async throws -> Int64? {
+    try await database.read { db in
+      try Int64.fetchOne(
+        db,
+        sql: """
+          SELECT MAX(timestamp) FROM messages WHERE conversation_id = :conversationId \
+          AND sender_id = :senderDid
+          """,
+        arguments: ["conversationId": conversationId, "senderDid": senderDid])
+    }
+  }
+
   /// The message with the local id `messageId`, or nil. Never with a value read from a frame:
   /// that is `findBySenderAndWireId(senderDid:wireId:)`.
   public func getMessageById(_ messageId: String) async throws -> MessageRecord? {

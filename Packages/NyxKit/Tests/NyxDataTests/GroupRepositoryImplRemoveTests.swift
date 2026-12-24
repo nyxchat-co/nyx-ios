@@ -91,8 +91,11 @@ struct GroupRepositoryImplRemoveTests {
     #expect(try await harness.removeOutbox.getAllQueued().isEmpty)
   }
 
-  @Test("records a leave the creator passes on as a leave")
-  func recordsALeavePassedOn() async throws {
+  @Test(
+    "records a leave the creator passes on as a leave, and a removal when we were never away",
+    arguments: [(true, "LEFT"), (false, "REMOVED")])
+  func recordsALeavePassedOn(justBack: Bool, reason: String) async throws {
+    harness.absence.justBack = justBack
     try await givenGroup(creator: Self.bobGroupDID)
     var body = jsonObject(["group_id": Self.groupID, "did": Self.carolGroupDID])
     body.put("left", true)
@@ -100,7 +103,7 @@ struct GroupRepositoryImplRemoveTests {
     try await harness.handle(
       groupFrame(.groupRemove, id: "remove-1", from: Self.bobGroupDID, body: body))
 
-    #expect(try await leftReason(Self.carolGroupDID) == "LEFT")
+    #expect(try await leftReason(Self.carolGroupDID) == reason)
   }
 
   // MARK: - Receiving: accepted only from the creator

@@ -95,6 +95,7 @@ public final class GroupRepositoryImpl: GroupRepository {
   let groupMoves: (@Sendable () -> any GroupMoveLeave)?
   /// Told of a group we created or joined, so the account's other devices learn it. Nil tells none.
   let newChat: (any NewContactRings)?
+  let catchUps: (any GroupCatchUpSchedule)?
 
   /// Ends our DID of a group we are out of: its mailbox, if it is one, is closed on the mediator
   /// and here, and the marks of `ourGroupDid` and `memberDids` are forgotten. The close may wait
@@ -155,6 +156,7 @@ public final class GroupRepositoryImpl: GroupRepository {
     groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil,
     devices: DeviceDirectory? = nil,
     newChat: (any NewContactRings)? = nil,
+    catchUps: (any GroupCatchUpSchedule)? = nil,
     rosterLock: AsyncLock = AsyncLock()
   ) {
     self.init(
@@ -165,7 +167,8 @@ public final class GroupRepositoryImpl: GroupRepository {
       mediatorDID: mediatorDID, mediatorOrigin: mediatorOrigin, clock: SystemClock(),
       log: NyxLog(.groups), controlOutbox: controlOutbox, receiveDids: receiveDids,
       mailboxWire: mailboxWire, payFunding: payFunding, mailboxCloser: mailboxCloser,
-      groupMoves: groupMoves, devices: devices, newChat: newChat, rosterLock: rosterLock)
+      groupMoves: groupMoves, devices: devices, newChat: newChat, catchUps: catchUps,
+      rosterLock: rosterLock)
   }
 
   init(
@@ -188,9 +191,11 @@ public final class GroupRepositoryImpl: GroupRepository {
     groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil,
     devices: DeviceDirectory? = nil,
     newChat: (any NewContactRings)? = nil,
+    catchUps: (any GroupCatchUpSchedule)? = nil,
     rosterLock: AsyncLock = AsyncLock()
   ) {
     self.newChat = newChat
+    self.catchUps = catchUps
     self.devices = devices
     self.groupMoves = groupMoves
     self.rosterLock = rosterLock

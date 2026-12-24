@@ -104,7 +104,7 @@ public final class SessionContainer: Sendable {
     single {
       GroupCatchUp(
         members: groupMemberStore, rosterOutbox: groupRosterOutboxStore,
-        removeOutbox: GroupRemoveOutboxStore(database: database),
+        removeOutbox: GroupRemoveOutboxStore(database: database), messages: messageStore,
         preferences: app.autoDownloadPreferences, history: app.restoredHistory,
         clock: app.systemClock)
     }
@@ -220,7 +220,7 @@ public final class SessionContainer: Sendable {
         receiveDids: receiveDidFactory, mailboxWire: app.accountLinks, payFunding: pay.funder,
         mailboxCloser: mailboxCloser,
         groupMoves: { [unowned self] in mailboxMigrator }, devices: deviceDirectory,
-        newChat: newContactHooks, rosterLock: rosterLock)
+        newChat: newContactHooks, catchUps: groupCatchUp, rosterLock: rosterLock)
       repository.setSyncRecorder(syncOutbox)
       return repository
     }

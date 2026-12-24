@@ -150,7 +150,10 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
     try history.get()
   }
 
+  /// Our main device answers for all of ours: it makes the removals, and a linked device may have
+  /// missed one.
   public func peerIsBack(ourDid: String, peerDid: String, previousAt: Int64) async throws {
+    guard try await devices.isMain() else { return }
     try await groupCatchUp?.heard(
       ourDid: ourDid, memberDid: try await devices.rootOf(peerDid), previousAt: previousAt)
   }
