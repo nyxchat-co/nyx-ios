@@ -119,6 +119,10 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
       guard let newDid = rebind.did else { return drop("no did") }
       guard let bundle = rebind.bundle else { return drop("no whole bundle") }
 
+      let movedAt =
+        InboundChannel.createdTime(of: message).map { $0 * 1_000 }
+        ?? SystemClock().currentTimeMillis
+
       if let group = try await groupOf(member: oldDid) {
         return try await applyGroupMove(
           group, ourDid: ourDid, oldDid: oldDid, newDid: newDid, bundle: bundle,
@@ -132,7 +136,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         else { return self.drop("unknown chat") }
         try await self.applyChatMove(
           conversation, own: own, ourDid: ourDid, oldDid: oldDid, newDid: newDid, bundle: bundle,
-          devices: rebind.devices)
+          devices: rebind.devices, movedAt: movedAt)
       }
     } catch is CancellationError {
       throw CancellationError()
@@ -150,7 +154,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   /// move that starts meanwhile.
   private func applyChatMove(
     _ conversation: Conversation, own: Participant, ourDid: String, oldDid: String, newDid: String,
-    bundle: PeerBundle, devices: Data?
+    bundle: PeerBundle, devices: Data?, movedAt: Int64
   ) async throws {
     let ours = await chatMoves().unanswered(conversationId: conversation.id)
     // The contact applied our move and moved on before their answer reached us: the rebind comes
@@ -191,7 +195,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
         try await self.messageStore.rebindSender(
           conversationId: conversation.id, from: oldDid, to: newDid)
         try await self.rebindContact(conversation.id, to: newDid)
-        try await self.rebindParticipant(current, to: newDid)
+        try await self.rebindParticipant(current, to: newDid, movedAt: movedAt)
         try await self.groupInviteStore.repointPairwise(from: oldDid, to: newDid)
       })
     guard case .success = moved else {
@@ -338,10 +342,18 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
     try await contactStore.updateContact(contact)
   }
 
-  private func rebindParticipant(_ conversation: Conversation, to newDid: String) async throws {
+  /// The contact is at `newDid`, and keeps the DID it left and the time of its move for the `init`
+  /// of a device restored from a backup older than the move (`RatchetService.acceptInit`).
+  private func rebindParticipant(
+    _ conversation: Conversation, to newDid: String, movedAt: Int64
+  ) async throws {
     let rebound = conversation.participants.map { participant in
       var participant = participant
-      if !participant.isCurrentUser { participant.userId = newDid }
+      if !participant.isCurrentUser {
+        participant.formerDid = participant.userId
+        participant.formerUntil = movedAt
+        participant.userId = newDid
+      }
       return participant
     }
     try await conversationStore.updateParticipants(

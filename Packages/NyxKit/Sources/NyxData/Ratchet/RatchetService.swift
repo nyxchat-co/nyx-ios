@@ -65,6 +65,9 @@ public enum InitOutcome: String, Sendable, Hashable, CaseIterable {
   /// As `accepted`, for an `init {restored}` whose identity key is not the one pinned before: the
   /// peer's device is another one.
   case acceptedNewKey = "ACCEPTED_NEW_KEY"
+  /// As `acceptedNewKey`, and the contact of a direct chat is back on the DID it had before its last
+  /// move.
+  case acceptedFormerDid = "ACCEPTED_FORMER_DID"
   /// The sender is not a peer of the receiving DID.
   case refusedUnknownPeer = "REFUSED_UNKNOWN_PEER"
   /// The `init` is older than one already taken, or older than 30 days.
@@ -860,6 +863,12 @@ public final class RatchetService: RatchetReceiving, Sendable {
   /// and the refused one is asked for again by its next undecryptable frame.
   ///
   /// An `init` from a group DID no roster lists yet is held (`recheckHeldInits(_:)`).
+  ///
+  /// One sender that is not a peer is let in: the DID the contact of a direct chat had before its
+  /// last move, with reason `restored` and a `created_time` after that move. Its device came back
+  /// from a backup older than the move. The pair and the chat go back to that DID in the same
+  /// transaction, it counts as a new device whatever its key, and what was sent to the DID nobody
+  /// reads any more is owed again, as far back as `have_until`.
   public func acceptInit(
     ourDid: String, peerDid: String, createdTimeSeconds: Int64?, body: JSONObject?
   ) async throws -> InitOutcome {
@@ -872,7 +881,11 @@ public final class RatchetService: RatchetReceiving, Sendable {
       return .refusedStale
     }
 
-    if try await !isKnownPeer(ourDid: ourDid, peerDid: peerDid) {
+    let known = try await isKnownPeer(ourDid: ourDid, peerDid: peerDid)
+    let moved =
+      known || reason != .restored
+      ? nil : try await directory.movedFrom(ourDid: ourDid, formerDid: peerDid)
+    if !known, moved == nil {
       if try await directory.isOurGroupDid(ourDid) {
         hold(
           HeldInit(
@@ -882,13 +895,22 @@ public final class RatchetService: RatchetReceiving, Sendable {
       }
       return .refusedUnknownPeer
     }
+    if let moved, createdTimeSeconds * 1_000 <= moved.until { return .refusedStale }
 
     let applied: InitOutcome
     do {
       applied = try await transaction {
         let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid)
         if let peer, createdTimeSeconds <= peer.lastInitTime { return .refusedStale }
-        let taken = initTakenAt.withLock { $0[PairKey(ourDid: ourDid, peerDid: peerDid)] }
+        if let moved,
+          try await directory.movedFrom(ourDid: ourDid, formerDid: peerDid) != moved
+        {
+          return .refusedStale
+        }
+        let taken = initTakenAt.withLock { taken in
+          [peerDid, moved?.peerDid].compactMap { $0 }
+            .compactMap { taken[PairKey(ourDid: ourDid, peerDid: $0)] }.max()
+        }
         if let taken, t - taken < AppConstants.Ratchet.initFailedMinInterval.wholeMilliseconds {
           return .refusedRateLimited
         }
@@ -896,20 +918,27 @@ public final class RatchetService: RatchetReceiving, Sendable {
         // a session even when we have nothing to send it. A peer on the key we hold, that says it
         // lost messages, is owed the resend. Another key is a new device: it is owed no history,
         // whatever the reason and whatever `have_until` says.
-        let newKey = peer?.peerIk.map { $0 != bundle.ik } ?? false
+        // The contact on its former DID is owed what we sent to the one it moved to.
+        let newKey = moved != nil || (peer?.peerIk.map { $0 != bundle.ik } ?? false)
+        if let moved {
+          try await store.deleteSessionsOf(ourDid: ourDid, peerDid: moved.peerDid)
+          try await store.deletePeer(ourDid: ourDid, peerDid: moved.peerDid)
+          try await directory.moveBack(moved, to: peerDid)
+        }
+        let owesHistory = moved != nil || !newKey
         try await noteReturn(
           ourDid: ourDid, peerDid: peerDid,
           sessions: try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid))
         let owed = Owed(
-          hello: true, resend: !newKey && (reason == .restored || reason == .failed),
-          haveUntil: !newKey && body.has("have_until") ? body.optLong("have_until") : nil)
+          hello: true, resend: owesHistory && (reason == .restored || reason == .failed),
+          haveUntil: owesHistory && body.has("have_until") ? body.optLong("have_until") : nil)
         try await makeOutbound(
           ourDid: ourDid, peerDid: peerDid, bundle: bundle, replace: true,
           lastInitTime: createdTimeSeconds, owed: owed)
         if newKey {
           try await newIdentityKey(ourDid: ourDid, peerDid: peerDid, body: body)
           try await directory.peerRestoredDevice(ourDid: ourDid, peerDid: peerDid, at: t)
-          return .acceptedNewKey
+          return moved == nil ? .acceptedNewKey : .acceptedFormerDid
         }
         return .accepted
       }

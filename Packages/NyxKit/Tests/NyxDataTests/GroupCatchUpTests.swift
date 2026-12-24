@@ -256,8 +256,9 @@ struct GroupCatchUpTests {
     try await givenGroup(creator: Self.ours)
     let directory = StoreRatchetPeerDirectory(
       conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
-      messageStore: messages, history: FixedRestoredHistory(nil),
-      devices: storage.devices, groupCatchUp: catchUp())
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      messageStore: messages, contactStore: storage.contacts, deviceStore: storage.deviceStore,
+      history: FixedRestoredHistory(nil), devices: storage.devices, groupCatchUp: catchUp())
     try await storage.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:link",

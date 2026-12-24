@@ -127,12 +127,29 @@ struct DidRebindRepositoryImplTests {
     message.put("from", Self.oldDid)
     message.put("to", JSONArray([to]))
     message.put(InboundChannel.fieldChannel, InboundChannel.ratchet)
+    message.put(InboundChannel.fieldCreatedTime, Int64(1_700_000_000))
     var body = JSONObject()
     body.put("did", Self.newDid)
     if let rk { body["rk"] = rk }
     if let devices { body.put("devices", Base64Url.encode(devices)) }
     message["body"] = .object(body)
     return message.serialized() ?? ""
+  }
+
+  @Test("the contact's participant keeps the DID it moved away from and the time of its move")
+  func keepsTheFormerDid() async throws {
+    try await givenDirectChat()
+
+    try await repository.applyDidRebind(
+      messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+
+    let record = try #require(
+      try await storage.conversations.getConversationById(Self.conversationId))
+    let contact = try #require(
+      ConversationMapper.toDomainModel(record).participants.first { !$0.isCurrentUser })
+    #expect(contact.userId == Self.newDid)
+    #expect(contact.formerDid == Self.oldDid)
+    #expect(contact.formerUntil == 1_700_000_000_000)
   }
 
   private func rebindCalls() -> [FakeNaviaRepository.Call] {

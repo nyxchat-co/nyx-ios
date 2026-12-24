@@ -339,6 +339,20 @@ struct ConversationMapperTests {
     #expect(ConversationMapper.toDomainModel(row(text)).participants == [participant])
   }
 
+  @Test("the DID a contact had before its last move is kept in the text Android writes")
+  func keepsTheFormerDid() {
+    let moved = Participant(
+      userId: "did:peer:2.EzNow", displayName: "Peer", avatarUrl: nil, role: .member, joinedAt: 5,
+      isCurrentUser: false, formerDid: "did:peer:2.EzFormer", formerUntil: 7_000)
+
+    let text = ConversationMapper.serializeParticipants([moved])
+
+    #expect(
+      text.hasSuffix(
+        #""isCurrentUser":false,"formerDid":"did:peer:2.EzFormer","formerUntil":7000}]"#))
+    #expect(ConversationMapper.toDomainModel(row(text)).participants == [moved])
+  }
+
   private func row(_ participants: String) -> ConversationRecord {
     ConversationRecord(
       id: "conversation-1", displayName: nil, participants: participants, timestamp: 0,
