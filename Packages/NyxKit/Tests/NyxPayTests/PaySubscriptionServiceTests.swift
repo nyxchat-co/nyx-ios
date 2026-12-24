@@ -121,7 +121,8 @@ struct PaySubscriptionServiceTests {
       store: wallet.store,
       transport: PayIssueTransport(routes: {
         [ScriptedRoute([.respond(200, #"{"slots":1}"#)])]
-      }), familyCredential: { PayCredential(kind: "apple", value: "JWS") }, newCode: { "code" })
+      }), familyCredential: { PayCredential(kind: "apple", value: "JWS") },
+      preferences: InMemoryAutoDownloadPreferences(), newCode: { "code" })
     let (service, _) = service(
       route: ScriptedRoute([Self.issued, Self.issued]), family: family)
 

@@ -681,6 +681,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case familyRejected = "family_rejected"
   case familyRemove = "family_remove"
   case familyRemoveBody = "family_remove_body"
+  case familyRemoveBodyOthers = "family_remove_body_others"
   case familyRemoveTitle = "family_remove_title"
   case familyReset = "family_reset"
   case familyResetConfirm = "family_reset_confirm"

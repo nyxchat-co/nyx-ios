@@ -94,12 +94,18 @@ struct FamilyCodesViewModelTests {
     await settle(viewModel)
 
     viewModel.onRemoveClicked("a")
+    await settle(viewModel)
+    #expect(viewModel.state.removing == "a")
+    #expect(!viewModel.state.removingCancelsOthers)
     viewModel.onRemoveDismissed()
     viewModel.onRemoveConfirmed()
     await settle(viewModel)
     #expect(service.calls.isEmpty)
 
+    service.update { $0.knowsAll = false }
     viewModel.onRemoveClicked("a")
+    await settle(viewModel)
+    #expect(viewModel.state.removingCancelsOthers)
     viewModel.onRemoveConfirmed()
     await settle(viewModel)
 
@@ -162,6 +168,7 @@ struct FamilyCodesViewModelTests {
     service.update { $0.result = .rejected }
 
     viewModel.onRemoveClicked("a")
+    await settle(viewModel)
     viewModel.onRemoveConfirmed()
     await settle(viewModel)
 

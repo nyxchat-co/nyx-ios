@@ -73,7 +73,8 @@ public struct PayModule: Sendable {
       funder: funder, preferences: preferences, nowMillis: nowMillis, sleep: sleep,
       renewal: mailboxRenewal, devices: devices, tokensTaken: tokensTaken)
     let family = FamilySlots(
-      store: store, transport: transport, familyCredential: { await billing.familyCredential() })
+      store: store, transport: transport, familyCredential: { await billing.familyCredential() },
+      preferences: preferences)
     self.family = family
     subscription = PaySubscriptionService(
       billing: billing, store: store, engine: engine, keys: keys,

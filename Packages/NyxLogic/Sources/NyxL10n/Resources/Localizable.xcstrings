@@ -58007,6 +58007,89 @@
         }
       }
     },
+    "family_remove_body_others" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيفقد الشخص الذي يملكه الوصول. وستتوقف أيضًا عن العمل الرموز التي أُنشئت على هاتف آخر أو قبل إعادة تثبيت التطبيق."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Person, die ihn hat, verliert den Zugang. Codes, die auf einem anderen Telefon oder vor einer Neuinstallation erstellt wurden, funktionieren dann auch nicht mehr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The person who has it loses access. Codes made on another phone, or before reinstalling, stop working too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona que lo tiene pierde el acceso. Los códigos creados en otro teléfono o antes de reinstalar la app también dejan de funcionar."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کسی که این کد را دارد دسترسی‌اش را از دست می‌دهد. کدهایی که روی گوشی دیگری یا پیش از نصب دوباره ساخته شده‌اند نیز از کار می‌افتند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La personne qui l’a perd l’accès. Les codes créés sur un autre téléphone ou avant une réinstallation cessent aussi de fonctionner."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona che lo ha perde l’accesso. Anche i codici creati su un altro telefono o prima di reinstallare l’app smettono di funzionare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを持つ人はアクセスできなくなります。別のスマートフォンや再インストール前に作成したコードも使えなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드를 가진 사람은 접근 권한을 잃습니다. 다른 휴대폰에서 또는 앱을 다시 설치하기 전에 만든 코드도 더 이상 작동하지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pessoa que o tem perde o acesso. Os códigos criados em outro celular ou antes de reinstalar o app também param de funcionar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Человек, у которого он есть, потеряет доступ. Коды, созданные на другом телефоне или до переустановки, тоже перестанут действовать."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osoba koja ga ima gubi pristup. Prestaju da važe i kodovi napravljeni na drugom telefonu ili pre ponovne instalacije."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "持有该代码的人将失去访问权限。在其他手机上或重新安装之前创建的代码也会失效。"
+          }
+        }
+      }
+    },
     "family_remove_title" : {
       "extractionState" : "manual",
       "localizations" : {

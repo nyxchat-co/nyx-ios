@@ -11,6 +11,8 @@ public struct FamilyCodesUiState: Sendable, Equatable {
   public var isRejected = false
   /// The code the person is asked to confirm the removal of.
   public var removing: String?
+  /// That removal may also cancel codes this phone does not know.
+  public var removingCancelsOthers = false
   /// The person is asked to confirm the removal of every code.
   public var confirmingReset = false
   /// The person is asked whether to add a code, which may cancel codes this phone does not know.
@@ -69,7 +71,10 @@ public final class FamilyCodesViewModel: BaseViewModel {
   }
 
   public func onRemoveClicked(_ code: String) {
-    state.removing = code
+    launchWithErrorHandling { [self] in
+      state.removingCancelsOthers = !(await service.knowsAll())
+      state.removing = code
+    }
   }
 
   public func onRemoveDismissed() {

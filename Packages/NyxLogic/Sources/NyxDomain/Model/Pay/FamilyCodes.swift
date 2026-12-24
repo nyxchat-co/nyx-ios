@@ -6,8 +6,8 @@ public enum SlotsResult: Sendable, Equatable {
   case noFamilyPurchase
   /// The plan's codes are all made.
   case full
-  /// No code is kept here, but the issuer may hold some made on another phone or before a
-  /// reinstall, and adding one cancels them: ask first.
+  /// The issuer may hold codes made on another phone or before a reinstall, and adding one cancels
+  /// them: ask first.
   case unconfirmed
   /// The issuer refused the set: the codes held here are not the ones it knows.
   case rejected
@@ -23,6 +23,8 @@ public enum FamilyPlan {
 public protocol FamilyCodesService: Sendable {
   /// The codes kept on this device.
   func list() async -> [String]
+  /// Whether a change here cancels no code but the ones it means to, as far as this phone can tell.
+  func knowsAll() async -> Bool
   /// Without `confirmed`, an add that may cancel codes this device does not know sends nothing and
   /// answers `.unconfirmed`.
   func add(confirmed: Bool) async -> SlotsResult

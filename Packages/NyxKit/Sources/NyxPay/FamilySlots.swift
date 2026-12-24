@@ -15,18 +15,20 @@ public final class FamilySlots: FamilyCodesService {
   private let familyCredential: @Sendable () async -> PayCredential?
   private let newCode: @Sendable () -> String
   private let lock = AsyncLock()
-  /// The issuer is known to hold no code: the last set it took from here in this run was empty, or
-  /// the plan was just bought for the first time.
-  private let issuerHoldsNone = OSAllocatedUnfairLock(initialState: false)
+  private let preferences: any AutoDownloadPreferences
+  /// The plan was just bought for the first time, and the issuer took no set since.
+  private let justBought = OSAllocatedUnfairLock(initialState: false)
 
   init(
     store: PayStore, transport: PayIssueTransport,
     familyCredential: @escaping @Sendable () async -> PayCredential?,
+    preferences: any AutoDownloadPreferences,
     newCode: @escaping @Sendable () -> String = FamilySlots.randomCode
   ) {
     self.store = store
     self.transport = transport
     self.familyCredential = familyCredential
+    self.preferences = preferences
     self.newCode = newCode
   }
 
@@ -34,12 +36,24 @@ public final class FamilySlots: FamilyCodesService {
     (try? await lock.withLock { try await store.slotCodes() }) ?? []
   }
 
+  public func knowsAll() async -> Bool {
+    guard let held = try? await store.slotCodes() else { return false }
+    return knowsAll(held)
+  }
+
+  // A phone the payer no longer uses still finds its own mark, and does not see the codes made
+  // since on another one
+  private func knowsAll(_ held: [String]) -> Bool {
+    guard let mark = try? preferences.getString(Self.acceptedKey) else {
+      return held.isEmpty && justBought.withLock { $0 }
+    }
+    return mark == Self.mark(held)
+  }
+
   public func add(confirmed: Bool) async -> SlotsResult {
     await change { held in
       guard held.count < FamilyPlan.maxCodes else { return .refuse(.full) }
-      guard !held.isEmpty || confirmed || self.issuerHoldsNone.withLock({ $0 }) else {
-        return .refuse(.unconfirmed)
-      }
+      guard confirmed || self.knowsAll(held) else { return .refuse(.unconfirmed) }
       let code = self.newCode()
       return .send(held + [code], { try await self.store.addCode(code, kind: Self.kind) })
     }
@@ -48,7 +62,7 @@ public final class FamilySlots: FamilyCodesService {
   /// The family plan was bought on this phone by an account that never had a plan, so no code of
   /// it exists yet.
   func boughtFirst() {
-    issuerHoldsNone.withLock { $0 = true }
+    justBought.withLock { $0 = true }
   }
 
   public func remove(_ code: String) async -> SlotsResult {
@@ -62,6 +76,15 @@ public final class FamilySlots: FamilyCodesService {
   }
 
   private static let kind = "slot"
+
+  /// Where the mark of the last set the issuer took from this phone is kept. It stays on the
+  /// phone: a backup and a transfer to another phone carry the codes without it.
+  private static let acceptedKey = "pay_slots_accepted"
+
+  /// Names a set of codes without naming a code.
+  private static func mark(_ codes: [String]) -> String {
+    hashHex(codes.map(hashHex).sorted().joined(separator: ","))
+  }
 
   private enum Change {
     case send(_ set: [String], _ keep: () async throws -> Void)
@@ -84,8 +107,9 @@ public final class FamilySlots: FamilyCodesService {
           let body = try Self.body(credential: credential, codes: set)
           switch try await transport.familySlots(body) {
           case .ok:
-            issuerHoldsNone.withLock { $0 = set.isEmpty }
+            justBought.withLock { $0 = false }
             try await keep()
+            try? preferences.putString(Self.acceptedKey, Self.mark(set))
             return .done(try await store.slotCodes())
           case .notEntitled: return .noFamilyPurchase
           case .rejected: return .rejected

@@ -74,9 +74,12 @@ public struct FamilyCodesScreen: View {
           title: L10n.string(.familyRemoveTitle), onDismiss: viewModel.onRemoveDismissed
         ) {
           VStack(alignment: .leading, spacing: NyxDimensions.sectionGap) {
-            Text(L10n.string(.familyRemoveBody))
-              .settingsTextStyle(NyxTypography.bodyMedium)
-              .foregroundStyle(theme.colorScheme.onBackground.color)
+            Text(
+              L10n.string(
+                state.removingCancelsOthers ? .familyRemoveBodyOthers : .familyRemoveBody)
+            )
+            .settingsTextStyle(NyxTypography.bodyMedium)
+            .foregroundStyle(theme.colorScheme.onBackground.color)
             ModalButtons(
               primary: L10n.string(.familyRemove), onPrimary: viewModel.onRemoveConfirmed,
               cancel: L10n.string(.familyCancel), onCancel: viewModel.onRemoveDismissed)

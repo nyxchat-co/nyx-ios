@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxTestSupport
 import Testing
 import os
 
@@ -13,6 +14,7 @@ struct FamilySlotsTests {
   private let route: ScriptedRoute
   private let credential = OSAllocatedUnfairLock<PayCredential?>(
     initialState: PayCredential(kind: "apple", value: "JWS"))
+  private let preferences = InMemoryAutoDownloadPreferences()
   private let counter = OSAllocatedUnfairLock(initialState: 0)
 
   init() throws {
@@ -24,7 +26,7 @@ struct FamilySlotsTests {
     let route = ScriptedRoute(steps)
     let slots = FamilySlots(
       store: wallet.store, transport: PayIssueTransport(routes: { [route] }),
-      familyCredential: { [credential] in credential.withLock { $0 } },
+      familyCredential: { [credential] in credential.withLock { $0 } }, preferences: preferences,
       newCode: { [counter] in
         let number = counter.withLock { value in
           value += 1
@@ -72,6 +74,26 @@ struct FamilySlotsTests {
 
     _ = await slots.reset()
     #expect(await slots.add(confirmed: false) == .done(["code-2"]))
+  }
+
+  @Test("a restored list is not known to be whole until the issuer took a set from here")
+  func restoredList() async throws {
+    let (slots, route) = slots([Self.ok, Self.ok])
+    try await wallet.store.addCode("restored", kind: "slot")
+    slots.boughtFirst()
+
+    #expect(await !slots.knowsAll())
+    #expect(await slots.add(confirmed: false) == .unconfirmed)
+    #expect(route.requests.isEmpty)
+
+    _ = await slots.remove("restored")
+    #expect(await slots.knowsAll())
+    #expect(await slots.add(confirmed: false) == .done(["code-0"]))
+
+    // A restore over a list the issuer took
+    try await wallet.store.dropCodes(kind: "slot")
+    try await wallet.store.addCode("from an older backup", kind: "slot")
+    #expect(await !slots.knowsAll())
   }
 
   @Test("the hash is the lowercase hex of the SHA-256 of the code")
