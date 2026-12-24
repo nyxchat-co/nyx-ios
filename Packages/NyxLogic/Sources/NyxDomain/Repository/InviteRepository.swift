@@ -61,12 +61,16 @@ public protocol InviteRepository: Sendable {
   /// only the send's confirmation finds it closed, the send counts as unconfirmed and cues one
   /// more pass, which stops at its first read.
   ///
-  /// - Parameter onCommitted: called with the conversation of each accept as soon as it is
-  ///   committed, which is when that conversation is active. A pass cancelled at a later accept
-  ///   has already reported the ones before it.
+  /// - Parameters:
+  ///   - mailboxDid: when set, only the accepts sent from this mailbox are resumed, whose own link
+  ///     has just come up. Nothing of another mailbox is sent.
+  ///   - onCommitted: called with the conversation of each accept as soon as it is
+  ///     committed, which is when that conversation is active. A pass cancelled at a later accept
+  ///     has already reported the ones before it.
   /// - Returns: how many accepts were committed.
-  func resumeUnconfirmedAccepts(onCommitted: @escaping @Sendable (_ conversationId: String) -> Void)
-    async throws -> Int
+  func resumeUnconfirmedAccepts(
+    from mailboxDid: String?, onCommitted: @escaping @Sendable (_ conversationId: String) -> Void
+  ) async throws -> Int
 
   /// Yields each time an accept ends unfinished with its INVITE-ACCEPT possibly out: not confirmed
   /// by the mediator, or confirmed but not committed here. A cue to run
@@ -154,8 +158,8 @@ public protocol InviteRepository: Sendable {
   func pendingInviteDids() async throws -> [String]
 
   /// Those of `pendingInviteDids()` that have had `AppConstants.Invite.inviteKeyTTL` and only wait:
-  /// for our answer to a stored request, or to be dropped because no request can come any more. One
-  /// with a recorded accept is not among them, since that accept is still to be finished. Read-only.
+  /// for our answer to a stored request, or to be dropped. One with a recorded accept is not among
+  /// them, since that accept is still to be finished. Read-only.
   func waitingInviteDids() async throws -> [String]
 
   /// `pendingInviteDids`, but a record that cannot be read ends it with an error instead of

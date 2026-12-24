@@ -284,7 +284,9 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingInviteAnswer, \.getGroupsWithPendingInviteAnswer)()
   }
 
-  public func resendPendingInviteAnswer(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingInviteAnswer(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await record(.resendPendingInviteAnswer(groupId: groupId), \.resendPendingInviteAnswer)(groupId)
   }
 
@@ -340,7 +342,9 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingRemove, \.getGroupsWithPendingRemove)()
   }
 
-  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await record(.resendPendingRemove(groupId: groupId), \.resendPendingRemove)(groupId)
   }
 
@@ -360,7 +364,9 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingLeave, \.getGroupsWithPendingLeave)()
   }
 
-  public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingLeave(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await record(.resendPendingLeave(groupId: groupId), \.resendPendingLeave)(groupId)
   }
 
@@ -372,7 +378,9 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingRoster, \.getGroupsWithPendingRoster)()
   }
 
-  public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await record(.resendPendingRoster(groupId: groupId), \.resendPendingRoster)(groupId)
   }
 }

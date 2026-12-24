@@ -244,6 +244,8 @@ struct MediatorRoutingRepositoryImplTests {
 
     // When / Then
     #expect(try await repository.waitingReceiveDids(olderThan: age) == [Self.pendingDID])
+    let end = waits + Self.ttl
+    #expect(Set(try await repository.scansEndAt()) == [end + 60_000, end - 60_000])
   }
 
   @Test("should stop listing an aged-out DID once the mediator no longer holds a wake for it")

@@ -47,6 +47,32 @@ extension InviteRepositoryImplTests {
     #expect(harness.store.recorded() == nil, "Expected the nonce to be burned")
   }
 
+  @Test("should finish only the accepts sent from the mailbox whose link came up")
+  func resumesOneMailboxAlone() async throws {
+    // Given an unconfirmed accept from each of two mailboxes, with the main socket down
+    harness.store[Fixture.nonce] = Fixture.recordWithAccept()
+    harness.store[Fixture.secondNonce] = Fixture.storedRecord(
+      pairwiseDid: Fixture.secondPairwiseDid, nonce: Fixture.secondNonce,
+      acceptedSenderDid: Fixture.contactDid, acceptedSenderName: "Bojana", acceptedAt: now)
+    harness.store.index((Fixture.nonce, now), (Fixture.secondNonce, now))
+    harness.socket.connected = false
+    let wire = harness.messages.whistleWire
+    for did in [Fixture.myDid, Fixture.secondPairwiseDid] { wire.carry(did, up: true) }
+    let flows = MailboxFlows(
+      receiveDids: MintedMailboxes(), anonymity: AlwaysOn(), wire: wire)
+
+    // When
+    let committed = try await harness.repository(mailboxes: flows).resumeUnconfirmedAccepts(
+      from: Fixture.myDid
+    ) { _ in }
+
+    // Then
+    #expect(committed == 1)
+    #expect(Set(wire.sent.map(\.whistleDid)) == [Fixture.myDid])
+    #expect(harness.confirmedSends.isEmpty)
+    #expect(harness.store.contains(Fixture.secondNonce))
+  }
+
   @Test("should keep an accept the mediator still does not confirm for the next connect")
   func keepsAnAcceptStillUnconfirmed() async throws {
     // Given

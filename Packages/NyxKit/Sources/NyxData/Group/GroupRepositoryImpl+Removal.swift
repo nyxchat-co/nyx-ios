@@ -434,18 +434,24 @@ extension GroupRepositoryImpl {
     try await groupRemoveOutboxStore.getGroupsWithQueuedRemove()
   }
 
-  public func resendPendingRemove(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await reportingCancellation { try await self.deliverRemove(groupId: groupId) }
+  public func resendPendingRemove(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await reportingCancellation { try await self.deliverRemove(groupId: groupId, from: ourDid) }
   }
 
   /// Works through `groupId`'s remove outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  func deliverRemove(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+  func deliverRemove(groupId: String, from ourDid: String? = nil) async throws
+    -> AppResult<GroupFanOutResult>
+  {
     do {
       try Task.checkCancellation()
       return .success(
-        try await rosterLock.withLock { try await deliverQueuedRemove(groupId: groupId) })
+        try await rosterLock.withLock {
+          try await deliverQueuedRemove(groupId: groupId, from: ourDid)
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -461,8 +467,11 @@ extension GroupRepositoryImpl {
   /// fresh message id, addressed to every member it is still owed to, and a row removed only once
   /// its frame has been ACKed by the mediator. A second removal at a member who already applied one
   /// changes nothing there.
-  private func deliverQueuedRemove(groupId: String) async throws -> GroupFanOutResult {
+  private func deliverQueuedRemove(groupId: String, from ourDid: String?) async throws
+    -> GroupFanOutResult
+  {
     let pending = try await groupRemoveOutboxStore.getQueued(groupId: groupId)
+      .filter { ourDid == nil || $0.ourGroupDid == ourDid }
     if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: 0) }
 
     if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {

@@ -240,18 +240,24 @@ extension GroupRepositoryImpl {
     try await groupLeaveOutboxStore.getGroupsWithQueuedLeave()
   }
 
-  public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await reportingCancellation { try await self.deliverLeave(groupId: groupId) }
+  public func resendPendingLeave(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await reportingCancellation { try await self.deliverLeave(groupId: groupId, from: ourDid) }
   }
 
   /// Works through `groupId`'s leave outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  func deliverLeave(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+  func deliverLeave(groupId: String, from ourDid: String? = nil) async throws
+    -> AppResult<GroupFanOutResult>
+  {
     do {
       try Task.checkCancellation()
       return .success(
-        try await rosterLock.withLock { try await deliverQueuedLeave(groupId: groupId) })
+        try await rosterLock.withLock {
+          try await deliverQueuedLeave(groupId: groupId, from: ourDid)
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -272,11 +278,15 @@ extension GroupRepositoryImpl {
   ///
   /// "Sent" means the mediator ACKed the frame, as for the roster. The receiver does not confirm a
   /// leave.
-  private func deliverQueuedLeave(groupId: String) async throws -> GroupFanOutResult {
+  private func deliverQueuedLeave(groupId: String, from ourDid: String?) async throws
+    -> GroupFanOutResult
+  {
     let all = try await groupLeaveOutboxStore.getQueued(groupId: groupId)
+      .filter { ourDid == nil || $0.ourGroupDid == ourDid }
     // A leave from the second DID of a moving group waits minutes behind the first's
     let pending = try await groupLeaveOutboxStore.getDue(
-      groupId: groupId, now: clock.currentTimeMillis)
+      groupId: groupId, now: clock.currentTimeMillis
+    ).filter { ourDid == nil || $0.ourGroupDid == ourDid }
     if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: all.count) }
 
     if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {

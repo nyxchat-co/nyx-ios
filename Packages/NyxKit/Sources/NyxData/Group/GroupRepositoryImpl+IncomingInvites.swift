@@ -199,18 +199,26 @@ extension GroupRepositoryImpl {
     try await groupInviteAnswerOutboxStore.getGroupsWithQueuedAnswer()
   }
 
-  public func resendPendingInviteAnswer(groupId: String) async -> AppResult<GroupFanOutResult> {
-    await reportingCancellation { try await self.deliverInviteAnswers(groupId: groupId) }
+  public func resendPendingInviteAnswer(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
+    await reportingCancellation {
+      try await self.deliverInviteAnswers(groupId: groupId, from: ourDid)
+    }
   }
 
   /// Works through `groupId`'s invite answer outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  private func deliverInviteAnswers(groupId: String) async throws -> AppResult<GroupFanOutResult> {
+  private func deliverInviteAnswers(groupId: String, from ourDid: String? = nil) async throws
+    -> AppResult<GroupFanOutResult>
+  {
     do {
       try Task.checkCancellation()
       return .success(
-        try await rosterLock.withLock { try await deliverQueuedInviteAnswers(groupId: groupId) })
+        try await rosterLock.withLock {
+          try await deliverQueuedInviteAnswers(groupId: groupId, from: ourDid)
+        })
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
@@ -229,8 +237,11 @@ extension GroupRepositoryImpl {
   ///   PENDING on the inviter's side and changes nothing there.
   /// - A row is removed only after its frame has been ACKed by the mediator. A failed pack or a
   ///   refused frame keeps it queued; a connection lost mid-pass keeps the rest.
-  private func deliverQueuedInviteAnswers(groupId: String) async throws -> GroupFanOutResult {
+  private func deliverQueuedInviteAnswers(groupId: String, from ourDid: String?) async throws
+    -> GroupFanOutResult
+  {
     let queued = try await groupInviteAnswerOutboxStore.getQueued(groupId: groupId)
+      .filter { ourDid == nil || $0.ourGroupDid == ourDid }
     if queued.isEmpty { return GroupFanOutResult(sent: 0, queued: 0) }
 
     let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId)

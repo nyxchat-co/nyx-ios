@@ -67,6 +67,16 @@ import Testing
     #expect(await wanted())
   }
 
+  @Test("an accept nobody confirmed keeps the socket, though its chat is an old PENDING row")
+  func anUnconfirmedAcceptWantsIt() async {
+    registry.dids = ["did:mailbox"]
+    routing.conversationDids = ["did:mailbox", "did:accepted"]
+    routing.waitingDids = ["did:accepted"]
+    invites.stub { $0.pendingInviteDids = { ["did:accepted"] } }
+
+    #expect(await wanted())
+  }
+
   @Test("an owed push withdrawal keeps the main socket wanted, mailboxes only")
   func owedWithdrawalWantsIt() async {
     registry.dids = ["did:mailbox"]

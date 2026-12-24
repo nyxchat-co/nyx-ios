@@ -328,9 +328,11 @@ extension GroupRepositoryImpl {
     try await groupRosterOutboxStore.getGroupsWithQueuedRoster()
   }
 
-  public func resendPendingRoster(groupId: String) async -> AppResult<GroupFanOutResult> {
+  public func resendPendingRoster(groupId: String, from ourDid: String?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await reportingCancellation {
-      try await self.deliverRoster(groupId: groupId) {
+      try await self.deliverRoster(groupId: groupId, from: ourDid) {
         .success(GroupFanOutResult(sent: 0, queued: 0))
       }
     }
@@ -344,6 +346,7 @@ extension GroupRepositoryImpl {
   /// - Throws: `CancellationError` only.
   private func deliverRoster(
     groupId: String,
+    from ourDid: String? = nil,
     whenNotMember: () -> AppResult<GroupFanOutResult>
   ) async throws -> AppResult<GroupFanOutResult> {
     do {
@@ -355,6 +358,9 @@ extension GroupRepositoryImpl {
             log.info("Dropped \(dropped) queued roster frame(s) for a group we are no longer in")
           }
           return whenNotMember()
+        }
+        if let ourDid, ourDid != ourGroupDid {
+          return .success(GroupFanOutResult(sent: 0, queued: 0))
         }
         return .success(try await deliverQueuedRoster(groupId: groupId, ourGroupDid: ourGroupDid))
       }
