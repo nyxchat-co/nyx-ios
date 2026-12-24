@@ -37175,6 +37175,90 @@
         }
       }
     },
+    "chats_unreadable" : {
+      "comment" : "iOS wording: the app comes from the App Store alone.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لهذا الإصدار من Nyx فتح دردشاتك. حدّث Nyx من App Store."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version von Nyx kann Ihre Chats nicht öffnen. Aktualisieren Sie Nyx im App Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version of Nyx can't open your chats. Update Nyx from the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión de Nyx no puede abrir tus chats. Actualiza Nyx desde la App Store."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این نسخهٔ Nyx نمی‌تواند چت‌های شما را باز کند. Nyx را از App Store به‌روزرسانی کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version de Nyx ne peut pas ouvrir vos conversations. Mettez Nyx à jour depuis l'App Store."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione di Nyx non può aprire le tue chat. Aggiorna Nyx dall'App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンの Nyx ではチャットを開けません。App Store から Nyx を更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전의 Nyx로는 채팅을 열 수 없습니다. App Store에서 Nyx를 업데이트하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão do Nyx não consegue abrir suas conversas. Atualize o Nyx na App Store."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта версия Nyx не может открыть ваши чаты. Обновите Nyx в App Store."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova verzija aplikacije Nyx ne može da otvori tvoje razgovore. Ažuriraj Nyx u App Store-u."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的 Nyx 无法打开你的聊天记录。请从 App Store 更新 Nyx。"
+          }
+        }
+      }
+    },
     "clear_app_data_message" : {
       "comment" : "iOS wording: iOS keeps an app's data in the app, so the old data goes when Nyx is deleted and installed again; Android clears it in its system settings, under Apps.",
       "extractionState" : "manual",
@@ -56928,6 +57012,255 @@
         }
       }
     },
+    "family_add_body" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا أنشأت رموزًا على هاتف آخر أو قبل إعادة تثبيت التطبيق، فإن إضافة رمز هنا تلغيها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du Codes auf einem anderen Telefon oder vor einer Neuinstallation erstellt hast, werden sie ungültig, sobald du hier einen hinzufügst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you made codes on another phone, or before reinstalling, adding one here cancels them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si creaste códigos en otro teléfono o antes de reinstalar la app, al añadir uno aquí se anulan."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر روی گوشی دیگری یا پیش از نصب دوباره کد ساخته‌اید، افزودن کد در اینجا آن‌ها را باطل می‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si vous avez créé des codes sur un autre téléphone ou avant une réinstallation, en ajouter un ici les annule."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se hai creato dei codici su un altro telefono o prima di reinstallare l’app, aggiungerne uno qui li annulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のスマートフォンや再インストール前に作成したコードがある場合、ここでコードを追加するとそれらは無効になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 휴대폰에서 또는 앱을 다시 설치하기 전에 만든 코드가 있다면, 여기에서 코드를 추가할 때 모두 취소됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se você criou códigos em outro celular ou antes de reinstalar o app, adicionar um aqui cancela esses códigos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если вы создавали коды на другом телефоне или до переустановки, то после добавления кода здесь они перестанут действовать."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako ste pravili kodove na drugom telefonu ili pre ponovne instalacije, dodavanje koda ovde ih poništava."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你在其他手机上或重新安装之前创建过代码，在这里添加代码会使它们失效。"
+          }
+        }
+      }
+    },
+    "family_add_confirm" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة الرمز"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code hinzufügen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add code"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir código"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افزودن کد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter le code"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi codice"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드 추가"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar código"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить код"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj kod"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加代码"
+          }
+        }
+      }
+    },
+    "family_add_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إضافة رمز عائلة؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Familiencode hinzufügen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a family code?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Añadir un código de familia?"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کد خانواده اضافه شود؟"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter un code famille ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungere un codice famiglia?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファミリーコードを追加しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가족 코드를 추가할까요?"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar um código da família?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить семейный код?"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodati porodični kod?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加家庭代码？"
+          }
+        }
+      }
+    },
     "family_cancel" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -57754,6 +58087,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "持有该代码的人将失去访问权限。"
+          }
+        }
+      }
+    },
+    "family_remove_body_others" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيفقد الشخص الذي يملكه الوصول. وستتوقف أيضًا عن العمل الرموز التي أُنشئت على هاتف آخر أو قبل إعادة تثبيت التطبيق."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Person, die ihn hat, verliert den Zugang. Codes, die auf einem anderen Telefon oder vor einer Neuinstallation erstellt wurden, funktionieren dann auch nicht mehr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The person who has it loses access. Codes made on another phone, or before reinstalling, stop working too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona que lo tiene pierde el acceso. Los códigos creados en otro teléfono o antes de reinstalar la app también dejan de funcionar."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "کسی که این کد را دارد دسترسی‌اش را از دست می‌دهد. کدهایی که روی گوشی دیگری یا پیش از نصب دوباره ساخته شده‌اند نیز از کار می‌افتند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La personne qui l’a perd l’accès. Les codes créés sur un autre téléphone ou avant une réinstallation cessent aussi de fonctionner."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La persona che lo ha perde l’accesso. Anche i codici creati su un altro telefono o prima di reinstallare l’app smettono di funzionare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを持つ人はアクセスできなくなります。別のスマートフォンや再インストール前に作成したコードも使えなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드를 가진 사람은 접근 권한을 잃습니다. 다른 휴대폰에서 또는 앱을 다시 설치하기 전에 만든 코드도 더 이상 작동하지 않습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pessoa que o tem perde o acesso. Os códigos criados em outro celular ou antes de reinstalar o app também param de funcionar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Человек, у которого он есть, потеряет доступ. Коды, созданные на другом телефоне или до переустановки, тоже перестанут действовать."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osoba koja ga ima gubi pristup. Prestaju da važe i kodovi napravljeni na drugom telefonu ili pre ponovne instalacije."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "持有该代码的人将失去访问权限。在其他手机上或重新安装之前创建的代码也会失效。"
           }
         }
       }

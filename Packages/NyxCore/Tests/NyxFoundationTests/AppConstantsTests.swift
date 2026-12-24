@@ -61,6 +61,13 @@ struct AppConstantsTests {
         == "https://apps.apple.com/app/id1234567890")
   }
 
+  @Test("The app knows its own App Store page, without which nobody is offered an update")
+  func ownAppStorePage() {
+    #expect(
+      AppConstants.Update.appStoreURL?.absoluteString
+        == "https://apps.apple.com/app/id6847590228")
+  }
+
   @Test("WebSocket matches Android")
   func webSocket() {
     typealias WebSocket = AppConstants.WebSocket

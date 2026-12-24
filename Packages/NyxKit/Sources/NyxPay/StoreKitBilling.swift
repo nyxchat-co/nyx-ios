@@ -69,6 +69,8 @@ protocol StoreBilling: Sendable {
   func credentials() async -> [PayCredential]
   /// The credential of the family plan the account holds, nil without one.
   func familyCredential() async -> PayCredential?
+  /// Whether the family plan was bought since `start` by an account that never had a plan.
+  func boughtFirstFamily(since start: Date) async -> Bool
   func entitlement() async -> StoreEntitlement?
   /// The plan the account bought last, held or ended; nil when it never bought one.
   func lastBought() async -> SubscriptionPlan?
@@ -182,6 +184,14 @@ public actor StoreKitBilling: StoreBilling {
       current.append(Self.entry(result))
     }
     return StoreCredentials.family(current: current)
+  }
+
+  /// A renewal and a plan bought again keep the id of the account's first transaction. A purchase
+  /// of a plan that is already held gives back the transaction held, which is older than `start`.
+  func boughtFirstFamily(since start: Date) async -> Bool {
+    guard case .verified(let transaction) = await Transaction.latest(for: StoreProducts.family)
+    else { return false }
+    return transaction.id == transaction.originalID && transaction.purchaseDate >= start
   }
 
   /// The plan the App Store account is entitled to now, with its renewal state.

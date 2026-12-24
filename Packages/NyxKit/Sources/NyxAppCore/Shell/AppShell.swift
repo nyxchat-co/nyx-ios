@@ -51,6 +51,11 @@ public final class AppShell {
   public let superseded: SupersededViewModel
   /// Whether the mediator asks for a newer build, which holds sending (`UpdateRequiredScreen`).
   public let updateRequired: UpdateRequiredViewModel
+  /// Opens the App Store page of the app, nil while it has none.
+  var openUpdate: (() -> Void)? {
+    guard updateRequired.offersUpdate else { return nil }
+    return { [updateRequired] in updateRequired.onUpdateClicked() }
+  }
 
   /// Whether the session is authenticated: a PIN opened it, and no lock or logout ended it since.
   public private(set) var isAuthenticated = false

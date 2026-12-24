@@ -78,10 +78,13 @@ public final class PaySubscriptionService: SubscriptionService {
   }
 
   public func purchase(offerId: String) async -> SubscriptionPurchaseResult {
-    await billing.purchase(productId: offerId) { [engine, signal] in
+    let start = Date(timeIntervalSince1970: Double(nowMillis()) / 1000)
+    let result = await billing.purchase(productId: offerId) { [engine, signal] in
       await engine.resume()
       signal.send()
     }
+    if result == .purchased, await billing.boughtFirstFamily(since: start) { family?.boughtFirst() }
+    return result
   }
 
   public func restore() async -> SubscriptionRestoreResult {

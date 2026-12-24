@@ -195,6 +195,7 @@ private struct AppRootContent: View {
             AnyView(
               LoginView(
                 viewModel: callPin,
+                onUpdate: shell.openUpdate,
                 onLoginSuccess: {
                   shell.container.navigationHandler.send(ScreenNavigation.loginSucceeded)
                   call.pinSucceeded()

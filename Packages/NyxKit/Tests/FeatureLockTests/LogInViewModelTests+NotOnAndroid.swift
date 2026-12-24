@@ -61,6 +61,25 @@ extension LogInViewModelTests {
     #expect(viewModel.error != nil)
   }
 
+  @Test("should ask for an update, with no session, when this build cannot read the chats")
+  func chatsUnreadable() async {
+    session.databaseLock.stub { $0.openForSession = { throw ChatsUnreadableError() } }
+    let viewModel = makeViewModel()
+
+    viewModel.onPinChange("123456")
+    await advanceUntilIdle(viewModel)
+
+    #expect(viewModel.state.chatsUnreadable)
+    #expect(viewModel.state.shouldResetPin)
+    #expect(!viewModel.state.loginSuccess)
+    #expect(!session.manager.isAuthenticated)
+    expectNoErrors(viewModel)
+
+    viewModel.onChatsUnreadableDismissed()
+    #expect(!viewModel.state.chatsUnreadable)
+    await session.settle()
+  }
+
   @Test("should keep only the count of the digits, and check the PIN at the sixth")
   func pinLength() async {
     // Given

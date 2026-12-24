@@ -1,4 +1,22 @@
 {
+  "chats_unreadable": {
+    "comment": "iOS wording: the app comes from the App Store alone.",
+    "text": {
+      "ar": "لا يمكن لهذا الإصدار من Nyx فتح دردشاتك. حدّث Nyx من App Store.",
+      "de": "Diese Version von Nyx kann Ihre Chats nicht öffnen. Aktualisieren Sie Nyx im App Store.",
+      "en": "This version of Nyx can't open your chats. Update Nyx from the App Store.",
+      "es": "Esta versión de Nyx no puede abrir tus chats. Actualiza Nyx desde la App Store.",
+      "fa": "این نسخهٔ Nyx نمی‌تواند چت‌های شما را باز کند. Nyx را از App Store به‌روزرسانی کنید.",
+      "fr": "Cette version de Nyx ne peut pas ouvrir vos conversations. Mettez Nyx à jour depuis l'App Store.",
+      "it": "Questa versione di Nyx non può aprire le tue chat. Aggiorna Nyx dall'App Store.",
+      "ja": "このバージョンの Nyx ではチャットを開けません。App Store から Nyx を更新してください。",
+      "ko": "이 버전의 Nyx로는 채팅을 열 수 없습니다. App Store에서 Nyx를 업데이트하세요.",
+      "pt": "Esta versão do Nyx não consegue abrir suas conversas. Atualize o Nyx na App Store.",
+      "ru": "Эта версия Nyx не может открыть ваши чаты. Обновите Nyx в App Store.",
+      "sr-Latn": "Ova verzija aplikacije Nyx ne može da otvori tvoje razgovore. Ažuriraj Nyx u App Store-u.",
+      "zh-Hans": "此版本的 Nyx 无法打开你的聊天记录。请从 App Store 更新 Nyx。"
+    }
+  },
   "clear_app_data_message": {
     "comment": "iOS wording: iOS keeps an app's data in the app, so the old data goes when Nyx is deleted and installed again; Android clears it in its system settings, under Apps.",
     "text": {
