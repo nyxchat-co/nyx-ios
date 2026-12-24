@@ -60,16 +60,13 @@ struct GroupRepositoryImplMemberContactTests {
 
     #expect(try await members()[Self.linked] == GroupMember(name: "Name", groupDid: Self.linked))
     #expect(try await harness.repository.getMemberNicknames().isEmpty)
-    #expect(try await pendingInvite().shownInviterName == "Ana")
+    #expect(try await pendingInvite().shownInviterName == "Anna")
   }
 
   @Test("people search folds a contact's rows into one, and not once the chat is hidden or deleted")
   func peopleSearch() async throws {
     let people = RecentContactsRepositoryImpl(
-      conversationStore: harness.conversations,
-      memberLooks: { [repository = harness.repository] in
-        (try? await repository.getMemberLooks(groupId: $0)) ?? [:]
-      })
+      conversationStore: harness.conversations, groupMemberStore: harness.members)
     let other = "did:key:zAnaOtherGroup000000"
     func givenAnaInTwoGroups() async throws {
       try await givenContact()
@@ -91,6 +88,7 @@ struct GroupRepositoryImplMemberContactTests {
     try await givenAnaInTwoGroups()
     let shown = try await firstValue(of: people.searchPeople(query: "name", limit: 10))
     #expect(shown.map(\.displayName) == ["Mum"])
+    #expect(shown.map(\.userId) == [Self.pairwiseDid])
     #expect(shown.map(\.picture) == [.avatar(of: Self.chatId, rev: 5)])
 
     for delete in [false, true] {

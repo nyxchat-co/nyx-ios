@@ -37,11 +37,11 @@ public enum ChatListPreview {
 
   /// Who to credit a group message to in the list preview: `groupPreviewSender`.
   ///
-  /// The user's nickname for the sender wins. Else it reads the conversation's participants, then `leftMemberNames`, the names of the members
-  /// who left by group DID: a member who left is no longer a participant, and their old messages
-  /// keep their name. Falls back to a short DID tail rather than a placeholder name, so two unnamed
-  /// senders still read as different people. The ids are compared by their code units, as Kotlin
-  /// compares them.
+  /// The user's nickname for the sender wins. Else it reads the conversation's participants, then
+  /// `leftMemberNames`, the names of the members who left by group DID: a member who left is no
+  /// longer a participant, and their old messages keep their name. Falls back to a short DID tail
+  /// rather than a placeholder name, so two unnamed senders still read as different people. The ids
+  /// are compared by their code units, as Kotlin compares them.
   public static func groupPreviewSender(
     conversation: Conversation,
     senderId: String,

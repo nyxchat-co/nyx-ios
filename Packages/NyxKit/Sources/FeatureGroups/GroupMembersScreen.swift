@@ -279,9 +279,9 @@ private struct InviteFooter: View {
   state.isLoading = false
   state.candidates = [
     MemberCandidate(
-      conversationId: "c1", pairwiseDid: "did:peer:alice", displayName: "Alice"),
+      conversationId: "c1", pairwiseDid: "did:peer:alice", displayName: "Alice", ownName: "Alice"),
     MemberCandidate(
-      conversationId: "c2", pairwiseDid: "did:peer:bob", displayName: "Bob"),
+      conversationId: "c2", pairwiseDid: "did:peer:bob", displayName: "Bob", ownName: "Bob"),
   ]
   state.invitedDids = ["did:peer:bob"]
   return GroupMembersContent(

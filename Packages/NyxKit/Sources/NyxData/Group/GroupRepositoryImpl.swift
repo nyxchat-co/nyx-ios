@@ -380,18 +380,8 @@ public final class GroupRepositoryImpl: GroupRepository {
     case contacts([String: KnownContact])
   }
 
-  /// How each current member looks, by group DID, as the member list shows them.
-  public func getMemberLooks(groupId: String) async throws -> [String: MemberLook] {
-    let members = try await firstValue(of: getGroupMembers(groupId: groupId))
-    return Dictionary(
-      members.map {
-        ($0.groupDid, MemberLook(seed: $0.avatarSeed, picture: $0.picture, nickname: $0.nickname))
-      },
-      uniquingKeysWith: { first, _ in first })
-  }
-
   public func getMemberNicknames() async throws -> [String: String] {
-    try await firstValue(of: conversationStore.observeMemberContacts()).compactMapValues(\.nickname)
+    try await conversationStore.getMemberContacts().compactMapValues(\.nickname)
   }
 
   public func getGroupSenders(groupId: String) -> AsyncThrowingStream<[GroupMember], any Error> {

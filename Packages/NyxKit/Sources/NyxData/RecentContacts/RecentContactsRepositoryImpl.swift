@@ -17,18 +17,16 @@ import NyxProtocol
 public final class RecentContactsRepositoryImpl: RecentContactsRepository {
   private let conversationStore: ConversationStore
   private let clock: any NyxClock
-  private let memberLooks: @Sendable (String) async -> [String: MemberLook]
+  private let groupMemberStore: GroupMemberStore
 
-  /// `clock` is the "now" a conversation's stored time is held back to. `memberLooks` gives how the
-  /// members of a group look in it, by group DID (`GroupRepositoryImpl.getMemberLooks`), so a
-  /// person found in a group looks as in its member list.
+  /// `clock` is the "now" a conversation's stored time is held back to.
   public init(
-    conversationStore: ConversationStore, clock: any NyxClock = SystemClock(),
-    memberLooks: @escaping @Sendable (String) async -> [String: MemberLook] = { _ in [:] }
+    conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
+    clock: any NyxClock = SystemClock()
   ) {
     self.conversationStore = conversationStore
     self.clock = clock
-    self.memberLooks = memberLooks
+    self.groupMemberStore = groupMemberStore
   }
 
   /// The other participant of each direct conversation, contacted at the conversation's
@@ -101,16 +99,17 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
 
     // The people the user has actually talked to, as the recent contacts are
     return mapStreamAsync(conversationStore.getVisibleConversationsWithNicknames()) {
-      [memberLooks] rows in
+      [conversationStore, groupMemberStore] rows in
       let matches = SearchText.matcher(for: query)
       var matchingContacts: [RecentContact] = []
+      // Read once a group has a match, so a person found in it looks as in its member list
+      var contacts: [String: KnownContact]?
 
       // Direct and group conversations alike
       for (conversation, nickname) in rows.map({ ($0.record, $0.nickname) }) {
         let participants = ConversationMapper.toDomainModel(conversation).participants
         let isDirect = KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
-        // Once per group that has a match: how its members look in the group
-        var looks: [String: MemberLook]?
+        var firstDids: [String: String]?
         // A nickname belongs to the one other person of a direct chat
         let nicknameHere =
           KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
@@ -119,19 +118,28 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
         where !participant.isCurrentUser
           && (matches(participant.displayName) || nicknameHere.map(matches) == true)
         {
+          var userId = participant.userId
           var seed = conversation.id
           var name = nicknameHere ?? participant.displayName
           var picture = isDirect ? ConversationMapper.toDomainModel(conversation).pictureRef : nil
           if !isDirect {
-            if looks == nil { looks = await memberLooks(conversation.id) }
-            let look = looks?[participant.userId]
-            seed = look?.seed ?? participant.userId
-            picture = look?.picture
-            name = look?.nickname ?? name
+            if contacts == nil { contacts = try await conversationStore.getMemberContacts() }
+            if let contact = contacts?[participant.userId] {
+              // The DID of their chat, which a tap opens
+              userId = contact.pairwiseDid
+              seed = contact.chatId
+              picture = contact.picture
+              name = contact.nickname ?? name
+            } else {
+              if firstDids == nil {
+                firstDids = try await groupMemberStore.firstDids(groupId: conversation.id)
+              }
+              seed = firstDids?[participant.userId] ?? participant.userId
+            }
           }
           matchingContacts.append(
             RecentContact(
-              userId: participant.userId,
+              userId: userId,
               conversationId: seed,
               displayName: name,
               avatarUrl: nil,

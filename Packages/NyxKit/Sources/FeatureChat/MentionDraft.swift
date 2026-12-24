@@ -53,8 +53,8 @@ enum MentionDraft {
   }
 
   /// `text` with the query that starts at `start` replaced by the `@name` of `member`, the name the
-  /// group knows and never the nickname, and a space,
-  /// and `mentions` with the new one at its end: the query is always the end of the text.
+  /// group knows and never the nickname, and a space, and `mentions` with the new one at its end:
+  /// the query is always the end of the text.
   static func picking(
     _ member: GroupMember, startingAt start: Int, in text: String, mentions: [Mention]
   ) -> (text: String, mentions: [Mention]) {

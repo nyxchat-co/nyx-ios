@@ -18,13 +18,13 @@ public struct MemberCandidate: Sendable, Hashable, CustomStringConvertible,
   public var picture: AttachmentImageRef?
 
   public init(
-    conversationId: String, pairwiseDid: String, displayName: String, ownName: String? = nil,
+    conversationId: String, pairwiseDid: String, displayName: String, ownName: String,
     picture: AttachmentImageRef? = nil
   ) {
     self.conversationId = conversationId
     self.pairwiseDid = pairwiseDid
     self.displayName = displayName
-    self.ownName = ownName ?? displayName
+    self.ownName = ownName
     self.picture = picture
   }
 

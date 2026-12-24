@@ -38,9 +38,10 @@ extension GroupRepositoryImpl {
 
       // Prefer the name we already know the inviter by over the one they put in the body: the
       // local DIRECT conversation is the name the user recognises, and it is not
-      // attacker-controlled.
+      // attacker-controlled. A hidden chat gives no name to anything outside it.
       var resolved = invite
-      if let knownName = Self.peerName(of: directConversation, invite.inviterPairwiseDid),
+      if !directConversation.isHidden,
+        let knownName = Self.peerName(of: directConversation, invite.inviterPairwiseDid),
         !AndroidText.isBlank(knownName)
       {
         resolved.inviterName = knownName
