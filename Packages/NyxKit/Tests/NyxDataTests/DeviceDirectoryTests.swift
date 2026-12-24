@@ -64,6 +64,25 @@ struct DeviceDirectoryTests {
     #expect(try await !storage.devices.isMain())
   }
 
+  @Test("a device linked by an older app drops its pair secrets, and a main device keeps its own")
+  func pairSecretsOfALinkedDevice() async throws {
+    var chat = conversationRecord(id: "chat", status: .active, name: "Contact", participants: [])
+    chat.pairSecret = "secret"
+    try await storage.insert(chat)
+    let pairSecrets = LinkedPairSecrets(
+      directory: storage.devices, conversations: storage.conversations)
+
+    await pairSecrets.forget()
+    #expect(try await storage.conversations.getConversationById("chat")?.pairSecret == "secret")
+
+    try await storage.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:2.l1",
+        linkPeerDid: "did:peer:2.l2"))
+    await pairSecrets.forget()
+    #expect(try await storage.conversations.getConversationById("chat")?.pairSecret == nil)
+  }
+
   @Test("a link code takes the first frame for ten minutes, then its pending pair is gone")
   func linkCodeExpires() async throws {
     let clock = ManualClock(wallMillis: 1_000_000)

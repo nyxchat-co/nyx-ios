@@ -92,6 +92,9 @@ public final class SessionContainer: Sendable {
   var deviceDirectory: DeviceDirectory {
     single { DeviceDirectory(store: deviceStore) }
   }
+  var linkedPairSecrets: LinkedPairSecrets {
+    LinkedPairSecrets(directory: deviceDirectory, conversations: conversationStore)
+  }
   var ratchetPeerDirectory: StoreRatchetPeerDirectory {
     single {
       StoreRatchetPeerDirectory(
@@ -195,6 +198,9 @@ public final class SessionContainer: Sendable {
         shownCodes: { [unowned self] in await inviteRepository.shownCodes() },
         parkMerge: { [unowned self] ours, peer, old in
           await inviteRepository.parkMerge(ourDid: ours, peerDid: peer, oldChatId: old)
+        },
+        sessionCount: { [ratchetStore] ours, peer in
+          try await ratchetStore.sessionCount(ourDid: ours, peerDid: peer)
         })
     }
   }

@@ -53,7 +53,10 @@ extension AppContainer {
       MailboxMaintenance(
         links: accountLinks, scheduler: mailboxScheduler,
         migrator: { [unowned self] in session().mailboxMigrator },
-        opened: { [unowned self] in scheduleWakeRefresh() },
+        opened: { [unowned self] in
+          scheduleWakeRefresh()
+          Task { await session().linkedPairSecrets.forget() }
+        },
         issuePayTokens: { [unowned self] in await session().pay.engine.sessionOpened() },
         followMonths: { [unowned self] turned in
           await session().pay.engine.followMonths(turned: turned)
