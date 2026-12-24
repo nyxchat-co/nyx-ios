@@ -91,7 +91,9 @@ public struct DeviceGifts: DeviceTokenHooks {
   private let store: DeviceStore
   private let takeTokens: @Sendable (GivenTokens) async throws -> Void
 
-  public init(store: DeviceStore, takeTokens: @escaping @Sendable (GivenTokens) async throws -> Void) {
+  public init(
+    store: DeviceStore, takeTokens: @escaping @Sendable (GivenTokens) async throws -> Void
+  ) {
     self.store = store
     self.takeTokens = takeTokens
   }

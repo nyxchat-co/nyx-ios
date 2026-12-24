@@ -47,14 +47,17 @@ struct DamagedDatabaseTests {
     #expect(try Data(contentsOf: directory.databaseURL) == before)
   }
 
-  @Test("a missing or empty file of a phone that was set up is damage, and no new file is made",
+  @Test(
+    "a missing or empty file of a phone that was set up is damage, and no new file is made",
     arguments: [false, true])
   func missingFile(empty: Bool) async throws {
     try FileManager.default.createDirectory(at: directory.url, withIntermediateDirectories: true)
     if empty { try Data().write(to: directory.databaseURL) }
     let database = NyxDatabase(passphraseProvider: provider, directory: directory.url)
 
-    await #expect(throws: ChatsDamagedError()) { try await database.openForSession(mustExist: true) }
+    await #expect(throws: ChatsDamagedError()) {
+      try await database.openForSession(mustExist: true)
+    }
 
     #expect(((try? Data(contentsOf: directory.databaseURL))?.count ?? 0) == 0)
     #expect(provider.handedOutCount == 0)

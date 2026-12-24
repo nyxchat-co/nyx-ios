@@ -247,7 +247,7 @@ public final class NyxDatabase: Sendable, DatabaseLock {
         throw ChatsDamagedError()
       }
       try openPool()
-    } catch where Self.isDamage(error) {
+    } catch  where Self.isDamage(error) {
       log.warning("The database file is damaged: \(errorTypeName(error))")
       throw ChatsDamagedError()
     }
@@ -260,7 +260,9 @@ public final class NyxDatabase: Sendable, DatabaseLock {
       let attributes = try FileManager.default.attributesOfItem(
         atPath: url.path(percentEncoded: false))
       return (attributes[.size] as? Int) == 0
-    } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+    } catch let error as CocoaError
+      where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
+    {
       return true
     } catch {
       return false
