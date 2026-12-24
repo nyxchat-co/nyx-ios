@@ -61,8 +61,8 @@ public final class PayEngine: Sendable {
   private let markInvites: @Sendable () -> Void
   private let chats: @Sendable (Int64) async throws -> [PayActiveChat]
   private let catchUpLock = AsyncLock()
-  /// The catch-ups that wait for their time in this process: a mailbox's by its DID, and `chatsKey`.
-  private let waiting = OSAllocatedUnfairLock(initialState: Set<String>())
+  /// Whether a catch-up of the chats waits or runs in this process.
+  private let catchingUp = OSAllocatedUnfairLock(initialState: false)
   private let giveLock = AsyncLock()
   private let issueLock = AsyncLock()
   private let log: NyxLog
@@ -220,9 +220,13 @@ public final class PayEngine: Sendable {
   /// batch. Nobody waits for them.
   private func catchUp() {
     markInvites()
-    guard waiting.withLock({ $0.insert(Self.chatsKey).inserted }) else { return }
+    let starts = catchingUp.withLock { running in
+      defer { running = true }
+      return !running
+    }
+    guard starts else { return }
     Task {
-      defer { waiting.withLock { _ = $0.remove(Self.chatsKey) } }
+      defer { catchingUp.withLock { $0 = false } }
       if (try? await awaitHold()) == true { markInvites() }
       await markChats()
     }
@@ -325,10 +329,7 @@ public final class PayEngine: Sendable {
       due = drawCatchUp(epoch, now: now)
       try await store.setCatchUpAt(due, mailbox: mailboxDid, epoch: epoch.id)
     }
-    guard due - now <= Self.mailboxSpread,
-      waiting.withLock({ $0.insert(mailboxDid).inserted })
-    else { return }
-    defer { waiting.withLock { _ = $0.remove(mailboxDid) } }
+    guard due - now <= Self.mailboxSpread else { return }
     if due > now { try await sleep(.milliseconds(due - now)) }
     guard renewal.isUp(mailboxDid), month == epoch else { return }
     await funder.mark(
@@ -517,6 +518,7 @@ public final class PayEngine: Sendable {
   /// turns, and kept on the mailbox's row; a link that comes up before it waits for its next time up.
   /// Then the marks its chat still lacks this month, which may wait and so never hold the renewal back.
   /// No link is woken for either, so the mailboxes are not dialled one after the other for their marks.
+  /// The caller cancels the call before for the same mailbox.
   public func renewMailbox(_ mailboxDid: String) async {
     guard !lapse.isLapsed, let renewal, renewal.isUp(mailboxDid), canFund else { return }
     do {
@@ -588,7 +590,6 @@ public final class PayEngine: Sendable {
   static let frameGap = Duration.seconds(10)
   private static let day = Int64(24 * 60 * 60 * 1000)
   private static let minute = Int64(60 * 1000)
-  private static let chatsKey = "chats"
   private static let lapseAskedKey = "lapse-asked"
 
   private static func unpaidKey(_ epoch: PayEpoch) -> String { "unpaid-" + epoch.id }

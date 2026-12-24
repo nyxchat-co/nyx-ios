@@ -101,6 +101,12 @@ extension AppContainer {
     try? await session().messageRepository.getConversationById(groupId)?.name
   }
 
+  /// The avatar seed of each member of the group `groupId`, by group DID: what colours the tile of a
+  /// participant of its call.
+  func groupMemberSeeds(_ groupId: String) async -> [String: String] {
+    (try? await session().groupRepository.getMemberAvatarSeeds(groupId: groupId)) ?? [:]
+  }
+
   /// The ring over the starts the session records: CallKit's incoming call and the in-app offer.
   @MainActor public func makeGroupCallRingModel() -> GroupCallRingModel {
     GroupCallRingModel(

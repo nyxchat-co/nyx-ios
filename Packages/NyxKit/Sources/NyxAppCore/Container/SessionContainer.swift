@@ -197,7 +197,13 @@ public final class SessionContainer: Sendable {
     }
   }
   var recentContactsRepository: RecentContactsRepositoryImpl {
-    single { RecentContactsRepositoryImpl(conversationStore: conversationStore) }
+    single {
+      RecentContactsRepositoryImpl(
+        conversationStore: conversationStore,
+        memberLooks: { [unowned self] in
+          (try? await groupRepository.getMemberLooks(groupId: $0)) ?? [:]
+        })
+    }
   }
   var groupRepository: GroupRepositoryImpl {
     single {
@@ -883,8 +889,8 @@ public final class SessionContainer: Sendable {
       DidRebindRepositoryImpl(
         naviaRepository: app.naviaRepository, conversationStore: conversationStore,
         messageStore: messageStore, contactStore: contactStore,
-        groupMemberStore: groupMemberStore, mediatorDidRepository: app.mediatorDidRepository,
-        mediatorDID: app.mediatorDID,
+        groupMemberStore: groupMemberStore, groupInviteStore: groupInviteStore,
+        mediatorDidRepository: app.mediatorDidRepository, mediatorDID: app.mediatorDID,
         forgetMarks: { [unowned self] did in
           try? await PayStore(database: database).forgetFunded(did: did)
         },

@@ -519,6 +519,7 @@ public struct ChatScreen: View {
       ? L10n.string(.noteToSelfTitle) : state.headerTitle ?? L10n.string(.chatUnknownUser)
     return ChatHeader(
       title: title,
+      seed: viewModel.conversationId,
       // Groups show their size. One-to-one chats show nothing: there is no presence signal yet,
       // and a placeholder would claim everyone was online. A group we are no longer in shows
       // nothing either: its member list is frozen, and the banner says why.
@@ -893,6 +894,7 @@ public struct ChatScreen: View {
       let onAddMembers: (() -> Void)? =
         state.isGroupLeft ? nil : { viewModel.onAddMembersClicked() }
       GroupMembersSheet(
+        groupId: viewModel.conversationId,
         members: state.members,
         onDismiss: { viewModel.onMembersSheetDismissed() },
         onAddMembersClick: onAddMembers,
