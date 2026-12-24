@@ -6,9 +6,8 @@ import GRDB
 ///
 /// The INVITE handler writes the row and is then done, so the frame is ACKed and the prompt no
 /// longer lives only in the memory of the modal that showed it: the accept modal reads this table
-/// after the PIN until the user answers. An accept or an ignore deletes the row, and a row older
-/// than `AppConstants.Invite.pendingConnectionTTL` is dropped, since the pending connection its
-/// nonce matched has expired by then.
+/// after the PIN until the user answers. An accept or an ignore deletes the row, and a row goes with
+/// the pending connection its nonce matched, since nothing can accept it then.
 ///
 /// The key is the nonce together with the sender: two scans of one QR code share the nonce and
 /// come from two DIDs, and are two invitations.

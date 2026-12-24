@@ -170,6 +170,26 @@ struct ProcessIncomingInvitationUseCaseTests {
     #expect(result == .rejected(reason: .expired))
   }
 
+  @Test("should judge a link by when its INVITE was sent, not by when this device sees it")
+  func judgedByTheMediatorsTime() async throws {
+    // A link made 30 hours ago, on a device that is back only now
+    let hour: Int64 = 60 * 60 * 1_000
+    let made = Self.now - 30 * hour
+    givenPending(pendingConnection(createdAt: made))
+    func sent(at time: Int64) -> String {
+      var json = inviteJson()
+      json.put("received_at", time)
+      return json.serialized() ?? ""
+    }
+
+    // One INVITE reached the mediator in time, one after the link had run out
+    let inTime = try await useCase(sent(at: made + 20 * hour))
+    let late = try await useCase(sent(at: made + 25 * hour))
+
+    if case .success = inTime {} else { Issue.record("Expected success but was \(inTime)") }
+    #expect(late == .rejected(reason: .expired))
+  }
+
   @Test("should accept an INVITE against a pending connection just inside the TTL")
   func nearlyExpired() async throws {
     let nearlyExpired = Self.now - AppConstants.Invite.pendingConnectionTTL.milliseconds + 60_000

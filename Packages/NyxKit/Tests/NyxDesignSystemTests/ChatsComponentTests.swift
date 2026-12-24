@@ -221,7 +221,7 @@ struct ChatItemModelConversationTests {
 
   @Test("a connection nobody accepted says Waiting inside its lifetime and Expired after it")
   func pendingConnectionChip() {
-    let ttl = AppConstants.Invite.pendingConnectionTTL.wholeMilliseconds
+    let ttl = AppConstants.Invite.pendingRequestTTL.wholeMilliseconds
     let pending = Fixture.conversation(type: .direct, status: .pending)
 
     #expect(ChatItemModel(conversation: pending, now: ttl).status == .connectionWaiting)

@@ -532,8 +532,8 @@ public enum AppConstants {
 
   /// Invitations and pairing.
   public enum Invite {
-    /// How long a pending connection record, written when a QR code is generated, stays valid.
-    /// An INVITE quoting a nonce older than this is rejected without a modal.
+    /// How long a QR code or link can be opened, counted from when it was generated. An INVITE that
+    /// reached the mediator later than this is rejected without a modal.
     public static let pendingConnectionTTL: Duration = .seconds(24 * 60 * 60)
 
     /// How long this device keeps trying to finish an accept whose INVITE-ACCEPT the mediator
@@ -563,8 +563,13 @@ public enum AppConstants {
     /// How long a one-time word code, and its slot at the mediator, lives.
     public static let codeTTL: Duration = .seconds(24 * 60 * 60)
 
-    /// How long after a code expires its owner can still answer a request that arrived in time.
+    /// How long after a code, QR code or link expires its owner can still answer a request for it.
     public static let codeRequestWindow: Duration = .seconds(7 * 24 * 60 * 60)
+
+    /// How long an invite can still be accepted, counted from when it was generated. The side that
+    /// opened it waits as long, counted from when it did, so it never gives up before the owner
+    /// must.
+    public static let pendingRequestTTL: Duration = pendingConnectionTTL + codeRequestWindow
 
     /// How many one-time codes an account may have live at the mediator; the oldest code nobody
     /// has requested is revoked to make room for a new one.
