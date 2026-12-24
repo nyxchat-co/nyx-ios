@@ -166,4 +166,25 @@ extension ChatListPreviewTests {
     #expect(ours?.timestamp == Date(timeIntervalSince1970: 6))
     #expect(ChatItemModel(conversation: chat).unreadCount == 3)
   }
+
+  @Test("a nickname names a contact in a group's preview and in a reaction, and never us")
+  func nicknames() {
+    var group = group()
+    group.memberNicknames = [Self.bobDid: "Bobby", "did:peer:2.left": "Sis"]
+    func sender(_ did: String) -> ChatItemModel.GroupSender {
+      ChatListPreview.groupPreviewSender(
+        conversation: group, senderId: did, leftMemberNames: ["did:peer:2.left": "Carol"])
+    }
+    #expect(sender(Self.bobDid) == .named("Bobby"))
+    #expect(sender("did:peer:2.left") == .named("Sis"))
+    #expect(sender(Self.aliceDid) == .you)
+
+    var direct = group
+    direct.type = .direct
+    direct.nickname = "Mum"
+    direct.lastReaction = ConversationReaction(reactorDid: Self.bobDid, emoji: "👍", at: 5_000)
+    #expect(
+      ChatItemModel(conversation: direct).lastMessage?.text
+        == L10n.string(.chatPreviewReacted, "Mum", "👍"))
+  }
 }

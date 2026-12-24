@@ -8,7 +8,6 @@ import NyxDomain
 struct GroupCallMachine: Sendable {
   struct Member: Sendable, Equatable {
     let name: String
-    let avatar: String?
   }
 
   enum Event: Sendable, Equatable {
@@ -22,7 +21,7 @@ struct GroupCallMachine: Sendable {
     case peers([GroupCallPeerSnapshot])
     /// The proven pids with the member each belongs to, after any of them changed.
     case proven([String: String])
-    /// The members of the group with the name and avatar to show, after any of them changed.
+    /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
     case ended
     case hangUp
@@ -128,7 +127,7 @@ struct GroupCallMachine: Sendable {
     guard let did = proven[peer.pid] else { return nil }
     let member = members[did]
     return GroupCallParticipant(
-      pid: peer.pid, memberDid: did, name: member?.name ?? "", avatar: member?.avatar,
+      pid: peer.pid, memberDid: did, name: member?.name ?? "",
       muted: peer.muted, camera: peer.camera, speaking: peer.speaking)
   }
 }

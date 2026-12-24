@@ -15,7 +15,7 @@ public protocol GroupCallSystem: Sendable {
 /// What a group call needs to know about its group: our DID in it and the members to show.
 public struct GroupCallContext: Sendable {
   public let ourDid: String
-  /// Every member DID of the group, ours included, with the name and avatar to show.
+  /// Every member DID of the group, ours included, with the name to show.
   public let members: [String: GroupCallMemberInfo]
 
   public init(ourDid: String, members: [String: GroupCallMemberInfo]) {
@@ -26,11 +26,9 @@ public struct GroupCallContext: Sendable {
 
 public struct GroupCallMemberInfo: Sendable, Equatable {
   public let name: String
-  public let avatar: String?
 
-  public init(name: String, avatar: String?) {
+  public init(name: String) {
     self.name = name
-    self.avatar = avatar
   }
 }
 
@@ -292,7 +290,7 @@ public actor GroupCallManager {
 
   private static func memberViews(_ context: GroupCallContext) -> [String: GroupCallMachine.Member]
   {
-    context.members.mapValues { GroupCallMachine.Member(name: $0.name, avatar: $0.avatar) }
+    context.members.mapValues { GroupCallMachine.Member(name: $0.name) }
   }
 
   private func provenChanged(_ proven: [String: String]) async {

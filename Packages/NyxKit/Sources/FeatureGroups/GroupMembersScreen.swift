@@ -185,7 +185,7 @@ private struct CandidateList: View {
             seed: candidate.conversationId,
             isSelected: state.isSelected(candidate.pairwiseDid),
             onToggle: { onCandidateToggle(candidate.pairwiseDid) },
-            avatarUrl: candidate.avatarUrl,
+            picture: candidate.picture,
             inviteFailed: state.inviteFailed(candidate.pairwiseDid),
             alreadyInvited: state.isAlreadyInvited(candidate.pairwiseDid),
             alreadyInGroup: state.isAlreadyInGroup(candidate.pairwiseDid),
@@ -279,9 +279,9 @@ private struct InviteFooter: View {
   state.isLoading = false
   state.candidates = [
     MemberCandidate(
-      conversationId: "c1", pairwiseDid: "did:peer:alice", displayName: "Alice", avatarUrl: nil),
+      conversationId: "c1", pairwiseDid: "did:peer:alice", displayName: "Alice", ownName: "Alice"),
     MemberCandidate(
-      conversationId: "c2", pairwiseDid: "did:peer:bob", displayName: "Bob", avatarUrl: nil),
+      conversationId: "c2", pairwiseDid: "did:peer:bob", displayName: "Bob", ownName: "Bob"),
   ]
   state.invitedDids = ["did:peer:bob"]
   return GroupMembersContent(
