@@ -24,7 +24,7 @@ struct FamilySlotsTests {
 
   private func slots(
     _ steps: [ScriptedRoute.Step],
-    slotCount: @escaping @Sendable () -> ScriptedRoute.Step = { .fail }
+    slotCount: @escaping @Sendable (PayHttpRequest) -> ScriptedRoute.Step = { _ in .fail }
   ) -> (FamilySlots, ScriptedRoute) {
     let route = ScriptedRoute(steps, slotCount: slotCount)
     let slots = FamilySlots(
@@ -79,23 +79,29 @@ struct FamilySlotsTests {
     #expect(await slots.add(confirmed: false) == .done(["code-2"]))
   }
 
-  @Test("the issuer's count decides over what this phone remembers")
-  func countDecides() async throws {
-    let held = OSAllocatedUnfairLock(initialState: 2)
-    let (slots, _) = slots(Array(repeating: Self.ok, count: 3)) {
-      .respond(200, "{\"slots\":\(held.withLock { $0 })}")
+  @Test("the codes the issuer holds decide over what this phone remembers")
+  func issuerDecides() async throws {
+    let held = OSAllocatedUnfairLock(initialState: ["code-0", "of another phone"])
+    let (slots, _) = slots(Array(repeating: Self.ok, count: 3)) { request in
+      let known = String(decoding: request.body ?? Data(), as: UTF8.self)
+      let others = held.withLock { $0 }.filter { !known.contains(FamilySlots.hashHex($0)) }
+      return .respond(200, "{\"slots\":0,\"others\":\(others.count)}")
     }
     _ = await slots.add(confirmed: true)
     // An old phone, and another one made a code since
     #expect(await !slots.knowsAll())
     #expect(await slots.add(confirmed: false) == .unconfirmed)
 
-    held.withLock { $0 = 1 }
+    held.withLock { $0 = ["of another phone"] }
+    #expect(
+      await slots.add(confirmed: false) == .unconfirmed, "the same number, but not the same code")
+
+    held.withLock { $0 = ["code-0"] }
     #expect(await slots.add(confirmed: false) == .done(["code-0", "code-1"]))
 
     // Lost here, and nothing to cancel
     try await wallet.store.dropCodes(kind: "slot")
-    held.withLock { $0 = 0 }
+    held.withLock { $0 = [] }
     #expect(await slots.add(confirmed: false) == .done(["code-2"]))
   }
 

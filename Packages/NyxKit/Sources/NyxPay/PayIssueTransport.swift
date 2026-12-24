@@ -15,7 +15,7 @@ enum PayEndpoint: Sendable, Equatable {
   case keys
   /// The replacement of a family plan's slots, `POST`.
   case familySlots
-  /// The number of a family plan's slots that still work, `POST`.
+  /// The number of a family plan's slots that still work and of those not named, `POST`.
   case familySlotCount
 }
 
@@ -91,16 +91,16 @@ struct PayIssueTransport: Sendable {
     return .unreachable
   }
 
-  /// How many slots of a family plan still work, or nil when the issuer did not say. The first
-  /// answer ends the walk, a mediator's that does not know the path included: the plain network is
+  /// How many working slots of a family plan are not among those `body` names, or nil when the
+  /// issuer did not say. The first answer ends the walk, a mediator's that does not know the path included: the plain network is
   /// for a Tor that cannot be reached.
-  func familySlotCount(_ body: Data) async throws -> Int? {
+  func otherFamilySlots(_ body: Data) async throws -> Int? {
     let request = PayHttpRequest(endpoint: .familySlotCount, body: body)
     for route in routes() {
       do {
         let response = try await route.send(request)
         guard response.status == 200 else { return nil }
-        return try? JSONDecoder().decode(SlotCount.self, from: response.body).slots
+        return try? JSONDecoder().decode(SlotCount.self, from: response.body).others
       } catch is CancellationError {
         throw CancellationError()
       } catch {
@@ -111,7 +111,7 @@ struct PayIssueTransport: Sendable {
   }
 
   private struct SlotCount: Decodable {
-    let slots: Int
+    let others: Int
   }
 
   /// The keys document, or nil when no route carried the request or it was not answered with 200.

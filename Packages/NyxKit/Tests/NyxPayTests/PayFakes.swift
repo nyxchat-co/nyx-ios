@@ -125,9 +125,9 @@ final class ScriptedRoute: PayRoute {
     initialState: (steps: [Step](), requests: [PayHttpRequest]()))
 
   /// What a question for the number of family slots gets; it is not among `requests`.
-  private let slotCount: @Sendable () -> Step
+  private let slotCount: @Sendable (PayHttpRequest) -> Step
 
-  init(_ steps: [Step], slotCount: @escaping @Sendable () -> Step = { .fail }) {
+  init(_ steps: [Step], slotCount: @escaping @Sendable (PayHttpRequest) -> Step = { _ in .fail }) {
     self.slotCount = slotCount
     state.withLock { $0.steps = steps }
   }
@@ -137,7 +137,7 @@ final class ScriptedRoute: PayRoute {
   func send(_ request: PayHttpRequest) async throws -> PayHttpResponse {
     let step =
       request.endpoint == .familySlotCount
-      ? slotCount()
+      ? slotCount(request)
       : state.withLock { state -> Step in
         state.requests.append(request)
         return state.steps.isEmpty ? .fail : state.steps.removeFirst()

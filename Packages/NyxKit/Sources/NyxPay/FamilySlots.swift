@@ -47,21 +47,22 @@ public final class FamilySlots: FamilyCodesService {
   // The mark is for an issuer that does not answer: a phone the payer no longer uses still finds
   // its own there
   private func knowsAll(_ held: [String]) async -> Bool {
-    if let count = await count() { return count <= held.count }
+    if let others = await others(than: held) { return others == 0 }
     guard let mark = try? preferences.getString(Self.acceptedKey) else {
       return held.isEmpty && justBought.withLock { $0 }
     }
     return mark == Self.mark(held)
   }
 
-  /// How many codes the issuer holds, or nil when it does not say in `countWait`.
-  private func count() async -> Int? {
+  /// How many codes the issuer holds that are not in `held`, or nil when it does not say in
+  /// `countWait`.
+  private func others(than held: [String]) async -> Int? {
     await withTaskGroup(of: Int?.self) { [transport, familyCredential, countWait] group in
       group.addTask {
         guard let credential = await familyCredential(),
-          let body = try? Self.body(credential: credential, codes: nil)
+          let body = try? Self.body(credential: credential, codes: held)
         else { return nil }
-        return try? await transport.familySlotCount(body)
+        return try? await transport.otherFamilySlots(body)
       }
       group.addTask {
         try? await Task.sleep(for: countWait)
@@ -160,16 +161,15 @@ public final class FamilySlots: FamilyCodesService {
       let value: String
     }
     let credential: Credential
-    /// Left out when the count is asked.
-    let slots: [String]?
+    let slots: [String]
   }
 
-  static func body(credential: PayCredential, codes: [String]?) throws -> Data {
+  static func body(credential: PayCredential, codes: [String]) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     return try encoder.encode(
       Body(
         credential: .init(kind: credential.kind, value: credential.value),
-        slots: codes?.map(hashHex)))
+        slots: codes.map(hashHex)))
   }
 }
