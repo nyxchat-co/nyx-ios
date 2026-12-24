@@ -15,6 +15,7 @@ public final class FakeGroupRepository: GroupRepository {
     case getGroupMembers(groupId: String)
     case getGroupSenders(groupId: String)
     case getLeftMemberNames
+    case getMemberNicknames
     case observeIsGroupCreator(groupId: String)
     case getGroupsWeWereRemovedFrom
     case getGroupMembersSnapshot(groupId: String)
@@ -68,6 +69,7 @@ public final class FakeGroupRepository: GroupRepository {
       @Sendable () -> AsyncThrowingStream<[String: [String: String]], any Error> = {
         TestStreams.of()
       }
+    public var getMemberNicknames: @Sendable () async throws -> [String: String] = { [:] }
     public var observeIsGroupCreator:
       @Sendable (_ groupId: String) -> AsyncThrowingStream<Bool, any Error> = { _ in
         TestStreams.of()
@@ -205,6 +207,10 @@ public final class FakeGroupRepository: GroupRepository {
 
   public func getLeftMemberNames() -> AsyncThrowingStream<[String: [String: String]], any Error> {
     record(.getLeftMemberNames, \.getLeftMemberNames)()
+  }
+
+  public func getMemberNicknames() async throws -> [String: String] {
+    try await record(.getMemberNicknames, \.getMemberNicknames)()
   }
 
   public func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error> {

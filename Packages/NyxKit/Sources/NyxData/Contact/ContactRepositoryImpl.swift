@@ -69,10 +69,11 @@ public final class ContactRepositoryImpl: ContactRepository {
 
     let contactEntities = try await firstValue(of: contactStore.getAllContacts())
 
+    let pictures = await pictures()
     let selected = state.withLock { $0 }
     let contactsWithSelection = contactEntities.map { entity in
       ContactMapper.toDomainModelWithSelection(
-        entity, isSelected: selected.isSelected(entity.id))
+        entity, isSelected: selected.isSelected(entity.id), picture: pictures[entity.id])
     }
 
     // Keyed by the letter as a Swift string, which merges what `==` merges. Kotlin's groupBy keeps
@@ -104,11 +105,22 @@ public final class ContactRepositoryImpl: ContactRepository {
 
     let contactEntities = try await contactStore.searchContacts(query)
 
+    let pictures = await pictures()
     let selected = state.withLock { $0 }
     return contactEntities.map { entity in
       ContactMapper.toDomainModelWithSelection(
-        entity, isSelected: selected.isSelected(entity.id))
+        entity, isSelected: selected.isSelected(entity.id), picture: pictures[entity.id])
     }
+  }
+
+  /// The picture of each contact who set one, by contact id, which is the id of their chat. A read
+  /// that fails leaves the pictures out, not the contacts.
+  private func pictures() async -> [String: AttachmentImageRef] {
+    let contacts = (try? await conversationStore.getKnownContacts()) ?? [:]
+    return Dictionary(
+      contacts.values.compactMap { contact in
+        contact.picture.map { (contact.chatId, $0) }
+      }, uniquingKeysWith: { first, _ in first })
   }
 
   /// Selects `contactId` when it is not selected, else deselects it, and returns the contact.
@@ -131,7 +143,8 @@ public final class ContactRepositoryImpl: ContactRepository {
       return true
     }
 
-    return ContactMapper.toDomainModelWithSelection(contactEntity, isSelected: isSelected)
+    return ContactMapper.toDomainModelWithSelection(
+      contactEntity, isSelected: isSelected, picture: await pictures()[contactId])
   }
 
   /// The selected contacts that are still stored, ordered by name, each selected.
@@ -143,8 +156,10 @@ public final class ContactRepositoryImpl: ContactRepository {
 
     let contactEntities = try await contactStore.getContactsByIds(selectedContactIds)
 
+    let pictures = await pictures()
     return contactEntities.map { entity in
-      ContactMapper.toDomainModelWithSelection(entity, isSelected: true)
+      ContactMapper.toDomainModelWithSelection(
+        entity, isSelected: true, picture: pictures[entity.id])
     }
   }
 

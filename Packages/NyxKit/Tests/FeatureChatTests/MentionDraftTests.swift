@@ -61,6 +61,15 @@ struct MentionDraftTests {
     #expect(picked.mentions == [earlier, Mention(start: 5, len: 10, did: Self.bob.groupDid)])
   }
 
+  @Test("a member is offered by nickname too, and the pick writes the name the group knows")
+  func pickingByNickname() {
+    let mum = GroupMember(name: "Ana", groupDid: "did:key:zMum", nickname: "Mum")
+
+    #expect(MentionDraft.suggestions([mum], ownDid: nil, query: "mu") == [mum])
+    #expect(
+      MentionDraft.picking(mum, startingAt: 3, in: "Hi @mu", mentions: []).text == "Hi @Ana ")
+  }
+
   @Test("a mention keeps its place through edits around it and goes when an edit touches it")
   func following() {
     let text = "hi @Bob there"

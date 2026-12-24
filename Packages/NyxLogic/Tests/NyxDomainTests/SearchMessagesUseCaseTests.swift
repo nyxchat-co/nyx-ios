@@ -142,6 +142,17 @@ struct SearchMessagesUseCaseTests {
     #expect(!results[0].isFromCurrentUser)
   }
 
+  @Test("a group sender with a nickname is shown by it")
+  func nicknamedSender() async throws {
+    stubSearch(
+      [message(id: "m1", senderId: Self.carolDid, conversationId: Self.groupId)],
+      conversations: [groupConversation()])
+    givenLeftMemberNames([Self.groupId: [Self.carolDid: "Carol"]])
+    groupRepository.stub { stubs in stubs.getMemberNicknames = { [Self.carolDid: "Sis"] } }
+
+    #expect(try await single(.init(query: Self.query)).map(\.senderName) == ["Sis"])
+  }
+
   @Test("group sender nobody knows is still unknown")
   func unknownGroupSender() async throws {
     // A sender who is neither a participant nor a member who left this group.

@@ -431,6 +431,31 @@ struct ChatUiStateTests {
     #expect(state.members.map(\.groupDid) == ["did:peer:2.self", "did:peer:2.alice"])
   }
 
+  @Test("a nickname names the person in a direct chat and in a group, and our row has our picture")
+  func nicknames() throws {
+    var direct = Self.direct()
+    direct.nickname = "Mum"
+    let peer = try #require(direct.getOtherParticipant()).userId
+    let own = try #require(direct.participants.first { $0.isCurrentUser }).userId
+    #expect(ChatUiState(conversation: direct).senderNameFor(peer) == "Mum")
+    #expect(ChatUiState(conversation: direct).senderNameFor(own) != "Mum")
+
+    var group = Self.group()
+    group.memberNicknames = ["did:peer:2.alice": "Mum"]
+    let picture = AttachmentImageRef.avatar(of: "chat-1", rev: 2)
+    var state = ChatUiState(
+      conversation: group,
+      groupMembers: [
+        GroupMember(name: "Current User", groupDid: "did:peer:2.self"),
+        GroupMember(
+          name: "Alice", groupDid: "did:peer:2.alice", picture: picture, nickname: "Mum"),
+      ])
+    state.ownPicture = .avatar(of: nil, rev: 7)
+    #expect(state.senderNameFor("did:peer:2.alice") == "Mum")
+    #expect(state.members.map(\.name) == ["Current User", "Mum"])
+    #expect(state.members.map(\.picture) == [.avatar(of: nil, rev: 7), picture])
+  }
+
   // MARK: Fixtures
 
   // MARK: The composer's link preview

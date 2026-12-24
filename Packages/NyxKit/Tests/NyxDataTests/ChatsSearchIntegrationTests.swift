@@ -36,7 +36,9 @@ struct ChatsSearchIntegrationTests {
     harness.groups.stub { stubs in
       stubs.getLeftMemberNames = { TestStreams.of([String: [String: String]]()) }
     }
-    let recentContacts = RecentContactsRepositoryImpl(conversationStore: harness.db.conversations)
+    let recentContacts = RecentContactsRepositoryImpl(
+      conversationStore: harness.db.conversations,
+      groupMemberStore: harness.db.groupMembers)
     let filter = FilterConversationsUseCase()
     let messages = harness.repository
     viewModel = ChatsViewModel(

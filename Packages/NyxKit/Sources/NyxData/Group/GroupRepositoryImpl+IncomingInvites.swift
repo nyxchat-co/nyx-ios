@@ -38,9 +38,10 @@ extension GroupRepositoryImpl {
 
       // Prefer the name we already know the inviter by over the one they put in the body: the
       // local DIRECT conversation is the name the user recognises, and it is not
-      // attacker-controlled.
+      // attacker-controlled. A hidden chat gives no name to anything outside it.
       var resolved = invite
-      if let knownName = Self.peerName(of: directConversation, invite.inviterPairwiseDid),
+      if !directConversation.isHidden,
+        let knownName = Self.peerName(of: directConversation, invite.inviterPairwiseDid),
         !AndroidText.isBlank(knownName)
       {
         resolved.inviterName = knownName
@@ -408,9 +409,31 @@ extension GroupRepositoryImpl {
   }
 
   public func getPendingIncomingInvites() -> AsyncThrowingStream<[IncomingGroupInvite], any Error> {
-    mapStream(groupInviteStore.getPendingIncomingInvites()) {
-      GroupMapper.toIncomingDomainModels($0)
-    }
+    let combined = combineLatest([
+      mapStream(groupInviteStore.getPendingIncomingInvites()) { InviteSource.rows($0) },
+      mapStream(conversationStore.observeKnownContacts()) { InviteSource.contacts($0) },
+    ])
+    return distinctUntilChanged(
+      mapStream(combined) { sources in
+        var invites: [IncomingGroupInvite] = []
+        var contacts: [String: KnownContact] = [:]
+        for source in sources {
+          switch source {
+          case .rows(let value): invites = GroupMapper.toIncomingDomainModels(value)
+          case .contacts(let value): contacts = value
+          }
+        }
+        return invites.map { invite in
+          var invite = invite
+          invite.inviterNickname = contacts[invite.inviterPairwiseDid]?.nickname
+          return invite
+        }
+      })
+  }
+
+  private enum InviteSource: Sendable {
+    case rows([IncomingGroupInviteRecord])
+    case contacts([String: KnownContact])
   }
 
   public func acceptIncomingInvite(inviteId: String, ourDisplayName: String) async -> AppResult<

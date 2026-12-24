@@ -137,6 +137,7 @@ extension AppShell {
         observeWhistleBusy: { [whistles = session.whistleRepository] in
           whistles.busyRetryAt(conversationId: $0)
         },
+        observeOwnPicture: { [account = session.accountStore] in account.observePicture() },
         globalErrorHandler: app.errorHandler)
       let findContactChat = GetConversationForContactUseCase(messageRepository: messages)
       viewModel.findChatWith = { try? await findContactChat($0) }
