@@ -582,6 +582,7 @@ public final class RatchetService: RatchetReceiving, Sendable {
     } catch let error as RatchetCryptoError {
       return (failureOf(error.failure, frame: frame, sessions: sessions), nil)
     }
+    try await noteReturn(ourDid: frame.ourDid, peerDid: frame.peerDid, sessions: sessions)
 
     guard let inner = RatchetWire.parseInner(opened.plaintext) else {
       log.warning("Inner message refused: not a valid message")
@@ -591,6 +592,17 @@ public final class RatchetService: RatchetReceiving, Sendable {
     row.messageId = inner.id
     row.payload = document(inner)
     return (.done(.admitted(try await journal.admit(row))), opened.made)
+  }
+
+  /// Tells `directory` when `peerDid` was silent on `sessions`, as they were before this frame, for
+  /// longer than the mediator keeps a frame.
+  private func noteReturn(ourDid: String, peerDid: String, sessions: [RatchetSessionRecord])
+    async throws
+  {
+    guard let previousAt = sessions.map(\.lastRxAt).max(), previousAt > 0,
+      now - previousAt >= AppConstants.Group.catchUpAbsence.wholeMilliseconds
+    else { return }
+    try await directory.peerIsBack(ourDid: ourDid, peerDid: peerDid, previousAt: previousAt)
   }
 
   /// Decrypts `frame` on the right session, stores what changed, and returns the plaintext and the
@@ -885,6 +897,9 @@ public final class RatchetService: RatchetReceiving, Sendable {
         // lost messages, is owed the resend. Another key is a new device: it is owed no history,
         // whatever the reason and whatever `have_until` says.
         let newKey = peer?.peerIk.map { $0 != bundle.ik } ?? false
+        try await noteReturn(
+          ourDid: ourDid, peerDid: peerDid,
+          sessions: try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid))
         let owed = Owed(
           hello: true, resend: !newKey && (reason == .restored || reason == .failed),
           haveUntil: !newKey && body.has("have_until") ? body.optLong("have_until") : nil)

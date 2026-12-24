@@ -3,12 +3,18 @@ public struct Contact: Sendable, Hashable {
   public var id: String
   public var displayName: String
   public var avatarUrl: String?
+  /// The picture the contact set, nil when there is none.
+  public var picture: AttachmentImageRef?
   public var isSelected: Bool
 
-  public init(id: String, displayName: String, avatarUrl: String?, isSelected: Bool = false) {
+  public init(
+    id: String, displayName: String, avatarUrl: String?, picture: AttachmentImageRef? = nil,
+    isSelected: Bool = false
+  ) {
     self.id = id
     self.displayName = displayName
     self.avatarUrl = avatarUrl
+    self.picture = picture
     self.isSelected = isSelected
   }
 }

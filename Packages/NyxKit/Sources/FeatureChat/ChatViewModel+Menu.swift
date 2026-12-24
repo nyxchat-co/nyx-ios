@@ -45,6 +45,18 @@ extension ChatViewModel {
         state.groupSenders = []
       }
     }
+    launchWithErrorHandling { [self] in
+      do {
+        for try await picture in observeOwnPicture() {
+          try Task.checkCancellation()
+          state.ownPicture = picture
+        }
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        log.warning("Own picture stream failed: \(errorTypeName(error))")
+      }
+    }
     // Who may remove a member, and why a closed group closed (`docs/protocols/groups.md`, "Leaving
     // and removal"). Both say no for a one-to-one chat, which has no member rows.
     launchWithErrorHandling { [self] in

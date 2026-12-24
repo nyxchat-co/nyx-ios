@@ -223,15 +223,20 @@ public struct GroupRemoveBody: Sendable, Equatable {
   public var groupId: String
   /// The removed member's group DID.
   public var did: String
+  /// The creator passes on that the member left, to one who may have missed the leave.
+  public var left: Bool
 
-  public init(groupId: String, did: String) {
+  public init(groupId: String, did: String, left: Bool = false) {
     self.groupId = groupId
     self.did = did
+    self.left = left
   }
 
-  /// `{"group_id", "did"}`, in that order.
+  /// `{"group_id", "did"}`, in that order, and `"left": true` for a leave passed on.
   public func encoded() -> JSONObject {
-    JSONObject(["group_id": .string(groupId), "did": .string(did)])
+    var body = JSONObject(["group_id": .string(groupId), "did": .string(did)])
+    if left { body.put("left", true) }
+    return body
   }
 
   /// The removal `body` carries, or nil when it is not an object or its `group_id` or `did` is
@@ -241,7 +246,7 @@ public struct GroupRemoveBody: Sendable, Equatable {
     let groupId = text(body, "group_id")
     let did = text(body, "did")
     guard !AndroidText.isBlank(groupId), !AndroidText.isBlank(did) else { return nil }
-    return GroupRemoveBody(groupId: groupId, did: did)
+    return GroupRemoveBody(groupId: groupId, did: did, left: body.optBoolean("left"))
   }
 }
 

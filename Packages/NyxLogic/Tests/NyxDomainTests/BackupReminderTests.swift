@@ -159,6 +159,41 @@ struct BackupReminderTests {
     #expect(settings.pendingReminded == at + 30 * day)
   }
 
+  @Test("a chat that moved after the backup brings the reminder a day after the last move, once")
+  func outdatedBackupIsRemindedOfOnce() async {
+    let settings = InMemoryStorageSettings()
+    settings.started = start
+    let clock = FixedClock(now: start + 5 * day)
+    let notifier = RecordingReminderNotifier()
+    let run = plan(settings, clock, notifier)
+    let planner = BackupReminderPlanner(plan: run)
+    let outdated = MarkBackupOutdatedUseCase(settings: settings, clock: clock, planner: planner)
+
+    outdated()
+    #expect(settings.outdatedAt() == nil, "there is no backup to redo")
+
+    let backup = start + 10 * day
+    settings.lastBackup = backup
+    clock.now = backup + day
+    outdated()
+    clock.now = backup + 2 * day - 1_000
+    outdated()
+    await planner.idle()
+    let shown = backup + 3 * day - 1_000
+    #expect(notifier.shown.last == .init(decision: .daysSinceBackup(2), showAt: shown))
+
+    // It has shown, and the next move brings none before the regular one
+    clock.now = shown + 1
+    outdated()
+    await planner.idle()
+    #expect(
+      notifier.shown.last == .init(decision: .daysSinceBackup(32), showAt: shown + 30 * day))
+
+    settings.reminderInterval = .off
+    settings.lastReminded = nil
+    #expect(await !run())
+  }
+
   @Test("a plan before the interval has passed sets the reminder for the day it is due")
   func planSetsTheDueDay() async {
     let settings = InMemoryStorageSettings()

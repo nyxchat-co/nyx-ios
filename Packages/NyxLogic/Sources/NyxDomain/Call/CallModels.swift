@@ -10,20 +10,24 @@ public struct CallPeer: Sendable, Hashable {
   public let ourDid: String
   /// The peer's DID: `next` of a relay, `from` of what we receive.
   public let peerDid: String
-  /// The contact's name, for the screens; never on the wire.
+  /// The name the user knows the contact by, for the screens: the nickname, else the one the contact
+  /// chose. Never on the wire.
   public let displayName: String
   /// The picture the contact set, nil when there is none.
   public let picture: AttachmentImageRef?
+  /// The chat is a hidden one: its call names nobody and shows no picture, whatever the lock state.
+  public let isHidden: Bool
 
   public init(
     conversationID: String, ourDid: String, peerDid: String, displayName: String,
-    picture: AttachmentImageRef? = nil
+    picture: AttachmentImageRef? = nil, isHidden: Bool = false
   ) {
     self.conversationID = conversationID
     self.ourDid = ourDid
     self.peerDid = peerDid
     self.displayName = displayName
     self.picture = picture
+    self.isHidden = isHidden
   }
 }
 

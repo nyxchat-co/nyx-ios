@@ -92,7 +92,9 @@ extension GroupRepositoryImpl {
     if !keepSession { try await dropSessionOf(groupId: groupId, memberGroupDid: memberGroupDid) }
   }
 
-  public func leaveGroup(groupId: String, eraseMine: Bool) async -> AppResult<GroupFanOutResult> {
+  public func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
+    -> AppResult<GroupFanOutResult>
+  {
     // A task of its own, which the caller's cancellation does not reach (Android's
     // NonCancellable): the user confirmed the leave, and once it commits, its closing advertise
     // and first delivery have to follow. The caller is the chat screen's task, and the delivery
@@ -100,10 +102,10 @@ extension GroupRepositoryImpl {
     // otherwise cancel both, and nothing sends that advertise later: the re-advertise pass lists
     // the DIDs of our member rows, and this one is gone. Everything in here is local work
     // (database, packing, handing frames to the socket), never a network round trip.
-    let result = await Task {
+    await Task {
       await self.reportingCancellation {
         do {
-          return try await self.leaveAndTell(groupId: groupId, eraseMine: eraseMine)
+          return try await self.leaveAndTell(groupId: groupId, eraseMine: eraseMine, heard: heard)
         } catch let cancellation as CancellationError {
           throw cancellation
         } catch {
@@ -112,17 +114,11 @@ extension GroupRepositoryImpl {
         }
       }
     }.value
-    if case .success = result {
-      await recordGroupAction(
-        groupId: groupId, type: .groupLeave,
-        body: GroupLeaveBody(groupId: groupId, erase: eraseMine).encoded())
-    }
-    return result
   }
 
   /// The body of `leaveGroup`: the leave's transaction, then its closing advertise and its first
   /// delivery.
-  private func leaveAndTell(groupId: String, eraseMine: Bool) async throws
+  private func leaveAndTell(groupId: String, eraseMine: Bool, heard: HeardAction?) async throws
     -> AppResult<GroupFanOutResult>
   {
     let leftAt = clock.currentTimeMillis
@@ -133,7 +129,12 @@ extension GroupRepositoryImpl {
     // or a roster delivery from working on the group's rows halfway through.
     let left = try await rosterLock.withLock {
       try await transaction {
-        try await applyOwnLeave(groupId: groupId, leftAt: leftAt, eraseMine: eraseMine)
+        let left = try await applyOwnLeave(
+          groupId: groupId, leftAt: leftAt, eraseMine: eraseMine, heard: heard)
+        if left != nil {
+          try await sync?.groupLeft(groupId: groupId, erase: eraseMine, heard: heard)
+        }
+        return left
       }
     }
 
@@ -154,6 +155,7 @@ extension GroupRepositoryImpl {
     // The leave has committed whatever this delivery does: a failure here leaves the rows queued
     // for the reconnect sweep, which is what the outbox is for.
     let delivered = try await deliverLeave(groupId: groupId).value
+    await sync?.flushChat(groupId)
     // Nothing is renewed for a group we are not in: its DIDs' marks are forgotten once the leave
     // had its chance to pay for itself
     await endGroupDid(left.ourGroupDid, memberDids: left.memberDids)
@@ -175,7 +177,9 @@ extension GroupRepositoryImpl {
 
   /// The body of `leaveGroup`'s transaction. The caller holds `rosterLock`.
   ///
-  /// - Only an ACTIVE group conversation for which we hold our own member row can be left.
+  /// - Only an ACTIVE group conversation for which we hold our own member row can be left, and not
+  ///   by a leave another device of ours made before we joined: that one was of an earlier
+  ///   membership.
   /// - The members owed the leave are read before their rows go: every current member other than
   ///   us. A member who already left has a tombstone and gets nothing.
   /// - The roster queue goes with the members it was for, and so do the answers we still owed to
@@ -195,14 +199,16 @@ extension GroupRepositoryImpl {
   /// - `eraseMine` marks every row, so that its frame carries `"erase": true` on every retry.
   ///
   /// - Returns: nil when the group cannot be left, and nothing was written.
-  private func applyOwnLeave(groupId: String, leftAt: Int64, eraseMine: Bool = false) async throws
-    -> OwnLeave?
-  {
+  private func applyOwnLeave(
+    groupId: String, leftAt: Int64, eraseMine: Bool, heard: HeardAction?
+  ) async throws -> OwnLeave? {
     guard let conversation = try await conversationStore.getConversationById(groupId),
       conversation.type == ConversationType.group.rawValue,
       conversation.status == ConversationStatus.active.rawValue,
-      let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
+      let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId)
     else { return nil }
+    if let heard, heard.at < ourRow.addedAt { return nil }
+    let ourGroupDid = ourRow.groupDid
 
     let recipients = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
     // A group that is moving has two DIDs of ours: each member is told from the one they know

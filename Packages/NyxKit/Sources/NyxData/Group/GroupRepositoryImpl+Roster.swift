@@ -394,6 +394,7 @@ extension GroupRepositoryImpl {
   /// - Every delivery carries a fresh message id. Receivers dedupe on `id`, so a newer roster
   ///   under an id they already processed would be dropped as a duplicate.
   /// - A queued recipient who is no longer a member leaves the queue unsent.
+  /// - A row a `GroupCatchUp` queued for later waits for its time.
   /// - A row is removed only after its frame has been ACKed by the mediator. A failed pack or a
   ///   refused frame keeps that recipient queued; a connection lost mid-pass keeps the rest.
   ///
@@ -406,8 +407,14 @@ extension GroupRepositoryImpl {
     let otherMemberDids = members.filter { !$0.isSelf }.map(\.groupDid)
 
     let stillMembers = Set(otherMemberDids.map(CodeUnitKey.init))
+    let now = clock.currentTimeMillis
+    let forLater = Set(
+      try await groupRosterOutboxStore.getAllQueued()
+        .filter { $0.groupId == groupId && GroupCatchUp.isForLater($0.queuedAt, now: now) }
+        .map { CodeUnitKey($0.recipientDid) })
     var pending: [String] = []
-    for recipientDid in try await groupRosterOutboxStore.getQueuedRecipients(groupId: groupId) {
+    for recipientDid in try await groupRosterOutboxStore.getQueuedRecipients(groupId: groupId)
+    where !forLater.contains(CodeUnitKey(recipientDid)) {
       if stillMembers.contains(CodeUnitKey(recipientDid)) {
         pending.append(recipientDid)
       } else {

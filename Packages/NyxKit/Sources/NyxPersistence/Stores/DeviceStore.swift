@@ -373,6 +373,23 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// Whether the linked device `ownDeviceId` is in the list we signed for our DID in the group
+  /// `groupId`.
+  public func isListed(_ ownDeviceId: String, inGroup groupId: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(
+            SELECT 1 FROM devices INNER JOIN group_members ON group_members.group_did = devices.root_did
+            WHERE devices.owner_device_id = :owner AND devices.retired_at IS NULL
+              AND group_members.group_id = :groupId AND group_members.is_self = 1
+          )
+          """,
+        arguments: ["owner": ownDeviceId, "groupId": groupId]) ?? false
+    }
+  }
+
   /// The DIDs this device uses itself under our roots, each with its root.
   public func thisDevices() async throws -> [DeviceRecord] {
     try await database.read { db in

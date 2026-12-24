@@ -33,6 +33,7 @@ struct DidRebindRepositoryImplTests {
 
   private let forgotten = OSAllocatedUnfairLock(initialState: [String]())
   private let followed = OSAllocatedUnfairLock(initialState: [String]())
+  private let backupMarks = OSAllocatedUnfairLock(initialState: 0)
   private let readvertised = OSAllocatedUnfairLock(initialState: [String]())
 
   private struct PendingMove: GroupMoveLeave {
@@ -90,7 +91,8 @@ struct DidRebindRepositoryImplTests {
           $0.append("\(ours) \(old) \(new) \(list.map { "\($0.count)" } ?? "-")")
         }
       }, groupMoves: groupMoves, chatMoves: chatMoves,
-      readvertise: { [readvertised] did in readvertised.withLock { $0.append(did) } })
+      readvertise: { [readvertised] did in readvertised.withLock { $0.append(did) } },
+      backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } })
   }
 
   private func givenDirectChat(ours: String = DidRebindRepositoryImplTests.ourDid) async throws {
@@ -163,11 +165,13 @@ struct DidRebindRepositoryImplTests {
     try await repository.applyDidRebind(
       messageJson: rebind(rk: .object(testInviterBundle.encoded()), to: "did:peer:2.EzStranger"))
     #expect(readvertised.withLock { $0 }.isEmpty)
+    #expect(backupMarks.withLock { $0 } == 0)
 
     try await repository.applyDidRebind(
       messageJson: rebind(rk: .object(testInviterBundle.encoded())))
 
     #expect(readvertised.withLock { $0 } == [Self.ourDid])
+    #expect(backupMarks.withLock { $0 } == 1)
   }
 
   @Test("a contact's move keeps the group member they are tied to by the new DID")
@@ -183,9 +187,8 @@ struct DidRebindRepositoryImplTests {
     try await repository.applyDidRebind(
       messageJson: rebind(rk: .object(testInviterBundle.encoded())))
 
-    let links = try await invites.linksForGroup(groupId: "group-1")
-    #expect(links.map(\.groupDid) == ["did:peer:2.EzAnaGroup"])
-    #expect(links.map(\.pairwiseDid) == [Self.newDid])
+    let contacts = try await firstValue(of: storage.conversations.observeMemberContacts())
+    #expect(contacts["did:peer:2.EzAnaGroup"]?.chatId == Self.conversationId)
   }
 
   @Test("the device list a rebind carries goes to the devices once the chat has moved")

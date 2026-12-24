@@ -15,6 +15,7 @@ public final class FakeGroupRepository: GroupRepository {
     case getGroupMembers(groupId: String)
     case getGroupSenders(groupId: String)
     case getLeftMemberNames
+    case getMemberNicknames
     case observeIsGroupCreator(groupId: String)
     case getGroupsWeWereRemovedFrom
     case getGroupMembersSnapshot(groupId: String)
@@ -68,6 +69,7 @@ public final class FakeGroupRepository: GroupRepository {
       @Sendable () -> AsyncThrowingStream<[String: [String: String]], any Error> = {
         TestStreams.of()
       }
+    public var getMemberNicknames: @Sendable () async throws -> [String: String] = { [:] }
     public var observeIsGroupCreator:
       @Sendable (_ groupId: String) -> AsyncThrowingStream<Bool, any Error> = { _ in
         TestStreams.of()
@@ -207,6 +209,10 @@ public final class FakeGroupRepository: GroupRepository {
     record(.getLeftMemberNames, \.getLeftMemberNames)()
   }
 
+  public func getMemberNicknames() async throws -> [String: String] {
+    try await record(.getMemberNicknames, \.getMemberNicknames)()
+  }
+
   public func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error> {
     record(.observeIsGroupCreator(groupId: groupId), \.observeIsGroupCreator)(groupId)
   }
@@ -321,7 +327,8 @@ public final class FakeGroupRepository: GroupRepository {
   }
 
   public func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
+    left: Bool
   ) async -> AppResult<GroupRemoveOutcome> {
     await record(
       .recordMemberRemoved(
@@ -329,7 +336,7 @@ public final class FakeGroupRepository: GroupRepository {
       \.recordMemberRemoved)(groupId, senderGroupDid, removedGroupDid)
   }
 
-  public func removeMember(groupId: String, memberGroupDid: String) async
+  public func removeMember(groupId: String, memberGroupDid: String, heard: HeardAction?) async
     -> AppResult<GroupFanOutResult>
   {
     await record(.removeMember(groupId: groupId, memberGroupDid: memberGroupDid), \.removeMember)(
@@ -350,7 +357,9 @@ public final class FakeGroupRepository: GroupRepository {
         endedBefore)
   }
 
-  public func leaveGroup(groupId: String, eraseMine: Bool) async -> AppResult<GroupFanOutResult> {
+  public func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
+    -> AppResult<GroupFanOutResult>
+  {
     await record(
       eraseMine ? .leaveGroupErasing(groupId: groupId) : .leaveGroup(groupId: groupId),
       \.leaveGroup)(groupId)

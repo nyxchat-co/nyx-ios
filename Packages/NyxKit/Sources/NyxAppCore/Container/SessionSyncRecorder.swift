@@ -30,6 +30,18 @@ struct SessionSyncRecorder: SyncRecording {
     await target().chatDeleted(conversationId: conversationId)
   }
 
+  func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
+    try await target().memberRemoved(groupId: groupId, memberDid: memberDid, heard: heard)
+  }
+
+  func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+    try await target().groupLeft(groupId: groupId, erase: erase, heard: heard)
+  }
+
+  func flushChat(_ conversationId: String) async {
+    await target().flushChat(conversationId)
+  }
+
   func settingsChanged(name: String?, level: String?) async {
     await target().settingsChanged(name: name, level: level)
   }

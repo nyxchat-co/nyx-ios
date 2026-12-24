@@ -135,7 +135,8 @@ struct ForwardPickerContent: View {
       } else {
         AvatarImage(
           name: name, seed: chat.id, imageURL: chat.avatarUrl.flatMap(URL.init(string:)),
-          size: NyxDimensions.avatarSizeListItem, cornerRadius: Self.avatarRadius,
+          picture: chat.pictureRef, size: NyxDimensions.avatarSizeListItem,
+          cornerRadius: Self.avatarRadius,
           contentDescription: nil)
       }
     }

@@ -205,6 +205,7 @@ final class GroupHarness: Sendable {
   let sink = RecordingLogSink()
   let controlOutbox = FakeControlOutboxRepository()
   let funding = FakePayFunding()
+  let absence = FakeOwnAbsence()
   let repository: GroupRepositoryImpl
   let handler: IncomingGroupMessageHandler
 
@@ -226,7 +227,8 @@ final class GroupHarness: Sendable {
       mediatorAuthAdvertiser: advertiser,
       mediatorDID: Self.mediatorDID, mediatorOrigin: mediatorOrigin, clock: clock,
       log: sink.log(.groups), controlOutbox: { [controlOutbox] in controlOutbox },
-      mailboxWire: mailboxWire, payFunding: funding, devices: testDatabase.devices)
+      mailboxWire: mailboxWire, payFunding: funding, devices: testDatabase.devices,
+      catchUps: absence)
     handler = IncomingGroupMessageHandler(
       groupRepository: repository, pendingFrames: RecordingPendingGroupFrames(),
       messageDeletion: FakeMessageDeletionRepository())
@@ -411,4 +413,18 @@ func inCancelledTask<Value: Sendable>(_ body: @escaping @Sendable () async -> Va
     withUnsafeCurrentTask { $0?.cancel() }
     return await body()
   }.value
+}
+
+/// Whether this device is back from an absence of its own.
+final class FakeOwnAbsence: GroupCatchUpSchedule {
+  private let state = OSAllocatedUnfairLock(initialState: false)
+
+  var justBack: Bool {
+    get { state.withLock { $0 } }
+    set { state.withLock { $0 = newValue } }
+  }
+
+  func due() -> AsyncStream<Int64> { AsyncStream { $0.finish() } }
+
+  func isJustBack() -> Bool { justBack }
 }

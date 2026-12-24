@@ -32,13 +32,13 @@ public enum ContactMapper {
     return zip(contacts, dids).map { contact, did in toEntity(contact, did: did) }
   }
 
-  /// The contact `entity` holds, selected or not as `isSelected` says, without an avatar, under
-  /// its nickname when it has one.
-  public static func toDomainModelWithSelection(_ entity: ContactRecord, isSelected: Bool)
-    -> Contact
-  {
+  /// The contact `entity` holds, selected or not as `isSelected` says, with `picture`, under its
+  /// nickname when it has one.
+  public static func toDomainModelWithSelection(
+    _ entity: ContactRecord, isSelected: Bool, picture: AttachmentImageRef? = nil
+  ) -> Contact {
     Contact(
       id: entity.id, displayName: entity.nickname ?? entity.displayName, avatarUrl: nil,
-      isSelected: isSelected)
+      picture: picture, isSelected: isSelected)
   }
 }

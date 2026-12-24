@@ -1,6 +1,17 @@
 import NyxFoundation
 import os
 
+/// What a long absence of a member of a group means for the frames sent and taken here
+/// (`docs/protocols/groups.md`, "A member who was away").
+public protocol GroupCatchUpSchedule: Sendable {
+  /// The times at which group frames that were queued for later are due: those that wait already,
+  /// then each new one.
+  func due() async throws -> AsyncStream<Int64>
+
+  /// Whether this device itself is back from an absence in which it may have missed frames.
+  func isJustBack() -> Bool
+}
+
 /// Replays the group control frames queued in the database: nyx-android's
 /// `RetryPendingGroupFramesUseCase`. The `group-members` roster first, then the
 /// `group-invite-accept` that answers an invite to a group we are already in
@@ -110,20 +121,23 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
 
   private let groupRepository: any GroupRepository
   private let webSocketRepository: any WebSocketRepository
+  private let catchUps: (any GroupCatchUpSchedule)?
   private let clock: any NyxClock
   private let log: NyxLog
 
-  /// A sweep is running: another request for one is a no-op.
-  private let sweepRunning = OSAllocatedUnfairLock(initialState: false)
+  /// Held by the running sweep.
+  private let sweepLock = AsyncLock()
 
   private let ledgers = OSAllocatedUnfairLock(initialState: Ledgers())
 
   public convenience init(
-    groupRepository: any GroupRepository, webSocketRepository: any WebSocketRepository
+    groupRepository: any GroupRepository, webSocketRepository: any WebSocketRepository,
+    catchUps: (any GroupCatchUpSchedule)? = nil
   ) {
     self.init(
       groupRepository: groupRepository,
       webSocketRepository: webSocketRepository,
+      catchUps: catchUps,
       clock: SystemClock(),
       log: NyxLog(.groups))
   }
@@ -131,11 +145,13 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   init(
     groupRepository: any GroupRepository,
     webSocketRepository: any WebSocketRepository,
+    catchUps: (any GroupCatchUpSchedule)? = nil,
     clock: any NyxClock,
     log: NyxLog
   ) {
     self.groupRepository = groupRepository
     self.webSocketRepository = webSocketRepository
+    self.catchUps = catchUps
     self.clock = clock
     self.log = log
   }
@@ -145,16 +161,15 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   /// - Returns: what the sweep did; all zero when it was skipped or failed.
   /// - Throws: `CancellationError` only.
   public func callAsFunction() async throws -> Summary {
-    let started = sweepRunning.withLock { running in
-      defer { running = true }
-      return !running
-    }
-    guard started else {
+    guard sweepLock.tryLock() else {
       log.debug("Group outbox sweep already in flight - skipping this request")
       return Summary(attempted: 0, completed: 0, skipped: 0)
     }
-    defer { sweepRunning.withLock { $0 = false } }
+    defer { sweepLock.unlock() }
+    return try await sweepOrNothing()
+  }
 
+  private func sweepOrNothing() async throws -> Summary {
     do {
       return try await sweep()
     } catch let cancellation as CancellationError {
@@ -163,6 +178,24 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
       // The type only: an error's message can carry identifiers.
       log.warning("Group outbox sweep failed: \(errorTypeName(error))")
       return Summary(attempted: 0, completed: 0, skipped: 0)
+    }
+  }
+
+  /// Sweeps when the time of each frame queued for later comes, until cancelled with the
+  /// connection. Waits for a sweep that is running, which may have read the queues before that time.
+  ///
+  /// - Throws: `CancellationError` only.
+  public func sweepWhenDue() async throws {
+    guard let catchUps else { return }
+    do {
+      for await dueAt in try await catchUps.due() {
+        try await Task.sleep(for: .milliseconds(max(0, dueAt - clock.currentTimeMillis + 1)))
+        _ = try await sweepLock.withLock { try await sweepOrNothing() }
+      }
+    } catch let cancellation as CancellationError {
+      throw cancellation
+    } catch {
+      log.warning("Group catch-up ended: \(errorTypeName(error))")
     }
   }
 
