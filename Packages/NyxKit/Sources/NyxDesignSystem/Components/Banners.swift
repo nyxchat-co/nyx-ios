@@ -4,47 +4,31 @@ import SwiftUI
 // The status strips of `ErrorBanner.kt`: an icon and a line of text, centred, on a tinted strip
 // `bannerMinHeight` tall. An error stands on the settings card instead.
 
-/// A temporary error, such as a code that could not be made: the warning triangle and the text on
-/// a settings card (`SettingsCard`). A retry or another action follows the text as an underlined
-/// button when `actionLabel` and `onAction` are given.
+/// An error that is part of a page and stays on it, such as a failed account delete: the warning
+/// triangle and the text on a settings card (`SettingsCard`). An error that comes and goes is a
+/// notice (`InAppNotifier`).
 ///
-/// VoiceOver reads the icon's label and the message as one element, the action apart, and the
-/// card speaks them when it appears and when its text changes, as the strips do.
+/// VoiceOver reads the icon's label and the message as one element, and the card speaks them when
+/// it appears and when its text changes, as the strips do.
 public struct ErrorBanner: View {
   @Environment(\.nyxTheme) private var theme
   let message: String
-  let actionLabel: String?
-  let onAction: (() -> Void)?
 
-  public init(message: String, actionLabel: String? = nil, onAction: (() -> Void)? = nil) {
+  public init(message: String) {
     self.message = message
-    self.actionLabel = actionLabel
-    self.onAction = onAction
   }
 
   public var body: some View {
     let iconLabel = L10n.string(.contentDescError)
     SettingsCard {
       HStack(spacing: NyxDimensions.spacingMedium) {
-        HStack(spacing: NyxDimensions.spacingMedium) {
-          NyxIconView(icon: .alertTriangle, label: iconLabel)
-            .foregroundStyle(theme.colors.content)
-          Text(message)
-            .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
-        if let actionLabel, let onAction {
-          Button(action: onAction) {
-            Text(actionLabel)
-              .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
-              .fontWeight(.semibold)
-              .underline()
-              .padding(.vertical, NyxDimensions.spacingSmall)
-          }
-          .buttonStyle(NyxPressStyle())
-        }
+        NyxIconView(icon: .alertTriangle, label: iconLabel)
+          .foregroundStyle(theme.colors.content)
+        Text(message)
+          .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .accessibilityElement(children: .combine)
       .foregroundStyle(theme.colorScheme.onSurface)
       .padding(.horizontal, NyxDimensions.settingsRowHorizontalPadding)
       .padding(.vertical, NyxDimensions.settingsRowVerticalPadding)
@@ -134,7 +118,7 @@ struct StatusBanner: View {
 #Preview("Banners") {
   VStack(spacing: NyxDimensions.spacingSmall) {
     ClockFaultBanner()
-    ErrorBanner(message: L10n.string(.qrGenerateErrorTitle))
+    ErrorBanner(message: L10n.string(.deleteAccountFailed))
   }
   .frame(maxHeight: .infinity)
   .background(NyxPalette.dark.background)

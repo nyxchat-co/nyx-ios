@@ -106,7 +106,9 @@ public final class InAppNotifier {
       isTouched = false
       lastID += 1
       current = Shown(id: lastID, notice: notice)
-      announce([notice.title, notice.body].compactMap { $0 }.joined(separator: ", "))
+      announce(
+        [notice.tone.spokenLabel, notice.title, notice.body].compactMap { $0 }.joined(
+          separator: ", "))
     }
     arm()
   }

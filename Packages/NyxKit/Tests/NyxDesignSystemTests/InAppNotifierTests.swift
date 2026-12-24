@@ -130,7 +130,7 @@ struct InAppNotifierTests {
 
     #expect(notifier.current?.notice.tone == .error)
     #expect(notifier.current?.id != first)
-    #expect(announced.texts == ["Copied", "Copied"])
+    #expect(announced.texts == ["Copied", "\(L10n.string(.contentDescError)), Copied"])
   }
 
   @Test("a touch holds the notice and the full time runs again after it")

@@ -38,6 +38,8 @@ public final class AppShell {
   public let navigationViewModel: NavigationViewModel
   public let globalModalManager: GlobalModalManager
   public let notificationRouteHandler: NotificationRouteHandler
+  /// The app's one notifier: the glass notice above everything, sheets included, shows what reaches it.
+  public let notifier = InAppNotifier()
   public let banner: AppBannerViewModel
   public let securityWarning: SecurityWarningViewModel
   /// Where an invite link opened from outside enters the app.
@@ -97,6 +99,7 @@ public final class AppShell {
     banner = AppBannerViewModel(
       errorHandler: container.errorHandler,
       qrErrorProvider: container.qrErrorProvider,
+      notifier: notifier,
       // The repository starts its path monitor as it is made, so the banner makes it.
       observeConnection: { [unowned container] in
         ObserveConnectionIndicatorUseCase(
