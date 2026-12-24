@@ -15,7 +15,7 @@ import NyxProtocol
 ///   URLs and keep cookies. The host of each request is resolved here, through `resolver`, and the
 ///   transport connects only to an address that answer holds (`GuardedDns` refuses any that is not
 ///   public), so the address that was vetted is the address that is dialled. No cookie, cache or
-///   `Referer`; a generic `User-Agent`.
+///   `Referer`; the `User-Agent` of a messenger's preview client (`LinkRequest.userAgent`).
 /// - **The URL.** `LinkUrlPolicy`, for the page, for every redirect and for the image. At most
 ///   `maxRedirects` redirects are followed, by hand, each one re-resolved and re-checked; a fourth
 ///   is refused.
@@ -24,8 +24,9 @@ import NyxProtocol
 ///   else UTF-8, and scanned by `HeadTagScanner`.
 /// - **The image.** The page's `og:image` and its kin, an absolute https URL under the same
 ///   policy, a 200 whose type is an image, read to at most `maxImageBytes` while streaming (one
-///   byte more drops the image, and the preview goes without one). Its bytes must sniff as JPEG or
-///   PNG, are decoded by the hardened decoder and come out as a link preview thumbnail JPEG.
+///   byte more drops the image, and the preview goes without one). Its bytes must sniff as JPEG,
+///   PNG or WebP (first frame only), are decoded by the hardened decoder and come out as a link
+///   preview thumbnail JPEG.
 /// - **Time.** Each request, redirects and body included, takes at most `callTimeout`; the whole
 ///   fetch at most `totalTimeout`. The transport bounds the connection and each read.
 public struct LinkPreviewFetcher: LinkPreviewSource {
@@ -41,8 +42,7 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   static let callTimeout = Duration.seconds(10)
 
   private static let redirectCodes: Set<Int> = [301, 302, 303, 307, 308]
-  private static let acceptHTML = "text/html"
-  private static let acceptImage = "image/jpeg,image/png"
+  private static let acceptImage = "image/jpeg,image/png,image/webp"
 
   private let resolver: any HostResolver
   private let transport: any LinkTransport
@@ -117,7 +117,7 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   }
 
   private func build(_ url: String, _ start: LinkURL) async throws -> LinkPreview? {
-    guard let html = try await get(start, accept: Self.acceptHTML, read: readPage) else {
+    guard let html = try await get(start, accept: nil, read: readPage) else {
       return nil
     }
     let meta = HeadTagScanner.scan(html)
@@ -146,7 +146,7 @@ public struct LinkPreviewFetcher: LinkPreviewSource {
   /// GETs `start`, following redirects by hand, and hands the 200's `read` result back; nil for
   /// anything else.
   private func get<Value: Sendable>(
-    _ start: LinkURL, accept: String,
+    _ start: LinkURL, accept: String?,
     read: @escaping @Sendable (LinkResponse) async throws -> Value?
   ) async throws -> Value? {
     var current = start
