@@ -281,16 +281,25 @@ public final class NyxAppDelegate: NSObject, UIApplicationDelegate,
   /// A tap on one of the app's notifications, or on a wake's alert: the list it announced
   /// (`NotificationRouteHandler`), or for the backup reminder, Create backup
   /// (`AppShell.handleBackupReminderTap()`), which its category tells from the rest.
+  ///
+  /// The completion handler takes the app's snapshot, which UIKit allows on the main thread only;
+  /// the `async` form of this method calls it from a background thread and the app aborts.
   public nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter,
-    didReceive response: UNNotificationResponse
-  ) async {
-    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
     let content = response.notification.request.content
     let category = content.categoryIdentifier
     let userInfo = UserInfo(content.userInfo)
-    await MainActor.run {
-      _ = self.shell?.handleNotificationTap(categoryIdentifier: category, userInfo: userInfo.value)
+    let completion = MainCompletion(call: completionHandler)
+    Task { @MainActor in
+      if isTap {
+        _ = self.shell?.handleNotificationTap(
+          categoryIdentifier: category, userInfo: userInfo.value)
+      }
+      completion.call()
     }
   }
 
@@ -300,12 +309,20 @@ public final class NyxAppDelegate: NSObject, UIApplicationDelegate,
   /// passively; one that alerts shows as it would in the background.
   public nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter,
-    willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler:
+      @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
     let content = notification.request.content
     let isWake = content.userInfo[WakeContent.kindsKey] != nil
-    return isWake || content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
+    completionHandler(
+      isWake || content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound])
   }
+}
+
+/// The system's completion handler carried onto the main actor, where alone it is called.
+private struct MainCompletion: @unchecked Sendable {
+  let call: () -> Void
 }
 
 /// A notification's `userInfo` carried onto the main actor: a property list of strings and arrays
