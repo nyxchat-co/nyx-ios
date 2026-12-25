@@ -27,18 +27,24 @@ struct ControlOutboxGroupCallTests {
   private let wire = ScriptedControlWire()
   private let clock = ManualClock(wallMillis: ControlOutboxGroupCallTests.now)
   private let repository: ControlOutboxRepositoryImpl
+  /// The outbox over what the database holds, as a start of the app makes it.
+  private let afterRestart: ControlOutboxRepositoryImpl
   private let secret = GroupCallSecret.random()
 
   init() async throws {
     let db = try TestDatabase()
     self.db = db
-    repository = ControlOutboxRepositoryImpl(
-      conversationStore: db.conversations, messageStore: db.messages,
-      outboxStore: MessageControlOutboxStore(database: db.database),
-      groupMemberStore: db.groupMembers, accountStore: db.account,
-      chatDeletes: db.chatDeleteOutbox,
-      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
-      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    let outbox = { [wire, clock] in
+      ControlOutboxRepositoryImpl(
+        conversationStore: db.conversations, messageStore: db.messages,
+        outboxStore: MessageControlOutboxStore(database: db.database),
+        groupMemberStore: db.groupMembers, accountStore: db.account,
+        chatDeletes: db.chatDeleteOutbox,
+        transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+        removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    }
+    repository = outbox()
+    afterRestart = outbox()
     try await db.insert(
       conversationRecord(
         id: "g1", type: .group, name: "Family",
@@ -159,6 +165,42 @@ struct ControlOutboxGroupCallTests {
     _ = try await repository.flush()
     #expect(try await owed.isEmpty)
     #expect(try await db.chatDeleteOutbox.getAll().isEmpty)
+  }
+
+  @Test("a start that a restart of the app finds unsent is dropped, and an end stays")
+  func startOfAnEarlierRunIsDropped() async throws {
+    try await repository.oweGroupCallStart(start)
+    try await repository.oweGroupCallEnd(groupId: "g1", callId: "another call")
+
+    _ = try await afterRestart.flush()
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await owed == ["GCALL_END|\(Self.ana)", "GCALL_END|\(Self.ben)"])
+  }
+
+  @Test("a call that ends before its start left tells nobody anything")
+  func endBeforeTheStartLeft() async throws {
+    try await repository.oweGroupCallStart(start)
+    try await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
+
+    _ = try await repository.flush()
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await owed.isEmpty)
+  }
+
+  @Test("a call that ends while its start goes out tells the member it went to, and no other")
+  func endDuringTheStart() async throws {
+    try await repository.oweGroupCallStart(start)
+    wire.onSend { [repository] in
+      try? await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
+    }
+
+    _ = try await repository.flush()
+
+    #expect(wire.sent.count == 1)
+    let member = try #require(wire.sent.first).to
+    #expect(try await owed == ["GCALL_END|\(member)"])
   }
 
   @Test("a start older than its room is dropped unsent")

@@ -122,6 +122,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var immediate: Set<CodeUnitKey> = []
     /// When the mediator took the start of a call, by call and recipient (`startKey`).
     var startsTaken: [String: Int64] = [:]
+    /// The calls this process started and has not told the end of. The start of any other is not
+    /// sent: it would ring for a call this phone is no longer in.
+    var startedCalls: Set<String> = []
     var attempts: [CodeUnitKey: Int] = [:]
     /// The revision of each group's name and picture our other devices were last told of. One lost
     /// with the process is told again, and changes nothing there.
@@ -614,6 +617,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   public func oweGroupCallStart(_ start: GroupCallStartBody) async throws {
     guard let payload = start.encoded().serialized() else { return }
+    state.withLock { _ = $0.startedCalls.insert(start.callId) }
     try await transaction { [self] in
       guard let entity = try await conversationStore.getConversationById(start.groupId),
         KotlinText.equals(entity.type, ConversationType.group.rawValue),
@@ -628,14 +632,28 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
   }
 
+  /// Owes the end of `callId` to every member who may have heard of it. A start that has not left
+  /// goes with it: who never heard of the call is not told that it ended.
   public func oweGroupCallEnd(groupId: String, callId: String) async throws {
+    // A pass that read the starts before sends no more of them
+    state.withLock { _ = $0.startedCalls.remove(callId) }
     try await transaction { [self] in
       guard let entity = try await conversationStore.getConversationById(groupId),
         KotlinText.equals(entity.type, ConversationType.group.rawValue),
         let party = try await partyOf(ConversationMapper.toDomainModel(entity))
       else { return }
+      let starts = try await outboxStore.getAll().filter {
+        KotlinText.equals($0.kind, ControlOutboxKind.gcallStart.rawValue)
+          && KotlinText.equals($0.conversationId, groupId)
+          && KotlinText.equals($0.targetWireId, callId)
+      }
       let now = clock.currentTimeMillis
       for recipient in party.recipients {
+        if let start = starts.first(where: { KotlinText.equals($0.recipientDid, recipient) }) {
+          let mayHaveLeft = state.withLock { ($0.attempts[keyOf(start)] ?? 0) > 0 }
+          _ = try await drop(start)
+          if !mayHaveLeft { continue }
+        }
         try await queue(
           .gcallEnd, conversationId: groupId, targetSenderDid: party.ourDid, targetWireId: callId,
           recipient: recipient, now: now)
@@ -1302,7 +1320,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   }
 
   /// The `gcall-start` `row` owes: its body as it was queued; nil when the group is gone, the
-  /// body does not read or the room's 12 hours have run out.
+  /// body does not read, the room's 12 hours have run out or the call is none of `startedCalls`.
   private func groupCallStartFrameFor(
     _ row: MessageControlOutboxRecord, _ conversation: Conversation, _ party: Party
   ) -> Frame? {
@@ -1310,7 +1328,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       clock.currentTimeMillis - row.queuedAt <= Self.groupCallMaxAgeMs,
       let body = row.payload.flatMap({ try? JSONObject(parsing: $0) }),
       let start = GroupCallStartBody.decode(.object(body)),
-      KotlinText.equals(start.groupId, conversation.id)
+      KotlinText.equals(start.groupId, conversation.id),
+      state.withLock({ $0.startedCalls.contains(start.callId) })
     else { return nil }
     return Frame(
       envelope: GroupCallStartBody.frameOf(start, from: party.ourDid, to: row.recipientDid),
