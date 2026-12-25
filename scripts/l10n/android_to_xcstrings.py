@@ -114,6 +114,11 @@ ANDROID_ONLY_KEYS = {
     "settings_closed_app_delivery_missing_push_app",
     # Google Play's own unreachable text; iOS words it as subscription_unavailable.
     "paywall_play_unavailable",
+    # The start-with-the-phone notice of some Android makers.
+    "auto_launch_title",
+    "auto_launch_message",
+    # The first PIN after the Android update that renews the biometric key.
+    "login_pin_first",
 }
 
 # The choice of a push provider, UnifiedPush or Google, and the push switches. iOS has APNs only,
