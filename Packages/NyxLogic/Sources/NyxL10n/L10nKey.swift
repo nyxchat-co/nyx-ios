@@ -705,6 +705,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case forwardEmpty = "forward_empty"
   case forwardRecent = "forward_recent"
   case forwardRefused = "forward_refused"
+  case forwardRefusedNotHere = "forward_refused_not_here"
   case forwardRefusedTargets = "forward_refused_targets"
   case forwardSearchHint = "forward_search_hint"
   case forwardStarted = "forward_started"

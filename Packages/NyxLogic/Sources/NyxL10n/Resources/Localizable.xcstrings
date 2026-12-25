@@ -60000,6 +60000,89 @@
         }
       }
     },
+    "forward_refused_not_here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توجد في هذه الرسائل صورة أو ملف غير محفوظ على هذا الجهاز. نزّله أولًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Foto oder eine Datei in diesen Nachrichten ist nicht auf diesem Gerät. Zuerst herunterladen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A photo or file in these messages isn't on this device. Download it first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una foto o un archivo de estos mensajes no está en este dispositivo. Descárgalo primero."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عکس یا فایلی از این پیام‌ها روی این دستگاه نیست. اول آن را بارگیری کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une photo ou un fichier de ces messages n’est pas sur cet appareil. Téléchargez-le d’abord."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una foto o un file di questi messaggi non è su questo dispositivo. Prima scaricalo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この端末にない写真またはファイルが含まれています。先にダウンロードしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에 없는 사진이나 파일이 있습니다. 먼저 다운로드하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma foto ou um arquivo destas mensagens não está neste aparelho. Baixe primeiro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фото или файла из этих сообщений нет на этом устройстве. Сначала скачайте его."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neka fotografija ili datoteka iz ovih poruka nije na ovom uređaju. Prvo je preuzmi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这些消息中有照片或文件不在此设备上。请先下载。"
+          }
+        }
+      }
+    },
     "forward_refused_targets" : {
       "extractionState" : "manual",
       "localizations" : {
