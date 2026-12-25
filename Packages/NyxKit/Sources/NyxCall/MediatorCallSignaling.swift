@@ -18,6 +18,10 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// The `seq` of an `end` the caller sends to the devices that lost the answer: past any signal
   /// the call used.
   private static let elsewhereSeq: Int64 = 1_000_000
+  /// How long a signal waits for another connection before it goes out again on the same one, and
+  /// the pause before every such resend.
+  private static let newConnectionWait: Duration = .seconds(10)
+  private static let resendPause: Duration = .milliseconds(250)
 
   private let routes = CallRoutes()
   private let devices: (any CallDevices)?
@@ -30,6 +34,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private let ringAuthority: any CallRingAuthority
   private let funding: (any PayFunding)?
   private let isPayEnforced: @Sendable () -> Bool
+  private let clock: any Clock<Duration>
   private let newID: @Sendable () -> String
   private let log = NyxLog(.websocket)
 
@@ -48,6 +53,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     mailboxPacker: (any MailboxPeerPacking)? = nil,
     bringUpMailbox: @escaping @Sendable (String) async -> Bool = { _ in true },
     devices: (any CallDevices)? = nil,
+    clock: any Clock<Duration> = ContinuousClock(),
     newID: @escaping @Sendable () -> String = WireLimits.newID
   ) {
     self.devices = devices
@@ -60,6 +66,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     self.ringAuthority = ringAuthority
     self.funding = funding
     self.isPayEnforced = isPayEnforced
+    self.clock = clock
     self.newID = newID
   }
 
@@ -69,8 +76,17 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
 
   /// One relay per device the signal goes to: every device of the peer that is ringing, then the
   /// one that answered (`CallRoutes`). Without a device directory, or for a contact with one
-  /// device, that is the one relay of a single-device call.
+  /// device, that is the one relay of a single-device call. A signal that waits for a connection
+  /// waits as long as the call itself waits to reconnect.
   public func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    guard signal.waitsForConnection else { return await relayToDevices(signal, peer: peer) }
+    let result = try? await withTimeoutOrNil(
+      .milliseconds(CallConstants.giveUpReconnectingMs), clock: clock
+    ) { await self.relayToDevices(signal, peer: peer) }
+    return result ?? .failed(.unavailable, mayBeQueued: true)
+  }
+
+  private func relayToDevices(_ signal: CallSignal, peer: CallPeer) async -> CallRelayResult {
     guard let devices else { return await relayOne(signal, to: peer) }
     let ours = await devices.ourDid(peer.ourDid)
     let fallback = await devices.peerDids(peer.peerDid)
@@ -174,8 +190,9 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     var attempts = 0
     var unknown = false
     var paid = false
-    while attempts < 2 {
+    while true {
       attempts += 1
+      let connection = client.connection
       let result: ControlResult
       do {
         result = try await send(
@@ -190,7 +207,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
       case .nacked(let code, _):
         switch code {
         case .replayed: return .acked
-        case .staleSession: continue
+        case .staleSession: break
         case .paymentRequired where !paid && signal.kind == .offer:
           paid = true
           guard let funding else { return .failed(.needsSubscription, mayBeQueued: unknown) }
@@ -208,14 +225,41 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
           }
         default: return .failed(CallFailure.of(code), mayBeQueued: unknown)
         }
+      case .notSent(.notConnected), .notSent(.noSession), .notSent(.connectionChanged),
+        .notSent(.socketRefused):
+        guard signal.waitsForConnection else {
+          return .failed(.notSupported, mayBeQueued: unknown)
+        }
       case .notSent:
         return .failed(.notSupported, mayBeQueued: unknown)
       case .timedOut, .connectionLost:
         unknown = true
-        continue
+      }
+      do {
+        if signal.waitsForConnection {
+          try await waitToResend(after: connection, on: socket)
+        } else if attempts == 2 {
+          return .failed(.unavailable, mayBeQueued: unknown)
+        }
+      } catch {
+        return .failed(.unavailable, mayBeQueued: unknown)
       }
     }
-    return .failed(.unavailable, mayBeQueued: unknown)
+  }
+
+  /// Waits until a signal that went out on `used`, or found no connection, may go again: for the
+  /// next connection of the main socket, while a mailbox's link is brought up by the send itself.
+  private func waitToResend(after used: MediatorConnection?, on socket: MarkSocket) async throws {
+    if socket == .main {
+      let usedID = used?.session == nil ? nil : used?.id
+      _ = try await withTimeoutOrNil(Self.newConnectionWait, clock: clock) {
+        [client] () async throws -> Void in
+        for await connection in client.observeConnection() {
+          if let connection, connection.session != nil, connection.id != usedID { return }
+        }
+      }
+    }
+    try await clock.sleep(for: Self.resendPause)
   }
 
   /// Rings `member`, a DID of the group `groupId`, for the group call `callId`

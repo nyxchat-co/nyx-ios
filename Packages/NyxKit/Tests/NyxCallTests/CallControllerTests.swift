@@ -54,8 +54,14 @@ private struct FakeSignaling: CallSignaling {
   /// When set, a grant request waits for the test to let it through, as a mailbox link's
   /// bring-up does.
   var grantGate: AsyncStream<Void>?
+  /// Whether an `ice` batch waits, as one with no connection does, until its task is cancelled.
+  var iceWaits = false
   func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
     await recorder.relayed(signal)
+    if iceWaits, signal.kind == .ice {
+      try? await Task.sleep(for: .seconds(3_600))
+      return .failed(.unavailable, mayBeQueued: true)
+    }
     return .acked
   }
   func requestIceServers(from ourDid: String?) async -> CallGrantResult {
@@ -245,10 +251,10 @@ private func makeController(
   _ recorder: Recorder, foreground: Foreground? = nil, reportFailure: (any Error)? = nil,
   muted: Bool = false, mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
-  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil
+  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false
 ) -> CallController {
   CallController(
-    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate),
+    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
     engines: FakeEngines(recorder: recorder),
     system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
     store: FakeStore(recorder: recorder, muted: muted),
@@ -303,6 +309,23 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await !recorder.endRequests.isEmpty })
     #expect(await eventually { await !recorder.filed.isEmpty })
     #expect(await eventually { await recorder.released.first == ["u"] })
+  }
+
+  @Test("a signal that waits for a connection does not hold back the end of its call")
+  func endPassesAWaitingSignal() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, iceWaits: true)
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    for ufrag in ["a", "b"] {
+      await controller.handle(.localCandidates(ufrag: ufrag, candidates: [], complete: true))
+    }
+    #expect(await eventually { await recorder.relayed.last?.kind == .ice })
+
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { await recorder.relayed.last?.kind == .end })
+    #expect(await recorder.relayed.map(\.kind) == [.offer, .ice, .end])
   }
 
   @Test("a call hung up before an answer turns the call audio off when CallKit deactivates it")

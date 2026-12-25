@@ -24,6 +24,10 @@ public struct CallMachine: Sendable {
     case answer
     case renegotiation(reason: RenegotiateReason)
     case renegotiationAnswer(rev: Int64)
+
+    var isRenegotiation: Bool {
+      if case .renegotiation = self { true } else { false }
+    }
   }
 
   private struct Remembered {
@@ -77,7 +81,10 @@ public struct CallMachine: Sendable {
   /// the ring when none is left.
   private var ringIds: Set<String> = []
   private var ringTimes: [String: [Int64]] = [:]
-  private var resendRenegotiation: RenegotiateReason?
+  /// The relay of our `renegotiate` that is still on its way.
+  private var renegotiationToken: Int?
+  /// An ICE restart to make once the renegotiation in progress is settled, or a socket is back.
+  private var restartOwed = false
   private var waitingHeld: Held?
   /// A drained offer that waits `offerHoldMs` for its `end` before it rings, and the signals of
   /// its call that came meanwhile.
@@ -127,7 +134,7 @@ public struct CallMachine: Sendable {
     case .sessionUsable(let usable): sessionChanged(usable, &effects)
     case .socketAuthenticated: socketAuthenticated(&effects)
     case .timerFired(let timer): timerFired(timer, now, &effects)
-    case .grantReceived(let token, let grant): grantReceived(token, grant, now, &effects)
+    case .grantReceived(let token, let grant): grantReceived(token, grant, &effects)
     case .grantRefused(let token, let failure): grantRefused(token, failure, now, &effects)
     case .localDescriptionReady(let op, let sdp): localDescriptionReady(op, sdp, &effects)
     case .mediaFailed(let op): mediaFailed(op, now, &effects)
@@ -198,9 +205,7 @@ public struct CallMachine: Sendable {
       // Audio to video: a direction change, renegotiated like any other change of media
       state.media.insert(.video)
       cameraAfterAnswer = true
-      let op = mintOp()
-      ops[op] = .renegotiation(reason: .media)
-      fx.append(.createRenegotiation(op: op, reason: .media, media: state.media))
+      renegotiate(.media, &fx)
     }
   }
 
@@ -439,6 +444,15 @@ public struct CallMachine: Sendable {
       fx.append(.cancelTimer(.turnRefresh))
       requestRefresh(&fx)
     }
+    guard state.phase == .active || state.phase == .reconnecting, !renegotiationInFlight else {
+      return
+    }
+    if pendingLocalRev != nil {
+      // The answer may be waiting in the queue this socket drains
+      fx.append(.startTimer(.restartAnswer, afterMs: CallConstants.restartAnswerWaitMs))
+    } else if restartOwed {
+      restartIce(&fx)
+    }
   }
 
   /// Asks for fresh TURN credentials of an engaged call. One request at a time: the retry timer
@@ -480,6 +494,8 @@ public struct CallMachine: Sendable {
     case (.reconnecting, .reconnecting):
       state.failure = .mediaFailed
       end(.failed, reason: .failed, send: .failed, now, &fx)
+    case (.restartAnswer, _) where pendingLocalRev != nil && !renegotiationInFlight:
+      restartIce(&fx)
     case (.turnRefresh, _) where state.isEngaged:
       requestRefresh(&fx)
     case (.redial, .pendingUnlock) where sessionUsable:
@@ -492,7 +508,7 @@ public struct CallMachine: Sendable {
   // MARK: - Effect results
 
   private mutating func grantReceived(
-    _ token: Int, _ grant: IceServersGrant, _ now: Int64, _ fx: inout [CallEffect]
+    _ token: Int, _ grant: IceServersGrant, _ fx: inout [CallEffect]
   ) {
     if token == refreshToken {
       refreshToken = nil
@@ -501,7 +517,7 @@ public struct CallMachine: Sendable {
       self.grant = grant
       minted.append(contentsOf: grant.usernames)
       fx.append(.updateTurnServers(grant))
-      restartIce(now, &fx, reason: .iceRestart)
+      restartIce(&fx)
       if !old.isEmpty {
         minted.removeAll { old.contains($0) }
         fx.append(.releaseIceServers(usernames: old))
@@ -580,24 +596,22 @@ public struct CallMachine: Sendable {
           token: token, peer: peer,
           signal: signal(callID, .answer(rev: 1, media: answerMedia(), sdp: sdp))))
     case .renegotiation(let reason):
-      let rev = localRev + 1
-      pendingLocalRev = rev
+      // Never the revision of one that gave way, whose answer may still come
+      localRev += 1
+      pendingLocalRev = localRev
+      let token = mintToken()
+      renegotiationToken = token
       fx.append(
         .send(
-          token: mintToken(), peer: peer,
+          token: token, peer: peer,
           signal: signal(
-            callID, .renegotiate(rev: rev, reason: reason, media: state.media, sdp: sdp))))
+            callID, .renegotiate(rev: localRev, reason: reason, media: state.media, sdp: sdp))))
     case .renegotiationAnswer(let rev):
       fx.append(
         .send(
           token: mintToken(), peer: peer,
           signal: signal(callID, .answer(rev: rev, media: answerMedia(), sdp: sdp))))
-      if let reason = resendRenegotiation {
-        resendRenegotiation = nil
-        let next = mintOp()
-        ops[next] = .renegotiation(reason: reason)
-        fx.append(.createRenegotiation(op: next, reason: reason, media: state.media))
-      }
+      if restartOwed { restartIce(&fx) }
     }
   }
 
@@ -612,6 +626,8 @@ public struct CallMachine: Sendable {
       answerToken = nil
       state.phase = .connecting
       fx.append(.startTimer(.connect, afterMs: CallConstants.connectTimeoutMs))
+    } else if token == renegotiationToken {
+      renegotiationToken = nil
     }
   }
 
@@ -627,6 +643,11 @@ public struct CallMachine: Sendable {
       answerToken = nil
       state.failure = failure
       end(.failed, reason: .failed, send: nil, now, &fx)
+    } else if token == renegotiationToken {
+      // The peer never got it: taken back, so that a restart of the peer's own can be answered
+      dropRenegotiation()
+      restartOwed = true
+      fx.append(.rollbackLocalDescription)
     }
   }
 
@@ -887,9 +908,10 @@ public struct CallMachine: Sendable {
         fx.append(.applyRemoteAnswer(sdp: sdp))
         flushPendingIce(&fx)
         fx.append(.startTimer(.connect, afterMs: CallConstants.connectTimeoutMs))
-      } else if let pending = pendingLocalRev, rev == pending, state.isEngaged {
-        localRev = rev
-        pendingLocalRev = nil
+      } else if rev == pendingLocalRev, state.isEngaged {
+        // The answer can be here before the ACK of what it answers
+        dropRenegotiation()
+        fx.append(.cancelTimer(.restartAnswer))
         fx.append(.applyRemoteAnswer(sdp: sdp))
         // The upgrade to video is answered: the camera starts now
         if cameraAfterAnswer {
@@ -897,6 +919,7 @@ public struct CallMachine: Sendable {
           videoSending = true
           fx.append(.setCameraEnabled(true))
         }
+        if restartOwed { restartIce(&fx) }
       }
     case .ice(let ufrag, let candidates, let complete):
       guard hasRemoteDescription else {
@@ -907,11 +930,11 @@ public struct CallMachine: Sendable {
       fx.append(.addRemoteCandidates(ufrag: ufrag, candidates: candidates, complete: complete))
     case .renegotiate(let rev, _, let media, let sdp):
       guard state.isEngaged, rev > remoteRev else { return }
-      if pendingLocalRev != nil {
+      if pendingLocalRev != nil || renegotiationInFlight {
         guard isPolite else { return }
+        dropRenegotiation()
+        restartOwed = true
         fx.append(.rollbackLocalDescription)
-        resendRenegotiation = .iceRestart
-        pendingLocalRev = nil
       }
       remoteRev = rev
       remoteUfrag = SdpRelayFilter.iceUfrag(of: sdp)
@@ -996,6 +1019,9 @@ public struct CallMachine: Sendable {
       }
     case (.failed, .connecting):
       end(.failed, reason: .failed, send: .failed, now, &fx)
+    // The restart was answered and found no path: another one, inside the time to reconnect
+    case (.failed, .reconnecting) where pendingLocalRev == nil && ops.isEmpty:
+      restartIce(&fx)
     // `failed` while accepting is left out: the peer had no answer to connect with yet, and the
     // connect timer the ACK starts decides
     default:
@@ -1004,7 +1030,12 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func networkChanged(_ now: Int64, _ fx: inout [CallEffect]) {
-    if state.phase == .active { beginReconnect(now, &fx) }
+    if state.phase == .active {
+      beginReconnect(now, &fx)
+    } else if state.phase == .reconnecting, !renegotiationInFlight {
+      // One in flight goes on: the new network's candidates follow it
+      restartIce(&fx)
+    }
   }
 
   private mutating func beginReconnect(_ now: Int64, _ fx: inout [CallEffect]) {
@@ -1018,17 +1049,39 @@ public struct CallMachine: Sendable {
     state.phase = .reconnecting
     fx.append(.cancelTimer(.disconnected))
     fx.append(.startTimer(.reconnecting, afterMs: CallConstants.giveUpReconnectingMs))
-    restartIce(now, &fx, reason: .iceRestart)
+    restartIce(&fx)
   }
 
-  private mutating func restartIce(
-    _ now: Int64, _ fx: inout [CallEffect], reason: RenegotiateReason
-  ) {
+  /// Restarts ICE, or leaves it owed while a renegotiation of ours is being made or relayed, so
+  /// that two are never on their way.
+  private mutating func restartIce(_ fx: inout [CallEffect]) {
     guard state.isEngaged else { return }
-    if reason == .iceRestart { needsGuardAfterRestart = true }
+    guard !renegotiationInFlight else {
+      restartOwed = true
+      return
+    }
+    restartOwed = false
+    needsGuardAfterRestart = true
+    renegotiate(.iceRestart, &fx)
+  }
+
+  private var renegotiationInFlight: Bool {
+    renegotiationToken != nil || ops.values.contains(where: \.isRenegotiation)
+  }
+
+  /// Makes a `renegotiate` of ours, which takes the place of one the peer has not answered.
+  private mutating func renegotiate(_ reason: RenegotiateReason, _ fx: inout [CallEffect]) {
+    dropRenegotiation()
+    fx.append(.cancelTimer(.restartAnswer))
     let op = mintOp()
     ops[op] = .renegotiation(reason: reason)
     fx.append(.createRenegotiation(op: op, reason: reason, media: state.media))
+  }
+
+  private mutating func dropRenegotiation() {
+    pendingLocalRev = nil
+    renegotiationToken = nil
+    ops = ops.filter { !$0.value.isRenegotiation }
   }
 
   private mutating func statsGuard(_ passed: Bool, _ now: Int64, _ fx: inout [CallEffect]) {
@@ -1197,7 +1250,8 @@ public struct CallMachine: Sendable {
     videoSending = false
     cameraAfterAnswer = false
     offerMayBeQueued = false
-    resendRenegotiation = nil
+    renegotiationToken = nil
+    restartOwed = false
     needsGuardAfterRestart = false
     refreshPending = false
   }

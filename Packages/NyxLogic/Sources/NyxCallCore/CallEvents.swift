@@ -21,6 +21,8 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case disconnected
   /// Reconnecting for 30 s.
   case reconnecting
+  /// The wait for the answer to an ICE restart once the socket is back: 2 s.
+  case restartAnswer
   /// The refresh of the TURN credentials at `ttl - 120` s.
   case turnRefresh
   /// The foreground redial after a ring wake: 5 s.

@@ -79,6 +79,8 @@ public actor CallController {
   /// requested or sent until the person confirms, and it is declined after `heldAnswerMs`.
   private var heldAnswer: Set<CallMedia>?
   private var heldTimeout: Task<Void, Never>?
+  /// The relay of a signal that waits for a connection, given up as its call ends.
+  private var waitingRelay: Task<CallRelayResult, Never>?
   /// The request for the TURN grant in flight, which can wait on a mailbox link's bring-up.
   private var grantRequest: Task<Void, Never>?
   static let heldAnswerMs: Int64 = 30_000
@@ -749,6 +751,7 @@ public actor CallController {
         if await !engine.updateTurnServers(grant) { await handle(.turnServersRejected) }
       }
     case .closeMedia:
+      waitingRelay?.cancel()
       let closing = engine
       engine = nil
       engineEvents?.cancel()
@@ -759,8 +762,8 @@ public actor CallController {
       mediaLane.run { await closing.close() }
     case .send(let token, let peer, let signal):
       beginWork()
-      signalLane.run { [self, signaling] in
-        switch await signaling.relay(signal, to: peer) {
+      signalLane.run { [self] in
+        switch await relay(signal, to: peer) {
         case .acked: await handle(.relayAcked(token: token))
         case .failed(let failure, let queued):
           await handle(.relayFailed(token: token, failure: failure, mayBeQueued: queued))
@@ -835,6 +838,19 @@ public actor CallController {
         await handle(.statsGuard(passed: passed))
       }
     }
+  }
+
+  /// Relays `signal` for the lane. One that waits for a connection waits no longer than its call, so
+  /// the `end` behind it goes out at once.
+  private func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    guard signal.waitsForConnection else { return await signaling.relay(signal, to: peer) }
+    guard machine.state.isNonTerminal, machine.state.callID == signal.callId else {
+      return .failed(.unavailable, mayBeQueued: false)
+    }
+    let relay = Task { [signaling] in await signaling.relay(signal, to: peer) }
+    waitingRelay = relay
+    defer { waitingRelay = nil }
+    return await relay.value
   }
 
   private func timerFired(_ id: CallTimerID, generation: Int) async {

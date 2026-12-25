@@ -1071,6 +1071,155 @@ struct CallMachineTests {
     #expect(rig.machine.state.remoteVideo)
   }
 
+  // MARK: - A restart of ours
+
+  private static func renegotiationOp(_ effects: [CallEffect]) -> Int? {
+    for effect in effects {
+      if case .createRenegotiation(let op, .iceRestart, _) = effect { return op }
+    }
+    return nil
+  }
+
+  private static func rev(sentBy effects: [CallEffect]) -> Int64? {
+    for signal in sentSignals(effects) {
+      if case .renegotiate(let rev, _, _, _) = signal.payload { return rev }
+    }
+    return nil
+  }
+
+  private static func fromAlice(_ rig: Rig, seq: Int64, _ payload: CallSignal.Payload) -> CallEvent
+  {
+    .signalReceived(
+      peer: alice,
+      signal: CallSignal(callId: rig.machine.state.callID!, seq: seq, payload: payload))
+  }
+
+  /// Drives an active call through a network change to a restart that is on its way.
+  ///
+  /// - Returns: the token of the restart's relay.
+  private static func restartSent(_ rig: inout Rig) -> Int {
+    outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let changed = rig.send(.networkChanged)
+    return sendToken(
+      of: rig.send(.localDescriptionReady(op: renegotiationOp(changed)!, sdp: sdp)))!
+  }
+
+  @Test("a network change makes an unanswered restart again, and a late answer is not taken")
+  func restartAgainOnNetworkChange() {
+    var rig = Rig()
+    let first = Self.restartSent(&rig)
+    #expect(rig.phase == .reconnecting)
+    rig.send(.relayAcked(token: first))
+
+    var fx = rig.send(.networkChanged)
+    fx = rig.send(.localDescriptionReady(op: Self.renegotiationOp(fx)!, sdp: Self.sdp))
+    #expect(Self.rev(sentBy: fx) == 3)
+
+    fx = rig.send(
+      Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+    #expect(fx.isEmpty)
+    fx = rig.send(
+      Self.fromAlice(rig, seq: 21, .answer(rev: 3, media: [.audio], sdp: Self.sdp)))
+    #expect(fx.contains(.applyRemoteAnswer(sdp: Self.sdp)))
+  }
+
+  @Test(
+    "a new socket makes an unanswered restart again, unless its answer comes with the queue",
+    arguments: [true, false])
+  func restartAgainOnNewSocket(answered: Bool) {
+    var rig = Rig()
+    let first = Self.restartSent(&rig)
+    rig.send(.relayAcked(token: first))
+
+    let fx = rig.send(.socketAuthenticated)
+    #expect(fx.contains(.startTimer(.restartAnswer, afterMs: 2_000)))
+    #expect(Self.renegotiationOp(fx) == nil)
+
+    if answered {
+      let taken = rig.send(
+        Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+      #expect(taken.contains(.cancelTimer(.restartAnswer)))
+    }
+    let fired = rig.send(.timerFired(.restartAnswer), advance: 2_000)
+    #expect((Self.renegotiationOp(fired) == nil) == answered)
+  }
+
+  @Test("no second restart is made while one is being made or relayed")
+  func oneRestartAtATime() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let op = Self.renegotiationOp(rig.send(.networkChanged))!
+    let events: [CallEvent] = [
+      .networkChanged, .socketAuthenticated, .iceState(.failed), .timerFired(.restartAnswer),
+    ]
+    for event in events { #expect(Self.renegotiationOp(rig.send(event)) == nil) }
+    rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    for event in events { #expect(Self.renegotiationOp(rig.send(event)) == nil) }
+  }
+
+  @Test("a restart that could not be relayed is taken back and made again on the next socket")
+  func restartThatDidNotGoOut() {
+    var rig = Rig()
+    let token = Self.restartSent(&rig)
+    var fx = rig.send(.relayFailed(token: token, failure: .unavailable, mayBeQueued: true))
+    #expect(fx == [.rollbackLocalDescription])
+    #expect(rig.phase == .reconnecting)
+
+    // With nothing of ours pending, a restart of the peer's is answered, by the caller too
+    fx = rig.send(
+      Self.fromAlice(
+        rig, seq: 20,
+        .renegotiate(rev: 2, reason: .iceRestart, media: [.audio], sdp: Self.sdp)))
+    #expect(Self.op(of: fx) != nil)
+
+    #expect(Self.renegotiationOp(rig.send(.socketAuthenticated)) != nil)
+  }
+
+  @Test("ICE that fails after an answered restart restarts again until the time to reconnect is up")
+  func failedAfterRestart() {
+    var rig = Rig()
+    _ = Self.restartSent(&rig)
+    rig.send(Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+
+    #expect(Self.renegotiationOp(rig.send(.iceState(.failed))) != nil)
+    #expect(rig.phase == .reconnecting)
+
+    rig.send(.timerFired(.reconnecting), advance: 30_000)
+    #expect(rig.machine.state.outcome == .failed)
+  }
+
+  @Test(
+    "a restart of the peer's that meets ours still being made wins only against the callee",
+    arguments: [true, false])
+  func restartsMeet(outgoing: Bool) {
+    var rig = Rig()
+    if outgoing {
+      Self.outgoingToConnecting(&rig)
+    } else {
+      _ = Self.incomingToAnswerSent(&rig)
+    }
+    rig.send(.iceState(.connected))
+    let ours = Self.renegotiationOp(rig.send(.networkChanged))!
+
+    let fx = rig.send(
+      Self.fromAlice(
+        rig, seq: 20,
+        .renegotiate(rev: 2, reason: .iceRestart, media: [.audio], sdp: Self.sdp)))
+    let sent = rig.send(.localDescriptionReady(op: ours, sdp: Self.sdp))
+
+    if outgoing {
+      #expect(fx.isEmpty)
+      #expect(Self.rev(sentBy: sent) == 2)
+    } else {
+      #expect(fx.first == .rollbackLocalDescription)
+      #expect(sent.isEmpty)
+      let answered = rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+      #expect(Self.renegotiationOp(answered) != nil)
+    }
+  }
+
   @Test("a call to a second peer is refused while one is going on")
   func oneCallAtATime() {
     var rig = Rig()
