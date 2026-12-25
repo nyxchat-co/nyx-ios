@@ -28677,79 +28677,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لن يتمكنوا من مراسلتك أو الاتصال بك، ولن يتم إبلاغهم."
+            "value" : "لن يتمكنوا من مراسلتك أو الاتصال بك، ولن يتم إبلاغهم. وفي المجموعات المشتركة بينكما، يظل كل منكما يرى رسائل الآخر."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Person kann dir keine Nachrichten schicken und dich nicht anrufen. Sie erfährt nicht, dass du sie blockiert hast."
+            "value" : "Die Person kann dir keine Nachrichten schicken und dich nicht anrufen. Sie erfährt nicht, dass du sie blockiert hast. In gemeinsamen Gruppen seht ihr weiterhin die Nachrichten des anderen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "They won't be able to message or call you, and they won't be told."
+            "value" : "They won't be able to message or call you, and they won't be told. In groups you share, you still see each other's messages."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No podrá enviarte mensajes ni llamarte, y no se le avisará."
+            "value" : "No podrá enviarte mensajes ni llamarte, y no se le avisará. En los grupos en común seguirán viéndose los mensajes de ambos."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "او نمی‌تواند به شما پیام بدهد یا تماس بگیرد و از این موضوع باخبر نمی‌شود."
+            "value" : "او نمی‌تواند به شما پیام بدهد یا تماس بگیرد و از این موضوع باخبر نمی‌شود. در گروه‌های مشترک همچنان پیام‌های یکدیگر را می‌بینید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce contact ne pourra ni vous écrire ni vous appeler, et n'en sera pas informé."
+            "value" : "Ce contact ne pourra ni vous écrire ni vous appeler, et n'en sera pas informé. Dans les groupes en commun, vous voyez toujours les messages l'un de l'autre."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Non potrà scriverti né chiamarti, e non riceverà alcun avviso."
+            "value" : "Non potrà scriverti né chiamarti, e non riceverà alcun avviso. Nei gruppi in comune continuerete a vedere i messaggi l'uno dell'altro."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "相手はあなたにメッセージを送ることも通話することもできなくなります。ブロックしたことは相手に通知されません。"
+            "value" : "相手はあなたにメッセージを送ることも通話することもできなくなります。ブロックしたことは相手に通知されません。共通のグループでは、引き続きお互いのメッセージが表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "상대방은 메시지를 보내거나 전화를 걸 수 없게 되며, 차단된 사실은 알려지지 않습니다."
+            "value" : "상대방은 메시지를 보내거나 전화를 걸 수 없게 되며, 차단된 사실은 알려지지 않습니다. 함께 있는 그룹에서는 서로의 메시지가 계속 보입니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não poderá enviar-te mensagens nem ligar-te, e não receberá qualquer aviso."
+            "value" : "Não poderá enviar-te mensagens nem ligar-te, e não receberá qualquer aviso. Nos grupos em comum, continuam a ver as mensagens um do outro."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Контакт не сможет писать вам и звонить, и не узнает о блокировке."
+            "value" : "Контакт не сможет писать вам и звонить, и не узнает о блокировке. В общих группах вы по-прежнему видите сообщения друг друга."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neće moći da ti šalje poruke ni da te zove, niti će saznati za blokadu."
+            "value" : "Neće moći da ti šalje poruke ni da te zove, niti će saznati za blokadu. U zajedničkim grupama i dalje vidite poruke jedno drugog."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "对方将无法给你发消息或打电话，也不会收到通知。"
+            "value" : "对方将无法给你发消息或打电话，也不会收到通知。在你们共同的群组中，仍会看到彼此的消息。"
           }
         }
       }
@@ -44488,79 +44488,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تعذّر على Nyx الوصول إلى الخادم، لذا ما زال ما يحتفظ به لك موجودًا. حاول مرة أخرى، أو امسح هذا الهاتف الآن: وما يحتفظ به الخادم تنتهي صلاحيته من تلقاء نفسه خلال 90 يومًا."
+            "value" : "تعذّر على Nyx مسح كل شيء من الخادم. حاول مرة أخرى، أو امسح هذا الهاتف الآن: وما يحتفظ به الخادم تنتهي صلاحيته من تلقاء نفسه خلال 90 يومًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx konnte den Server nicht erreichen, was er für dich speichert, ist also noch da. Versuche es erneut oder lösche jetzt nur dieses Telefon: Was der Server dann noch hat, läuft innerhalb von 90 Tagen von selbst ab."
+            "value" : "Nyx konnte auf dem Server nicht alles löschen. Versuche es erneut oder lösche jetzt nur dieses Telefon: Was der Server dann noch hat, läuft innerhalb von 90 Tagen von selbst ab."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx could not reach the server, so what it keeps for you is still there. Try again, or erase this phone now: what the server holds then expires by itself within 90 days."
+            "value" : "Nyx could not erase everything on the server. Try again, or erase this phone now: what the server holds then expires by itself within 90 days."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx no pudo conectar con el servidor, así que lo que conserva para ti sigue ahí. Inténtalo de nuevo o borra este teléfono ahora: lo que conserve el servidor caducará solo en 90 días."
+            "value" : "Nyx no pudo borrar todo del servidor. Inténtalo de nuevo o borra este teléfono ahora: lo que conserve el servidor caducará solo en 90 días."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx نتوانست به سرور برسد، پس آنچه سرور برای شما نگه داشته هنوز وجود دارد. دوباره تلاش کنید یا همین حالا فقط این گوشی را پاک کنید: آنچه سرور نگه داشته ظرف ۹۰ روز خودبه‌خود منقضی می‌شود."
+            "value" : "Nyx نتوانست همه‌چیز را از سرور پاک کند. دوباره تلاش کنید یا همین حالا فقط این گوشی را پاک کنید: آنچه سرور نگه داشته ظرف ۹۰ روز خودبه‌خود منقضی می‌شود."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx n’a pas pu joindre le serveur, ce qu’il conserve pour vous est donc toujours là. Réessayez, ou effacez ce téléphone maintenant : ce que le serveur conserve expire alors de lui-même sous 90 jours."
+            "value" : "Nyx n’a pas pu tout effacer du serveur. Réessayez, ou effacez ce téléphone maintenant : ce que le serveur conserve expire alors de lui-même sous 90 jours."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx non ha raggiunto il server, quindi ciò che conserva per te c’è ancora. Riprova, oppure cancella ora questo telefono: ciò che il server conserva scade da solo entro 90 giorni."
+            "value" : "Nyx non è riuscita a cancellare tutto dal server. Riprova, oppure cancella ora questo telefono: ciò che il server conserva scade da solo entro 90 giorni."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx がサーバーに接続できなかったため、サーバーが保持しているものはまだ残っています。もう一度試すか、今すぐこの電話だけを消去してください。サーバーに残るものは 90 日以内に自然に失効します。"
+            "value" : "Nyx はサーバー上のすべてを消去できませんでした。もう一度試すか、今すぐこの電話だけを消去してください。サーバーに残るものは 90 日以内に自然に失効します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx가 서버에 연결하지 못해 서버가 보관하는 내용이 아직 남아 있습니다. 다시 시도하거나 지금 이 휴대폰만 지우세요. 서버에 남은 것은 90일 안에 저절로 만료됩니다."
+            "value" : "Nyx가 서버에 있는 내용을 모두 지우지 못했습니다. 다시 시도하거나 지금 이 휴대폰만 지우세요. 서버에 남은 것은 90일 안에 저절로 만료됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Nyx não conseguiu contactar o servidor, por isso o que ele guarda para si continua lá. Tente novamente ou apague já este telemóvel: o que o servidor guarda expira sozinho em 90 dias."
+            "value" : "O Nyx não conseguiu apagar tudo do servidor. Tente novamente ou apague já este telemóvel: o que o servidor guarda expira sozinho em 90 dias."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx не смог связаться с сервером, поэтому всё, что он хранит для вас, ещё на месте. Повторите попытку или сотрите этот телефон сейчас: то, что останется на сервере, истечёт само в течение 90 дней."
+            "value" : "Nyx не смог стереть всё на сервере. Повторите попытку или сотрите этот телефон сейчас: то, что останется на сервере, истечёт само в течение 90 дней."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx nije mogao da dođe do servera, pa ono što čuva za tebe i dalje postoji. Pokušaj ponovo ili sada izbriši samo ovaj telefon: ono što server drži tada samo ističe u roku od 90 dana."
+            "value" : "Nyx nije mogao da izbriše sve sa servera. Pokušaj ponovo ili sada izbriši samo ovaj telefon: ono što server drži tada samo ističe u roku od 90 dana."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nyx 无法连接服务器，所以服务器为你保存的内容仍然存在。请重试，或现在只清除此手机：服务器上保留的内容会在 90 天内自动过期。"
+            "value" : "Nyx 无法清除服务器上的全部内容。请重试，或现在只清除此手机：服务器上保留的内容会在 90 天内自动过期。"
           }
         }
       }
