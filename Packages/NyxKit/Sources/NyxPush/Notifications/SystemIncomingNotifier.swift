@@ -16,8 +16,8 @@ import os
 /// between it updates passively, without a sound. Its `userInfo` names the kind
 /// (`SystemUserNotificationCenter.kindKey`), for the app's tap handling to route by, as Android
 /// routes it: the chat list for a chat message, a connection or the neutral "New message", the
-/// Whistles tab for a whistle message. The notifications stay until they are tapped, the user
-/// swipes them away, or `clearIncoming(_:)` runs for their kind.
+/// Whistles tab for a whistle message, the Calls tab for a missed call. The notifications stay
+/// until they are tapped, the user swipes them away, or `clearIncoming(_:)` runs for their kind.
 ///
 /// A stored arrival posts nothing while the app is in the foreground; a wake posts there too,
 /// passively (`notifyWake(_:)`). Nothing is posted while the user does not allow notifications.
@@ -25,8 +25,9 @@ import os
 /// iOS shows a push wake as an alert of the notification service extension, which this type does
 /// not post: the extension coalesces the kinds of every wake into one alert (plan O3) and records
 /// them in the push state (`PushState.kindsShown`). Clearing a kind also takes it out of that
-/// record, so the next wake alert drops it, and takes off the screen every wake alert that shows
-/// only cleared kinds; one that shows another kind too stays, since an alert cannot be edited.
+/// record, so the next wake alert drops it, and takes off the screen every wake alert whose kinds
+/// have all been cleared, now or before; one that shows another kind too stays, since an alert
+/// cannot be edited.
 ///
 /// The protocols' calls return at once and never throw. The work runs after them, one call at a
 /// time in the order they were made, since the system's center answers asynchronously, where
@@ -100,7 +101,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
   /// The thread of `kind`'s notification, Android's notification group. The lock screen stacks
   /// by thread, so a chat, a whistle and an unreadable wake, which all say "New message", share
   /// one: nothing tells a whistle from a chat.
-  static func threadIdentifier(for kind: NotificationKind) -> String {
+  public static func threadIdentifier(for kind: NotificationKind) -> String {
     switch kind {
     case .chat, .whistle, .message: threadPrefix + "chat"
     case .connection: threadPrefix + "connection"
@@ -126,8 +127,8 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     await worker.center.settings().showsNotifications
   }
 
-  /// Takes off the screen the notifications of `kinds` only, and the wake alerts that show only
-  /// those kinds, and takes `kinds` out of the push state's `kindsShown`.
+  /// Takes off the screen the notifications of `kinds` only, and the wake alerts left with no kind
+  /// the user has not seen, and takes `kinds` out of the push state's `kindsShown`.
   public func clearIncoming(_ kinds: Set<NotificationKind>) {
     jobs.yield(.clear(kinds))
   }
@@ -234,9 +235,12 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
       } catch {
         log.warning("Wake kinds not cleared: \(errorTypeName(error))")
       }
-      let wakeAlerts = await center.deliveredNotifications().filter { delivered in
-        guard case .kinds(let shown, _) = delivered.wakeAlert else { return false }
-        return Set(shown).isSubset(of: kinds)
+      // Read in this order: the extension records a kind before the alert that shows it is delivered
+      let delivered = await center.deliveredNotifications()
+      let recorded = pushState?.read().kindsShown ?? Set(NotificationKind.allCases)
+      let wakeAlerts = delivered.filter { notification in
+        guard case .kinds(let shown, let unrecorded) = notification.wakeAlert else { return false }
+        return recorded.union(unrecorded).subtracting(kinds).isDisjoint(with: shown)
       }
       if !wakeAlerts.isEmpty {
         center.removeNotifications(withIdentifiers: wakeAlerts.map(\.identifier))
