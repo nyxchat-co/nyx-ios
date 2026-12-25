@@ -926,6 +926,7 @@ public struct CallMachine: Sendable {
         // The answer can be here before the ACK of what it answers
         dropRenegotiation()
         fx.append(.cancelTimer(.restartAnswer))
+        remoteUfrag = SdpRelayFilter.iceUfrag(of: sdp)
         fx.append(.applyRemoteAnswer(sdp: sdp))
         // The upgrade to video is answered: the camera starts now
         if cameraAfterAnswer {

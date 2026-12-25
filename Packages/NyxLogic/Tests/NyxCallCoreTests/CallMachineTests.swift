@@ -1195,6 +1195,26 @@ struct CallMachineTests {
     #expect(fx.contains(.applyRemoteAnswer(sdp: Self.sdp)))
   }
 
+  @Test("the candidates of the peer's answer to our restart are taken, and the old ones are not")
+  func candidatesAfterAnsweredRestart() {
+    var rig = Rig()
+    let token = Self.restartSent(&rig)
+    rig.send(.relayAcked(token: token))
+    rig.send(
+      Self.fromAlice(
+        rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: "v=0\r\na=ice-ufrag:New2\r\n")))
+
+    let candidate = CallCandidate(candidate: "candidate:1", sdpMid: "0", sdpMLineIndex: 0)
+    let fresh = rig.send(
+      Self.fromAlice(rig, seq: 21, .ice(ufrag: "New2", candidates: [candidate], complete: false)))
+    let stale = rig.send(
+      Self.fromAlice(rig, seq: 22, .ice(ufrag: "Xy7q", candidates: [candidate], complete: false)))
+
+    #expect(
+      fresh == [.addRemoteCandidates(ufrag: "New2", candidates: [candidate], complete: false)])
+    #expect(stale.isEmpty)
+  }
+
   @Test(
     "a new socket makes an unanswered restart again, unless its answer comes with the queue",
     arguments: [true, false])
