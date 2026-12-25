@@ -39,7 +39,7 @@ struct MediatorCallSignalingReconnectTests {
     packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
     let client = MediatorControlClient(
       correlator: correlator, writer: { [writer] in writer }, packer: packer,
-      mediatorDidRepository: FakeMediatorDidRepository(),
+      mediatorDidRepository: FakeMediatorDidRepository(did: Self.peer.ourDid),
       lockDeadlineCheck: FakeLockDeadlineCheck(), mediatorDID: "did:peer:2.EzMediator")
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(), clock: clock)
