@@ -201,11 +201,11 @@ struct GroupCallScreenTests {
     #expect(facade.joins == [nil])
   }
 
-  enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, decline }
+  enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, joinInTheChat, decline }
 
   @Test(
     "the system call that rings becomes the call of the join, and nothing of the ring ends it",
-    arguments: [Pick.answerOnTheSystem, .joinInTheApp, .decline])
+    arguments: [Pick.answerOnTheSystem, .joinInTheApp, .joinInTheChat, .decline])
   func ringHandsItsCallOver(pick: Pick) async throws {
     let facade = RecordingFacade(entry: .started(callId: "c"))
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
@@ -234,13 +234,15 @@ struct GroupCallScreenTests {
     switch pick {
     case .answerOnTheSystem: system.yield(.answered(uuid))
     case .joinInTheApp: await model.join()
+    case .joinInTheChat: #expect(model.take("other") == nil && model.take("c") == uuid)
     case .decline: system.yield(.ended(uuid))
     }
-    await waitUntil { model.offer == nil && (pick == .decline || !facade.joins.isEmpty) }
+    let joinsHere = pick == .answerOnTheSystem || pick == .joinInTheApp
+    await waitUntil { model.offer == nil && (!joinsHere || !facade.joins.isEmpty) }
     // The state the join published, which takes down a ring of the same call, goes by meanwhile
     try await Task.sleep(for: .milliseconds(50))
 
-    #expect(facade.joins == (pick == .decline ? [] : [uuid]))
+    #expect(facade.joins == (joinsHere ? [uuid] : []))
     #expect(answered.all == (pick == .joinInTheApp ? [uuid] : []))
     #expect(ended.all.isEmpty)
   }

@@ -58,6 +58,9 @@ public actor GroupCallManager {
   /// Keeps the app lock's close of the session back, true from the join until the end has been
   /// stored and sent: the call's keys go through the ratchet sessions as people come and go.
   private let holdSession: @Sendable (Bool) -> Void
+  /// Takes over the system call that rings for a call here, or whose answer waits, for a join made
+  /// in the chat; nil when there is none.
+  private let takeRing: @Sendable (String) async -> UUID?
   private let nowMs: @Sendable () -> Int64
   private let log = NyxLog(.app)
 
@@ -108,6 +111,7 @@ public actor GroupCallManager {
     system: any GroupCallSystem, isLinked: @escaping @Sendable () async -> Bool,
     leavesTor: @escaping @Sendable () -> Bool,
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
+    takeRing: @escaping @Sendable (String) async -> UUID? = { _ in nil },
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.gate = gate
@@ -121,6 +125,7 @@ public actor GroupCallManager {
     self.isLinked = isLinked
     self.leavesTor = leavesTor
     self.holdSession = holdSession
+    self.takeRing = takeRing
     self.nowMs = nowMs
   }
 
@@ -168,12 +173,12 @@ public actor GroupCallManager {
       callId: GroupCallId.make(), groupId: groupId, starterDid: context.ourDid, secret: secret,
       video: video, startedAt: nowMs(), endedAt: nil, own: true)
     opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
-    return await begin(call, context: context, video: video)
+    return await begin(call, context: context, camera: video)
   }
 
   /// Joins the live call `callId` of a group. A join that answers a ring takes over its system call
   /// once it is `.started`, and from then on ends it; any other entry leaves that call to the
-  /// caller.
+  /// caller. A join made in the chat while the call rings here goes on under that system call too.
   public func join(callId: String, warned: Bool, ring: GroupCallRingAnswer? = nil) async
     -> GroupCallEntry
   {
@@ -186,8 +191,12 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive,
       let context = await context(call.groupId)
     else { return .failed(.gone) }
-    if let system = ring?.system, endedEarly.contains(system) { return .replaced }
-    return await begin(call, context: context, video: call.video, ring: ring)
+    var system = ring?.system
+    if ring == nil { system = await takeRing(callId) }
+    if let system, endedEarly.contains(system) { return .replaced }
+    // An answer never turns the camera on, as in a one-to-one call
+    return await begin(
+      call, context: context, camera: call.video && ring == nil, answering: system)
   }
 
   public func hangUp() async {
@@ -277,7 +286,7 @@ public actor GroupCallManager {
   // MARK: - Run
 
   private func begin(
-    _ call: GroupCall, context: GroupCallContext, video: Bool, ring: GroupCallRingAnswer? = nil
+    _ call: GroupCall, context: GroupCallContext, camera: Bool, answering system: UUID? = nil
   ) async -> GroupCallEntry {
     guard let secret = call.secret else { return .failed(.gone) }
     let ownPid = GroupCallPid.make(secret: secret, groupDid: context.ourDid)
@@ -293,10 +302,10 @@ public actor GroupCallManager {
       callId: call.callId, groupId: call.groupId, members: Self.memberViews(context))
     let media = makeMedia()
     self.call = call
-    self.video = video
-    let uuid = ring?.system ?? UUID()
+    video = call.video
+    let uuid = system ?? UUID()
     self.uuid = uuid
-    isAnsweredRing = ring?.system != nil
+    isAnsweredRing = system != nil
     self.media = media
     gate.hold(secret: secret)
     holdSession(true)
@@ -304,8 +313,7 @@ public actor GroupCallManager {
       media: media, channel: makeChannel(context.ourDid), secret: secret, callId: call.callId,
       ownPid: ownPid, roster: context.members.keys.filter { $0 != context.ourDid },
       provenChanged: { [weak self] proven in await self?.provenChanged(proven) })
-    // An answer never turns the camera on, as in a one-to-one call
-    let effects = machine.handle(.join(camera: video && ring == nil))
+    let effects = machine.handle(.join(camera: camera))
     if mutedEarly.contains(uuid) { _ = machine.handle(.setMuted(true)) }
     self.machine = machine
     publish(machine.state)

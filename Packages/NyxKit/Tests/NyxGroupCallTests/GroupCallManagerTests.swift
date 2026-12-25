@@ -28,7 +28,8 @@ struct GroupCallManagerTests {
   private let flushRelease = AsyncStream.makeStream(of: Void.self)
 
   private func manager(
-    blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false
+    blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
+    ringing: UUID? = nil
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -59,6 +60,7 @@ struct GroupCallManagerTests {
       system: StubSystem(log: log, ended: ended), isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
+      takeRing: { $0 == "c" ? ringing : nil },
       nowMs: { Self.now })
     return (manager, media)
   }
@@ -193,6 +195,19 @@ struct GroupCallManagerTests {
     #expect(await !manager.isInCall)
     #expect(ended.withLock { $0.count } == 1)
     #expect(ended.withLock { $0 == [uuid] } == rang)
+  }
+
+  @Test("a join from the chat takes over the system call that rings, with the camera of its call")
+  func joinFromTheChatWhileItRings() async {
+    let uuid = UUID()
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall, ringing: uuid)
+
+    _ = await manager.join(callId: "c", warned: false)
+
+    #expect(log.withLock { !$0.contains("reportStarted") })
+    #expect(await manager.controls?.camera == true)
+    await manager.hangUp()
+    #expect(ended.withLock { $0 } == [uuid])
   }
 
   @Test("a call keeps the session open from its join until its end is stored and sent")

@@ -140,6 +140,8 @@ public final class GroupCallRingModel {
   private let clearStray: @Sendable () async -> Void
   /// Whether a push's ring took the call, once that is decided.
   private let isTakenByPush: @Sendable (String) async -> Bool
+  /// Told of the model that follows the starts: the one a join made in the chat takes a ring from.
+  private let observed: @MainActor (GroupCallRingModel) -> Void
   private let busyWaitMs: Int64
   private var expiry: Task<Void, Never>?
   private var watch: Task<Void, Never>?
@@ -165,6 +167,7 @@ public final class GroupCallRingModel {
     notify: @escaping @Sendable (NotificationKind) -> Void = { _ in },
     clearStray: @escaping @Sendable () async -> Void = {},
     isTakenByPush: @escaping @Sendable (String) async -> Bool = { _ in false },
+    observed: @escaping @MainActor (GroupCallRingModel) -> Void = { _ in },
     busyWaitMs: Int64 = 2_000
   ) {
     self.incoming = incoming
@@ -185,10 +188,12 @@ public final class GroupCallRingModel {
     self.notify = notify
     self.clearStray = clearStray
     self.isTakenByPush = isTakenByPush
+    self.observed = observed
     self.busyWaitMs = busyWaitMs
   }
 
   public func observe() async {
+    observed(self)
     async let system: Void = observeSystem()
     async let ends: Void = observeEnds()
     async let joins: Void = observeJoins()
@@ -320,7 +325,7 @@ public final class GroupCallRingModel {
     for await event in ringSystem.events {
       switch event {
       case .answered(let uuid) where uuid == ringing:
-        await handOver(uuid, asksSystem: false)
+        await handOver(asksSystem: false)
       case .ended(let uuid) where uuid == ringing:
         ringing = nil
         dismiss()
@@ -350,16 +355,24 @@ public final class GroupCallRingModel {
 
   /// Joins the offered call. Under Medium and Maximum the join first asks for the IP warning
   /// (`ipWarningCallId`) and goes on with `confirmIpWarning(of:)`.
-  public func join() async { await handOver(ringing, asksSystem: true) }
+  public func join() async { await handOver(asksSystem: true) }
 
-  private func handOver(_ uuid: UUID?, asksSystem: Bool) async {
+  /// Gives the ring of `callId` to a join made in the chat, which ends its system call from then on.
+  func take(_ callId: String) -> UUID? {
+    guard offer?.callId == callId else { return nil }
     // Forgotten before the offer goes, so the ring's end is not reported with it
+    let uuid = ringing
     ringing = nil
+    dismiss()
+    return uuid
+  }
+
+  private func handOver(asksSystem: Bool) async {
     guard let callId = offer?.callId else { return }
     // The offer's hold goes with it, before the answer has taken its own
     holdSession(true)
     defer { holdSession(false) }
-    dismiss()
+    let uuid = take(callId)
     if asksSystem, let uuid { await ringSystem.answer(uuid) }
     await answers.answered(callId: callId, system: uuid)
   }

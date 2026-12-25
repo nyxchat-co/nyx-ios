@@ -13,7 +13,7 @@ struct GroupCallAnswerTests {
   private static let uuid = UUID()
 
   enum Then: Sendable {
-    case nothing, confirmed, cancelled, unanswered, callOver, endedOnTheSystem
+    case nothing, confirmed, cancelled, unanswered, callOver, endedOnTheSystem, takenByTheChat
   }
 
   struct Row: Sendable, CustomTestStringConvertible {
@@ -50,6 +50,9 @@ struct GroupCallAnswerTests {
     Row(
       testDescription: "ended on the system, which knows it", then: .endedOnTheSystem,
       log: ["join false"], notice: [false]),
+    Row(
+      testDescription: "joined in the chat", then: .takenByTheChat, log: ["join false"],
+      notice: [false]),
     Row(
       testDescription: "over before the question", isLive: false,
       log: ["join false", "end failed"], failure: .gone),
@@ -112,6 +115,7 @@ struct GroupCallAnswerTests {
     case .unanswered: timePasses.yield()
     case .callOver: await answer.callEnded("c")
     case .endedOnTheSystem: await answer.systemEnded(Self.uuid)
+    case .takenByTheChat: #expect(await answer.take("c") == Self.uuid)
     }
     await waitUntil {
       log.all.count >= row.log.count && notice.withLock { $0.count } >= row.notice.count

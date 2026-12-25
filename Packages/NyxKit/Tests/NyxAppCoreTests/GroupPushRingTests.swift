@@ -219,6 +219,20 @@ struct GroupPushRingTests {
     #expect(await !push.isEngaged)
   }
 
+  @Test("a join from the chat takes the ring over unended")
+  func takenByTheChat() async {
+    let record = Record()
+    let push = ring(record: record)
+    await push.received(delivery)
+
+    #expect(await push.take("other") == nil)
+    #expect(await push.take(Self.callId) == Self.uuid)
+
+    #expect(await !push.isEngaged)
+    #expect(record.all == ["ring true", "clear"])
+    #expect(record.holds.withLock { $0 } == 0)
+  }
+
   @Test("the app lock ends the ring and gives back its circuit")
   func appLockEnds() async {
     let record = Record()

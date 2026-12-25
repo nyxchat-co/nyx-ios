@@ -130,6 +130,15 @@ extension AppContainer {
     }
   }
 
+  /// The system call that rings for `callId`, answered now, or the one whose answer waits.
+  private func takeGroupRing(of callId: String) async -> UUID? {
+    if let answered = await groupCallAnswer.take(callId) { return answered }
+    var ringing = await groupPushRing.take(callId)
+    if ringing == nil { ringing = await groupRingEvents.model?.take(callId) }
+    if let ringing { await callKitSystem.requestAnswer(uuid: ringing) }
+    return ringing
+  }
+
   /// Takes "New message" off the screen when no chat has anything unread.
   func clearReadChatNotice() async {
     if (try? await session().conversationStore.getUnreadTotal()) == 0 {
@@ -189,7 +198,8 @@ extension AppContainer {
           try? await Task.sleep(for: .milliseconds(500))
         }
         return groupRingClaims.isClaimed(callId)
-      })
+      },
+      observed: { [events = groupRingEvents] in events.model = $0 })
   }
 
   /// The group call in progress and everything the screens ask of it.
@@ -233,7 +243,7 @@ extension AppContainer {
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
-        holdSession: holdSession)
+        holdSession: holdSession, takeRing: { [unowned self] in await takeGroupRing(of: $0) })
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }
@@ -332,6 +342,8 @@ struct SessionGroupCallOutbox: GroupCallOutbox {
 final class GroupRingEvents: Sendable {
   let stream: AsyncStream<GroupCallRingSystem.Event>
   let continuation: AsyncStream<GroupCallRingSystem.Event>.Continuation
+  /// The in-app ring that reads them.
+  @MainActor weak var model: GroupCallRingModel?
 
   init() {
     (stream, continuation) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)

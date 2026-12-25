@@ -164,6 +164,13 @@ actor GroupPushRing {
     }
   }
 
+  /// Gives the ring of `callId` to a join made in the chat, which ends its system call from then on.
+  func take(_ callId: String) async -> UUID? {
+    guard let ringing, ringing.call.callId == callId else { return nil }
+    await stop()
+    return ringing.uuid
+  }
+
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.
   func appLocked() async {
     if let pending, !pending.ended {

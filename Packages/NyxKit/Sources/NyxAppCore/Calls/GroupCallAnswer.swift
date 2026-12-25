@@ -111,6 +111,15 @@ actor GroupCallAnswer {
     if let system = held.system { await ports.end(system, .unanswered) }
   }
 
+  /// Gives the held answer of `callId` to a join made in the chat, with its system call.
+  func take(_ callId: String) -> UUID? {
+    guard heldCallId == callId else { return nil }
+    let system = current?.system
+    release()
+    current = nil
+    return system
+  }
+
   /// The call ended for the group. One that is being joined learns it from the store.
   func callEnded(_ callId: String) async {
     if heldCallId == callId { await cancel() }
