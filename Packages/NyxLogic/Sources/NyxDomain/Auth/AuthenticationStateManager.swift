@@ -384,6 +384,17 @@ public final class AuthenticationStateManager: Sendable {
     try await endSession(event: "logout")
   }
 
+  /// Called when the join of a linked device is given up. The join opened the session before its
+  /// code (`onSetupCompleted()`), so it ends as at a logout: the next setup makes new data keys and
+  /// an account of its own, and the push registration of this one would count for it. The setup
+  /// state goes last, since a session that is open without it cannot lock.
+  @MainActor
+  public func onSetupAbandoned() async {
+    // On a task of its own, so it throws only once the session has ended
+    try? await Task { try await onLogout() }.value
+    setupCompleted.value = false
+  }
+
   /// Stops the attachment transfers (`AttachmentTransferRepository.stopAtLogout()`,
   /// `docs/protocols/attachments.md`, "On the device"): the lock's cleanup stops them at the lock,
   /// and a logout is the other end of a session, so no chunk goes up and no row is written once it

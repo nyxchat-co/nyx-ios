@@ -113,7 +113,7 @@ public final class LinkJoinViewModel: BaseViewModel {
     renewal?.cancel()
     launchWithErrorHandling { [self] in
       await join.cancel()
-      setupCompletion.setSetupCompletedState(false)
+      await setupCompletion.onSetupAbandoned()
       sessionOpened = false
       flow.clear()
       events.send(.goWelcome)

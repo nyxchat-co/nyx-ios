@@ -60,6 +60,22 @@ extension AuthenticationStateManagerTests {
     #expect(!manager.isAuthenticated)
   }
 
+  @Test("should end the session of an abandoned join, lockable for as long as it is open")
+  func abandonedJoinEndsItsSession() async throws {
+    try await completeSetup(manager)
+    let wasLockable = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    manager.onAuthenticatedChange { [manager] isAuthenticated in
+      if !isAuthenticated { wasLockable.withLock { $0 = manager.isSetupCompleted } }
+    }
+
+    await manager.onSetupAbandoned()
+
+    #expect(wasLockable.withLock { $0 } == true)
+    #expect(!manager.isAuthenticated)
+    #expect(!manager.isSetupCompleted)
+    #expect(!keyGate.holdsKeys)
+  }
+
   @Test("should lock and close a session only once")
   func locksOnce() async throws {
     try await signIn()
