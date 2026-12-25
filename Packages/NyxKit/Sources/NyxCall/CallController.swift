@@ -814,9 +814,9 @@ public actor CallController {
         }
         await self.endWork()
       }
-    case .notifyMissed(let media):
+    case .notifyMissed(let media, let named):
       // A muted chat's missed call stays in the log only
-      let peer = machine.state.peer ?? lastPeer
+      let peer = named ?? lastPeer
       Task { [environment] in
         if await self.isMuted(peer) { return }
         await environment.notifyMissed(media: media)

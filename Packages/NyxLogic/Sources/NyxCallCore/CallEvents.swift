@@ -15,6 +15,8 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case ringDeadline
   /// The hold of an offer drained from the queue before it rings: 1.5 s.
   case offerHold
+  /// How long a waiting call can still be answered, as the ring deadline of a ringing one.
+  case waiting
   /// The wait for the first offer after AUTH: 15 s.
   case fetching
   /// ICE `disconnected` for 3 s.
@@ -125,8 +127,9 @@ public enum CallEffect: Sendable, Equatable {
   case cancelTimer(CallTimerID)
   case file(CallRecord)
   case markSeen(callID: String, ended: Bool)
-  /// A generic "Missed call" notification: it never names the caller, like a message's.
-  case notifyMissed(media: Set<CallMedia>)
+  /// A generic "Missed call" notification: it never names the caller, like a message's. `peer` is
+  /// only for the mute of its chat, nil for a ring that never got its offer.
+  case notifyMissed(media: Set<CallMedia>, peer: CallPeer?)
   /// The ring `id` a push woke is over, however it ended: the push state records it, so a cancel
   /// for it shows "Call ended" and the same push replayed rings nothing.
   case ringFinished(id: String)

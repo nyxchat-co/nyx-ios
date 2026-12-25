@@ -322,7 +322,7 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func endAndAnswerWaiting(_ now: Int64, _ fx: inout [CallEffect]) {
-    guard let waiting = waitingHeld, state.isEngaged || state.phase == .offered else { return }
+    guard state.isEngaged || state.phase == .offered, let waiting = takeWaiting(&fx) else { return }
     hangUp(now, &fx)
     reset()
     ring(waiting, &fx)
@@ -330,9 +330,7 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func declineWaiting(_ fx: inout [CallEffect]) {
-    guard let waiting = waitingHeld else { return }
-    waitingHeld = nil
-    state.waiting = nil
+    guard let waiting = takeWaiting(&fx) else { return }
     if sessionUsable {
       let signal = CallSignal(callId: waiting.signal.callId, seq: 1, payload: .end(.declined))
       fx.append(.send(token: mintToken(), peer: waiting.peer, signal: signal))
@@ -487,6 +485,8 @@ public struct CallMachine: Sendable {
       end(.missed, reason: nil, send: nil, now, &fx, notify: true)
     case (.offerHold, _):
       releaseHold(now, &fx)
+    case (.waiting, _):
+      if let waiting = takeWaiting(&fx) { missed(waiting, now, &fx) }
     case (.fetching, .fetching):
       end(.missed, reason: nil, send: nil, now, &fx, notify: false)
     case (.disconnected, .active):
@@ -800,7 +800,7 @@ public struct CallMachine: Sendable {
     seen[offer.signal.callId] = true
     store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
     store(file(offer, outcome), &fx)
-    if notify { fx.append(.notifyMissed(media: offer.media)) }
+    if notify { fx.append(.notifyMissed(media: offer.media, peer: offer.peer)) }
   }
 
   private mutating func adopt(_ offer: Held) {
@@ -833,6 +833,16 @@ public struct CallMachine: Sendable {
     state.waiting = WaitingCall(callID: offer.signal.callId, peer: offer.peer, media: offer.media)
     seen[offer.signal.callId] = false
     store(.markSeen(callID: offer.signal.callId, ended: false), &fx)
+    fx.append(.startTimer(.waiting, afterMs: max(0, CallConstants.answerableAgeMs - offer.ageMs)))
+  }
+
+  /// Takes the waiting call out, for the caller to ring or to file.
+  private mutating func takeWaiting(_ fx: inout [CallEffect]) -> Held? {
+    guard let waiting = waitingHeld else { return nil }
+    waitingHeld = nil
+    state.waiting = nil
+    fx.append(.cancelTimer(.waiting))
+    return waiting
   }
 
   private mutating func glare(_ theirs: Held, _ now: Int64, _ fx: inout [CallEffect]) {
@@ -849,7 +859,10 @@ public struct CallMachine: Sendable {
     fx.append(contentsOf: teardownMedia(release: usernames))
     seen[ours] = true
     store(.markSeen(callID: ours, ended: true), &fx)
+    let (waiting, shownWaiting) = (waitingHeld, state.waiting)
     reset()
+    waitingHeld = waiting
+    state.waiting = shownWaiting
     adopt(theirs)
     state.media = chosen.union(theirs.media.intersection([.audio]))
     seen[theirs.signal.callId] = false
@@ -878,11 +891,12 @@ public struct CallMachine: Sendable {
     }
     guard callID == state.callID else {
       // Not our call. An end for another call is remembered as ended, so a late offer with that
-      // id never rings; one for the waiting call withdraws it.
-      if case .end = signal.payload {
-        if callID == waitingHeld?.signal.callId {
-          waitingHeld = nil
-          state.waiting = nil
+      // id never rings; one for the waiting call withdraws it, missed unless another device of
+      // ours took it.
+      if case .end(let reason) = signal.payload {
+        if let held = waitingHeld, callID == held.signal.callId {
+          guard peer.peerDid == held.peer.peerDid, let waiting = takeWaiting(&fx) else { return }
+          if reason != .elsewhere { missed(waiting, now, &fx) }
         }
         if seen[callID] != true {
           seen[callID] = true
@@ -1146,12 +1160,12 @@ public struct CallMachine: Sendable {
     if !sessionUsable || callID == nil, finalOutcome == .declined || finalOutcome == .missed {
       remember(finalOutcome, atMs: now)
     }
-    if finalOutcome == .missed, notify { fx.append(.notifyMissed(media: media)) }
+    if finalOutcome == .missed, notify { fx.append(.notifyMissed(media: media, peer: peer)) }
+    if let waiting = takeWaiting(&fx) { missed(waiting, now, &fx) }
 
     state.phase = .ended
     state.outcome = finalOutcome
     state.endReason = reason
-    state.waiting = nil
     clearCallContext()
   }
 
@@ -1159,7 +1173,7 @@ public struct CallMachine: Sendable {
     seen[offer.signal.callId] = true
     store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
     store(file(offer, .missed), &fx)
-    fx.append(.notifyMissed(media: offer.media))
+    fx.append(.notifyMissed(media: offer.media, peer: offer.peer))
   }
 
   private func file(_ offer: Held, _ outcome: CallOutcome) -> CallEffect {
