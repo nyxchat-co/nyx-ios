@@ -230,7 +230,7 @@ private struct AppRootContent: View {
     .overlay {
       if let callId = groupRing.ipWarningCallId {
         GroupConfirmationModal(
-          texts: .callIp,
+          texts: .callIpAnswer,
           onConfirm: { Task { await groupRing.confirmIpWarning(of: callId) } },
           onDismiss: { groupRing.cancelIpWarning() }
         )

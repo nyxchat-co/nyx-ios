@@ -5,6 +5,8 @@ import NyxL10n
 enum GroupCallRequest: Equatable {
   case start(video: Bool)
   case join(callId: String)
+
+  var isJoin: Bool { if case .join = self { true } else { false } }
 }
 
 /// What a group chat's menu offers for calls: nothing, or the voice and video entries, which join

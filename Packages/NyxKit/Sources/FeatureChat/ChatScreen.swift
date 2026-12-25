@@ -1085,7 +1085,7 @@ public struct ChatScreen: View {
 
     if let request = ipGroupCall {
       GroupConfirmationModal(
-        texts: .callIp,
+        texts: request.isJoin ? .callIpAnswer : .callIp,
         onConfirm: {
           ipGroupCall = nil
           requestGroupCall(request, warned: true)
