@@ -154,11 +154,14 @@ struct GroupCallScreenTests {
 
     let entry = await model.join()
     #expect(entry == .needsIpWarning)
-    #expect(model.asksIpWarning)
+    #expect(model.ipWarningCallId == "c")
     #expect(facade.joins == [false])
 
-    await model.confirmIpWarning()
-    #expect(!model.asksIpWarning)
+    await model.confirmIpWarning(of: "other")
+    #expect(facade.joins == [false])
+
+    await model.confirmIpWarning(of: "c")
+    #expect(model.ipWarningCallId == nil)
     #expect(facade.joins == [false, true])
   }
 
@@ -183,6 +186,8 @@ struct GroupCallScreenTests {
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
     continuation.finish()
     await model.observe()
+    // The join runs on a task of its own
+    for _ in 0..<1_000 where answered && facade.joins.isEmpty { await Task.yield() }
 
     #expect(rung.count == 1)
     #expect(model.offer == nil)
@@ -227,9 +232,9 @@ struct GroupCallScreenTests {
     _ = await model.join()
 
     model.cancelIpWarning()
-    await model.confirmIpWarning()
+    await model.confirmIpWarning(of: "c")
 
-    #expect(!model.asksIpWarning)
+    #expect(model.ipWarningCallId == nil)
     #expect(facade.joins == [false])
   }
 }

@@ -14,6 +14,21 @@ final class GroupCallHiddenCalls: Sendable {
   func hide(_ callId: String) { state.withLock { _ = $0.insert(callId) } }
 }
 
+/// The starts and joins asked for, in order: one whose question is answered after a newer one was
+/// asked for does not go on.
+final class GroupCallRequests: Sendable {
+  private let last = OSAllocatedUnfairLock(initialState: 0)
+
+  func next() -> Int {
+    last.withLock {
+      $0 += 1
+      return $0
+    }
+  }
+
+  func isLast(_ request: Int) -> Bool { last.withLock { $0 == request } }
+}
+
 /// `GroupCallsFacade` over the group call manager and the session's group call table.
 struct GroupCallsService: GroupCallsFacade {
   let manager: GroupCallManager
@@ -22,6 +37,7 @@ struct GroupCallsService: GroupCallsFacade {
   let nowMs: @Sendable () -> Int64
   var microphone: @Sendable () async -> Bool = { true }
   var hidden = GroupCallHiddenCalls()
+  var requests = GroupCallRequests()
 
   func observeState() -> AsyncStream<GroupCallState> {
     let (stream, continuation) = AsyncStream.makeStream(of: GroupCallState.self)
@@ -162,6 +178,7 @@ struct GroupCallsService: GroupCallsFacade {
   /// call while one is on, whichever entry asked.
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     guard offered() else { return .failed(.unavailable) }
+    let request = requests.next()
     guard await worksHere() else { return .failed(.mainDeviceOnly) }
     // Before the look for an open call: somebody may start one while the question is open
     if await manager.engagedCall(groupId: groupId) == nil, await !microphone() {
@@ -169,11 +186,13 @@ struct GroupCallsService: GroupCallsFacade {
     }
     if let open = await openCall(groupId: groupId) {
       if await manager.isIn(callId: open) { return .started(callId: open) }
-      return await join(callId: open, warned: warned)
+      guard requests.isLast(request) else { return .replaced }
+      return await manager.join(callId: open, warned: warned)
     }
     // A refused camera starts the call with audio only
     var camera = false
     if video { camera = await CallCameraAccess.granted() }
+    guard requests.isLast(request) else { return .replaced }
     return await manager.start(groupId: groupId, video: camera, warned: warned)
   }
 
@@ -208,7 +227,9 @@ struct GroupCallsService: GroupCallsFacade {
 
   func join(callId: String, warned: Bool) async -> GroupCallEntry {
     guard offered() else { return .failed(.unavailable) }
+    let request = requests.next()
     guard await microphone() else { return .microphoneRefused }
+    guard requests.isLast(request) else { return .replaced }
     return await manager.join(callId: callId, warned: warned)
   }
 

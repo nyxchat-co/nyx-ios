@@ -231,7 +231,7 @@ struct GroupCallRingWatchModelTests {
 
     await model.observe()
 
-    #expect(model.asksIpWarning == asks)
+    #expect((model.ipWarningCallId == "c") == asks)
     model.cancelIpWarning()
   }
 }

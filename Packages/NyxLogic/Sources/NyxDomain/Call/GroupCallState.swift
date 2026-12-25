@@ -95,6 +95,8 @@ public enum GroupCallEntry: Sendable, Equatable {
   case needsIpWarning
   /// The microphone is refused, which the app has said.
   case microphoneRefused
+  /// Another start or join was asked for while this one's question was open, and goes on instead.
+  case replaced
   case failed(GroupCallFailure)
 }
 

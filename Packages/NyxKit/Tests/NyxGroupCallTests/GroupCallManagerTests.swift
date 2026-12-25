@@ -18,6 +18,7 @@ struct GroupCallManagerTests {
     """
 
   private let log = OSAllocatedUnfairLock(initialState: [String]())
+  private let isTor = OSAllocatedUnfairLock(initialState: false)
   private let connectEntered = AsyncStream.makeStream(of: Void.self)
   private let connectRelease = AsyncStream.makeStream(of: Void.self)
   private let roster = AsyncStream.makeStream(of: Set<String>.self)
@@ -26,6 +27,7 @@ struct GroupCallManagerTests {
 
   private func manager(blockConnect: Bool, linked: Bool = false) -> (GroupCallManager, StubMedia) {
     let log = log
+    let isTor = isTor
     let media = StubMedia(
       log: log, entered: connectEntered.continuation,
       release: blockConnect ? connectRelease.stream : nil)
@@ -49,7 +51,7 @@ struct GroupCallManagerTests {
           ])
       },
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
-      system: StubSystem(log: log), isLinked: { linked }, leavesTor: { false },
+      system: StubSystem(log: log), isLinked: { linked }, leavesTor: { isTor.withLock { $0 } },
       nowMs: { Self.now })
     return (manager, media)
   }
@@ -124,6 +126,42 @@ struct GroupCallManagerTests {
     }
 
     #expect(log.withLock { $0.contains("lookup \(other)") } == yields)
+  }
+
+  @Test(
+    "a call goes on once the route is Tor only with its IP warning accepted",
+    arguments: [true, false])
+  func routeChanged(warned: Bool) async {
+    let (manager, _) = manager(blockConnect: false)
+    _ = await manager.start(groupId: "g", video: false, warned: warned)
+    #expect(await manager.isInCall)
+
+    isTor.withLock { $0 = true }
+    await manager.routeChanged()
+
+    #expect(await manager.isInCall == warned)
+    await manager.hangUp()
+  }
+
+  @Test("an accepted IP warning is for the call it was shown for, not for the lower one")
+  func warningStaysWithItsCall() async {
+    let (manager, _) = manager(blockConnect: false)
+    _ = await manager.start(groupId: "g", video: false, warned: true)
+    #expect(await manager.isInCall)
+    isTor.withLock { $0 = true }
+    let lower = "00000000-0000-4000-8000-000000000000"
+
+    rows.continuation.yield([
+      GroupCall(
+        callId: lower, groupId: "g", starterDid: "did:a",
+        secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
+        startedAt: Self.now, endedAt: nil, own: false)
+    ])
+    for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
+    #expect(await !manager.isInCall)
+    try? await Task.sleep(for: .milliseconds(50))
+
+    #expect(!log.withLock { $0.contains("lookup \(lower)") })
   }
 
   @Test("our own removal from the group ends the call and announces nothing")

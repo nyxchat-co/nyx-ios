@@ -108,9 +108,8 @@ public final class GroupCallRingModel {
   }
 
   public private(set) var offer: Offer?
-  /// True while the IP warning of Medium and Maximum waits for an answer to a join.
-  public private(set) var asksIpWarning = false
-  private var held: Offer?
+  /// The call whose join waits for an answer to the IP warning of Medium and Maximum, if any.
+  public private(set) var ipWarningCallId: String?
   /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
   /// it, and it does not ring then.
   private var checking: String?
@@ -242,11 +241,10 @@ public final class GroupCallRingModel {
     for await warning in pushWarnings {
       let left = Self.pushWarningMs - (nowMs() - warning.at)
       guard left > 0 else { continue }
-      held = Offer(callId: warning.callId, groupName: "")
-      asksIpWarning = true
+      ipWarningCallId = warning.callId
       Task { [weak self] in
         try? await Task.sleep(for: .milliseconds(left))
-        if self?.held?.callId == warning.callId { self?.cancelIpWarning() }
+        if self?.ipWarningCallId == warning.callId { self?.cancelIpWarning() }
       }
     }
   }
@@ -273,7 +271,8 @@ public final class GroupCallRingModel {
     for await event in ringSystem.events {
       switch event {
       case .answered(let uuid) where uuid == ringing:
-        _ = await join()
+        // The join may ask for the microphone, and a later call may ring and end meanwhile
+        if let offer = takeOffer() { Task { await enter(offer, warned: false) } }
       case .ended(let uuid) where uuid == ringing:
         ringing = nil
         dismiss()
@@ -297,32 +296,35 @@ public final class GroupCallRingModel {
   }
 
   /// Joins the offered call. Under Medium and Maximum the join first asks for the IP warning
-  /// (`asksIpWarning`) and goes on with `confirmIpWarning`.
+  /// (`ipWarningCallId`) and goes on with `confirmIpWarning(of:)`.
   @discardableResult
   public func join(warned: Bool = false) async -> GroupCallEntry? {
-    guard let offer else { return nil }
-    self.offer = nil
-    expiry?.cancel()
-    stopWatching()
-    stopRinging()
+    guard let offer = takeOffer() else { return nil }
+    return await enter(offer, warned: warned)
+  }
+
+  private func takeOffer() -> Offer? {
+    let taken = offer
+    if taken != nil { dismiss() }
+    return taken
+  }
+
+  @discardableResult
+  private func enter(_ offer: Offer, warned: Bool) async -> GroupCallEntry {
     let entry = await facade.join(callId: offer.callId, warned: warned)
-    if entry == .needsIpWarning {
-      held = offer
-      asksIpWarning = true
-    }
+    if entry == .needsIpWarning { ipWarningCallId = offer.callId }
     return entry
   }
 
-  public func confirmIpWarning() async {
-    asksIpWarning = false
-    guard let call = held else { return }
-    held = nil
-    _ = await facade.join(callId: call.callId, warned: true)
+  /// The person accepted the IP warning that was shown for `callId`, and for no other call.
+  public func confirmIpWarning(of callId: String) async {
+    guard ipWarningCallId == callId else { return }
+    ipWarningCallId = nil
+    _ = await facade.join(callId: callId, warned: true)
   }
 
   public func cancelIpWarning() {
-    asksIpWarning = false
-    held = nil
+    ipWarningCallId = nil
   }
 
   public func dismiss() {

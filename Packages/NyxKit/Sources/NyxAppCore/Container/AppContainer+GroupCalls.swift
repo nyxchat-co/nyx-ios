@@ -182,6 +182,9 @@ extension AppContainer {
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
+      Task { [routes = mediatorRouteRepository] in
+        for await _ in routes.torForAll() { await manager.routeChanged() }
+      }
       let controller = callController
       let ring = groupRingEvents
       Task {

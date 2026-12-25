@@ -226,11 +226,13 @@ private struct AppRootContent: View {
       }
     }
     .overlay {
-      if groupRing.asksIpWarning {
+      if let callId = groupRing.ipWarningCallId {
         GroupConfirmationModal(
           texts: .callIp,
-          onConfirm: { Task { await groupRing.confirmIpWarning() } },
-          onDismiss: { groupRing.cancelIpWarning() })
+          onConfirm: { Task { await groupRing.confirmIpWarning(of: callId) } },
+          onDismiss: { groupRing.cancelIpWarning() }
+        )
+        .id(callId)
       }
     }
     .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)

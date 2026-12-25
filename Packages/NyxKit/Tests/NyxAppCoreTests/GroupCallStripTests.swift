@@ -6,6 +6,45 @@ import Testing
 
 @testable import NyxAppCore
 
+/// Two joins with the microphone's question open.
+@MainActor
+struct GroupCallRequestTests {
+  @Test("of two joins that wait for the microphone, the later one goes on")
+  func laterJoinGoesOn() async throws {
+    let harness = try ContainerHarness()
+    let (question, reply) = AsyncStream.makeStream(of: Void.self)
+    let (asked, asks) = AsyncStream.makeStream(of: Void.self)
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager, store: { NoGroupCalls() }, offered: { true },
+      nowMs: { 0 },
+      microphone: {
+        asks.yield()
+        for await _ in question { break }
+        return true
+      })
+    var questions = asked.makeAsyncIterator()
+
+    let first = Task { await service.join(callId: "a", warned: true) }
+    await questions.next()
+    let second = Task { await service.join(callId: "b", warned: true) }
+    await questions.next()
+    reply.finish()
+
+    #expect(await first.value == .replaced)
+    // The manager was asked for it, and knows no such call
+    #expect(await second.value == .failed(.gone))
+  }
+}
+
+private struct NoGroupCalls: GroupCallStore {
+  func insertIfAbsent(_ call: GroupCall) async throws -> Bool { false }
+  func call(callId: String) async throws -> GroupCall? { nil }
+  func live(groupId: String) async throws -> [GroupCall] { [] }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { AsyncStream { $0.finish() } }
+  func end(callId: String, at: Int64) async throws -> Bool { false }
+  func expire(startedBefore before: Int64, at: Int64) async throws {}
+}
+
 /// Whether the chat shows "Group call in progress", and when it asks again: the room says, not
 /// the start.
 struct GroupCallStripTests {

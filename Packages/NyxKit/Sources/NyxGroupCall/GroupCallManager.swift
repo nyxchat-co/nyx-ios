@@ -178,6 +178,13 @@ public actor GroupCallManager {
     await handle(.hangUp)
   }
 
+  /// The route of the account moved: at a level whose route is Tor a call lasts only with its IP
+  /// warning accepted.
+  public func routeChanged() async {
+    guard isInCall, !Self.mayLeaveTor(leavesTor: leavesTor(), warned: ipWarned) else { return }
+    await handle(.hangUp)
+  }
+
   /// Whether this device is in `callId` now.
   public func isIn(callId: String) -> Bool { isInCall && call?.callId == callId }
 
@@ -367,10 +374,10 @@ public actor GroupCallManager {
     guard let call, call.own, isInCall, remoteCount == 0,
       nowMs() - call.startedAt < Self.yieldWindowMs
     else { return false }
-    let warned = ipWarned
     await handle(.hangUp)
-    // The hang-up cancelled the watcher this runs in; the join must not inherit that
-    Task { _ = await join(callId: lower.callId, warned: warned) }
+    // The hang-up cancelled the watcher this runs in; the join must not inherit that.
+    // The IP warning was accepted for our call only: where it is needed, the strip joins this one
+    Task { _ = await join(callId: lower.callId, warned: false) }
     return true
   }
 
