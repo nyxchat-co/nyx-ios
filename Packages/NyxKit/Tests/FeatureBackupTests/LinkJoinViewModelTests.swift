@@ -60,13 +60,16 @@ struct LinkJoinViewModelTests {
     #expect(join.shown == 2)
   }
 
-  @Test("Cancel closes the session, and the next code opens it again")
+  @Test("Cancel closes the session once, and the next code opens it again")
   func cancelClosesTheSession() async {
     viewModel.start()
     #expect(await waitUntil { join.shown == 1 })
 
     viewModel.onCancelClicked()
+    viewModel.onCancelClicked()
     #expect(await waitUntil { setup.abandonedCount == 1 })
+    #expect(await advanceUntilIdle(viewModel, parkedJobs: 1))
+    #expect(setup.abandonedCount == 1)
 
     viewModel.showCode()
     #expect(await waitUntil { join.shown == 2 })
