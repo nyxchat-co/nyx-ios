@@ -97,7 +97,9 @@ public final class NaviaControlWire: ControlWire {
     } catch is CancellationError {
       throw CancellationError()
     } catch let nacked as MediatorNackedError {
-      guard nacked.code == .paymentRequired, mayPay else { return Self.result(of: nacked.code) }
+      guard nacked.code == .paymentRequired else { return Self.result(of: nacked.code) }
+      // Refused although a token was just paid: the try counts, so that not every pass pays again
+      guard mayPay else { return .unconfirmed }
       // The row stays for the next pass: no token now may be a token after the next batch, and
       // a frame is never dropped for want of one
       guard let payFunding, !frame.payRequired.isEmpty else { return .unpaid }

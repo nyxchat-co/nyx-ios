@@ -42,13 +42,15 @@ struct NaviaControlWirePaymentTests {
     #expect(asked.count == 1)
   }
 
-  @Test("a token that pays, or funding that is out of reach, does not ask for the paywall")
+  @Test(
+    "funding out of reach holds the row, and a refusal after a token was paid counts as a try; neither asks for the paywall"
+  )
   func otherFundingResultsStaySilent() async throws {
     let asked = AskedCounter()
     funding.script(.unavailable)
     #expect(try await send { asked.bump() } == .held)
     funding.script(.funded, .funded)
-    #expect(try await send { asked.bump() } == .unpaid)
+    #expect(try await send { asked.bump() } == .unconfirmed)
 
     #expect(asked.count == 0)
   }
