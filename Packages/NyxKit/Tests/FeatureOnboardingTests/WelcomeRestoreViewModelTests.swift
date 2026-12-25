@@ -71,6 +71,23 @@ struct WelcomeRestoreViewModelTests {
     #expect(flow.mode == .fromFile)
   }
 
+  @Test("over a key vault that cannot be checked no restore starts and nothing is remembered")
+  func undecidedCheckStartsNoRestore() async {
+    startDestination.stub(
+      GetStartDestinationUseCase.Result(destination: .undecided, checkFailed: true))
+
+    viewModel.onModeChosen(.fromFile)
+    #expect(await NyxTestSupport.advanceUntilIdle(viewModel))
+
+    #expect(flow.mode == nil)
+    #expect(viewModel.error != nil)
+    // The next choice checks again, and its destination is the first one sent
+    startDestination.stub(GetStartDestinationUseCase.Result(destination: .login))
+    var destinations = viewModel.destinations.stream.makeAsyncIterator()
+    viewModel.onModeChosen(.fromFile)
+    #expect(await destinations.next() == .login)
+  }
+
   @Test("a failed restore leaves its notice until it is dismissed")
   func noticeStaysUntilDismissed() async {
     viewModel.onAppear()

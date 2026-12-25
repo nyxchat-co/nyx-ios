@@ -470,7 +470,7 @@ public final class AppContainer: Sendable {
         resumeParked: { [unowned self] in await resumeParkedSession() },
         getAppLockTimeoutUseCase: GetAppLockTimeoutUseCase(securityRepository: securityRepository),
         backgroundStore: platform.appLockBackgroundStore,
-        backgroundTime: UIKitAppLockBackgroundTime(), protectedData: UIKitProtectedData(),
+        backgroundTime: UIKitAppLockBackgroundTime(), protectedData: platform.protectedData,
         receipts: deliveredReceipts, workHold: backupWorkHold)
     }
   }

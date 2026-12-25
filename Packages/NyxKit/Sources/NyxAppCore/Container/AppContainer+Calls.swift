@@ -234,8 +234,7 @@ extension AppContainer {
       Task {
         for await now in usableChanges { await controller.handle(.sessionUsable(now)) }
       }
-      Task { @MainActor in
-        let protectedData = UIKitProtectedData()
+      Task { @MainActor [protectedData = platform.protectedData] in
         apply(nil, nil, protectedData.isAvailable)
         protectedData.observe { apply(nil, nil, $0) }
       }

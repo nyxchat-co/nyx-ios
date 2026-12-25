@@ -53,6 +53,8 @@ public struct AppPlatform: Sendable {
   public var livenessLifecycle: any AppLifecycleSource
   /// Where the app lock keeps the time of the last trip to the background across processes.
   public var appLockBackgroundStore: any AppLockBackgroundStore
+  /// Whether the device is unlocked, for the start check, the app lock and the calls' generic ring.
+  public var protectedData: any ProtectedDataSource
   /// Whether the app is in the foreground, and each return to it: one for the process.
   public var visibility: any AppVisibility
   /// The long side of the device's screen in pixels: the size an attachment image is decoded to
@@ -78,6 +80,7 @@ public struct AppPlatform: Sendable {
     processLifecycle: any ProcessLifecycle,
     livenessLifecycle: any AppLifecycleSource,
     appLockBackgroundStore: any AppLockBackgroundStore,
+    protectedData: any ProtectedDataSource,
     visibility: any AppVisibility,
     displayLongSide: Int,
     remoteNotificationRegistration:
@@ -98,6 +101,7 @@ public struct AppPlatform: Sendable {
     self.processLifecycle = processLifecycle
     self.livenessLifecycle = livenessLifecycle
     self.appLockBackgroundStore = appLockBackgroundStore
+    self.protectedData = protectedData
     self.visibility = visibility
     self.displayLongSide = displayLongSide
     self.remoteNotificationRegistration = remoteNotificationRegistration
@@ -150,6 +154,7 @@ public struct AppPlatform: Sendable {
       processLifecycle: ApplicationProcessLifecycle(),
       livenessLifecycle: ApplicationLifecycleSource(),
       appLockBackgroundStore: FileAppLockBackgroundStore(directory: applicationSupport),
+      protectedData: UIKitProtectedData(),
       visibility: AppForegroundStarts(),
       displayLongSide: Int(
         max(UIScreen.main.nativeBounds.width, UIScreen.main.nativeBounds.height)),

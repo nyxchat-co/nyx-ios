@@ -5960,6 +5960,13 @@ Each entry: what Android does, what iOS does instead, and why.
   (`LaunchIntents`). iOS saves nothing: the router lives as long as the process, the app declares
   no URL type, user activity or restoration, and a new process opens on the start destination,
   the PIN for a set-up install (`ProcessDeathRestoreTests`, `MainActivityRestoreWiringTests`).
+- **A launch on a locked phone.** A VoIP push or a background task launches the iOS app while the
+  setup flag and the vault cannot be read. `NavigationViewModel` decides no start destination then:
+  the check runs as the phone is unlocked, and a check that fails with a vault file on the device is
+  `StartDestination.undecided`, which opens nothing and is checked again at the unlock and at the
+  foreground. Welcome's "Set up" and "Restore" refuse to go on over such a vault too. Android reads
+  both after the first unlock, so its check has no third answer (`NavigationViewModelTests`,
+  `GetStartDestinationUseCaseTests`).
 - **Exit app.** Android's "Exit App" on the security warning finishes the activity, and "I
   understand" on the lockout modal ends the process. iOS gives an app no way to quit itself: the
   high-risk warning has no "Exit App" button (`onExitApp` is nil) and stays until the user leaves

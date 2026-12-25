@@ -55,13 +55,12 @@ public struct CompleteOnboardingUseCase: NoParamsUseCase {
 /// since onboarding there would set up a new PIN over the keys of every message on the device. A
 /// finished setup commits a vault that an interrupted setup left uncommitted, quietly.
 ///
-/// Any other failure falls back to `.welcome` with `Result.checkFailed` set and the error's
-/// message, if it had one, in `Result.error`; only cancellation is rethrown. The caller maps the
+/// Any other failure sets `Result.checkFailed`, with the error's message, if it had one, in
+/// `Result.error`: `.undecided` while a vault file is there, since a locked device refuses both the
+/// flag and the file, and `.welcome` without one. Only cancellation is rethrown. The caller maps the
 /// answer to a route.
 public struct GetStartDestinationUseCase: NoParamsUseCase {
   public struct Result: Sendable, Hashable {
-    /// Where to open; `.welcome` when `checkFailed`, unless a committed vault says the setup
-    /// finished.
     public var destination: StartDestination
     /// The failure's message for the UI. Nil on success, and also on a failure whose error
     /// carried no message, so `checkFailed` is the failure signal to branch on.
@@ -93,11 +92,8 @@ public struct GetStartDestinationUseCase: NoParamsUseCase {
       // A cancelled caller stops here; only genuine failures take the fallback below.
       throw cancellation
     } catch {
-      // Even when the check fails, a screen shows: the login when a committed vault says this
-      // device has a finished setup, the welcome screen otherwise.
-      let committed = try await hasCommittedVault()
       return Result(
-        destination: committed ? .login : .welcome, error: throwableMessage(error),
+        destination: try await destinationByVault(), error: throwableMessage(error),
         checkFailed: true)
     }
   }
@@ -108,21 +104,23 @@ public struct GetStartDestinationUseCase: NoParamsUseCase {
       try await commitQuietly()
       return Result(destination: .login)
     }
-    if try await hasCommittedVault() {
+    if try await pinProtector.hasCommittedVault() {
       return Result(destination: .login, checkFailed: true)
     }
     return Result(destination: .welcome)
   }
 
-  /// Whether a committed vault is there; a vault that cannot be read counts as none.
-  private func hasCommittedVault() async throws -> Bool {
+  /// Where a failed check leads by the vault alone. The file can be seen on a locked device, though
+  /// not read.
+  private func destinationByVault() async throws -> StartDestination {
     do {
-      return try await pinProtector.hasCommittedVault()
+      if try await pinProtector.hasCommittedVault() { return .login }
     } catch let cancellation as CancellationError {
       throw cancellation
     } catch {
-      return false
+      // A vault that cannot be read is still a vault
     }
+    return await pinProtector.hasVault() ? .undecided : .welcome
   }
 
   private func commitQuietly() async throws {

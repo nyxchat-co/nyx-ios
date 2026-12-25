@@ -20,6 +20,7 @@ struct ContainerHarness {
   let directory: URL
   let lifecycle = FakeProcessLifecycle()
   let backgroundStore = InMemoryAppLockBackgroundStore()
+  let protectedData = FakeProtectedData()
   let notificationCenter = QuietNotificationCenter()
   let remoteNotifications = UnregisteredRemoteNotifications()
   let platform: AppPlatform
@@ -49,6 +50,7 @@ struct ContainerHarness {
       processLifecycle: lifecycle,
       livenessLifecycle: ProcessLivenessLifecycle(lifecycle: lifecycle),
       appLockBackgroundStore: backgroundStore,
+      protectedData: protectedData,
       visibility: FakeAppVisibility(visible: true),
       displayLongSide: 2868,
       remoteNotificationRegistration: { [remoteNotifications] in remoteNotifications })
@@ -59,6 +61,22 @@ struct ContainerHarness {
       MediatorRouteStore.chosen()
     }
     Self.kept.append(container)
+  }
+}
+
+/// The device's protected data: a test locks and unlocks the device.
+@MainActor
+final class FakeProtectedData: ProtectedDataSource {
+  private(set) var isAvailable = true
+  private var observers: [@MainActor @Sendable (Bool) -> Void] = []
+
+  func observe(_ onChange: @escaping @MainActor @Sendable (Bool) -> Void) {
+    observers.append(onChange)
+  }
+
+  func change(available: Bool) {
+    isAvailable = available
+    for observer in observers { observer(available) }
   }
 }
 
