@@ -324,11 +324,11 @@ public final class ChatsViewModel: BaseViewModel {
   }
 
   /// The progress to show: the move onto mailboxes at Maximum and the move back below it, and only
-  /// while a chat is left to move.
+  /// while a chat is left to move whose contact may still follow.
   static func visibleMove(
     atMaximum: Bool, progress: MailboxMigrationProgress?
   ) -> MailboxMigrationProgress? {
-    progress?.shown(atMaximum: atMaximum)
+    progress?.shown(atMaximum: atMaximum)?.inStrip
   }
 
   /// A failure empties the contacts without copying them into the state, as on Android.

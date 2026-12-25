@@ -78462,6 +78462,89 @@
         }
       }
     },
+    "max_anonymity_progress_quiet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُنقل بقية المحادثات تلقائيًا. لا يلزمك فعل أي شيء."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die übrigen ziehen von selbst um. Du musst nichts tun."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The rest move on their own. You don't need to do anything."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los demás se trasladan solos. No tienes que hacer nada."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بقیه گفتگوها خودبه‌خود منتقل می‌شوند. لازم نیست کاری کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les autres sont déplacées automatiquement. Vous n'avez rien à faire."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le altre vengono spostate da sole. Non devi fare nulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "残りのチャットは自動で移行します。操作は必要ありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나머지 채팅은 자동으로 이동됩니다. 따로 할 일은 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As demais são movidas sozinhas. Você não precisa fazer nada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остальные чаты будут перенесены автоматически. Делать ничего не нужно."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostali se prebacuju sami. Ne morate ništa da radite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其余聊天会自动迁移，你无需任何操作。"
+          }
+        }
+      }
+    },
     "max_anonymity_progress_waiting" : {
       "extractionState" : "manual",
       "localizations" : {

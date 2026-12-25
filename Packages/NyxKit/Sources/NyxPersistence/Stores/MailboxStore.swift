@@ -658,14 +658,32 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  private static let quietMovePrefix = "quiet-move:"
+
+  /// Notes whether the contact of `conversation` did not follow its move. The note is a row of
+  /// `sync_revs`, which holds what only this device knows of a chat and which no backup carries.
+  public func setQuietMove(conversation: String, _ quiet: Bool) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: quiet
+          ? "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)"
+          : "DELETE FROM sync_revs WHERE key = ?",
+        arguments: [Self.quietMovePrefix + conversation])
+    }
+  }
+
   /// How many 1:1 chats there are, how many of them are on a mailbox, how many wait for the
-  /// contact to answer their move onto one and how many wait for it to answer their move back,
+  /// contact to answer their move onto one and how many wait for it to answer their move back, and
+  /// how many are left to move either way whose contact did not follow (those wait no more),
   /// read again as they change. A hidden chat is not counted: "0 of 5" beside a list of 3 would
   /// show that hidden chats exist. It moves with the rest all the same.
   public func observeProgress() -> AsyncThrowingStream<
-    (moved: Int, total: Int, waiting: Int, waitingBack: Int), any Error
+    (moved: Int, total: Int, waiting: Int, waitingBack: Int, quiet: Int, quietBack: Int), any Error
   > {
-    database.observe { db in
+    let quietMove = "'\(Self.quietMovePrefix)' || c.id IN (SELECT key FROM sync_revs)"
+    let onMailbox =
+      "EXISTS (SELECT 1 FROM mailboxes m WHERE m.conversation = c.id AND m.state = 'active' AND NOT \(Self.leaving))"
+    return database.observe { db in
       let row = try Row.fetchOne(
         db,
         sql: """
@@ -676,17 +694,27 @@ public struct MailboxStore: Sendable {
            AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS moved, \
           (SELECT COUNT(*) FROM mailboxes m JOIN conversations c ON c.id = m.conversation \
            WHERE m.state = 'pending' AND m.replaces IS NOT NULL AND m.rebind_sent_at > 0 \
+           AND NOT \(quietMove) \
            AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS waiting, \
           (SELECT COUNT(*) FROM mailboxes m JOIN conversations c ON c.id = m.conversation \
            WHERE m.state = 'active' AND m.moves_to IS NOT NULL AND m.rebind_sent_at > 0 \
-           AND m.confirmed_at = 0 \
-           AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS waitingBack
+           AND m.confirmed_at = 0 AND NOT \(quietMove) \
+           AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS waitingBack, \
+          (SELECT COUNT(*) FROM conversations c WHERE \(quietMove) AND NOT \(onMailbox) \
+           AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS quiet, \
+          (SELECT COUNT(*) FROM conversations c WHERE \(quietMove) AND \(onMailbox) \
+           AND c.type = 'DIRECT' AND c.status = 'ACTIVE' AND c.is_hidden = 0) AS quietBack
           """)
       let moved: Int = row?["moved"] ?? 0
       let total: Int = row?["total"] ?? 0
       let waiting: Int = row?["waiting"] ?? 0
       let waitingBack: Int = row?["waitingBack"] ?? 0
-      return (moved: moved, total: total, waiting: waiting, waitingBack: waitingBack)
+      let quiet: Int = row?["quiet"] ?? 0
+      let quietBack: Int = row?["quietBack"] ?? 0
+      return (
+        moved: moved, total: total, waiting: waiting, waitingBack: waitingBack, quiet: quiet,
+        quietBack: quietBack
+      )
     }
   }
 }

@@ -31,6 +31,16 @@ struct TorSettingsCopyTests {
     #expect(move.map(TorSettingsCopy.progressNote) == note)
   }
 
+  @Test("should count every chat, and say nothing of the contacts when only quiet chats are left")
+  func quietChatsStayCounted() {
+    let move = MailboxMigrationProgress(moved: 4, total: 5, quiet: 1).shown(atMaximum: true)
+
+    #expect(move.map(TorSettingsCopy.progress) == "4 of 5 chats moved")
+    #expect(
+      move.map(TorSettingsCopy.progressNote)
+        == "The rest move on their own. You don't need to do anything.")
+  }
+
   @Test(
     "should show the move back below Maximum with the chats that are off their mailbox",
     arguments: [

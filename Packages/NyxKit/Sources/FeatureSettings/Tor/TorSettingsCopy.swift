@@ -81,9 +81,11 @@ enum TorSettingsCopy {
   }
 
   /// Why the rest of the chats has not moved yet: a contact who has not answered, or the moves
-  /// still to come.
+  /// still to come. The chats that are tried on without an answer get a line that says nothing of
+  /// their contacts.
   static func progressNote(_ move: MailboxMigrationProgress) -> String {
     if move.waiting > 0 { return L10n.string(.maxAnonymityProgressWaiting) }
+    if move.onlyQuiet { return L10n.string(.maxAnonymityProgressQuiet) }
     return L10n.string(move.back ? .maxAnonymityProgressBackNext : .maxAnonymityProgressNext)
   }
 
