@@ -420,6 +420,7 @@ extension AppShell {
       sendInviteMessageUseCase: SendInviteMessageUseCase(inviteRepository: invites),
       takeInviteCodeUseCase: TakeInviteCodeUseCase(inviteRepository: invites),
       wordCode: WordCode(words: Bip39Wordlist.english),
+      unpaidCodes: app.unpaidCodeStore,
       generatePairwiseDidUseCase: GeneratePairwiseDidUseCase(
         naviaRepository: app.naviaRepository),
       getUserProfileUseCase: GetUserProfileUseCase(userRepository: app.userRepository),

@@ -970,6 +970,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var sent = 0
     var dropped = 0
     var held = false
+    /// The recipients nobody pays for: asked once in a pass, and their other rows wait without a
+    /// frame.
+    var unpaid = Set<String>()
   }
 
   /// Sends the `chat-delete` of `row`, from the DID it holds, to the peer and to each linked device
@@ -1000,7 +1003,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     for (did, key) in zip(targets, keys) {
       if state.withLock({ $0.chatDeletesDelivered.contains(key) }) { continue }
       let spent = state.withLock { $0.attempts[key] ?? 0 }
-      if spent >= Self.maxAttempts {
+      if spent >= Self.maxAttempts || tally.unpaid.contains(did) {
         waiting = true
         continue
       }
@@ -1027,6 +1030,10 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         state.withLock { $0.attempts[key] = spent }
         waiting = true
       case .unconfirmed:
+        waiting = true
+      case .unpaid:
+        state.withLock { $0.attempts[key] = spent }
+        tally.unpaid.insert(did)
         waiting = true
       case .held:
         state.withLock { $0.attempts[key] = spent }
@@ -1057,7 +1064,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
     let key = keyOf(row)
     let spent = state.withLock { $0.attempts[key] ?? 0 }
-    if spent >= Self.maxAttempts { return true }
+    if spent >= Self.maxAttempts || tally.unpaid.contains(row.recipientDid) { return true }
 
     guard let frame = try await frameFor(row) else {
       tally.dropped += try await drop(row)
@@ -1087,6 +1094,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       state.withLock { $0.attempts[key] = spent }
     case .unconfirmed:
       break
+    case .unpaid:
+      state.withLock { $0.attempts[key] = spent }
+      tally.unpaid.insert(row.recipientDid)
     case .held:
       state.withLock { $0.attempts[key] = spent }
       tally.held = true
@@ -1121,7 +1131,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         fresh.append(row)
       }
     }
-    if fresh.isEmpty { return true }
+    if fresh.isEmpty || tally.unpaid.contains(recipient) { return true }
     if state.withLock({ $0.attempts[key] ?? 0 }) >= Self.maxAttempts { return true }
 
     var party: Party?
@@ -1166,6 +1176,10 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         state.withLock { $0.attempts[key] = spent }
         return true
       case .unconfirmed:
+        return true
+      case .unpaid:
+        state.withLock { $0.attempts[key] = spent }
+        tally.unpaid.insert(recipient)
         return true
       case .held:
         state.withLock { $0.attempts[key] = spent }

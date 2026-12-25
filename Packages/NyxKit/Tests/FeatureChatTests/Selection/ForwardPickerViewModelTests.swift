@@ -14,6 +14,7 @@ import Testing
 struct ForwardPickerViewModelTests {
   private let messages = FakeMessageRepository()
   private let viewModel: ForwardPickerViewModel
+  private let forwarded = FakeForwardAttachmentRepository()
   private let access = FakeNotificationAccessRepository()
   private let rig = SelectionTestRig()
 
@@ -25,7 +26,7 @@ struct ForwardPickerViewModelTests {
       forward: ForwardMessagesUseCase(
         messageRepository: messages, groupRepository: FakeGroupRepository(),
         sendMessage: SendMessageUseCase(messageRepository: messages),
-        forwardAttachments: FakeForwardAttachmentRepository(),
+        forwardAttachments: forwarded,
         transfers: FakeAttachmentTransferRepository(),
         requestNotificationPermission: RequestNotificationPermissionUseCase(
           accessRepository: access,
@@ -220,6 +221,26 @@ struct ForwardPickerViewModelTests {
     #expect(!reported && !viewModel.state.sending)
     viewModel.toggle("a")
     #expect(viewModel.state.error == nil)
+  }
+
+  @Test("says to download an item that is not on the phone")
+  func refusedWithoutTheItem() async {
+    await load([Self.chat("source", "Source", .direct)])
+    messages.stub { stubs in
+      stubs.getConversationById = { _ in Self.chat("source", "Source", .direct) }
+      stubs.getMessage = { _ in
+        Message(
+          id: "photo", conversationId: "source", senderId: "did:me", content: "", timestamp: 1,
+          status: .sent, type: .image)
+      }
+    }
+    forwarded.stub { $0.isForwardable = { _ in false } }
+    viewModel.toggle("source")
+
+    viewModel.send(from: "source", messageIds: ["photo"], onSent: { _ in })
+
+    #expect(await waitUntil { viewModel.state.error != nil })
+    #expect(viewModel.state.error == .forwardRefusedNotHere)
   }
 
   @Test("keeps the picked ids, the query and the comment out of its text")

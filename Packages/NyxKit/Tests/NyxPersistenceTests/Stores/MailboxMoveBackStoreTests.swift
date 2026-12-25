@@ -111,6 +111,22 @@ struct MailboxMoveBackStoreTests {
     #expect(progress.waiting == 0)
   }
 
+  @Test("a chat whose contact did not follow counts where it is left, and waits no more")
+  func quietChatsAreCountedByDirection() async throws {
+    try await storage.conversations.insertConversation(chat("chat-2", ours: "did:peer:2.EzOur2"))
+    try await moveBack(answered: false)
+    for conversation in ["chat-1", "chat-2", "deleted"] {
+      try await store.setQuietMove(conversation: conversation, true)
+    }
+
+    let marked = try #require(try await first(store.observeProgress()))
+    #expect(marked.quiet == 1 && marked.quietBack == 1 && marked.waitingBack == 0)
+
+    try await store.setQuietMove(conversation: "chat-1", false)
+    let cleared = try #require(try await first(store.observeProgress()))
+    #expect(cleared.quiet == 1 && cleared.quietBack == 0 && cleared.waitingBack == 1)
+  }
+
   @Test("a hidden chat is in no count of the move back")
   func hiddenChatIsNotCounted() async throws {
     try await storage.conversations.insertConversation(

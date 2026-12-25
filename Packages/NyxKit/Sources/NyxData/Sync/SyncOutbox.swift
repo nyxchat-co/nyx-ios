@@ -596,7 +596,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       switch result {
       case .acked, .refused:
         try? await store.remove(ids: frame.ids)
-      case .noSession, .unconfirmed:
+      case .noSession, .unconfirmed, .unpaid:
         return .moveOn
       case .held:
         return .held

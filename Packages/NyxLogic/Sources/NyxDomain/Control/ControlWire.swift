@@ -25,6 +25,10 @@ public enum WireResult: Sendable, Hashable {
   /// row stays.
   case unconfirmed
 
+  /// The mediator wants the recipient paid for and no token does: the row waits, and only the
+  /// frames to this recipient wait with it.
+  case unpaid
+
   /// Nothing can be sent now (no connection, a rate limit, an update owed, the app locked): the
   /// pass stops and the row stays.
   case held

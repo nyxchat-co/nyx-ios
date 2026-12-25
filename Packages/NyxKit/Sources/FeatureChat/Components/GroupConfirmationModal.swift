@@ -17,9 +17,10 @@ public struct GroupConfirmationTexts: Hashable {
   }
 
   /// `LeaveGroupConfirmationContent`: "Leave this group?", Cancel and Leave.
-  static var leaveGroup: GroupConfirmationTexts {
+  static func leaveGroup(isCreator: Bool) -> GroupConfirmationTexts {
     GroupConfirmationTexts(
-      title: L10n.string(.groupLeaveConfirmTitle), body: L10n.string(.groupLeaveConfirmBody),
+      title: L10n.string(.groupLeaveConfirmTitle),
+      body: L10n.string(isCreator ? .groupLeaveConfirmBodyCreator : .groupLeaveConfirmBody),
       cancel: L10n.string(.groupLeaveConfirmCancel), confirm: L10n.string(.groupLeaveConfirmConfirm)
     )
   }

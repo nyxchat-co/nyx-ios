@@ -505,6 +505,7 @@ final class ScriptedControlWire: ControlWire {
   private struct State: Sendable {
     var sent: [Sent] = []
     var answer: WireResult = .acked
+    var unpaid: Set<String> = []
     var failure: (any Error)?
     var hook: (@Sendable () async -> Void)?
   }
@@ -517,6 +518,9 @@ final class ScriptedControlWire: ControlWire {
 
   func answer(_ result: WireResult) { state.withLock { $0.answer = result } }
 
+  /// Every frame to one of `recipients` is answered `.unpaid`, whatever the others get.
+  func leaveUnpaid(_ recipients: Set<String>) { state.withLock { $0.unpaid = recipients } }
+
   func failWith(_ error: (any Error)?) { state.withLock { $0.failure = error } }
 
   func onSend(_ hook: @escaping @Sendable () async -> Void) {
@@ -528,7 +532,7 @@ final class ScriptedControlWire: ControlWire {
       state.sent.append(Sent(envelope: envelope, from: from, to: to))
       let hook = state.hook
       state.hook = nil
-      return (state.answer, state.failure, hook)
+      return (state.unpaid.contains(to) ? WireResult.unpaid : state.answer, state.failure, hook)
     }
     await hook?()
     if let failure { throw failure }

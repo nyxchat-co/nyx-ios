@@ -212,7 +212,7 @@ struct ForwardMessagesUseCaseTests {
     forwarded.stub { $0.isForwardable = { _ in false } }
     #expect(
       await field(of: Refusal("not on device", ["photo"], [Self.direct], ""))
-        == ForwardMessagesUseCase.fieldMessages)
+        == ForwardMessagesUseCase.fieldItems)
   }
 
   @Test("keeps the ids and the comment out of its text form")

@@ -74,6 +74,9 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     case send, wait, drop
   }
 
+  /// The refusals that are about this moment and not about the contact.
+  private static let notNow: Set<NackCode> = [.rateLimited, .updateRequired, .unavailable]
+
   private static let tick: Duration = .seconds(15 * 60)
   private static let minimumSleep: Duration = .seconds(15)
 
@@ -483,6 +486,10 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// on the main socket first, each time, and nothing leaves while that fails; it is funded once a
   /// rebind was taken, and again when the contact answers.
   ///
+  /// A chat whose rebind the mediator refused, or that is asked again because nobody answered, is
+  /// noted as a quiet one: it is tried on and on, but it leaves the strip above the chat list
+  /// (`MailboxMigrationProgress.inStrip`).
+  ///
   /// - Returns: how many members the mediator took the rebind for.
   @discardableResult
   private func sendRebind(
@@ -490,6 +497,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   ) async throws -> Int {
     var acked = 0
     var unsure = false
+    var refused = false
     if move.isBack && move.row.confirmedAt == 0 {
       guard await openDid(move.new) else { return 0 }
     }
@@ -513,6 +521,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           unsure = true
         } else if case .failed = result {
           unsure = true
+        } else if case .nacked(let code, _) = result, !Self.notNow.contains(code) {
+          refused = true
         }
       } catch is CancellationError {
         throw CancellationError()
@@ -523,6 +533,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     if record, acked > 0 || unsure || peerDids.isEmpty {
       try await store.recordRebindSent(did: move.row.did, at: now())
       backupOutdated()
+    }
+    let again = move.row.rebindSentAt > 0
+    if !devicesToo, let conversation = move.row.conversation,
+      again || refused || acked > 0 || unsure
+    {
+      try await store.setQuietMove(conversation: conversation, again || refused)
     }
     return acked
   }
@@ -582,6 +598,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           try await conversationStore.updateParticipants(
             conversationId: conversationId, participants: chat.participants(movedTo: move.new))
           try await confirm(move, closeOldAt: now() + delay)
+          try await store.setQuietMove(conversation: conversationId, false)
           try await lists.moved(old: move.old, new: move.new)
           // The marks on the peer renew on the new link from now on: on the mailbox's, or on the
           // main socket after a move back

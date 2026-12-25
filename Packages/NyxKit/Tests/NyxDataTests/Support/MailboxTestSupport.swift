@@ -31,9 +31,12 @@ final class RecordingMailboxChannel: MailboxChannel {
     async throws -> AckResult
   {
     sent.withLock { $0.append(Rotation(mailboxDid: mailboxDid, oldDid: oldDid, to: to)) }
-    return refused.withLock { $0.contains(to) } ? .notConnected : .acked
+    if refused.withLock({ $0.contains(to) }) { return .notConnected }
+    return rotationAnswer.withLock { $0 }
   }
 
+  /// What `sendRotation` answers for a peer that is not in `refused`.
+  let rotationAnswer = OSAllocatedUnfairLock(initialState: AckResult.acked)
   /// The peers whose rotation the mediator does not take.
   let refused = OSAllocatedUnfairLock(initialState: Set<String>())
 

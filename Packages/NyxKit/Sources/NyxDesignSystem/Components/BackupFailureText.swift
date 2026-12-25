@@ -11,6 +11,7 @@ public enum BackupFailureText {
     case .corrupt: .backupErrorCorrupt
     case .newerSchema: .backupErrorNewer
     case .notFreshInstall: .backupErrorNotFresh
+    case .noSpace: .backupErrorNoSpace
     case .io: .backupErrorIo
     case .interrupted: .backupErrorInterrupted
     }
