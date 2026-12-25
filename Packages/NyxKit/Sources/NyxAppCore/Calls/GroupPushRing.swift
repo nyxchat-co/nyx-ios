@@ -23,7 +23,8 @@ final class GroupRingClaims: Sendable {
 /// (`GroupPushRingVerdict`). What the person does with the call during that wait is kept and
 /// carried out after it. Answer hands the system call to `GroupCallAnswer`, which joins under it,
 /// and Decline only stops this phone; the ring stops on the call's end, when the room is found
-/// empty (`GroupCallRingWatch`), when the app locks, and once the start is 45 s old. A call the
+/// empty (`GroupCallRingWatch`), when the app locks, and once the start is 45 s old. A park of the
+/// session is no lock: the ring holds the session open and goes on. A call the
 /// person answered while the app was locked is handed over as soon as the start is read, however
 /// long the PIN took.
 actor GroupPushRing {
@@ -49,6 +50,8 @@ actor GroupPushRing {
     let peek: @Sendable (GroupCall) async -> GroupCallPeek
     let holdRoute: @Sendable (GroupCall) async -> Void
     let releaseRoute: @Sendable (GroupCall) async -> Void
+    /// Keeps the session open while the ring is here: it reads the start and the end from it.
+    var holdSession: @Sendable (Bool) -> Void = { _ in }
     let nowMs: @Sendable () -> Int64
     var watchPeriodMs: @Sendable () -> Int64 = { GroupCallRingWatch.period() }
   }
@@ -67,9 +70,10 @@ actor GroupPushRing {
   private let log = NyxLog(.app)
   /// The calls of the deliveries being worked on, whose starts the in-app ring leaves alone.
   private var taking: [String] = []
-  private var pending: Pending?
-  private var ringing: (uuid: UUID, call: GroupCall)?
+  private var pending: Pending? { didSet { updateHold() } }
+  private var ringing: (uuid: UUID, call: GroupCall)? { didSet { updateHold() } }
   private var watch: Task<Void, Never>?
+  private var holdsSession = false
 
   init(ports: Ports) {
     self.ports = ports
@@ -118,16 +122,23 @@ actor GroupPushRing {
       ports.notify(.missedCall)
       return
     }
-    pending = nil
-    if taken.ended { return }
+    if taken.ended {
+      pending = nil
+      return
+    }
     if taken.answered {
+      // The hold goes with the ring, before the answer has taken its own
+      ports.holdSession(true)
+      pending = nil
       await ports.answered(call.callId, generic.uuid)
+      ports.holdSession(false)
       await ports.ring(generic.uuid, call.video)
       await ports.clearStray()
       return
     }
     await stop()
     ringing = (generic.uuid, call)
+    pending = nil
     await ports.ring(generic.uuid, call.video)
     await ports.clearStray()
     await ports.holdRoute(call)
@@ -143,8 +154,9 @@ actor GroupPushRing {
     case .end(let uuid) where uuid == pending?.uuid:
       pending?.ended = true
     case .answer(let uuid) where uuid == ringing?.uuid:
-      guard let call = await stop() else { return }
-      await ports.answered(call.callId, uuid)
+      ports.holdSession(true)
+      if let call = await stop() { await ports.answered(call.callId, uuid) }
+      ports.holdSession(false)
     case .end(let uuid) where uuid == ringing?.uuid:
       await stop()
     default:
@@ -163,6 +175,13 @@ actor GroupPushRing {
       await ports.end(uuid, .remoteEnded)
       ports.notify(.missedCall)
     }
+  }
+
+  private func updateHold() {
+    let holds = pending != nil || ringing != nil
+    guard holds != holdsSession else { return }
+    holdsSession = holds
+    ports.holdSession(holds)
   }
 
   private func refuse(_ uuid: UUID, _ verdict: GroupPushRingVerdict) async {

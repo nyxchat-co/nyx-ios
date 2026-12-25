@@ -67,22 +67,19 @@ extension AppContainer {
           showConfirmNeeded: {
             await CallConfirmNotice.show($0, title: L10n.string(.callConfirmNeeded))
           },
-          nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
+          holdSession: holdSession, nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
       // The lock gives a held answer up. A park does not: it comes with every longer stay behind
       // another app, and a return inside the lock deadline asks no PIN
-      let state = authenticationStateManager
-      Task {
-        for await locked in state.observeIsLocked() where locked && !state.isParked {
-          await answer.cancel()
-        }
-      }
-      Task {
-        for await parked in state.observeIsParked() where !parked && state.isLocked {
-          await answer.cancel()
-        }
+      Task { [locks = authenticationStateManager.observeSessionLock()] in
+        for await lock in locks where lock == .locked { await answer.cancel() }
       }
       return answer
     }
+  }
+
+  /// Holds the close of the session back, as a backup does, or gives that hold back.
+  var holdSession: @Sendable (Bool) -> Void {
+    { [work = backupWorkHold] in $0 ? work.acquire() : work.release() }
   }
 
   /// Whether a group call is on, one whose ring was answered and is not joined yet included.
@@ -125,13 +122,9 @@ extension AppContainer {
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
           releaseRoute: { [unowned self] in await groupCallManager.releaseRoute(of: $0) },
-          nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
-      Task { [authenticationStateManager] in
-        var wasLocked = false
-        for await locked in authenticationStateManager.observeIsLocked() {
-          if locked, !wasLocked { await ring.appLocked() }
-          wasLocked = locked
-        }
+          holdSession: holdSession, nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
+      Task { [locks = authenticationStateManager.observeSessionLock()] in
+        for await lock in locks where lock == .locked { await ring.appLocked() }
       }
       return ring
     }
@@ -188,7 +181,7 @@ extension AppContainer {
       peek: { [manager = groupCallManager] in await manager.peek($0) },
       holdPeek: { [manager = groupCallManager] in await manager.holdRoute(of: $0) },
       releasePeek: { [manager = groupCallManager] in await manager.releaseRoute(of: $0) },
-      locked: authenticationStateManager.observeIsLocked(),
+      locks: authenticationStateManager.observeSessionLock(), holdSession: holdSession,
       notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
       clearStray: { [unowned self] in await clearReadChatNotice() },
       isTakenByPush: { [unowned self] callId in
@@ -240,7 +233,7 @@ extension AppContainer {
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
-        holdSession: { [work = backupWorkHold] in $0 ? work.acquire() : work.release() })
+        holdSession: holdSession)
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }

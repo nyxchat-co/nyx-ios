@@ -175,14 +175,14 @@ struct GroupCallScreenTests {
     observing.cancel()
   }
 
-  @Test("an answered ring asks the IP question once the app is unlocked, and a refusal drops it")
+  @Test("an answered ring asks the IP question once the session is back, and a refusal drops it")
   func ringAsksTheIpQuestion() async {
     let facade = RecordingFacade(entry: .needsIpWarning)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
-    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let model = GroupCallRingModel(
       incoming: stream, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 }, locked: locks)
+      inCall: { false }, nowMs: { 100_000 }, locks: locks)
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
@@ -190,9 +190,9 @@ struct GroupCallScreenTests {
 
     await model.join()
     await waitUntil { model.ipWarningCallId == "c" }
-    lock.yield(true)
+    lock.yield(.parked)
     await waitUntil { model.ipWarningCallId == nil }
-    lock.yield(false)
+    lock.yield(.open)
     await waitUntil { model.ipWarningCallId == "c" }
     await model.cancelIpWarning()
     await waitUntil { model.ipWarningCallId == nil }

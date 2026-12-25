@@ -23,6 +23,7 @@ struct GroupPushRingTests {
   private final class Record: Sendable {
     let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
     let holds = OSAllocatedUnfairLock(initialState: 0)
+    let sessionHolds = OSAllocatedUnfairLock(initialState: 0)
     func add(_ line: String) { lines.withLock { $0.append(line) } }
     var all: [String] { lines.withLock { $0 } }
   }
@@ -66,6 +67,7 @@ struct GroupPushRingTests {
         peek: { _ in peek },
         holdRoute: { _ in record.holds.withLock { $0 += 1 } },
         releaseRoute: { _ in record.holds.withLock { $0 -= 1 } },
+        holdSession: { held in record.sessionHolds.withLock { $0 += held ? 1 : -1 } },
         // With no start every reading is past the wait for it, so it is not waited for
         nowMs: {
           clock.withLock { now in
@@ -97,10 +99,12 @@ struct GroupPushRingTests {
     let push = ring(record: record)
 
     await push.received(delivery)
+    #expect(record.sessionHolds.withLock { $0 } == 1)
     await push.systemEvent(.answer(Self.uuid))
 
     #expect(record.all == ["ring true", "clear", "answered true"])
     #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
   @Test("a ring from a linked device of the starter rings as one from the starter")
@@ -225,6 +229,7 @@ struct GroupPushRingTests {
 
     #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
     #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
   @Test("a lock while the start is still awaited ends the ring as a missed call")
@@ -246,6 +251,7 @@ struct GroupPushRingTests {
 
     #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
     #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
   @Test("with no generic ring on, a group ring changes nothing")

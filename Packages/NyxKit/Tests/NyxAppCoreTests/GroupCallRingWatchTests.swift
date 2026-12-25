@@ -152,7 +152,7 @@ struct GroupCallRingWatchModelTests {
     arguments: ["end", "app lock"])
   func stoppedDuringThePeek(by event: String) async {
     let (ends, end) = AsyncStream.makeStream(of: String.self)
-    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let asked = PeekScript([])
     let model = GroupCallRingModel(
@@ -163,13 +163,13 @@ struct GroupCallRingWatchModelTests {
         let answer = asked.next()
         try? await Task.sleep(for: .seconds(60))
         return answer
-      }, watchPeriodMs: { 60_000 }, locked: locks)
+      }, watchPeriodMs: { 60_000 }, locks: locks)
     continuation.yield(incoming(receivedAt: 100_000))
     continuation.finish()
     let observing = Task { await model.observe() }
     for _ in 0..<2_000 where asked.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
 
-    if event == "end" { end.yield("c") } else { lock.yield(true) }
+    if event == "end" { end.yield("c") } else { lock.yield(.locked) }
     end.finish()
     lock.finish()
     await observing.value
@@ -179,29 +179,32 @@ struct GroupCallRingWatchModelTests {
   }
 
   @Test(
-    "every way a ring ends gives back the circuit its watch held",
+    "every way a ring ends gives back the circuit its watch held and the session it kept open",
     arguments: ["empty room", "join", "app lock", "decline"])
   func watchHoldsAreGivenBack(end: String) async {
     let peeks = PeekScript(
       end == "empty room" ? [GroupCallPeek(count: 0)] : [], then: GroupCallPeek(count: 2))
     let held = PeekScript([])
     let released = PeekScript([])
-    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let sessionHolds = OSAllocatedUnfairLock(initialState: 0)
+    let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
       incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
       groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       peek: { _ in peeks.next() }, holdPeek: { _ in held.count += 1 },
-      releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locked: locks)
+      releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locks: locks,
+      holdSession: { held in sessionHolds.withLock { $0 += held ? 1 : -1 } })
     continuation.yield(incoming(receivedAt: 100_000))
     continuation.finish()
     let observing = Task { await model.observe() }
     for _ in 0..<2_000 where held.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
 
+    #expect(end == "empty room" || sessionHolds.withLock { $0 } == 1)
     switch end {
     case "join": await model.join()
-    case "app lock": lock.yield(true)
+    case "app lock": lock.yield(.locked)
     case "decline": model.dismiss()
     default: break
     }
@@ -221,7 +224,7 @@ struct GroupCallRingWatchModelTests {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct GroupCallRingNoticeTests {
-  enum Event: Sendable { case nothing, answered, declined, ended, locked }
+  enum Event: Sendable { case nothing, answered, declined, ended, locked, parked }
 
   struct Row: Sendable, CustomTestStringConvertible {
     let testDescription: String
@@ -238,6 +241,7 @@ struct GroupCallRingNoticeTests {
     Row(testDescription: "nobody answered in 45 s", ageMs: 44_950, leaves: [.missedCall]),
     Row(testDescription: "the call ended while it rang", event: .ended, leaves: [.missedCall]),
     Row(testDescription: "the app locked while it rang", event: .locked, leaves: [.missedCall]),
+    Row(testDescription: "the session parked, and the ring goes on", event: .parked, leaves: []),
     Row(testDescription: "answered", event: .answered, leaves: []),
     Row(testDescription: "declined", event: .declined, leaves: []),
     Row(testDescription: "another call is on", inCall: true, leaves: [.chat]),
@@ -257,7 +261,7 @@ struct GroupCallRingNoticeTests {
     let (stream, start) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let (events, system) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
     let (ends, end) = AsyncStream.makeStream(of: String.self)
-    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let rung = OSAllocatedUnfairLock<UUID?>(initialState: nil)
     let posted = OSAllocatedUnfairLock(initialState: [NotificationKind]())
     let model = GroupCallRingModel(
@@ -268,7 +272,7 @@ struct GroupCallRingNoticeTests {
           if row.systemRings { rung.withLock { $0 = uuid } }
           return row.systemRings
         }, answer: { _ in }, end: { _ in }, events: events),
-      ended: ends, peek: { _ in GroupCallPeek(count: row.count) }, locked: locks,
+      ended: ends, peek: { _ in GroupCallPeek(count: row.count) }, locks: locks,
       notify: { kind in posted.withLock { $0.append(kind) } },
       isTakenByPush: { _ in row.isTakenByPush }, busyWaitMs: 5)
     let observing = Task { await model.observe() }
@@ -286,7 +290,8 @@ struct GroupCallRingNoticeTests {
     case .answered: system.yield(.answered(try #require(rung.withLock { $0 })))
     case .declined: system.yield(.ended(try #require(rung.withLock { $0 })))
     case .ended: end.yield("c")
-    case .locked: lock.yield(true)
+    case .locked: lock.yield(.locked)
+    case .parked: lock.yield(.parked)
     }
     await waitUntil { posted.withLock { $0.count } >= row.leaves.count }
     // A second notice, or one where none belongs, would come now

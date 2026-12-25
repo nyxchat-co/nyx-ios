@@ -185,6 +185,30 @@ public final class AuthenticationStateManager: Sendable {
   /// PIN.
   public func observeIsParked() -> AsyncStream<Bool> { parked.observe() }
 
+  /// The lock and the park as one state: as it is, then each change. A ring outlives a park and
+  /// not a lock.
+  public func observeSessionLock() -> AsyncStream<SessionLock> {
+    let (stream, continuation) = AsyncStream.makeStream(of: SessionLock.self)
+    let (changes, changed) = AsyncStream.makeStream(of: Void.self)
+    let task = Task { [locked, parked] in
+      await withTaskGroup(of: Void.self) { group in
+        for values in [locked.observe(), parked.observe()] {
+          group.addTask { for await _ in values { changed.yield() } }
+        }
+        for await _ in changes {
+          let wasLocked = locked.value
+          let isParked = parked.value
+          // Locked on both sides of the park's read, as a resume clears one after the other
+          let isLocked = wasLocked && locked.value
+          continuation.yield(!isLocked ? .open : isParked ? .parked : .locked)
+        }
+        group.cancelAll()
+      }
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
+  }
+
   /// Whether the app is in an authenticated state where Navia should be available: setup is
   /// completed and a PIN opened the session.
   public func isFullyAuthenticated() -> Bool { setupCompleted.value && authenticated.value }

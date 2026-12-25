@@ -25,6 +25,9 @@ actor GroupCallAnswer {
     let isAppActive: @Sendable () async -> Bool
     /// Posts or withdraws the "Open Nyx to confirm this call" notice.
     let showConfirmNeeded: @Sendable (Bool) async -> Void
+    /// Keeps the session open while a join runs; a held answer needs no session until the app is
+    /// back.
+    var holdSession: @Sendable (Bool) -> Void = { _ in }
     let nowMs: @Sendable () -> Int64
     var sleep: @Sendable (_ ms: Int64) async -> Void = {
       try? await Task.sleep(for: .milliseconds($0))
@@ -85,7 +88,11 @@ actor GroupCallAnswer {
       return
     }
     current = Answer(callId: callId, system: system)
-    Task { await join(warned: false) }
+    ports.holdSession(true)
+    Task {
+      await join(warned: false)
+      ports.holdSession(false)
+    }
   }
 
   /// The person accepted the IP question that was shown for `callId`, and for no other call.

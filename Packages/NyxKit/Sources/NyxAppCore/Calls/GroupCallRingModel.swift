@@ -90,7 +90,8 @@ enum GroupCallRingWatch {
 /// a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
 /// on. Decline only silences this phone; the ring stops when the call ends, when the
 /// room is found empty (`GroupCallRingWatch`), when the app locks or when this device joins it from
-/// the chat. A call that a push already rang (`GroupPushRing`) never rings here again.
+/// the chat. A park of the session is no lock: the ring holds the session open for the rest of its
+/// 45 seconds. A call that a push already rang (`GroupPushRing`) never rings here again.
 ///
 /// A call rings or notifies, never both: a start that does not ring here after all posts the chat's
 /// ordinary notification it came with, and a ring nobody answered leaves "Missed call".
@@ -131,7 +132,9 @@ public final class GroupCallRingModel {
   private let holdPeek: @Sendable (GroupCall) async -> Void
   private let releasePeek: @Sendable (GroupCall) async -> Void
   private let watchPeriodMs: @Sendable () -> Int64
-  private let locked: AsyncStream<Bool>
+  private let locks: AsyncStream<SessionLock>
+  /// Keeps the session open while the offer is up.
+  private let holdSession: @Sendable (Bool) -> Void
   private let notify: @Sendable (NotificationKind) -> Void
   /// Takes back a "New message" that a wake of the start put beside its ring.
   private let clearStray: @Sendable () async -> Void
@@ -157,7 +160,8 @@ public final class GroupCallRingModel {
     holdPeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     releasePeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     watchPeriodMs: (@Sendable () -> Int64)? = nil,
-    locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
+    locks: AsyncStream<SessionLock> = AsyncStream { $0.finish() },
+    holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
     notify: @escaping @Sendable (NotificationKind) -> Void = { _ in },
     clearStray: @escaping @Sendable () async -> Void = {},
     isTakenByPush: @escaping @Sendable (String) async -> Bool = { _ in false },
@@ -176,7 +180,8 @@ public final class GroupCallRingModel {
     self.holdPeek = holdPeek
     self.releasePeek = releasePeek
     self.watchPeriodMs = watchPeriodMs ?? { GroupCallRingWatch.period() }
-    self.locked = locked
+    self.locks = locks
+    self.holdSession = holdSession
     self.notify = notify
     self.clearStray = clearStray
     self.isTakenByPush = isTakenByPush
@@ -215,6 +220,7 @@ public final class GroupCallRingModel {
         continue
       }
       miss()
+      holdSession(true)
       offer = Offer(callId: next.call.callId, groupName: name)
       scheduleExpiry(of: next)
       startWatching(next.call)
@@ -227,6 +233,8 @@ public final class GroupCallRingModel {
         post(next)
       }
     }
+    // The root view is made again when the language changes side, and takes this model with it
+    if Task.isCancelled { dismiss() }
     await system
     await ends
     await joins
@@ -271,11 +279,11 @@ public final class GroupCallRingModel {
     watch = nil
   }
 
-  /// The app lock takes the ring down.
+  /// The app lock takes the ring down, a park only the screens.
   private func observeLocks() async {
-    for await locked in locked {
-      isLocked = locked
-      guard locked else { continue }
+    for await lock in locks {
+      isLocked = lock != .open
+      guard lock == .locked else { continue }
       checking = nil
       miss()
     }
@@ -312,8 +320,7 @@ public final class GroupCallRingModel {
     for await event in ringSystem.events {
       switch event {
       case .answered(let uuid) where uuid == ringing:
-        ringing = nil
-        if let offer = takeOffer() { await answers.answered(callId: offer.callId, system: uuid) }
+        await handOver(uuid, asksSystem: false)
       case .ended(let uuid) where uuid == ringing:
         ringing = nil
         dismiss()
@@ -343,19 +350,18 @@ public final class GroupCallRingModel {
 
   /// Joins the offered call. Under Medium and Maximum the join first asks for the IP warning
   /// (`ipWarningCallId`) and goes on with `confirmIpWarning(of:)`.
-  public func join() async {
-    let uuid = ringing
+  public func join() async { await handOver(ringing, asksSystem: true) }
+
+  private func handOver(_ uuid: UUID?, asksSystem: Bool) async {
     // Forgotten before the offer goes, so the ring's end is not reported with it
     ringing = nil
-    guard let offer = takeOffer() else { return }
-    if let uuid { await ringSystem.answer(uuid) }
-    await answers.answered(callId: offer.callId, system: uuid)
-  }
-
-  private func takeOffer() -> Offer? {
-    let taken = offer
-    if taken != nil { dismiss() }
-    return taken
+    guard let callId = offer?.callId else { return }
+    // The offer's hold goes with it, before the answer has taken its own
+    holdSession(true)
+    defer { holdSession(false) }
+    dismiss()
+    if asksSystem, let uuid { await ringSystem.answer(uuid) }
+    await answers.answered(callId: callId, system: uuid)
   }
 
   /// The person accepted the IP warning that was shown for `callId`, and for no other call.
@@ -366,6 +372,7 @@ public final class GroupCallRingModel {
   public func cancelIpWarning() async { await answers.cancel() }
 
   public func dismiss() {
+    if offer != nil { holdSession(false) }
     offer = nil
     expiry?.cancel()
     stopWatching()
