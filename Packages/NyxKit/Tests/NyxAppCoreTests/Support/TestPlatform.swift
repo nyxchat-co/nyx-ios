@@ -30,7 +30,7 @@ struct ContainerHarness {
   /// the container through unowned references, as the app's live as long as its process.
   private static var kept: [AppContainer] = []
 
-  init() throws {
+  init(routeStore: MediatorRouteStore = .chosen()) throws {
     directory = FileManager.default.temporaryDirectory
       .appending(path: "NyxAppCoreTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -57,9 +57,7 @@ struct ContainerHarness {
     container = AppContainer(platform: platform)
     // The Keychain of an unsigned test host refuses every item, and a route choice that cannot be
     // read is Tor, which no dial of a test may take
-    _ = container.singles.value("mediatorRouteStore") {
-      MediatorRouteStore.chosen()
-    }
+    _ = container.singles.value("mediatorRouteStore") { routeStore }
     Self.kept.append(container)
   }
 }

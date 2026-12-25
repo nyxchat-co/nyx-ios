@@ -1,6 +1,7 @@
 import FeatureLock
 import Foundation
 import NyxDomain
+import NyxNetwork
 import NyxTestSupport
 import Testing
 
@@ -52,6 +53,43 @@ struct KeyFreeProcessStartTests {
     }
     #expect(container.keyGate.refusalCount() == 0)
     #expect(!container.isSessionOpened)
+  }
+
+  @Test(
+    "the unlock or the foreground gives the screens the choices a locked launch could not read",
+    arguments: [true, false])
+  func lockedLaunchRereadsTheChoices(byUnlock: Bool) async throws {
+    let preferences = FlakyAutoDownloadPreferences()
+    preferences.values = [
+      ThemeModeStore.key: ThemeMode.light.rawValue, ScreenSecurityStore.key: "false",
+      MediatorRouteStore.keyPrivacyLevel: PrivacyLevel.standard.rawValue,
+    ]
+    for key in preferences.values.keys { preferences.unreadable(key) }
+    let theme = ThemeModeStore(preferences: preferences)
+    let security = ScreenSecurityStore(preferences: preferences)
+    let route = MediatorRouteStore(preferences: preferences)
+    let harness = try ContainerHarness(routeStore: route)
+    let container = harness.container
+    _ = container.singles.value("themeModeStore") { theme }
+    _ = container.singles.value("screenSecurityStore") { security }
+    container.startProcess()
+    var themes = theme.observe().makeAsyncIterator()
+    var securities = security.observe().makeAsyncIterator()
+    var levels = route.observePrivacyLevel().makeAsyncIterator()
+    #expect(await themes.next() == .dark)
+    #expect(await securities.next() == true)
+    #expect(await levels.next() == .maximum)
+
+    for key in preferences.values.keys { preferences.readable(key) }
+    if byUnlock {
+      harness.protectedData.change(available: true)
+    } else {
+      harness.lifecycle.foreground()
+    }
+
+    #expect(await themes.next() == .light)
+    #expect(await securities.next() == false)
+    #expect(await levels.next() == .standard)
   }
 
   @Test("the login screen's view model builds no session, and the runs wait for the unlock")
