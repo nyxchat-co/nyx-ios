@@ -36,7 +36,7 @@ struct GroupPushRingTests {
   /// app waits for it.
   private func ring(
     generic: CallController.GenericRing? = .init(uuid: uuid, answered: false),
-    call: GroupCall? = start, muted: Bool = false,
+    call: GroupCall? = start, muted: Bool = false, busy: Bool = false,
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
     claims: GroupRingClaims = GroupRingClaims(),
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil
@@ -56,12 +56,13 @@ struct GroupPushRingTests {
         },
         chat: { _ in (muted, 3) },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
-        busy: { false }, claims: claims,
+        busy: { busy }, claims: claims,
         ring: { uuid, _ in record.add("ring \(uuid == Self.uuid)") },
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
         answered: { callId, uuid in
           record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
         },
+        notify: { record.add("notify \($0)") }, clearStray: { record.add("clear") },
         peek: { _ in peek },
         holdRoute: { _ in record.holds.withLock { $0 += 1 } },
         releaseRoute: { _ in record.holds.withLock { $0 -= 1 } },
@@ -98,7 +99,7 @@ struct GroupPushRingTests {
     await push.received(delivery)
     await push.systemEvent(.answer(Self.uuid))
 
-    #expect(record.all == ["ring true", "answered true"])
+    #expect(record.all == ["ring true", "clear", "answered true"])
     #expect(record.holds.withLock { $0 } == 0)
   }
 
@@ -109,7 +110,7 @@ struct GroupPushRingTests {
 
     await push.received(delivery(from: Self.memberLaptop))
 
-    #expect(record.all == ["ring true"])
+    #expect(record.all == ["ring true", "clear"])
     await push.systemEvent(.end(Self.uuid))
   }
 
@@ -122,6 +123,19 @@ struct GroupPushRingTests {
     await ring(call: call, muted: muted, record: record).received(delivery)
 
     #expect(record.all == ["end true remoteEnded"])
+  }
+
+  @Test("a ring refused for another call leaves the chat's notice, unless it was declined")
+  func refusedLeavesTheNotice() async {
+    let record = Record()
+    await ring(busy: true, record: record).received(delivery)
+    #expect(record.all == ["end true remoteEnded", "notify chat"])
+
+    let declined = Record()
+    await ring(
+      busy: true, record: declined, onWait: { await $0.systemEvent(.end(Self.uuid)) }
+    ).received(delivery)
+    #expect(declined.all.isEmpty)
   }
 
   @Test("a muted chat is refused before the start is waited for")
@@ -141,7 +155,7 @@ struct GroupPushRingTests {
 
     await ring(generic: .init(uuid: Self.uuid, answered: true), record: record).received(delivery)
 
-    #expect(record.all == ["answered true", "ring true"])
+    #expect(record.all == ["answered true", "ring true", "clear"])
   }
 
   @Test(
@@ -157,7 +171,7 @@ struct GroupPushRingTests {
 
     await push.received(delivery)
 
-    #expect(record.all == (action == "answer" ? ["answered true", "ring true"] : []))
+    #expect(record.all == (action == "answer" ? ["answered true", "ring true", "clear"] : []))
   }
 
   @MainActor
@@ -194,7 +208,7 @@ struct GroupPushRingTests {
 
     await push.received(delivery)
 
-    #expect(record.all == ["ring true"])
+    #expect(record.all == ["ring true", "clear"])
     #expect(await push.isEngaged)
     #expect(model.offer == nil)
     await push.systemEvent(.end(Self.uuid))
@@ -209,8 +223,17 @@ struct GroupPushRingTests {
 
     await push.appLocked()
 
-    #expect(record.all == ["ring true", "end true remoteEnded"])
+    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
     #expect(record.holds.withLock { $0 } == 0)
+  }
+
+  @Test("a lock while the start is still awaited ends the ring as a missed call")
+  func appLockDuringTheWait() async {
+    let record = Record()
+
+    await ring(record: record, onWait: { await $0.appLocked() }).received(delivery)
+
+    #expect(record.all == ["end true remoteEnded", "notify missedCall"])
   }
 
   @Test("an empty room ends the ring as ended by the caller, and its circuit is given back")
@@ -219,9 +242,9 @@ struct GroupPushRingTests {
     let push = ring(peek: GroupCallPeek(count: 0), record: record)
 
     await push.received(delivery)
-    await waitFor(record, "end true remoteEnded")
+    await waitFor(record, "notify missedCall")
 
-    #expect(record.all == ["ring true", "end true remoteEnded"])
+    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
     #expect(record.holds.withLock { $0 } == 0)
   }
 

@@ -120,6 +120,8 @@ extension AppContainer {
           answered: { [answer = groupCallAnswer] callId, uuid in
             await answer.answered(callId: callId, system: uuid)
           },
+          notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
+          clearStray: { [unowned self] in await clearReadChatNotice() },
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
           releaseRoute: { [unowned self] in await groupCallManager.releaseRoute(of: $0) },
@@ -132,6 +134,13 @@ extension AppContainer {
         }
       }
       return ring
+    }
+  }
+
+  /// Takes "New message" off the screen when no chat has anything unread.
+  func clearReadChatNotice() async {
+    if (try? await session().conversationStore.getUnreadTotal()) == 0 {
+      incomingNotifier.clearIncoming([.chat])
     }
   }
 
@@ -179,7 +188,15 @@ extension AppContainer {
       peek: { [manager = groupCallManager] in await manager.peek($0) },
       holdPeek: { [manager = groupCallManager] in await manager.holdRoute(of: $0) },
       releasePeek: { [manager = groupCallManager] in await manager.releaseRoute(of: $0) },
-      locked: authenticationStateManager.observeIsLocked())
+      locked: authenticationStateManager.observeIsLocked(),
+      notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
+      clearStray: { [unowned self] in await clearReadChatNotice() },
+      isTakenByPush: { [unowned self] callId in
+        while await groupPushRing.isTaking(callId) {
+          try? await Task.sleep(for: .milliseconds(500))
+        }
+        return groupRingClaims.isClaimed(callId)
+      })
   }
 
   /// The group call in progress and everything the screens ask of it.

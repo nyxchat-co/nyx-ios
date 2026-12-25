@@ -2,6 +2,7 @@ import Foundation
 import NyxData
 import NyxDomain
 import NyxGroupCall
+import NyxTestSupport
 import Testing
 import os
 
@@ -213,6 +214,85 @@ struct GroupCallRingWatchModelTests {
     #expect(released.count == 1)
     lock.finish()
     await observing.value
+  }
+}
+
+/// What a start that is not joined leaves on the phone: its own notice, "Missed call" or nothing.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct GroupCallRingNoticeTests {
+  enum Event: Sendable { case nothing, answered, declined, ended, locked }
+
+  struct Row: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var ageMs: Int64 = 0
+    var inCall = false
+    var isTakenByPush = false
+    var systemRings = true
+    var count = 2
+    var event = Event.nothing
+    let leaves: [NotificationKind]
+  }
+
+  nonisolated static let rows = [
+    Row(testDescription: "nobody answered in 45 s", ageMs: 44_950, leaves: [.missedCall]),
+    Row(testDescription: "the call ended while it rang", event: .ended, leaves: [.missedCall]),
+    Row(testDescription: "the app locked while it rang", event: .locked, leaves: [.missedCall]),
+    Row(testDescription: "answered", event: .answered, leaves: []),
+    Row(testDescription: "declined", event: .declined, leaves: []),
+    Row(testDescription: "another call is on", inCall: true, leaves: [.chat]),
+    Row(
+      testDescription: "a push rings it", inCall: true, isTakenByPush: true, leaves: []),
+    Row(testDescription: "the system refused the ring", systemRings: false, leaves: [.chat]),
+    Row(testDescription: "late, with an empty room", ageMs: 2_000, count: 0, leaves: [.chat]),
+    Row(testDescription: "too old to ring", ageMs: 45_000, leaves: [.chat]),
+    Row(
+      testDescription: "too old, after a push rang it", ageMs: 45_000, isTakenByPush: true,
+      leaves: []),
+  ]
+
+  @Test("a start that is not joined leaves one notice at most", arguments: rows)
+  func leaves(row: Row) async throws {
+    let facade = IdleFacade()
+    let (stream, start) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let (events, system) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
+    let (ends, end) = AsyncStream.makeStream(of: String.self)
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let rung = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+    let posted = OSAllocatedUnfairLock(initialState: [NotificationKind]())
+    let model = GroupCallRingModel(
+      incoming: stream, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      inCall: { row.inCall }, nowMs: { 100_000 + row.ageMs },
+      ringSystem: GroupCallRingSystem(
+        report: { uuid, _ in
+          if row.systemRings { rung.withLock { $0 = uuid } }
+          return row.systemRings
+        }, answer: { _ in }, end: { _ in }, events: events),
+      ended: ends, peek: { _ in GroupCallPeek(count: row.count) }, locked: locks,
+      notify: { kind in posted.withLock { $0.append(kind) } },
+      isTakenByPush: { _ in row.isTakenByPush }, busyWaitMs: 5)
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    start.yield(
+      IncomingGroupCall(
+        call: GroupCall(
+          callId: "c", groupId: "g", starterDid: "did:a", secret: nil, video: false,
+          startedAt: 100_000, endedAt: nil, own: false),
+        memberCount: 3, silenced: false, receivedAt: 100_000, notice: .chat))
+    if row.event != .nothing { await waitUntil { rung.withLock { $0 } != nil } }
+
+    switch row.event {
+    case .nothing: break
+    case .answered: system.yield(.answered(try #require(rung.withLock { $0 })))
+    case .declined: system.yield(.ended(try #require(rung.withLock { $0 })))
+    case .ended: end.yield("c")
+    case .locked: lock.yield(true)
+    }
+    await waitUntil { posted.withLock { $0.count } >= row.leaves.count }
+    // A second notice, or one where none belongs, would come now
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(posted.withLock { $0 } == row.leaves)
   }
 }
 

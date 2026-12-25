@@ -360,11 +360,7 @@ public final class SessionContainer: Sendable {
               body: body, bodyBytes: bytes, at: at)
             if stored == .stored { app.transferManager.onDescriptorStored(messageId: localId) }
           },
-          readElsewhere: { [unowned self] in
-            if (try? await conversationStore.getUnreadTotal()) == 0 {
-              app.incomingNotifier.clearIncoming([.chat])
-            }
-          },
+          readElsewhere: { [unowned self] in await app.clearReadChatNotice() },
           noteToSelf: { [unowned self] in try await messageRepository.getOrCreateNoteToSelf().id }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }

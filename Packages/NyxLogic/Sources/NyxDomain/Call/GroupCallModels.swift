@@ -90,7 +90,8 @@ public protocol GroupCallOutbox: Sendable {
 
 /// A `gcall-start` that was recorded, and what its inbound handler still has to post.
 public struct RecordedGroupCall: Sendable, Equatable {
-  /// The notification kind to post, or nil when the call is our own or its chat is muted.
+  /// The notification kind to post, or nil when the call is our own, its chat is muted, or it may
+  /// ring and the ring decides.
   public let notice: NotificationKind?
 
   public init(notice: NotificationKind?) { self.notice = notice }
@@ -99,8 +100,7 @@ public struct RecordedGroupCall: Sendable, Equatable {
 /// What a group call frame from a member does here.
 public protocol GroupCallInbox: Sendable {
   /// A member's `gcall-start`. Stores it when the group is ours, the call id is new and the sender
-  /// is the member that `from` names. It posts nothing itself: the caller posts `notice`, which a
-  /// muted chat or a call of our own leaves nil.
+  /// is the member that `from` names. It posts nothing itself: the caller posts `notice`.
   ///
   /// - Returns: the recorded call, or nil when it was not recorded.
   func applyStart(

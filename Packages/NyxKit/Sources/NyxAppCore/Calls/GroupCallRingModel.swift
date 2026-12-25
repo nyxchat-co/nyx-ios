@@ -90,8 +90,10 @@ enum GroupCallRingWatch {
 /// a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
 /// on. Decline only silences this phone; the ring stops when the call ends, when the
 /// room is found empty (`GroupCallRingWatch`), when the app locks or when this device joins it from
-/// the chat. Any other start is the chat's ordinary notification, which the repository has already
-/// posted. A call that a push already rang (`GroupPushRing`) never rings here again.
+/// the chat. A call that a push already rang (`GroupPushRing`) never rings here again.
+///
+/// A call rings or notifies, never both: a start that does not ring here after all posts the chat's
+/// ordinary notification it came with, and a ring nobody answered leaves "Missed call".
 ///
 /// Answer, or Join in the app, hands the system call to `GroupCallAnswer`, which joins under it:
 /// from then on this model never ends it. The IP question of Medium and Maximum is shown from here,
@@ -113,6 +115,8 @@ public final class GroupCallRingModel {
   /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
   /// it, and it does not ring then.
   private var checking: String?
+  /// The call this device joined last, which leaves no notice.
+  private var joined: String?
 
   private let incoming: AsyncStream<IncomingGroupCall>
   private let groupName: @Sendable (String) async -> String?
@@ -128,6 +132,12 @@ public final class GroupCallRingModel {
   private let releasePeek: @Sendable (GroupCall) async -> Void
   private let watchPeriodMs: @Sendable () -> Int64
   private let locked: AsyncStream<Bool>
+  private let notify: @Sendable (NotificationKind) -> Void
+  /// Takes back a "New message" that a wake of the start put beside its ring.
+  private let clearStray: @Sendable () async -> Void
+  /// Whether a push's ring took the call, once that is decided.
+  private let isTakenByPush: @Sendable (String) async -> Bool
+  private let busyWaitMs: Int64
   private var expiry: Task<Void, Never>?
   private var watch: Task<Void, Never>?
   /// The CallKit call of the offer, while it rings.
@@ -147,7 +157,11 @@ public final class GroupCallRingModel {
     holdPeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     releasePeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     watchPeriodMs: (@Sendable () -> Int64)? = nil,
-    locked: AsyncStream<Bool> = AsyncStream { $0.finish() }
+    locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
+    notify: @escaping @Sendable (NotificationKind) -> Void = { _ in },
+    clearStray: @escaping @Sendable () async -> Void = {},
+    isTakenByPush: @escaping @Sendable (String) async -> Bool = { _ in false },
+    busyWaitMs: Int64 = 2_000
   ) {
     self.incoming = incoming
     self.facade = facade
@@ -163,6 +177,10 @@ public final class GroupCallRingModel {
     self.releasePeek = releasePeek
     self.watchPeriodMs = watchPeriodMs ?? { GroupCallRingWatch.period() }
     self.locked = locked
+    self.notify = notify
+    self.clearStray = clearStray
+    self.isTakenByPush = isTakenByPush
+    self.busyWaitMs = busyWaitMs
   }
 
   public func observe() async {
@@ -172,29 +190,61 @@ public final class GroupCallRingModel {
     async let locks: Void = observeLocks()
     async let _ = observeAnswers()
     for await next in incoming {
-      guard Self.rings(next, now: nowMs()), await !inCall(),
-        claim(next.call.callId)
-      else { continue }
+      guard Self.rings(next, now: nowMs()) else {
+        postUnlessPushRings(next)
+        continue
+      }
+      if await inCall() {
+        postUnlessPushRings(next, afterMs: busyWaitMs)
+        continue
+      }
+      guard claim(next.call.callId) else { continue }
       checking = next.call.callId
       defer { checking = nil }
       if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()) {
-        if await roomIsEmpty(next.call) { continue }
-        if await inCall() { continue }
+        let isEmpty = await roomIsEmpty(next.call)
+        let isBusy = await inCall()
+        if isEmpty || isBusy {
+          post(next)
+          continue
+        }
       }
       let name = await groupName(next.call.groupId) ?? ""
-      guard checking == next.call.callId else { continue }
-      stopRinging()
+      guard checking == next.call.callId else {
+        post(next)
+        continue
+      }
+      miss()
       offer = Offer(callId: next.call.callId, groupName: name)
       scheduleExpiry(of: next)
       startWatching(next.call)
       let uuid = UUID()
       ringing = uuid
-      if await !ringSystem.report(uuid, next.call.video), ringing == uuid { ringing = nil }
+      if await ringSystem.report(uuid, next.call.video) {
+        await clearStray()
+      } else if ringing == uuid {
+        ringing = nil
+        post(next)
+      }
     }
     await system
     await ends
     await joins
     await locks
+  }
+
+  /// Posts the notification a start that does not ring came with.
+  private func post(_ start: IncomingGroupCall) {
+    if let notice = start.notice, start.call.callId != joined { notify(notice) }
+  }
+
+  /// Posts it unless a push's ring took the call. A start that found a call on waits `afterMs`
+  /// first: that call can be the push's generic ring for it, whose `gcall-ring` is still on its way.
+  private func postUnlessPushRings(_ start: IncomingGroupCall, afterMs: Int64 = 0) {
+    Task { [isTakenByPush] in
+      try? await Task.sleep(for: .milliseconds(afterMs))
+      if await !isTakenByPush(start.call.callId) { post(start) }
+    }
   }
 
   /// Whether one peek finds the room of `call` empty; no answer within `offerHoldMs` says nothing.
@@ -212,7 +262,7 @@ public final class GroupCallRingModel {
       await holdPeek(call)
       let empty = await GroupCallRingWatch.run(call, peek: peek, periodMs: watchPeriodMs)
       await releasePeek(call)
-      if empty { self?.dismiss() }
+      if empty { self?.miss() }
     }
   }
 
@@ -227,7 +277,7 @@ public final class GroupCallRingModel {
       isLocked = locked
       guard locked else { continue }
       checking = nil
-      dismiss()
+      miss()
     }
   }
 
@@ -238,6 +288,7 @@ public final class GroupCallRingModel {
   /// A `gcall-end` takes the offer of its call down, or the answer to it that waits.
   private func observeEnds() async {
     for await callId in ended {
+      if offer?.callId == callId { miss() }
       takeDown(callId)
       await answers.callEnded(callId)
     }
@@ -246,6 +297,7 @@ public final class GroupCallRingModel {
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   private func observeJoins() async {
     for await state in facade.observeState() where state.phase != .idle && state.phase != .ended {
+      joined = state.callId
       takeDown(state.callId)
     }
   }
@@ -320,12 +372,19 @@ public final class GroupCallRingModel {
     stopRinging()
   }
 
+  /// The ring is over and nobody answered it, or declined.
+  private func miss() {
+    let rang = ringing != nil
+    dismiss()
+    if rang { notify(.missedCall) }
+  }
+
   private func scheduleExpiry(of incoming: IncomingGroupCall) {
     expiry?.cancel()
     let remaining = max(GroupCallLimits.ringMaxAgeMs - (nowMs() - incoming.receivedAt), 0)
     expiry = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(remaining))
-      if !Task.isCancelled { self?.dismiss() }
+      if !Task.isCancelled { self?.miss() }
     }
   }
 }

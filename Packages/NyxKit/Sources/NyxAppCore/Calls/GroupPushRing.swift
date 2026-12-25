@@ -43,6 +43,9 @@ actor GroupPushRing {
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
     /// Hands an answered call over with its system call, which this ring never ends after it.
     let answered: @Sendable (String, UUID) async -> Void
+    let notify: @Sendable (NotificationKind) -> Void
+    /// Takes back a "New message" that a wake of the start put beside its ring.
+    let clearStray: @Sendable () async -> Void
     let peek: @Sendable (GroupCall) async -> GroupCallPeek
     let holdRoute: @Sendable (GroupCall) async -> Void
     let releaseRoute: @Sendable (GroupCall) async -> Void
@@ -75,6 +78,9 @@ actor GroupPushRing {
   /// Whether a push's ring is on, or being taken over from the generic one.
   var isEngaged: Bool { !taking.isEmpty || ringing != nil }
 
+  /// Whether what comes of the ring of `callId` is still being decided here.
+  func isTaking(_ callId: String) -> Bool { taking.contains(callId) }
+
   func received(_ delivery: GroupRingDelivery) async {
     // Before the controller lets go of the generic ring, so no moment in between looks idle
     taking.append(delivery.callId)
@@ -97,21 +103,33 @@ actor GroupPushRing {
         handled: ports.claims.isClaimed(delivery.callId), busy: await ports.busy(),
         ringAgeMs: delivery.ageMs, nowMs: ports.nowMs(), answered: pending?.answered == true))
     guard verdict == .ring, let call, ports.claims.claim(call.callId) else {
+      let isDeclined = pending?.ended == true
       await refuse(generic.uuid, verdict)
+      // The start left its notice to the ring
+      if let call, [.end(.busy), .end(.tooOld)].contains(verdict),
+        ports.claims.claim(call.callId), !isDeclined
+      {
+        ports.notify(.chat)
+      }
       return
     }
     // The app locked during the wait, which ended the ring
-    guard let taken = pending, taken.uuid == generic.uuid else { return }
+    guard let taken = pending, taken.uuid == generic.uuid else {
+      ports.notify(.missedCall)
+      return
+    }
     pending = nil
     if taken.ended { return }
     if taken.answered {
       await ports.answered(call.callId, generic.uuid)
       await ports.ring(generic.uuid, call.video)
+      await ports.clearStray()
       return
     }
     await stop()
     ringing = (generic.uuid, call)
     await ports.ring(generic.uuid, call.video)
+    await ports.clearStray()
     await ports.holdRoute(call)
     watch = Task { [weak self] in await self?.watchRing(call) }
   }
@@ -136,13 +154,14 @@ actor GroupPushRing {
 
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.
   func appLocked() async {
-    if let pending {
+    if let pending, !pending.ended {
       self.pending = nil
-      if !pending.ended { await ports.end(pending.uuid, .remoteEnded) }
+      await ports.end(pending.uuid, .remoteEnded)
     }
     if let uuid = ringing?.uuid {
       await stop()
       await ports.end(uuid, .remoteEnded)
+      ports.notify(.missedCall)
     }
   }
 
@@ -191,6 +210,7 @@ actor GroupPushRing {
     watch = nil
     await stop()
     await ports.end(uuid, reason)
+    ports.notify(.missedCall)
   }
 
   /// Forgets the ringing call, stops its watch and gives back its room's circuit.

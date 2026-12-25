@@ -12,12 +12,18 @@ public struct IncomingGroupCall: Sendable, Equatable {
   public let silenced: Bool
   /// When the frame was delivered by the mediator, wall clock.
   public let receivedAt: Int64
+  /// What to post when it does not ring after all; nil when that is posted already or is nothing.
+  public let notice: NotificationKind?
 
-  public init(call: GroupCall, memberCount: Int, silenced: Bool, receivedAt: Int64) {
+  public init(
+    call: GroupCall, memberCount: Int, silenced: Bool, receivedAt: Int64,
+    notice: NotificationKind? = nil
+  ) {
     self.call = call
     self.memberCount = memberCount
     self.silenced = silenced
     self.receivedAt = receivedAt
+    self.notice = notice
   }
 }
 
@@ -25,10 +31,11 @@ public struct IncomingGroupCall: Sendable, Equatable {
 /// and "Who is notified").
 ///
 /// A start from a member of the group is stored once per call id: a repeat of it, a replay of the
-/// journal included, changes nothing. A new start names the chat's notification for its inbound
-/// handler to post, unless the chat is muted, and goes to `incoming` for the in-app ring. An end closes the call and
-/// blanks its secret. Nothing here is sent; the ring a push wakes the phone for reads the start
-/// from the store (`docs/protocols/group-calls.md`, "Ring wake").
+/// journal included, changes nothing. A new start goes to `incoming` for the in-app ring, and the
+/// chat's notification goes with it when it may ring, so a call never rings and says "New message"
+/// too; otherwise it names that notification for its inbound handler to post, unless the chat is
+/// muted. An end closes the call and blanks its secret. Nothing here is sent; the ring a push wakes
+/// the phone for reads the start from the store (`docs/protocols/group-calls.md`, "Ring wake").
 public final class GroupCallRepositoryImpl: GroupCallInbox {
   private let store: any GroupCallStore
   private let clock: any NyxClock
@@ -72,12 +79,14 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
     let notice: NotificationKind? =
       conversation.isMuted ? nil : .of(type: conversation.type, isHidden: conversation.isHidden)
     let silenced = conversation.isMuted || conversation.isHidden
+    let members = conversation.participants.count
+    let mayRing = !silenced && members <= GroupCallLimits.ringMaxMembers
     continuation.yield(
       IncomingGroupCall(
-        call: call, memberCount: conversation.participants.count, silenced: silenced,
-        receivedAt: call.startedAt))
+        call: call, memberCount: members, silenced: silenced, receivedAt: call.startedAt,
+        notice: mayRing ? notice : nil))
     log.info("Group call recorded")
-    return RecordedGroupCall(notice: notice)
+    return RecordedGroupCall(notice: mayRing ? nil : notice)
   }
 
   public func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool {
