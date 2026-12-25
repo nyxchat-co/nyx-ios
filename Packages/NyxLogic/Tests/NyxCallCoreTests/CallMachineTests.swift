@@ -259,6 +259,150 @@ struct CallMachineTests {
     #expect(fx.contains(.notifyMissed(media: [.audio])))
   }
 
+  // MARK: - A drained offer's hold
+
+  static func endSignal(_ callID: String, _ reason: EndReason, seq: Int64 = 2) -> CallSignal {
+    CallSignal(callId: callID, seq: seq, payload: .end(reason))
+  }
+
+  static func isFile(_ outcome: CallOutcome) -> (CallEffect) -> Bool {
+    { if case .file(let record) = $0 { record.outcome == outcome } else { false } }
+  }
+
+  @Test("a drained offer is held, and rings with its original deadline when nothing follows")
+  func drainedOfferRingsAfterTheHold() {
+    var rig = Rig()
+    var fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    #expect(rig.phase == .idle)
+    #expect(fx.contains(.startTimer(.offerHold, afterMs: 1_500)))
+    #expect(!fx.contains(.startTimer(.ringDeadline, afterMs: 46_000)))
+
+    fx = rig.send(.timerFired(.offerHold), advance: 1_500)
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.callID == Self.ids[0])
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 44_500)))
+  }
+
+  @Test("an offer under two seconds old rings at once")
+  func liveOfferIsNotHeld() {
+    var rig = Rig()
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_999))
+    #expect(rig.phase == .ringing)
+    #expect(!fx.contains(.startTimer(.offerHold, afterMs: 1_500)))
+  }
+
+  @Test("the end of a held offer's call files it missed, never rings and keeps the offer seen")
+  func endDuringTheHold() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    var fx = rig.send(
+      .signalReceived(peer: Self.alice, signal: Self.endSignal(Self.ids[0], .cancelled)),
+      advance: 100)
+    #expect(rig.phase == .idle)
+    #expect(fx.contains(where: Self.isFile(.missed)))
+    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: true)))
+    #expect(fx.contains(.cancelTimer(.offerHold)))
+
+    fx = rig.send(.timerFired(.offerHold), advance: 1_400)
+    #expect(rig.phase == .idle)
+    fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 5_000))
+    #expect(fx.isEmpty)
+  }
+
+  @Test("an end elsewhere during the hold files the call cancelled with no notice")
+  func endElsewhereDuringTheHold() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    let fx = rig.send(
+      .signalReceived(peer: Self.alice, signal: Self.endSignal(Self.ids[0], .elsewhere)))
+    #expect(rig.phase == .idle)
+    #expect(fx.contains(where: Self.isFile(.cancelled)))
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("the hold files the offer at once, so a process death leaves a missed call")
+  func holdFilesTheOfferAtOnce() {
+    var rig = Rig()
+    let fx = rig.send(
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    #expect(fx.contains(where: Self.isFile(.missed)))
+    #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: false)))
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+  }
+
+  @Test("signals of the held call wait for the ring, and an offer seen again does not ring twice")
+  func signalsDuringTheHoldAreKept() {
+    var rig = Rig()
+    let offer = Self.offer(Self.ids[0])
+    rig.send(.offerReceived(peer: Self.alice, signal: offer, ageMs: 4_000))
+    let ice = CallSignal(
+      callId: Self.ids[0], seq: 2, payload: .ice(ufrag: "Xy7q", candidates: [], complete: true))
+    var fx = rig.send(.signalReceived(peer: Self.alice, signal: ice), advance: 100)
+    #expect(fx.isEmpty)
+    fx = rig.send(.offerReceived(peer: Self.alice, signal: offer, ageMs: 4_000))
+    #expect(fx.isEmpty)
+
+    fx = rig.send(.timerFired(.offerHold), advance: 1_400)
+    #expect(rig.phase == .ringing)
+    rig.send(.accept(media: [.audio]))
+    #expect(rig.machine.state.callID == Self.ids[0])
+  }
+
+  @Test("a second offer during the hold rings the held one now and waits behind it")
+  func secondOfferDuringTheHold() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    let fx = rig.send(
+      .offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 100), advance: 200)
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.callID == Self.ids[0])
+    #expect(rig.machine.state.waiting?.callID == Self.ids[1])
+    #expect(fx.contains(.cancelTimer(.offerHold)))
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 45_800)))
+  }
+
+  @Test("a ring wake during the hold rings the held offer now")
+  func ringWakeDuringTheHold() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 300)
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.callID == Self.ids[0])
+  }
+
+  @Test("a cancel wake after the held offer was queued files it missed with no notice")
+  func cancelWakeDuringTheHold() {
+    var rig = Rig()
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
+    let fx = rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 200)
+    #expect(rig.phase == .idle)
+    #expect(fx.contains(where: Self.isFile(.missed)))
+    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: true)))
+  }
+
+  @Test("the held offer counts once towards the ring spam limit")
+  func holdCountsOnceForSpam() {
+    var rig = Rig()
+    for index in 0..<3 {
+      let id = "00000000-0000-4000-8000-00000000010\(index)"
+      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(id), ageMs: 3_000))
+      rig.send(.timerFired(.offerHold), advance: 1_500)
+      rig.send(.decline, advance: 100)
+    }
+    let fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000199"),
+        ageMs: 3_000))
+    #expect(rig.phase == .ended)
+    #expect(fx.contains(where: Self.isFile(.missed)))
+    #expect(!fx.contains(.startTimer(.offerHold, afterMs: 1_500)))
+  }
+
   @Test("a call id that was seen never rings again")
   func seenOffer() {
     var rig = Rig(seen: [Self.ids[0]: true])
@@ -397,9 +541,10 @@ struct CallMachineTests {
     #expect(
       fx.contains { if case .file(let r) = $0 { r.outcome == .declined } else { false } })
 
-    // An offer queued after the decline rings normally.
+    // An offer queued after the decline rings normally, after its hold.
     fx = rig.send(
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 2_000))
+    rig.send(.timerFired(.offerHold), advance: 1_500)
     #expect(rig.phase == .ringing)
   }
 
@@ -504,7 +649,7 @@ struct CallMachineTests {
     rig.send(.ringCancelled(id: Self.ringId, ageMs: 30_000), advance: 40_000)
 
     let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 10_000))
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
     #expect(rig.phase == .ringing)
     #expect(!fx.contains { if case .file = $0 { true } else { false } })
   }

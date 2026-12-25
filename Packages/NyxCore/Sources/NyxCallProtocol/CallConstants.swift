@@ -10,6 +10,11 @@ public enum CallConstants {
   /// An offer rings only while its queue age is below this: 50 s.
   public static let answerableAgeMs: Int64 = 50_000
 
+  /// An offer this old or older was drained from the queue, and its `end` may be the next message
+  /// waiting: it is held for `offerHoldMs` before it rings, with its deadline unchanged.
+  public static let offerHoldMinAgeMs: Int64 = 2_000
+  public static let offerHoldMs: Int64 = 1_500
+
   /// The wait for the first offer after the AUTH of a push-woken answer: 15 s.
   public static let fetchingWaitMs: Int64 = 15_000
 

@@ -79,6 +79,10 @@ public struct CallMachine: Sendable {
   private var ringTimes: [String: [Int64]] = [:]
   private var resendRenegotiation: RenegotiateReason?
   private var waitingHeld: Held?
+  /// A drained offer that waits `offerHoldMs` for its `end` before it rings, and the signals of
+  /// its call that came meanwhile.
+  private var holding: Held?
+  private var holdingSignals: [(peer: CallPeer, signal: CallSignal)] = []
   /// What an ended call and the offers filed while the session was closed still owe the log: the
   /// rows and the dedupe entries, written at the next `sessionUsable(true)`
   /// (`docs/protocols/calls.md`, "State machine").
@@ -117,7 +121,7 @@ public struct CallMachine: Sendable {
     case .declineWaiting: declineWaiting(&effects)
     case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
     case .pinSucceeded: pinSucceeded(&effects)
-    case .ringWake(let deadline, let id): ringWake(deadline, id, &effects)
+    case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
     case .ringCancelled(let id, let ageMs): ringCancelled(id, ageMs, now, &effects)
     case .ringTaken: ringTaken(&effects)
     case .sessionUsable(let usable): sessionChanged(usable, &effects)
@@ -149,6 +153,7 @@ public struct CallMachine: Sendable {
   private mutating func start(
     _ peer: CallPeer, _ media: Set<CallMedia>, _ now: Int64, _ fx: inout [CallEffect]
   ) {
+    releaseHold(now, &fx)
     guard state.phase == .idle || state.phase == .ended else { return }
     reset()
     startedAtMs = now
@@ -334,7 +339,10 @@ public struct CallMachine: Sendable {
 
   // MARK: - System
 
-  private mutating func ringWake(_ deadlineMs: Int64, _ id: String?, _ fx: inout [CallEffect]) {
+  private mutating func ringWake(
+    _ deadlineMs: Int64, _ id: String?, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    releaseHold(now, &fx)
     guard state.phase == .idle || state.phase == .ended else {
       // A second push for a ring that still waits: its caller may still call when the first
       // one's cancel comes.
@@ -362,6 +370,9 @@ public struct CallMachine: Sendable {
     case .idle, .ended:
       guard !remembered.contains(where: { $0.ringId == id }) else { return }
       remember(.missed, atMs: now - ageMs, ringId: id)
+      if let offer = holding, offer.receivedAtMs - offer.ageMs <= now - ageMs {
+        finishHold(.missed, notify: false, &fx)
+      }
     case .pendingUnlock, .unlocking:
       guard held == nil, ringIds.remove(id) != nil, ringIds.isEmpty else { return }
       fx.append(.ringFinished(id: id))
@@ -460,6 +471,8 @@ public struct CallMachine: Sendable {
       end(.failed, reason: .failed, send: .failed, now, &fx)
     case (.ringDeadline, .pendingUnlock), (.ringDeadline, .unlocking), (.ringDeadline, .ringing):
       end(.missed, reason: nil, send: nil, now, &fx, notify: true)
+    case (.offerHold, _):
+      releaseHold(now, &fx)
     case (.fetching, .fetching):
       end(.missed, reason: nil, send: nil, now, &fx, notify: false)
     case (.disconnected, .active):
@@ -625,6 +638,7 @@ public struct CallMachine: Sendable {
     guard case .offer(_, let media, let sdp) = signal.payload else { return }
     let callID = signal.callId
     guard seen[callID] == nil else { return }
+    releaseHold(now, &fx)
     let heldOffer = Held(
       peer: peer, signal: signal, sdp: sdp, media: media.union([.audio]), receivedAtMs: now,
       ageMs: ageMs)
@@ -664,7 +678,11 @@ public struct CallMachine: Sendable {
     switch state.phase {
     case .idle, .ended:
       reset()
-      ring(heldOffer, &fx)
+      if ageMs >= CallConstants.offerHoldMinAgeMs {
+        hold(heldOffer, &fx)
+      } else {
+        ring(heldOffer, &fx)
+      }
     case .pendingUnlock:
       // The generic ring gets its offer over a live socket: the ring continues.
       adopt(heldOffer)
@@ -729,6 +747,41 @@ public struct CallMachine: Sendable {
       .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - offer.ageMs)))
   }
 
+  /// A drained offer's `end` may be the next message in the queue: the ring waits for it. The row
+  /// and the dedupe entry are filed now, so a process death during the hold leaves a missed call.
+  private mutating func hold(_ offer: Held, _ fx: inout [CallEffect]) {
+    holding = offer
+    seen[offer.signal.callId] = false
+    store(.markSeen(callID: offer.signal.callId, ended: false), &fx)
+    store(file(offer, .missed), &fx)
+    fx.append(.startTimer(.offerHold, afterMs: CallConstants.offerHoldMs))
+  }
+
+  /// Rings the held offer, against the deadline its age gave it at receipt, and plays the signals
+  /// of its call that came during the hold.
+  private mutating func releaseHold(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard var offer = holding else { return }
+    holding = nil
+    fx.append(.cancelTimer(.offerHold))
+    offer.ageMs += now - offer.receivedAtMs
+    reset()
+    ring(offer, &fx)
+    let signals = holdingSignals
+    holdingSignals = []
+    for (peer, signal) in signals { signalReceived(peer, signal, now, &fx) }
+  }
+
+  private mutating func finishHold(_ outcome: CallOutcome, notify: Bool, _ fx: inout [CallEffect]) {
+    guard let offer = holding else { return }
+    holding = nil
+    holdingSignals = []
+    fx.append(.cancelTimer(.offerHold))
+    seen[offer.signal.callId] = true
+    store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
+    store(file(offer, outcome), &fx)
+    if notify { fx.append(.notifyMissed(media: offer.media)) }
+  }
+
   private mutating func adopt(_ offer: Held) {
     held = offer
     startedAtMs = offer.receivedAtMs
@@ -789,6 +842,19 @@ public struct CallMachine: Sendable {
     _ peer: CallPeer, _ signal: CallSignal, _ now: Int64, _ fx: inout [CallEffect]
   ) {
     let callID = signal.callId
+    if let offer = holding, callID == offer.signal.callId {
+      guard peer.peerDid == offer.peer.peerDid else { return }
+      if case .end(let reason) = signal.payload {
+        if reason == .elsewhere {
+          finishHold(.cancelled, notify: false, &fx)
+        } else {
+          finishHold(.missed, notify: true, &fx)
+        }
+      } else {
+        holdingSignals.append((peer, signal))
+      }
+      return
+    }
     guard callID == state.callID else {
       // Not our call. An end for another call is remembered as ended, so a late offer with that
       // id never rings; one for the waiting call withdraws it.
