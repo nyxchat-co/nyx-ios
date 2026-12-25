@@ -147,7 +147,7 @@ extension GroupCallAnswer {
   ) -> GroupCallAnswer {
     GroupCallAnswer(
       ports: Ports(
-        join: { await facade.join(callId: $0, warned: $1, ring: $2) }, isLive: { _ in true },
+        join: { await facade.join(callId: $0, warned: $1, from: .ring($2)) }, isLive: { _ in true },
         end: { uuid, _ in end(uuid) }, isAppActive: { true }, showConfirmNeeded: { _ in },
         nowMs: { 0 }))
   }

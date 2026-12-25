@@ -82,12 +82,10 @@ func scriptedGate(
   control: ScriptedControl, funding: (any PayFunding)? = nil,
   isMailbox: @escaping @Sendable (String) async throws -> Bool, linkComesUp: Bool = true,
   clearnet: ScriptedRoute, onion: ScriptedRoute, peekBudget: Duration = .seconds(3),
-  writer: FakeConnectionWriter = FakeConnectionWriter(), packer: FakeFramePacker = FakeFramePacker()
+  writer: FakeConnectionWriter = FakeConnectionWriter(),
+  packer: FakeFramePacker = FakeFramePacker(),
+  correlator: ControlCorrelator = connected()
 ) -> GroupCallGate {
-  let correlator = ControlCorrelator()
-  correlator.onAuthenticated(
-    connectionID: 1,
-    session: MediatorSession(nonce: "nxOV5L-Q5IU1RQVVwZqaVg", features: [.gcall]))
   let dids = FakeMediatorDidRepository()
   dids.did = "did:peer:2.EzSocket"
   let client = MediatorControlClient(
@@ -98,6 +96,19 @@ func scriptedGate(
     client: client, mailboxControl: control, isMailbox: isMailbox,
     bringUpMailbox: { _ in linkComesUp }, funding: funding, clearnet: clearnet, onion: onion,
     peekBudget: peekBudget)
+}
+
+/// The correlator of a connection that lists `gcall/1`.
+private func connected() -> ControlCorrelator {
+  let correlator = ControlCorrelator()
+  authenticate(correlator)
+  return correlator
+}
+
+private func authenticate(_ correlator: ControlCorrelator) {
+  correlator.onAuthenticated(
+    connectionID: 1,
+    session: MediatorSession(nonce: "nxOV5L-Q5IU1RQVVwZqaVg", features: [.gcall]))
 }
 
 /// The mediator side of a group call: the pay-gated open on the DID's own socket, and the
@@ -184,6 +195,27 @@ struct GroupCallGateTests {
     #expect(body.optString("did") == "did:peer:2.EzGroup")
   }
 
+  @Test(
+    "an open made while the phone still connects goes out once the connection lists group calls")
+  func openWaitsForTheConnection() async {
+    let correlator = ControlCorrelator()
+    let packer = FakeFramePacker()
+    let writer = FakeConnectionWriter()
+    writer.answer { _ in false }
+    let gate = scriptedGate(
+      control: ScriptedControl([]), isMailbox: { _ in false },
+      clearnet: ScriptedRoute(reply: .failure(.badResponse), hits: clearnetHits), onion: onion,
+      writer: writer, packer: packer, correlator: correlator)
+
+    let opening = Task { await gate.open(secret: secret, ourDid: "did:peer:2.EzGroup") }
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(packer.calls.isEmpty)
+    authenticate(correlator)
+    _ = await opening.value
+
+    #expect(packer.calls.count == 1)
+  }
+
   @Test("an open from a mailbox whose link does not come up is not sent, on no socket")
   func openWithTheLinkDownSendsNothing() async {
     let control = ScriptedControl([.acked])
@@ -263,7 +295,9 @@ struct GroupCallGateTests {
     #expect(onionHits.withLock { $0 } == 1)
   }
 
-  @Test("a 404 is gone, anything else but a grant is unavailable, and a failed route is too")
+  @Test(
+    "a 404 is gone, a 429 is a rate limit, anything else but a grant is unavailable, and a failed route is too"
+  )
   func joinAnswers() async {
     func answer(_ status: Int) async -> GroupCallJoinResult {
       await gate(
@@ -272,6 +306,7 @@ struct GroupCallGateTests {
     }
 
     #expect(await answer(404) == .gone)
+    #expect(await answer(429) == .rateLimited)
     #expect(await answer(503) == .unavailable)
     #expect(await answer(200) == .unavailable)
     let failed = await gate(clearnet: .failure(.torNotReady))

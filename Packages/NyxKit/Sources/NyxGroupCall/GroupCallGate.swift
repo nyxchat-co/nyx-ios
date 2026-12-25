@@ -23,6 +23,8 @@ public enum GroupCallJoinResult: Sendable, Equatable {
   case granted(GroupCallJoinGrant)
   /// The room is unknown, expired or the token is wrong: one answer for all three (404).
   case gone
+  /// Too many joins of late (429).
+  case rateLimited
   /// The kill switch is on (503), or no route carried the request.
   case unavailable
 }
@@ -70,6 +72,9 @@ public final class GroupCallGate: Sendable {
     self.newID = newID
     self.peekBudget = peekBudget
   }
+
+  /// How long an open waits for a connection that lists `gcall/1`.
+  static let sessionWait: Duration = .seconds(10)
 
   /// True when the current connection lists `gcall/1`.
   public var isOffered: Bool { client.lists(.gcall) }
@@ -133,6 +138,7 @@ public final class GroupCallGate: Sendable {
         else { return .unavailable }
         return .granted(grant)
       case 404: return .gone
+      case 429: return .rateLimited
       default: return .unavailable
       }
     } catch is CancellationError {
@@ -219,6 +225,11 @@ public final class GroupCallGate: Sendable {
         ).result
       }
     }
+    // A phone that just came back to the app is still connecting
+    let isListed = try await withTimeoutOrNil(Self.sessionWait, clock: ContinuousClock()) {
+      [client] in await client.observeConnection().first { $0?.lists(.gcall) == true } != nil
+    }
+    guard isListed == true else { return .notSent(.noSession) }
     // The mediator takes a request from the socket's own DID only; the group DID is in the members
     return try await client.request(
       GroupCallControl.typeOpen, requires: [.gcall], members: members, id: id)

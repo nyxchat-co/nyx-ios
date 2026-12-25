@@ -56,7 +56,7 @@ extension AppContainer {
       let answer = GroupCallAnswer(
         ports: GroupCallAnswer.Ports(
           join: { [unowned self] callId, warned, ring in
-            await groupCallsService.join(callId: callId, warned: warned, ring: ring)
+            await groupCallsService.join(callId: callId, warned: warned, from: .ring(ring))
           },
           isLive: { [unowned self] callId in
             (try? await session().groupCallStore.call(callId: callId))?.isLive == true
@@ -81,6 +81,11 @@ extension AppContainer {
   /// Holds the close of the session back, as a backup does, or gives that hold back.
   var holdSession: @Sendable (Bool) -> Void {
     { [work = backupWorkHold] in $0 ? work.acquire() : work.release() }
+  }
+
+  private func isInOneToOneCall() async -> Bool {
+    let phase = await callController.state.phase
+    return phase != .idle && phase != .ended
   }
 
   /// Whether a group call is on, one whose ring was answered and is not joined yet included.
@@ -172,8 +177,7 @@ extension AppContainer {
       inCall: { [unowned self] in
         // In the order a push's call moves, from the controller to the push ring to the answer, so
         // it is never between two looks
-        let phase = await callController.state.phase
-        if phase != .idle && phase != .ended { return true }
+        if await isInOneToOneCall() { return true }
         if await groupPushRing.isEngaged { return true }
         return await isInGroupCall()
       },
@@ -244,7 +248,11 @@ extension AppContainer {
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
-        holdSession: holdSession, takeRing: { [unowned self] in await takeGroupRing(of: $0) })
+        holdSession: holdSession, takeRing: { [unowned self] in await takeGroupRing(of: $0) },
+        isBusy: { [unowned self] callId in
+          if await isInOneToOneCall() { return true }
+          return await groupCallAnswer.isHolding(otherThan: callId)
+        })
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }
@@ -288,6 +296,8 @@ struct CallKitGroupCallSystem: GroupCallSystem {
   func reportEnded(uuid: UUID, failed: Bool) async {
     await system.reportEnded(uuid: uuid, reason: failed ? .failed : .remoteEnded)
   }
+
+  func isOn(uuid: UUID) async -> Bool { system.isOn(uuid: uuid) }
 }
 
 /// `GroupCallKeyChannel` over the pairwise ratchet sessions of our DID in the group.

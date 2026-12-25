@@ -292,8 +292,8 @@ private final class RecordingFacade: GroupCallsFacade, @unchecked Sendable {
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
-    lock.withLock { recorded.append(ring?.system) }
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry {
+    lock.withLock { recorded.append(origin.ring?.system) }
     if case .started = entry { publish.yield(GroupCallState(phase: .joining, callId: callId)) }
     return entry
   }
@@ -328,7 +328,7 @@ private struct RunningFacade: GroupCallsFacade {
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry {
     .failed(.unavailable)
   }
   func hangUp() async {}

@@ -158,6 +158,11 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     } catch { log.debug("Mute not mirrored on the system") }
   }
 
+  /// Whether the call `uuid` is still up on the system.
+  public func isOn(uuid: UUID) -> Bool {
+    controller.callObserver.calls.contains { $0.uuid == uuid && !$0.hasEnded }
+  }
+
   public func requestAnswer(uuid: UUID) async {
     do { try await controller.request(CXTransaction(action: CXAnswerCallAction(call: uuid))) } catch
     { log.debug("Answer not mirrored on the system") }

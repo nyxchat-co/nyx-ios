@@ -24,9 +24,9 @@ struct GroupCallRequestTests {
       })
     var questions = asked.makeAsyncIterator()
 
-    let first = Task { await service.join(callId: "a", warned: true) }
+    let first = Task { await service.join(callId: "a", warned: true, from: .strip) }
     await questions.next()
-    let second = Task { await service.join(callId: "b", warned: true) }
+    let second = Task { await service.join(callId: "b", warned: true, from: .strip) }
     await questions.next()
     reply.finish()
 

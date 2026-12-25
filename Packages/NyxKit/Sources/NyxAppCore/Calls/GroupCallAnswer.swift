@@ -67,6 +67,11 @@ actor GroupCallAnswer {
   /// Whether an answered call is here, which counts as a call that is on.
   var isHolding: Bool { current != nil }
 
+  /// Whether the answered call here is another one than `callId`.
+  func isHolding(otherThan callId: String?) -> Bool {
+    current.map { $0.callId != callId } ?? false
+  }
+
   /// The call that waits for the IP question, the current one first, then every change.
   func observe() -> AsyncStream<String?> {
     let id = UUID()

@@ -14,6 +14,10 @@ public enum GroupCallFailure: Sendable, Equatable {
   case gone
   /// The group's call needs a subscription the account does not have.
   case needsSubscription
+  /// Too many calls were opened or joined of late.
+  case rateLimited
+  /// Another call is on, on this device.
+  case busy
   /// No route to the mediator or the media server, or the kill switch is on.
   case unavailable
   /// A TURN relay was not the path of the media, so nothing was sent.
@@ -108,6 +112,20 @@ public struct GroupCallRingAnswer: Sendable, Equatable {
   public init(system: UUID?) { self.system = system }
 }
 
+/// What a join was asked from. It decides the camera, which only the person's own tap on a video
+/// call turns on, and what becomes of a join that meets nobody.
+public enum GroupCallOrigin: Sendable, Equatable {
+  /// A call button of the chat, which found the group's call on.
+  case callButton(video: Bool)
+  /// The chat's strip.
+  case strip
+  case ring(GroupCallRingAnswer)
+
+  public var ring: GroupCallRingAnswer? {
+    if case .ring(let answer) = self { answer } else { nil }
+  }
+}
+
 /// What the UI asks of the group call runtime, and what it observes.
 public protocol GroupCallsFacade: Sendable {
   /// The state of the call in progress, the current one first.
@@ -123,8 +141,7 @@ public protocol GroupCallsFacade: Sendable {
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
   func openCall(groupId: String) async -> String?
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
-  /// `ring` is the ring this join answers, nil for a join from the chat.
-  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry
   func hangUp() async
   func setMuted(_ muted: Bool) async
   func setCamera(_ on: Bool) async
@@ -132,9 +149,6 @@ public protocol GroupCallsFacade: Sendable {
 }
 
 extension GroupCallsFacade {
-  public func join(callId: String, warned: Bool) async -> GroupCallEntry {
-    await join(callId: callId, warned: warned, ring: nil)
-  }
   public func openCall(groupId: String) async -> String? { nil }
   public func worksHere() async -> Bool { true }
 }

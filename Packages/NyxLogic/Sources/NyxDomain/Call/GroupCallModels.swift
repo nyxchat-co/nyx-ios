@@ -45,6 +45,11 @@ public enum GroupCallLimits {
   public static let ringMaxMembers = 8
   /// A start older than this, by network time, no longer rings.
   public static let ringMaxAgeMs: Int64 = 45_000
+  /// How long a tap on a call button waits in a room nobody else is in, before it gets a call of
+  /// its own.
+  public static let emptyRoomMs: Int64 = 8_000
+  /// The same wait of a join from the strip or a ring, which then ends.
+  public static let emptyRoomJoinMs: Int64 = 20_000
   /// How long after the mediator took a member's start the end of the call leaves by itself; a
   /// later one goes behind another frame.
   public static let endAtOnceMs: Int64 = 60_000

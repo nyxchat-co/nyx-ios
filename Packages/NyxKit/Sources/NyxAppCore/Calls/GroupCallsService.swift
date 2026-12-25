@@ -188,7 +188,6 @@ struct GroupCallsService: GroupCallsFacade {
   /// Starts a call in `groupId`, or joins the one that is on there: a group never gets a second
   /// call while one is on, whichever entry asked.
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
-    guard offered() else { return .failed(.unavailable) }
     let request = requests.next()
     guard await worksHere() else { return .failed(.mainDeviceOnly) }
     // Before the look for an open call: somebody may start one while the question is open
@@ -197,8 +196,7 @@ struct GroupCallsService: GroupCallsFacade {
     }
     if let open = await openCall(groupId: groupId) {
       if await manager.isIn(callId: open) { return .started(callId: open) }
-      guard requests.isLast(request) else { return .replaced }
-      return await manager.join(callId: open, warned: warned)
+      return await enter(open, warned: warned, from: .callButton(video: video), request: request)
     }
     // A refused camera starts the call with audio only
     var camera = false
@@ -211,7 +209,6 @@ struct GroupCallsService: GroupCallsFacade {
   /// showed it: the first in id order that `GroupCallStrip.joinsInstead` takes; nil when a start
   /// is right.
   func openCall(groupId: String) async -> String? {
-    guard offered() else { return nil }
     if let engaged = await manager.engagedCall(groupId: groupId) { return engaged.callId }
     let calls = (try? await store().live(groupId: groupId)) ?? []
     let skipped = await shown(hidden.ids, of: calls)
@@ -236,13 +233,22 @@ struct GroupCallsService: GroupCallsFacade {
     .sorted { $0.callId < $1.callId }
   }
 
-  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
-    // A call that rang here was offered; its answer does not wait for a socket that reconnects
-    guard ring != nil || offered() else { return .failed(.unavailable) }
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry {
     let request = requests.next()
     guard await microphone() else { return .microphoneRefused }
+    return await enter(callId, warned: warned, from: origin, request: request)
+  }
+
+  private func enter(
+    _ callId: String, warned: Bool, from origin: GroupCallOrigin, request: Int
+  ) async -> GroupCallEntry {
+    var origin = origin
+    // A refused camera joins with audio only
+    if origin == .callButton(video: true), await !CallCameraAccess.granted() {
+      origin = .callButton(video: false)
+    }
     guard requests.isLast(request) else { return .replaced }
-    let entry = await manager.join(callId: callId, warned: warned, ring: ring)
+    let entry = await manager.join(callId: callId, warned: warned, from: origin)
     if case .started = entry { joined() }
     return entry
   }

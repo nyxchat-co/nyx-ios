@@ -26,16 +26,22 @@ struct GroupCallManagerTests {
   private static let now: Int64 = 1_800_000_000_000
   private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
   private let flushRelease = AsyncStream.makeStream(of: Void.self)
+  private let disconnectRelease = AsyncStream.makeStream(of: Void.self)
+  private let isOnSystem = OSAllocatedUnfairLock(initialState: true)
+  /// The waits the manager began, and those that are over.
+  private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
+  private let over = OSAllocatedUnfairLock(initialState: Set<Int64>())
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
-    ringing: UUID? = nil
+    blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
     let media = StubMedia(
       log: log, entered: connectEntered.continuation,
-      release: blockConnect ? connectRelease.stream : nil)
+      release: blockConnect ? connectRelease.stream : nil,
+      disconnectRelease: blockDisconnect ? disconnectRelease.stream : nil)
     let gate = scriptedGate(
       control: ScriptedControl([.acked]), isMailbox: { _ in true },
       clearnet: ScriptedRoute(
@@ -51,18 +57,43 @@ struct GroupCallManagerTests {
       context: { _ in
         GroupCallContext(
           ourDid: Self.mailbox,
-          members: [
-            Self.mailbox: GroupCallMemberInfo(name: "Me"),
-            "did:a": GroupCallMemberInfo(name: "Ana"),
-          ])
+          members: [Self.mailbox: GroupCallMemberInfo(name: "Me")]
+            .merging(alone ? [:] : ["did:a": GroupCallMemberInfo(name: "Ana")]) { $1 })
       },
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
-      system: StubSystem(log: log, ended: ended), isLinked: { linked },
+      system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
-      takeRing: { $0 == "c" ? ringing : nil },
-      nowMs: { Self.now })
+      takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
+      nowMs: { Self.now },
+      sleep: { [waits, over] ms in
+        waits.withLock { $0.append(ms) }
+        while !Task.isCancelled, !over.withLock({ $0.contains(ms) }) {
+          try? await Task.sleep(for: .milliseconds(5))
+        }
+      })
     return (manager, media)
+  }
+
+  /// Polls until `isTrue`, for at most 2 s.
+  private func waitUntil(_ isTrue: () async -> Bool) async {
+    for _ in 0..<400 where await !isTrue() { try? await Task.sleep(for: .milliseconds(5)) }
+  }
+
+  private static let ana = GroupCallPid.make(secret: videoCall.secret!, groupDid: "did:a")
+  private static let peer = GroupCallPeerSnapshot(
+    pid: ana, muted: false, camera: false, speaking: false)
+
+  /// The packet that proves Ana's pid to us, who are `ownPid`.
+  private static func proof(to ownPid: String) -> GroupCallMediaEvent {
+    let secret = videoCall.secret!
+    let key = GroupCallDataMessage.key(
+      call: "c", pid: ana, index: 0, key: Data(repeating: 5, count: 32))
+    return .data(
+      from: ana,
+      payload: GroupCallPacket.seal(
+        key.encoded(), key: secret.dcKey, sender: ana,
+        recipient: ownPid)!)
   }
 
   @Test("the start is announced after the room is connected, once")
@@ -82,16 +113,160 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
-  @Test("a linked device starts and joins nothing, and names no room")
-  func refusedOnALinkedDevice() async {
-    let (manager, _) = manager(blockConnect: false, linked: true)
+  struct Refusal: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var linked = false
+    var busy = false
+    var gone = false
+    var alone = false
+    /// What a start and a join come to, at a level whose IP question was not answered.
+    let start: GroupCallEntry
+    let join: GroupCallEntry
+  }
 
-    #expect(
-      await manager.start(groupId: "g", video: false, warned: true) == .failed(.mainDeviceOnly))
-    #expect(await manager.join(callId: "c", warned: true) == .failed(.mainDeviceOnly))
+  /// Each row has the facts of the rows below it too, so the order shows.
+  static let refusals: [Refusal] = [
+    Refusal(
+      testDescription: "linked device", linked: true, busy: true, gone: true, alone: true,
+      start: .failed(.mainDeviceOnly), join: .failed(.mainDeviceOnly)),
+    Refusal(
+      testDescription: "another call is on", busy: true, gone: true, alone: true,
+      start: .failed(.busy), join: .failed(.busy)),
+    Refusal(
+      testDescription: "the call has ended, nobody else in the group", gone: true, alone: true,
+      start: .failed(.unavailable), join: .failed(.gone)),
+    Refusal(
+      testDescription: "nothing but the IP question", start: .needsIpWarning,
+      join: .needsIpWarning),
+  ]
 
-    #expect(log.withLock { $0 }.isEmpty)
+  @Test("a start or a join that is not taken says why, in one order", arguments: refusals)
+  func refused(row: Refusal) async {
+    let (manager, _) = manager(
+      blockConnect: false, linked: row.linked, joinable: row.gone ? nil : Self.videoCall,
+      busy: row.busy, alone: row.alone)
+    isTor.withLock { $0 = true }
+
+    #expect(await manager.start(groupId: "g", video: false, warned: false) == row.start)
+    #expect(await manager.join(callId: "c", warned: false) == row.join)
+
+    #expect(log.withLock { !$0.contains("reportStarted") })
     #expect(await !manager.isInCall)
+  }
+
+  @Test("a call that is on refuses the next, and a join without a room by its deadline is given up")
+  func joinWindow() async {
+    let (manager, _) = manager(blockConnect: true, joinable: Self.videoCall)
+    let joining = Task { await manager.join(callId: "c", warned: false) }
+    for await _ in connectEntered.stream { break }
+
+    #expect(await manager.start(groupId: "g", video: false, warned: false) == .failed(.busy))
+    over.withLock { _ = $0.insert(30_000) }
+    await waitUntil { await !manager.isInCall }
+
+    #expect(await manager.observe().first { _ in true }?.failure == .unavailable)
+    #expect(log.withLock { !$0.contains("oweEnd") })
+    connectRelease.continuation.yield()
+    _ = await joining.value
+  }
+
+  struct EmptyRoom: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let origin: GroupCallOrigin
+    let afterMs: Int64
+    var isOnSystem = true
+    var startsNew = false
+  }
+
+  static let emptyRooms: [EmptyRoom] = [
+    EmptyRoom(
+      testDescription: "call button", origin: .callButton(video: true), afterMs: 8_000,
+      startsNew: true),
+    EmptyRoom(
+      testDescription: "call button, hung up on the system meanwhile",
+      origin: .callButton(video: true), afterMs: 8_000, isOnSystem: false),
+    EmptyRoom(testDescription: "strip", origin: .strip, afterMs: 20_000),
+    EmptyRoom(
+      testDescription: "ring", origin: .ring(GroupCallRingAnswer(system: UUID())), afterMs: 20_000),
+  ]
+
+  @Test(
+    "a joined call nobody is in ends for the group, and becomes a new one under the same system call only for a tap on a call button",
+    arguments: emptyRooms)
+  func emptyRoom(row: EmptyRoom) async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    isOnSystem.withLock { $0 = row.isOnSystem }
+    _ = await manager.join(callId: "c", warned: false, from: row.origin)
+    await manager.setMuted(true)
+    await waitUntil { waits.withLock { $0.contains(row.afterMs) } }
+    #expect(waits.withLock { $0.sorted() } == [row.afterMs, 30_000])
+
+    over.withLock { _ = $0.insert(row.afterMs) }
+    await waitUntil { log.withLock { $0.contains(row.startsNew ? "oweStart" : "hold false") } }
+    await waitUntil { log.withLock { $0.contains("oweEnd") } }
+
+    #expect(log.withLock { $0.contains("oweStart") } == row.startsNew)
+    #expect(await manager.isInCall == row.startsNew)
+    #expect(ended.withLock { $0.count } == (row.startsNew ? 0 : 1))
+    guard row.startsNew else {
+      #expect(await manager.observe().first { _ in true }?.failure == .gone)
+      return
+    }
+    #expect(await !manager.isIn(callId: "c"))
+    #expect(await manager.controls == GroupCallControls(muted: true, camera: true))
+    #expect(log.withLock { $0.filter { $0 == "reportStarted" }.count } == 1)
+    // Ours now, so it waits for the others without end
+    #expect(waits.withLock { $0.sorted() } == [8_000, 30_000, 30_000])
+    await manager.hangUp()
+    #expect(ended.withLock { $0.count } == 1)
+  }
+
+  @Test("a joiner waits anew after a stranger left, and stays once a member was in the room")
+  func someoneInTheRoom() async {
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false, from: .strip)
+    media.sink.yield(.peers([Self.peer]))
+    // Who leaves without a proof may be all that was left of a call that is over
+    media.sink.yield(.peers([]))
+    await waitUntil { waits.withLock { $0.filter { $0 == 20_000 }.count == 2 } }
+    media.sink.yield(.reconnecting)
+    media.sink.yield(.reconnected(present: []))
+    await waitUntil { waits.withLock { $0.filter { $0 == 20_000 }.count == 3 } }
+
+    media.sink.yield(.peers([Self.peer]))
+    media.sink.yield(.peerJoined(Self.ana))
+    media.sink.yield(Self.proof(to: media.ownPid.withLock { $0 }))
+    await waitUntil { await manager.isWithOthers(callId: "c") }
+    #expect(await manager.isWithOthers(callId: "c"))
+    media.sink.yield(.peers([]))
+    over.withLock { _ = $0.insert(20_000) }
+    try? await Task.sleep(for: .milliseconds(50))
+
+    #expect(await manager.isInCall)
+    #expect(waits.withLock { $0.filter { $0 == 20_000 }.count } == 3)
+    await manager.hangUp()
+  }
+
+  @Test(
+    "an end is told only by one who leaves a room that is empty for certain",
+    arguments: [
+      ([], true),
+      ([.peers([peer])], false),
+      ([.peers([peer]), .peers([])], true),
+      ([.peers([peer]), .reconnecting, .peers([])], false),
+      ([.peers([peer]), .reconnecting, .reconnected(present: [])], true),
+      ([.disconnected(failed: true)], false),
+    ] as [([GroupCallMediaEvent], Bool)])
+  func whoTellsTheEnd(events: [GroupCallMediaEvent], tells: Bool) async {
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false)
+    for event in events { media.sink.yield(event) }
+    try? await Task.sleep(for: .milliseconds(50))
+
+    await manager.hangUp()
+    await waitUntil { log.withLock { $0.contains("hold false") } }
+
+    #expect(log.withLock { $0.contains("oweEnd") } == tells)
   }
 
   @Test("a hang-up while joining announces neither a start nor an end")
@@ -101,6 +276,8 @@ struct GroupCallManagerTests {
     for await _ in connectEntered.stream { break }
 
     await manager.hangUp()
+    // The next call need not wait for this one's connection to give up
+    #expect(await !manager.isInCall)
     connectRelease.continuation.yield()
     _ = await starting.value
 
@@ -154,7 +331,7 @@ struct GroupCallManagerTests {
 
   @Test("an accepted IP warning is for the call it was shown for, not for the lower one")
   func warningStaysWithItsCall() async {
-    let (manager, _) = manager(blockConnect: false)
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
     _ = await manager.start(groupId: "g", video: false, warned: true)
     #expect(await manager.isInCall)
     isTor.withLock { $0 = true }
@@ -166,43 +343,43 @@ struct GroupCallManagerTests {
         secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
         startedAt: Self.now, endedAt: nil, own: false)
     ])
-    for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
-    #expect(await !manager.isInCall)
+    await waitUntil { log.withLock { $0.contains("lookup \(lower)") } }
     try? await Task.sleep(for: .milliseconds(50))
 
-    #expect(!log.withLock { $0.contains("lookup \(lower)") })
+    #expect(log.withLock { $0.contains("lookup \(lower)") })
+    #expect(await !manager.isInCall)
   }
 
-  private static let videoCall = GroupCall(
+  static let videoCall = GroupCall(
     callId: "c", groupId: "g", starterDid: "did:a",
     secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: true, startedAt: now,
     endedAt: nil, own: false)
 
   @Test(
-    "a join that answers a ring goes on under its system call with the camera off",
+    "a join of a video call has the camera off, and goes on under the system call that rang",
     arguments: [true, false])
   func joinOfARing(rang: Bool) async {
     let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
     let uuid = UUID()
 
     let entry = await manager.join(
-      callId: "c", warned: false, ring: rang ? GroupCallRingAnswer(system: uuid) : nil)
+      callId: "c", warned: false, from: rang ? .ring(GroupCallRingAnswer(system: uuid)) : .strip)
 
     #expect(entry == .started(callId: "c"))
     #expect(log.withLock { $0.contains("reportStarted") } == !rang)
-    #expect(await manager.controls?.camera == !rang)
+    #expect(await manager.controls?.camera == false)
     if rang { await manager.systemEnded(uuid) } else { await manager.hangUp() }
     #expect(await !manager.isInCall)
     #expect(ended.withLock { $0.count } == 1)
     #expect(ended.withLock { $0 == [uuid] } == rang)
   }
 
-  @Test("a join from the chat takes over the system call that rings, with the camera of its call")
+  @Test("a join from the chat takes over the system call that rings, with the camera of its tap")
   func joinFromTheChatWhileItRings() async {
     let uuid = UUID()
     let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall, ringing: uuid)
 
-    _ = await manager.join(callId: "c", warned: false)
+    _ = await manager.join(callId: "c", warned: false, from: .callButton(video: true))
 
     #expect(log.withLock { !$0.contains("reportStarted") })
     #expect(await manager.controls?.camera == true)
@@ -223,21 +400,26 @@ struct GroupCallManagerTests {
     #expect(events.contains("oweEnd"))
   }
 
-  @Test("a call joined while the end of the one before is still being sent is not touched by it")
-  func nextCallDuringTheEnd() async {
-    let (manager, _) = manager(
-      blockConnect: false, joinable: Self.videoCall, blockFlush: true)
+  @Test(
+    "a call joined while the one before still leaves its room or tells its end is not touched by it",
+    arguments: ["disconnect", "oweEnd"])
+  func nextCallDuringTheEnd(at step: String) async {
+    let (manager, media) = manager(
+      blockConnect: false, joinable: Self.videoCall, blockFlush: step == "oweEnd",
+      blockDisconnect: step == "disconnect")
     let uuid = UUID()
     _ = await manager.join(callId: "c", warned: false)
     let ending = Task { await manager.hangUp() }
-    for _ in 0..<400 where !log.withLock({ $0.contains("oweEnd") }) {
-      try? await Task.sleep(for: .milliseconds(5))
-    }
+    await waitUntil { log.withLock { $0.contains(step) } }
 
-    _ = await manager.join(callId: "c", warned: false, ring: GroupCallRingAnswer(system: uuid))
+    _ = await manager.join(
+      callId: "c", warned: false, from: .ring(GroupCallRingAnswer(system: uuid)))
     flushRelease.continuation.finish()
+    disconnectRelease.continuation.finish()
     await ending.value
     #expect(await manager.isInCall)
+    #expect(log.withLock { $0.filter { $0 == "disconnect" }.count } == 1)
+    #expect(ended.withLock { $0.count == 1 && !$0.contains(uuid) })
     await manager.systemEnded(uuid)
 
     #expect(await !manager.isInCall)
@@ -253,7 +435,7 @@ struct GroupCallManagerTests {
     if ends { await manager.systemEnded(uuid) } else { await manager.systemMuted(uuid, true) }
 
     let entry = await manager.join(
-      callId: "c", warned: false, ring: GroupCallRingAnswer(system: uuid))
+      callId: "c", warned: false, from: .ring(GroupCallRingAnswer(system: uuid)))
 
     #expect(entry == (ends ? .replaced : .started(callId: "c")))
     #expect(await manager.controls?.muted == (ends ? nil : true))
@@ -290,27 +472,35 @@ extension GroupCallEntry {
 }
 
 final class StubMedia: GroupCallMedia, @unchecked Sendable {
-  let events = AsyncStream<GroupCallMediaEvent> { _ in }
+  let events: AsyncStream<GroupCallMediaEvent>
+  let sink: AsyncStream<GroupCallMediaEvent>.Continuation
   private let log: OSAllocatedUnfairLock<[String]>
   private let entered: AsyncStream<Void>.Continuation
   private let release: AsyncStream<Void>?
+  private let disconnectRelease: AsyncStream<Void>?
+  let ownPid = OSAllocatedUnfairLock(initialState: "")
 
   init(
     log: OSAllocatedUnfairLock<[String]>, entered: AsyncStream<Void>.Continuation,
-    release: AsyncStream<Void>?
+    release: AsyncStream<Void>?, disconnectRelease: AsyncStream<Void>?
   ) {
+    (events, sink) = AsyncStream.makeStream(of: GroupCallMediaEvent.self)
+    self.disconnectRelease = disconnectRelease
     self.log = log
     self.entered = entered
     self.release = release
   }
 
-  func prepare(callId: String, pid: String) async {}
+  func prepare(callId: String, pid: String) async { ownPid.withLock { $0 = pid } }
   func connect(grant: GroupCallJoinGrant) async throws {
     entered.yield()
     if let release { for await _ in release { break } }
     log.withLock { $0.append("connect") }
   }
-  func disconnect() async {}
+  func disconnect() async {
+    log.withLock { $0.append("disconnect") }
+    if let disconnectRelease { for await _ in disconnectRelease {} }
+  }
   func setMicrophone(enabled: Bool) async {}
   func setCamera(enabled: Bool) async {}
   func flipCamera() async {}
@@ -383,6 +573,8 @@ private struct StubOutbox: GroupCallOutbox {
 private struct StubSystem: GroupCallSystem {
   let log: OSAllocatedUnfairLock<[String]>
   let ended: OSAllocatedUnfairLock<[UUID]>
+  let isOnSystem: OSAllocatedUnfairLock<Bool>
+  func isOn(uuid: UUID) async -> Bool { isOnSystem.withLock { $0 } }
   func reportStarted(uuid: UUID, hasVideo: Bool) async {
     log.withLock { $0.append("reportStarted") }
   }

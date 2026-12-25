@@ -306,7 +306,7 @@ public struct ChatScreen: View {
               let inIt = joinable.callId == engagedCallId
               // The call's own screen is over the app while this device is in it
               GroupCallToast(inIt: inIt) {
-                if !inIt { requestGroupCall(.join(callId: joinable.callId)) }
+                if !inIt { requestGroupCall(.join(callId: joinable.callId, from: .strip)) }
               }
             }
           }
@@ -935,7 +935,8 @@ public struct ChatScreen: View {
       return {
         viewModel.onChatMenuDismissed()
         if case .join(let callId) = header {
-          requestGroupCall(.join(callId: callId))
+          requestGroupCall(
+            .join(callId: callId, from: .callButton(video: media == .video)))
         } else {
           requestGroupCall(.start(video: media == .video))
         }
@@ -974,7 +975,8 @@ public struct ChatScreen: View {
           case .start(let video):
             await groupCalls.start(
               groupId: viewModel.conversationId, video: video, warned: warned)
-          case .join(let callId): await groupCalls.join(callId: callId, warned: warned)
+          case .join(let callId, let origin):
+            await groupCalls.join(callId: callId, warned: warned, from: origin)
           }
         switch entry {
         case .started, .microphoneRefused, .replaced: break
@@ -984,14 +986,14 @@ public struct ChatScreen: View {
         }
       }
     }
-    guard case .start = request else { return ask(request) }
+    guard case .start(let video) = request else { return ask(request) }
     Task { @MainActor in
       guard await groupCalls.worksHere() else {
         callBlockedText = GroupCallText.failure(.mainDeviceOnly)
         return
       }
       if let open = await groupCalls.openCall(groupId: viewModel.conversationId) {
-        ask(.join(callId: open))
+        ask(.join(callId: open, from: .callButton(video: video)))
       } else {
         afterSubscriptionCheck { ask(request) }
       }

@@ -241,6 +241,8 @@ public final class GroupCallScreenModel {
     switch failure {
     case .gone: .gcallErrorGone
     case .needsSubscription: .gcallErrorNeedsSubscription
+    case .rateLimited: .gcallErrorRateLimited
+    case .busy: .gcallErrorBusy
     case .unavailable: .gcallErrorUnavailable
     case .relayRequired: .groupCallRelayRequired
     case .connectionLost: .groupCallConnectionLost
@@ -463,6 +465,20 @@ struct GroupCallScreen: View {
   /// The control row of the one-to-one call: hang-up in the middle, the microphone and the sound
   /// on its left, the camera and its flip on its right.
   private var controls: some View {
+    VStack(spacing: 0) {
+      if model.state.controls.muted {
+        Text(L10n.string(.gcallMicrophoneOff))
+          .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colors.content.copy(alpha: 0.7).color)
+          .padding(.top, NyxDimensions.spacingMedium)
+      }
+      controlRow
+    }
+    .frame(maxWidth: .infinity)
+    .background(theme.colors.background.color.ignoresSafeArea(edges: .bottom))
+  }
+
+  private var controlRow: some View {
     let controls = model.state.controls
     return HStack(spacing: 0) {
       HStack(spacing: 0) {
@@ -497,7 +513,6 @@ struct GroupCallScreen: View {
       .frame(maxWidth: .infinity)
     }
     .padding(.vertical, NyxDimensions.spacingLarge)
-    .background(theme.colors.background.color.ignoresSafeArea(edges: .bottom))
   }
 
   private func hideParticipants() { showsParticipants = false }

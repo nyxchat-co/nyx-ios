@@ -332,7 +332,7 @@ struct IdleFacade: GroupCallsFacade {
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry {
     .failed(.unavailable)
   }
   func hangUp() async {}
