@@ -194,13 +194,13 @@ public struct PushWakeHandler: Sendable {
   /// PushKit callback can run it before it reports the call.
   public func ringVerdict(_ data: [String: String], now: Date = Date()) -> RingVerdict {
     guard case .sealed(let sealed) = WakePayload.envelope(of: data) else { return .unreadable }
-    guard var plaintext = keys.open(current: store.read().currentKey, sealed: sealed) else {
-      return .unreadable
-    }
+    let state = store.read()
+    guard !state.pendingLogoutCleanUp,
+      var plaintext = keys.open(current: state.currentKey, sealed: sealed)
+    else { return .unreadable }
     defer { zero(&plaintext) }
     guard let id = WakePayload.ringId(of: plaintext) else { return .notARing }
     guard id != WakePayload.noRingId else { return .ring(id: nil) }
-    let state = store.read()
     let nowMs = Int64(now.timeIntervalSince1970 * 1000)
     let ended = (state.cancelledRings + state.finishedRings).filter {
       nowMs - $0.atMs < RingMark.keptMs
@@ -291,6 +291,6 @@ public enum RingVerdict: Sendable, Hashable {
   case cancelled
   /// It opened and says something else.
   case notARing
-  /// It is damaged or opens under no key.
+  /// It is damaged, opens under no key, or is for an account that logged out.
   case unreadable
 }
