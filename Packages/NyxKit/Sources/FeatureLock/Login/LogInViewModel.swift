@@ -212,22 +212,27 @@ public final class LogInViewModel: BaseViewModel {
   /// would only show it over the same lockout.
   ///
   /// The stream ends with an error when the stored attempts cannot be read; the error is kept as
-  /// `error`, and the screen keeps what it shows. The PIN check refuses a PIN during a lockout
-  /// whatever the screen shows.
+  /// `error`, the screen keeps what it shows, and the next `start()` follows them again. The PIN
+  /// check refuses a PIN during a lockout whatever the screen shows.
   public func start() {
     guard !isObservingPinAttempts else { return }
     isObservingPinAttempts = true
     launchWithErrorHandling { [self] in
-      for try await info in getPinAttemptInfoUseCase() {
-        let timeFormatted = Self.formatLockoutTime(info.remainingLockoutSeconds)
-        state.isLockedOut = info.isLockedOut
-        state.lockoutMessage = info.isLockedOut ? Self.lockoutMessage(timeFormatted) : ""
-        state.lockoutTimeOnly = timeFormatted
-        state.remainingAttempts = info.remainingAttempts
+      do {
+        for try await info in getPinAttemptInfoUseCase() {
+          let timeFormatted = Self.formatLockoutTime(info.remainingLockoutSeconds)
+          state.isLockedOut = info.isLockedOut
+          state.lockoutMessage = info.isLockedOut ? Self.lockoutMessage(timeFormatted) : ""
+          state.lockoutTimeOnly = timeFormatted
+          state.remainingAttempts = info.remainingAttempts
 
-        if info.isLockedOut {
-          startLockoutCountdown()
+          if info.isLockedOut {
+            startLockoutCountdown()
+          }
         }
+      } catch {
+        isObservingPinAttempts = false
+        throw error
       }
     }
   }

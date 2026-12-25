@@ -340,6 +340,28 @@ extension LogInViewModelTests {
     #expect(!viewModel.state.showWrongPinModal)
   }
 
+  @Test("should follow the attempts again at the next start once they could not be read")
+  func attemptsFollowedAgainAfterAFailure() async {
+    // Given - a screen made on a locked phone, whose Keychain answers after the unlock
+    securityRepository.stubPinAttemptInfo {
+      TestStreams.failing(KotlinException("store unavailable"))
+    }
+    let viewModel = makeViewModel()
+    #expect(await runCurrent(viewModel, clock: clock))
+    #expect(!viewModel.state.isLockedOut)
+
+    // When
+    securityRepository.stubPinAttemptInfo {
+      TestStreams.of(
+        PinAttemptInfo(remainingAttempts: 0, isLockedOut: true, remainingLockoutSeconds: 125))
+    }
+    viewModel.start()
+    #expect(await runCurrent(viewModel, clock: clock))
+
+    // Then
+    #expect(viewModel.state.isLockedOut)
+  }
+
   @Test("should refuse the biometric prompt while locked out")
   func biometricsWhileLockedOut() async {
     // Given - a screen that opens on a lockout
