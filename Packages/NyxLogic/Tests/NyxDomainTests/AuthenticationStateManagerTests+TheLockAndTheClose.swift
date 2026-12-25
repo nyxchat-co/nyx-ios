@@ -44,6 +44,22 @@ extension AuthenticationStateManagerTests {
     #expect(naviaRepository.calls.isEmpty)
   }
 
+  @Test("should lock a session a PIN opened before the start check answered")
+  func locksASessionOpenedBeforeTheStartCheck() async throws {
+    // Given - a process launched on a locked phone, whose start check has not set the setup state
+    #expect(!manager.isSetupCompleted)
+
+    // When - the PIN of the call screen opens the vault
+    _ = try await manager.unlockAndStartSession(
+      unlock: { [keyGate] in keyGate.load(.testKeys()) }, opened: { true })
+
+    // Then
+    #expect(manager.isFullyAuthenticated())
+    #expect(manager.onLocked())
+    await settle()
+    #expect(!manager.isAuthenticated)
+  }
+
   @Test("should lock and close a session only once")
   func locksOnce() async throws {
     try await signIn()

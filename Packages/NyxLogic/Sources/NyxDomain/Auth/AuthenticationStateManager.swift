@@ -244,16 +244,7 @@ public final class AuthenticationStateManager: Sendable {
         keyGate.close()
         throw PrivacyLevelNotStoredError()
       }
-      // Set before the start, which turns the session on and so must find it lockable; a start
-      // that fails takes it back
-      let wasCompleted = setupCompleted.value
-      setupCompleted.value = true
-      do {
-        try await startSession(mustExist: false)
-      } catch {
-        setupCompleted.value = wasCompleted
-        throw error
-      }
+      try await startSession(mustExist: false)
     }
 
     // Initialise Navia now that setup is completed: the user is authenticated.
@@ -704,16 +695,20 @@ public final class AuthenticationStateManager: Sendable {
   ///
   /// Every PIN flow comes through here: the login PIN and biometrics
   /// (`unlockAndStartSession(unlock:opened:)`, `onLoginSuccess()`) and the end of setup
-  /// (`onSetupCompleted()`).
+  /// (`onSetupCompleted()`). Each stands for a finished setup, and only a session of one can lock,
+  /// so the setup state is set here too: the start check of a process launched on a locked phone
+  /// may not have answered yet.
   ///
   /// - Throws: `KeyGateNoKeysError` when the gate holds no keys, and what opening the database
-  ///   throws.
+  ///   throws; the setup state is as it was then.
   @MainActor
   private func startSession(mustExist: Bool) async throws {
     // What a park or a process before this one left; a resume has spent its ticket already
     ticket.discard()
     cancelLockTeardown()
     locked.value = false
+    let wasCompleted = setupCompleted.value
+    setupCompleted.value = true
     do {
       try keyGate.open()
       try await databaseLock.openForSession(mustExist: mustExist)
@@ -723,6 +718,7 @@ public final class AuthenticationStateManager: Sendable {
       // here, and a session still counted open locks again, so something closes it
       await databaseLock.closeForLock()
       _ = lock(closeAfter: nil)
+      setupCompleted.value = wasCompleted
       throw error
     }
     authenticated.value = true
