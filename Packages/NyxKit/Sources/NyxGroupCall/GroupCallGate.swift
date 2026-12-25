@@ -219,8 +219,9 @@ public final class GroupCallGate: Sendable {
         ).result
       }
     }
+    // The mediator takes a request from the socket's own DID only; the group DID is in the members
     return try await client.request(
-      GroupCallControl.typeOpen, requires: [.gcall], members: members, id: id, from: ourDid)
+      GroupCallControl.typeOpen, requires: [.gcall], members: members, id: id)
   }
 }
 

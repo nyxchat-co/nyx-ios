@@ -81,7 +81,8 @@ struct ScriptedRoute: GroupCallJoinRoute {
 func scriptedGate(
   control: ScriptedControl, funding: (any PayFunding)? = nil,
   isMailbox: @escaping @Sendable (String) async throws -> Bool, linkComesUp: Bool = true,
-  clearnet: ScriptedRoute, onion: ScriptedRoute, peekBudget: Duration = .seconds(3)
+  clearnet: ScriptedRoute, onion: ScriptedRoute, peekBudget: Duration = .seconds(3),
+  writer: FakeConnectionWriter = FakeConnectionWriter(), packer: FakeFramePacker = FakeFramePacker()
 ) -> GroupCallGate {
   let correlator = ControlCorrelator()
   correlator.onAuthenticated(
@@ -90,7 +91,7 @@ func scriptedGate(
   let dids = FakeMediatorDidRepository()
   dids.did = "did:peer:2.EzSocket"
   let client = MediatorControlClient(
-    correlator: correlator, writer: { FakeConnectionWriter() }, packer: FakeFramePacker(),
+    correlator: correlator, writer: { writer }, packer: packer,
     mediatorDidRepository: dids, lockDeadlineCheck: FakeLockDeadlineCheck(),
     mediatorDID: "did:peer:2.EzMediator")
   return GroupCallGate(
@@ -164,6 +165,23 @@ struct GroupCallGateTests {
     #expect(members.optString("room") == secret.room)
     #expect(members.optString("room_auth") == secret.roomAuth)
     #expect(!(members.serialized() ?? "").contains(secret.encoded))
+  }
+
+  @Test("an open for a group DID of the main account is sent from the socket's own DID")
+  func openOnTheMainSocketIsFromTheSocketDid() async throws {
+    let packer = FakeFramePacker()
+    let writer = FakeConnectionWriter()
+    writer.answer { _ in false }
+    let gate = scriptedGate(
+      control: ScriptedControl([]), isMailbox: { _ in false },
+      clearnet: ScriptedRoute(reply: .failure(.badResponse), hits: clearnetHits), onion: onion,
+      writer: writer, packer: packer)
+
+    _ = await gate.open(secret: secret, ourDid: "did:peer:2.EzGroup")
+
+    #expect(packer.calls.map(\.from) == ["did:peer:2.EzSocket"])
+    let body = try #require(packer.plaintexts.first?.optJSONObject("body"))
+    #expect(body.optString("did") == "did:peer:2.EzGroup")
   }
 
   @Test("an open from a mailbox whose link does not come up is not sent, on no socket")
