@@ -40,14 +40,21 @@ struct GroupPushRingTests {
     call: GroupCall? = start, muted: Bool = false, busy: Bool = false,
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
     claims: GroupRingClaims = GroupRingClaims(),
-    onWait: (@Sendable (GroupPushRing) async -> Void)? = nil
+    onWait: (@Sendable (GroupPushRing) async -> Void)? = nil,
+    onRing: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
     let clock = OSAllocatedUnfairLock(initialState: Self.now)
     let waited = OSAllocatedUnfairLock(initialState: false)
+    let taken = OSAllocatedUnfairLock(initialState: false)
     let box = OSAllocatedUnfairLock<GroupPushRing?>(initialState: nil)
     let push = GroupPushRing(
       ports: GroupPushRing.Ports(
-        takeRing: { generic },
+        takeRing: {
+          taken.withLock { taken in
+            defer { taken = true }
+            return taken ? nil : generic
+          }
+        },
         call: { _ in
           if let onWait, !waited.withLock({ $0 }), let push = box.withLock({ $0 }) {
             waited.withLock { $0 = true }
@@ -58,7 +65,10 @@ struct GroupPushRingTests {
         chat: { _ in (muted, 3) },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
         busy: { busy }, claims: claims,
-        ring: { uuid, _ in record.add("ring \(uuid == Self.uuid)") },
+        ring: { uuid, _ in
+          record.add("ring \(uuid == Self.uuid)")
+          if let onRing, let push = box.withLock({ $0 }) { await onRing(push) }
+        },
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
         answered: { callId, uuid in
           record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
@@ -103,8 +113,40 @@ struct GroupPushRingTests {
     await push.systemEvent(.answer(Self.uuid))
 
     #expect(record.all == ["ring true", "clear", "answered true"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("a ring declined while the system shows it as the group call leaves nothing behind")
+  func declinedAsItIsShown() async throws {
+    let record = Record()
+    let push = ring(record: record, onRing: { await $0.systemEvent(.end(Self.uuid)) })
+
+    await push.received(delivery)
+    // A watch of the ring would hold the room's circuit by now
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(await !push.isEngaged)
+    #expect(record.all == ["ring true", "clear"])
+    #expect(record.holds.withLock { $0 } == 0)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("a delivery that comes again during the wait leaves the ring to the first")
+  func deliveredTwice() async {
+    let record = Record()
+    let push = ring(
+      record: record,
+      onWait: { push in
+        await push.received(delivery)
+        record.add("taking \(await push.isTaking(Self.callId))")
+      })
+
+    await push.received(delivery)
+
+    #expect(record.all.prefix(2) == ["taking true", "ring true"])
+    await push.systemEvent(.end(Self.uuid))
   }
 
   @Test("a ring from a linked device of the starter rings as one from the starter")
@@ -230,6 +272,7 @@ struct GroupPushRingTests {
 
     #expect(await !push.isEngaged)
     #expect(record.all == ["ring true", "clear"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
     #expect(record.holds.withLock { $0 } == 0)
   }
 
@@ -242,6 +285,7 @@ struct GroupPushRingTests {
     await push.appLocked()
 
     #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }
@@ -264,6 +308,7 @@ struct GroupPushRingTests {
     await waitFor(record, "notify missedGroupCall")
 
     #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
+    await waitUntil { record.holds.withLock { $0 } == 0 }
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }

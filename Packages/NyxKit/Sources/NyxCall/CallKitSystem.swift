@@ -70,8 +70,10 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   }
 
   /// A call PushKit reported before anything was known that turned out to be a group call's ring:
-  /// it goes on as `name`, on the loudspeaker, whether it still rings or was answered meanwhile.
+  /// it goes on as `name`, on the loudspeaker, whether it still rings or was answered meanwhile. One
+  /// that is over changes nothing: the next call starts on its own route.
   public func reportGroupRing(uuid: UUID, updatedTo name: String, hasVideo: Bool) {
+    guard isOn(uuid: uuid) else { return }
     routeToLoudspeaker(uuid)
     provider.reportCall(with: uuid, updated: Self.update(hasVideo: hasVideo, name: name))
     configureAudioSession()

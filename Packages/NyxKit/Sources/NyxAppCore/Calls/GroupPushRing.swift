@@ -80,7 +80,7 @@ actor GroupPushRing {
   }
 
   /// Whether a push's ring is on, or being taken over from the generic one.
-  var isEngaged: Bool { !taking.isEmpty || ringing != nil }
+  var isEngaged: Bool { !taking.isEmpty || pending != nil || ringing != nil }
 
   /// Whether what comes of the ring of `callId` is still being decided here.
   func isTaking(_ callId: String) -> Bool { taking.contains(callId) }
@@ -88,7 +88,10 @@ actor GroupPushRing {
   func received(_ delivery: GroupRingDelivery) async {
     // Before the controller lets go of the generic ring, so no moment in between looks idle
     taking.append(delivery.callId)
-    defer { taking.removeAll { $0 == delivery.callId } }
+    defer {
+      // The same delivery can come again while this one is still worked on
+      if let index = taking.firstIndex(of: delivery.callId) { taking.remove(at: index) }
+    }
     guard let generic = await ports.takeRing() else { return }
     pending = Pending(uuid: generic.uuid, answered: generic.answered)
     if await ports.chat(delivery.groupId)?.silenced == true {
@@ -136,13 +139,18 @@ actor GroupPushRing {
       await ports.clearStray()
       return
     }
-    await stop()
+    stop()
     ringing = (generic.uuid, call)
     pending = nil
     await ports.ring(generic.uuid, call.video)
     await ports.clearStray()
-    await ports.holdRoute(call)
-    watch = Task { [weak self] in await self?.watchRing(call) }
+    // Answered, declined or ended meanwhile
+    guard ringing?.uuid == generic.uuid else { return }
+    watch = Task { [weak self, ports] in
+      await ports.holdRoute(call)
+      await self?.watchRing(call)
+      await ports.releaseRoute(call)
+    }
   }
 
   /// CallKit's Answer and End of the call: End before an Answer is this phone's Decline. During the
@@ -155,10 +163,10 @@ actor GroupPushRing {
       pending?.ended = true
     case .answer(let uuid) where uuid == ringing?.uuid:
       ports.holdSession(true)
-      if let call = await stop() { await ports.answered(call.callId, uuid) }
+      if let call = stop() { await ports.answered(call.callId, uuid) }
       ports.holdSession(false)
     case .end(let uuid) where uuid == ringing?.uuid:
-      await stop()
+      stop()
     default:
       break
     }
@@ -167,7 +175,7 @@ actor GroupPushRing {
   /// Gives the ring of `callId` to a join made in the chat, which ends its system call from then on.
   func take(_ callId: String) async -> UUID? {
     guard let ringing, ringing.call.callId == callId else { return nil }
-    await stop()
+    stop()
     return ringing.uuid
   }
 
@@ -178,7 +186,7 @@ actor GroupPushRing {
       await ports.end(pending.uuid, .remoteEnded)
     }
     if let uuid = ringing?.uuid {
-      await stop()
+      stop()
       await ports.end(uuid, .remoteEnded)
       ports.notify(.missedGroupCall)
     }
@@ -234,19 +242,17 @@ actor GroupPushRing {
       return
     }
     watch = nil
-    await stop()
+    stop()
     await ports.end(uuid, reason)
     ports.notify(.missedGroupCall)
   }
 
-  /// Forgets the ringing call, stops its watch and gives back its room's circuit.
+  /// Forgets the ringing call and stops its watch, which gives back its room's circuit.
   @discardableResult
-  private func stop() async -> GroupCall? {
+  private func stop() -> GroupCall? {
     watch?.cancel()
     watch = nil
-    guard let call = ringing?.call else { return nil }
-    ringing = nil
-    await ports.releaseRoute(call)
-    return call
+    defer { ringing = nil }
+    return ringing?.call
   }
 }

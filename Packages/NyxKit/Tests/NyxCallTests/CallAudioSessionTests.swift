@@ -58,6 +58,15 @@ import Testing
     #expect(configuration.categoryOptions == session.categoryOptions)
   }
 
+  @Test("a group ring that is over leaves the next call on the earpiece")
+  func endedGroupRingRoutesNothing() throws {
+    let system = CallKitSystem()
+
+    system.reportGroupRing(uuid: UUID(), updatedTo: "Group call", hasVideo: false)
+
+    #expect(try activate(system).mode == .voiceChat)
+  }
+
   @Test("a pick of the earpiece after a loudspeaker start leaves the session in voice chat")
   func earpiecePickAfterLoudspeaker() throws {
     let session = try activate(CallKitSystem())
