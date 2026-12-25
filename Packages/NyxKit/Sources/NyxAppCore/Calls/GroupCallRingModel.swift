@@ -1,7 +1,9 @@
 import Foundation
+import NyxCallProtocol
 import NyxData
 import NyxDomain
 import NyxGroupCall
+import NyxNetwork
 import Observation
 
 /// The system's ring of a group call: CallKit's incoming call, and what the person did with it.
@@ -45,12 +47,13 @@ enum GroupCallRingWatch {
 
   static let peekMinMs: Int64 = 4_000
   static let peekMaxMs: Int64 = 6_000
-  /// A start this old when it would ring is peeked once before it does.
-  static let lateStartMs: Int64 = 10_000
 
   static func period() -> Int64 { Int64.random(in: peekMinMs...peekMaxMs) }
 
-  static func isLate(receivedAt: Int64, now: Int64) -> Bool { now - receivedAt >= lateStartMs }
+  /// Whether a start waited in the queue, so its room is peeked once before it rings.
+  static func isLate(receivedAt: Int64, now: Int64) -> Bool {
+    now - receivedAt >= CallConstants.offerHoldMinAgeMs
+  }
 
   static func next(after answer: GroupCallPeek, periodMs: Int64) -> Step {
     if answer.count == 0 { return .stop }
@@ -176,7 +179,7 @@ public final class GroupCallRingModel {
         claim(next.call.callId)
       else { continue }
       if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()),
-        await peek(next.call).count == 0
+        await roomIsEmpty(next.call)
       {
         continue
       }
@@ -194,6 +197,14 @@ public final class GroupCallRingModel {
     await joins
     await locks
     await warnings
+  }
+
+  /// Whether one peek finds the room of `call` empty; no answer within `offerHoldMs` says nothing.
+  private func roomIsEmpty(_ call: GroupCall) async -> Bool {
+    let answer = try? await withTimeoutOrNil(
+      .milliseconds(CallConstants.offerHoldMs), clock: ContinuousClock()
+    ) { [peek] in await peek(call) }
+    return answer?.count == 0
   }
 
   /// Peeks the ringing call's room on its circuit, held while the watch runs.
