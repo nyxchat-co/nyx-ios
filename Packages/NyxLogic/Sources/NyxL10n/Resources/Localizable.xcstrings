@@ -63946,6 +63946,89 @@
         }
       }
     },
+    "group_leave_confirm_body_creator" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستتوقف عن تلقي رسائل هذه المجموعة. يبقى سجلها على هذا الجهاز، ولن تتمكن من العودة إلا إذا دعاك أحدهم مرة أخرى. أنت من أنشأ هذه المجموعة: بعد مغادرتك لن يتمكن أحد من إزالة الأعضاء أو تغيير اسمها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie erhalten keine Nachrichten dieser Gruppe mehr. Der Verlauf bleibt auf diesem Gerät, und Sie können nur zurückkehren, wenn jemand Sie erneut einlädt. Sie haben diese Gruppe erstellt: Wenn Sie sie verlassen, kann niemand mehr Mitglieder entfernen oder sie umbenennen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You will stop receiving this group's messages. Its history stays on this device, and you can only come back if someone invites you again. You created this group: after you leave, nobody can remove members or rename it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejarás de recibir los mensajes de este grupo. Su historial seguirá en este dispositivo, y solo podrás volver si alguien te invita de nuevo. Tú creaste este grupo: cuando salgas, nadie podrá quitar miembros ni cambiarle el nombre."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دیگر پیام‌های این گروه را دریافت نمی‌کنید. تاریخچهٔ آن روی همین دستگاه می‌ماند و فقط در صورتی که کسی دوباره دعوتتان کند می‌توانید برگردید. این گروه را شما ساخته‌اید: پس از خروج شما هیچ‌کس نمی‌تواند عضوی را حذف کند یا نام گروه را تغییر دهد."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous ne recevrez plus les messages de ce groupe. Son historique reste sur cet appareil, et vous ne pourrez revenir que si quelqu'un vous invite à nouveau. Vous avez créé ce groupe : après votre départ, personne ne pourra retirer de membres ni le renommer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non riceverai più i messaggi di questo gruppo. La cronologia resta su questo dispositivo e potrai tornare solo se qualcuno ti invita di nuovo. Hai creato tu questo gruppo: dopo la tua uscita nessuno potrà rimuovere membri o rinominarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このグループのメッセージは届かなくなります。履歴はこの端末に残り、誰かに再び招待された場合にのみ戻れます。このグループはあなたが作成したものです。退出すると、メンバーの削除やグループ名の変更は誰にもできなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 그룹의 메시지를 더 이상 받지 않습니다. 기록은 이 기기에 남으며, 누군가 다시 초대해야만 돌아올 수 있습니다. 이 그룹은 직접 만든 그룹입니다. 나가면 아무도 멤버를 내보내거나 그룹 이름을 바꿀 수 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você deixará de receber as mensagens deste grupo. O histórico continua neste aparelho, e você só poderá voltar se alguém o convidar novamente. Você criou este grupo: depois que sair, ninguém poderá remover membros nem mudar o nome dele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы перестанете получать сообщения этой группы. История останется на этом устройстве, а вернуться можно будет, только если вас снова пригласят. Эту группу создали вы: после вашего выхода никто не сможет удалять участников и переименовывать её."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Više nećete primati poruke ove grupe. Istorija ostaje na ovom uređaju, a vratiti se možete samo ako vas neko ponovo pozove. Vi ste napravili ovu grupu: kada je napustite, niko neće moći da uklanja članove ni da joj promeni ime."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你将不再收到这个群组的消息。聊天记录会保留在此设备上，只有在有人再次邀请你时才能回来。这个群组是你创建的：你离开后，没有人能移除成员或更改群组名称。"
+          }
+        }
+      }
+    },
     "group_leave_confirm_cancel" : {
       "extractionState" : "manual",
       "localizations" : {

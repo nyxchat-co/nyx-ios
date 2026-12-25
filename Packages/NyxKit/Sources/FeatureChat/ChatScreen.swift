@@ -918,6 +918,7 @@ public struct ChatScreen: View {
 
     if state.showLeaveGroupConfirmation {
       LeaveGroupConfirmationModal(
+        isCreator: state.isGroupCreator,
         onConfirm: { viewModel.onLeaveGroupConfirmed() },
         onDismiss: { viewModel.onLeaveGroupDismissed() })
     }

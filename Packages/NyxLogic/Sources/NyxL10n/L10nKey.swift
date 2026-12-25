@@ -749,6 +749,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case groupInviteTitle = "group_invite_title"
   case groupLeaveAction = "group_leave_action"
   case groupLeaveConfirmBody = "group_leave_confirm_body"
+  case groupLeaveConfirmBodyCreator = "group_leave_confirm_body_creator"
   case groupLeaveConfirmCancel = "group_leave_confirm_cancel"
   case groupLeaveConfirmConfirm = "group_leave_confirm_confirm"
   case groupLeaveConfirmTitle = "group_leave_confirm_title"

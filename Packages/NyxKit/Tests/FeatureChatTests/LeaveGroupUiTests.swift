@@ -39,12 +39,19 @@ struct LeaveGroupUiTests {
 
   @Test("should say what leaving does, and answer Cancel and Leave")
   func confirmationTexts() {
-    let texts = GroupConfirmationTexts.leaveGroup
+    let texts = GroupConfirmationTexts.leaveGroup(isCreator: false)
 
     #expect(texts.title == L10n.string(.groupLeaveConfirmTitle))
     #expect(texts.body == L10n.string(.groupLeaveConfirmBody))
     #expect(texts.cancel == L10n.string(.groupLeaveConfirmCancel))
     #expect(texts.confirm == L10n.string(.groupLeaveConfirmConfirm))
+  }
+
+  @Test("should tell the creator that nobody takes over the group")
+  func creatorConfirmationText() {
+    #expect(
+      GroupConfirmationTexts.leaveGroup(isCreator: true).body
+        == L10n.string(.groupLeaveConfirmBodyCreator))
   }
 
   // MARK: After leaving
