@@ -76,7 +76,7 @@ struct GroupCallRepositoryTests {
       as [(Int, NotificationKind?, NotificationKind?)])
   func noticeOfAStart(members: Int, posted: NotificationKind?, left: NotificationKind?) async throws
   {
-    var incoming = repository.incoming.makeAsyncIterator()
+    var incoming = repository.incoming.read().makeAsyncIterator()
 
     let recorded = try await repository.applyStart(
       start(), from: "did:1", conversation: group(members: members), receivedAt: Self.now)
@@ -87,7 +87,7 @@ struct GroupCallRepositoryTests {
 
   @Test("a hidden chat posts the plain chat kind, as a chat message does, and does not ring")
   func hiddenPostsTheChatKind() async throws {
-    var incoming = repository.incoming.makeAsyncIterator()
+    var incoming = repository.incoming.read().makeAsyncIterator()
 
     let recorded = try await repository.applyStart(
       start(), from: "did:1", conversation: group(hidden: true), receivedAt: Self.now)
@@ -140,7 +140,7 @@ struct GroupCallRepositoryTests {
 
   @Test("the ring stream carries the member count and whether the chat is silent")
   func ringStream() async throws {
-    var incoming = repository.incoming.makeAsyncIterator()
+    var incoming = repository.incoming.read().makeAsyncIterator()
 
     _ = try await repository.applyStart(
       start(), from: "did:1", conversation: group(muted: true, members: 5), receivedAt: Self.now)

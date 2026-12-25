@@ -68,7 +68,9 @@ extension AppContainer {
           showConfirmNeeded: {
             await CallConfirmNotice.show($0, title: L10n.string(.callConfirmNeeded))
           },
-          holdSession: holdSession, nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
+          holdSession: holdSession,
+          backgroundTime: UIKitAppLockBackgroundTime(taskName: "nyx-call-answer"),
+          nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
       // The lock gives a held answer up. A park does not: it comes with every longer stay behind
       // another app, and a return inside the lock deadline asks no PIN
       Task { [locks = authenticationStateManager.observeSessionLock()] in
@@ -170,7 +172,8 @@ extension AppContainer {
   /// The ring over the starts the session records: CallKit's incoming call and the in-app offer.
   @MainActor public func makeGroupCallRingModel() -> GroupCallRingModel {
     GroupCallRingModel(
-      incoming: session().groupCallRepository.incoming, facade: groupCallsService,
+      incoming: { [unowned self] in session().groupCallRepository.incoming.read() },
+      facade: groupCallsService,
       answers: groupCallAnswer,
       groupName: { [unowned self] in await groupName($0) },
       claim: { [claims = groupRingClaims] in claims.claim($0) },
@@ -190,12 +193,13 @@ extension AppContainer {
         end: { [system = callKitSystem] uuid in
           await system.reportEnded(uuid: uuid, reason: .unanswered)
         },
-        events: groupRingEvents.stream),
-      ended: session().groupCallRepository.ended,
+        events: { [events = groupRingEvents.queue] in events.read() }),
+      ended: { [unowned self] in session().groupCallRepository.ended.read() },
       peek: { [manager = groupCallManager] in await manager.peek($0) },
       holdPeek: { [manager = groupCallManager] in await manager.holdRoute(of: $0) },
       releasePeek: { [manager = groupCallManager] in await manager.releaseRoute(of: $0) },
-      locks: authenticationStateManager.observeSessionLock(), holdSession: holdSession,
+      locks: { [state = authenticationStateManager] in state.observeSessionLock() },
+      holdSession: holdSession,
       notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
       clearStray: { [unowned self] in await clearReadChatNotice() },
       isTakenByPush: { [unowned self] callId in
@@ -263,15 +267,16 @@ extension AppContainer {
         await controller.setOtherSystemEvents { [unowned self] event in
           await groupPushRing.systemEvent(event)
           switch event {
-          case .answer(let uuid): ring.continuation.yield(.answered(uuid))
+          case .answer(let uuid): ring.queue.send(.answered(uuid))
           case .end(let uuid):
-            ring.continuation.yield(.ended(uuid))
+            ring.queue.send(.ended(uuid))
             await answer.systemEnded(uuid)
-            await manager.systemEnded(uuid)
+            // The end goes out to the group, and the events of the next call do not wait for it
+            Task { await manager.systemEnded(uuid) }
           case .mute(let uuid, let muted): await manager.systemMuted(uuid, muted)
           case .reset:
             await answer.cancel()
-            await manager.hangUp()
+            Task { await manager.hangUp() }
           default: break
           }
         }
@@ -349,14 +354,9 @@ struct SessionGroupCallOutbox: GroupCallOutbox {
   func flushGroupCalls() async { await outbox().flushGroupCalls() }
 }
 
-/// The one stream of CallKit's answers and ends of group rings, from the provider to the ring.
+/// CallKit's answers and ends of group rings, from the provider to the ring.
 final class GroupRingEvents: Sendable {
-  let stream: AsyncStream<GroupCallRingSystem.Event>
-  let continuation: AsyncStream<GroupCallRingSystem.Event>.Continuation
+  let queue = EventQueue<GroupCallRingSystem.Event>(limit: 8)
   /// The in-app ring that reads them.
   @MainActor weak var model: GroupCallRingModel?
-
-  init() {
-    (stream, continuation) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
-  }
 }

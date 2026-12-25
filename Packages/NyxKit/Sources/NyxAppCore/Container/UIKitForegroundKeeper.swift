@@ -28,17 +28,18 @@ final class UIKitForegroundKeeper: ForegroundKeeping {
 }
 
 /// `AppLockBackgroundTime` on `UIApplication`: the background task the app lock takes as the app
-/// leaves the foreground, to send the receipts owed before the process is suspended.
+/// leaves the foreground, to send the receipts owed before the process is suspended, and the one
+/// an answered group call waits for the IP question on.
 @MainActor
 final class UIKitAppLockBackgroundTime: AppLockBackgroundTime {
   /// The name the system shows in its background task diagnostics.
-  static let taskName = "nyx-app-lock"
+  private let taskName: String
 
   /// Not isolated, so `AppLockObserver.init` can take it as a default argument.
-  nonisolated init() {}
+  nonisolated init(taskName: String = "nyx-app-lock") { self.taskName = taskName }
 
   func begin(expiration: @escaping @MainActor () -> Void) -> Int? {
-    let task = UIApplication.shared.beginBackgroundTask(withName: Self.taskName) {
+    let task = UIApplication.shared.beginBackgroundTask(withName: taskName) {
       MainActor.assumeIsolated { expiration() }
     }
     return task == .invalid ? nil : task.rawValue

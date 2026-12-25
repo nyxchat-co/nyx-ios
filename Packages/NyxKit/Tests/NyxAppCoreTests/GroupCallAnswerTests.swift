@@ -1,3 +1,4 @@
+import FeatureLock
 import Foundation
 import NyxDomain
 import NyxGroupCall
@@ -13,7 +14,8 @@ struct GroupCallAnswerTests {
   private static let uuid = UUID()
 
   enum Then: Sendable {
-    case nothing, confirmed, cancelled, unanswered, callOver, endedOnTheSystem, takenByTheChat
+    case nothing, confirmed, cancelled, unanswered, outOfTime, callOver, endedOnTheSystem
+    case takenByTheChat
   }
 
   struct Row: Sendable, CustomTestStringConvertible {
@@ -45,6 +47,10 @@ struct GroupCallAnswerTests {
       testDescription: "not answered in 60 s", then: .unanswered,
       log: ["join false", "end unanswered"], notice: [false]),
     Row(
+      testDescription: "not answered in the time the system runs an app that is behind",
+      isAppActive: false, then: .outOfTime,
+      log: ["join false", "end unanswered"], notice: [true, false]),
+    Row(
       testDescription: "the call ended meanwhile", then: .callOver,
       log: ["join false", "end unanswered"], notice: [false]),
     Row(
@@ -71,6 +77,7 @@ struct GroupCallAnswerTests {
     let log = Lines()
     let notice = OSAllocatedUnfairLock(initialState: [Bool]())
     let (time, timePasses) = AsyncStream.makeStream(of: Void.self)
+    let background = StubBackgroundTime(log: log)
     let answer = GroupCallAnswer(
       ports: GroupCallAnswer.Ports(
         join: { _, warned, ring in
@@ -84,7 +91,8 @@ struct GroupCallAnswerTests {
           log.add("end \(reason)")
         },
         isAppActive: { row.isAppActive },
-        showConfirmNeeded: { shown in notice.withLock { $0.append(shown) } }, nowMs: { 0 },
+        showConfirmNeeded: { shown in notice.withLock { $0.append(shown) } },
+        backgroundTime: background, nowMs: { 0 },
         sleep: {
           #expect($0 == 60_000)
           for await _ in time { break }
@@ -93,7 +101,7 @@ struct GroupCallAnswerTests {
     let observing = Task {
       for await callId in await answer.observe() { held.withLock { $0 = callId } }
     }
-    let failure = Task { await answer.failures.first { _ in true } }
+    let failure = Task { await answer.failures.read().first { _ in true } }
     defer {
       observing.cancel()
       failure.cancel()
@@ -113,6 +121,7 @@ struct GroupCallAnswerTests {
       await answer.confirm(callId: "c")
     case .cancelled: await answer.cancel()
     case .unanswered: timePasses.yield()
+    case .outOfTime: await background.runOut()
     case .callOver: await answer.callEnded("c")
     case .endedOnTheSystem: await answer.systemEnded(Self.uuid)
     case .takenByTheChat: #expect(await answer.take("c") == Self.uuid)
@@ -125,6 +134,9 @@ struct GroupCallAnswerTests {
     #expect(log.all == row.log)
     #expect(notice.withLock { $0 } == row.notice)
     #expect(await answer.isHolding == row.isHeld)
+    await waitUntil { background.isRunning == row.isHeld }
+    #expect(background.isRunning == row.isHeld)
+    if row.then == .outOfTime { #expect(await background.linesAtTheEnd == row.log) }
     if let expected = row.failure { #expect(await failure.value == expected) }
   }
 
@@ -150,6 +162,32 @@ extension GroupCallAnswer {
         join: { await facade.join(callId: $0, warned: $1, from: .ring($2)) }, isLive: { _ in true },
         end: { uuid, _ in end(uuid) }, isAppActive: { true }, showConfirmNeeded: { _ in },
         nowMs: { 0 }))
+  }
+}
+
+/// The background time of a held answer, and what `log` held as it was given back.
+@MainActor
+private final class StubBackgroundTime: AppLockBackgroundTime {
+  private let log: Lines
+  private var expiration: (@MainActor () -> Void)?
+  private(set) var linesAtTheEnd: [String]?
+  private let running = OSAllocatedUnfairLock(initialState: false)
+  nonisolated var isRunning: Bool { running.withLock { $0 } }
+
+  nonisolated init(log: Lines) { self.log = log }
+
+  func begin(expiration: @escaping @MainActor () -> Void) -> Int? {
+    self.expiration = expiration
+    running.withLock { $0 = true }
+    return 7
+  }
+
+  func runOut() { expiration?() }
+
+  func end(_ token: Int) {
+    #expect(token == 7)
+    linesAtTheEnd = log.all
+    running.withLock { $0 = false }
   }
 }
 

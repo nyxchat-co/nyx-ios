@@ -195,7 +195,7 @@ struct GroupPushRingTests {
       })
     let facade = IdleFacade()
     let model = GroupCallRingModel(
-      incoming: starts, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      incoming: { starts }, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
       claim: { claims.claim($0) },
       inCall: {
         let isEngaged = await push.isEngaged
@@ -206,7 +206,7 @@ struct GroupPushRingTests {
         report: { _, _ in
           record.add("in-app ring")
           return true
-        }, answer: { _ in }, end: { _ in }, events: AsyncStream { $0.finish() }))
+        }, answer: { _ in }, end: { _ in }, events: { AsyncStream { $0.finish() } }))
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
 

@@ -62,7 +62,7 @@ struct GroupCallRingWatchModelTests {
   ) -> (GroupCallRingModel, AsyncStream<IncomingGroupCall>.Continuation) {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      incoming: { stream }, facade: IdleFacade(), answers: .over(IdleFacade()),
       groupName: { _ in "Family" },
       inCall: { false }, nowMs: { now },
       peek: { _ in peeks.next() }, releasePeek: { _ in released.count += 1 },
@@ -129,7 +129,7 @@ struct GroupCallRingWatchModelTests {
     let peeks = PeekScript([], then: GroupCallPeek(count: row.count))
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      incoming: { stream }, facade: IdleFacade(), answers: .over(IdleFacade()),
       groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 + row.ageMs },
       peek: { _ in
@@ -156,14 +156,14 @@ struct GroupCallRingWatchModelTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let asked = PeekScript([])
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      incoming: { stream }, facade: IdleFacade(), answers: .over(IdleFacade()),
       groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 102_000 }, ended: ends,
+      inCall: { false }, nowMs: { 102_000 }, ended: { ends },
       peek: { _ in
         let answer = asked.next()
         try? await Task.sleep(for: .seconds(60))
         return answer
-      }, watchPeriodMs: { 60_000 }, locks: locks)
+      }, watchPeriodMs: { 60_000 }, locks: { locks })
     continuation.yield(incoming(receivedAt: 100_000))
     continuation.finish()
     let observing = Task { await model.observe() }
@@ -190,11 +190,11 @@ struct GroupCallRingWatchModelTests {
     let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      incoming: { stream }, facade: IdleFacade(), answers: .over(IdleFacade()),
       groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       peek: { _ in peeks.next() }, holdPeek: { _ in held.count += 1 },
-      releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locks: locks,
+      releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locks: { locks },
       holdSession: { held in sessionHolds.withLock { $0 += held ? 1 : -1 } })
     continuation.yield(incoming(receivedAt: 100_000))
     continuation.finish()
@@ -266,14 +266,14 @@ struct GroupCallRingNoticeTests {
     let rung = OSAllocatedUnfairLock<UUID?>(initialState: nil)
     let posted = OSAllocatedUnfairLock(initialState: [NotificationKind]())
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      incoming: { stream }, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
       inCall: { row.inCall }, nowMs: { 100_000 + row.ageMs },
       ringSystem: GroupCallRingSystem(
         report: { uuid, _ in
           if row.systemRings { rung.withLock { $0 = uuid } }
           return row.systemRings
-        }, answer: { _ in }, end: { _ in }, events: events),
-      ended: ends, peek: { _ in GroupCallPeek(count: row.count) }, locks: locks,
+        }, answer: { _ in }, end: { _ in }, events: { events }),
+      ended: { ends }, peek: { _ in GroupCallPeek(count: row.count) }, locks: { locks },
       notify: { kind in posted.withLock { $0.append(kind) } },
       isTakenByPush: { _ in row.isTakenByPush }, busyWaitMs: 5)
     let observing = Task { await model.observe() }

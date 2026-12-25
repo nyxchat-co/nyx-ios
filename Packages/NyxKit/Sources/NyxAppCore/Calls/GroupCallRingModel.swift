@@ -19,12 +19,14 @@ public struct GroupCallRingSystem: Sendable {
   let answer: @Sendable (UUID) async -> Void
   /// Takes the ring of `uuid` down.
   let end: @Sendable (UUID) async -> Void
-  let events: AsyncStream<Event>
+  /// The answers and ends of the system from now on.
+  let events: @Sendable () -> AsyncStream<Event>
 
   public init(
     report: @escaping @Sendable (UUID, Bool) async -> Bool,
     answer: @escaping @Sendable (UUID) async -> Void,
-    end: @escaping @Sendable (UUID) async -> Void, events: AsyncStream<Event>
+    end: @escaping @Sendable (UUID) async -> Void,
+    events: @escaping @Sendable () -> AsyncStream<Event>
   ) {
     self.report = report
     self.answer = answer
@@ -36,7 +38,7 @@ public struct GroupCallRingSystem: Sendable {
   public static var none: GroupCallRingSystem {
     GroupCallRingSystem(
       report: { _, _ in false }, answer: { _ in }, end: { _ in },
-      events: AsyncStream { $0.finish() })
+      events: { AsyncStream { $0.finish() } })
   }
 }
 
@@ -119,7 +121,8 @@ public final class GroupCallRingModel {
   /// The call this device joined last, which leaves no notice.
   private var joined: String?
 
-  private let incoming: AsyncStream<IncomingGroupCall>
+  // Each `observe()` makes its own streams: one ends for good with the view task that read it
+  private let incoming: @Sendable () -> AsyncStream<IncomingGroupCall>
   private let groupName: @Sendable (String) async -> String?
   private let claim: @Sendable (String) -> Bool
   private let inCall: @Sendable () async -> Bool
@@ -127,12 +130,12 @@ public final class GroupCallRingModel {
   private let answers: GroupCallAnswer
   private let nowMs: @Sendable () -> Int64
   private let ringSystem: GroupCallRingSystem
-  private let ended: AsyncStream<String>
+  private let ended: @Sendable () -> AsyncStream<String>
   private let peek: @Sendable (GroupCall) async -> GroupCallPeek
   private let holdPeek: @Sendable (GroupCall) async -> Void
   private let releasePeek: @Sendable (GroupCall) async -> Void
   private let watchPeriodMs: @Sendable () -> Int64
-  private let locks: AsyncStream<SessionLock>
+  private let locks: @Sendable () -> AsyncStream<SessionLock>
   /// Keeps the session open while the offer is up.
   private let holdSession: @Sendable (Bool) -> Void
   private let notify: @Sendable (NotificationKind) -> Void
@@ -147,22 +150,25 @@ public final class GroupCallRingModel {
   private var watch: Task<Void, Never>?
   /// The CallKit call of the offer, while it rings.
   private var ringing: UUID?
+  /// The call being reported to the system, until somebody took it or the person ended it there.
+  private var reporting: UUID?
 
   init(
-    incoming: AsyncStream<IncomingGroupCall>, facade: any GroupCallsFacade,
+    incoming: @escaping @Sendable () -> AsyncStream<IncomingGroupCall>,
+    facade: any GroupCallsFacade,
     answers: GroupCallAnswer,
     groupName: @escaping @Sendable (String) async -> String?,
     claim: @escaping @Sendable (String) -> Bool = { _ in true },
     inCall: @escaping @Sendable () async -> Bool,
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     ringSystem: GroupCallRingSystem = .none,
-    ended: AsyncStream<String> = AsyncStream { $0.finish() },
+    ended: @escaping @Sendable () -> AsyncStream<String> = { AsyncStream { $0.finish() } },
     peek: @escaping @Sendable (GroupCall) async -> GroupCallPeek = { _ in GroupCallPeek(count: nil)
     },
     holdPeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     releasePeek: @escaping @Sendable (GroupCall) async -> Void = { _ in },
     watchPeriodMs: (@Sendable () -> Int64)? = nil,
-    locks: AsyncStream<SessionLock> = AsyncStream { $0.finish() },
+    locks: @escaping @Sendable () -> AsyncStream<SessionLock> = { AsyncStream { $0.finish() } },
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
     notify: @escaping @Sendable (NotificationKind) -> Void = { _ in },
     clearStray: @escaping @Sendable () async -> Void = {},
@@ -199,7 +205,7 @@ public final class GroupCallRingModel {
     async let joins: Void = observeJoins()
     async let locks: Void = observeLocks()
     async let _ = observeAnswers()
-    for await next in incoming {
+    for await next in incoming() {
       guard Self.rings(next, now: nowMs()) else {
         postUnlessPushRings(next)
         continue
@@ -231,19 +237,25 @@ public final class GroupCallRingModel {
       startWatching(next.call)
       let uuid = UUID()
       ringing = uuid
-      if await ringSystem.report(uuid, next.call.video) {
+      reporting = uuid
+      let isUp = await ringSystem.report(uuid, next.call.video)
+      let isTaken = reporting != uuid
+      reporting = nil
+      if isUp {
+        // Stopped before the system had it, so no end could reach it
+        if ringing != uuid, !isTaken { await ringSystem.end(uuid) }
         await clearStray()
       } else if ringing == uuid {
         ringing = nil
         post(next)
       }
     }
-    // The root view is made again when the language changes side, and takes this model with it
-    if Task.isCancelled { dismiss() }
     await system
     await ends
     await joins
     await locks
+    // The root view is made again when the language changes side, and takes this model with it
+    if Task.isCancelled { dismiss() }
   }
 
   /// Posts the notification a start that does not ring came with.
@@ -286,7 +298,7 @@ public final class GroupCallRingModel {
 
   /// The app lock takes the ring down, a park only the screens.
   private func observeLocks() async {
-    for await lock in locks {
+    for await lock in locks() {
       isLocked = lock != .open
       guard lock == .locked else { continue }
       checking = nil
@@ -300,7 +312,7 @@ public final class GroupCallRingModel {
 
   /// A `gcall-end` takes the offer of its call down, or the answer to it that waits.
   private func observeEnds() async {
-    for await callId in ended {
+    for await callId in ended() {
       if offer?.callId == callId { miss() }
       takeDown(callId)
       await answers.callEnded(callId)
@@ -322,12 +334,13 @@ public final class GroupCallRingModel {
 
   /// CallKit's Answer hands the offered call over; its Decline takes the offer down.
   private func observeSystem() async {
-    for await event in ringSystem.events {
+    for await event in ringSystem.events() {
       switch event {
       case .answered(let uuid) where uuid == ringing:
         await handOver(asksSystem: false)
       case .ended(let uuid) where uuid == ringing:
         ringing = nil
+        reporting = nil
         dismiss()
       case .ended(let uuid):
         // This stream may still have held the Answer when the answers were told of the end
@@ -341,6 +354,8 @@ public final class GroupCallRingModel {
   private func stopRinging() {
     guard let uuid = ringing else { return }
     ringing = nil
+    // The end of the report ends it: the system may not have it yet
+    if reporting == uuid { return }
     let end = ringSystem.end
     Task { await end(uuid) }
   }
@@ -363,6 +378,7 @@ public final class GroupCallRingModel {
     // Forgotten before the offer goes, so the ring's end is not reported with it
     let uuid = ringing
     ringing = nil
+    reporting = nil
     dismiss()
     return uuid
   }

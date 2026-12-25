@@ -42,13 +42,11 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
   private let isInWithOthers: @Sendable (_ callId: String) async -> Bool
   private let clock: any NyxClock
   private let log = NyxLog(.groups)
-  private let continuation: AsyncStream<IncomingGroupCall>.Continuation
-  private let endedContinuation: AsyncStream<String>.Continuation
 
-  /// The starts recorded since the stream was made, for the one consumer that rings.
-  public let incoming: AsyncStream<IncomingGroupCall>
-  /// The ids of the calls a `gcall-end` closed since the stream was made, for the same consumer.
-  public let ended: AsyncStream<String>
+  /// The starts recorded, for the one consumer that rings.
+  public let incoming = EventQueue<IncomingGroupCall>(limit: 8)
+  /// The ids of the calls a `gcall-end` closed, for the same consumer.
+  public let ended = EventQueue<String>(limit: 8)
 
   public init(
     store: any GroupCallStore,
@@ -58,12 +56,6 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
     self.store = store
     self.isInWithOthers = isInWithOthers
     self.clock = clock
-    let (stream, continuation) = AsyncStream.makeStream(
-      of: IncomingGroupCall.self, bufferingPolicy: .bufferingNewest(8))
-    self.incoming = stream
-    self.continuation = continuation
-    (ended, endedContinuation) = AsyncStream.makeStream(
-      of: String.self, bufferingPolicy: .bufferingNewest(8))
   }
 
   public func applyStart(
@@ -86,7 +78,7 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
     let silenced = conversation.isMuted || conversation.isHidden
     let members = conversation.participants.count
     let mayRing = !silenced && members <= GroupCallLimits.ringMaxMembers
-    continuation.yield(
+    incoming.send(
       IncomingGroupCall(
         call: call, memberCount: members, silenced: silenced, receivedAt: call.startedAt,
         notice: mayRing ? notice : nil))
@@ -99,7 +91,7 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
       KotlinText.equals(call.groupId, end.groupId), await !isInWithOthers(end.callId)
     else { return false }
     let closed = try await store.end(callId: end.callId, at: at)
-    if closed { endedContinuation.yield(end.callId) }
+    if closed { ended.send(end.callId) }
     return closed
   }
 }

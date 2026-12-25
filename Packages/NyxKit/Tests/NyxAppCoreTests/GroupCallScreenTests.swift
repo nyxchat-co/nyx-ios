@@ -3,6 +3,7 @@ import NyxCallProtocol
 import NyxData
 import NyxDesignSystem
 import NyxDomain
+import NyxFoundation
 import NyxL10n
 import NyxTestSupport
 import Testing
@@ -181,8 +182,8 @@ struct GroupCallScreenTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 }, locks: locks)
+      incoming: { stream }, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      inCall: { false }, nowMs: { 100_000 }, locks: { locks })
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
@@ -214,7 +215,7 @@ struct GroupCallScreenTests {
     let answered = RingRecord()
     let ended = RingRecord()
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, answers: .over(facade, end: ended.add),
+      incoming: { stream }, facade: facade, answers: .over(facade, end: ended.add),
       groupName: { _ in "Family" }, inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
         report: { uuid, _ in
@@ -224,7 +225,7 @@ struct GroupCallScreenTests {
         answer: { uuid in
           answered.add(uuid)
           system.yield(.answered(uuid))
-        }, end: { ended.add($0) }, events: events))
+        }, end: { ended.add($0) }, events: { events }))
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
@@ -247,13 +248,39 @@ struct GroupCallScreenTests {
     #expect(ended.all.isEmpty)
   }
 
+  @Test("the root view made again follows the starts on, one that came in between included")
+  func ringsAfterTheRootIsMadeAgain() async {
+    let starts = EventQueue<IncomingGroupCall>(limit: 8)
+    let facade = RecordingFacade(entry: .failed(.gone))
+    func model() -> GroupCallRingModel {
+      GroupCallRingModel(
+        incoming: { starts.read() }, facade: facade, answers: .over(facade),
+        groupName: { _ in "Family" }, inCall: { false }, nowMs: { 100_000 })
+    }
+    let first = model()
+    let before = Task { await first.observe() }
+    starts.send(incoming(members: 3, silenced: false, receivedAt: 100_000))
+    await waitUntil { first.offer != nil }
+    before.cancel()
+    await before.value
+    #expect(first.offer == nil)
+
+    starts.send(incoming(members: 3, silenced: false, receivedAt: 100_000))
+    let second = model()
+    let after = Task { await second.observe() }
+    defer { after.cancel() }
+    await waitUntil { second.offer != nil }
+
+    #expect(second.offer?.callId == "c")
+  }
+
   @Test("a gcall-end takes the ring of its call down")
   func endStopsTheRing() async {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let (ended, ends) = AsyncStream.makeStream(of: String.self)
     let stopped = RingRecord()
     let model = GroupCallRingModel(
-      incoming: stream, facade: RecordingFacade(entry: .failed(.gone)),
+      incoming: { stream }, facade: RecordingFacade(entry: .failed(.gone)),
       answers: .over(RecordingFacade(entry: .failed(.gone))), groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
@@ -261,13 +288,11 @@ struct GroupCallScreenTests {
           ends.yield("c")
           ends.finish()
           return true
-        }, answer: { _ in }, end: { stopped.add($0) }, events: AsyncStream { $0.finish() }),
-      ended: ended)
+        }, answer: { _ in }, end: { stopped.add($0) }, events: { AsyncStream { $0.finish() } }),
+      ended: { ended })
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
     continuation.finish()
     await model.observe()
-    // The ring's end is reported on a task of its own
-    await waitUntil { stopped.all.count == 1 }
 
     #expect(model.offer == nil)
     #expect(stopped.all.count == 1)

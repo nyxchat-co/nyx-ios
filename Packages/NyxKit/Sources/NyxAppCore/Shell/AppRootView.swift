@@ -263,12 +263,12 @@ private struct AppRootContent: View {
     .task { await groupCall.observe() }
     .task { await groupRing.observe() }
     .task {
-      for await failure in shell.container.groupCallAnswer.failures {
+      for await failure in shell.container.groupCallAnswer.failures.read() {
         shell.notifier.show(Notice(tone: .error, title: GroupCallText.failure(failure)))
       }
     }
     .task {
-      for await _ in shell.container.presenceCheck.uncountedUnlocks {
+      for await _ in shell.container.presenceCheck.uncountedUnlocks.read() {
         shell.notifier.show(
           Notice(
             tone: .error, title: L10n.string(.presenceUnlockNotCounted), showsOverCalls: true))

@@ -1,6 +1,8 @@
+import FeatureLock
 import Foundation
 import NyxCall
 import NyxDomain
+import NyxFoundation
 import NyxGroupCall
 
 /// The answered ring of a group call from the Answer until the join has it
@@ -12,7 +14,9 @@ import NyxGroupCall
 /// At Medium and Maximum the join first needs the IP question, which only the open app can ask.
 /// The answer is then held for `holdMs`, with the call up on the system so that its pill opens the
 /// app, and with the "Open Nyx to confirm this call" notice when the app is not in front. Nothing
-/// reaches the join route or the media node meanwhile, and the consent is for this call only.
+/// reaches the join route or the media node meanwhile, and the consent is for this call only. Behind
+/// another app or a locked screen iOS runs the process for less than that, some 30 s: the answer is
+/// given up when that time is over, or a suspended process would leave the system call up.
 ///
 /// It lives in the container and not in a view, since an Answer can come with no scene connected.
 actor GroupCallAnswer {
@@ -28,6 +32,8 @@ actor GroupCallAnswer {
     /// Keeps the session open while a join runs; a held answer needs no session until the app is
     /// back.
     var holdSession: @Sendable (Bool) -> Void = { _ in }
+    /// Keeps the process running while an answer is held.
+    var backgroundTime: any AppLockBackgroundTime = UnlimitedAppLockBackgroundTime()
     let nowMs: @Sendable () -> Int64
     var sleep: @Sendable (_ ms: Int64) async -> Void = {
       try? await Task.sleep(for: .milliseconds($0))
@@ -49,19 +55,18 @@ actor GroupCallAnswer {
   static let holdMs: Int64 = 60_000
 
   /// Why an answered call was not joined, for the app to say.
-  nonisolated let failures: AsyncStream<GroupCallFailure>
-  private let failed: AsyncStream<GroupCallFailure>.Continuation
+  nonisolated let failures = EventQueue<GroupCallFailure>(limit: 1)
   private let ports: Ports
   private var current: Answer?
   private var timeout: Task<Void, Never>?
+  /// The background time of the held answer.
+  private var backgroundTime: Int?
   /// When each answer that was given up stopped waiting.
   private var givenUp: [String: Int64] = [:]
   private var observers: [UUID: AsyncStream<String?>.Continuation] = [:]
 
   init(ports: Ports) {
     self.ports = ports
-    (failures, failed) = AsyncStream.makeStream(
-      of: GroupCallFailure.self, bufferingPolicy: .bufferingNewest(1))
   }
 
   /// Whether an answered call is here, which counts as a call that is on.
@@ -104,7 +109,10 @@ actor GroupCallAnswer {
   func confirm(callId: String) async {
     guard heldCallId == callId else { return }
     release()
+    ports.holdSession(true)
+    await endBackgroundTime()
     await join(warned: true)
+    ports.holdSession(false)
   }
 
   /// The person turned the IP question down, it stayed unanswered, or the app locked.
@@ -114,14 +122,17 @@ actor GroupCallAnswer {
     current = nil
     givenUp[held.callId] = ports.nowMs()
     if let system = held.system { await ports.end(system, .unanswered) }
+    // Not before the end is out: the process may sleep from here on
+    await endBackgroundTime()
   }
 
   /// Gives the held answer of `callId` to a join made in the chat, with its system call.
-  func take(_ callId: String) -> UUID? {
+  func take(_ callId: String) async -> UUID? {
     guard heldCallId == callId else { return nil }
     let system = current?.system
     release()
     current = nil
+    await endBackgroundTime()
     return system
   }
 
@@ -131,12 +142,13 @@ actor GroupCallAnswer {
   }
 
   /// The person ended the system call, which reports itself.
-  func systemEnded(_ uuid: UUID) {
+  func systemEnded(_ uuid: UUID) async {
     guard let answer = current, answer.system == uuid else { return }
     if answer.isHeld {
       release()
       current = nil
       givenUp[answer.callId] = ports.nowMs()
+      await endBackgroundTime()
     } else {
       current?.isOver = true
     }
@@ -166,8 +178,8 @@ actor GroupCallAnswer {
     if isOver { return }
     switch entry {
     case .started: return
-    case .failed(let failure): failed.yield(failure)
-    case .needsIpWarning: failed.yield(.gone)
+    case .failed(let failure): failures.send(failure)
+    case .needsIpWarning: failures.send(.gone)
     case .microphoneRefused, .replaced: break
     }
     if let system = answer.system { await ports.end(system, .failed) }
@@ -180,10 +192,30 @@ actor GroupCallAnswer {
       await ports.sleep(Self.holdMs)
       if !Task.isCancelled { await self.cancel() }
     }
+    await beginBackgroundTime()
     guard await !ports.isAppActive(), heldCallId != nil else { return }
     await ports.showConfirmNeeded(true)
     // Answered or given up while the notice was on its way
     if heldCallId == nil { await ports.showConfirmNeeded(false) }
+  }
+
+  private func beginBackgroundTime() async {
+    let time = await ports.backgroundTime.begin { Task { await self.backgroundTimeIsOver() } }
+    guard let time else { return await cancel() }
+    backgroundTime = time
+    // Answered or given up while it was asked for
+    if heldCallId == nil { await endBackgroundTime() }
+  }
+
+  private func backgroundTimeIsOver() async {
+    await cancel()
+    await endBackgroundTime()
+  }
+
+  private func endBackgroundTime() async {
+    guard let time = backgroundTime else { return }
+    backgroundTime = nil
+    await ports.backgroundTime.end(time)
   }
 
   private func release() {
