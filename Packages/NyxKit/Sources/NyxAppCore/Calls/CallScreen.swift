@@ -9,7 +9,8 @@ import Observation
 import SwiftUI
 
 /// The state of the call screen: the call's state, whether the screen shows it, and the local
-/// controls. The screen shows while a call is in any phase, and for two seconds after one ends.
+/// controls. The screen shows while a call is in any phase, and for two seconds after one ends
+/// while the app is on screen.
 @MainActor
 @Observable
 public final class CallScreenModel {
@@ -36,13 +37,16 @@ public final class CallScreenModel {
   /// Opens the paywall: a call ended for want of a subscription.
   private let onNeedsSubscription: @MainActor () -> Void
   private let microphone: @MainActor () async -> Bool
+  private let isOnScreen: @MainActor () -> Bool
 
   public init(
     calls: any CallsFacade, microphone: @escaping @MainActor () async -> Bool = { true },
+    isOnScreen: @escaping @MainActor () -> Bool = { true },
     onNeedsSubscription: @escaping @MainActor () -> Void = {}
   ) {
     self.calls = calls
     self.microphone = microphone
+    self.isOnScreen = isOnScreen
     self.onNeedsSubscription = onNeedsSubscription
   }
 
@@ -79,8 +83,10 @@ public final class CallScreenModel {
         isWaitingPinPending = false
       case .ended
       where endedUnseen || before == .idle
-        || Self.declinedElsewhere(before: before, next, declinedHere: declinedHere):
-        // Declined from the system's own call UI or notice: nothing opens for it
+        || Self.declinedElsewhere(before: before, next, declinedHere: declinedHere)
+        || (!isOnScreen() && next.failure != .needsSubscription):
+        // Declined from the system's own call UI or notice, or ended with the app in the
+        // background: nothing opens for it
         endedUnseen = true
         isWaitingPinPending = false
         isVisible = false
@@ -104,6 +110,14 @@ public final class CallScreenModel {
         isVisible = true
       }
     }
+  }
+
+  /// The app went to the background: an ended call does not wait there for the person's return.
+  func leftScreen() {
+    guard state.phase == .ended, state.failure != .needsSubscription else { return }
+    hideTask?.cancel()
+    endedUnseen = true
+    isVisible = false
   }
 
   /// The media of an answer that waits for the person to accept the IP warning of a mailbox call.

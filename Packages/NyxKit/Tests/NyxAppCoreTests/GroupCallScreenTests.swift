@@ -117,6 +117,42 @@ struct GroupCallScreenTests {
     #expect(GroupCallTile.name(known) == "Ana")
   }
 
+  @Test(
+    "the ended screen of a group call is for a person who watches it end",
+    arguments: [
+      EndedRow(shows: true), EndedRow(watchedBefore: false, shows: false),
+      EndedRow(isOnScreen: false, shows: false), EndedRow(leavesAfter: true, shows: false),
+      EndedRow(isOnScreen: false, failure: .needsSubscription, shows: true),
+    ])
+  func endedScreen(row: EndedRow) async {
+    let (states, publish) = AsyncStream.makeStream(of: GroupCallState.self)
+    let model = GroupCallScreenModel(
+      calls: RunningFacade(states: states), isOnScreen: { row.isOnScreen }, onNeedsSubscription: {})
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    var state = GroupCallState()
+    if row.watchedBefore {
+      state.phase = .active
+      publish.yield(state)
+      await waitUntil { model.isVisible }
+    }
+    state.phase = .ended
+    state.failure = row.failure
+    publish.yield(state)
+    await waitUntil { model.state.phase == .ended }
+    if row.leavesAfter { model.leftScreen() }
+
+    #expect(model.isVisible == row.shows)
+  }
+
+  struct EndedRow: Sendable {
+    var watchedBefore = true
+    var isOnScreen = true
+    var leavesAfter = false
+    var failure: GroupCallFailure?
+    let shows: Bool
+  }
+
   @Test("while the app is locked the call goes on with no name, and the name is back after the PIN")
   func lockedNamesNobody() async {
     let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
@@ -268,15 +304,19 @@ private final class RingRecord: @unchecked Sendable {
   func add(_ uuid: UUID) { lock.withLock { uuids.append(uuid) } }
 }
 
-/// A call that stays in one state until the test ends.
+/// A call that goes through the states a test publishes, or stays in one until the test ends.
 private struct RunningFacade: GroupCallsFacade {
-  let state: GroupCallState
+  let states: AsyncStream<GroupCallState>
 
-  func observeState() -> AsyncStream<GroupCallState> {
+  init(states: AsyncStream<GroupCallState>) { self.states = states }
+
+  init(state: GroupCallState) {
     let (stream, continuation) = AsyncStream.makeStream(of: GroupCallState.self)
     continuation.yield(state)
-    return stream
+    states = stream
   }
+
+  func observeState() -> AsyncStream<GroupCallState> { states }
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> { AsyncStream { $0.finish() } }
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)

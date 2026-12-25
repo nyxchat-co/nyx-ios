@@ -101,6 +101,7 @@ private struct AppRootContent: View {
       initialValue: CallScreenModel(
         calls: shell.container.callsService,
         microphone: { [microphone = shell.container.callMicrophone] in await microphone.allows() },
+        isOnScreen: { UIApplication.shared.applicationState != .background },
         onNeedsSubscription: {
           shell.container.openPaywall(.call)
         }))
@@ -111,6 +112,7 @@ private struct AppRootContent: View {
         members: { [container = shell.container] in container.groupMembers($0) },
         observeOwnPicture: { [container = shell.container] in container.ownPicture() },
         locked: shell.container.authenticationStateManager.observeIsLocked(),
+        isOnScreen: { UIApplication.shared.applicationState != .background },
         onNeedsSubscription: { shell.container.openPaywall(.call) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
     _callPin = State(initialValue: shell.callPinViewModel())
@@ -269,6 +271,10 @@ private struct AppRootContent: View {
     }
     .onChange(of: scenePhase, initial: true) { _, phase in
       if phase == .active { shell.sceneBecameActive() }
+      if phase == .background {
+        call.leftScreen()
+        groupCall.leftScreen()
+      }
     }
     // The attachment pictures' loader and the export launcher of every screen: the app's one
     // of each, over the objects the lock's cleanup empties

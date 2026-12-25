@@ -31,8 +31,11 @@ public final class GroupCallScreenModel {
   private var peopleOf: String?
   private var peopleTasks: [Task<Void, Never>] = []
   private let locked: AsyncStream<Bool>
+  private let isOnScreen: @MainActor () -> Bool
   private let onNeedsSubscription: @MainActor () -> Void
   private var hideTask: Task<Void, Never>?
+  /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
+  private var endedUnseen = false
   private var titleFor: String?
   private var connectedFor: String?
 
@@ -47,6 +50,7 @@ public final class GroupCallScreenModel {
         AttachmentImageRef?, any Error
       > = { AsyncThrowingStream { $0.finish() } },
     locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
+    isOnScreen: @escaping @MainActor () -> Bool = { true },
     onNeedsSubscription: @escaping @MainActor () -> Void
   ) {
     self.calls = calls
@@ -54,20 +58,31 @@ public final class GroupCallScreenModel {
     self.members = members
     self.observeOwnPicture = observeOwnPicture
     self.locked = locked
+    self.isOnScreen = isOnScreen
     self.onNeedsSubscription = onNeedsSubscription
   }
 
   public func observe() async {
     async let locks: Void = observeLocks()
+    var isFirst = true
     for await next in calls.observeState() {
+      // A call that had ended before this screen watched is not news
+      let endedBefore = isFirst && next.phase == .ended
+      isFirst = false
       state = next
       follow(next)
       hideTask?.cancel()
       switch next.phase {
       case .idle:
+        endedUnseen = false
         isVisible = false
       case .joining, .active, .reconnecting:
+        endedUnseen = false
         isVisible = true
+      case .ended
+      where next.failure != .needsSubscription && (endedUnseen || endedBefore || !isOnScreen()):
+        endedUnseen = true
+        isVisible = false
       case .ended:
         isVisible = true
         if next.failure == .needsSubscription { onNeedsSubscription() }
@@ -78,6 +93,14 @@ public final class GroupCallScreenModel {
       }
     }
     await locks
+  }
+
+  /// The app went to the background: an ended call does not wait there for the person's return.
+  func leftScreen() {
+    guard state.phase == .ended, state.failure != .needsSubscription else { return }
+    hideTask?.cancel()
+    endedUnseen = true
+    isVisible = false
   }
 
   private func observeLocks() async {

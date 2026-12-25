@@ -43,10 +43,12 @@ struct CallScreenObserveTests {
 
   /// Publishes `phases` one by one and returns whether the screen showed after each.
   private static func visibility(
-    _ phases: [CallState], decliningInAppBefore: Set<Int> = []
+    _ phases: [CallState], decliningInAppBefore: Set<Int> = [],
+    isOnScreen: @escaping @MainActor () -> Bool = { true },
+    afterEach: (CallScreenModel) -> Void = { _ in }
   ) async -> [Bool] {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
-    let model = CallScreenModel(calls: FakeCalls(stream: stream))
+    let model = CallScreenModel(calls: FakeCalls(stream: stream), isOnScreen: isOnScreen)
     let task = Task { await model.observe() }
     var shown: [Bool] = []
     for (index, next) in phases.enumerated() {
@@ -56,6 +58,7 @@ struct CallScreenObserveTests {
         await Task.yield()
       }
       for _ in 0..<5 { await Task.yield() }
+      afterEach(model)
       shown.append(model.isVisible)
     }
     continuation.finish()
@@ -154,6 +157,35 @@ struct CallScreenObserveTests {
     #expect(model.isFrontCamera)
     continuation.finish()
     task.cancel()
+  }
+
+  @Test(
+    "a call that ends in the background shows no ended screen, unless it needs a subscription",
+    arguments: [
+      (true, nil, true), (false, nil, false), (false, .needsSubscription, true),
+    ] as [(Bool, CallFailure?, Bool)])
+  func endInTheBackground(isOnScreen: Bool, failure: CallFailure?, shows: Bool) async {
+    var ended = Self.state(.ended, .missed)
+    ended.failure = failure
+    // The second update of the same end comes with the app back on screen
+    var again = ended
+    again.outcome = .failed
+    var onScreen = isOnScreen
+    let shown = await Self.visibility(
+      [Self.state(.ringing), ended, again], isOnScreen: { onScreen },
+      afterEach: { if $0.state.phase == .ended { onScreen = true } })
+    #expect(shown == [true, shows, shows])
+  }
+
+  @Test(
+    "an ended call goes from the screen with the app, unless it needs a subscription",
+    arguments: [(nil, false), (.needsSubscription, true)] as [(CallFailure?, Bool)])
+  func leavingAfterTheEnd(failure: CallFailure?, shows: Bool) async {
+    var ended = Self.state(.ended, .answered)
+    ended.failure = failure
+    let shown = await Self.visibility(
+      [Self.state(.active), ended], afterEach: { $0.leftScreen() })
+    #expect(shown == [true, shows])
   }
 
   @Test("a late observer of an already ended call shows nothing")
