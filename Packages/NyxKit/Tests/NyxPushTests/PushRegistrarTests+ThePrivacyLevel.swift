@@ -535,6 +535,56 @@ extension PushRegistrarTests {
     #expect(store.read() == PushState())
   }
 
+  @Test("should owe the clean-up before the first network call of a logout")
+  func logoutKilledHalfway() async throws {
+    // Given - a registration waiting for its answer, which comes once the logout has begun
+    try registered()
+    try store.update { $0.requestingRegister() }
+    let answer = TestGate()
+    control.pending = answer
+    let registrar = registrar()
+    let sync = Task { try await registrar.syncOnConnection() }
+    #expect(await waitUntil { control.sent.count == 1 })
+    let atUnregister = OSAllocatedUnfairLock<PushState?>(initialState: nil)
+    control.onSend { [store] _ in atUnregister.withLock { $0 = store.read() } }
+
+    // When
+    let logout = Task { await registrar.removeRegistration() }
+    #expect(await waitUntil { store.read().pendingLogoutCleanUp })
+    control.pending = nil
+    answer.open()
+    try await sync.value
+    await logout.value
+
+    // Then - an app killed at the unregister leaves no registration
+    #expect(atUnregister.withLock { $0 } == .loggedOutCleanUpOwed)
+  }
+
+  @Test("should register the next account only after the removal of the last one has ended")
+  func nextAccountWaitsForTheRemoval() async throws {
+    // Given - a logout whose unregister is not answered yet
+    try registered()
+    let answer = TestGate()
+    control.pending = answer
+    let registrar = registrar()
+    let logout = Task { await registrar.removeRegistration() }
+    #expect(await waitUntil { control.sent.count == 1 })
+
+    // When - the next account connects meanwhile
+    let sync = Task { try await registrar.syncOnConnection() }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(tokenClient.calls.isEmpty)
+    control.pending = nil
+    answer.open()
+    await logout.value
+    try await sync.value
+
+    // Then
+    #expect(control.sentTypes == [Self.pushUnregister, Self.pushRegister])
+    #expect(store.read().registeredDay == Self.day)
+    #expect(keystore.keys.count == 1)
+  }
+
   // MARK: - Logs
 
   @Test("should log neither the token nor the device push key")
