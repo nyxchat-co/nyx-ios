@@ -325,6 +325,7 @@ struct MainNavigationView: View {
       isVerifyLinkVisible || shell.inviteQuestion != nil
       || (isPastOnboarding && modals.isAnyModalVisible)
     ZStack {
+      if shell.navigationViewModel.startFailed { AppStartFailedView() }
       if let root = router.stack?.entries.first {
         NavigationStack(path: $router.path) {
           DestinationView(shell: shell, entry: root)
@@ -487,8 +488,10 @@ struct GlobalModalsView: View {
 }
 
 /// What the app shows in a process that made no shell, the Keychain an earlier install left not
-/// emptied (`NyxAppDelegate`): the generic error over the background, and nothing to tap, so no
-/// screen sets anything up. The next launch tries the reset again.
+/// emptied (`NyxAppDelegate`), and while the start check cannot tell whether the phone has an
+/// account (`NavigationViewModel.startFailed`): the generic error over the background, and nothing
+/// to tap, so no screen sets anything up. The next launch tries the reset again, and the next return
+/// to the foreground the check.
 public struct AppStartFailedView: View {
   @Environment(\.nyxTheme) private var theme
 

@@ -156,6 +156,53 @@ struct NavigationViewModelTests {
     #expect(viewModel.startDestination == Destinations.login)
   }
 
+  @Test("a check that stays undecided on an open phone fails after its retry, until one decides")
+  func undecidedTwiceFails() async {
+    let clock = TestClock()
+    getStartDestination.stub(
+      GetStartDestinationUseCase.Result(destination: .undecided, checkFailed: true))
+    let viewModel = viewModel(clock: clock)
+    viewModel.start()
+    await runCurrent(viewModel, clock: clock)
+    #expect(clock.sleeperCount == 0, "in the background nothing is retried or shown")
+
+    viewModel.sceneBecameActive()
+    await runCurrent(viewModel, clock: clock)
+    #expect(!viewModel.startFailed, "the retry has not run")
+
+    clock.advance(by: NavigationViewModel.retryDelay)
+    await advanceUntilIdle(viewModel)
+    #expect(viewModel.startFailed)
+    #expect(viewModel.startDestination == nil)
+
+    getStartDestination.stub(GetStartDestinationUseCase.Result(destination: .login))
+    viewModel.sceneBecameActive()
+    await advanceUntilIdle(viewModel)
+    #expect(!viewModel.startFailed)
+    #expect(viewModel.startDestination == Destinations.login)
+  }
+
+  @Test("a phone that locks takes the failure back, and the unlock starts over")
+  func lockTakesTheFailureBack() async {
+    let clock = TestClock()
+    getStartDestination.stub(
+      GetStartDestinationUseCase.Result(destination: .undecided, checkFailed: true))
+    let viewModel = viewModel(clock: clock)
+    viewModel.start()
+    viewModel.sceneBecameActive()
+    await advanceUntilIdle(viewModel, clock: clock)
+    #expect(viewModel.startFailed)
+
+    protectedData.change(available: false)
+    #expect(!viewModel.startFailed)
+
+    protectedData.change(available: true)
+    await runCurrent(viewModel, clock: clock)
+    #expect(!viewModel.startFailed)
+    await advanceUntilIdle(viewModel, clock: clock)
+    #expect(viewModel.startFailed)
+  }
+
   @Test("finished setup opens at login and marks setup complete")
   func finishedSetup() async {
     getStartDestination.stub(GetStartDestinationUseCase.Result(destination: .login))
@@ -223,11 +270,11 @@ struct NavigationViewModelTests {
     #expect(setupStates.values.isEmpty)
   }
 
-  private func viewModel() -> NavigationViewModel {
+  private func viewModel(clock: TestClock = TestClock()) -> NavigationViewModel {
     let setupStates = setupStates
     return NavigationViewModel(
       getStartDestination: getStartDestination, protectedData: protectedData,
-      setSetupCompletedState: { setupStates.values.append($0) })
+      setSetupCompletedState: { setupStates.values.append($0) }, clock: clock)
   }
 
   /// The values handed to `setSetupCompletedState`.

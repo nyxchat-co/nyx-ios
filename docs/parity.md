@@ -5964,9 +5964,10 @@ Each entry: what Android does, what iOS does instead, and why.
   setup flag and the vault cannot be read. `NavigationViewModel` decides no start destination then:
   the check runs as the phone is unlocked, and a check that fails with a vault file on the device is
   `StartDestination.undecided`, which opens nothing and is checked again at the unlock and at the
-  foreground. Welcome's "Set up" and "Restore" refuse to go on over such a vault too. Android reads
-  both after the first unlock, so its check has no third answer (`NavigationViewModelTests`,
-  `GetStartDestinationUseCaseTests`).
+  foreground. Welcome's "Set up" and "Restore" refuse to go on over such a vault too. A check
+  that is undecided twice on an unlocked phone in the foreground shows `AppStartFailedView`, until a
+  later one decides. Android reads both after the first unlock, so its check has no third answer
+  (`NavigationViewModelTests`, `GetStartDestinationUseCaseTests`, `KeyVaultCommitTests`).
 - **Exit app.** Android's "Exit App" on the security warning finishes the activity, and "I
   understand" on the lockout modal ends the process. iOS gives an app no way to quit itself: the
   high-risk warning has no "Exit App" button (`onExitApp` is nil) and stays until the user leaves
