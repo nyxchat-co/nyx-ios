@@ -76,6 +76,22 @@ extension AuthenticationStateManagerTests {
     #expect(!keyGate.holdsKeys)
   }
 
+  @Test("should end the session of an abandoned join while the push removal still waits")
+  func abandonedJoinDoesNotWaitForThePush() async throws {
+    try await completeSetup(manager)
+    let answer = TestGate()
+    pushRepository.stub { $0.removeRegistration = { try? await answer.wait() } }
+
+    let abandoned = Task { await manager.onSetupAbandoned() }
+
+    #expect(await waitUntil { !manager.isSetupCompleted })
+    #expect(!manager.isAuthenticated)
+    #expect(!keyGate.holdsKeys)
+    #expect(pushRepository.calls.contains(.removeRegistration))
+    answer.open()
+    await abandoned.value
+  }
+
   @Test("should lock and close a session only once")
   func locksOnce() async throws {
     try await signIn()

@@ -60,7 +60,9 @@ import os
 /// deleted, or not within that wait, the state that replaces the account's records the deletion
 /// as owed (`PushState.pendingLogoutCleanUp`): the next sync, which comes after the next PIN,
 /// makes it before anything else, whatever the level says, and registers nothing until it went
-/// through.
+/// through. That state is written before the unregister goes out, so an app killed in between does
+/// not leave the next account a registration that counts as its own. A sync waits for a removal
+/// that is running, which would take the next account's registration with it.
 ///
 /// Every frame goes out through `PushControl` (the mediator's control client), which packs on an
 /// open Navia only. Neither a token nor a device push key reaches a log line. Every call blocks on
@@ -116,6 +118,9 @@ public final class PushRegistrar: PushRegistrationRepository {
 
   /// Bumped by each logout, so a sync that waited behind one sends nothing afterwards.
   private let epoch = OSAllocatedUnfairLock(initialState: 0)
+
+  /// The last logout's removal, which outlives its caller.
+  private let removal = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
   /// The syncs the level change launched and that have not ended, by the order they were launched.
   private let launched = OSAllocatedUnfairLock(
@@ -191,7 +196,10 @@ public final class PushRegistrar: PushRegistrationRepository {
   }
 
   public func syncOnConnection() async throws {
+    // Read before the wait: a logout that comes during it drops the account of this sync
     let started = epoch.withLock { $0 }
+    await removal.withLock { $0 }?.value
+    try Task.checkCancellation()
     syncsStarted.withLock { $0 += 1 }
     do {
       guard try await finishLogoutCleanUp() else { return }
@@ -258,12 +266,25 @@ public final class PushRegistrar: PushRegistrationRepository {
   public func removeRegistration() async {
     epoch.withLock { $0 += 1 }
     // Run to the end whatever happens to the caller, as Android's `NonCancellable` does.
-    await Task { await removeRegistrationToTheEnd() }.value
+    let task = removal.withLock { removal in
+      let task = Task { [last = removal] in
+        await last?.value
+        await removeRegistrationToTheEnd()
+      }
+      removal = task
+      return task
+    }
+    await task.value
   }
 
   // MARK: - Logout
 
   private func removeRegistrationToTheEnd() async {
+    // APNs is counted as contacted only when it may have been: the token's deletion reads it
+    _ = try? store.update { state in
+      PushState(
+        apnsContacted: state.apnsContacted || state.token != nil, pendingLogoutCleanUp: true)
+    }
     let answered = await withTaskGroup(of: Bool.self) { group in
       group.addTask { [self] in
         try? await sendLock.withLock {
@@ -479,6 +500,8 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
     var current = false
     try store.update { state in
+      // The account of this registration logged out while the frame was out
+      guard !state.pendingLogoutCleanUp else { return state }
       guard pushAllowed() != false else {
         // The mediator may now hold a row the level has no push for.
         var next = state

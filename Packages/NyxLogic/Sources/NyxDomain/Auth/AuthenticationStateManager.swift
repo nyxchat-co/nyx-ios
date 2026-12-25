@@ -370,6 +370,11 @@ public final class AuthenticationStateManager: Sendable {
   @MainActor
   public func onLogout() async throws {
     log.debug("User logged out")
+    try await logOut(waitsForPushRemoval: true)
+  }
+
+  @MainActor
+  private func logOut(waitsForPushRemoval: Bool) async throws {
     try await sessionLock.lock()
     defer { sessionLock.unlock() }
     discardTicket()
@@ -380,18 +385,21 @@ public final class AuthenticationStateManager: Sendable {
     // A running device transfer or backup write ends before its data goes
     await stopDeviceWork()
     await stopAttachmentTransfersAtLogout()
-    await removePushRegistrationAtLogout()
+    let pushRemoval = removePushRegistrationAtLogout()
+    if waitsForPushRemoval { await pushRemoval.value }
     try await endSession(event: "logout")
   }
 
   /// Called when the join of a linked device is given up. The join opened the session before its
   /// code (`onSetupCompleted()`), so it ends as at a logout: the next setup makes new data keys and
-  /// an account of its own, and the push registration of this one would count for it. The setup
-  /// state goes last, since a session that is open without it cannot lock.
+  /// an account of its own, and the push registration of this one would count for it. The session
+  /// ends without waiting for the push removal, which can take long with no network: no contact has
+  /// this account yet, so an unregister that does not get out costs nothing. The setup state goes
+  /// last, since a session that is open without it cannot lock.
   @MainActor
   public func onSetupAbandoned() async {
     // On a task of its own, so it throws only once the session has ended
-    try? await Task { try await onLogout() }.value
+    try? await Task { try await logOut(waitsForPushRemoval: false) }.value
     setupCompleted.value = false
   }
 
@@ -418,10 +426,10 @@ public final class AuthenticationStateManager: Sendable {
   /// logout's caller, so the session end that follows it always runs, and it is bounded by the
   /// registrar's own wait. It never throws.
   @MainActor
-  private func removePushRegistrationAtLogout() async {
-    let removePushRegistration = removePushRegistration
+  private func removePushRegistrationAtLogout() -> Task<Void, Never> {
+    let removePushRegistration = removePushRegistration()
     // On a task of its own, which the caller's cancellation does not reach.
-    await Task { await removePushRegistration()() }.value
+    return Task { await removePushRegistration() }
   }
 
   // MARK: - The lock

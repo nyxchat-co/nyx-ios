@@ -109,7 +109,10 @@ public final class LinkJoinViewModel: BaseViewModel {
     }
   }
 
+  /// Gives up the join, once: a second tap would end the session of the next setup.
   public func onCancelClicked() {
+    guard !finished else { return }
+    finished = true
     renewal?.cancel()
     launchWithErrorHandling { [self] in
       await join.cancel()

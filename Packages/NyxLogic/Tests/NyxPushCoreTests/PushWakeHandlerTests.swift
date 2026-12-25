@@ -237,6 +237,16 @@ final class PushWakeHandlerTests {
     #expect(handler.ringVerdict(ring) == .cancelled)
   }
 
+  @Test("should not ring for an account whose logout clean-up is still owed")
+  func ringVerdictAfterLogout() throws {
+    try registeredUnder(.a)
+    try store.update { _ in .loggedOutCleanUpOwed }
+
+    let ring = try wake(key: Self.key, kinds: 0x04, ringId: Self.ringId)
+
+    #expect(handler.ringVerdict(ring) == .unreadable)
+  }
+
   @Test("should not call a message wake or a cancel a ring")
   func ringVerdictOfOtherWakes() throws {
     try registeredUnder(.a)
