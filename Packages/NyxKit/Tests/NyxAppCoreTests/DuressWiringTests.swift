@@ -16,10 +16,11 @@ import Testing
 @MainActor
 @Suite("Duress and lock wiring")
 struct DuressWiringTests {
-  private let container: AppContainer
+  private let harness: ContainerHarness
+  private var container: AppContainer { harness.container }
 
   init() throws {
-    container = try ContainerHarness().container
+    harness = try ContainerHarness()
   }
 
   @Test("the lock observer closes the keys in a UIKit background task")
@@ -27,9 +28,9 @@ struct DuressWiringTests {
     #expect(container.appLockObserver.backgroundTime is UIKitAppLockBackgroundTime)
   }
 
-  @Test("the lock observer closes the keys as the device locks, as UIKit reports it")
+  @Test("the lock observer closes the keys as the device locks, as the platform reports it")
   func protectedData() {
-    #expect(container.appLockObserver.protectedData is UIKitProtectedData)
+    #expect(container.appLockObserver.protectedData as? FakeProtectedData === harness.protectedData)
   }
 
   @Test("the session parks with the container's ticket, in the app's private Keychain group")
