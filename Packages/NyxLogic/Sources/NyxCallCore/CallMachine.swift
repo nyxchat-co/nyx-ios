@@ -970,7 +970,8 @@ public struct CallMachine: Sendable {
 
   private mutating func iceState(_ ice: CallIceState, _ now: Int64, _ fx: inout [CallEffect]) {
     switch (ice, state.phase) {
-    case (.connected, .connecting):
+    // The peer can have our answer, and the media its path, before the mediator's ACK reaches us
+    case (.connected, .accepting) where answerToken != nil, (.connected, .connecting):
       state.phase = .active
       state.connectedAtMs = now
       // So that a process death from here on files the call as answered
@@ -995,6 +996,8 @@ public struct CallMachine: Sendable {
       }
     case (.failed, .connecting):
       end(.failed, reason: .failed, send: .failed, now, &fx)
+    // `failed` while accepting is left out: the peer had no answer to connect with yet, and the
+    // connect timer the ACK starts decides
     default:
       break
     }

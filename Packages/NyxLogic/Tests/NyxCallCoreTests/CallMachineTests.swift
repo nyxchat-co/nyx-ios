@@ -249,6 +249,47 @@ struct CallMachineTests {
     #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
   }
 
+  /// Drives an incoming call to `accepting` with its answer on the way.
+  ///
+  /// - Returns: the token of the answer's relay.
+  private static func incomingToAnswerSent(_ rig: inout Rig) -> Int {
+    rig.send(.offerReceived(peer: alice, signal: offer(ids[0]), ageMs: 0))
+    var fx = rig.send(.accept(media: [.audio]))
+    fx = rig.send(.grantReceived(token: token(of: fx)!, grant: grant))
+    fx = rig.send(.localDescriptionReady(op: op(of: fx)!, sdp: sdp))
+    return sendToken(of: fx)!
+  }
+
+  @Test(
+    "ICE that connects before the answer's relay is settled makes the call active for good",
+    arguments: [true, false])
+  func connectedBeforeTheAck(acked: Bool) {
+    var rig = Rig()
+    let answer = Self.incomingToAnswerSent(&rig)
+
+    var fx = rig.send(.iceState(.connected), advance: 400)
+    #expect(rig.phase == .active)
+    #expect(rig.machine.state.connectedAtMs == rig.now)
+    #expect(fx.contains(.runStatsGuard))
+
+    fx = rig.send(
+      acked
+        ? .relayAcked(token: answer)
+        : .relayFailed(token: answer, failure: .unavailable, mayBeQueued: true), advance: 400)
+    #expect(rig.phase == .active)
+    #expect(fx.isEmpty)
+  }
+
+  @Test("ICE that fails before the answer's relay is acknowledged leaves the call to its timer")
+  func iceFailsBeforeTheAck() {
+    var rig = Rig()
+    let answer = Self.incomingToAnswerSent(&rig)
+    rig.send(.iceState(.failed))
+    #expect(rig.phase == .accepting)
+    let fx = rig.send(.relayAcked(token: answer))
+    #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
+  }
+
   @Test("an offer at 50 seconds of age is filed as missed and never rings")
   func staleOffer() {
     var rig = Rig()
