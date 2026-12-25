@@ -46,7 +46,8 @@ public final class WakeRefreshWorker: Sendable {
 
   public func handle(_ task: BGAppRefreshTask) {
     let box = TaskBox(task)
-    if !store.read().slots.isEmpty { scheduler.schedule() }
+    // A store that cannot be read yet may hold mailboxes, so it asks again too
+    if store.stored()?.slots.isEmpty != true { scheduler.schedule() }
     let work = run { box.complete(success: $0) }
     task.expirationHandler = {
       work.cancel()

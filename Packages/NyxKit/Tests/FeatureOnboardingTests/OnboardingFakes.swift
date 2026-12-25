@@ -28,7 +28,7 @@ final class RecordingSetupCompletion: SetupCompletionHandling {
   /// What each call throws, after it ran `onCall`.
   var failure: (any Error)?
 
-  func setSetupCompletedState(_ completed: Bool) {}
+  func onSetupAbandoned() async {}
 
   func onSetupCompleted() async throws {
     callCount += 1

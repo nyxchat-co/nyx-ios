@@ -43,14 +43,6 @@ struct GroupCallRingWatchTests {
       #expect((4_000...6_000).contains(GroupCallRingWatch.period()))
     }
   }
-
-  @Test(
-    "a start is late at 10 s and not before",
-    arguments: [(9_999, false), (10_000, true)] as [(Int64, Bool)])
-  func late(age: Int64, late: Bool) {
-    #expect(GroupCallRingWatch.isLate(receivedAt: 100_000, now: 100_000 + age) == late)
-  }
-
 }
 
 /// The ring model with the watch on: what it does with the answers.
@@ -109,23 +101,82 @@ struct GroupCallRingWatchModelTests {
     model.dismiss()
   }
 
-  @Test("a late start whose room is empty does not ring, and one with people in it does")
-  func lateStart() async {
-    let empty = PeekScript([GroupCallPeek(count: 0)])
-    let (silent, silentStream) = model(now: 112_000, peeks: empty)
-    silentStream.yield(incoming(receivedAt: 100_000))
-    silentStream.finish()
-    await silent.observe()
-    #expect(silent.offer == nil)
-    #expect(empty.count == 1)
+  struct StartRow: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let ageMs: Int64
+    let count: Int?
+    var answersAfter: Duration = .zero
+    let rings: Bool
+    let peeks: Int
+  }
 
-    let busy = PeekScript([GroupCallPeek(count: 2)], then: GroupCallPeek(count: 2))
-    let (rings, ringsStream) = model(now: 112_000, peeks: busy)
-    ringsStream.yield(incoming(receivedAt: 100_000))
-    ringsStream.finish()
-    await rings.observe()
-    #expect(rings.offer != nil)
-    rings.dismiss()
+  nonisolated static let starts = [
+    StartRow(testDescription: "a live start", ageMs: 1_999, count: 0, rings: true, peeks: 0),
+    StartRow(testDescription: "an empty room", ageMs: 2_000, count: 0, rings: false, peeks: 1),
+    StartRow(testDescription: "people in the room", ageMs: 2_000, count: 2, rings: true, peeks: 1),
+    StartRow(testDescription: "an unknown answer", ageMs: 2_000, count: nil, rings: true, peeks: 1),
+    StartRow(
+      testDescription: "no answer in time", ageMs: 2_000, count: 0, answersAfter: .seconds(60),
+      rings: true, peeks: 1),
+  ]
+
+  @Test(
+    "a start that waited 2 s is peeked first, and rings unless its room is found empty",
+    arguments: starts)
+  func queuedStart(row: StartRow) async {
+    let peeks = PeekScript([], then: GroupCallPeek(count: row.count))
+    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let model = GroupCallRingModel(
+      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      isForeground: { true }, inCall: { false }, nowMs: { 100_000 + row.ageMs },
+      peek: { _ in
+        let answer = peeks.next()
+        try? await Task.sleep(for: row.answersAfter)
+        return answer
+      }, watchPeriodMs: { 60_000 })
+    continuation.yield(incoming(receivedAt: 100_000))
+    continuation.finish()
+
+    await model.observe()
+
+    #expect((model.offer != nil) == row.rings)
+    #expect(peeks.count == row.peeks)
+    model.dismiss()
+  }
+
+  @Test(
+    "a call that ends, a lock and a trip to the background during the peek keep it from ringing",
+    arguments: ["end", "app lock", "background"])
+  func stoppedDuringThePeek(by event: String) async {
+    let (ends, end) = AsyncStream.makeStream(of: String.self)
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let asked = PeekScript([])
+    var foreground = true
+    let model = GroupCallRingModel(
+      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      isForeground: { foreground }, inCall: { false }, nowMs: { 102_000 }, ended: ends,
+      peek: { _ in
+        let answer = asked.next()
+        try? await Task.sleep(for: .seconds(60))
+        return answer
+      }, watchPeriodMs: { 60_000 }, locked: locks)
+    continuation.yield(incoming(receivedAt: 100_000))
+    continuation.finish()
+    let observing = Task { await model.observe() }
+    for _ in 0..<2_000 where asked.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+
+    switch event {
+    case "end": end.yield("c")
+    case "app lock": lock.yield(true)
+    default: foreground = false
+    }
+    end.finish()
+    lock.finish()
+    await observing.value
+
+    #expect(asked.count == 1)
+    #expect(model.offer == nil)
   }
 
   @Test(
@@ -182,19 +233,6 @@ struct GroupCallRingWatchModelTests {
 
     #expect(model.asksIpWarning == asks)
     model.cancelIpWarning()
-  }
-
-  @Test("a fresh start rings without a peek first")
-  func freshStartRingsAtOnce() async {
-    let peeks = PeekScript([GroupCallPeek(count: 0)])
-    let (fresh, stream) = model(now: 105_000, peeks: peeks)
-    stream.yield(incoming(receivedAt: 100_000))
-    stream.finish()
-    await fresh.observe()
-
-    #expect(fresh.offer != nil)
-    #expect(peeks.count == 0)
-    fresh.dismiss()
   }
 }
 

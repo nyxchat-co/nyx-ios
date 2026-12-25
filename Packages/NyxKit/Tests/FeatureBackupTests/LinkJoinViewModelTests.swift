@@ -66,7 +66,7 @@ struct LinkJoinViewModelTests {
     #expect(await waitUntil { join.shown == 1 })
 
     viewModel.onCancelClicked()
-    #expect(await waitUntil { setup.setupCompletedStates == [false] })
+    #expect(await waitUntil { setup.abandonedCount == 1 })
 
     viewModel.showCode()
     #expect(await waitUntil { join.shown == 2 })

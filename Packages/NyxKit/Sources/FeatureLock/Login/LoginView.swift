@@ -19,6 +19,7 @@ import SwiftUI
 /// it then (`LoginSuccessHandoff`); one left from an earlier login is dropped as it appears, so a
 /// reused view model never skips the PIN.
 public struct LoginView: View {
+  @Environment(\.scenePhase) private var scenePhase
   @State private var viewModel: LogInViewModel
   private let onUpdate: (() -> Void)?
   private let onLoginSuccess: () -> Void
@@ -52,6 +53,10 @@ public struct LoginView: View {
     .toolbar(.hidden, for: .navigationBar)
     .onAppear {
       viewModel.onScreenAppeared()
+    }
+    // The call screen can show this on a locked phone, where the attempts cannot be read yet
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { viewModel.start() }
     }
     // Not at the first render: a loginSuccess there is one left from an earlier login.
     .onChange(of: viewModel.state.loginSuccess) { _, loginSuccess in

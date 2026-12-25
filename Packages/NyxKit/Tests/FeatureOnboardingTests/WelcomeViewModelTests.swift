@@ -292,6 +292,25 @@ struct WelcomeViewModelTests {
     #expect(state.navigationDestination == .pinCodeSetUp, "Should fallback to PIN setup")
   }
 
+  @Test("over a key vault that cannot be checked setup does not start; the next tap checks again")
+  func undecidedCheckStartsNoSetup() async {
+    let fixture = WelcomeFixture()
+    fixture.getStartDestination.stub(
+      GetStartDestinationUseCase.Result(destination: .undecided, checkFailed: true))
+
+    fixture.viewModel.onSetupClicked()
+    await advanceUntilIdle(fixture.viewModel)
+
+    #expect(!fixture.viewModel.state.shouldNavigateToSetup)
+    #expect(!fixture.viewModel.state.isLoading)
+    #expect(fixture.viewModel.error != nil)
+
+    fixture.getStartDestination.stub(GetStartDestinationUseCase.Result(destination: .login))
+    fixture.viewModel.onSetupClicked()
+    await advanceUntilIdle(fixture.viewModel)
+    #expect(fixture.viewModel.state.navigationDestination == .login)
+  }
+
   @Test("navigation state is properly reset after handling")
   func navigationResetsAfterHandling() async {
     // Given - Successful setup navigation

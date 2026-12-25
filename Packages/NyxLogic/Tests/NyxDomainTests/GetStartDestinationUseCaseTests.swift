@@ -159,15 +159,29 @@ struct GetStartDestinationUseCaseTests {
     #expect(result.checkFailed)
   }
 
-  @Test("a vault check that fails is no committed vault")
-  func failingVaultCheck() async throws {
-    userRepository.stub { $0.isSetupComplete = { throw TestFailure("prefs unreadable") } }
-    pinProtector.stub { $0.hasCommittedVault = { throw TestFailure("vault unreadable") } }
+  @Test(
+    "a failed check with a vault file on the device is undecided, and welcome with none",
+    arguments: [
+      (flagReads: false, vaultReads: false, hasVault: true, expected: StartDestination.undecided),
+      (flagReads: true, vaultReads: false, hasVault: true, expected: .undecided),
+      (flagReads: false, vaultReads: true, hasVault: true, expected: .undecided),
+      (flagReads: false, vaultReads: true, hasVault: false, expected: .welcome),
+    ])
+  func failedCheckAsksForTheVaultFile(
+    flagReads: Bool, vaultReads: Bool, hasVault: Bool, expected: StartDestination
+  ) async throws {
+    userRepository.stub {
+      $0.isSetupComplete = { if flagReads { false } else { throw TestFailure("locked") } }
+    }
+    pinProtector.stub {
+      $0.hasCommittedVault = { if vaultReads { false } else { throw TestFailure("locked") } }
+      $0.hasVault = { hasVault }
+    }
 
-    #expect(try await getStartDestination().destination == .welcome)
+    let result = try await getStartDestination()
 
-    stubSetupComplete(false)
-    #expect(try await getStartDestination().destination == .welcome)
+    #expect(result.destination == expected)
+    #expect(result.checkFailed)
   }
 
   @Test("a finished setup commits a vault that an interrupted setup left uncommitted")

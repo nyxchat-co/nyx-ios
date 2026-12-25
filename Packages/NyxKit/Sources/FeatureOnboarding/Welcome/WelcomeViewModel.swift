@@ -1,4 +1,5 @@
 import NyxDomain
+import NyxFoundation
 import Observation
 
 /// Where the welcome screen's "Set up" sends the user: the routes of nyx-android's `Destinations`
@@ -88,7 +89,8 @@ public final class WelcomeViewModel: BaseViewModel {
   }
 
   /// "Set up": decides where onboarding goes from here. A failed check still goes on to the PIN
-  /// setup, with nothing to tell.
+  /// setup, with nothing to tell, unless the device has a key vault: then the screen stays, with the
+  /// error in a banner, and the next tap checks again.
   ///
   /// `isLoading`, which disables the button, is set before the job is launched: Android sets it
   /// inside the tap (`Dispatchers.Main.immediate`), and a `Task` starts a main-actor turn later,
@@ -109,11 +111,15 @@ public final class WelcomeViewModel: BaseViewModel {
 
         // `.login`: onboarding already finished on this device, so unlock instead of setting up
         // again.
-        let destination: WelcomeDestination =
-          switch result.destination {
-          case .login: .login
-          case .welcome: .pinCodeSetUp
-          }
+        let destination: WelcomeDestination
+        switch result.destination {
+        case .login: destination = .login
+        case .welcome: destination = .pinCodeSetUp
+        case .undecided:
+          state.isLoading = false
+          handleError(AppError.unknownError())
+          return
+        }
 
         state.isLoading = false
         state.shouldNavigateToSetup = true

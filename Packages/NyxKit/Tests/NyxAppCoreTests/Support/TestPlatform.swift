@@ -20,6 +20,7 @@ struct ContainerHarness {
   let directory: URL
   let lifecycle = FakeProcessLifecycle()
   let backgroundStore = InMemoryAppLockBackgroundStore()
+  let protectedData = FakeProtectedData()
   let notificationCenter = QuietNotificationCenter()
   let remoteNotifications = UnregisteredRemoteNotifications()
   let platform: AppPlatform
@@ -29,7 +30,7 @@ struct ContainerHarness {
   /// the container through unowned references, as the app's live as long as its process.
   private static var kept: [AppContainer] = []
 
-  init() throws {
+  init(routeStore: MediatorRouteStore = .chosen()) throws {
     directory = FileManager.default.temporaryDirectory
       .appending(path: "NyxAppCoreTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -49,16 +50,31 @@ struct ContainerHarness {
       processLifecycle: lifecycle,
       livenessLifecycle: ProcessLivenessLifecycle(lifecycle: lifecycle),
       appLockBackgroundStore: backgroundStore,
+      protectedData: protectedData,
       visibility: FakeAppVisibility(visible: true),
       displayLongSide: 2868,
       remoteNotificationRegistration: { [remoteNotifications] in remoteNotifications })
     container = AppContainer(platform: platform)
     // The Keychain of an unsigned test host refuses every item, and a route choice that cannot be
     // read is Tor, which no dial of a test may take
-    _ = container.singles.value("mediatorRouteStore") {
-      MediatorRouteStore.chosen()
-    }
+    _ = container.singles.value("mediatorRouteStore") { routeStore }
     Self.kept.append(container)
+  }
+}
+
+/// The device's protected data: a test locks and unlocks the device.
+@MainActor
+final class FakeProtectedData: ProtectedDataSource {
+  private(set) var isAvailable = true
+  private var observers: [@MainActor @Sendable (Bool) -> Void] = []
+
+  func observe(_ onChange: @escaping @MainActor @Sendable (Bool) -> Void) {
+    observers.append(onChange)
+  }
+
+  func change(available: Bool) {
+    isAvailable = available
+    for observer in observers { observer(available) }
   }
 }
 

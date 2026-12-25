@@ -49,8 +49,7 @@ final class UIKitAppLockBackgroundTime: AppLockBackgroundTime {
   }
 }
 
-/// `ProtectedDataSource` on `UIApplication`: whether the device is unlocked, for the app lock and
-/// the calls' generic ring.
+/// `ProtectedDataSource` on `UIApplication`: whether the device is unlocked.
 @MainActor
 final class UIKitProtectedData: ProtectedDataSource {
   /// Not isolated, so the container can make one off the main actor.

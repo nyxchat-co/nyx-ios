@@ -95,6 +95,7 @@ public final class AppShell {
     navigationViewModel = NavigationViewModel(
       getStartDestination: GetStartDestinationUseCase(
         userRepository: container.userRepository, pinProtector: container.keyVault),
+      protectedData: container.platform.protectedData,
       setSetupCompletedState: { authentication.setSetupCompletedState($0) })
     globalModalManager = GlobalModalManager(
       useCases: Self.modalUseCases(container),
@@ -230,7 +231,7 @@ public final class AppShell {
       if let route = navigationViewModel.startDestination {
         router.setStartDestination(route)
         // Nobody is signed up: whatever the extension staged is not for an account
-        if route == Destinations.welcome, let inbox = container.shareInbox {
+        if navigationViewModel.hasNoAccount, let inbox = container.shareInbox {
           Task.detached { inbox.discardAll() }
         }
       }
@@ -303,9 +304,11 @@ public final class AppShell {
   }
 
   /// The scene is active: the first time, a later notification tap reaches the running app. A
-  /// share the extension staged is taken now, when the session is signed in.
+  /// start check that could not decide runs again, and a share the extension staged is taken now,
+  /// when the session is signed in.
   public func sceneBecameActive() {
     hasBeenActive = true
+    navigationViewModel.sceneBecameActive()
     requestStagedShareClaim()
   }
 

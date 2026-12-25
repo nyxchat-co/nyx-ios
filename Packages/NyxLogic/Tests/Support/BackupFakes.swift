@@ -118,13 +118,11 @@ public final class FakeSetupCompletion: SetupCompletionHandling {
   public private(set) var callCount = 0
   public var failure: (any Error)?
   public var onCall: (@MainActor () -> Void)?
-  public private(set) var setupCompletedStates: [Bool] = []
+  public private(set) var abandonedCount = 0
 
   public init() {}
 
-  public func setSetupCompletedState(_ completed: Bool) {
-    setupCompletedStates.append(completed)
-  }
+  public func onSetupAbandoned() async { abandonedCount += 1 }
 
   public func onSetupCompleted() async throws {
     callCount += 1

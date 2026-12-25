@@ -18,6 +18,7 @@ extension AppContainer {
   ///
   /// - The saved language is picked, so the first screen speaks it; a start that could not read it
   ///   tries again at the first return to the foreground.
+  /// - The choices a start on a locked phone could not read are read again (`rereadAfterUnlock()`).
   /// - The app lock starts following the lifecycle, then the socket's liveness monitor: both
   ///   observe the same lifecycle, whose observers run in the order they were added, so the app
   ///   lock decides first whether a return to the foreground locks the session.
@@ -47,6 +48,10 @@ extension AppContainer {
       if localePending.withLock({ $0 }) && initializeLocale() {
         localePending.withLock { $0 = false }
       }
+      rereadAfterUnlock()
+    }
+    platform.protectedData.observe { [self] isAvailable in
+      if isAvailable { rereadAfterUnlock() }
     }
     emptyLeftoversAtStart()
     let security = securityManager
@@ -63,6 +68,18 @@ extension AppContainer {
     }
     startDiagnostics()
     webSocketInitializer.start()
+  }
+
+  /// Reads the choices that a launch on a locked phone left at their fallbacks. Each store takes the
+  /// stored value once it can, tells the screens that follow it, and does nothing after that. The
+  /// wake refresh is asked for again, since a launch before the first unlock knew of no mailbox. A
+  /// suspended process hears of an unlock only as it runs again, so the foreground asks too.
+  func rereadAfterUnlock() {
+    _ = themeModeStore.mode
+    _ = screenSecurityStore.isEnabled
+    _ = mediatorRouteStore.privacyLevel
+    _ = accountSupersededRepository.isSuperseded
+    scheduleWakeRefresh()
   }
 
   @MainActor

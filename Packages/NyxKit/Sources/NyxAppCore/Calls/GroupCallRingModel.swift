@@ -1,7 +1,9 @@
 import Foundation
+import NyxCallProtocol
 import NyxData
 import NyxDomain
 import NyxGroupCall
+import NyxNetwork
 import Observation
 
 /// The system's ring of a group call: CallKit's incoming call, and what the person did with it.
@@ -45,12 +47,13 @@ enum GroupCallRingWatch {
 
   static let peekMinMs: Int64 = 4_000
   static let peekMaxMs: Int64 = 6_000
-  /// A start this old when it would ring is peeked once before it does.
-  static let lateStartMs: Int64 = 10_000
 
   static func period() -> Int64 { Int64.random(in: peekMinMs...peekMaxMs) }
 
-  static func isLate(receivedAt: Int64, now: Int64) -> Bool { now - receivedAt >= lateStartMs }
+  /// Whether a start waited in the queue, so its room is peeked once before it rings.
+  static func isLate(receivedAt: Int64, now: Int64) -> Bool {
+    now - receivedAt >= CallConstants.offerHoldMinAgeMs
+  }
 
   static func next(after answer: GroupCallPeek, periodMs: Int64) -> Step {
     if answer.count == 0 { return .stop }
@@ -108,6 +111,9 @@ public final class GroupCallRingModel {
   /// True while the IP warning of Medium and Maximum waits for an answer to a join.
   public private(set) var asksIpWarning = false
   private var held: Offer?
+  /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
+  /// it, and it does not ring then.
+  private var checking: String?
   /// How long an Answer of a push's ring that waits for the IP warning stays good.
   nonisolated static let pushWarningMs: Int64 = 120_000
 
@@ -175,12 +181,14 @@ public final class GroupCallRingModel {
       guard Self.rings(next, now: nowMs(), foreground: isForeground()), await !inCall(),
         claim(next.call.callId)
       else { continue }
-      if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()),
-        await peek(next.call).count == 0
-      {
-        continue
+      checking = next.call.callId
+      defer { checking = nil }
+      if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()) {
+        if await roomIsEmpty(next.call) { continue }
+        if await inCall() { continue }
       }
       let name = await groupName(next.call.groupId) ?? ""
+      guard checking == next.call.callId, isForeground() else { continue }
       stopRinging()
       offer = Offer(callId: next.call.callId, groupName: name)
       scheduleExpiry(of: next)
@@ -194,6 +202,14 @@ public final class GroupCallRingModel {
     await joins
     await locks
     await warnings
+  }
+
+  /// Whether one peek finds the room of `call` empty; no answer within `offerHoldMs` says nothing.
+  private func roomIsEmpty(_ call: GroupCall) async -> Bool {
+    let answer = try? await withTimeoutOrNil(
+      .milliseconds(CallConstants.offerHoldMs), clock: ContinuousClock()
+    ) { [peek] in await peek(call) }
+    return answer?.count == 0
   }
 
   /// Peeks the ringing call's room on its circuit, held while the watch runs.
@@ -215,6 +231,7 @@ public final class GroupCallRingModel {
   /// The app lock takes the ring down, and the IP warning of a join with it.
   private func observeLocks() async {
     for await locked in locked where locked {
+      checking = nil
       dismiss()
       cancelIpWarning()
     }
@@ -236,17 +253,19 @@ public final class GroupCallRingModel {
 
   /// A `gcall-end` takes the offer of its call down.
   private func observeEnds() async {
-    for await callId in ended where callId == offer?.callId {
-      dismiss()
-    }
+    for await callId in ended { takeDown(callId) }
   }
 
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   private func observeJoins() async {
-    for await state in facade.observeState()
-    where state.callId == offer?.callId && state.phase != .idle && state.phase != .ended {
-      dismiss()
+    for await state in facade.observeState() where state.phase != .idle && state.phase != .ended {
+      takeDown(state.callId)
     }
+  }
+
+  private func takeDown(_ callId: String) {
+    if checking == callId { checking = nil }
+    if offer?.callId == callId { dismiss() }
   }
 
   /// CallKit's Answer joins the offered call; its Decline takes the offer down.

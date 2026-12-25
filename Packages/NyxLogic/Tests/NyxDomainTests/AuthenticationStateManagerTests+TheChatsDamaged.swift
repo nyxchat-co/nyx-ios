@@ -31,6 +31,18 @@ extension AuthenticationStateManagerTests {
     #expect(keys.isZero)
   }
 
+  @Test("should leave the setup state unset when the PIN's session does not start")
+  func refusedPinLeavesTheSetupStateUnset() async throws {
+    databaseLock.stub { $0.openForSession = { throw ChatsDamagedError() } }
+
+    await #expect(throws: ChatsDamagedError()) {
+      try await manager.unlockAndStartSession(
+        unlock: { [keyGate] in keyGate.load(.testKeys()) }, opened: { true })
+    }
+
+    #expect(!manager.isSetupCompleted)
+  }
+
   @Test("should end a session whose deferred close a refused start cancelled")
   func refusedStartUnderAHold() async throws {
     try await signIn()

@@ -78,11 +78,15 @@ public struct Language: Sendable, Hashable {
 /// Where the app opens. The domain decides; the UI maps each value to a navigation route. The raw
 /// value is the Kotlin name.
 public enum StartDestination: String, Sendable, Hashable, CaseIterable {
-  /// Onboarding has not finished on this device, or the check failed: start it.
+  /// Onboarding has not finished on this device: start it.
   case welcome = "WELCOME"
 
   /// Onboarding finished earlier on this device: unlock with the PIN or biometrics.
   case login = "LOGIN"
+
+  /// The check failed and a key vault is on the device, so an account may be too: open nothing
+  /// and check again.
+  case undecided = "UNDECIDED"
 }
 
 /// The state of the camera permission. The raw value is the Kotlin name.

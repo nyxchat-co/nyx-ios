@@ -215,7 +215,7 @@ public final class KeyVault: PinProtector, HiddenCodeTagger {
 
   @concurrent
   public func hasCommittedVault() async throws -> Bool {
-    try await fileLock.withLock { try readStrict()?.header.isCommitted == true }
+    try await fileLock.withLock { try decoded()?.header.isCommitted == true }
   }
 
   /// The header's flags from the file, or the last known ones when the file cannot be read; nil
@@ -571,6 +571,19 @@ public final class KeyVault: PinProtector, HiddenCodeTagger {
   /// read for another reason throws, so a transient failure (the device is locked) is never taken
   /// for a missing or foreign vault.
   private func readStrict() throws -> VaultFile? {
+    do {
+      return try decoded()
+    } catch let error as VaultFormatError {
+      log.security("Vault unreadable: \(errorTypeName(error))")
+      knownFlags.withLock { $0 = nil }
+      return nil
+    }
+  }
+
+  /// The decoded vault, nil when there is none.
+  ///
+  /// - Throws: `VaultFormatError` for a file of another format, and what reading it throws.
+  private func decoded() throws -> VaultFile? {
     var isDirectory: ObjCBool = false
     guard files.fileExists(atPath: vaultURL.path(percentEncoded: false), isDirectory: &isDirectory),
       !isDirectory.boolValue
@@ -578,16 +591,9 @@ public final class KeyVault: PinProtector, HiddenCodeTagger {
       knownFlags.withLock { $0 = nil }
       return nil
     }
-    let data = try Data(contentsOf: vaultURL)
-    do {
-      let file = try KeyVaultFile.decode(Array(data))
-      knownFlags.withLock { $0 = file.header.flags }
-      return file
-    } catch let error as VaultFormatError {
-      log.security("Vault unreadable: \(errorTypeName(error))")
-      knownFlags.withLock { $0 = nil }
-      return nil
-    }
+    let file = try KeyVaultFile.decode(Array(Data(contentsOf: vaultURL)))
+    knownFlags.withLock { $0 = file.header.flags }
+    return file
   }
 
   /// Temporary file, full sync, atomic rename, sync of the directory: the old vault or the new

@@ -486,6 +486,20 @@ struct StagedShareIntakeTests {
     #expect(await waitUntil { !shell.isAuthenticated })
   }
 
+  @Test("a start check that failed keeps what the extension staged")
+  func failedCheckKeepsTheShare() async throws {
+    try stage()
+    let shell = AppShell(container: harness.container)
+
+    // The Keychain of the unsigned test host refuses the setup flag, and there is no vault
+    shell.start()
+    #expect(await waitUntil { shell.navigationViewModel.startDestination == Destinations.welcome })
+    await settle()
+
+    #expect(!shell.navigationViewModel.hasNoAccount)
+    #expect(inbox.claim() != nil)
+  }
+
   @Test("scenes turning active again and again leave no task behind in the shell")
   func sceneActivationsLeaveNothingBehind() async throws {
     let shell = AppShell(container: harness.container)

@@ -71,6 +71,23 @@ struct KeyVaultCommitTests {
     #expect(try fixture.gateKeys() == keys)
   }
 
+  @Test("create fails over a vault that cannot be read, and deletes nothing")
+  func createFailsOverUnreadable() async throws {
+    try await vault.create(pin: Self.pin)
+    let before = try fixture.bytes()
+    fixture.keyGate.close()
+    try fixture.touch(fixture.databaseFile)
+    let path = fixture.vaultFile.path(percentEncoded: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+
+    await #expect(throws: (any Error).self) { try await vault.create(pin: Self.newPin) }
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+    #expect(try fixture.bytes() == before)
+    #expect(FileManager.default.fileExists(atPath: fixture.databaseFile.path))
+    #expect(try await vault.unlockWithPin(Self.pin) == .opened)
+  }
+
   @Test("protect is refused over a committed vault too")
   func protectRefusedOverCommitted() async throws {
     try await vault.create(pin: Self.pin)
@@ -167,14 +184,16 @@ struct KeyVaultCommitTests {
     #expect(fixture.directorySyncs.count == syncs)
   }
 
-  @Test("a vault of another format is no vault to commit, and is replaced by the next create")
+  @Test("a vault of another format is neither committed nor absent, and is replaced by a create")
   func foreignVault() async throws {
     try fixture.touch(fixture.vaultFile)
 
     try await vault.commit()
-    #expect(try await !vault.hasCommittedVault())
+    await #expect(throws: VaultFormatError.wrongLength) { try await vault.hasCommittedVault() }
+    #expect(await vault.hasVault())
 
     try await vault.create(pin: Self.pin)
     #expect(try fixture.bytes().count == 245)
+    #expect(try await !vault.hasCommittedVault())
   }
 }

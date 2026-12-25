@@ -205,6 +205,28 @@ struct WakeTagStoreTests {
     #expect(folder.store().read() == WakeState())
   }
 
+  @Test("a file that cannot be read is never written over, and is read again once it can be")
+  func unreadableFileStays() throws {
+    // A directory in the file's place cannot be read as a file, as one is before the first unlock
+    let file = folder.url.appending(path: WakeTagStore.fileName)
+    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+    let store = folder.store()
+
+    #expect(store.stored() == nil)
+    #expect(store.read() == WakeState())
+    #expect(throws: WakeStateUnreadableError.self) { try store.sync([WakeKey(key: key(1))]) }
+    #expect(throws: WakeStateUnreadableError.self) { try store.clearBridges() }
+    #expect(throws: (any Error).self) { try Data(contentsOf: file) }
+
+    let other = StoreFolder()
+    try other.store().sync([WakeKey(key: key(2))])
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.copyItem(
+      at: other.url.appending(path: WakeTagStore.fileName), to: file)
+
+    #expect(store.stored()?.slots.contains { $0.id == slot(2) } == true)
+  }
+
   @Test("a file that is not a state reads as empty until the next write")
   func unreadable() throws {
     try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)

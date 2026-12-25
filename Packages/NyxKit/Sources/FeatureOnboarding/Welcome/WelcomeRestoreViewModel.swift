@@ -1,4 +1,5 @@
 import NyxDomain
+import NyxFoundation
 import Observation
 
 /// What the restore part of Welcome shows.
@@ -76,18 +77,22 @@ public final class WelcomeRestoreViewModel: BaseViewModel {
     state = WelcomeRestoreUiState(showChoice: false)
   }
 
-  /// The user picked `mode`: remember it, then go through the normal PIN setup first.
+  /// The user picked `mode`: remember it, then go through the normal PIN setup first. A device whose
+  /// key vault is there and cannot be checked keeps the screen, with the error in a banner.
   public func onModeChosen(_ mode: RestoreMode) {
     state = WelcomeRestoreUiState(showChoice: false)
     launchWithErrorHandling { [self] in
       let destination: WelcomeDestination
       do {
-        destination =
-          switch try await getStartDestinationUseCase().destination {
-          // Onboarding already finished here: there is nothing to restore onto.
-          case .login: .login
-          case .welcome: .pinCodeSetUp
-          }
+        let result = try await getStartDestinationUseCase()
+        switch result.destination {
+        // Onboarding already finished here: there is nothing to restore onto.
+        case .login: destination = .login
+        case .welcome: destination = .pinCodeSetUp
+        case .undecided:
+          handleError(AppError.unknownError())
+          return
+        }
       } catch let cancellation as CancellationError {
         throw cancellation
       } catch {

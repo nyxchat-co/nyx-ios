@@ -9,9 +9,10 @@ public protocol SetupCompletionHandling: Sendable {
   @MainActor
   func onSetupCompleted() async throws
 
-  /// Sets the in-memory setup flag only, as a join that is given up takes it back.
+  /// The join of a linked device was given up after its session opened: ends the session and takes
+  /// the setup state back. Returns once both are done, whatever becomes of the caller.
   @MainActor
-  func setSetupCompletedState(_ completed: Bool)
+  func onSetupAbandoned() async
 }
 
 extension AuthenticationStateManager: SetupCompletionHandling {}
