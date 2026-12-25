@@ -23,7 +23,6 @@ struct GroupCallMachine: Sendable {
     case proven([String: String])
     /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
-    case ended
     case hangUp
     case setMuted(Bool)
     case setCamera(Bool)
@@ -99,8 +98,6 @@ struct GroupCallMachine: Sendable {
     case (.active, .disconnected(let failed)), (.reconnecting, .disconnected(let failed)),
       (.joining, .disconnected(let failed)):
       return finish(failure: failed ? .connectionLost : nil, disconnect: false)
-    case (.joining, .ended), (.active, .ended), (.reconnecting, .ended):
-      return finish(failure: .gone)
     case (.joining, .hangUp), (.active, .hangUp), (.reconnecting, .hangUp):
       return finish(failure: nil)
     default:

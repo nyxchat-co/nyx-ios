@@ -109,6 +109,8 @@ public struct OnionGroupCallJoin: GroupCallJoinRoute {
     guard await route.awaitReady(wait: wait) else { throw GroupCallJoinRouteError.torNotReady }
     var failure: any Error = GroupCallJoinRouteError.torNotReady
     for host in route.hosts {
+      // A session made for a cancelled request would open the room's port again after its release
+      try Task.checkCancellation()
       guard let url = URL(string: "http://\(host)\(path)") else { continue }
       do {
         let session = try await route.session(isolatedBy: isolation)

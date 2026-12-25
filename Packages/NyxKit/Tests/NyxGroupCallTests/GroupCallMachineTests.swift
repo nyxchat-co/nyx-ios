@@ -125,7 +125,6 @@ import Testing
   @Test func endingTable() {
     let rows: [(Machine.Event, GroupCallFailure?, [Machine.Effect])] = [
       (.hangUp, nil, [.disconnect, .reportEnded]),
-      (.ended, .gone, [.disconnect, .reportEnded]),
       (.failed(.unavailable), .unavailable, [.disconnect, .reportEnded]),
       (.disconnected(failed: true), .connectionLost, [.reportEnded]),
       (.disconnected(failed: false), nil, [.reportEnded]),

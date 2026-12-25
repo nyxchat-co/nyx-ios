@@ -27,6 +27,8 @@ struct GroupCallManagerTests {
   private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
   private let flushRelease = AsyncStream.makeStream(of: Void.self)
   private let disconnectRelease = AsyncStream.makeStream(of: Void.self)
+  private let joinHits = OSAllocatedUnfairLock(initialState: 0)
+  private let joinCancelled = OSAllocatedUnfairLock(initialState: false)
   private let isOnSystem = OSAllocatedUnfairLock(initialState: true)
   /// The waits the manager began, and those that are over.
   private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
@@ -34,7 +36,8 @@ struct GroupCallManagerTests {
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
-    blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false
+    blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false,
+    joinTakes: Duration = .zero
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -46,7 +49,7 @@ struct GroupCallManagerTests {
       control: ScriptedControl([.acked]), isMailbox: { _ in true },
       clearnet: ScriptedRoute(
         reply: .success(GroupCallJoinReply(status: 200, body: Data(Self.grantBody.utf8))),
-        hits: OSAllocatedUnfairLock(initialState: 0)),
+        hits: joinHits, delay: joinTakes, cancelled: joinCancelled),
       onion: ScriptedRoute(
         reply: .success(GroupCallJoinReply(status: 404, body: Data())),
         hits: OSAllocatedUnfairLock(initialState: 0)))
@@ -285,6 +288,122 @@ struct GroupCallManagerTests {
     #expect(!events.contains("insert"))
     #expect(!events.contains("oweStart"))
     #expect(!events.contains("oweEnd"))
+    // The room was made after the hang-up left
+    #expect(events.last == "disconnect")
+  }
+
+  @Test("a hang-up ends the request for a place in the room, and the call is over with it")
+  func hangUpDuringTheRequest() async {
+    let (manager, _) = manager(blockConnect: false, joinTakes: .seconds(50))
+    let starting = Task { await manager.start(groupId: "g", video: false, warned: false) }
+    await waitUntil { joinHits.withLock { $0 } == 1 }
+
+    await manager.hangUp()
+    _ = await starting.value
+
+    #expect(joinCancelled.withLock { $0 })
+    #expect(log.withLock { $0.last } == "hold false")
+  }
+
+  @Test("a hang-up while the start is still being sent tells the group the end")
+  func hangUpDuringTheStart() async {
+    let (manager, _) = manager(blockConnect: false, blockFlush: true)
+    let starting = Task { await manager.start(groupId: "g", video: false, warned: false) }
+    await waitUntil { log.withLock { $0.contains("oweStart") } }
+
+    let ending = Task { await manager.hangUp() }
+    await waitUntil { log.withLock { $0.contains("oweEnd") } }
+
+    #expect(log.withLock { $0.contains("oweEnd") })
+    flushRelease.continuation.finish()
+    _ = await starting.value
+    await ending.value
+  }
+
+  struct ToldOver: Sendable, CustomTestStringConvertible {
+    enum Step: Sendable {
+      case media([GroupCallMediaEvent])
+      case anaProves
+      case told(String)
+    }
+    let testDescription: String
+    var origin = GroupCallOrigin.strip
+    let steps: [Step]
+    let leaves: Bool
+    var startsNew = false
+  }
+
+  static let toldOver: [ToldOver] = {
+    let end = ToldOver.Step.told("c")
+    let alone = ToldOver.Step.media([.peers([])])
+    let anaCame = ToldOver.Step.media([.peers([peer]), .peerJoined(ana)])
+    let button = GroupCallOrigin.callButton(video: false)
+    let stranger = GroupCallPeerSnapshot(pid: "new", muted: false, camera: false, speaking: false)
+    return [
+      ToldOver(testDescription: "alone", steps: [alone, end], leaves: true),
+      ToldOver(
+        testDescription: "alone after a call button", origin: button, steps: [alone, end],
+        leaves: true, startsNew: true),
+      ToldOver(
+        testDescription: "alone after a member left", origin: button,
+        steps: [anaCame, .anaProves, .media([.peerLeft(ana), .peers([])]), end], leaves: true),
+      ToldOver(testDescription: "another call", steps: [alone, .told("other")], leaves: false),
+      ToldOver(testDescription: "someone not proven yet", steps: [anaCame, end], leaves: false),
+      ToldOver(
+        testDescription: "someone not on the roster", steps: [.media([.peers([stranger])]), end],
+        leaves: false),
+      ToldOver(
+        testDescription: "not back yet", steps: [alone, .media([.reconnecting]), end],
+        leaves: false),
+      ToldOver(
+        testDescription: "back alone",
+        steps: [alone, .media([.reconnecting]), end, .media([.reconnected(present: [])])],
+        leaves: true),
+      ToldOver(
+        testDescription: "back alone after a member was there",
+        steps: [
+          anaCame, .anaProves, .media([.reconnecting]), end, .media([.reconnected(present: [])]),
+        ], leaves: true),
+      ToldOver(
+        testDescription: "back with others",
+        steps: [alone, .media([.reconnecting]), end, .media([.reconnected(present: [ana])])],
+        leaves: false),
+      ToldOver(
+        testDescription: "told before the room says who is in", steps: [end, alone], leaves: true),
+    ]
+  }()
+
+  @Test(
+    "a call the group was told is over is left once nobody is in its room, and nothing is announced",
+    arguments: toldOver)
+  func leavesWhatIsOver(row: ToldOver) async throws {
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false, from: row.origin)
+    for step in row.steps {
+      switch step {
+      case .media(let events): for event in events { media.sink.yield(event) }
+      case .anaProves:
+        media.sink.yield(Self.proof(to: media.ownPid.withLock { $0 }))
+        await waitUntil { await manager.isWithOthers(callId: "c") }
+      case .told(let callId):
+        rows.continuation.yield([
+          GroupCall(
+            callId: callId, groupId: "g", starterDid: "did:a", secret: nil, video: false,
+            startedAt: Self.now, endedAt: Self.now, own: false)
+        ])
+      }
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    await waitUntil { await manager.isIn(callId: "c") != row.leaves }
+    if row.startsNew { await waitUntil { log.withLock { $0.contains("oweStart") } } }
+
+    #expect(await manager.isIn(callId: "c") != row.leaves)
+    #expect(await manager.isInCall == (!row.leaves || row.startsNew))
+    #expect(!log.withLock { $0.contains("oweEnd") })
+    if row.leaves, !row.startsNew {
+      #expect(await manager.observe().first { _ in true }?.failure == .gone)
+    }
+    await manager.hangUp()
   }
 
   @Test(
