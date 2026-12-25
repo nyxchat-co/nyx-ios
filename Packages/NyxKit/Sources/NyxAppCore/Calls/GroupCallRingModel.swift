@@ -396,7 +396,7 @@ public final class GroupCallRingModel {
   private func miss() {
     let rang = ringing != nil
     dismiss()
-    if rang { notify(.missedCall) }
+    if rang { notify(.missedGroupCall) }
   }
 
   private func scheduleExpiry(of incoming: IncomingGroupCall) {

@@ -241,7 +241,7 @@ struct GroupPushRingTests {
 
     await push.appLocked()
 
-    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
+    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }
@@ -252,7 +252,7 @@ struct GroupPushRingTests {
 
     await ring(record: record, onWait: { await $0.appLocked() }).received(delivery)
 
-    #expect(record.all == ["end true remoteEnded", "notify missedCall"])
+    #expect(record.all == ["end true remoteEnded", "notify missedGroupCall"])
   }
 
   @Test("an empty room ends the ring as ended by the caller, and its circuit is given back")
@@ -261,9 +261,9 @@ struct GroupPushRingTests {
     let push = ring(peek: GroupCallPeek(count: 0), record: record)
 
     await push.received(delivery)
-    await waitFor(record, "notify missedCall")
+    await waitFor(record, "notify missedGroupCall")
 
-    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedCall"])
+    #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }

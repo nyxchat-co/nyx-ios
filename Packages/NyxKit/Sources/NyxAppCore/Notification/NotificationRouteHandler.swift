@@ -31,8 +31,9 @@ public enum NotificationRoute: String, Sendable, Hashable, CaseIterable {
   /// The app's own notifications name their kind under `SystemUserNotificationCenter.kindKey`,
   /// and the wake alerts the notification service extension delivers name theirs under
   /// `WakeContent.kindsKey`. A whistle goes to the Whistles tab and a call to the Calls tab, and a
-  /// wake alert there only when it shows nothing but whistles or calls; every other kind goes to the chat list. A `userInfo` that
-  /// names no kind this app posts, or names one in a value of the wrong type, is a plain launch.
+  /// wake alert there only when it shows nothing but whistles or calls; every other kind goes to the
+  /// chat list, a missed group call among them. A `userInfo` that names no kind this app posts, or
+  /// names one in a value of the wrong type, is a plain launch.
   ///
   /// Android also checks a token minted in the process that posted the notification, as another
   /// app can start `MainActivity` with routing extras, and a notification an earlier process

@@ -48,4 +48,8 @@ public enum NotificationKind: String, Sendable, Hashable, CaseIterable {
   /// A call this phone already ended, declined or answered, was cancelled afterwards: "Call
   /// ended", shown without a sound. Only a cancel wake carries it.
   case callEnded = "CALL_ENDED"
+
+  /// A group call rang here and nobody answered: "Missed call" too, but its tap opens the chat list,
+  /// as the Calls tab lists no group calls. No wake carries it.
+  case missedGroupCall = "MISSED_GROUP_CALL"
 }

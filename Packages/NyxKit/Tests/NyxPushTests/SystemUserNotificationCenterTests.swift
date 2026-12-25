@@ -54,6 +54,7 @@ struct SystemUserNotificationCenterTests {
     #expect(
       NotificationKind.allCases.map(\.rawValue) == [
         "CHAT", "WHISTLE", "CONNECTION", "MESSAGE", "REACTION", "MISSED_CALL", "CALL_ENDED",
+        "MISSED_GROUP_CALL",
       ])
   }
 

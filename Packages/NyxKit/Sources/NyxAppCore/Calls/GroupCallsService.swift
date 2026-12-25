@@ -39,6 +39,8 @@ struct GroupCallsService: GroupCallsFacade {
   /// When this device last had an answer to the ring of the call that was not joined
   /// (`GroupCallAnswer.answeredAt(callId:)`).
   var answeredAt: @Sendable (_ callId: String) async -> Int64? = { _ in nil }
+  /// Takes "Missed call" back once this device is in a group call.
+  var joined: @Sendable () -> Void = {}
   var hidden = GroupCallHiddenCalls()
   var requests = GroupCallRequests()
 
@@ -240,7 +242,9 @@ struct GroupCallsService: GroupCallsFacade {
     let request = requests.next()
     guard await microphone() else { return .microphoneRefused }
     guard requests.isLast(request) else { return .replaced }
-    return await manager.join(callId: callId, warned: warned, ring: ring)
+    let entry = await manager.join(callId: callId, warned: warned, ring: ring)
+    if case .started = entry { joined() }
+    return entry
   }
 
   func hangUp() async { await manager.hangUp() }

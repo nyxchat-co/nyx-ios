@@ -119,7 +119,7 @@ actor GroupPushRing {
     }
     // The app locked during the wait, which ended the ring
     guard let taken = pending, taken.uuid == generic.uuid else {
-      ports.notify(.missedCall)
+      ports.notify(.missedGroupCall)
       return
     }
     if taken.ended {
@@ -180,7 +180,7 @@ actor GroupPushRing {
     if let uuid = ringing?.uuid {
       await stop()
       await ports.end(uuid, .remoteEnded)
-      ports.notify(.missedCall)
+      ports.notify(.missedGroupCall)
     }
   }
 
@@ -236,7 +236,7 @@ actor GroupPushRing {
     watch = nil
     await stop()
     await ports.end(uuid, reason)
-    ports.notify(.missedCall)
+    ports.notify(.missedGroupCall)
   }
 
   /// Forgets the ringing call, stops its watch and gives back its room's circuit.

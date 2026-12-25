@@ -95,6 +95,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     case .reaction: "nyx.kind.reaction"
     case .missedCall: "nyx.kind.missedCall"
     case .callEnded: "nyx.kind.callEnded"
+    case .missedGroupCall: "nyx.kind.missedGroupCall"
     }
   }
 
@@ -106,7 +107,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     case .chat, .whistle, .message: threadPrefix + "chat"
     case .connection: threadPrefix + "connection"
     case .reaction: threadPrefix + "reaction"
-    case .missedCall, .callEnded: threadPrefix + "call"
+    case .missedCall, .callEnded, .missedGroupCall: threadPrefix + "call"
     }
   }
 

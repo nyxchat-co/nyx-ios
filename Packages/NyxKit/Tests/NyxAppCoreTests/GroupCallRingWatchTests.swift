@@ -238,9 +238,10 @@ struct GroupCallRingNoticeTests {
   }
 
   nonisolated static let rows = [
-    Row(testDescription: "nobody answered in 45 s", ageMs: 44_950, leaves: [.missedCall]),
-    Row(testDescription: "the call ended while it rang", event: .ended, leaves: [.missedCall]),
-    Row(testDescription: "the app locked while it rang", event: .locked, leaves: [.missedCall]),
+    Row(testDescription: "nobody answered in 45 s", ageMs: 44_950, leaves: [.missedGroupCall]),
+    Row(testDescription: "the call ended while it rang", event: .ended, leaves: [.missedGroupCall]),
+    Row(
+      testDescription: "the app locked while it rang", event: .locked, leaves: [.missedGroupCall]),
     Row(testDescription: "the session parked, and the ring goes on", event: .parked, leaves: []),
     Row(testDescription: "answered", event: .answered, leaves: []),
     Row(testDescription: "declined", event: .declined, leaves: []),

@@ -48,12 +48,12 @@ public final class MainViewModel: BaseViewModel {
   }
 
   /// Clears the notifications of what `tab` lists, each time it is shown: the Chats tab the chat,
-  /// connection, wake and reaction notifications, the Whistles tab the whistle one, the Calls tab
-  /// those of missed and ended calls.
+  /// connection, wake, reaction and missed group call notifications, the Whistles tab the whistle
+  /// one, the Calls tab those of missed and ended calls.
   public func onTabShown(_ tab: BottomNavItem) {
     let kinds: Set<NotificationKind>
     switch tab {
-    case .chats: kinds = [.chat, .connection, .message, .reaction]
+    case .chats: kinds = [.chat, .connection, .message, .reaction, .missedGroupCall]
     case .whistles: kinds = [.whistle]
     case .calls: kinds = [.missedCall, .callEnded]
     case .settings: return

@@ -37,7 +37,8 @@ extension AppContainer {
         offered: { [unowned self] in groupCallGate.isOffered },
         nowMs: { Int64(Date().timeIntervalSince1970 * 1000) },
         microphone: { [unowned self] in await callMicrophone.allows() },
-        answeredAt: { [unowned self] in await groupCallAnswer.answeredAt(callId: $0) })
+        answeredAt: { [unowned self] in await groupCallAnswer.answeredAt(callId: $0) },
+        joined: { [notifier = incomingNotifier] in notifier.clearIncoming([.missedGroupCall]) })
     }
   }
 

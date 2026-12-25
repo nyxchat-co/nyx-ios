@@ -64,7 +64,7 @@ struct MainViewModelTests {
   }
 
   private static let chatKinds: Set<NotificationKind> = [
-    .chat, .connection, .message, .reaction,
+    .chat, .connection, .message, .reaction, .missedGroupCall,
   ]
 
   @Test(
