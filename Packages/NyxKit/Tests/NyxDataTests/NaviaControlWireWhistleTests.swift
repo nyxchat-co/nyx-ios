@@ -63,6 +63,7 @@ struct NaviaControlWireWhistleTests {
       (.nacked(code: .replayed, retryAfterSeconds: nil), .acked),
       (.nacked(code: .forbidden, retryAfterSeconds: nil), .refused),
       (.nacked(code: .staleSession, retryAfterSeconds: nil), .unconfirmed),
+      (.nacked(code: .paymentRequired, retryAfterSeconds: nil), .unpaid),
       (.nacked(code: .rateLimited, retryAfterSeconds: 5), .held),
     ]
     for (answer, expected) in cases {

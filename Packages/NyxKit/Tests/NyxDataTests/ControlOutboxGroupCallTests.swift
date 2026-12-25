@@ -117,6 +117,37 @@ struct ControlOutboxGroupCallTests {
     #expect(try await owed == ["GCALL_END|\(Self.ben)"])
   }
 
+  @Test("an unpaid recipient is asked once in a pass, and a call's start reaches the others")
+  func unpaidRecipientsHoldNobodyElse() async throws {
+    let gone = "did:peer:2.EzGone"
+    let outbox = MessageControlOutboxStore(database: db.database)
+    try await db.chatDeleteOutbox.enqueue(
+      ChatDeleteOutboxRecord(ourDid: "did:peer:2.EzOurs", peerDid: gone, queuedAt: Self.now))
+    try await outbox.enqueue(
+      MessageControlOutboxRecord(
+        kind: ControlOutboxKind.delete.rawValue, conversationId: "g1",
+        targetSenderDid: Self.groupMe, targetWireId: "m1", recipientDid: Self.ana,
+        queuedAt: Self.now))
+    try await repository.oweGroupCallStart(start)
+    wire.leaveUnpaid([gone, Self.ana])
+
+    let passes = ControlOutboxRepositoryImpl.maxAttempts + 1
+    for _ in 0..<passes { _ = try await repository.flush() }
+
+    #expect(wire.sent.filter { $0.to == Self.ben }.count == 1)
+    #expect(
+      wire.sent.map(\.to).filter { $0 != Self.ben }
+        == Array(repeating: [gone, Self.ana], count: passes).flatMap { $0 })
+    #expect(try await owed == ["DELETE|\(Self.ana)", "GCALL_START|\(Self.ana)"])
+    #expect(try await db.chatDeleteOutbox.getAll().count == 1)
+
+    // Somebody pays for them: no attempt was spent
+    wire.leaveUnpaid([])
+    _ = try await repository.flush()
+    #expect(try await owed.isEmpty)
+    #expect(try await db.chatDeleteOutbox.getAll().isEmpty)
+  }
+
   @Test("a start older than its room is dropped unsent")
   func staleStartIsDropped() async throws {
     try await repository.oweGroupCallStart(start)
