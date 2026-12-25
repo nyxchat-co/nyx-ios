@@ -21,18 +21,16 @@ struct GroupCallScreenTests {
   }
 
   @Test(
-    "the ring needs the foreground, an unmuted chat, at most 8 members and a call under 45 s",
+    "the ring needs an unmuted chat, at most 8 members and a call under 45 s",
     arguments: [
-      (8, false, 44_999, true, true),
-      (9, false, 1_000, true, false),
-      (8, true, 1_000, true, false),
-      (8, false, 45_000, true, false),
-      (8, false, 1_000, false, false),
-    ] as [(Int, Bool, Int64, Bool, Bool)])
-  func ringEntry(members: Int, silenced: Bool, age: Int64, foreground: Bool, rings: Bool) {
+      (8, false, 44_999, true),
+      (9, false, 1_000, false),
+      (8, true, 1_000, false),
+      (8, false, 45_000, false),
+    ] as [(Int, Bool, Int64, Bool)])
+  func ringEntry(members: Int, silenced: Bool, age: Int64, rings: Bool) {
     let call = incoming(members: members, silenced: silenced, receivedAt: 100_000)
-    #expect(
-      GroupCallRingModel.rings(call, now: 100_000 + age, foreground: foreground) == rings)
+    #expect(GroupCallRingModel.rings(call, now: 100_000 + age) == rings)
   }
 
   @Test("tiles go six to a page")
@@ -182,7 +180,7 @@ struct GroupCallScreenTests {
     let facade = RecordingFacade()
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" }, isForeground: { true },
+      incoming: stream, facade: facade, groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 })
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
     continuation.finish()
@@ -210,7 +208,7 @@ struct GroupCallScreenTests {
     let (events, system) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
     let rung = RingRecord()
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" }, isForeground: { true },
+      incoming: stream, facade: facade, groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
         report: { uuid, _ in
@@ -237,7 +235,7 @@ struct GroupCallScreenTests {
     let stopped = RingRecord()
     let model = GroupCallRingModel(
       incoming: stream, facade: RecordingFacade(), groupName: { _ in "Family" },
-      isForeground: { true }, inCall: { false }, nowMs: { 100_000 },
+      inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
         report: { _, _ in
           ends.yield("c")
@@ -260,7 +258,7 @@ struct GroupCallScreenTests {
     let facade = RecordingFacade()
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" }, isForeground: { true },
+      incoming: stream, facade: facade, groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 })
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
     continuation.finish()

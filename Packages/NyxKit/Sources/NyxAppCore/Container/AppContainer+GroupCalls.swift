@@ -117,7 +117,6 @@ extension AppContainer {
     GroupCallRingModel(
       incoming: session().groupCallRepository.incoming, facade: groupCallsService,
       groupName: { [unowned self] in await groupName($0) },
-      isForeground: { UIApplication.shared.applicationState == .active },
       claim: { [claims = groupRingClaims] in claims.claim($0) },
       inCall: { [manager = groupCallManager, calls = callController] in
         if await manager.isInCall { return true }

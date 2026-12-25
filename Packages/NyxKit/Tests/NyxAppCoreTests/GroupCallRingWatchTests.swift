@@ -62,7 +62,7 @@ struct GroupCallRingWatchModelTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
       incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
-      isForeground: { true }, inCall: { false }, nowMs: { now },
+      inCall: { false }, nowMs: { now },
       peek: { _ in peeks.next() }, releasePeek: { _ in released.count += 1 },
       watchPeriodMs: { 5 })
     return (model, continuation)
@@ -128,7 +128,7 @@ struct GroupCallRingWatchModelTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
       incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
-      isForeground: { true }, inCall: { false }, nowMs: { 100_000 + row.ageMs },
+      inCall: { false }, nowMs: { 100_000 + row.ageMs },
       peek: { _ in
         let answer = peeks.next()
         try? await Task.sleep(for: row.answersAfter)
@@ -145,17 +145,16 @@ struct GroupCallRingWatchModelTests {
   }
 
   @Test(
-    "a call that ends, a lock and a trip to the background during the peek keep it from ringing",
-    arguments: ["end", "app lock", "background"])
+    "a call that ends and a lock during the peek keep it from ringing",
+    arguments: ["end", "app lock"])
   func stoppedDuringThePeek(by event: String) async {
     let (ends, end) = AsyncStream.makeStream(of: String.self)
     let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let asked = PeekScript([])
-    var foreground = true
     let model = GroupCallRingModel(
       incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
-      isForeground: { foreground }, inCall: { false }, nowMs: { 102_000 }, ended: ends,
+      inCall: { false }, nowMs: { 102_000 }, ended: ends,
       peek: { _ in
         let answer = asked.next()
         try? await Task.sleep(for: .seconds(60))
@@ -166,11 +165,7 @@ struct GroupCallRingWatchModelTests {
     let observing = Task { await model.observe() }
     for _ in 0..<2_000 where asked.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
 
-    switch event {
-    case "end": end.yield("c")
-    case "app lock": lock.yield(true)
-    default: foreground = false
-    }
+    if event == "end" { end.yield("c") } else { lock.yield(true) }
     end.finish()
     lock.finish()
     await observing.value
@@ -191,7 +186,7 @@ struct GroupCallRingWatchModelTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
       incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
-      isForeground: { true }, inCall: { false }, nowMs: { 100_000 },
+      inCall: { false }, nowMs: { 100_000 },
       peek: { _ in peeks.next() }, holdPeek: { _ in held.count += 1 },
       releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locked: locks)
     continuation.yield(incoming(receivedAt: 100_000))
@@ -226,7 +221,7 @@ struct GroupCallRingWatchModelTests {
     warning.yield(GroupCallIpWarning(callId: "c", at: at))
     warning.finish()
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in nil }, isForeground: { true },
+      incoming: stream, facade: IdleFacade(), groupName: { _ in nil },
       inCall: { false }, nowMs: { 100_000 }, pushWarnings: warnings)
 
     await model.observe()

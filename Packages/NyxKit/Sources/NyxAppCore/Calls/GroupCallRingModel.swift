@@ -92,8 +92,8 @@ public struct GroupCallIpWarning: Sendable, Equatable {
 }
 
 /// The ring of a group call (`docs/protocols/group-calls.md`, "Who is notified"): CallKit's incoming
-/// call and the in-app offer, only while the app is in the foreground, for a group of at most 8
-/// members, a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
+/// call and the in-app offer, in front of the app or behind it, for a group of at most 8 members,
+/// a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
 /// on. Answer joins, Decline only silences this phone; the ring stops when the call ends, when the
 /// room is found empty (`GroupCallRingWatch`), when the app locks or when this device joins it from
 /// the chat. Any other start is the chat's ordinary notification, which the repository has already
@@ -118,7 +118,6 @@ public final class GroupCallRingModel {
 
   private let incoming: AsyncStream<IncomingGroupCall>
   private let groupName: @Sendable (String) async -> String?
-  private let isForeground: @MainActor () -> Bool
   private let claim: @Sendable (String) -> Bool
   private let inCall: @Sendable () async -> Bool
   private let facade: any GroupCallsFacade
@@ -139,7 +138,6 @@ public final class GroupCallRingModel {
   public init(
     incoming: AsyncStream<IncomingGroupCall>, facade: any GroupCallsFacade,
     groupName: @escaping @Sendable (String) async -> String?,
-    isForeground: @escaping @MainActor () -> Bool,
     claim: @escaping @Sendable (String) -> Bool = { _ in true },
     inCall: @escaping @Sendable () async -> Bool,
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
@@ -156,7 +154,6 @@ public final class GroupCallRingModel {
     self.incoming = incoming
     self.facade = facade
     self.groupName = groupName
-    self.isForeground = isForeground
     self.claim = claim
     self.inCall = inCall
     self.nowMs = nowMs
@@ -177,7 +174,7 @@ public final class GroupCallRingModel {
     async let locks: Void = observeLocks()
     async let warnings: Void = observePushWarnings()
     for await next in incoming {
-      guard Self.rings(next, now: nowMs(), foreground: isForeground()), await !inCall(),
+      guard Self.rings(next, now: nowMs()), await !inCall(),
         claim(next.call.callId)
       else { continue }
       checking = next.call.callId
@@ -187,7 +184,7 @@ public final class GroupCallRingModel {
         if await inCall() { continue }
       }
       let name = await groupName(next.call.groupId) ?? ""
-      guard checking == next.call.callId, isForeground() else { continue }
+      guard checking == next.call.callId else { continue }
       stopRinging()
       offer = Offer(callId: next.call.callId, groupName: name)
       scheduleExpiry(of: next)
@@ -289,9 +286,11 @@ public final class GroupCallRingModel {
     Task { await end(uuid) }
   }
 
-  /// The entry rule of the ring, as a table of facts.
-  static func rings(_ incoming: IncomingGroupCall, now: Int64, foreground: Bool) -> Bool {
-    foreground && !incoming.silenced && incoming.memberCount <= GroupCallLimits.ringMaxMembers
+  /// The entry rule of the ring, as a table of facts. The app's state is none of them: an app that
+  /// just went to the background still holds its socket for a while, so the start and the ring
+  /// arrive there and the mediator sends no VoIP push.
+  static func rings(_ incoming: IncomingGroupCall, now: Int64) -> Bool {
+    !incoming.silenced && incoming.memberCount <= GroupCallLimits.ringMaxMembers
       && now - incoming.receivedAt < GroupCallLimits.ringMaxAgeMs
   }
 
