@@ -10,7 +10,8 @@ import SwiftUI
 
 /// The state of the call screen: the call's state, whether the screen shows it, and the local
 /// controls. The screen shows while a call is in any phase, and for two seconds after one ends
-/// while the app is on screen.
+/// while the app is on screen. A ring that began off screen shows once it has gone on for a second
+/// with the app on screen: its deadline or a cancel may have waited for the app.
 @MainActor
 @Observable
 public final class CallScreenModel {
@@ -33,6 +34,9 @@ public final class CallScreenModel {
   private var declinedHere = false
   /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
   private var endedUnseen = false
+  /// The incoming ring has not shown yet, as the app was off screen; `ringTask` shows it.
+  private var ringUnseen = false
+  private var ringTask: Task<Void, Never>?
   private let calls: any CallsFacade
   /// Opens the paywall: a call ended for want of a subscription.
   private let onNeedsSubscription: @MainActor () -> Void
@@ -51,8 +55,12 @@ public final class CallScreenModel {
   }
 
   public func observe() async {
+    var isFirst = true
     for await next in calls.observeState() {
       let before = state.phase
+      // The first state is a call's from before this screen watched
+      let beganUnseen = isFirst || !isOnScreen()
+      isFirst = false
       // The camera of a new call is the front one, whatever the last call flipped to
       if next.callID != state.callID { isFrontCamera = true }
       // A new call starts unmuted, as the controller starts it; glare and a waiting call's answer
@@ -72,7 +80,18 @@ public final class CallScreenModel {
       connectedAt = next.connectedAtMs == nil ? nil : (connectedAt ?? .now)
       hideTask?.cancel()
       switch next.phase {
+      case .pendingUnlock, .ringing:
+        endedUnseen = false
+        declinedHere = false
+        if next.direction == .incoming, ringUnseen || beganUnseen {
+          ringUnseen = true
+          isVisible = false
+          cameOnScreen()
+        } else {
+          isVisible = true
+        }
       case .idle:
+        forgetRing()
         isVisible = false
         declinedHere = false
         endedUnseen = false
@@ -84,13 +103,15 @@ public final class CallScreenModel {
       case .ended
       where endedUnseen || before == .idle
         || Self.declinedElsewhere(before: before, next, declinedHere: declinedHere)
-        || (!isOnScreen() && next.failure != .needsSubscription):
+        || ((ringUnseen || !isOnScreen()) && next.failure != .needsSubscription):
         // Declined from the system's own call UI or notice, or ended with the app in the
         // background: nothing opens for it
+        forgetRing()
         endedUnseen = true
         isWaitingPinPending = false
         isVisible = false
       case .ended:
+        forgetRing()
         isWaitingPinPending = false
         isVisible = true
         if next.failure == .needsSubscription { onNeedsSubscription() }
@@ -105,6 +126,7 @@ public final class CallScreenModel {
         isFrontCamera = true
         isVisible = true
       default:
+        forgetRing()
         endedUnseen = false
         declinedHere = false
         isVisible = true
@@ -112,8 +134,36 @@ public final class CallScreenModel {
     }
   }
 
-  /// The app went to the background: an ended call does not wait there for the person's return.
+  /// The app is on screen: a ring that has not shown does so if it goes on for a second.
+  func cameOnScreen() {
+    guard ringUnseen, ringTask == nil, isOnScreen() else { return }
+    showHeldAnswer()
+    ringTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(1))
+      if !Task.isCancelled { self?.showRing() }
+    }
+  }
+
+  private func showRing() {
+    guard ringUnseen else { return }
+    forgetRing()
+    isVisible = true
+  }
+
+  private func forgetRing() {
+    ringTask?.cancel()
+    ringTask = nil
+    ringUnseen = false
+  }
+
+  /// The app went to the background: an ended call does not wait there for the person's return, and
+  /// a ring shows then as one that began there.
   func leftScreen() {
+    if state.direction == .incoming, [.pendingUnlock, .ringing].contains(state.phase) {
+      forgetRing()
+      ringUnseen = true
+      isVisible = false
+    }
     guard state.phase == .ended, state.failure != .needsSubscription else { return }
     hideTask?.cancel()
     endedUnseen = true
@@ -199,6 +249,8 @@ public final class CallScreenModel {
       {
         pendingAnswerCallID = callID
         pendingMailboxAnswer = media
+        // The person answered it already, and the question is on this screen
+        if isOnScreen() { showRing() }
       }
     }
   }

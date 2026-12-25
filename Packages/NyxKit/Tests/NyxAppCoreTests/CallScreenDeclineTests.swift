@@ -188,6 +188,75 @@ struct CallScreenObserveTests {
     #expect(shown == [true, shows])
   }
 
+  @Test(
+    "a ring from before the app came on screen shows once it goes on there, and its end does not",
+    arguments: [CallPhase.pendingUnlock, .ringing], [RingStart.offScreen, .beforeTheScreen, .left])
+  func ringFromBefore(phase: CallPhase, start: RingStart) async {
+    var ringing = Self.state(phase)
+    ringing.direction = .incoming
+    for goesOn in [true, false] {
+      let (stream, continuation) = AsyncStream<CallState>.makeStream()
+      var onScreen = start != .offScreen
+      let model = CallScreenModel(calls: FakeCalls(stream: stream), isOnScreen: { onScreen })
+      let task = Task { await model.observe() }
+      if start != .beforeTheScreen { continuation.yield(Self.state(.idle)) }
+      continuation.yield(ringing)
+      while model.state.phase != phase { await Task.yield() }
+      if start == .left {
+        #expect(model.isVisible)
+        model.leftScreen()
+      }
+      onScreen = true
+      model.cameOnScreen()
+      #expect(!model.isVisible)
+
+      if goesOn {
+        for _ in 0..<600 where !model.isVisible { try? await Task.sleep(for: .milliseconds(5)) }
+      } else {
+        continuation.yield(Self.state(.ended, .missed))
+        while model.state.phase != .ended { await Task.yield() }
+      }
+      #expect(model.isVisible == goesOn)
+      continuation.finish()
+      task.cancel()
+    }
+  }
+
+  enum RingStart { case offScreen, beforeTheScreen, left }
+
+  @Test("a ring that ends on the open app shows its end")
+  func ringWatchedToItsEnd() async {
+    var ringing = Self.state(.ringing)
+    ringing.direction = .incoming
+    let shown = await Self.visibility([
+      Self.state(.idle), ringing, Self.state(.ended, .missed),
+    ])
+    #expect(shown == [false, true, true])
+  }
+
+  @Test("an answer held for the IP warning shows at once when the app comes on screen")
+  func heldAnswerShowsAtOnce() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    var onScreen = false
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, held: [.audio]), isOnScreen: { onScreen })
+    let task = Task { await model.observe() }
+    var ringing = Self.state(.ringing)
+    ringing.direction = .incoming
+    ringing.callID = "c1"
+    continuation.yield(ringing)
+    while model.pendingMailboxAnswer == nil { await Task.yield() }
+    #expect(!model.isVisible)
+
+    onScreen = true
+    model.cameOnScreen()
+    for _ in 0..<50 where !model.isVisible { await Task.yield() }
+
+    #expect(model.isVisible)
+    continuation.finish()
+    task.cancel()
+  }
+
   @Test("a late observer of an already ended call shows nothing")
   func lateObserverShowsNothing() async {
     let shown = await Self.visibility([Self.state(.ended, .declined)])

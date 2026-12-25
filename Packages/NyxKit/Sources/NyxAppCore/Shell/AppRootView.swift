@@ -274,6 +274,8 @@ private struct AppRootContent: View {
       if phase == .background {
         call.leftScreen()
         groupCall.leftScreen()
+      } else {
+        call.cameOnScreen()
       }
     }
     // The attachment pictures' loader and the export launcher of every screen: the app's one
