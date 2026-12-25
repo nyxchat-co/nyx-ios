@@ -657,7 +657,9 @@ public final class SessionContainer: Sendable {
   var groupCallRepository: GroupCallRepositoryImpl {
     single {
       GroupCallRepositoryImpl(
-        store: groupCallStore, clock: app.systemClock)
+        store: groupCallStore,
+        isInWithOthers: { [unowned app] in await app.groupCallManager.isWithOthers(callId: $0) },
+        clock: app.systemClock)
     }
   }
   /// Deleting messages: the image cache, the export directory and the blob grants are the app's,

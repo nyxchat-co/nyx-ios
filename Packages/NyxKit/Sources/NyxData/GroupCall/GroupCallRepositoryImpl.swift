@@ -34,10 +34,12 @@ public struct IncomingGroupCall: Sendable, Equatable {
 /// journal included, changes nothing. A new start goes to `incoming` for the in-app ring, and the
 /// chat's notification goes with it when it may ring, so a call never rings and says "New message"
 /// too; otherwise it names that notification for its inbound handler to post, unless the chat is
-/// muted. An end closes the call and blanks its secret. Nothing here is sent; the ring a push wakes
-/// the phone for reads the start from the store (`docs/protocols/group-calls.md`, "Ring wake").
+/// muted. An end closes the call and blanks its secret, unless this device is in that call with
+/// others, who prove it is on: the last one of us to leave says the end. Nothing here is sent; the
+/// ring a push wakes the phone for reads the start from the store (`docs/protocols/group-calls.md`, "Ring wake").
 public final class GroupCallRepositoryImpl: GroupCallInbox {
   private let store: any GroupCallStore
+  private let isInWithOthers: @Sendable (_ callId: String) async -> Bool
   private let clock: any NyxClock
   private let log = NyxLog(.groups)
   private let continuation: AsyncStream<IncomingGroupCall>.Continuation
@@ -49,9 +51,12 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
   public let ended: AsyncStream<String>
 
   public init(
-    store: any GroupCallStore, clock: any NyxClock = SystemClock()
+    store: any GroupCallStore,
+    isInWithOthers: @escaping @Sendable (_ callId: String) async -> Bool = { _ in false },
+    clock: any NyxClock = SystemClock()
   ) {
     self.store = store
+    self.isInWithOthers = isInWithOthers
     self.clock = clock
     let (stream, continuation) = AsyncStream.makeStream(
       of: IncomingGroupCall.self, bufferingPolicy: .bufferingNewest(8))
@@ -91,7 +96,7 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
 
   public func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool {
     guard let call = try await store.call(callId: end.callId),
-      KotlinText.equals(call.groupId, end.groupId)
+      KotlinText.equals(call.groupId, end.groupId), await !isInWithOthers(end.callId)
     else { return false }
     let closed = try await store.end(callId: end.callId, at: at)
     if closed { endedContinuation.yield(end.callId) }

@@ -3,6 +3,7 @@ import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
 import Testing
+import os
 
 @testable import NyxData
 
@@ -14,10 +15,12 @@ struct GroupCallRepositoryTests {
 
   private let store = MemoryGroupCallStore()
   private let repository: GroupCallRepositoryImpl
+  private let isInWithOthers = OSAllocatedUnfairLock(initialState: false)
 
   init() {
     repository = GroupCallRepositoryImpl(
-      store: store, clock: ManualClock(wallMillis: Self.now))
+      store: store, isInWithOthers: { [isInWithOthers] _ in isInWithOthers.withLock { $0 } },
+      clock: ManualClock(wallMillis: Self.now))
   }
 
   private func start(_ id: String = "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c") -> GroupCallStartBody {
@@ -120,6 +123,19 @@ struct GroupCallRepositoryTests {
     #expect(ended)
     #expect(!twice)
     #expect(await store.rows.first?.secret == nil)
+  }
+
+  @Test("an end of a call this device is in with others closes nothing")
+  func endWhileWithOthers() async throws {
+    let body = start()
+    _ = try await repository.applyStart(
+      body, from: "did:1", conversation: group(), receivedAt: Self.now)
+    isInWithOthers.withLock { $0 = true }
+
+    #expect(
+      try await !repository.applyEnd(
+        GroupCallEndBody(groupId: "g1", callId: body.callId), from: "did:1", at: Self.now))
+    #expect(await store.rows.first?.isLive == true)
   }
 
   @Test("the ring stream carries the member count and whether the chat is silent")
