@@ -44,9 +44,10 @@ extension AppContainer {
 
 extension AppContainer {
   /// Asks the system for a refresh task when a wake key is registered; with none, a request left
-  /// from before is taken back.
+  /// from before is taken back. One is left as it is while the store cannot be read.
   func scheduleWakeRefresh() {
-    if wakeTagStore.read().slots.isEmpty {
+    guard let state = wakeTagStore.stored() else { return }
+    if state.slots.isEmpty {
       wakeRefreshScheduler.cancel()
     } else {
       wakeRefreshScheduler.schedule()

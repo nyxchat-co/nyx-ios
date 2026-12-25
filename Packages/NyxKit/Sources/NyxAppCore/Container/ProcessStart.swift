@@ -71,13 +71,15 @@ extension AppContainer {
   }
 
   /// Reads the choices that a launch on a locked phone left at their fallbacks. Each store takes the
-  /// stored value once it can, tells the screens that follow it, and does nothing after that. A
+  /// stored value once it can, tells the screens that follow it, and does nothing after that. The
+  /// wake refresh is asked for again, since a launch before the first unlock knew of no mailbox. A
   /// suspended process hears of an unlock only as it runs again, so the foreground asks too.
   func rereadAfterUnlock() {
     _ = themeModeStore.mode
     _ = screenSecurityStore.isEnabled
     _ = mediatorRouteStore.privacyLevel
     _ = accountSupersededRepository.isSuperseded
+    scheduleWakeRefresh()
   }
 
   @MainActor

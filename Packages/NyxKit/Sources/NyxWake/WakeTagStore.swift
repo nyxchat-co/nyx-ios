@@ -19,8 +19,10 @@ import os
 /// (`WakeTags.padKey`), so it is the same at every rebuild: two copies of the file taken across an
 /// unlock do not tell the real slots from the padding.
 ///
-/// Read once and kept in memory; every write goes to the file first. A file that cannot be read
-/// stands for an empty state and is replaced by the next write. Safe from any thread.
+/// Read once and kept in memory; every write goes to the file first. A file the system does not hand
+/// over, as before the first unlock, reads as empty for now: it is read again at the next call and
+/// never written over. One that holds no state is empty and is replaced by the next write. Safe from
+/// any thread.
 public final class WakeTagStore: Sendable {
   static let fileName = "nyx_wake.bin"
 
@@ -44,18 +46,17 @@ public final class WakeTagStore: Sendable {
     self.now = now
   }
 
-  public func read() -> WakeState {
-    cache.withLock { memory in
-      if let state = memory.state { return state }
-      let state = Self.decode(url, log: log)
-      memory.state = state
-      return state
-    }
+  public func read() -> WakeState { stored() ?? WakeState() }
+
+  /// The state, or nil while the file cannot be read.
+  public func stored() -> WakeState? {
+    cache.withLock { memory in try? current(&memory) }
   }
 
   /// Writes what `transform` makes of the state, when it changes it, and returns the result.
   ///
-  /// - Throws: what the write throws; the state stays as it was.
+  /// - Throws: `WakeStateUnreadableError` while the file cannot be read, and what the write throws;
+  ///   the state stays as it was.
   @discardableResult
   public func update(_ transform: @Sendable (WakeState) -> WakeState) throws -> WakeState {
     try cache.withLock { memory in try apply(&memory, transform) }
@@ -173,7 +174,7 @@ public final class WakeTagStore: Sendable {
   private func apply(_ memory: inout Memory, _ transform: (WakeState) -> WakeState) throws
     -> WakeState
   {
-    let current = memory.state ?? Self.decode(url, log: log)
+    let current = try current(&memory)
     let next = transform(current)
     if next != current { try save(next) }
     memory.state = next
@@ -201,7 +202,7 @@ public final class WakeTagStore: Sendable {
       return WakeSlot(id: real[index].id, muteUntilMs: real[index].muteUntilMs)
     }
     let ids = Set(slots.map(\.id))
-    let current = memory.state ?? Self.decode(url, log: log)
+    let current = try current(&memory)
     let first = max(
       UInt32(max(0, Int(today) - (AppConstants.Mailbox.wakeRetentionDays - 1))),
       current.cursor?.day ?? 0)
@@ -234,8 +235,22 @@ public final class WakeTagStore: Sendable {
     try? url.excludeFromBackup()
   }
 
-  private static func decode(_ url: URL, log: NyxLog) -> WakeState {
-    guard let data = try? Data(contentsOf: url) else { return WakeState() }
+  private func current(_ memory: inout Memory) throws -> WakeState {
+    if let state = memory.state { return state }
+    let state = try load()
+    memory.state = state
+    return state
+  }
+
+  private func load() throws -> WakeState {
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch CocoaError.fileReadNoSuchFile {
+      return WakeState()
+    } catch {
+      throw WakeStateUnreadableError()
+    }
     guard let state = try? JSONDecoder().decode(WakeState.self, from: data) else {
       log.warning("Wake state unreadable; it reads as empty until the next write")
       return WakeState()
@@ -243,6 +258,9 @@ public final class WakeTagStore: Sendable {
     return state
   }
 }
+
+/// The wake file is there and the system does not hand it over yet.
+public struct WakeStateUnreadableError: Error, Sendable, Equatable {}
 
 /// The wake store holds no bridge choice, or one this build cannot read.
 public struct WakeBridgesUnknownError: Error, Sendable, Equatable {}
