@@ -55,6 +55,9 @@ public actor GroupCallManager {
   /// keys to the root alone.
   public nonisolated let isLinked: @Sendable () async -> Bool
   private let leavesTor: @Sendable () -> Bool
+  /// Keeps the app lock's close of the session back, true from the join until the end has been
+  /// stored and sent: the call's keys go through the ratchet sessions as people come and go.
+  private let holdSession: @Sendable (Bool) -> Void
   private let nowMs: @Sendable () -> Int64
   private let log = NyxLog(.app)
 
@@ -104,6 +107,7 @@ public actor GroupCallManager {
     makeChannel: @escaping @Sendable (_ ourDid: String) -> any GroupCallKeyChannel,
     system: any GroupCallSystem, isLinked: @escaping @Sendable () async -> Bool,
     leavesTor: @escaping @Sendable () -> Bool,
+    holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.gate = gate
@@ -116,6 +120,7 @@ public actor GroupCallManager {
     self.system = system
     self.isLinked = isLinked
     self.leavesTor = leavesTor
+    self.holdSession = holdSession
     self.nowMs = nowMs
   }
 
@@ -294,6 +299,7 @@ public actor GroupCallManager {
     isAnsweredRing = ring?.system != nil
     self.media = media
     gate.hold(secret: secret)
+    holdSession(true)
     keys = GroupCallKeys(
       media: media, channel: makeChannel(context.ourDid), secret: secret, callId: call.callId,
       ownPid: ownPid, roster: context.members.keys.filter { $0 != context.ourDid },
@@ -381,9 +387,13 @@ public actor GroupCallManager {
         await teardown()
       case .reportEnded:
         let failed = machine?.state.failure != nil
-        if let uuid { await system.reportEnded(uuid: uuid, failed: failed) }
+        let ended = uuid
+        if let ended { await system.reportEnded(uuid: ended, failed: failed) }
         await closeIfEmpty()
-        reset()
+        gate.release(secret: secret)
+        // Sending the end can take a while, and the next call may have begun meanwhile
+        if uuid == ended { reset() }
+        holdSession(false)
       }
     }
   }
@@ -521,7 +531,6 @@ public actor GroupCallManager {
   }
 
   private func reset() {
-    if let secret = call?.secret { gate.release(secret: secret) }
     media = nil
     keys = nil
     grant = nil

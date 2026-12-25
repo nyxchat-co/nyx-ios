@@ -222,7 +222,8 @@ extension AppContainer {
         },
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
-        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
+        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
+        holdSession: { [work = backupWorkHold] in $0 ? work.acquire() : work.release() })
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }

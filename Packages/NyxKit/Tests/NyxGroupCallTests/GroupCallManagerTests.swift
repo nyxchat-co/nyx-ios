@@ -25,9 +25,10 @@ struct GroupCallManagerTests {
   private let rows = AsyncStream.makeStream(of: [GroupCall].self)
   private static let now: Int64 = 1_800_000_000_000
   private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
+  private let flushRelease = AsyncStream.makeStream(of: Void.self)
 
   private func manager(
-    blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil
+    blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -45,7 +46,7 @@ struct GroupCallManagerTests {
     let members = roster.stream
     let manager = GroupCallManager(
       gate: gate, store: StubStore(log: log, rows: rows.stream, joinable: joinable),
-      outbox: StubOutbox(log: log),
+      outbox: StubOutbox(log: log, release: blockFlush ? flushRelease.stream : nil),
       context: { _ in
         GroupCallContext(
           ourDid: Self.mailbox,
@@ -57,6 +58,7 @@ struct GroupCallManagerTests {
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
       system: StubSystem(log: log, ended: ended), isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } },
+      holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       nowMs: { Self.now })
     return (manager, media)
   }
@@ -193,6 +195,40 @@ struct GroupCallManagerTests {
     #expect(ended.withLock { $0 == [uuid] } == rang)
   }
 
+  @Test("a call keeps the session open from its join until its end is stored and sent")
+  func holdsTheSession() async throws {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+
+    _ = await manager.join(callId: "c", warned: false)
+    #expect(log.withLock { $0.contains("hold true") && !$0.contains("hold false") })
+    await manager.hangUp()
+
+    let events = log.withLock { $0 }
+    #expect(events.last == "hold false")
+    #expect(events.contains("oweEnd"))
+  }
+
+  @Test("a call joined while the end of the one before is still being sent is not touched by it")
+  func nextCallDuringTheEnd() async {
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall, blockFlush: true)
+    let uuid = UUID()
+    _ = await manager.join(callId: "c", warned: false)
+    let ending = Task { await manager.hangUp() }
+    for _ in 0..<400 where !log.withLock({ $0.contains("oweEnd") }) {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
+
+    _ = await manager.join(callId: "c", warned: false, ring: GroupCallRingAnswer(system: uuid))
+    flushRelease.continuation.finish()
+    await ending.value
+    #expect(await manager.isInCall)
+    await manager.systemEnded(uuid)
+
+    #expect(await !manager.isInCall)
+    #expect(ended.withLock { $0.last } == uuid)
+  }
+
   @Test(
     "an answered ring ended or muted on the system before its join took it stays so",
     arguments: [true, false])
@@ -317,13 +353,16 @@ private struct StubStore: GroupCallStore {
 
 private struct StubOutbox: GroupCallOutbox {
   let log: OSAllocatedUnfairLock<[String]>
+  var release: AsyncStream<Void>?
   func oweGroupCallStart(_ start: GroupCallStartBody) async throws {
     log.withLock { $0.append("oweStart") }
   }
   func oweGroupCallEnd(groupId: String, callId: String) async throws {
     log.withLock { $0.append("oweEnd") }
   }
-  func flushGroupCalls() async {}
+  func flushGroupCalls() async {
+    if let release { for await _ in release {} }
+  }
 }
 
 private struct StubSystem: GroupCallSystem {
