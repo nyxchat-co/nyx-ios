@@ -31,8 +31,9 @@ public final class NavigationViewModel: BaseViewModel {
   @ObservationIgnored private let clock: any Clock<Duration>
   @ObservationIgnored private var started = false
   @ObservationIgnored private var isActive = false
-  /// Whether a check ended undecided since the phone was unlocked, with the app in the foreground.
-  @ObservationIgnored private var wasUndecided = false
+  /// The second look after an undecided check, one for each unlock.
+  @ObservationIgnored private var retry: Task<Void, Never>?
+  @ObservationIgnored private var hasRetried = false
   @ObservationIgnored private var checkRequested = false
   @ObservationIgnored private var isChecking = false
 
@@ -60,7 +61,9 @@ public final class NavigationViewModel: BaseViewModel {
       if isAvailable {
         check()
       } else {
-        wasUndecided = false
+        retry?.cancel()
+        retry = nil
+        hasRetried = false
         startFailed = false
       }
     }
@@ -110,20 +113,17 @@ public final class NavigationViewModel: BaseViewModel {
     case .undecided:
       log.warning("Start check undecided: the setup or the key vault cannot be read")
       guard isActive, protectedData.isAvailable else { return }
-      if wasUndecided {
+      if hasRetried {
         startFailed = true
-      } else {
-        wasUndecided = true
-        retry()
+      } else if retry == nil {
+        // The unlock and the return to the foreground come together, and what was unreadable a
+        // moment ago may be readable now
+        retry = launchWithErrorHandling { [weak self, clock] in
+          try await clock.sleep(for: Self.retryDelay)
+          self?.hasRetried = true
+          self?.check()
+        }
       }
-    }
-  }
-
-  private func retry() {
-    launchWithErrorHandling { [weak self, clock] in
-      try await clock.sleep(for: Self.retryDelay)
-      guard let self, protectedData.isAvailable else { return }
-      check()
     }
   }
 }

@@ -166,9 +166,11 @@ struct NavigationViewModelTests {
     await runCurrent(viewModel, clock: clock)
     #expect(clock.sleeperCount == 0, "in the background nothing is retried or shown")
 
-    viewModel.sceneBecameActive()
-    await runCurrent(viewModel, clock: clock)
-    #expect(!viewModel.startFailed, "the retry has not run")
+    for _ in 0..<2 {
+      viewModel.sceneBecameActive()
+      await runCurrent(viewModel, clock: clock)
+      #expect(!viewModel.startFailed, "the retry has not run")
+    }
 
     clock.advance(by: NavigationViewModel.retryDelay)
     await advanceUntilIdle(viewModel)
