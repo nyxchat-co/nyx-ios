@@ -175,6 +175,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case backupErrorInterrupted = "backup_error_interrupted"
   case backupErrorIo = "backup_error_io"
   case backupErrorNewer = "backup_error_newer"
+  case backupErrorNoSpace = "backup_error_no_space"
   case backupErrorNotFresh = "backup_error_not_fresh"
   case backupErrorWrongPassphrase = "backup_error_wrong_passphrase"
   case backupPhraseCopied = "backup_phrase_copied"

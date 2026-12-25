@@ -40,6 +40,9 @@ public enum BackupFailure: Sendable, Equatable {
   /// This install already has an account; a restore goes onto a fresh install only.
   case notFreshInstall
 
+  /// The restore ran out of space on this phone. Nothing was kept.
+  case noSpace
+
   /// Reading or writing the stream, the database or the files failed. `cause` names the type of
   /// the error, as a log line may say it (`errorTypeName(_:)`): an error's text can carry a path or
   /// a value, so it is not kept.
@@ -55,6 +58,7 @@ public enum BackupFailure: Sendable, Equatable {
     case .corrupt: "Corrupt"
     case .newerSchema: "NewerSchema"
     case .notFreshInstall: "NotFreshInstall"
+    case .noSpace: "NoSpace"
     case .io: "Io"
     case .interrupted: "Interrupted"
     }

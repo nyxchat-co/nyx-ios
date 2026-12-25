@@ -570,10 +570,13 @@ final class BackupImporter: Sendable {
       return .corrupt
     case ArchiveError.corrupt, ArchiveError.cipher:
       return .corrupt
+    case FileArchiveError.system(ENOSPC):
+      return .noSpace
     default:
       // A row the schema refuses is a bad archive; a full disk, a failure of the source or any
       // other error is not.
       if BackupDatabase.isConstraintViolation(error) { return .corrupt }
+      if databaseRefusal(in: error) is StorageUnavailableError { return .noSpace }
       return .io(error)
     }
   }
