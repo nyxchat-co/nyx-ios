@@ -61,7 +61,8 @@ struct GroupCallRingWatchModelTests {
   ) -> (GroupCallRingModel, AsyncStream<IncomingGroupCall>.Continuation) {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      groupName: { _ in "Family" },
       inCall: { false }, nowMs: { now },
       peek: { _ in peeks.next() }, releasePeek: { _ in released.count += 1 },
       watchPeriodMs: { 5 })
@@ -127,7 +128,8 @@ struct GroupCallRingWatchModelTests {
     let peeks = PeekScript([], then: GroupCallPeek(count: row.count))
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 + row.ageMs },
       peek: { _ in
         let answer = peeks.next()
@@ -153,7 +155,8 @@ struct GroupCallRingWatchModelTests {
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let asked = PeekScript([])
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 102_000 }, ended: ends,
       peek: { _ in
         let answer = asked.next()
@@ -185,7 +188,8 @@ struct GroupCallRingWatchModelTests {
     let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      incoming: stream, facade: IdleFacade(), answers: .over(IdleFacade()),
+      groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       peek: { _ in peeks.next() }, holdPeek: { _ in held.count += 1 },
       releasePeek: { _ in released.count += 1 }, watchPeriodMs: { 5 }, locked: locks)
@@ -195,7 +199,7 @@ struct GroupCallRingWatchModelTests {
     for _ in 0..<2_000 where held.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
 
     switch end {
-    case "join": _ = await model.join()
+    case "join": await model.join()
     case "app lock": lock.yield(true)
     case "decline": model.dismiss()
     default: break
@@ -209,25 +213,6 @@ struct GroupCallRingWatchModelTests {
     #expect(released.count == 1)
     lock.finish()
     await observing.value
-  }
-
-  @Test(
-    "a push's Answer that needs the IP warning asks for it here while it is fresh",
-    arguments: [(Int64(100_000), true), (100_000 - GroupCallRingModel.pushWarningMs, false)])
-  func pushWarning(at: Int64, asks: Bool) async {
-    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
-    continuation.finish()
-    let (warnings, warning) = AsyncStream.makeStream(of: GroupCallIpWarning.self)
-    warning.yield(GroupCallIpWarning(callId: "c", at: at))
-    warning.finish()
-    let model = GroupCallRingModel(
-      incoming: stream, facade: IdleFacade(), groupName: { _ in nil },
-      inCall: { false }, nowMs: { 100_000 }, pushWarnings: warnings)
-
-    await model.observe()
-
-    #expect((model.ipWarningCallId == "c") == asks)
-    model.cancelIpWarning()
   }
 }
 
@@ -255,13 +240,15 @@ private final class PeekScript: @unchecked Sendable {
   }
 }
 
-private struct IdleFacade: GroupCallsFacade {
+struct IdleFacade: GroupCallsFacade {
   func observeState() -> AsyncStream<GroupCallState> { AsyncStream { $0.finish() } }
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> { AsyncStream { $0.finish() } }
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool) async -> GroupCallEntry { .failed(.unavailable) }
+  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+    .failed(.unavailable)
+  }
   func hangUp() async {}
   func setMuted(_ muted: Bool) async {}
   func setCamera(_ on: Bool) async {}

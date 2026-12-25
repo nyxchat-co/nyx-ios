@@ -70,10 +70,11 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   }
 
   /// A call PushKit reported before anything was known that turned out to be a group call's ring:
-  /// it rings on as `name`, on the loudspeaker.
+  /// it goes on as `name`, on the loudspeaker, whether it still rings or was answered meanwhile.
   public func reportGroupRing(uuid: UUID, updatedTo name: String, hasVideo: Bool) {
     routeToLoudspeaker(uuid)
     provider.reportCall(with: uuid, updated: Self.update(hasVideo: hasVideo, name: name))
+    configureAudioSession()
   }
 
   private func reportIncoming(uuid: UUID, update: CXCallUpdate) async throws {

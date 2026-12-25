@@ -1,15 +1,17 @@
 import Foundation
 import NyxCall
 import NyxCallProtocol
+import NyxData
 import NyxDomain
 import NyxGroupCall
+import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxAppCore
 
 /// The ring a VoIP push woke the phone for, once the call lane said it is a group call's: the
-/// generic call is rung on as the group call, or ended at once, and Answer joins.
+/// generic call is rung on as the group call, or ended at once, and Answer hands it over.
 @Suite(.timeLimit(.minutes(1)))
 struct GroupPushRingTests {
   private static let now: Int64 = 1_800_000_000_000
@@ -35,10 +37,8 @@ struct GroupPushRingTests {
   private func ring(
     generic: CallController.GenericRing? = .init(uuid: uuid, answered: false),
     call: GroupCall? = start, muted: Bool = false,
-    joined: GroupCallEntry = .started(callId: callId),
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
-    onJoin: @escaping @Sendable () async -> Void = {},
-    isOver: @escaping @Sendable () -> Bool = { false },
+    claims: GroupRingClaims = GroupRingClaims(),
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
     let clock = OSAllocatedUnfairLock(initialState: Self.now)
@@ -52,19 +52,16 @@ struct GroupPushRingTests {
             waited.withLock { $0 = true }
             await onWait(push)
           }
-          return isOver() ? nil : call
+          return call
         },
         chat: { _ in (muted, 3) },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
-        busy: { false }, claims: GroupRingClaims(),
+        busy: { false }, claims: claims,
         ring: { uuid, _ in record.add("ring \(uuid == Self.uuid)") },
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
-        join: { callId in
-          record.add("join \(callId == Self.callId)")
-          await onJoin()
-          return joined
+        answered: { callId, uuid in
+          record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
         },
-        askIpWarning: { record.add("warn \($0 == Self.callId)") },
         peek: { _ in peek },
         holdRoute: { _ in record.holds.withLock { $0 += 1 } },
         releaseRoute: { _ in record.holds.withLock { $0 -= 1 } },
@@ -93,16 +90,15 @@ struct GroupPushRingTests {
     }
   }
 
-  @Test("a found start rings on as the group call and Answer joins it")
-  func foundRingsAndAnswerJoins() async {
+  @Test("a found start rings on as the group call, and Answer hands it over unended")
+  func foundRingsAndAnswerHandsOver() async {
     let record = Record()
     let push = ring(record: record)
 
     await push.received(delivery)
     await push.systemEvent(.answer(Self.uuid))
-    await waitFor(record, "join true")
 
-    #expect(record.all == ["ring true", "end true unanswered", "join true"])
+    #expect(record.all == ["ring true", "answered true"])
     #expect(record.holds.withLock { $0 } == 0)
   }
 
@@ -139,13 +135,13 @@ struct GroupPushRingTests {
     #expect(record.all == ["end true remoteEnded"])
   }
 
-  @Test("a ring answered behind the PIN joins once the start is read, and no ring is left")
-  func answeredJoins() async {
+  @Test("a ring answered behind the PIN is handed over as the group call once the start is read")
+  func answeredBehindThePin() async {
     let record = Record()
 
     await ring(generic: .init(uuid: Self.uuid, answered: true), record: record).received(delivery)
 
-    #expect(record.all == ["end true unanswered", "join true"])
+    #expect(record.all == ["answered true", "ring true"])
   }
 
   @Test(
@@ -161,38 +157,48 @@ struct GroupPushRingTests {
 
     await push.received(delivery)
 
-    #expect(record.all == (action == "answer" ? ["end true unanswered", "join true"] : []))
+    #expect(record.all == (action == "answer" ? ["answered true", "ring true"] : []))
   }
 
-  @Test("an Answer whose join needs the IP warning hands it to the app")
-  func answerNeedsTheWarning() async {
+  @MainActor
+  @Test("while a push's ring waits for its start, the in-app ring leaves that start to it")
+  func inAppRingLeavesTheStart() async {
     let record = Record()
-    let push = ring(joined: .needsIpWarning, record: record)
-
-    await push.received(delivery)
-    await push.systemEvent(.answer(Self.uuid))
-    await waitFor(record, "warn true")
-
-    #expect(record.all == ["ring true", "end true unanswered", "join true", "warn true"])
-  }
-
-  @Test("the system's events go on while a join waits, and a call over by then asks for nothing")
-  func joinWaitsApart() async {
-    let record = Record()
-    let over = OSAllocatedUnfairLock(initialState: false)
-    let (question, reply) = AsyncStream<Void>.makeStream()
+    let claims = GroupRingClaims()
+    let (starts, start) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let looks = OSAllocatedUnfairLock(initialState: 0)
     let push = ring(
-      joined: .needsIpWarning, record: record, onJoin: { for await _ in question {} },
-      isOver: { over.withLock { $0 } })
+      record: record, claims: claims,
+      onWait: { _ in
+        start.yield(
+          IncomingGroupCall(
+            call: Self.start, memberCount: 3, silenced: false, receivedAt: Self.start.startedAt))
+        await waitUntil { looks.withLock { $0 } > 0 }
+      })
+    let facade = IdleFacade()
+    let model = GroupCallRingModel(
+      incoming: starts, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      claim: { claims.claim($0) },
+      inCall: {
+        let isEngaged = await push.isEngaged
+        looks.withLock { $0 += 1 }
+        return isEngaged
+      }, nowMs: { Self.now },
+      ringSystem: GroupCallRingSystem(
+        report: { _, _ in
+          record.add("in-app ring")
+          return true
+        }, answer: { _ in }, end: { _ in }, events: AsyncStream { $0.finish() }))
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+
     await push.received(delivery)
 
-    await push.systemEvent(.answer(Self.uuid))
-    await waitFor(record, "join true")
-    over.withLock { $0 = true }
-    reply.finish()
-    try? await Task.sleep(for: .milliseconds(50))
-
-    #expect(record.all == ["ring true", "end true unanswered", "join true"])
+    #expect(record.all == ["ring true"])
+    #expect(await push.isEngaged)
+    #expect(model.offer == nil)
+    await push.systemEvent(.end(Self.uuid))
+    #expect(await !push.isEngaged)
   }
 
   @Test("the app lock ends the ring and gives back its circuit")

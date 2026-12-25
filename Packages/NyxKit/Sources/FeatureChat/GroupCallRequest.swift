@@ -23,9 +23,9 @@ enum GroupCallHeader: Equatable {
   }
 }
 
-enum GroupCallText {
+public enum GroupCallText {
   /// The alert text for a group call that did not start or did not go on.
-  static func failure(_ failure: GroupCallFailure) -> String {
+  public static func failure(_ failure: GroupCallFailure) -> String {
     switch failure {
     case .gone: L10n.string(.gcallErrorGone)
     case .needsSubscription: L10n.string(.gcallErrorNeedsSubscription)

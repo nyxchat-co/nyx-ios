@@ -100,6 +100,14 @@ public enum GroupCallEntry: Sendable, Equatable {
   case failed(GroupCallFailure)
 }
 
+/// A join that answers a ring. `system` is the system call that rang and was answered, which the
+/// group call goes on under; nil when the system refused the ring.
+public struct GroupCallRingAnswer: Sendable, Equatable {
+  public let system: UUID?
+
+  public init(system: UUID?) { self.system = system }
+}
+
 /// What the UI asks of the group call runtime, and what it observes.
 public protocol GroupCallsFacade: Sendable {
   /// The state of the call in progress, the current one first.
@@ -115,7 +123,8 @@ public protocol GroupCallsFacade: Sendable {
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
   func openCall(groupId: String) async -> String?
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
-  func join(callId: String, warned: Bool) async -> GroupCallEntry
+  /// `ring` is the ring this join answers, nil for a join from the chat.
+  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry
   func hangUp() async
   func setMuted(_ muted: Bool) async
   func setCamera(_ on: Bool) async
@@ -123,6 +132,9 @@ public protocol GroupCallsFacade: Sendable {
 }
 
 extension GroupCallsFacade {
+  public func join(callId: String, warned: Bool) async -> GroupCallEntry {
+    await join(callId: callId, warned: warned, ring: nil)
+  }
   public func openCall(groupId: String) async -> String? { nil }
   public func worksHere() async -> Bool { true }
 }

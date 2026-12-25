@@ -3,9 +3,9 @@ import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
 
-/// The system call surface of a group call: CallKit shows it as an outgoing call with a generic
-/// handle, never as a PushKit ring, so a group call cannot be told from a one-to-one call by
-/// anyone looking at the device, and no push provider sees a ring.
+/// The system call surface of a group call: CallKit shows one started or joined from the chat as an
+/// outgoing call with a generic handle. One that answers a ring goes on under the call that rang,
+/// and `reportStarted` is not called for it.
 public protocol GroupCallSystem: Sendable {
   func reportStarted(uuid: UUID, hasVideo: Bool) async
   func reportConnected(uuid: UUID) async
@@ -62,6 +62,12 @@ public actor GroupCallManager {
   private var media: (any GroupCallMedia)?
   private var keys: GroupCallKeys?
   private var uuid: UUID?
+  /// Whether `uuid` is the system call that rang, which the system knows as answered.
+  private var isAnsweredRing = false
+  /// What the system said of its calls before a join took them over: the person ended or muted an
+  /// answered ring while the join was still being made.
+  private var endedEarly: Set<UUID> = []
+  private var mutedEarly: Set<UUID> = []
   private var call: GroupCall?
   private var video = false
   private var pump: Task<Void, Never>?
@@ -160,8 +166,12 @@ public actor GroupCallManager {
     return await begin(call, context: context, video: video)
   }
 
-  /// Joins the live call `callId` of a group.
-  public func join(callId: String, warned: Bool) async -> GroupCallEntry {
+  /// Joins the live call `callId` of a group. A join that answers a ring takes over its system call
+  /// once it is `.started`, and from then on ends it; any other entry leaves that call to the
+  /// caller.
+  public func join(callId: String, warned: Bool, ring: GroupCallRingAnswer? = nil) async
+    -> GroupCallEntry
+  {
     guard !isInCall else { return .failed(.unavailable) }
     starting = true
     defer { starting = false }
@@ -171,7 +181,8 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive,
       let context = await context(call.groupId)
     else { return .failed(.gone) }
-    return await begin(call, context: context, video: call.video)
+    if let system = ring?.system, endedEarly.contains(system) { return .replaced }
+    return await begin(call, context: context, video: call.video, ring: ring)
   }
 
   public func hangUp() async {
@@ -237,12 +248,18 @@ public actor GroupCallManager {
 
   /// CallKit's end or mute button, for the uuid of the call in progress.
   public func systemEnded(_ uuid: UUID) async {
-    guard uuid == self.uuid else { return }
+    guard uuid == self.uuid else {
+      endedEarly.insert(uuid)
+      return
+    }
     await handle(.hangUp)
   }
 
   public func systemMuted(_ uuid: UUID, _ muted: Bool) async {
-    guard uuid == self.uuid else { return }
+    guard uuid == self.uuid else {
+      if muted { mutedEarly.insert(uuid) } else { mutedEarly.remove(uuid) }
+      return
+    }
     await handle(.setMuted(muted))
   }
 
@@ -254,9 +271,9 @@ public actor GroupCallManager {
 
   // MARK: - Run
 
-  private func begin(_ call: GroupCall, context: GroupCallContext, video: Bool) async
-    -> GroupCallEntry
-  {
+  private func begin(
+    _ call: GroupCall, context: GroupCallContext, video: Bool, ring: GroupCallRingAnswer? = nil
+  ) async -> GroupCallEntry {
     guard let secret = call.secret else { return .failed(.gone) }
     let ownPid = GroupCallPid.make(secret: secret, groupDid: context.ourDid)
     self.ownPid = ownPid
@@ -272,14 +289,18 @@ public actor GroupCallManager {
     let media = makeMedia()
     self.call = call
     self.video = video
-    self.uuid = UUID()
+    let uuid = ring?.system ?? UUID()
+    self.uuid = uuid
+    isAnsweredRing = ring?.system != nil
     self.media = media
     gate.hold(secret: secret)
     keys = GroupCallKeys(
       media: media, channel: makeChannel(context.ourDid), secret: secret, callId: call.callId,
       ownPid: ownPid, roster: context.members.keys.filter { $0 != context.ourDid },
       provenChanged: { [weak self] proven in await self?.provenChanged(proven) })
-    let effects = machine.handle(.join(camera: video))
+    // An answer never turns the camera on, as in a one-to-one call
+    let effects = machine.handle(.join(camera: video && ring == nil))
+    if mutedEarly.contains(uuid) { _ = machine.handle(.setMuted(true)) }
     self.machine = machine
     publish(machine.state)
     pump = Task { [weak self] in
@@ -347,7 +368,7 @@ public actor GroupCallManager {
     for effect in effects {
       switch effect {
       case .reportStarted:
-        if let uuid { await system.reportStarted(uuid: uuid, hasVideo: video) }
+        if let uuid, !isAnsweredRing { await system.reportStarted(uuid: uuid, hasVideo: video) }
       case .requestGrant:
         await requestGrant(secret: secret)
       case .connect:
@@ -505,5 +526,6 @@ public actor GroupCallManager {
     keys = nil
     grant = nil
     uuid = nil
+    isAnsweredRing = false
   }
 }

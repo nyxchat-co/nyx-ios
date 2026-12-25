@@ -6,7 +6,7 @@ import Testing
 
 @testable import NyxAppCore
 
-/// Two joins with the microphone's question open.
+/// Which call a join and a start of a group come to.
 @MainActor
 struct GroupCallRequestTests {
   @Test("of two joins that wait for the microphone, the later one goes on")
@@ -15,7 +15,7 @@ struct GroupCallRequestTests {
     let (question, reply) = AsyncStream.makeStream(of: Void.self)
     let (asked, asks) = AsyncStream.makeStream(of: Void.self)
     let service = GroupCallsService(
-      manager: harness.container.groupCallManager, store: { NoGroupCalls() }, offered: { true },
+      manager: harness.container.groupCallManager, store: { StubGroupCalls() }, offered: { true },
       nowMs: { 0 },
       microphone: {
         asks.yield()
@@ -34,12 +34,28 @@ struct GroupCallRequestTests {
     // The manager was asked for it, and knows no such call
     #expect(await second.value == .failed(.gone))
   }
+
+  @Test(
+    "a start joins an older call whose room does not answer only if its ring was answered here",
+    arguments: [true, false])
+  func answeredCallIsJoined(answered: Bool) async throws {
+    let harness = try ContainerHarness()
+    let now = GroupCallStrip.unansweredMs + 5_000
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager,
+      store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
+      nowMs: { now }, answeredAt: { answered && $0 == "c" ? now - 60_000 : nil })
+
+    #expect(await service.openCall(groupId: "g") == (answered ? "c" : nil))
+  }
 }
 
-private struct NoGroupCalls: GroupCallStore {
+private struct StubGroupCalls: GroupCallStore {
+  var calls: [GroupCall] = []
+
   func insertIfAbsent(_ call: GroupCall) async throws -> Bool { false }
   func call(callId: String) async throws -> GroupCall? { nil }
-  func live(groupId: String) async throws -> [GroupCall] { [] }
+  func live(groupId: String) async throws -> [GroupCall] { calls }
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { AsyncStream { $0.finish() } }
   func end(callId: String, at: Int64) async throws -> Bool { false }
   func expire(startedBefore before: Int64, at: Int64) async throws {}

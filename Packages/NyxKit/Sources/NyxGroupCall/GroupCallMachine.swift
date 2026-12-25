@@ -84,6 +84,9 @@ struct GroupCallMachine: Sendable {
       self.members = members
       refresh()
       return []
+    case (.joining, .setMuted(let muted)):
+      state.controls.muted = muted
+      return []
     case (.active, .setMuted(let muted)), (.reconnecting, .setMuted(let muted)):
       state.controls.muted = muted
       return [.setMicrophone(!muted)]

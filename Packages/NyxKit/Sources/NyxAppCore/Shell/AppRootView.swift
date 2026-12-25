@@ -224,7 +224,7 @@ private struct AppRootContent: View {
     }
     .overlay(alignment: .top) {
       GroupCallRingBanner(model: groupRing) {
-        Task { _ = await groupRing.join() }
+        Task { await groupRing.join() }
       }
     }
     .overlay {
@@ -232,7 +232,7 @@ private struct AppRootContent: View {
         GroupConfirmationModal(
           texts: .callIpAnswer,
           onConfirm: { Task { await groupRing.confirmIpWarning(of: callId) } },
-          onDismiss: { groupRing.cancelIpWarning() }
+          onDismiss: { Task { await groupRing.cancelIpWarning() } }
         )
         .id(callId)
       }
@@ -250,6 +250,11 @@ private struct AppRootContent: View {
     .task { await answerAtTheResume() }
     .task { await groupCall.observe() }
     .task { await groupRing.observe() }
+    .task {
+      for await failure in shell.container.groupCallAnswer.failures {
+        shell.notifier.show(Notice(tone: .error, title: GroupCallText.failure(failure)))
+      }
+    }
     .task {
       for await _ in shell.container.presenceCheck.uncountedUnlocks {
         shell.notifier.show(

@@ -21,11 +21,11 @@ final class GroupRingClaims: Sendable {
 /// and the one-to-one controller rings it. A `gcall-ring` off the call lane takes that call over,
 /// waits up to `startWaitMs` for the call's start, then rings it as "Group call" or ends it at once
 /// (`GroupPushRingVerdict`). What the person does with the call during that wait is kept and
-/// carried out after it. Answer joins the call and Decline only stops this phone; the ring stops
-/// on the call's end, when the room is found empty (`GroupCallRingWatch`), when the app locks, and
-/// once the start is 45 s old. A call the person answered while the app was locked joins as soon
-/// as the start is read; one that needs the IP warning hands the join to the in-app ring, which
-/// asks for it.
+/// carried out after it. Answer hands the system call to `GroupCallAnswer`, which joins under it,
+/// and Decline only stops this phone; the ring stops on the call's end, when the room is found
+/// empty (`GroupCallRingWatch`), when the app locks, and once the start is 45 s old. A call the
+/// person answered while the app was locked is handed over as soon as the start is read, however
+/// long the PIN took.
 actor GroupPushRing {
   struct Ports: Sendable {
     /// The controller's generic ring, handed over.
@@ -38,12 +38,11 @@ actor GroupPushRing {
     /// Whether another call is on.
     let busy: @Sendable () async -> Bool
     let claims: GroupRingClaims
-    /// Rings the reported call on as the group call, with or without video.
+    /// Shows the reported call as the group call from now on, with or without video.
     let ring: @Sendable (UUID, Bool) async -> Void
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
-    let join: @Sendable (String) async -> GroupCallEntry
-    /// Asks the IP warning for a join of the call, in the app.
-    let askIpWarning: @Sendable (String) async -> Void
+    /// Hands an answered call over with its system call, which this ring never ends after it.
+    let answered: @Sendable (String, UUID) async -> Void
     let peek: @Sendable (GroupCall) async -> GroupCallPeek
     let holdRoute: @Sendable (GroupCall) async -> Void
     let releaseRoute: @Sendable (GroupCall) async -> Void
@@ -63,6 +62,8 @@ actor GroupPushRing {
 
   private let ports: Ports
   private let log = NyxLog(.app)
+  /// The calls of the deliveries being worked on, whose starts the in-app ring leaves alone.
+  private var taking: [String] = []
   private var pending: Pending?
   private var ringing: (uuid: UUID, call: GroupCall)?
   private var watch: Task<Void, Never>?
@@ -71,7 +72,13 @@ actor GroupPushRing {
     self.ports = ports
   }
 
+  /// Whether a push's ring is on, or being taken over from the generic one.
+  var isEngaged: Bool { !taking.isEmpty || ringing != nil }
+
   func received(_ delivery: GroupRingDelivery) async {
+    // Before the controller lets go of the generic ring, so no moment in between looks idle
+    taking.append(delivery.callId)
+    defer { taking.removeAll { $0 == delivery.callId } }
     guard let generic = await ports.takeRing() else { return }
     pending = Pending(uuid: generic.uuid, answered: generic.answered)
     if await ports.chat(delivery.groupId)?.silenced == true {
@@ -88,7 +95,7 @@ actor GroupPushRing {
         call: call, starterRoot: starter, ringerRoot: ringer, groupId: delivery.groupId,
         silenced: chat?.silenced ?? true, memberCount: chat?.members ?? .max,
         handled: ports.claims.isClaimed(delivery.callId), busy: await ports.busy(),
-        ringAgeMs: delivery.ageMs, nowMs: ports.nowMs()))
+        ringAgeMs: delivery.ageMs, nowMs: ports.nowMs(), answered: pending?.answered == true))
     guard verdict == .ring, let call, ports.claims.claim(call.callId) else {
       await refuse(generic.uuid, verdict)
       return
@@ -98,8 +105,8 @@ actor GroupPushRing {
     pending = nil
     if taken.ended { return }
     if taken.answered {
-      await ports.end(generic.uuid, .unanswered)
-      await join(call.callId)
+      await ports.answered(call.callId, generic.uuid)
+      await ports.ring(generic.uuid, call.video)
       return
     }
     await stop()
@@ -109,7 +116,7 @@ actor GroupPushRing {
     watch = Task { [weak self] in await self?.watchRing(call) }
   }
 
-  /// CallKit's Answer and End of the call: Answer joins, End is this phone's Decline. During the
+  /// CallKit's Answer and End of the call: End before an Answer is this phone's Decline. During the
   /// wait for the start they are only noted.
   func systemEvent(_ event: CallSystemEvent) async {
     switch event {
@@ -119,9 +126,7 @@ actor GroupPushRing {
       pending?.ended = true
     case .answer(let uuid) where uuid == ringing?.uuid:
       guard let call = await stop() else { return }
-      await ports.end(uuid, .unanswered)
-      // The join may ask for the microphone, and the system's events come through here one by one
-      Task { await join(call.callId) }
+      await ports.answered(call.callId, uuid)
     case .end(let uuid) where uuid == ringing?.uuid:
       await stop()
     default:
@@ -147,13 +152,6 @@ actor GroupPushRing {
     pending = nil
     guard let taken, taken.uuid == uuid, !taken.ended else { return }
     await ports.end(uuid, .remoteEnded)
-  }
-
-  /// Joins the call if it is still on. One that ended meanwhile asks for no IP warning.
-  private func join(_ callId: String) async {
-    if await ports.join(callId) == .needsIpWarning, await ports.call(callId)?.isLive == true {
-      await ports.askIpWarning(callId)
-    }
   }
 
   /// The start of `callId` once the session holds it, or nil after `startWaitMs`.

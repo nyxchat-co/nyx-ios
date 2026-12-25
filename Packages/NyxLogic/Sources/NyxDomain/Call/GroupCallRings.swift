@@ -76,10 +76,13 @@ public enum GroupPushRingVerdict: Sendable, Equatable {
     /// How long ago the ring left the starter, by the mediator's queue age, and the start arrived.
     public let ringAgeMs: Int64
     public let nowMs: Int64
+    /// The person answered already, while the start was not read yet: age stops a ring, and there
+    /// is none left to stop.
+    public let answered: Bool
 
     public init(
       call: GroupCall?, starterRoot: String?, ringerRoot: String, groupId: String, silenced: Bool,
-      memberCount: Int, handled: Bool, busy: Bool, ringAgeMs: Int64, nowMs: Int64
+      memberCount: Int, handled: Bool, busy: Bool, ringAgeMs: Int64, nowMs: Int64, answered: Bool
     ) {
       self.call = call
       self.starterRoot = starterRoot
@@ -91,6 +94,7 @@ public enum GroupPushRingVerdict: Sendable, Equatable {
       self.busy = busy
       self.ringAgeMs = ringAgeMs
       self.nowMs = nowMs
+      self.answered = answered
     }
   }
 
@@ -101,8 +105,8 @@ public enum GroupPushRingVerdict: Sendable, Equatable {
     if call.own { return .end(.own) }
     if facts.silenced { return .end(.silenced) }
     if facts.handled { return .end(.handled) }
-    if facts.ringAgeMs > GroupCallLimits.ringMaxAgeMs
-      || facts.nowMs - call.startedAt > GroupCallLimits.ringMaxAgeMs
+    if !facts.answered,
+      max(facts.ringAgeMs, facts.nowMs - call.startedAt) > GroupCallLimits.ringMaxAgeMs
     {
       return .end(.tooOld)
     }

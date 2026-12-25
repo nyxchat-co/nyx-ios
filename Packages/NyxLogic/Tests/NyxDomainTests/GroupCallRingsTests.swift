@@ -59,12 +59,12 @@ struct GroupCallRingsTests {
 
   private static func facts(
     _ call: GroupCall?, groupId: String = groupId, silenced: Bool = false, members: Int = 4,
-    handled: Bool = false, busy: Bool = false, ringAgeMs: Int64 = 1_000
+    handled: Bool = false, busy: Bool = false, ringAgeMs: Int64 = 1_000, answered: Bool = false
   ) -> GroupPushRingVerdict.Facts {
     GroupPushRingVerdict.Facts(
       call: call, starterRoot: call?.starterDid, ringerRoot: member, groupId: groupId,
       silenced: silenced, memberCount: members, handled: handled, busy: busy,
-      ringAgeMs: ringAgeMs, nowMs: now)
+      ringAgeMs: ringAgeMs, nowMs: now, answered: answered)
   }
 
   @Test("a ring rings only for a fresh start from the member that rang; anything else ends at once")
@@ -81,6 +81,11 @@ struct GroupCallRingsTests {
       ("declined or rung here", Self.facts(Self.call(), handled: true), .end(.handled)),
       ("a ring that waited too long", Self.facts(Self.call(), ringAgeMs: 45_001), .end(.tooOld)),
       ("a start too old", Self.facts(Self.call(startedAt: Self.now - 45_001)), .end(.tooOld)),
+      (
+        "a start that got too old behind the PIN",
+        Self.facts(Self.call(startedAt: Self.now - 45_001), ringAgeMs: 45_001, answered: true),
+        .ring
+      ),
       ("a group of 9", Self.facts(Self.call(), members: 9), .end(.tooLarge)),
       ("another call on", Self.facts(Self.call(), busy: true), .end(.busy)),
     ]

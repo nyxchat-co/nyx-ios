@@ -175,57 +175,74 @@ struct GroupCallScreenTests {
     observing.cancel()
   }
 
-  @Test("a ring join under the IP warning asks first, then joins with the warning accepted")
-  func ringJoinAsksTheIpWarning() async {
-    let facade = RecordingFacade()
+  @Test("an answered ring asks the IP question once the app is unlocked, and a refusal drops it")
+  func ringAsksTheIpQuestion() async {
+    let facade = RecordingFacade(entry: .needsIpWarning)
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 })
+      incoming: stream, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
+      inCall: { false }, nowMs: { 100_000 }, locked: locks)
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    continuation.finish()
-    await model.observe()
+    await waitUntil { model.offer != nil }
 
-    let entry = await model.join()
-    #expect(entry == .needsIpWarning)
-    #expect(model.ipWarningCallId == "c")
-    #expect(facade.joins == [false])
-
-    await model.confirmIpWarning(of: "other")
-    #expect(facade.joins == [false])
-
+    await model.join()
+    await waitUntil { model.ipWarningCallId == "c" }
+    lock.yield(true)
+    await waitUntil { model.ipWarningCallId == nil }
+    lock.yield(false)
+    await waitUntil { model.ipWarningCallId == "c" }
+    await model.cancelIpWarning()
+    await waitUntil { model.ipWarningCallId == nil }
     await model.confirmIpWarning(of: "c")
-    #expect(model.ipWarningCallId == nil)
-    #expect(facade.joins == [false, true])
+
+    #expect(facade.joins == [nil])
   }
 
+  enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, decline }
+
   @Test(
-    "a ring in front rings CallKit; its Answer joins and its Decline only takes the offer down",
-    arguments: [true, false])
-  func callKitRing(answered: Bool) async {
-    let facade = RecordingFacade()
+    "the system call that rings becomes the call of the join, and nothing of the ring ends it",
+    arguments: [Pick.answerOnTheSystem, .joinInTheApp, .decline])
+  func ringHandsItsCallOver(pick: Pick) async throws {
+    let facade = RecordingFacade(entry: .started(callId: "c"))
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let (events, system) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
     let rung = RingRecord()
+    let answered = RingRecord()
+    let ended = RingRecord()
     let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 },
+      incoming: stream, facade: facade, answers: .over(facade, end: ended.add),
+      groupName: { _ in "Family" }, inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
         report: { uuid, _ in
           rung.add(uuid)
-          system.yield(answered ? .answered(uuid) : .ended(uuid))
-          system.finish()
           return true
-        }, end: { _ in }, events: events))
+        },
+        answer: { uuid in
+          answered.add(uuid)
+          system.yield(.answered(uuid))
+        }, end: { ended.add($0) }, events: events))
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    continuation.finish()
-    await model.observe()
-    // The join runs on a task of its own
-    for _ in 0..<1_000 where answered && facade.joins.isEmpty { await Task.yield() }
+    await waitUntil { rung.all.count == 1 }
+    let uuid = try #require(rung.all.first)
 
-    #expect(rung.count == 1)
-    #expect(model.offer == nil)
-    #expect(facade.joins == (answered ? [false] : []))
+    switch pick {
+    case .answerOnTheSystem: system.yield(.answered(uuid))
+    case .joinInTheApp: await model.join()
+    case .decline: system.yield(.ended(uuid))
+    }
+    await waitUntil { model.offer == nil && (pick == .decline || !facade.joins.isEmpty) }
+    // The state the join published, which takes down a ring of the same call, goes by meanwhile
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(facade.joins == (pick == .decline ? [] : [uuid]))
+    #expect(answered.all == (pick == .joinInTheApp ? [uuid] : []))
+    #expect(ended.all.isEmpty)
   }
 
   @Test("a gcall-end takes the ring of its call down")
@@ -234,59 +251,49 @@ struct GroupCallScreenTests {
     let (ended, ends) = AsyncStream.makeStream(of: String.self)
     let stopped = RingRecord()
     let model = GroupCallRingModel(
-      incoming: stream, facade: RecordingFacade(), groupName: { _ in "Family" },
+      incoming: stream, facade: RecordingFacade(entry: .failed(.gone)),
+      answers: .over(RecordingFacade(entry: .failed(.gone))), groupName: { _ in "Family" },
       inCall: { false }, nowMs: { 100_000 },
       ringSystem: GroupCallRingSystem(
         report: { _, _ in
           ends.yield("c")
           ends.finish()
           return true
-        }, end: { stopped.add($0) }, events: AsyncStream { $0.finish() }),
+        }, answer: { _ in }, end: { stopped.add($0) }, events: AsyncStream { $0.finish() }),
       ended: ended)
     continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
     continuation.finish()
     await model.observe()
     // The ring's end is reported on a task of its own
-    for _ in 0..<100 where stopped.count == 0 { await Task.yield() }
+    await waitUntil { stopped.all.count == 1 }
 
     #expect(model.offer == nil)
-    #expect(stopped.count == 1)
-  }
-
-  @Test("refusing the IP warning drops the join")
-  func refusedIpWarning() async {
-    let facade = RecordingFacade()
-    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
-    let model = GroupCallRingModel(
-      incoming: stream, facade: facade, groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 })
-    continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    continuation.finish()
-    await model.observe()
-    _ = await model.join()
-
-    model.cancelIpWarning()
-    await model.confirmIpWarning(of: "c")
-
-    #expect(model.ipWarningCallId == nil)
-    #expect(facade.joins == [false])
+    #expect(stopped.all.count == 1)
   }
 }
 
-/// A facade whose join asks for the IP warning until it is accepted.
+/// A facade that notes the system call each join answers and shows the call as joining.
 private final class RecordingFacade: GroupCallsFacade, @unchecked Sendable {
   private let lock = NSLock()
-  private var recorded: [Bool] = []
-  var joins: [Bool] { lock.withLock { recorded } }
+  private var recorded: [UUID?] = []
+  private let entry: GroupCallEntry
+  private let (states, publish) = AsyncStream.makeStream(of: GroupCallState.self)
+  var joins: [UUID?] { lock.withLock { recorded } }
 
-  func observeState() -> AsyncStream<GroupCallState> { AsyncStream { $0.finish() } }
+  init(entry: GroupCallEntry) {
+    self.entry = entry
+    if case .failed = entry { publish.finish() }
+  }
+
+  func observeState() -> AsyncStream<GroupCallState> { states }
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> { AsyncStream { $0.finish() } }
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool) async -> GroupCallEntry {
-    lock.withLock { recorded.append(warned) }
-    return warned ? .started(callId: callId) : .needsIpWarning
+  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+    lock.withLock { recorded.append(ring?.system) }
+    if case .started = entry { publish.yield(GroupCallState(phase: .joining, callId: callId)) }
+    return entry
   }
   func hangUp() async {}
   func setMuted(_ muted: Bool) async {}
@@ -298,8 +305,8 @@ private final class RecordingFacade: GroupCallsFacade, @unchecked Sendable {
 private final class RingRecord: @unchecked Sendable {
   private let lock = NSLock()
   private var uuids: [UUID] = []
-  var count: Int { lock.withLock { uuids.count } }
-  func add(_ uuid: UUID) { lock.withLock { uuids.append(uuid) } }
+  var all: [UUID] { lock.withLock { uuids } }
+  @Sendable func add(_ uuid: UUID) { lock.withLock { uuids.append(uuid) } }
 }
 
 /// A call that goes through the states a test publishes, or stays in one until the test ends.
@@ -319,7 +326,9 @@ private struct RunningFacade: GroupCallsFacade {
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
-  func join(callId: String, warned: Bool) async -> GroupCallEntry { .failed(.unavailable) }
+  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+    .failed(.unavailable)
+  }
   func hangUp() async {}
   func setMuted(_ muted: Bool) async {}
   func setCamera(_ on: Bool) async {}

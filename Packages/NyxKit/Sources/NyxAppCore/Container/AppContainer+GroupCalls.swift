@@ -36,7 +36,8 @@ extension AppContainer {
         store: { SessionGroupCallStore(store: { [unowned self] in session().groupCallStore }) },
         offered: { [unowned self] in groupCallGate.isOffered },
         nowMs: { Int64(Date().timeIntervalSince1970 * 1000) },
-        microphone: { [unowned self] in await callMicrophone.allows() })
+        microphone: { [unowned self] in await callMicrophone.allows() },
+        answeredAt: { [unowned self] in await groupCallAnswer.answeredAt(callId: $0) })
     }
   }
 
@@ -47,8 +48,49 @@ extension AppContainer {
   /// The calls that rang on this phone, so the in-app ring and a push's ring never both ring one.
   var groupRingClaims: GroupRingClaims { single { GroupRingClaims() } }
 
-  /// Answers of a push's ring that wait for the IP warning, from the push ring to the in-app ring.
-  var groupRingWarnings: GroupRingWarnings { single { GroupRingWarnings() } }
+  /// The answered ring of a group call on its way into the call. Making it reads no session: it is
+  /// made at launch, when the app may be locked.
+  var groupCallAnswer: GroupCallAnswer {
+    single {
+      let answer = GroupCallAnswer(
+        ports: GroupCallAnswer.Ports(
+          join: { [unowned self] callId, warned, ring in
+            await groupCallsService.join(callId: callId, warned: warned, ring: ring)
+          },
+          isLive: { [unowned self] callId in
+            (try? await session().groupCallStore.call(callId: callId))?.isLive == true
+          },
+          end: { [system = callKitSystem] uuid, reason in
+            await system.reportEnded(uuid: uuid, reason: reason)
+          },
+          isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+          showConfirmNeeded: {
+            await CallConfirmNotice.show($0, title: L10n.string(.callConfirmNeeded))
+          },
+          nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
+      // The lock gives a held answer up. A park does not: it comes with every longer stay behind
+      // another app, and a return inside the lock deadline asks no PIN
+      let state = authenticationStateManager
+      Task {
+        for await locked in state.observeIsLocked() where locked && !state.isParked {
+          await answer.cancel()
+        }
+      }
+      Task {
+        for await parked in state.observeIsParked() where !parked && state.isLocked {
+          await answer.cancel()
+        }
+      }
+      return answer
+    }
+  }
+
+  /// Whether a group call is on, one whose ring was answered and is not joined yet included.
+  func isInGroupCall() async -> Bool {
+    // The answer first: it lets go only once the manager has the call
+    if await groupCallAnswer.isHolding { return true }
+    return await groupCallManager.isInCall
+  }
 
   /// The ring of a group call that a VoIP push woke the phone for (`docs/protocols/group-calls.md`,
   /// "Ring wake").
@@ -66,7 +108,7 @@ extension AppContainer {
           rootOf: { [unowned self] did in
             (try? await session().ratchetService.rootOf(did)) ?? did
           },
-          busy: { [unowned self] in await groupCallManager.isInCall },
+          busy: { [unowned self] in await isInGroupCall() },
           claims: groupRingClaims,
           ring: { [system = callKitSystem] uuid, video in
             system.reportGroupRing(
@@ -75,12 +117,8 @@ extension AppContainer {
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
-          join: { [unowned self] callId in
-            await groupCallsService.join(callId: callId, warned: false)
-          },
-          askIpWarning: { [warnings = groupRingWarnings] callId in
-            warnings.continuation.yield(
-              GroupCallIpWarning(callId: callId, at: Int64(Date().timeIntervalSince1970 * 1000)))
+          answered: { [answer = groupCallAnswer] callId, uuid in
+            await answer.answered(callId: callId, system: uuid)
           },
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
@@ -116,18 +154,23 @@ extension AppContainer {
   @MainActor public func makeGroupCallRingModel() -> GroupCallRingModel {
     GroupCallRingModel(
       incoming: session().groupCallRepository.incoming, facade: groupCallsService,
+      answers: groupCallAnswer,
       groupName: { [unowned self] in await groupName($0) },
       claim: { [claims = groupRingClaims] in claims.claim($0) },
-      inCall: { [manager = groupCallManager, calls = callController] in
-        if await manager.isInCall { return true }
-        let phase = await calls.state.phase
-        return phase != .idle && phase != .ended
+      inCall: { [unowned self] in
+        // In the order a push's call moves, from the controller to the push ring to the answer, so
+        // it is never between two looks
+        let phase = await callController.state.phase
+        if phase != .idle && phase != .ended { return true }
+        if await groupPushRing.isEngaged { return true }
+        return await isInGroupCall()
       },
       ringSystem: GroupCallRingSystem(
         report: { [system = callKitSystem] uuid, video in
           (try? await system.reportGroupRing(
             uuid: uuid, hasVideo: video, name: L10n.string(.groupCallTitle))) != nil
         },
+        answer: { [system = callKitSystem] in await system.requestAnswer(uuid: $0) },
         end: { [system = callKitSystem] uuid in
           await system.reportEnded(uuid: uuid, reason: .unanswered)
         },
@@ -136,8 +179,7 @@ extension AppContainer {
       peek: { [manager = groupCallManager] in await manager.peek($0) },
       holdPeek: { [manager = groupCallManager] in await manager.holdRoute(of: $0) },
       releasePeek: { [manager = groupCallManager] in await manager.releaseRoute(of: $0) },
-      locked: authenticationStateManager.observeIsLocked(),
-      pushWarnings: groupRingWarnings.stream)
+      locked: authenticationStateManager.observeIsLocked())
   }
 
   /// The group call in progress and everything the screens ask of it.
@@ -186,6 +228,7 @@ extension AppContainer {
       }
       let controller = callController
       let ring = groupRingEvents
+      let answer = groupCallAnswer
       Task {
         await controller.setOtherSystemEvents { [unowned self] event in
           await groupPushRing.systemEvent(event)
@@ -193,9 +236,12 @@ extension AppContainer {
           case .answer(let uuid): ring.continuation.yield(.answered(uuid))
           case .end(let uuid):
             ring.continuation.yield(.ended(uuid))
+            await answer.systemEnded(uuid)
             await manager.systemEnded(uuid)
           case .mute(let uuid, let muted): await manager.systemMuted(uuid, muted)
-          case .reset: await manager.hangUp()
+          case .reset:
+            await answer.cancel()
+            await manager.hangUp()
           default: break
           }
         }
@@ -205,7 +251,8 @@ extension AppContainer {
   }
 }
 
-/// `GroupCallSystem` on the app's one CallKit provider: an outgoing call with the generic handle.
+/// `GroupCallSystem` on the app's one CallKit provider: an outgoing call with the generic handle,
+/// or the call that rang.
 struct CallKitGroupCallSystem: GroupCallSystem {
   let system: CallKitSystem
 
@@ -268,17 +315,6 @@ struct SessionGroupCallOutbox: GroupCallOutbox {
     try await outbox().oweGroupCallEnd(groupId: groupId, callId: callId)
   }
   func flushGroupCalls() async { await outbox().flushGroupCalls() }
-}
-
-/// The one stream of the push ring's Answers that wait for the IP warning.
-final class GroupRingWarnings: Sendable {
-  let stream: AsyncStream<GroupCallIpWarning>
-  let continuation: AsyncStream<GroupCallIpWarning>.Continuation
-
-  init() {
-    (stream, continuation) = AsyncStream.makeStream(
-      of: GroupCallIpWarning.self, bufferingPolicy: .bufferingNewest(1))
-  }
 }
 
 /// The one stream of CallKit's answers and ends of group rings, from the provider to the ring.

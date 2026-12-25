@@ -980,7 +980,7 @@ public final class SessionContainer: Sendable {
         },
         removeKeys: { [unowned self] did in try? await app.naviaManager.removeDidKeysIfOpen(did) },
         inCall: { [unowned self] in
-          if await app.groupCallManager.isInCall { return true }
+          if await app.isInGroupCall() { return true }
           return await app.callController.observeState().first { _ in true }?.isNonTerminal ?? false
         },
         oweResend: { [unowned self] ours, peer in

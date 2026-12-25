@@ -24,8 +24,11 @@ struct GroupCallManagerTests {
   private let roster = AsyncStream.makeStream(of: Set<String>.self)
   private let rows = AsyncStream.makeStream(of: [GroupCall].self)
   private static let now: Int64 = 1_800_000_000_000
+  private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
 
-  private func manager(blockConnect: Bool, linked: Bool = false) -> (GroupCallManager, StubMedia) {
+  private func manager(
+    blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil
+  ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
     let media = StubMedia(
@@ -41,7 +44,8 @@ struct GroupCallManagerTests {
         hits: OSAllocatedUnfairLock(initialState: 0)))
     let members = roster.stream
     let manager = GroupCallManager(
-      gate: gate, store: StubStore(log: log, rows: rows.stream), outbox: StubOutbox(log: log),
+      gate: gate, store: StubStore(log: log, rows: rows.stream, joinable: joinable),
+      outbox: StubOutbox(log: log),
       context: { _ in
         GroupCallContext(
           ourDid: Self.mailbox,
@@ -51,7 +55,8 @@ struct GroupCallManagerTests {
           ])
       },
       members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
-      system: StubSystem(log: log), isLinked: { linked }, leavesTor: { isTor.withLock { $0 } },
+      system: StubSystem(log: log, ended: ended), isLinked: { linked },
+      leavesTor: { isTor.withLock { $0 } },
       nowMs: { Self.now })
     return (manager, media)
   }
@@ -164,6 +169,47 @@ struct GroupCallManagerTests {
     #expect(!log.withLock { $0.contains("lookup \(lower)") })
   }
 
+  private static let videoCall = GroupCall(
+    callId: "c", groupId: "g", starterDid: "did:a",
+    secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: true, startedAt: now,
+    endedAt: nil, own: false)
+
+  @Test(
+    "a join that answers a ring goes on under its system call with the camera off",
+    arguments: [true, false])
+  func joinOfARing(rang: Bool) async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    let uuid = UUID()
+
+    let entry = await manager.join(
+      callId: "c", warned: false, ring: rang ? GroupCallRingAnswer(system: uuid) : nil)
+
+    #expect(entry == .started(callId: "c"))
+    #expect(log.withLock { $0.contains("reportStarted") } == !rang)
+    #expect(await manager.controls?.camera == !rang)
+    if rang { await manager.systemEnded(uuid) } else { await manager.hangUp() }
+    #expect(await !manager.isInCall)
+    #expect(ended.withLock { $0.count } == 1)
+    #expect(ended.withLock { $0 == [uuid] } == rang)
+  }
+
+  @Test(
+    "an answered ring ended or muted on the system before its join took it stays so",
+    arguments: [true, false])
+  func actedOnBeforeTheJoin(ends: Bool) async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    let uuid = UUID()
+    if ends { await manager.systemEnded(uuid) } else { await manager.systemMuted(uuid, true) }
+
+    let entry = await manager.join(
+      callId: "c", warned: false, ring: GroupCallRingAnswer(system: uuid))
+
+    #expect(entry == (ends ? .replaced : .started(callId: "c")))
+    #expect(await manager.controls?.muted == (ends ? nil : true))
+    #expect(ended.withLock { $0.isEmpty })
+    await manager.hangUp()
+  }
+
   @Test("our own removal from the group ends the call and announces nothing")
   func removedFromTheGroup() async {
     let (manager, _) = manager(blockConnect: false)
@@ -176,6 +222,13 @@ struct GroupCallManagerTests {
     #expect(await !manager.isInCall)
     #expect(!log.withLock { $0 }.contains("oweEnd"))
     #expect(log.withLock { $0 }.contains("reportEnded"))
+  }
+}
+
+extension GroupCallManager {
+  /// The controls of the call in progress.
+  fileprivate var controls: GroupCallControls? {
+    get async { isInCall ? await observe().first { _ in true }?.controls : nil }
   }
 }
 
@@ -230,9 +283,13 @@ private struct StubStore: GroupCallStore {
   let log: OSAllocatedUnfairLock<[String]>
   /// The rows of the first call's watch; every later one sees none.
   let rows: OSAllocatedUnfairLock<AsyncStream<[GroupCall]>?>
+  let joinable: GroupCall?
 
-  init(log: OSAllocatedUnfairLock<[String]>, rows: AsyncStream<[GroupCall]>) {
+  init(
+    log: OSAllocatedUnfairLock<[String]>, rows: AsyncStream<[GroupCall]>, joinable: GroupCall?
+  ) {
     self.log = log
+    self.joinable = joinable
     self.rows = OSAllocatedUnfairLock(initialState: rows)
   }
 
@@ -242,7 +299,7 @@ private struct StubStore: GroupCallStore {
   }
   func call(callId: String) async throws -> GroupCall? {
     log.withLock { $0.append("lookup \(callId)") }
-    return nil
+    return joinable
   }
   func live(groupId: String) async throws -> [GroupCall] { [] }
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
@@ -271,7 +328,13 @@ private struct StubOutbox: GroupCallOutbox {
 
 private struct StubSystem: GroupCallSystem {
   let log: OSAllocatedUnfairLock<[String]>
-  func reportStarted(uuid: UUID, hasVideo: Bool) async {}
+  let ended: OSAllocatedUnfairLock<[UUID]>
+  func reportStarted(uuid: UUID, hasVideo: Bool) async {
+    log.withLock { $0.append("reportStarted") }
+  }
   func reportConnected(uuid: UUID) async {}
-  func reportEnded(uuid: UUID, failed: Bool) async { log.withLock { $0.append("reportEnded") } }
+  func reportEnded(uuid: UUID, failed: Bool) async {
+    log.withLock { $0.append("reportEnded") }
+    ended.withLock { $0.append(uuid) }
+  }
 }

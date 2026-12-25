@@ -36,6 +36,9 @@ struct GroupCallsService: GroupCallsFacade {
   let offered: @Sendable () -> Bool
   let nowMs: @Sendable () -> Int64
   var microphone: @Sendable () async -> Bool = { true }
+  /// When this device last had an answer to the ring of the call that was not joined
+  /// (`GroupCallAnswer.answeredAt(callId:)`).
+  var answeredAt: @Sendable (_ callId: String) async -> Int64? = { _ in nil }
   var hidden = GroupCallHiddenCalls()
   var requests = GroupCallRequests()
 
@@ -111,12 +114,18 @@ struct GroupCallsService: GroupCallsFacade {
     return stream
   }
 
-  /// The hidden calls without those this device left with someone still in them, which are offered
-  /// again for `GroupCallManager.rejoinWindowMs`.
+  /// When this device left `callId` with someone still in it, or gave up an answer to its ring:
+  /// either way the call is joined and not doubled for `GroupCallManager.rejoinWindowMs`.
+  private func leftAt(_ callId: String) async -> Int64? {
+    if let left = await manager.leftAt(callId: callId) { return left }
+    return await answeredAt(callId)
+  }
+
+  /// The hidden calls without those `leftAt(_:)` knows, which are offered again.
   private func shown(_ hidden: Set<String>, of calls: [GroupCall]) async -> Set<String> {
     var skipped = hidden
     for call in calls where hidden.contains(call.callId) {
-      if await manager.leftAt(callId: call.callId) != nil { skipped.remove(call.callId) }
+      if await leftAt(call.callId) != nil { skipped.remove(call.callId) }
     }
     return skipped
   }
@@ -155,7 +164,7 @@ struct GroupCallsService: GroupCallsFacade {
       let answer = await manager.peek(call)
       let step = strip.next(
         answer, nowMs: nowMs(), periodMs: period,
-        leftAt: await manager.leftAt(callId: call.callId))
+        leftAt: await leftAt(call.callId))
       guard !Task.isCancelled else { return false }
       switch step {
       case .hide:
@@ -207,7 +216,7 @@ struct GroupCallsService: GroupCallsFacade {
     for call in Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()) {
       let now = nowMs()
       let answer = await manager.peek(call)
-      let leftAt = await manager.leftAt(callId: call.callId)
+      let leftAt = await leftAt(call.callId)
       if GroupCallStrip.joinsInstead(call, answer: answer, nowMs: now, leftAt: leftAt) {
         return call.callId
       }
@@ -225,12 +234,13 @@ struct GroupCallsService: GroupCallsFacade {
     .sorted { $0.callId < $1.callId }
   }
 
-  func join(callId: String, warned: Bool) async -> GroupCallEntry {
-    guard offered() else { return .failed(.unavailable) }
+  func join(callId: String, warned: Bool, ring: GroupCallRingAnswer?) async -> GroupCallEntry {
+    // A call that rang here was offered; its answer does not wait for a socket that reconnects
+    guard ring != nil || offered() else { return .failed(.unavailable) }
     let request = requests.next()
     guard await microphone() else { return .microphoneRefused }
     guard requests.isLast(request) else { return .replaced }
-    return await manager.join(callId: callId, warned: warned)
+    return await manager.join(callId: callId, warned: warned, ring: ring)
   }
 
   func hangUp() async { await manager.hangUp() }

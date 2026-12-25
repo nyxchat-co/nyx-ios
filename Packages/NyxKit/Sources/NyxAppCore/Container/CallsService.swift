@@ -313,18 +313,7 @@ struct AppCallEnvironment: CallEnvironment {
   }
 
   func showConfirmNeeded(_ shown: Bool) async {
-    let center = UNUserNotificationCenter.current()
-    guard shown else {
-      center.removeDeliveredNotifications(withIdentifiers: ["nyx.call.confirm"])
-      return
-    }
-    // Generic, like the others: no name, no mailbox
-    let content = UNMutableNotificationContent()
-    content.title = confirmTitle()
-    content.interruptionLevel = .timeSensitive
-    let request = UNNotificationRequest(
-      identifier: "nyx.call.confirm", content: content, trigger: nil)
-    try? await center.add(request)
+    await CallConfirmNotice.show(shown, title: confirmTitle())
   }
 
   func ringFinished(id: String) async { ringEnded(id) }

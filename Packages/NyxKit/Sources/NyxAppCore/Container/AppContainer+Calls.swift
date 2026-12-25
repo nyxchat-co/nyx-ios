@@ -205,11 +205,12 @@ extension AppContainer {
     _ = single("startCalls") { () -> Bool in
       WebRtcMediaEngine.prepare()
       let controller = callController
-      let groupCalls = groupCallManager
+      // It routes the system's events of a group ring, which a push can bring before any screen
+      _ = groupCallManager
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
-        inGroupCall: { await groupCalls.isInCall },
+        inGroupCall: { [unowned self] in await isInGroupCall() },
         refuse: { peer, signal in _ = await signaling.relay(signal, to: peer) },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
