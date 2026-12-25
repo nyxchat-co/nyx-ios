@@ -5964,7 +5964,8 @@ Each entry: what Android does, what iOS does instead, and why.
   setup flag and the vault cannot be read. `NavigationViewModel` decides no start destination then:
   the check runs as the phone is unlocked, and a check that fails with a vault file on the device is
   `StartDestination.undecided`, which opens nothing and is checked again at the unlock and at the
-  foreground. Welcome's "Set up" and "Restore" refuse to go on over such a vault too. A check
+  foreground. Welcome's "Set up" and "Restore" refuse to go on over such a vault too. So is a vault
+  file that is no vault this build knows with no finished setup, where Android opens Welcome. A check
   that is undecided twice on an unlocked phone in the foreground shows `AppStartFailedView`, until a
   later one decides. Android reads both after the first unlock, so its check has no third answer
   (`NavigationViewModelTests`, `GetStartDestinationUseCaseTests`, `KeyVaultCommitTests`).

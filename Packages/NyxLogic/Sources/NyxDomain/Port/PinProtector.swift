@@ -24,7 +24,7 @@ public protocol PinProtector: Sendable {
 
   /// Whether a vault that finished setup is there. False when there is no vault.
   ///
-  /// - Throws: when the vault file cannot be read.
+  /// - Throws: when the vault file cannot be read, or is no vault this build knows.
   func hasCommittedVault() async throws -> Bool
 }
 

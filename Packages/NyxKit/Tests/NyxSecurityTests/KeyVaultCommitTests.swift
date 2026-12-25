@@ -184,14 +184,16 @@ struct KeyVaultCommitTests {
     #expect(fixture.directorySyncs.count == syncs)
   }
 
-  @Test("a vault of another format is no vault to commit, and is replaced by the next create")
+  @Test("a vault of another format is neither committed nor absent, and is replaced by a create")
   func foreignVault() async throws {
     try fixture.touch(fixture.vaultFile)
 
     try await vault.commit()
-    #expect(try await !vault.hasCommittedVault())
+    await #expect(throws: VaultFormatError.wrongLength) { try await vault.hasCommittedVault() }
+    #expect(await vault.hasVault())
 
     try await vault.create(pin: Self.pin)
     #expect(try fixture.bytes().count == 245)
+    #expect(try await !vault.hasCommittedVault())
   }
 }
