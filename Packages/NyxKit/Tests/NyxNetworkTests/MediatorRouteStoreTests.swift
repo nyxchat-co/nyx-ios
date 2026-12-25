@@ -101,6 +101,22 @@ struct MediatorRouteStoreTests {
     }
   }
 
+  @Test("an account mark that a locked start could not read is read with the level")
+  func markIsReadWithTheLevel() {
+    let preferences = FlakyAutoDownloadPreferences()
+    preferences.values = [Self.route: "tor", Self.mark: "true"]
+    preferences.unreadable(Self.route)
+    preferences.unreadable(Self.mark)
+    let store = MediatorRouteStore(preferences: preferences)
+    #expect(!store.onionEstablished)
+
+    preferences.readable(Self.route)
+    preferences.readable(Self.mark)
+
+    #expect(store.isTor)
+    #expect(store.onionEstablished)
+  }
+
   @Test("a choice made while the setting could not be read is not read over")
   func choiceBeatsALaterRead() {
     let preferences = FlakyAutoDownloadPreferences()

@@ -77,7 +77,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     self.pushMirror = pushMirror
     self.log = log
     let stored = Self.readLevel(preferences, log: log)
-    let established = (try? preferences.getString(Self.keyOnionEstablished)) == Self.on
+    let established = Self.readEstablished(preferences)
     let initial = stored?.level ?? .maximum
     level = StateBroadcast(initial)
     torForAll = StateBroadcast(initial.torForAll)
@@ -242,8 +242,13 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   private func resolve() {
     guard !state.withLock({ $0.resolved }), let stored = Self.readLevel(preferences, log: log)
     else { return }
+    let established = Self.readEstablished(preferences)
     let first = state.withLock { state in
       let first = !state.resolved
+      if first, !state.established {
+        state.established = established
+        state.stored = established
+      }
       state.resolved = true
       state.chosen = stored.chosen
       return first
@@ -275,6 +280,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       log.warning("The route state was not stored: \(errorTypeName(error))")
       return false
     }
+  }
+
+  private static func readEstablished(_ preferences: any AutoDownloadPreferences) -> Bool {
+    (try? preferences.getString(keyOnionEstablished)) == on
   }
 
   /// The stored level and whether one is stored, or nil when the Keychain does not hand it over.
