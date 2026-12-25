@@ -585,6 +585,33 @@ extension PushRegistrarTests {
     #expect(keystore.keys.count == 1)
   }
 
+  @Test("should register nothing for an account that logs out while its sync waits")
+  func logoutWhileTheSyncWaits() async throws {
+    // Given - the next account's sync, waiting for the removal of the last one
+    try registered()
+    let answer = TestGate()
+    control.pending = answer
+    let registrar = registrar()
+    let first = Task { await registrar.removeRegistration() }
+    #expect(await waitUntil { control.sent.count == 1 })
+    let sync = Task { try await registrar.syncOnConnection() }
+    try await Task.sleep(for: .milliseconds(50))
+
+    // When - that account logs out too
+    let second = Task { await registrar.removeRegistration() }
+    #expect(await waitUntil { registrar.currentEpoch == 2 })
+    control.pending = nil
+    answer.open()
+    await first.value
+    await second.value
+    try await sync.value
+
+    // Then
+    #expect(control.sentTypes == [Self.pushUnregister, Self.pushUnregister])
+    #expect(store.read() == PushState())
+    #expect(keystore.keys.isEmpty)
+  }
+
   // MARK: - Logs
 
   @Test("should log neither the token nor the device push key")

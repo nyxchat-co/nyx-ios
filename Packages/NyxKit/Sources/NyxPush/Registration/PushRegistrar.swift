@@ -196,8 +196,10 @@ public final class PushRegistrar: PushRegistrationRepository {
   }
 
   public func syncOnConnection() async throws {
-    await removal.withLock { $0 }?.value
+    // Read before the wait: a logout that comes during it drops the account of this sync
     let started = epoch.withLock { $0 }
+    await removal.withLock { $0 }?.value
+    try Task.checkCancellation()
     syncsStarted.withLock { $0 += 1 }
     do {
       guard try await finishLogoutCleanUp() else { return }
