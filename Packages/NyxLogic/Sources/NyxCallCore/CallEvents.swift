@@ -13,6 +13,8 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case connect
   /// The local ring deadline of a ringing call.
   case ringDeadline
+  /// The hold of an offer drained from the queue before it rings: 1.5 s.
+  case offerHold
   /// The wait for the first offer after AUTH: 15 s.
   case fetching
   /// ICE `disconnected` for 3 s.
