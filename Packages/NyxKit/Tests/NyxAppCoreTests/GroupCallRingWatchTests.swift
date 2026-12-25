@@ -145,6 +145,41 @@ struct GroupCallRingWatchModelTests {
   }
 
   @Test(
+    "a call that ends, a lock and a trip to the background during the peek keep it from ringing",
+    arguments: ["end", "app lock", "background"])
+  func stoppedDuringThePeek(by event: String) async {
+    let (ends, end) = AsyncStream.makeStream(of: String.self)
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
+    let asked = PeekScript([])
+    var foreground = true
+    let model = GroupCallRingModel(
+      incoming: stream, facade: IdleFacade(), groupName: { _ in "Family" },
+      isForeground: { foreground }, inCall: { false }, nowMs: { 102_000 }, ended: ends,
+      peek: { _ in
+        let answer = asked.next()
+        try? await Task.sleep(for: .seconds(60))
+        return answer
+      }, watchPeriodMs: { 60_000 }, locked: locks)
+    continuation.yield(incoming(receivedAt: 100_000))
+    continuation.finish()
+    let observing = Task { await model.observe() }
+    for _ in 0..<2_000 where asked.count == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+
+    switch event {
+    case "end": end.yield("c")
+    case "app lock": lock.yield(true)
+    default: foreground = false
+    }
+    end.finish()
+    lock.finish()
+    await observing.value
+
+    #expect(asked.count == 1)
+    #expect(model.offer == nil)
+  }
+
+  @Test(
     "every way a ring ends gives back the circuit its watch held",
     arguments: ["empty room", "join", "app lock", "decline"])
   func watchHoldsAreGivenBack(end: String) async {

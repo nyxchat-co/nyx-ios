@@ -111,6 +111,9 @@ public final class GroupCallRingModel {
   /// True while the IP warning of Medium and Maximum waits for an answer to a join.
   public private(set) var asksIpWarning = false
   private var held: Offer?
+  /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
+  /// it, and it does not ring then.
+  private var checking: String?
   /// How long an Answer of a push's ring that waits for the IP warning stays good.
   nonisolated static let pushWarningMs: Int64 = 120_000
 
@@ -178,12 +181,14 @@ public final class GroupCallRingModel {
       guard Self.rings(next, now: nowMs(), foreground: isForeground()), await !inCall(),
         claim(next.call.callId)
       else { continue }
-      if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()),
-        await roomIsEmpty(next.call)
-      {
-        continue
+      checking = next.call.callId
+      defer { checking = nil }
+      if GroupCallRingWatch.isLate(receivedAt: next.receivedAt, now: nowMs()) {
+        if await roomIsEmpty(next.call) { continue }
+        if await inCall() { continue }
       }
       let name = await groupName(next.call.groupId) ?? ""
+      guard checking == next.call.callId, isForeground() else { continue }
       stopRinging()
       offer = Offer(callId: next.call.callId, groupName: name)
       scheduleExpiry(of: next)
@@ -226,6 +231,7 @@ public final class GroupCallRingModel {
   /// The app lock takes the ring down, and the IP warning of a join with it.
   private func observeLocks() async {
     for await locked in locked where locked {
+      checking = nil
       dismiss()
       cancelIpWarning()
     }
@@ -247,17 +253,19 @@ public final class GroupCallRingModel {
 
   /// A `gcall-end` takes the offer of its call down.
   private func observeEnds() async {
-    for await callId in ended where callId == offer?.callId {
-      dismiss()
-    }
+    for await callId in ended { takeDown(callId) }
   }
 
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   private func observeJoins() async {
-    for await state in facade.observeState()
-    where state.callId == offer?.callId && state.phase != .idle && state.phase != .ended {
-      dismiss()
+    for await state in facade.observeState() where state.phase != .idle && state.phase != .ended {
+      takeDown(state.callId)
     }
+  }
+
+  private func takeDown(_ callId: String) {
+    if checking == callId { checking = nil }
+    if offer?.callId == callId { dismiss() }
   }
 
   /// CallKit's Answer joins the offered call; its Decline takes the offer down.
