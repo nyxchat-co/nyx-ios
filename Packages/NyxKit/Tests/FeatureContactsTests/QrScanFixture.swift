@@ -72,6 +72,7 @@ struct QrScanFixture {
   let messages = FakeMessageRepository()
   let groups = FakeGroupRepository()
   let pendingInvites = PendingInviteStore()
+  let unpaidCodes = UnpaidCodeStore()
   /// The DIDs the scan gave up because it ended with no chat.
   let discards = OSAllocatedUnfairLock(initialState: [String]())
   /// How many times the app said "invalid link".
@@ -112,6 +113,7 @@ struct QrScanFixture {
       sendInviteMessageUseCase: SendInviteMessageUseCase(inviteRepository: invites),
       takeInviteCodeUseCase: TakeInviteCodeUseCase(inviteRepository: invites),
       wordCode: WordCode(words: Bip39Wordlist.english),
+      unpaidCodes: unpaidCodes,
       generatePairwiseDidUseCase: GeneratePairwiseDidUseCase(naviaRepository: navia),
       getUserProfileUseCase: getUserProfile,
       observeWebSocketConnectionUseCase: ObserveWebSocketConnectionUseCase(
