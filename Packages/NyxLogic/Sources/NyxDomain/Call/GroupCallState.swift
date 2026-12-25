@@ -93,6 +93,8 @@ public enum GroupCallEntry: Sendable, Equatable {
   case started(callId: String)
   /// Medium and Maximum show their IP warning first; ask again with `warned: true`.
   case needsIpWarning
+  /// The microphone is refused, which the app has said.
+  case microphoneRefused
   case failed(GroupCallFailure)
 }
 

@@ -152,6 +152,13 @@ public final class DiagLog: DiagRecording {
     return sealed
   }
 
+  /// Drops what waits outside the table: the memory and the crash slot. The wipe calls it, whose
+  /// table went with the database.
+  public func forget() {
+    slot.clear()
+    state.withLock { $0 = State() }
+  }
+
   /// Empties the log: the table, the memory and the crash slot.
   public func clear() async {
     slot.clear()

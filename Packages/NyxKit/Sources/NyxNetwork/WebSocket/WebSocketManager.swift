@@ -233,7 +233,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// logged by `admit(_:candidate:)`.
   let ratchetDropped = OSAllocatedUnfairLock(initialState: 0)
   /// The rows whose spent attempt a refusing database did not take back, given back first by the
-  /// next replay.
+  /// next delivery of the frame or the next replay.
   let unreleasedAttempts = OSAllocatedUnfairLock(initialState: Set<String>())
   /// The digests of frames whose handlers met a damaged page, kept in memory only: neither a
   /// delivery nor a replay runs them again in this process, and the next start does.
@@ -276,6 +276,9 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// How many inbound frames, decoded messages and ACKs are queued or in a stage
   /// (`enqueue(_:on:)`).
   let backlog = OSAllocatedUnfairLock(initialState: 0)
+
+  /// `queueProgress`, with the connection it was counted on.
+  let queueCount = OSAllocatedUnfairLock(initialState: (generation: 0, progress: QueueProgress()))
 
   /// What the inbound stages hold, in frames and characters. While it is full the socket is not
   /// read (`readPauser`).
@@ -471,6 +474,25 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   /// How many inbound frames, decoded messages and ACKs are queued or in a stage: zero once the
   /// inbound pipeline is idle, which a test waits for before it reads the pipeline's effects.
   var inboundBacklog: Int { backlog.withLock { $0 } }
+
+  /// What the connection in use has brought of the mediator's queue.
+  public var queueProgress: QueueProgress {
+    let current = stateLock.withLock { $0.connectionGeneration }
+    return queueCount.withLock { $0.generation == current ? $0.progress : QueueProgress() }
+  }
+
+  /// Counts one step of the queue of the connection of `generation`: a delivery that arrived, or
+  /// one settled, which the mediator received at `settled`.
+  func countQueueStep(generation: Int, settled: Int64? = nil) {
+    queueCount.withLock { count in
+      if generation < count.generation { return }
+      if generation > count.generation { count = (generation, QueueProgress()) }
+      count.progress.steps += 1
+      if let settled {
+        count.progress.settledUntil = max(settled, count.progress.settledUntil ?? settled)
+      }
+    }
+  }
 
   /// The frames and characters the inbound stages hold now.
   var inboundHeld: (frames: Int, chars: Int) { inboundBudget.held }

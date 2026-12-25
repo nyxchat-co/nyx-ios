@@ -24,6 +24,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   private let isMailbox: @Sendable (String) async -> Bool
   private let pinMailbox: @Sendable (_ conversationID: String, _ open: Bool) async -> Void
   private let rootOf: @Sendable (String) async -> String
+  private let microphone: @Sendable () async -> Bool
 
   init(
     controller: CallController, signaling: MediatorCallSignaling,
@@ -31,8 +32,10 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     torForAll: @escaping @Sendable () -> AsyncStream<Bool>,
     isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
     pinMailbox: @escaping @Sendable (String, Bool) async -> Void = { _, _ in },
-    rootOf: @escaping @Sendable (String) async -> String = { $0 }
+    rootOf: @escaping @Sendable (String) async -> String = { $0 },
+    microphone: @escaping @Sendable () async -> Bool = { true }
   ) {
+    self.microphone = microphone
     self.rootOf = rootOf
     self.pinMailbox = pinMailbox
     self.isMailbox = isMailbox
@@ -161,7 +164,8 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
 
   public func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {
     guard await availability(conversationID: conversationID).buttonWorks,
-      let peer = try? await store().callPeer(conversationID: conversationID)
+      let peer = try? await store().callPeer(conversationID: conversationID),
+      await microphone()
     else { return }
     // A refused camera places the call with audio only
     let media = await CallCameraAccess.allowing(media)

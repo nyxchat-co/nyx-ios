@@ -189,6 +189,23 @@ struct WebSocketManagerInboundPipelineTests {
     #expect(document.optLong("received_at") == receivedAt)
   }
 
+  @Test("the queue moves with each delivery, and settles as far as the last one stored")
+  func queueProgressFollowsTheDeliveries() async throws {
+    // Given
+    let now = fixture.wallClock.currentTimeMillis
+    let (manager, _) = seeingManager()
+    manager.clockOffset(of: 0).seed(serverTime: now, now: now)
+    #expect(manager.queueProgress == QueueProgress())
+
+    // When
+    manager.onInboundFrame(
+      Self.timedDelivery("d-1", frame("rt-1", Inbound.message("m-1")), receivedAt: now - 30_000))
+    try await waitForIdle(manager)
+
+    // Then - it arrived and was settled
+    #expect(manager.queueProgress == QueueProgress(steps: 2, settledUntil: now - 30_000))
+  }
+
   @Test("a frame's received_at is moved onto the device clock by the connection's offset")
   func receivedAtMovedByOffset() async throws {
     // Given - this device runs 2 minutes ahead of the mediator, as the upgrade reply's Date said

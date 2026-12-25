@@ -217,8 +217,9 @@ struct JSONCodeUnitTests {
   }
 }
 
-/// The one rule the port adds to Android's org.json: text nested deeper than
-/// `JSONTokener.maxNestingDepth` is refused, so a frame cannot overflow the reader's stack.
+/// The two rules the port adds to Android's org.json: text nested deeper than
+/// `JSONTokener.maxNestingDepth` is refused, so a frame cannot overflow the reader's stack, and so
+/// is text with more objects and arrays than `JSONTokener.maxContainers`.
 struct JSONNestingTests {
   /// `depth` objects, each holding an array, around nothing, `{"a":[{"a":[...]}]}`.
   private func nested(_ depth: Int) -> String {
@@ -243,6 +244,18 @@ struct JSONNestingTests {
     let written = await onSmallStack { (try? JSONObject(parsing: text))?.serialized() }
 
     #expect(written == text)
+  }
+
+  @Test("should read as many objects and arrays as the limit, wherever they are, and no more")
+  func boundsTheContainers() throws {
+    let half = Array(repeating: "{}", count: JSONTokener.maxContainers / 2 - 1)
+      .joined(separator: ",")
+
+    let read = try JSONArray(parsing: "[[\(half)],\(half)]")
+
+    #expect(read.count == JSONTokener.maxContainers / 2)
+    let isRead = (try? JSONArray(parsing: "[[\(half)],\(half),[]]")) != nil
+    #expect(!isRead)
   }
 
   @Test("should refuse text nested deeper than the limit, and key such a frame on its text")

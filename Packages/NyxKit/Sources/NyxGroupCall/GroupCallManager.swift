@@ -215,6 +215,15 @@ public actor GroupCallManager {
 
   public func setMuted(_ muted: Bool) async { await handle(.setMuted(muted)) }
 
+  /// The microphone was granted while the call was on: it starts anew, unless it is muted.
+  public func restartMicrophone() async {
+    guard let state = machine?.state, state.phase == .active || state.phase == .reconnecting,
+      !state.controls.muted
+    else { return }
+    await media?.setMicrophone(enabled: false)
+    await media?.setMicrophone(enabled: machine?.state.controls.muted == false)
+  }
+
   public func setCamera(_ on: Bool) async { await handle(.setCamera(on)) }
 
   public func flipCamera() async { await media?.flipCamera() }

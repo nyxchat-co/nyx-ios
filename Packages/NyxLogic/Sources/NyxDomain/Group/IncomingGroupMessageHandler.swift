@@ -137,8 +137,8 @@ public final class IncomingGroupMessageHandler: Sendable {
     let groupId = body.optString("group_id", fallback: "")
     let inviterGroupDid = body.optString("did", fallback: "")
     let nonce = body.optString("nonce", fallback: "")
-    let groupName = body.optString("group_name", fallback: "")
-    let inviterName = body.optString("inviter_name", fallback: "")
+    let groupName = DisplayNameSanitizer.cut(body.optString("group_name", fallback: ""))
+    let inviterName = DisplayNameSanitizer.cut(body.optString("inviter_name", fallback: ""))
     // Optional: an inviter on an older client names nobody.
     let invitee = Self.nonBlank(body.optString("invitee", fallback: ""))
     // Optional: an inviter on an older client, or one who does not know who created the group,
@@ -204,7 +204,7 @@ public final class IncomingGroupMessageHandler: Sendable {
 
     let groupId = body.optString("group_id", fallback: "")
     let nonce = body.optString("nonce", fallback: "")
-    let accepterName = body.optString("name", fallback: "")
+    let accepterName = DisplayNameSanitizer.cut(body.optString("name", fallback: ""))
     // Optional: the accepter's pairwise DID with us, which an older client leaves out.
     let invitee = Self.nonBlank(body.optString("invitee", fallback: ""))
 
@@ -309,7 +309,7 @@ public final class IncomingGroupMessageHandler: Sendable {
     var members: [GroupMember] = []
     for index in membersArray.indices {
       guard let memberJson = membersArray.optJSONObject(index) else { continue }
-      let name = memberJson.optString("name", fallback: "")
+      let name = DisplayNameSanitizer.cut(memberJson.optString("name", fallback: ""))
       let did = memberJson.optString("did", fallback: "")
       // The group's creator (`docs/protocols/groups.md`, "Leaving and removal"); only a literal
       // true counts.

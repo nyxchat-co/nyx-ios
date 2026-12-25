@@ -63,6 +63,49 @@ struct CallScreenObserveTests {
     return shown
   }
 
+  @Test("an answer waits for the microphone", arguments: [true, false])
+  func answerWaitsForTheMicrophone(granted: Bool) async {
+    var asked = 0
+    await confirmation(expectedCount: granted ? 1 : 0) { answered in
+      let (stream, _) = AsyncStream<CallState>.makeStream()
+      let model = CallScreenModel(
+        calls: FakeCalls(stream: stream, answered: { answered() }),
+        microphone: {
+          asked += 1
+          return granted
+        })
+      model.answer([.audio])
+      while asked == 0 { await Task.yield() }
+      for _ in 0..<20 { await Task.yield() }
+    }
+  }
+
+  @Test("an answer goes to the call it was given to", arguments: ["c1", "c2"])
+  func answerIsForItsCall(ringingAtTheEnd: String) async {
+    await confirmation(expectedCount: ringingAtTheEnd == "c1" ? 1 : 0) { answered in
+      let (stream, continuation) = AsyncStream<CallState>.makeStream()
+      let (question, reply) = AsyncStream<Void>.makeStream()
+      let model = CallScreenModel(
+        calls: FakeCalls(stream: stream, answered: { answered() }),
+        microphone: {
+          for await _ in question {}
+          return true
+        })
+      let task = Task { await model.observe() }
+      for callID in ["c1", ringingAtTheEnd] {
+        if model.state.callID == "c1" { model.answer([.audio]) }
+        var ringing = Self.state(.ringing)
+        ringing.callID = callID
+        continuation.yield(ringing)
+        while model.state.callID != callID { await Task.yield() }
+      }
+      reply.finish()
+      for _ in 0..<50 { await Task.yield() }
+      continuation.finish()
+      task.cancel()
+    }
+  }
+
   @Test("the IP warning of an answer held for a mailbox call goes when the call ends")
   func hangUpTakesTheWarningDown() async {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
@@ -123,6 +166,7 @@ struct CallScreenObserveTests {
 private struct FakeCalls: CallsFacade {
   let stream: AsyncStream<CallState>
   var held: Set<CallMedia>? = nil
+  var answered: @Sendable () async -> Void = {}
 
   func deleteCalls(callIDs: [String]) async throws {}
   func deleteLog(conversationID: String) async throws {}
@@ -143,7 +187,7 @@ private struct FakeCalls: CallsFacade {
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
   func heldMailboxAnswer() async -> Set<CallMedia>? { held }
   func declineHeldMailboxAnswer() async {}
-  func answer(media: Set<CallMedia>) async {}
+  func answer(media: Set<CallMedia>) async { await answered() }
   func decline() async {}
   func pinEntered() async {}
   func declineBusy() async {}

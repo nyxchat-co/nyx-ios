@@ -316,6 +316,11 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
     #expect(await eventually { await recorder.audio.last == true })
 
+    // A microphone granted during the call starts the audio anew
+    let before = await recorder.audio.count
+    await controller.restartAudio()
+    #expect(await eventually { await recorder.audio.dropFirst(before) == [false, true] })
+
     await controller.handle(.hangUp)
     #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
     system.callKit.yield(.audioSession(active: false))

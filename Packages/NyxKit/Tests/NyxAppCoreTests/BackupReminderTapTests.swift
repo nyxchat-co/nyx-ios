@@ -363,13 +363,13 @@ struct BackupReminderWiringTests {
   }
 }
 
-private struct UntouchedMarker: InstallMarking {
+struct UntouchedMarker: InstallMarking {
   func exists() -> Bool { false }
   func create() throws {}
   func remove() throws {}
 }
 
-private struct UntouchedStores: ContainerStores {
+struct UntouchedStores: ContainerStores {
   struct Refused: Error {}
 
   let failing: Bool

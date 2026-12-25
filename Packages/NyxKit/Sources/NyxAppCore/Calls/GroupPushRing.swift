@@ -120,7 +120,8 @@ actor GroupPushRing {
     case .answer(let uuid) where uuid == ringing?.uuid:
       guard let call = await stop() else { return }
       await ports.end(uuid, .unanswered)
-      await join(call.callId)
+      // The join may ask for the microphone, and the system's events come through here one by one
+      Task { await join(call.callId) }
     case .end(let uuid) where uuid == ringing?.uuid:
       await stop()
     default:
@@ -148,8 +149,11 @@ actor GroupPushRing {
     await ports.end(uuid, .remoteEnded)
   }
 
+  /// Joins the call if it is still on. One that ended meanwhile asks for no IP warning.
   private func join(_ callId: String) async {
-    if await ports.join(callId) == .needsIpWarning { await ports.askIpWarning(callId) }
+    if await ports.join(callId) == .needsIpWarning, await ports.call(callId)?.isLive == true {
+      await ports.askIpWarning(callId)
+    }
   }
 
   /// The start of `callId` once the session holds it, or nil after `startWaitMs`.

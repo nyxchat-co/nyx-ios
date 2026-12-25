@@ -100,6 +100,7 @@ private struct AppRootContent: View {
     _call = State(
       initialValue: CallScreenModel(
         calls: shell.container.callsService,
+        microphone: { [microphone = shell.container.callMicrophone] in await microphone.allows() },
         onNeedsSubscription: {
           shell.container.openPaywall(.call)
         }))
@@ -125,6 +126,19 @@ private struct AppRootContent: View {
     for await parked in session.observeIsParked() {
       if wasParked, !parked, session.isAuthenticated, !session.isLocked { call.pinSucceeded() }
       wasParked = parked
+    }
+  }
+
+  /// The call that is up while the app is on screen: its microphone is checked.
+  private var checkedCall: String? {
+    guard scenePhase == .active else { return nil }
+    switch call.state.phase {
+    case .accepting, .connecting, .active, .reconnecting: return call.state.callID
+    default: break
+    }
+    switch groupCall.state.phase {
+    case .joining, .active, .reconnecting: return groupCall.state.callId
+    case .idle, .ended: return nil
     }
   }
 
@@ -223,6 +237,10 @@ private struct AppRootContent: View {
     .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
     .onChange(of: showsCall || showsGroupCall || groupRing.offer != nil, initial: true) { _, isUp in
       shell.notifier.isCallUp = isUp
+    }
+    .onChange(of: checkedCall, initial: true) { _, callID in
+      guard let callID else { return }
+      Task { await shell.container.callMicrophone.check(callID: callID) }
     }
     .task { await call.observe() }
     .task { await answerAtTheResume() }

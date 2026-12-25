@@ -190,6 +190,18 @@ struct MessageTextTests {
     #expect(MessageText.isOverChatBudget(repeated("x", MessageText.maxChatTextBytes - 1) + "\""))
   }
 
+  @Test(
+    "should take a received text at the budget, U+0000 counted, and a JSON one grown by a quarter")
+  func receivedBudget() {
+    let max = MessageText.maxChatTextBytes
+
+    #expect(!MessageText.isOverReceivedBudget(repeated("x", max)))
+    #expect(MessageText.isOverReceivedBudget(repeated("x", max + 1)))
+    #expect(MessageText.isOverReceivedBudget(repeated("\u{0}", max + 1)))
+    #expect(!MessageText.isOverReceivedBudget("[" + repeated("1", max * 5 / 4 - 1)))
+    #expect(MessageText.isOverReceivedBudget(" [" + repeated("1", max * 5 / 4)))
+  }
+
   @Test("should refuse a text of newlines that fits by characters but not by bytes")
   func newlines() {
     let overBudget = repeated("\n", MessageText.maxChatTextBytes / 2 + 1)

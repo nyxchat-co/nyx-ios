@@ -121,6 +121,16 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     return pushDecision.stream()
   }
 
+  /// An erase stopped the pushes: nothing is decided on them until a level is chosen or a session
+  /// opens (`decidePush()`).
+  public func withdrawPushDecision() { pushDecision.set(nil) }
+
+  /// A session opened: the level decides on the pushes again, once it is read.
+  public func decidePush() {
+    resolve()
+    if state.withLock({ $0.resolved }) { pushDecision.set(level.value.pushAllowed) }
+  }
+
   /// Whether the person, or a restored archive, has picked a level.
   public var isLevelChosen: Bool {
     resolve()

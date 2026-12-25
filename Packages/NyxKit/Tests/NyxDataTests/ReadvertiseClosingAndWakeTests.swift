@@ -43,6 +43,7 @@ struct ReadvertiseClosingAndWakeTests {
   let folder = TemporaryFolder()
   let push = FakePushAllowance()
   let registrar: PushRegistrar
+  let advertiser: MediatorAuthAdvertiser
   let routing: CountingRoutingRepository
   let pass: ReadvertiseReceiveDidsUseCase
 
@@ -56,7 +57,7 @@ struct ReadvertiseClosingAndWakeTests {
       wakeNotifier: ShowingWakeNotifier(), pushAllowed: push.read)
     mediator = FakeMediator(correlator: correlator)
     let storage = storage
-    let advertiser = MediatorAuthAdvertiser(
+    advertiser = MediatorAuthAdvertiser(
       controlClient: controlClient(
         correlator: correlator, mediator: mediator, mediatorDID: Self.mediatorDID),
       ringAuthority: FakeCallRingAuthority(),
@@ -159,6 +160,35 @@ struct ReadvertiseClosingAndWakeTests {
     // Then the pass is one advertise, of the live chat, and it is the binding alone
     #expect(summary == .init(total: 1, failed: 0, skipped: 0))
     #expect(bindingOnlyFrames == [["session"]])
+  }
+
+  @Test(
+    "a scan past its window that its accept turns ACTIVE is last advertised as a chat",
+    arguments: [true, false])
+  func acceptOfAnAgedOutScan(closingFirst: Bool) async throws {
+    try await rows(direct(Self.agedOutDID, .pending, createdAt: Self.agedOutAt))
+    connected([.push])
+    let verification = ContactVerificationRepositoryImpl(
+      conversationStore: storage.conversations, contactStore: storage.contacts,
+      outboxStore: MessageControlOutboxStore(database: storage.database),
+      transaction: GRDBTransactionRunner(database: storage.database), advertiser: advertiser,
+      navia: RecordingDidKeyRemover(), folding: RecordingChatFolding(), shownCodes: { [] },
+      parkMerge: { _, _, _ in false }, sessionCount: { _, _ in 1 },
+      clock: ManualClock(wallMillis: Self.now), log: NyxLog(.contacts))
+    func accept() async throws {
+      let scan = "direct-\(Self.agedOutDID)"
+      #expect(try await verification.activateScan(conversationId: scan, shown: false, pair: nil))
+    }
+
+    // The pass read the row while it waited, and writes the advertise before or after the accept
+    #expect(try await routing.agedOutPendingDids() == [Self.agedOutDID])
+    if !closingFirst { try await accept() }
+    _ = try await routing.advertise(Self.agedOutDID, request: .changed)
+    if closingFirst { try await accept() }
+
+    #expect(await waitUntil { mediator.plaintexts.count == 2 })
+    let last = try #require(mediator.plaintexts.last)
+    #expect(attributes(of: last, nonce: Self.nonce) == ["class": "chat", "wake": ["message"]])
   }
 
   // MARK: - Fixtures

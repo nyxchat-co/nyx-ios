@@ -23,6 +23,8 @@ public struct TurnServer: Sendable, Hashable, CustomStringConvertible {
 public struct IceServersGrant: Sendable, Hashable, CustomStringConvertible {
   public let servers: [TurnServer]
   public let ttlSeconds: Int64
+  /// A day: no credential is given for longer, so a larger number is not a lifetime.
+  private static let maxTtlSeconds: Int64 = 86_400
 
   public init(servers: [TurnServer], ttlSeconds: Int64) {
     self.servers = servers
@@ -47,7 +49,7 @@ public struct IceServersGrant: Sendable, Hashable, CustomStringConvertible {
     else { return nil }
     guard case .string("relay") = object.opt("ice_transport_policy") else { return nil }
     var ttl = object.optLong("ttl_s", fallback: CallConstants.turnTtlSeconds)
-    if ttl <= 0 { ttl = CallConstants.turnTtlSeconds }
+    if !(1...maxTtlSeconds).contains(ttl) { ttl = CallConstants.turnTtlSeconds }
     var servers: [TurnServer] = []
     for index in 0..<entries.count {
       guard let entry = entries.optJSONObject(index),

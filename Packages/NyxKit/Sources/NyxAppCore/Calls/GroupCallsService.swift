@@ -20,6 +20,7 @@ struct GroupCallsService: GroupCallsFacade {
   let store: @Sendable () -> any GroupCallStore
   let offered: @Sendable () -> Bool
   let nowMs: @Sendable () -> Int64
+  var microphone: @Sendable () async -> Bool = { true }
   var hidden = GroupCallHiddenCalls()
 
   func observeState() -> AsyncStream<GroupCallState> {
@@ -162,9 +163,13 @@ struct GroupCallsService: GroupCallsFacade {
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     guard offered() else { return .failed(.unavailable) }
     guard await worksHere() else { return .failed(.mainDeviceOnly) }
+    // Before the look for an open call: somebody may start one while the question is open
+    if await manager.engagedCall(groupId: groupId) == nil, await !microphone() {
+      return .microphoneRefused
+    }
     if let open = await openCall(groupId: groupId) {
       if await manager.isIn(callId: open) { return .started(callId: open) }
-      return await manager.join(callId: open, warned: warned)
+      return await join(callId: open, warned: warned)
     }
     // A refused camera starts the call with audio only
     var camera = false
@@ -203,6 +208,7 @@ struct GroupCallsService: GroupCallsFacade {
 
   func join(callId: String, warned: Bool) async -> GroupCallEntry {
     guard offered() else { return .failed(.unavailable) }
+    guard await microphone() else { return .microphoneRefused }
     return await manager.join(callId: callId, warned: warned)
   }
 

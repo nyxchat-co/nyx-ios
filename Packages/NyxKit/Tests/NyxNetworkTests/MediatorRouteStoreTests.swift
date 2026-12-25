@@ -318,6 +318,18 @@ struct MediatorRouteStorePushTests {
     #expect(store.privacyLevel == .maximum)
   }
 
+  @Test("withdrawn, the level decides nothing on push until a session opens")
+  func withdrawnUntilASession() {
+    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences())
+    #expect(store.chooseInitialLevel(.standard))
+
+    store.withdrawPushDecision()
+    #expect(store.knownPushAllowed == nil)
+
+    store.decidePush()
+    #expect(store.knownPushAllowed == true)
+  }
+
   @Test("a level read after the phone unlocks replaces a stale mirror in both directions")
   func readReplacesMirror() async {
     for (level, allowed) in [(PrivacyLevel.maximum, false), (.standard, true)] {

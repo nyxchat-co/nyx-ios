@@ -110,6 +110,19 @@ extension AppContainer {
     }
   }
 
+  /// The microphone of the calls, one-to-one and in groups.
+  @MainActor var callMicrophone: CallMicrophone {
+    single {
+      CallMicrophone(
+        permission: microphonePermission,
+        isAppActive: { UIApplication.shared.applicationState == .active },
+        restartCapture: { [unowned self] in
+          await callController.restartAudio()
+          await groupCallManager.restartMicrophone()
+        })
+    }
+  }
+
   /// The facade of the screens, which also resolves the peer of a call-lane message.
   public var callsService: CallsService {
     single {
@@ -131,7 +144,8 @@ extension AppContainer {
             await mailboxScheduler.pin(nil)
           }
         },
-        rootOf: { [unowned self] in (try? await session().deviceDirectory.rootOf($0)) ?? $0 })
+        rootOf: { [unowned self] in (try? await session().deviceDirectory.rootOf($0)) ?? $0 },
+        microphone: { [unowned self] in await callMicrophone.allows() })
     }
   }
 
@@ -242,6 +256,11 @@ extension AppContainer {
         for await authenticated in authenticationStateManager.observeIsAuthenticated() {
           apply(authenticated, nil, nil)
           if authenticated {
+            // An erase stops PushKit, and the next account may choose the level of the one before
+            await MainActor.run {
+              mediatorRouteStore.decidePush()
+              voip.setAllowed(mediatorRouteStore.knownPushAllowed)
+            }
             await controller.loadSeen()
             try? await session().callStore.prune()
           }

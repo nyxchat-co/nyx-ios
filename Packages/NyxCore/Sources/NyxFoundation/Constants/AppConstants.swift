@@ -593,10 +593,14 @@ public enum AppConstants {
     /// must.
     public static let pendingRequestTTL: Duration = pendingConnectionTTL + codeRequestWindow
 
-    /// How long a main connection has to hold before all that waited at the mediator when it came up
-    /// is taken as received, so that an invite with no request can go: twice the 60 s after which
-    /// the mediator sends an unACKed delivery again.
+    /// How long a main connection has to hold, and to bring nothing, before all that waited at the
+    /// mediator when it came up is taken as received, so that an invite with no request can go:
+    /// twice the 60 s after which the mediator sends an unACKed delivery again.
     public static let drainSettle: Duration = .seconds(120)
+
+    /// How often that connection is looked at meanwhile. A look that comes a whole step late found
+    /// the app suspended, and the quiet before it counts for nothing.
+    public static let drainStep: Duration = .seconds(10)
 
     /// How many one-time codes an account may have live at the mediator; the oldest code nobody
     /// has requested is revoked to make room for a new one.

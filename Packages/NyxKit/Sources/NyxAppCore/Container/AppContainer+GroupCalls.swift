@@ -35,7 +35,8 @@ extension AppContainer {
         manager: groupCallManager,
         store: { SessionGroupCallStore(store: { [unowned self] in session().groupCallStore }) },
         offered: { [unowned self] in groupCallGate.isOffered },
-        nowMs: { Int64(Date().timeIntervalSince1970 * 1000) })
+        nowMs: { Int64(Date().timeIntervalSince1970 * 1000) },
+        microphone: { [unowned self] in await callMicrophone.allows() })
     }
   }
 

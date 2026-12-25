@@ -15,7 +15,7 @@ extension WebSocketManager {
   /// the current one, serves the tests that feed frames without a socket. Returns at once.
   func onInboundFrame(_ frame: String, generation: Int? = nil) {
     let generation = generation ?? stateLock.withLock { $0.connectionGeneration }
-    let queue = MediatorEnvelope.lane(frame) == .control ? controlFrames : mainFrames
+    let lane = MediatorEnvelope.lane(frame)
     let charge = inboundBudget.charge(chars: frame.utf16.count)
     if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.answerableAgeMs) {
       let call = InboundFrame(text: frame, generation: generation, charge: charge, callAgeMs: age)
@@ -25,7 +25,11 @@ extension WebSocketManager {
       }
       return
     }
-    if !enqueue(InboundFrame(text: frame, generation: generation, charge: charge), on: queue) {
+    if lane == .main { countQueueStep(generation: generation) }
+    if !enqueue(
+      InboundFrame(text: frame, generation: generation, charge: charge),
+      on: lane == .control ? controlFrames : mainFrames)
+    {
       log.error("Inbound queue closed - frame dropped")
       charge.release()
     }

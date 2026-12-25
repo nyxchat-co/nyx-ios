@@ -179,5 +179,9 @@ final class UnregisteredRemoteNotifications: RemoteNotificationRegistration {
     registerCalls += 1
   }
 
-  func unregisterForRemoteNotifications() {}
+  private(set) var unregisterCalls = 0
+
+  func unregisterForRemoteNotifications() {
+    unregisterCalls += 1
+  }
 }

@@ -37,6 +37,8 @@ struct GroupPushRingTests {
     call: GroupCall? = start, muted: Bool = false,
     joined: GroupCallEntry = .started(callId: callId),
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
+    onJoin: @escaping @Sendable () async -> Void = {},
+    isOver: @escaping @Sendable () -> Bool = { false },
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
     let clock = OSAllocatedUnfairLock(initialState: Self.now)
@@ -50,7 +52,7 @@ struct GroupPushRingTests {
             waited.withLock { $0 = true }
             await onWait(push)
           }
-          return call
+          return isOver() ? nil : call
         },
         chat: { _ in (muted, 3) },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
@@ -59,6 +61,7 @@ struct GroupPushRingTests {
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
         join: { callId in
           record.add("join \(callId == Self.callId)")
+          await onJoin()
           return joined
         },
         askIpWarning: { record.add("warn \($0 == Self.callId)") },
@@ -97,6 +100,7 @@ struct GroupPushRingTests {
 
     await push.received(delivery)
     await push.systemEvent(.answer(Self.uuid))
+    await waitFor(record, "join true")
 
     #expect(record.all == ["ring true", "end true unanswered", "join true"])
     #expect(record.holds.withLock { $0 } == 0)
@@ -167,8 +171,28 @@ struct GroupPushRingTests {
 
     await push.received(delivery)
     await push.systemEvent(.answer(Self.uuid))
+    await waitFor(record, "warn true")
 
     #expect(record.all == ["ring true", "end true unanswered", "join true", "warn true"])
+  }
+
+  @Test("the system's events go on while a join waits, and a call over by then asks for nothing")
+  func joinWaitsApart() async {
+    let record = Record()
+    let over = OSAllocatedUnfairLock(initialState: false)
+    let (question, reply) = AsyncStream<Void>.makeStream()
+    let push = ring(
+      joined: .needsIpWarning, record: record, onJoin: { for await _ in question {} },
+      isOver: { over.withLock { $0 } })
+    await push.received(delivery)
+
+    await push.systemEvent(.answer(Self.uuid))
+    await waitFor(record, "join true")
+    over.withLock { $0 = true }
+    reply.finish()
+    try? await Task.sleep(for: .milliseconds(50))
+
+    #expect(record.all == ["ring true", "end true unanswered", "join true"])
   }
 
   @Test("the app lock ends the ring and gives back its circuit")

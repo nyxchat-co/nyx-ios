@@ -5,6 +5,7 @@ import Foundation
 import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
+import NyxL10n
 import NyxPersistence
 import NyxPush
 import NyxShareCore
@@ -149,6 +150,15 @@ public final class AppShell {
     container.invitationPrompter.connect(globalModalManager)
     container.chatsDamagedNotice.connect { [globalModalManager] in
       globalModalManager.showChatsDamagedModal()
+    }
+    container.callMicrophone.connect {
+      [notifier, microphone = container.callMicrophone] in
+      notifier.show(
+        Notice(
+          tone: .error, title: L10n.string(.callPermissionMicrophone),
+          action: NoticeAction(label: L10n.string(.callScreenPermissionOpen)) {
+            microphone.openSettings()
+          }, showsOverCalls: true))
     }
   }
 

@@ -185,6 +185,31 @@ struct DamagedDatabaseTests {
     #expect(NyxDatabase.isDamage(DatabaseError(resultCode: code)) == isDamage)
   }
 
+  @Test(
+    "a write that finds the disk full or failing is refused by the storage, not damaged",
+    arguments: [ResultCode.SQLITE_FULL, .SQLITE_IOERR_WRITE, .SQLITE_IOERR_FSYNC])
+  func storageRefusesTheWrite(code: ResultCode) async throws {
+    let database = try NyxDatabase.open(passphraseProvider: provider, directory: directory.url)
+
+    await #expect(throws: StorageUnavailableError()) {
+      try await database.write { _ in throw DatabaseError(resultCode: code) }
+    }
+    try database.close()
+  }
+
+  @Test(
+    "a failed read says nothing about the room on the disk",
+    arguments: [ResultCode.SQLITE_IOERR_READ, .SQLITE_IOERR_SHORT_READ, .SQLITE_IOERR_CORRUPTFS])
+  func failedReadIsThrownAsItIs(code: ResultCode) async throws {
+    let database = try NyxDatabase.open(passphraseProvider: provider, directory: directory.url)
+
+    let error = await #expect(throws: DatabaseError.self) {
+      try await database.read { _ in throw DatabaseError(resultCode: code) }
+    }
+    #expect(error?.extendedResultCode == code)
+    try database.close()
+  }
+
   @Test("an open that fails for a busy file or a full disk throws that, not damage")
   func notDamageAtOpen() throws {
     for code in [ResultCode.SQLITE_BUSY, .SQLITE_FULL, .SQLITE_NOMEM] {

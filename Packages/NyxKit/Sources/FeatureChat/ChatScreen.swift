@@ -976,7 +976,7 @@ public struct ChatScreen: View {
           case .join(let callId): await groupCalls.join(callId: callId, warned: warned)
           }
         switch entry {
-        case .started: break
+        case .started, .microphoneRefused: break
         case .needsIpWarning: ipGroupCall = request
         case .failed(.needsSubscription): onEvent(.openSubscription(.call))
         case .failed(let failure): callBlockedText = GroupCallText.failure(failure)

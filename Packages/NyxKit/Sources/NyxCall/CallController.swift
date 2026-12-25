@@ -860,6 +860,14 @@ public actor CallController {
     }
   }
 
+  /// The microphone was granted while the session was active: the audio unit made without it starts
+  /// anew.
+  public func restartAudio() {
+    guard audioActive else { return }
+    setAudio(false)
+    setAudio(true)
+  }
+
   private func setMicrophone(muted: Bool) {
     microphoneMuted = muted
     guard let engine else { return }

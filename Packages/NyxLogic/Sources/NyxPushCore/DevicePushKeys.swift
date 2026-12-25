@@ -7,7 +7,7 @@ import Foundation
 /// one holds the key of the registration in flight, the pending key, until its ACK makes it
 /// current. Rotating is then one write of the push state, and the ACK deletes the key of the slot
 /// that was current.
-public enum DevicePushKeySlot: String, Sendable, Hashable, CaseIterable {
+public enum DevicePushKeySlot: String, Sendable, Hashable, CaseIterable, Codable {
   case a
   case b
 

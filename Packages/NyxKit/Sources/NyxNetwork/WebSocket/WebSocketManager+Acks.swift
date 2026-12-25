@@ -9,9 +9,11 @@ import os
 extension WebSocketManager {
   /// Queues the ACK for `ackTarget`, a delivery that arrived on the connection of `generation`,
   /// for the ACK sender, so the dispatch stage moves straight on. Nothing is sent once
-  /// `disconnect()` has ended that connection.
+  /// `disconnect()` has ended that connection. `receivedAt` is when the mediator received a
+  /// delivery that is stored (`QueueProgress.settledUntil`).
   func launchAck(
-    _ ackTarget: String, generation: Int, origin: (any InboundOrigin)? = nil
+    _ ackTarget: String, generation: Int, origin: (any InboundOrigin)? = nil,
+    receivedAt: Int64? = nil
   ) {
     if let origin {
       // A whistle link's delivery is ACKed on that link's socket, which drops it itself once the
@@ -27,6 +29,7 @@ extension WebSocketManager {
       inboundLog.debug("ACK dropped: its connection was closed by disconnect")
       return
     }
+    countQueueStep(generation: generation, settled: receivedAt)
     enqueue(PendingAck(target: ackTarget, generation: generation), on: pendingAcks)
   }
 

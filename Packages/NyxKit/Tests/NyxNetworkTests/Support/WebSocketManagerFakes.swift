@@ -145,6 +145,7 @@ final class FakeInboxJournal: InboxJournaling {
     var pruneFailure: (any Error)?
     var markDoneFailure: (any Error)?
     var recordFailureFailure: (any Error)?
+    var releaseFailure: (any Error)?
     var claims: [String] = []
   }
 
@@ -189,6 +190,11 @@ final class FakeInboxJournal: InboxJournaling {
   /// What every `recordFailure` throws from now on; nil lets it count.
   func failRecordFailure(with error: (any Error)?) {
     state.withLock { $0.recordFailureFailure = error }
+  }
+
+  /// What every `releaseAttempt` throws from now on; nil lets it give the attempt back.
+  func failRelease(with error: (any Error)?) {
+    state.withLock { $0.releaseFailure = error }
   }
 
   /// Writes `row` as it is, as an earlier session left it.
@@ -254,7 +260,8 @@ final class FakeInboxJournal: InboxJournaling {
   }
 
   func releaseAttempt(_ digest: String) async throws -> Int {
-    state.withLock { state in
+    if let failure = state.withLock({ $0.releaseFailure }) { throw failure }
+    return state.withLock { state in
       guard let index = state.rows.firstIndex(where: { $0.frameDigest == digest }),
         state.rows[index].state == .pending, state.rows[index].attempts > 0
       else { return 0 }

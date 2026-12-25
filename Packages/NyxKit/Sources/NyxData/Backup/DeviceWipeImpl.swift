@@ -11,7 +11,7 @@ import NyxSecurity
 /// In this order:
 ///  1. the stores close (`closeStores`: the database and Navia), a failure to close ignored;
 ///  2. every directory of `directories` is emptied and kept: the attachments, the temp files and
-///     the exports among them;
+///     the exports among them; what `leftovers` names is removed whole;
 ///  3. the vault, the database and Navia's store go, and every Keychain service of the app is
 ///     emptied (`InstallReset.erase()`), then whatever else holds a key (`eraseKeys`, the push
 ///     device keys and the push state);
@@ -26,25 +26,27 @@ import NyxSecurity
 public final class DeviceWipeImpl: DeviceWipe {
   private let closeStores: @Sendable () async throws -> Void
   private let directories: @Sendable () -> [URL]
+  private let leftovers: @Sendable () -> [URL]
   private let erase: @Sendable () throws -> Void
   private let resetState: @Sendable () -> Void
   private let onErased: @Sendable () -> Void
   // FileManager's methods are safe to call from any thread; Foundation does not mark it Sendable
   nonisolated(unsafe) private let fileManager: FileManager
 
-  /// The wipe `installReset` and `directories` describe: `closeStores` first, then each directory
-  /// emptied, then `installReset.erase()` and `eraseKeys`, then `resetState`, then `onErased` if
-  /// nothing failed.
+  /// The wipe `installReset`, `directories` and `leftovers` describe: `closeStores` first, then each
+  /// directory emptied and each leftover removed, then `installReset.erase()` and `eraseKeys`, then
+  /// `resetState`, then `onErased` if nothing failed.
   public convenience init(
     closeStores: @escaping @Sendable () async throws -> Void,
     directories: @escaping @Sendable () -> [URL],
+    leftovers: @escaping @Sendable () -> [URL] = { [] },
     installReset: InstallReset,
     eraseKeys: @escaping @Sendable () throws -> Void,
     resetState: @escaping @Sendable () -> Void,
     onErased: @escaping @Sendable () -> Void
   ) {
     self.init(
-      closeStores: closeStores, directories: directories,
+      closeStores: closeStores, directories: directories, leftovers: leftovers,
       erase: {
         var first: (any Error)?
         do { try installReset.erase() } catch { first = error }
@@ -57,6 +59,7 @@ public final class DeviceWipeImpl: DeviceWipe {
   init(
     closeStores: @escaping @Sendable () async throws -> Void,
     directories: @escaping @Sendable () -> [URL],
+    leftovers: @escaping @Sendable () -> [URL] = { [] },
     erase: @escaping @Sendable () throws -> Void,
     resetState: @escaping @Sendable () -> Void,
     onErased: @escaping @Sendable () -> Void,
@@ -64,6 +67,7 @@ public final class DeviceWipeImpl: DeviceWipe {
   ) {
     self.closeStores = closeStores
     self.directories = directories
+    self.leftovers = leftovers
     self.erase = erase
     self.resetState = resetState
     self.onErased = onErased
@@ -83,6 +87,13 @@ public final class DeviceWipeImpl: DeviceWipe {
     for directory in directories() {
       do {
         try empty(directory)
+      } catch {
+        failure = failure ?? error
+      }
+    }
+    for item in leftovers() where fileManager.fileExists(atPath: item.path(percentEncoded: false)) {
+      do {
+        try fileManager.removeItem(at: item)
       } catch {
         failure = failure ?? error
       }

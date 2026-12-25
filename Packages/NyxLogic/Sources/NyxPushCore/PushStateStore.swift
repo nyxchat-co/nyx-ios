@@ -61,6 +61,9 @@ public struct PushStateStore: Sendable {
     )
   }
 
+  /// The mark that this install replaced its token before its first registration (`PushTokens`).
+  public var installMarkerURL: URL { directory.appending(path: "install_marker") }
+
   private var stateURL: URL { directory.appending(path: Self.stateFile) }
   private var lockURL: URL { directory.appending(path: Self.lockFile) }
 
@@ -229,6 +232,8 @@ private struct StoredPushState: Codable {
   var registeredDay: Int64?
   var registeredWakes: [String]
   var currentKey: String?
+  /// Empty when the mediator holds none.
+  var voip: VoipRegistration?
   var pendingLogoutCleanUp: Bool
   var kindsShown: [String]
   var quietUntil: Int64?
@@ -245,6 +250,7 @@ private struct StoredPushState: Codable {
     case registeredDay = "registered_day"
     case registeredWakes = "registered_wakes"
     case currentKey = "current_key"
+    case voip
     case pendingLogoutCleanUp = "pending_logout_clean_up"
     case kindsShown = "kinds_shown"
     case quietUntil = "quiet_until"
@@ -262,12 +268,25 @@ private struct StoredPushState: Codable {
     registeredDay = state.registeredDay
     registeredWakes = state.registeredWakes.map(\.wire).sorted()
     currentKey = state.currentKey?.wire
+    voip = state.voip ?? VoipRegistration()
     pendingLogoutCleanUp = state.pendingLogoutCleanUp
     kindsShown = NotificationKind.allCases.filter(state.kindsShown.contains).map(\.rawValue)
     quietUntil = state.quietUntilMs
     soleChat = state.soleChat
     cancelledRings = state.cancelledRings
     finishedRings = state.finishedRings
+  }
+
+  /// With no record of it, a token that was registered may have one: under the current key, or with
+  /// no key, which only owes its unregister.
+  private var voipState: VoipRegistration? {
+    guard let voip else {
+      if let key = DevicePushKeySlot.fromWire(currentKey) {
+        return VoipRegistration(key: key, day: registeredDay)
+      }
+      return token == nil ? nil : VoipRegistration(day: 0)
+    }
+    return voip == VoipRegistration() ? nil : voip
   }
 
   var state: PushState {
@@ -280,6 +299,7 @@ private struct StoredPushState: Codable {
       registeredDay: registeredDay,
       registeredWakes: Set(registeredWakes.compactMap(PushWakeType.fromWire)),
       currentKey: DevicePushKeySlot.fromWire(currentKey),
+      voip: voipState,
       pendingLogoutCleanUp: pendingLogoutCleanUp,
       kindsShown: Set(
         kindsShown.compactMap { name in

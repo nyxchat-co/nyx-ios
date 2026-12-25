@@ -1,3 +1,4 @@
+import Foundation
 import NyxFoundation
 
 /// The chats on this phone are in a database this build has no way to read, such as a newer build's.
@@ -12,7 +13,12 @@ public struct ChatsDamagedError: Error, Equatable {
   public init() {}
 }
 
-/// An error of a database that refuses its access: the lock's close, or damage.
+/// The phone's storage took no write: it is full, or the disk reported an error.
+public struct StorageUnavailableError: Error, Equatable {
+  public init() {}
+}
+
+/// An error of a database that refuses its access: the lock's close, damage, or a full disk.
 public protocol DatabaseRefusal: Error {
   /// Whether the refusal says nothing about the message that met it, so it is tried again.
   var refusesSession: Bool { get }
@@ -30,16 +36,31 @@ extension ChatsDamagedError: DatabaseRefusal {
   public var isDamage: Bool { true }
 }
 
+extension StorageUnavailableError: DatabaseRefusal {
+  public var refusesSession: Bool { true }
+  public var isDamage: Bool { false }
+}
+
 /// The database refusal that `error` is or wraps: an `AppError` carries the failure it was made
-/// from as its cause, and so does an error that wraps an `AppError`.
+/// from as its cause, and so does an error that wraps an `AppError`. A file that found no space is
+/// `StorageUnavailableError` too.
 public func databaseRefusal(in error: any Error) -> (any DatabaseRefusal)? {
   var current: (any Error)? = error
   for _ in 0..<8 {
     guard let candidate = current else { return nil }
     if let refusal = candidate as? any DatabaseRefusal, refusal.refusesSession { return refusal }
+    if isOutOfSpace(candidate) { return StorageUnavailableError() }
     current = (candidate as? AppError)?.cause
   }
   return nil
+}
+
+private func isOutOfSpace(_ error: any Error) -> Bool {
+  switch error {
+  case let error as CocoaError: error.code == .fileWriteOutOfSpace
+  case let error as POSIXError: error.code == .ENOSPC || error.code == .EDQUOT
+  default: false
+  }
 }
 
 /// Lets the session open the encrypted database at a PIN and take the SQLCipher passphrase out of

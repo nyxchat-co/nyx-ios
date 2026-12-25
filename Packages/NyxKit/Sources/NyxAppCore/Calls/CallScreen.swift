@@ -35,9 +35,14 @@ public final class CallScreenModel {
   private let calls: any CallsFacade
   /// Opens the paywall: a call ended for want of a subscription.
   private let onNeedsSubscription: @MainActor () -> Void
+  private let microphone: @MainActor () async -> Bool
 
-  public init(calls: any CallsFacade, onNeedsSubscription: @escaping @MainActor () -> Void = {}) {
+  public init(
+    calls: any CallsFacade, microphone: @escaping @MainActor () async -> Bool = { true },
+    onNeedsSubscription: @escaping @MainActor () -> Void = {}
+  ) {
     self.calls = calls
+    self.microphone = microphone
     self.onNeedsSubscription = onNeedsSubscription
   }
 
@@ -106,13 +111,16 @@ public final class CallScreenModel {
   /// The call the open IP warning was shown for: the person's answer counts for that call only.
   private var pendingAnswerCallID: String?
 
+  /// Another call may ring by the time the system's questions are answered: the tap was not for it.
   func answer(_ media: Set<CallMedia>) {
+    let callID = state.callID
     Task {
       if await calls.incomingNeedsMailboxWarning() {
         pendingAnswerCallID = state.callID
         pendingMailboxAnswer = media
-      } else {
+      } else if await microphone() {
         let media = await CallCameraAccess.allowing(media)
+        guard state.callID == callID else { return }
         isCameraOn = media.contains(.video)
         await calls.answer(media: media)
       }
@@ -125,7 +133,11 @@ public final class CallScreenModel {
     pendingMailboxAnswer = nil
     pendingAnswerCallID = nil
     Task {
+      // An answer the system took goes on without the microphone
+      let isHeld = await calls.heldMailboxAnswer() != nil
+      guard await microphone() || isHeld else { return }
       let media = await CallCameraAccess.allowing(media)
+      guard state.callID == callID else { return }
       isCameraOn = media.contains(.video)
       if let callID { await calls.confirmMailboxWarning(callID: callID) }
       await calls.answer(media: media)
@@ -148,8 +160,10 @@ public final class CallScreenModel {
 
   /// Ends the running call and answers the waiting one, once a mailbox's IP warning is accepted.
   private func answerWaiting() async {
-    if await calls.waitingNeedsMailboxWarning(), let id = state.waiting?.callID {
-      pendingWaitingWarning = id
+    let callID = state.waiting?.callID
+    guard await microphone(), state.waiting?.callID == callID else { return }
+    if await calls.waitingNeedsMailboxWarning(), let callID {
+      pendingWaitingWarning = callID
     } else {
       await calls.endAndAnswerWaiting()
     }

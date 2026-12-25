@@ -130,6 +130,13 @@ struct MediatorFixtureTests {
         == release.optString("username"))
   }
 
+  @Test("a lifetime out of range counts as the usual one", arguments: [0, -1, 86_401, Int64.max])
+  func lifetimeOutOfRange(ttl: Int64) throws {
+    let body =
+      #"{"ttl_s":\#(ttl),"ice_transport_policy":"relay","ice_servers":[{"urls":["turns:t.example:5349"],"username":"u","credential":"c"}]}"#
+    #expect(try #require(IceServersGrant.parse(body: body)).ttlSeconds == 600)
+  }
+
   @Test("a grant drops STUN urls and is nil when no TURN url is left")
   func stunDropped() {
     let mixed = """

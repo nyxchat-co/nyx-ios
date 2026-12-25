@@ -31,6 +31,11 @@ public enum DisplayNameSanitizer {
     return String(out)
   }
 
+  /// `name` cut to `maxCodePoints` code points and otherwise as it came.
+  public static func cut(_ name: String) -> String {
+    String(name.unicodeScalars.prefix(maxCodePoints))
+  }
+
   private static func isStripped(_ scalar: Unicode.Scalar) -> Bool {
     switch scalar.properties.generalCategory {
     case .control, .format, .lineSeparator, .paragraphSeparator: true

@@ -39,8 +39,9 @@ extension WebSocketManager {
   ///     `PENDING` and sends no ACK, so the mediator redelivers; the
   ///     `AppConstants.WebSocket.inboxMaxHandlerAttempts`th failure marks the row `DEAD`, logs it
   ///     and ACKs, so one frame cannot hold a delivery slot for good. Handlers that met a closed
-  ///     key gate, or a connection `disconnect()` ended, are interrupted rather than failed: the
-  ///     row stays `PENDING` and gives its attempt back.
+  ///     key gate, a connection `disconnect()` ended or a full disk are interrupted rather than
+  ///     failed: the row stays `PENDING` and gives its attempt back. The mediator hands such a frame
+  ///     over again a minute later at the earliest, which is what paces the runs.
   ///
   /// A `PENDING` row is also replayed at every session start (`replayInbox()`), before the first
   /// frame of the new socket. Every handler is idempotent, because a frame whose first run died
@@ -120,6 +121,10 @@ extension WebSocketManager {
       payload: message.handlerJSON, state: .pending, attempts: 0,
       receivedAt: wallClock.currentTimeMillis)
 
+    // The attempt a full disk did not take back goes first: while it still cannot be written, the
+    // delivery stays with the mediator and spends no other
+    try await giveBackAttempt(frameDigest)
+
     // The run is counted here, as the row is taken in, so a run that never settles still spends
     // its attempt; a row whose attempts are all spent comes back DEAD.
     guard let row = try await admit(message, candidate: candidate) else { return }
@@ -128,7 +133,9 @@ extension WebSocketManager {
       // Still ACK it: the mediator holds this delivery until it is ACKed, whatever became of the
       // original's ACK.
       if let ackTarget = message.ackTarget {
-        launchAck(ackTarget, generation: message.generation, origin: message.origin)
+        launchAck(
+          ackTarget, generation: message.generation, origin: message.origin,
+          receivedAt: message.receivedAt)
       }
       return
     }
@@ -141,7 +148,9 @@ extension WebSocketManager {
       // The delivery leaves only once the row is DONE, or DEAD after its last attempt; this also
       // paces the mediator to the speed of the handlers.
       if let ackTarget = message.ackTarget {
-        launchAck(ackTarget, generation: message.generation, origin: message.origin)
+        launchAck(
+          ackTarget, generation: message.generation, origin: message.origin,
+          receivedAt: message.receivedAt)
       }
     }
   }
@@ -212,7 +221,8 @@ extension WebSocketManager {
     /// A handler threw, with the session still open.
     case failed
     /// The session closed under the handlers (the key gate refused a Navia open, or `disconnect()`
-    /// ended the connection), so the run says nothing about the message.
+    /// ended the connection), or the phone's storage is full, so the run says nothing about the
+    /// message.
     case interrupted
     /// A handler's query met a damaged page of the database, which says nothing about the
     /// message either, but which a run again in this process would meet again.
@@ -309,7 +319,7 @@ extension WebSocketManager {
     }
   }
 
-  /// A handler met a database that refuses its access: the lock's close, or damage.
+  /// A handler met a database that refuses its access: the lock's close, damage, or a full disk.
   private struct DatabaseRefused: Error {
     let isDamage: Bool
   }
@@ -326,6 +336,14 @@ extension WebSocketManager {
       unreleasedAttempts.withLock { _ = $0.insert(row.frameDigest) }
       return false
     }
+  }
+
+  /// Gives back the attempt of the row `digest` that a refusing journal did not take, if it owes
+  /// one.
+  private func giveBackAttempt(_ digest: String) async throws {
+    guard unreleasedAttempts.withLock({ $0.contains(digest) }) else { return }
+    _ = try await inboxJournal().releaseAttempt(digest)
+    unreleasedAttempts.withLock { _ = $0.remove(digest) }
   }
 
   private func record(_ row: InboxRow, _ outcome: HandlerOutcome) async throws -> Bool {
@@ -351,7 +369,7 @@ extension WebSocketManager {
       // The run said nothing about the frame, so it gives its attempt back: a session that closes
       // under the handlers must not walk a healthy message to DEAD.
       _ = try await journal.releaseAttempt(row.frameDigest)
-      log.debug("Inbound handlers interrupted by the session close - message left PENDING")
+      log.debug("Inbound handlers interrupted - message left PENDING")
       return false
     case .damaged:
       // Unacknowledged and unspent: the frame is set aside for the rest of the process, so the
@@ -386,8 +404,7 @@ extension WebSocketManager {
           return
         }
         for digest in self.unreleasedAttempts.withLock({ Array($0) }) {
-          _ = try await self.inboxJournal().releaseAttempt(digest)
-          self.unreleasedAttempts.withLock { _ = $0.remove(digest) }
+          try await self.giveBackAttempt(digest)
         }
         let aside = self.setAside.withLock { $0 }
         let pending = try await self.inboxJournal().pending().filter {
