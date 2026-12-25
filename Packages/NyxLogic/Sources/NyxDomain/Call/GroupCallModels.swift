@@ -45,6 +45,9 @@ public enum GroupCallLimits {
   public static let ringMaxMembers = 8
   /// A start older than this, by network time, no longer rings.
   public static let ringMaxAgeMs: Int64 = 45_000
+  /// How long after the mediator took a member's start the end of the call leaves by itself; a
+  /// later one goes behind another frame.
+  public static let endAtOnceMs: Int64 = 60_000
   /// The room's size at the SFU.
   public static let maxParticipants = 50
 }

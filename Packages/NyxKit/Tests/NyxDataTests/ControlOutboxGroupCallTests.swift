@@ -12,8 +12,9 @@ import os
 @testable import NyxData
 @testable import NyxPersistence
 
-/// The group call's two rows in the control outbox: a start goes out at once and wakes, an end is
-/// held until a frame to the same member pays the wake, and both end with their room.
+/// The group call's two rows in the control outbox: a start goes out at once and wakes, an end
+/// leaves by itself right after the start and is otherwise held until a frame to the same member
+/// pays the wake, and both end with their room.
 @Suite(.timeLimit(.minutes(1)))
 struct ControlOutboxGroupCallTests {
   private static let now: Int64 = 1_700_000_000_000
@@ -97,7 +98,19 @@ struct ControlOutboxGroupCallTests {
     #expect(rung.withLock { $0 }.sorted() == [ring(Self.ana), ring(Self.ben)])
   }
 
-  @Test("an end never leaves alone, and follows a frame to the same member")
+  @Test(
+    "an end leaves by itself only within a minute of its own start being taken",
+    arguments: [(20_000, true), (59_999, true), (60_000, false), (300_000, false)])
+  func endRightAfterItsStart(ageMs: Int64, leaves: Bool) async throws {
+    try await repository.oweGroupCallStart(start)
+    _ = try await repository.flush()
+    clock.advance(by: .milliseconds(ageMs))
+    try await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
+
+    #expect(try await repository.flush().sent == (leaves ? 2 : 0))
+  }
+
+  @Test("an end whose start is not fresh follows a frame to the same member")
   func endIsHeld() async throws {
     try await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
 

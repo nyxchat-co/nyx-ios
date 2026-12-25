@@ -120,6 +120,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var releases = 0
     var released: [String: Int] = [:]
     var immediate: Set<CodeUnitKey> = []
+    /// When the mediator took the start of a call, by call and recipient (`startKey`).
+    var startsTaken: [String: Int64] = [:]
     var attempts: [CodeUnitKey: Int] = [:]
     /// The revision of each group's name and picture our other devices were last told of. One lost
     /// with the process is told again, and changes nothing there.
@@ -946,7 +948,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       for row in rows {
         let isDue = due.contains(row.conversationId)
         if Self.quietKinds.contains(row.kind) {
-          let atOnce = isDue && state.withLock { $0.immediate.contains(keyOf(row)) }
+          let atOnce =
+            isDue
+            && (state.withLock { $0.immediate.contains(keyOf(row)) } || endsFreshStart(row, now))
           if released[row.recipientDid] == nil, !atOnce {
             // Held until a frame follows; one that has become moot is not held for ever
             if isDue, try await frameFor(row) == nil {
@@ -1078,10 +1082,14 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     case .acked:
       state.withLock { $0.attempts[key] = nil }
       await recordSent(kind: row.kind, conversationId: row.conversationId, frame: frame)
-      if row.kind == ControlOutboxKind.gcallStart.rawValue,
-        let rings = groupStartRings.withLock({ $0 })
-      {
-        rings(row.conversationId, row.targetWireId, frame.from, row.recipientDid, row.queuedAt)
+      if row.kind == ControlOutboxKind.gcallStart.rawValue {
+        let taken = clock.currentTimeMillis
+        state.withLock {
+          $0.startsTaken = $0.startsTaken.filter { taken - $0.value < GroupCallLimits.endAtOnceMs }
+          $0.startsTaken[startKey(row)] = taken
+        }
+        groupStartRings.withLock { $0 }?(
+          row.conversationId, row.targetWireId, frame.from, row.recipientDid, row.queuedAt)
       }
       // A change queued while the frame was in flight moved queued_at on: the row stays owed
       if try await remove(row) > 0 { tally.owed -= 1 }
@@ -1552,6 +1560,20 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   {
     state.withLock { $0.attempts[key ?? keyOf(row)] = nil }
     return try await remove(row)
+  }
+
+  /// Whether `row` ends a call whose start the queue of its recipient took a moment ago. It leaves
+  /// by itself then, to stop the ring: the start has just woken that member, so the end brings no
+  /// wake of its own.
+  private func endsFreshStart(_ row: MessageControlOutboxRecord, _ now: Int64) -> Bool {
+    guard row.kind == ControlOutboxKind.gcallEnd.rawValue,
+      let taken = state.withLock({ $0.startsTaken[startKey(row)] })
+    else { return false }
+    return now - taken < GroupCallLimits.endAtOnceMs
+  }
+
+  private func startKey(_ row: MessageControlOutboxRecord) -> String {
+    "\(row.targetWireId)|\(row.recipientDid)"
   }
 
   private func keyOf(_ row: MessageControlOutboxRecord) -> CodeUnitKey {
