@@ -54,8 +54,14 @@ private struct FakeSignaling: CallSignaling {
   /// When set, a grant request waits for the test to let it through, as a mailbox link's
   /// bring-up does.
   var grantGate: AsyncStream<Void>?
+  /// Whether an `ice` batch waits, as one with no connection does, until its task is cancelled.
+  var iceWaits = false
   func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
     await recorder.relayed(signal)
+    if iceWaits, signal.kind == .ice {
+      try? await Task.sleep(for: .seconds(3_600))
+      return .failed(.unavailable, mayBeQueued: true)
+    }
     return .acked
   }
   func requestIceServers(from ourDid: String?) async -> CallGrantResult {
@@ -135,8 +141,8 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
 
 private struct FakeStore: CallStore {
   let recorder: Recorder
-  var muted = false
-  func isMuted(conversationID: String) async -> Bool { muted }
+  var muted: Set<String> = []
+  func isMuted(conversationID: String) async -> Bool { muted.contains(conversationID) }
   func file(_ entry: CallLogEntry) async throws { await recorder.filed(entry) }
   func observeLog() -> AsyncStream<[CallLogEntry]> { AsyncStream { $0.finish() } }
   func log(conversationID: String) async throws -> [CallLogEntry] { [] }
@@ -243,12 +249,12 @@ private struct ReportRefused: Error {}
 
 private func makeController(
   _ recorder: Recorder, foreground: Foreground? = nil, reportFailure: (any Error)? = nil,
-  muted: Bool = false, mailboxes: Set<String> = [], hasty: Bool = false,
+  muted: Set<String> = [], mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
-  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil
+  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false
 ) -> CallController {
   CallController(
-    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate),
+    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
     engines: FakeEngines(recorder: recorder),
     system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
     store: FakeStore(recorder: recorder, muted: muted),
@@ -303,6 +309,23 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await !recorder.endRequests.isEmpty })
     #expect(await eventually { await !recorder.filed.isEmpty })
     #expect(await eventually { await recorder.released.first == ["u"] })
+  }
+
+  @Test("a signal that waits for a connection does not hold back the end of its call")
+  func endPassesAWaitingSignal() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, iceWaits: true)
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .offer } })
+    for ufrag in ["a", "b"] {
+      await controller.handle(.localCandidates(ufrag: ufrag, candidates: [], complete: true))
+    }
+    #expect(await eventually { await recorder.relayed.last?.kind == .ice })
+
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { await recorder.relayed.last?.kind == .end })
+    #expect(await recorder.relayed.map(\.kind) == [.offer, .ice, .end])
   }
 
   @Test("a call hung up before an answer turns the call audio off when CallKit deactivates it")
@@ -406,7 +429,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   @Test("a muted chat's call in the active app shows, answerable, with no report and no notice")
   func mutedCallInForeground() async {
     let recorder = Recorder()
-    let controller = makeController(recorder, foreground: Foreground(true), muted: true)
+    let controller = makeController(recorder, foreground: Foreground(true), muted: ["c1"])
 
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
 
@@ -419,7 +442,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   func mutedCallInBackground() async {
     let recorder = Recorder()
     let foreground = Foreground(true)
-    let controller = makeController(recorder, foreground: foreground, muted: true)
+    let controller = makeController(recorder, foreground: foreground, muted: ["c1"])
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
 
     await foreground.set(false)
@@ -434,9 +457,30 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     "a missed call posts a banner unless its chat is muted", arguments: [(false, 1), (true, 0)])
   func missedBanner(muted: Bool, banners: Int) async {
     let recorder = Recorder()
-    let controller = makeController(recorder, foreground: Foreground(true), muted: muted)
+    let controller = makeController(
+      recorder, foreground: Foreground(true), muted: muted ? ["c1"] : [])
 
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 50_000))
+
+    try? await Task.sleep(for: .milliseconds(300))
+    #expect(await recorder.missed == banners)
+  }
+
+  @Test(
+    "a missed waiting call follows the mute of its own chat, not of the call that goes on",
+    arguments: [("c1", 1), ("c2", 0)])
+  func missedWaitingBanner(muted: String, banners: Int) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), muted: [muted])
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    let second = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.ours2", peerDid: "did:peer:2.second",
+      displayName: "Bo")
+    await controller.handle(.offerReceived(peer: second, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(
+      .signalReceived(
+        peer: second, signal: CallSignal(callId: callID, seq: 2, payload: .end(.cancelled))))
 
     try? await Task.sleep(for: .milliseconds(300))
     #expect(await recorder.missed == banners)
@@ -467,7 +511,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   @Test("answering a muted call that only rang in the app registers it as started here")
   func answerMutedInApp() async {
     let recorder = Recorder()
-    let controller = makeController(recorder, foreground: Foreground(true), muted: true)
+    let controller = makeController(recorder, foreground: Foreground(true), muted: ["c1"])
     await controller.handle(.sessionUsable(true))
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
 

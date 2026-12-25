@@ -16,11 +16,24 @@ public enum CallGrantResult: Sendable, Equatable {
   case refused(CallFailure)
 }
 
+extension CallSignal {
+  /// Whether this signal belongs to a call under way, which goes on over a lost connection: it goes
+  /// out on the next one, while a call that is not set up yet fails at once.
+  var waitsForConnection: Bool {
+    switch payload {
+    case .renegotiate, .ice: true
+    case .answer(let rev, _, _): rev > 1
+    case .offer, .end, .screenShare, .ringing: false
+    }
+  }
+}
+
 /// The signalling of calls over the mediator's control plane. The one implementation is
 /// `MediatorCallSignaling`; the controller's tests use a scripted one.
 public protocol CallSignaling: Sendable {
-  /// Packs `signal` for `peer`, relays it, and resends it once with the same id after a stale
-  /// session or a lost answer.
+  /// Packs `signal` for `peer`, relays it, and resends it with the same id after a stale session or
+  /// a lost answer: once, or on every new connection for as long as the call may reconnect when the
+  /// signal is one of a call under way. A cancelled caller stops the wait.
   func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult
 
   /// A fresh `ice-servers-request` from `ourDid`, the DID of ours the call runs on (a mailbox asks

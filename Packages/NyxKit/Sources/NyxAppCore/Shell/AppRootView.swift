@@ -154,6 +154,17 @@ private struct AppRootContent: View {
       && !shell.updateRequired.showsFullScreen
   }
 
+  /// In the background the system has the screen. An inactive scene still counts: a hand over the
+  /// sensor must not end what it started.
+  private var callDisplay: CallDisplay {
+    if scenePhase == .background { return CallDisplay() }
+    if showsCall {
+      return CallDisplay(
+        call.state, showsVideo: call.isCameraOn || call.remoteVideoLive, route: call.route)
+    }
+    return showsGroupCall ? CallDisplay(groupCall.state) : CallDisplay()
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       AppBannerView(viewModel: shell.banner)
@@ -239,6 +250,7 @@ private struct AppRootContent: View {
     }
     .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)
     .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
+    .onChange(of: callDisplay, initial: true) { _, display in display.apply() }
     .onChange(of: showsCall || showsGroupCall || groupRing.offer != nil, initial: true) { _, isUp in
       shell.notifier.isCallUp = isUp
     }

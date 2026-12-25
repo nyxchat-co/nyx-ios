@@ -64,10 +64,11 @@ struct MainViewModelTests {
   }
 
   private static let chatKinds: Set<NotificationKind> = [
-    .chat, .connection, .message, .missedCall, .callEnded,
+    .chat, .connection, .message, .reaction,
   ]
 
-  @Test("should clear the chat, connection and call notifications each time the chat list is shown")
+  @Test(
+    "should clear the chat, connection and reaction notifications each time the chat list is shown")
   func clearsChatKinds() {
     let viewModel = viewModel(TestStreams.of(0))
     #expect(clearer.cleared.isEmpty)
@@ -76,7 +77,7 @@ struct MainViewModelTests {
     viewModel.onTabShown(.chats)
     viewModel.onTabShown(.chats)
 
-    // The whistle notification stays: the chat list shows no whistles.
+    // The whistle and the call notifications stay: the chat list shows neither.
     #expect(clearer.cleared == [Self.chatKinds, Self.chatKinds])
   }
 
@@ -89,11 +90,19 @@ struct MainViewModelTests {
     #expect(clearer.cleared == [[.whistle]])
   }
 
-  @Test("should clear nothing on the tabs that list no conversations")
-  func clearsNothingElsewhere() {
+  @Test("should clear the call notifications when the Calls tab is shown")
+  func clearsCalls() {
     let viewModel = viewModel(TestStreams.of(0))
 
     viewModel.onTabShown(.calls)
+
+    #expect(clearer.cleared == [[.missedCall, .callEnded]])
+  }
+
+  @Test("should clear nothing on the Settings tab")
+  func clearsNothingInSettings() {
+    let viewModel = viewModel(TestStreams.of(0))
+
     viewModel.onTabShown(.settings)
 
     #expect(clearer.cleared.isEmpty)

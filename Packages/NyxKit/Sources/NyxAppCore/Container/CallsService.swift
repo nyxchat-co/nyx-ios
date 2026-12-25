@@ -8,6 +8,7 @@ import NyxDomain
 import NyxFoundation
 import NyxNetwork
 import NyxPersistence
+import NyxPush
 import UIKit
 import UserNotifications
 
@@ -287,13 +288,22 @@ struct AppCallEnvironment: CallEnvironment {
   func redial() async { await connect() }
 
   func notifyMissed(media: Set<CallMedia>) async {
-    // Generic like a message notification: no name, whoever calls and whatever the lock state, as
-    // a hidden contact's name must not reach the lock screen
+    try? await UNUserNotificationCenter.current().add(Self.missedCall(titled: missedTitle()))
+  }
+
+  /// The notice of the kind a cancel wake posts too, so one takes the other's place and both lead to
+  /// the Calls tab. Generic like a message notification: no name, whoever calls and whatever the
+  /// lock state, as a hidden contact's name must not reach the lock screen.
+  static func missedCall(titled title: String) -> UNNotificationRequest {
     let content = UNMutableNotificationContent()
-    content.title = missedTitle()
-    let request = UNNotificationRequest(
-      identifier: "nyx.call.missed", content: content, trigger: nil)
-    try? await UNUserNotificationCenter.current().add(request)
+    content.title = title
+    content.threadIdentifier = SystemIncomingNotifier.threadIdentifier(for: .missedCall)
+    content.userInfo = [
+      SystemUserNotificationCenter.kindKey: NotificationKind.missedCall.rawValue
+    ]
+    return UNNotificationRequest(
+      identifier: SystemIncomingNotifier.identifier(for: .missedCall), content: content,
+      trigger: nil)
   }
 
   func showSilentIncoming(_ shown: Bool) async {

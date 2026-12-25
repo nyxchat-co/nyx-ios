@@ -48,6 +48,9 @@ public enum CallConstants {
   /// A remote `prflx` that matches no signalled relay address is re-checked after this long.
   public static let remoteStatsRecheckMs: Int64 = 2_000
 
+  /// An ICE restart whose answer is not here this long after a socket came back is made again: 2 s.
+  public static let restartAnswerWaitMs: Int64 = 2_000
+
   /// A TURN credential's lifetime: 600 s.
   public static let turnTtlSeconds: Int64 = 600
   /// The wait before a failed refresh of the TURN credentials is asked for again: 15 s.

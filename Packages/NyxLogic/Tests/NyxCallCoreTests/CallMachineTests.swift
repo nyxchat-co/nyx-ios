@@ -86,6 +86,10 @@ struct CallMachineTests {
     return nil
   }
 
+  static func isNotice(_ effect: CallEffect) -> Bool {
+    if case .notifyMissed = effect { true } else { false }
+  }
+
   /// Drives an outgoing call to `connecting`.
   static func outgoingToConnecting(_ rig: inout Rig, media: Set<CallMedia> = [.audio]) {
     var fx = rig.send(.start(peer: alice, media: media))
@@ -249,6 +253,47 @@ struct CallMachineTests {
     #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
   }
 
+  /// Drives an incoming call to `accepting` with its answer on the way.
+  ///
+  /// - Returns: the token of the answer's relay.
+  private static func incomingToAnswerSent(_ rig: inout Rig) -> Int {
+    rig.send(.offerReceived(peer: alice, signal: offer(ids[0]), ageMs: 0))
+    var fx = rig.send(.accept(media: [.audio]))
+    fx = rig.send(.grantReceived(token: token(of: fx)!, grant: grant))
+    fx = rig.send(.localDescriptionReady(op: op(of: fx)!, sdp: sdp))
+    return sendToken(of: fx)!
+  }
+
+  @Test(
+    "ICE that connects before the answer's relay is settled makes the call active for good",
+    arguments: [true, false])
+  func connectedBeforeTheAck(acked: Bool) {
+    var rig = Rig()
+    let answer = Self.incomingToAnswerSent(&rig)
+
+    var fx = rig.send(.iceState(.connected), advance: 400)
+    #expect(rig.phase == .active)
+    #expect(rig.machine.state.connectedAtMs == rig.now)
+    #expect(fx.contains(.runStatsGuard))
+
+    fx = rig.send(
+      acked
+        ? .relayAcked(token: answer)
+        : .relayFailed(token: answer, failure: .unavailable, mayBeQueued: true), advance: 400)
+    #expect(rig.phase == .active)
+    #expect(fx.isEmpty)
+  }
+
+  @Test("ICE that fails before the answer's relay is acknowledged leaves the call to its timer")
+  func iceFailsBeforeTheAck() {
+    var rig = Rig()
+    let answer = Self.incomingToAnswerSent(&rig)
+    rig.send(.iceState(.failed))
+    #expect(rig.phase == .accepting)
+    let fx = rig.send(.relayAcked(token: answer))
+    #expect(fx.contains(.startTimer(.connect, afterMs: 20_000)))
+  }
+
   @Test("an offer at 50 seconds of age is filed as missed and never rings")
   func staleOffer() {
     var rig = Rig()
@@ -256,7 +301,7 @@ struct CallMachineTests {
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 50_000))
     #expect(rig.phase == .idle)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
-    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(where: Self.isNotice))
   }
 
   // MARK: - A drained offer's hold
@@ -302,7 +347,7 @@ struct CallMachineTests {
       advance: 100)
     #expect(rig.phase == .idle)
     #expect(fx.contains(where: Self.isFile(.missed)))
-    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(where: Self.isNotice))
     #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: true)))
     #expect(fx.contains(.cancelTimer(.offerHold)))
 
@@ -321,7 +366,7 @@ struct CallMachineTests {
       .signalReceived(peer: Self.alice, signal: Self.endSignal(Self.ids[0], .elsewhere)))
     #expect(rig.phase == .idle)
     #expect(fx.contains(where: Self.isFile(.cancelled)))
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("the hold files the offer at once, so a process death leaves a missed call")
@@ -331,7 +376,7 @@ struct CallMachineTests {
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
     #expect(fx.contains(where: Self.isFile(.missed)))
     #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: false)))
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("signals of the held call wait for the ring, and an offer seen again does not ring twice")
@@ -381,7 +426,7 @@ struct CallMachineTests {
     let fx = rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 200)
     #expect(rig.phase == .idle)
     #expect(fx.contains(where: Self.isFile(.missed)))
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
     #expect(fx.contains(.markSeen(callID: Self.ids[0], ended: true)))
   }
 
@@ -440,7 +485,7 @@ struct CallMachineTests {
       advance: 1_000)
     #expect(rig.phase == .ended)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
-    #expect(!fx.contains { if case .notifyMissed = $0 { true } else { false } })
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("a decline on a named ring sends the end")
@@ -470,7 +515,7 @@ struct CallMachineTests {
         peer: Self.alice,
         signal: CallSignal(callId: Self.ids[0], seq: 2, payload: .end(.cancelled))))
     #expect(rig.machine.state.outcome == .missed)
-    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(where: Self.isNotice))
   }
 
   @Test("an end elsewhere on a ringing call stops it with no missed call filed or posted")
@@ -484,7 +529,7 @@ struct CallMachineTests {
     #expect(rig.machine.state.phase == .ended)
     #expect(rig.machine.state.endReason == .elsewhere)
     #expect(!fx.contains { if case .file = $0 { true } else { false } })
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   // MARK: - Push-woken, no keys
@@ -498,7 +543,7 @@ struct CallMachineTests {
     #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 40_000)))
     fx = rig.send(.timerFired(.ringDeadline), advance: 40_000)
     #expect(rig.machine.state.outcome == .missed)
-    #expect(fx.contains(.notifyMissed(media: [.audio])))
+    #expect(fx.contains(where: Self.isNotice))
     #expect(!fx.contains { if case .file = $0 { true } else { false } })
   }
 
@@ -513,7 +558,7 @@ struct CallMachineTests {
       #expect(rig.phase == .idle)
       #expect(fx.contains(.cancelTimer(.ringDeadline)))
       #expect(!fx.contains { if case .file = $0 { true } else { false } })
-      #expect(!fx.contains(.notifyMissed(media: [.audio])))
+      #expect(!fx.contains(where: Self.isNotice))
     }
 
     var rig = Rig(usable: true)
@@ -561,7 +606,7 @@ struct CallMachineTests {
     #expect(rig.phase == .ended)
     #expect(rig.machine.state.outcome == .missed)
     #expect(fx.contains(.ringFinished(id: Self.ringId)))
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
 
     rig.send(.sessionUsable(true), advance: 5_000)
     fx = rig.send(
@@ -569,7 +614,7 @@ struct CallMachineTests {
       advance: 1_000)
     #expect(rig.phase == .ended)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("a cancel of another ring, or one while an offer is fetched or rings, changes nothing")
@@ -602,7 +647,7 @@ struct CallMachineTests {
       advance: 1_000)
     #expect(rig.phase == .idle)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
-    #expect(!fx.contains(.notifyMissed(media: [.audio])))
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("a second push for a waiting ring keeps it until both are cancelled")
@@ -867,6 +912,73 @@ struct CallMachineTests {
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
     #expect(Self.token(of: fx) != nil)
+    #expect(!fx.contains { Self.isFile($0, .missed) || Self.isNotice($0) })
+  }
+
+  /// The ways a waiting call ends with nobody taking it.
+  enum WaitingEnd: CaseIterable {
+    case callerGaveUp, deadline, firstCallEnded
+
+    var event: CallEvent {
+      switch self {
+      case .callerGaveUp: CallMachineTests.endFromBob(.cancelled)
+      case .deadline: .timerFired(.waiting)
+      case .firstCallEnded: .hangUp
+      }
+    }
+  }
+
+  private static func endFromBob(_ reason: EndReason) -> CallEvent {
+    .signalReceived(
+      peer: bob, signal: CallSignal(callId: ids[1], seq: 2, payload: .end(reason)))
+  }
+
+  @Test(
+    "a waiting call nobody took leaves one missed row and one notice, whatever comes after",
+    arguments: WaitingEnd.allCases)
+  func waitingCallMissed(first: WaitingEnd) {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    var fx = rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 10))
+    #expect(fx.contains(.startTimer(.waiting, afterMs: 49_990)))
+
+    fx = rig.send(first.event)
+    #expect(rig.machine.state.waiting == nil)
+    for later in WaitingEnd.allCases where later != first { fx += rig.send(later.event) }
+
+    #expect(fx.filter(Self.isNotice) == [.notifyMissed(media: [.audio], peer: Self.bob)])
+    let rows = fx.compactMap { effect -> CallRecord? in
+      if case .file(let record) = effect, record.callID == Self.ids[1] { record } else { nil }
+    }
+    #expect(rows.map(\.outcome) == [.missed])
+  }
+
+  @Test("a waiting call answered on another device leaves no row and no notice")
+  func waitingCallAnsweredElsewhere() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 10))
+    let fx = rig.send(Self.endFromBob(.elsewhere))
+    #expect(rig.machine.state.waiting == nil)
+    #expect(!fx.contains { Self.isFile($0, .missed) || Self.isNotice($0) })
+  }
+
+  @Test("a call that waits goes on waiting when the first one is taken over by glare")
+  func waitingCallOutlivesGlare() {
+    var rig = Rig()
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+    fx = rig.send(.grantReceived(token: Self.token(of: fx)!, grant: Self.grant))
+    rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 10))
+
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000000"), ageMs: 100))
+
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.waiting?.peer == Self.bob)
+    #expect(rig.send(.timerFired(.waiting)).contains(where: Self.isNotice))
   }
 
   @Test("declining the waiting call sends end declined and leaves the call alone")
@@ -1030,6 +1142,155 @@ struct CallMachineTests {
     #expect(rig.machine.state.remoteVideo)
   }
 
+  // MARK: - A restart of ours
+
+  private static func renegotiationOp(_ effects: [CallEffect]) -> Int? {
+    for effect in effects {
+      if case .createRenegotiation(let op, .iceRestart, _) = effect { return op }
+    }
+    return nil
+  }
+
+  private static func rev(sentBy effects: [CallEffect]) -> Int64? {
+    for signal in sentSignals(effects) {
+      if case .renegotiate(let rev, _, _, _) = signal.payload { return rev }
+    }
+    return nil
+  }
+
+  private static func fromAlice(_ rig: Rig, seq: Int64, _ payload: CallSignal.Payload) -> CallEvent
+  {
+    .signalReceived(
+      peer: alice,
+      signal: CallSignal(callId: rig.machine.state.callID!, seq: seq, payload: payload))
+  }
+
+  /// Drives an active call through a network change to a restart that is on its way.
+  ///
+  /// - Returns: the token of the restart's relay.
+  private static func restartSent(_ rig: inout Rig) -> Int {
+    outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let changed = rig.send(.networkChanged)
+    return sendToken(
+      of: rig.send(.localDescriptionReady(op: renegotiationOp(changed)!, sdp: sdp)))!
+  }
+
+  @Test("a network change makes an unanswered restart again, and a late answer is not taken")
+  func restartAgainOnNetworkChange() {
+    var rig = Rig()
+    let first = Self.restartSent(&rig)
+    #expect(rig.phase == .reconnecting)
+    rig.send(.relayAcked(token: first))
+
+    var fx = rig.send(.networkChanged)
+    fx = rig.send(.localDescriptionReady(op: Self.renegotiationOp(fx)!, sdp: Self.sdp))
+    #expect(Self.rev(sentBy: fx) == 3)
+
+    fx = rig.send(
+      Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+    #expect(fx.isEmpty)
+    fx = rig.send(
+      Self.fromAlice(rig, seq: 21, .answer(rev: 3, media: [.audio], sdp: Self.sdp)))
+    #expect(fx.contains(.applyRemoteAnswer(sdp: Self.sdp)))
+  }
+
+  @Test(
+    "a new socket makes an unanswered restart again, unless its answer comes with the queue",
+    arguments: [true, false])
+  func restartAgainOnNewSocket(answered: Bool) {
+    var rig = Rig()
+    let first = Self.restartSent(&rig)
+    rig.send(.relayAcked(token: first))
+
+    let fx = rig.send(.socketAuthenticated)
+    #expect(fx.contains(.startTimer(.restartAnswer, afterMs: 2_000)))
+    #expect(Self.renegotiationOp(fx) == nil)
+
+    if answered {
+      let taken = rig.send(
+        Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+      #expect(taken.contains(.cancelTimer(.restartAnswer)))
+    }
+    let fired = rig.send(.timerFired(.restartAnswer), advance: 2_000)
+    #expect((Self.renegotiationOp(fired) == nil) == answered)
+  }
+
+  @Test("no second restart is made while one is being made or relayed")
+  func oneRestartAtATime() {
+    var rig = Rig()
+    Self.outgoingToConnecting(&rig)
+    rig.send(.iceState(.connected))
+    let op = Self.renegotiationOp(rig.send(.networkChanged))!
+    let events: [CallEvent] = [
+      .networkChanged, .socketAuthenticated, .iceState(.failed), .timerFired(.restartAnswer),
+    ]
+    for event in events { #expect(Self.renegotiationOp(rig.send(event)) == nil) }
+    rig.send(.localDescriptionReady(op: op, sdp: Self.sdp))
+    for event in events { #expect(Self.renegotiationOp(rig.send(event)) == nil) }
+  }
+
+  @Test("a restart that could not be relayed is taken back and made again on the next socket")
+  func restartThatDidNotGoOut() {
+    var rig = Rig()
+    let token = Self.restartSent(&rig)
+    var fx = rig.send(.relayFailed(token: token, failure: .unavailable, mayBeQueued: true))
+    #expect(fx == [.rollbackLocalDescription])
+    #expect(rig.phase == .reconnecting)
+
+    // With nothing of ours pending, a restart of the peer's is answered, by the caller too
+    fx = rig.send(
+      Self.fromAlice(
+        rig, seq: 20,
+        .renegotiate(rev: 2, reason: .iceRestart, media: [.audio], sdp: Self.sdp)))
+    #expect(Self.op(of: fx) != nil)
+
+    #expect(Self.renegotiationOp(rig.send(.socketAuthenticated)) != nil)
+  }
+
+  @Test("ICE that fails after an answered restart restarts again until the time to reconnect is up")
+  func failedAfterRestart() {
+    var rig = Rig()
+    _ = Self.restartSent(&rig)
+    rig.send(Self.fromAlice(rig, seq: 20, .answer(rev: 2, media: [.audio], sdp: Self.sdp)))
+
+    #expect(Self.renegotiationOp(rig.send(.iceState(.failed))) != nil)
+    #expect(rig.phase == .reconnecting)
+
+    rig.send(.timerFired(.reconnecting), advance: 30_000)
+    #expect(rig.machine.state.outcome == .failed)
+  }
+
+  @Test(
+    "a restart of the peer's that meets ours still being made wins only against the callee",
+    arguments: [true, false])
+  func restartsMeet(outgoing: Bool) {
+    var rig = Rig()
+    if outgoing {
+      Self.outgoingToConnecting(&rig)
+    } else {
+      _ = Self.incomingToAnswerSent(&rig)
+    }
+    rig.send(.iceState(.connected))
+    let ours = Self.renegotiationOp(rig.send(.networkChanged))!
+
+    let fx = rig.send(
+      Self.fromAlice(
+        rig, seq: 20,
+        .renegotiate(rev: 2, reason: .iceRestart, media: [.audio], sdp: Self.sdp)))
+    let sent = rig.send(.localDescriptionReady(op: ours, sdp: Self.sdp))
+
+    if outgoing {
+      #expect(fx.isEmpty)
+      #expect(Self.rev(sentBy: sent) == 2)
+    } else {
+      #expect(fx.first == .rollbackLocalDescription)
+      #expect(sent.isEmpty)
+      let answered = rig.send(.localDescriptionReady(op: Self.op(of: fx)!, sdp: Self.sdp))
+      #expect(Self.renegotiationOp(answered) != nil)
+    }
+  }
+
   @Test("a call to a second peer is refused while one is going on")
   func oneCallAtATime() {
     var rig = Rig()
@@ -1126,7 +1387,7 @@ struct CallMachineTests {
     let fx = rig.send(
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_000))
     #expect(rig.phase == .ended)
-    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+    #expect(fx.filter(Self.isNotice).count == 1)
     #expect(fx.filter { Self.isFile($0, .missed) }.count == 1)
   }
 
@@ -1137,7 +1398,7 @@ struct CallMachineTests {
     let fx = rig.send(
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_000))
     #expect(rig.phase == .ended)
-    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+    #expect(fx.filter(Self.isNotice).count == 1)
   }
 
   @Test("a spam offer ends the push-woken ring without a second notification")
@@ -1153,7 +1414,7 @@ struct CallMachineTests {
       .offerReceived(
         peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000200"), ageMs: 0))
     #expect(rig.phase == .ended)
-    #expect(!fx.contains { if case .notifyMissed = $0 { true } else { false } })
+    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("turning the camera on in an audio call renegotiates, and starts it once answered")
@@ -1213,7 +1474,7 @@ struct CallMachineTests {
     let fx = rig.send(
       .offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 60_000))
     #expect(rig.phase == .ended)
-    #expect(fx.filter { if case .notifyMissed = $0 { true } else { false } }.count == 1)
+    #expect(fx.filter(Self.isNotice).count == 1)
   }
 
   @Test(
