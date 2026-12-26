@@ -43,7 +43,8 @@ struct GroupPushRingTests {
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil,
     onRing: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
-    let clock = OSAllocatedUnfairLock(initialState: Self.now)
+    // Its own zero: no time of a row is held against it
+    let clock = OSAllocatedUnfairLock<Int64>(initialState: 0)
     let waited = OSAllocatedUnfairLock(initialState: false)
     let taken = OSAllocatedUnfairLock(initialState: false)
     let box = OSAllocatedUnfairLock<GroupPushRing?>(initialState: nil)
@@ -79,7 +80,7 @@ struct GroupPushRingTests {
         releaseRoute: { _ in record.holds.withLock { $0 -= 1 } },
         holdSession: { held in record.sessionHolds.withLock { $0 += held ? 1 : -1 } },
         // With no start every reading is past the wait for it, so it is not waited for
-        nowMs: {
+        monotonicMs: {
           clock.withLock { now in
             defer { if call == nil { now += GroupPushRing.startWaitMs } }
             return now

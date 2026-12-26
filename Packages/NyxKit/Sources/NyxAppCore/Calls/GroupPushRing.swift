@@ -23,7 +23,7 @@ final class GroupRingClaims: Sendable {
 /// (`GroupPushRingVerdict`). What the person does with the call during that wait is kept and
 /// carried out after it. Answer hands the system call to `GroupCallAnswer`, which joins under it,
 /// and Decline only stops this phone; the ring stops on the call's end, when the room is found
-/// empty (`GroupCallRingWatch`), when the app locks, and once the start is 45 s old. A park of the
+/// empty (`GroupCallRingWatch`), when the app locks, and once the ring is 45 s old. A park of the
 /// session is no lock: the ring holds the session open and goes on. A call the
 /// person answered while the app was locked is handed over as soon as the start is read, however
 /// long the PIN took.
@@ -52,7 +52,8 @@ actor GroupPushRing {
     let releaseRoute: @Sendable (GroupCall) async -> Void
     /// Keeps the session open while the ring is here: it reads the start and the end from it.
     var holdSession: @Sendable (Bool) -> Void = { _ in }
-    let nowMs: @Sendable () -> Int64
+    /// A clock nobody can set, for every wait and age here.
+    let monotonicMs: @Sendable () -> Int64
     var watchPeriodMs: @Sendable () -> Int64 = { GroupCallRingWatch.period() }
   }
 
@@ -92,6 +93,7 @@ actor GroupPushRing {
       // The same delivery can come again while this one is still worked on
       if let index = taking.firstIndex(of: delivery.callId) { taking.remove(at: index) }
     }
+    let sentAt = ports.monotonicMs() - delivery.ageMs
     guard let generic = await ports.takeRing() else { return }
     pending = Pending(uuid: generic.uuid, answered: generic.answered)
     if await ports.chat(delivery.groupId)?.silenced == true {
@@ -108,7 +110,7 @@ actor GroupPushRing {
         call: call, starterRoot: starter, ringerRoot: ringer, groupId: delivery.groupId,
         silenced: chat?.silenced ?? true, memberCount: chat?.members ?? .max,
         handled: ports.claims.isClaimed(delivery.callId), busy: await ports.busy(),
-        ringAgeMs: delivery.ageMs, nowMs: ports.nowMs(), answered: pending?.answered == true))
+        ringAgeMs: ports.monotonicMs() - sentAt, answered: pending?.answered == true))
     guard verdict == .ring, let call, ports.claims.claim(call.callId) else {
       let isDeclined = pending?.ended == true
       await refuse(generic.uuid, verdict)
@@ -148,7 +150,7 @@ actor GroupPushRing {
     guard ringing?.uuid == generic.uuid else { return }
     watch = Task { [weak self, ports] in
       await ports.holdRoute(call)
-      await self?.watchRing(call)
+      await self?.watchRing(call, until: sentAt + GroupCallLimits.ringMaxAgeMs)
       await ports.releaseRoute(call)
     }
   }
@@ -209,33 +211,32 @@ actor GroupPushRing {
 
   /// The start of `callId` once the session holds it, or nil after `startWaitMs`.
   private func start(of callId: String) async -> GroupCall? {
-    let deadline = ports.nowMs() + Self.startWaitMs
+    let deadline = ports.monotonicMs() + Self.startWaitMs
     while true {
       if let call = await ports.call(callId) { return call }
-      if ports.nowMs() >= deadline { return nil }
+      if ports.monotonicMs() >= deadline { return nil }
       try? await Task.sleep(for: .milliseconds(Self.pollMs))
     }
   }
 
   /// Ends the ring when the call ends, its room is found empty or its 45 s are over.
-  private func watchRing(_ call: GroupCall) async {
-    let until = call.startedAt + GroupCallLimits.ringMaxAgeMs
-    var peekAt = ports.nowMs() + ports.watchPeriodMs()
+  private func watchRing(_ call: GroupCall, until: Int64) async {
+    var peekAt = ports.monotonicMs() + ports.watchPeriodMs()
     var room = GroupCallRingWatch()
     var reason = CallSystemEndReason.unanswered
-    while !Task.isCancelled, ports.nowMs() < until {
+    while !Task.isCancelled, ports.monotonicMs() < until {
       if await ports.call(call.callId)?.isLive == false {
         reason = .remoteEnded
         break
       }
-      if ports.nowMs() >= peekAt {
+      if ports.monotonicMs() >= peekAt {
         let step = room.next(
           after: await ports.peek(call), periodMs: ports.watchPeriodMs())
         guard case .peekAgain(let afterMs) = step else {
           reason = .remoteEnded
           break
         }
-        peekAt = ports.nowMs() + afterMs
+        peekAt = ports.monotonicMs() + afterMs
       }
       try? await Task.sleep(for: .seconds(1))
     }

@@ -6,6 +6,7 @@ import NyxData
 import NyxDomain
 import NyxFoundation
 import NyxNavia
+import NyxNetwork
 import NyxPay
 import NyxPersistence
 import NyxProtocol
@@ -716,6 +717,43 @@ public final class SessionContainer: Sendable {
         followers: { [unowned self] in peerFrameFollowers })
     }
   }
+  private var groupStartRings: ControlOutboxRepositoryImpl.GroupStartRings {
+    let ringer = GroupStartRinger(
+      ports: GroupStartRinger.Ports(
+        memberCount: { [groupMemberStore] in try? await groupMemberStore.getMemberCount(groupId: $0)
+        },
+        rootOf: { [deviceDirectory] in (try? await deviceDirectory.rootOf($0)) ?? $0 },
+        isLive: { [groupCallStore] in (try? await groupCallStore.call(callId: $0))?.isLive == true
+        },
+        ringKey: { [groupRingKeyStore] in
+          try? await groupRingKeyStore.key(groupId: $0, did: $1)
+        },
+        ring: { [unowned app] in await app.callSignaling.ringGroup($0, ttlS: $1) },
+        cancel: { [unowned app] in await app.callSignaling.cancelGroupRing($0) },
+        nowMs: { [clock = app.systemClock] in clock.currentTimeMillis }))
+    return ControlOutboxRepositoryImpl.GroupStartRings(
+      started: { groupId, callId, ourRoot, recipient, queuedAt in
+        Task {
+          await withBackgroundTime(named: "nyx-group-ring") {
+            await ringer.started(
+              groupId: groupId, callId: callId, ourRoot: ourRoot, recipient: recipient,
+              queuedAt: queuedAt)
+          }
+        }
+      },
+      ended: { [holdSession = app.holdSession] callId in
+        // Before the call gives its own hold back: a cancel is packed with the session open
+        holdSession(true)
+        Task {
+          await withBackgroundTime(named: "nyx-group-ring") {
+            _ = try? await withTimeoutOrNil(
+              .milliseconds(GroupCallLimits.endHoldMs), clock: ContinuousClock()
+            ) { await ringer.ended(callId) }
+          }
+          holdSession(false)
+        }
+      })
+  }
   var controlOutboxRepository: ControlOutboxRepositoryImpl {
     single {
       let repository = ControlOutboxRepositoryImpl(
@@ -726,23 +764,7 @@ public final class SessionContainer: Sendable {
         navia: { [unowned app] in app.naviaManager }, clock: app.systemClock)
       repository.setSyncRecorder(syncOutbox)
       repository.setGroupRingKeys(groupRingKeyStore)
-      let ringer = GroupStartRinger(
-        memberCount: { [groupMemberStore] in try? await groupMemberStore.getMemberCount(groupId: $0)
-        },
-        rootOf: { [deviceDirectory] in (try? await deviceDirectory.rootOf($0)) ?? $0 },
-        ring: { [unowned app, groupRingKeyStore] groupId, callId, ourRoot, member in
-          await app.callSignaling.ringGroup(
-            groupId: groupId, callId: callId, ourRoot: ourRoot, member: member,
-            ringKey: try? await groupRingKeyStore.key(groupId: groupId, did: member))
-        },
-        nowMs: { [clock = app.systemClock] in clock.currentTimeMillis })
-      repository.setGroupStartRings { groupId, callId, ourRoot, recipient, queuedAt in
-        Task {
-          await ringer.started(
-            groupId: groupId, callId: callId, ourRoot: ourRoot, recipient: recipient,
-            queuedAt: queuedAt)
-        }
-      }
+      repository.setGroupStartRings(groupStartRings)
       return repository
     }
   }

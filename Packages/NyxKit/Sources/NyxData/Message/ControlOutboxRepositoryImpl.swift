@@ -140,13 +140,26 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private let groupStartRings = OSAllocatedUnfairLock<GroupStartRings?>(initialState: nil)
   private let ringKeys = OSAllocatedUnfairLock<GroupRingKeyStore?>(initialState: nil)
 
-  /// What hears of a `gcall-start` the mediator took: the group, the call, our group DID, the
-  /// member's DID and when the start was queued.
-  public typealias GroupStartRings =
-    @Sendable (
-      _ groupId: String, _ callId: String, _ ourRoot: String, _ recipient: String,
-      _ queuedAt: Int64
-    ) -> Void
+  /// What hears of the group calls this phone started.
+  public struct GroupStartRings: Sendable {
+    /// The mediator took a `gcall-start`: the group, the call, our group DID, the member's DID and
+    /// when the start was queued.
+    let started:
+      @Sendable (
+        _ groupId: String, _ callId: String, _ ourRoot: String, _ recipient: String,
+        _ queuedAt: Int64
+      ) -> Void
+    /// The call ended with nobody else in it, and its ends are queued.
+    let ended: @Sendable (_ callId: String) -> Void
+
+    public init(
+      started: @escaping @Sendable (String, String, String, String, Int64) -> Void,
+      ended: @escaping @Sendable (String) -> Void
+    ) {
+      self.started = started
+      self.ended = ended
+    }
+  }
 
   /// The kinds the person writes and the other devices of the account file as sent: a frame of one
   /// that the mediator took is told to them (`SyncRecording.sent`).
@@ -659,6 +672,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           recipient: recipient, now: now)
       }
     }
+    groupStartRings.withLock { $0 }?.ended(callId)
   }
 
   /// Brings the ring key of our DID in `groupId` in line with the group
@@ -855,8 +869,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     syncRecorder.withLock { $0 = recorder }
   }
 
-  /// Sets what rings a member once its start went (`docs/protocols/group-calls.md`, "Ring wake").
-  public func setGroupStartRings(_ rings: @escaping GroupStartRings) {
+  /// Sets what rings a member once its start went, and ends the ring with the call
+  /// (`docs/protocols/group-calls.md`, "Ring wake").
+  public func setGroupStartRings(_ rings: GroupStartRings) {
     groupStartRings.withLock { $0 = rings }
   }
 
@@ -1106,7 +1121,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           $0.startsTaken = $0.startsTaken.filter { taken - $0.value < GroupCallLimits.endAtOnceMs }
           $0.startsTaken[startKey(row)] = taken
         }
-        groupStartRings.withLock { $0 }?(
+        groupStartRings.withLock { $0 }?.started(
           row.conversationId, row.targetWireId, frame.from, row.recipientDid, row.queuedAt)
       }
       // A change queued while the frame was in flight moved queued_at on: the row stays owed

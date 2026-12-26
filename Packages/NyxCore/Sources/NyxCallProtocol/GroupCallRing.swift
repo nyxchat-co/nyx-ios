@@ -6,12 +6,16 @@ import NyxProtocol
 /// The ring wake of a group call (`docs/protocols/group-calls.md`, "Ring wake"): once a member's
 /// `gcall-start` is taken, the starter sends that DID a `call-relay` with `wake: ring`, whose inner
 /// message is a `gcall-ring` naming the call. A phone whose app sleeps is woken by a VoIP push, as
-/// for a one-to-one ring.
+/// for a one-to-one ring. A call that ends while its ring lasts sends a `gcall-end` the same way with
+/// `wake: cancel`, which the mediator turns into an ordinary message push, and only while the ring
+/// is unread.
 ///
 /// The token comes from the ring key the rung DID made and handed to the current members
 /// (`GroupRingKeyBody`), so a member that left or was removed holds no key that still rings.
 public enum GroupCallRing {
   public static let type = "https://didcomm.org/navia/1.0/gcall-ring"
+  /// How long the mediator keeps a cancel, which is of no use to an app that reads it there.
+  public static let cancelTtlSeconds: Int64 = 60
 
   private static let tokenInfo = "navia/gcall-ring/2"
   private static let verifierPrefix = "navia/call-verifier/1"
@@ -31,29 +35,34 @@ public enum GroupCallRing {
     Data(SHA256.hash(data: Data(verifierPrefix.utf8) + token(key: key, did: did)))
   }
 
-  /// The inner message of a ring, before the pack: `{id, type, from, to, body}`.
-  public static func message(groupId: String, callId: String, from: String, to: String) -> String? {
+  /// The inner message of a ring or, with `wake` cancel, of its cancel, before the pack:
+  /// `{id, type, from, to, body}`.
+  public static func message(
+    _ wake: CallRelay.Wake, groupId: String, callId: String, from: String, to: String
+  ) -> String? {
     var message = JSONObject()
     message.put("id", WireLimits.newID())
-    message.put("type", type)
+    message.put("type", wake == .ring ? type : DIDCommType.gcallEnd.rawValue)
     message.put("from", from)
     message.put("to", JSONArray([to]))
     message.put("body", GroupCallEndBody(groupId: groupId, callId: callId).encoded())
     return message.serialized()
   }
 
-  /// The members of the ring's `call-relay` besides `session`: as an offer's, with the token of
-  /// the member's ring key and a TTL of the 45 s a group call rings.
-  public static func relayMembers(next: String, token: Data, jwe: String) -> JSONObject? {
+  /// The members of the `call-relay` that carries either besides `session`: as an offer's, with the
+  /// token of the member's ring key.
+  public static func relayMembers(
+    _ wake: CallRelay.Wake, next: String, token: Data, ttlS: Int64, jwe: String
+  ) -> JSONObject? {
     guard let jweObject = try? JSONObject(parsing: jwe) else { return nil }
-    var wake = JSONObject()
-    wake.put("kind", "ring")
+    var mark = JSONObject()
+    mark.put("kind", wake.rawValue)
     var members = JSONObject()
     members.put("next", next)
     members.put("auth", Base64Url.encode(token))
-    members.put("ttl_s", Int64(45))
-    members.put("wake", wake)
+    members.put("ttl_s", ttlS)
     members.put("json", jweObject)
+    members.put("wake", mark)
     return members
   }
 }

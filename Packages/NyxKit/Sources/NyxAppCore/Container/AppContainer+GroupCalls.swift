@@ -135,7 +135,10 @@ extension AppContainer {
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
           releaseRoute: { [unowned self] in await groupCallManager.releaseRoute(of: $0) },
-          holdSession: holdSession, nowMs: { Int64(Date().timeIntervalSince1970 * 1000) }))
+          holdSession: holdSession,
+          monotonicMs: { [start = ContinuousClock.now] in
+            (ContinuousClock.now - start).wholeMilliseconds
+          }))
       Task { [locks = authenticationStateManager.observeSessionLock()] in
         for await lock in locks where lock == .locked { await ring.appLocked() }
       }

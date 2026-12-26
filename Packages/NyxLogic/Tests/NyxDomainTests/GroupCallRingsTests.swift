@@ -1,6 +1,9 @@
 import Foundation
 import NyxCallProtocol
+import NyxFoundation
+import NyxLogicTestSupport
 import Testing
+import os
 
 @testable import NyxDomain
 
@@ -15,37 +18,117 @@ struct GroupCallRingsTests {
   static let member = "did:peer:2.EzMemberGroupDid"
   static let now: Int64 = 1_800_000_000_000
 
-  private final class Rung: @unchecked Sendable {
-    var dids: [String] = []
-  }
+  private static let key = Data(repeating: 1, count: 32)
 
-  private func rung(members: Int, recipients: [String], ageMs: Int64 = 0) async -> [String] {
-    let rung = Rung()
+  /// The members rung for a start `ageMs` old, with the seconds each ring lasts.
+  private func rung(
+    members: Int, recipients: [String], ageMs: Int64 = 0, live: Bool = true, keyed: Bool = true
+  ) async -> [String] {
+    let rung = OSAllocatedUnfairLock(initialState: [String]())
     let ringer = GroupStartRinger(
-      memberCount: { _ in members }, rootOf: { $0 == Self.ourLaptop ? Self.ours : $0 },
-      ring: { _, _, _, to in
-        rung.dids.append(to)
-        return true
-      }, nowMs: { Self.now })
+      ports: GroupStartRinger.Ports(
+        memberCount: { _ in members }, rootOf: { $0 == Self.ourLaptop ? Self.ours : $0 },
+        isLive: { _ in live }, ringKey: { _, _ in keyed ? Self.key : nil },
+        ring: { ring, ttlS in
+          rung.withLock { $0.append("\(ring.member) \(ttlS)") }
+          return true
+        }, cancel: { _ in }, nowMs: { Self.now }, spreadMs: { 0 }, sleep: { _ in }))
     for recipient in recipients {
       await ringer.started(
         groupId: Self.groupId, callId: Self.callId, ourRoot: Self.ours, recipient: recipient,
         queuedAt: Self.now - ageMs)
     }
-    return rung.dids
+    return rung.withLock { $0 }
   }
 
   @Test(
-    "each member's start rings that member once, never our own device, a group over 8 or a start over 45 s"
+    "each member's start rings that member once for what is left of the 45 s, never our own device, a member without a key, a group over 8 or an ended call"
   )
   func starterRings() async {
     let members = (1...7).map { "did:peer:2.EzMember\($0)" }
-    #expect(await rung(members: 8, recipients: members) == members)
-    #expect(
-      await rung(members: 3, recipients: [members[0], Self.ourLaptop]) == [members[0]])
+    let one = [members[0]]
+    #expect(await rung(members: 8, recipients: members) == members.map { "\($0) 45" })
+    #expect(await rung(members: 3, recipients: one + [Self.ourLaptop]) == ["\(one[0]) 45"])
     #expect(await rung(members: 9, recipients: members) == [])
-    #expect(await rung(members: 2, recipients: [members[0]], ageMs: 45_000) == [members[0]])
-    #expect(await rung(members: 2, recipients: [members[0]], ageMs: 45_001) == [])
+    #expect(await rung(members: 2, recipients: one, ageMs: 13_500) == ["\(one[0]) 31"])
+    #expect(await rung(members: 2, recipients: one, ageMs: 44_001) == [])
+    #expect(await rung(members: 2, recipients: one, live: false) == [])
+    #expect(await rung(members: 2, recipients: one, keyed: false) == [])
+  }
+
+  struct Ending: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let atMs: Int64
+    var ringTakesMs: Int64 = 0
+    let sent: [String]
+  }
+
+  static let endings: [Ending] = {
+    let both = ["ring for 44 s a 1", "ring for 42 s b 3"]
+    return [
+      Ending(testDescription: "ended before the first left", atMs: 500, sent: []),
+      Ending(
+        testDescription: "ended between the two", atMs: 2_500,
+        sent: ["ring for 44 s a 1", "cancel a 2"]),
+      Ending(
+        testDescription: "ended after both", atMs: 10_000,
+        sent: both + ["cancel a 10", "cancel b 12"]),
+      Ending(testDescription: "ended when no ring lasts any more", atMs: 45_001, sent: both),
+      Ending(
+        testDescription: "ended while the first was on its way", atMs: 1_500, ringTakesMs: 2_000,
+        sent: ["ring for 44 s a 3", "cancel a 3"]),
+    ]
+  }()
+
+  /// What leaves for two members, with the second of the call each left in.
+  @Test(
+    "rings leave apart, stop leaving when the call ends, and those that left are cancelled while they last",
+    arguments: endings)
+  func endedRings(row: Ending) async {
+    let clock = TestClock()
+    let sent = OSAllocatedUnfairLock(initialState: [String]())
+    let waits = OSAllocatedUnfairLock<[Int64]>(initialState: [1_000, 3_000, 0, 2_000])
+    let passed: @Sendable () -> Int64 = { clock.now.offset.wholeMilliseconds }
+    let sleep: @Sendable (Int64) async -> Void = { try? await clock.sleep(for: .milliseconds($0)) }
+    let ringer = GroupStartRinger(
+      ports: GroupStartRinger.Ports(
+        memberCount: { _ in 3 }, rootOf: { $0 }, isLive: { _ in true },
+        ringKey: { _, _ in Self.key },
+        ring: { ring, ttlS in
+          await sleep(row.ringTakesMs)
+          sent.withLock { $0.append("ring for \(ttlS) s \(ring.member) \(passed() / 1_000)") }
+          return true
+        },
+        cancel: { ring in sent.withLock { $0.append("cancel \(ring.member) \(passed() / 1_000)") }
+        },
+        nowMs: { Self.now + passed() }, spreadMs: { waits.withLock { $0.removeFirst() } },
+        sleep: sleep))
+    let run: (Int64) async -> Void = { until in
+      let end = TestClock.Instant(offset: .milliseconds(until))
+      while let next = clock.deadlines.first, next <= end {
+        clock.advance(to: next)
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      clock.advance(to: end)
+    }
+    var tasks: [Task<Void, Never>] = []
+    for (index, member) in ["a", "b"].enumerated() {
+      tasks.append(
+        Task {
+          await ringer.started(
+            groupId: Self.groupId, callId: Self.callId, ourRoot: Self.ours, recipient: member,
+            queuedAt: Self.now)
+        })
+      while clock.sleeperCount <= index { await Task.yield() }
+    }
+
+    await run(row.atMs)
+    tasks.append(Task { await ringer.ended(Self.callId) })
+    try? await Task.sleep(for: .milliseconds(30))
+    await run(60_000)
+    for task in tasks { await task.value }
+
+    #expect(sent.withLock { $0 } == row.sent)
   }
 
   private static func call(
@@ -64,14 +147,18 @@ struct GroupCallRingsTests {
     GroupPushRingVerdict.Facts(
       call: call, starterRoot: call?.starterDid, ringerRoot: member, groupId: groupId,
       silenced: silenced, memberCount: members, handled: handled, busy: busy,
-      ringAgeMs: ringAgeMs, nowMs: now, answered: answered)
+      ringAgeMs: ringAgeMs, answered: answered)
   }
 
   @Test("a ring rings only for a fresh start from the member that rang; anything else ends at once")
   func verdicts() {
     let cases: [(String, GroupPushRingVerdict.Facts, GroupPushRingVerdict)] = [
       ("found", Self.facts(Self.call()), .ring),
-      ("a start of exactly 45 s", Self.facts(Self.call(startedAt: Self.now - 45_000)), .ring),
+      ("a ring of exactly 45 s", Self.facts(Self.call(), ringAgeMs: 45_000), .ring),
+      (
+        "a start stored by a clock 5 min slow",
+        Self.facts(Self.call(startedAt: Self.now - 300_000)), .ring
+      ),
       ("no start within the wait", Self.facts(nil), .end(.notFound)),
       ("a start from another member", Self.facts(Self.call(from: Self.ours)), .end(.notFound)),
       ("a start of another group", Self.facts(Self.call(), groupId: "group-2"), .end(.notFound)),
@@ -80,11 +167,9 @@ struct GroupCallRingsTests {
       ("our own call", Self.facts(Self.call(own: true)), .end(.own)),
       ("declined or rung here", Self.facts(Self.call(), handled: true), .end(.handled)),
       ("a ring that waited too long", Self.facts(Self.call(), ringAgeMs: 45_001), .end(.tooOld)),
-      ("a start too old", Self.facts(Self.call(startedAt: Self.now - 45_001)), .end(.tooOld)),
       (
-        "a start that got too old behind the PIN",
-        Self.facts(Self.call(startedAt: Self.now - 45_001), ringAgeMs: 45_001, answered: true),
-        .ring
+        "a ring that got too old behind the PIN",
+        Self.facts(Self.call(), ringAgeMs: 45_001, answered: true), .ring
       ),
       ("a group of 9", Self.facts(Self.call(), members: 9), .end(.tooLarge)),
       ("another call on", Self.facts(Self.call(), busy: true), .end(.busy)),

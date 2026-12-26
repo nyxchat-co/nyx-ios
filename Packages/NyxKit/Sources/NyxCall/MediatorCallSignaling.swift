@@ -262,28 +262,17 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     try await clock.sleep(for: Self.resendPause)
   }
 
-  /// Rings `member`, a DID of the group `groupId`, for the group call `callId`
-  /// (`docs/protocols/group-calls.md`, "Ring wake"): a `gcall-ring` from our group DID `ourRoot`
-  /// in a `call-relay` with `wake: ring` and the token of `ringKey`, the key `member` handed us; a
-  /// member that has handed us none is not rung. A DID that takes no group ring, or whose key
-  /// changed since, answers `not_callable`;
+  /// Rings a member's DID for a group call (`docs/protocols/group-calls.md`, "Ring wake"): a
+  /// `gcall-ring` from our group DID in a `call-relay` with `wake: ring` and the token of the
+  /// member's ring key, for `ttlS`, what is left of the ring's 45 s. A DID that takes no group
+  /// ring, or whose key changed since, answers `not_callable`;
   /// `payment_required` funds its `ring` mark and sends once more. One attempt otherwise, since the
   /// start's own wake still reaches the member. A mailbox DID never rings: its main socket must not
   /// speak for it. The ring goes from the root, as the start did, so the member matches the two.
   ///
   /// - Returns: whether the mediator took the ring.
-  public func ringGroup(
-    groupId: String, callId: String, ourRoot: String, member: String, ringKey: Data?
-  ) async -> Bool {
-    guard let ringKey, (try? await isMailbox(ourRoot)) == false else { return false }
-    guard
-      let message = GroupCallRing.message(
-        groupId: groupId, callId: callId, from: ourRoot, to: member),
-      case .packed(let jwe)? = try? await packer.packDirect(
-        message, from: ourRoot, to: member, openNavia: false),
-      let members = GroupCallRing.relayMembers(
-        next: member, token: GroupCallRing.token(key: ringKey, did: member), jwe: jwe)
-    else { return false }
+  public func ringGroup(_ ring: GroupStartRinger.Ring, ttlS: Int64) async -> Bool {
+    guard let members = await groupRelay(.ring, ring, ttlS: ttlS) else { return false }
     var staleRetried = false
     var paid = false
     while true {
@@ -296,12 +285,35 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
       case .nacked(.staleSession, _) where !staleRetried: staleRetried = true
       case .nacked(.paymentRequired, _) where !paid:
         paid = true
-        guard case .funded? = await funding?.fund([PayMark(did: member, kind: .ring)]) else {
+        guard case .funded? = await funding?.fund([PayMark(did: ring.member, kind: .ring)]) else {
           return false
         }
       default: return false
       }
     }
+  }
+
+  /// Ends `ring` on a phone that was woken and has not read it. One attempt.
+  public func cancelGroupRing(_ ring: GroupStartRinger.Ring) async {
+    guard
+      let members = await groupRelay(.cancel, ring, ttlS: GroupCallRing.cancelTtlSeconds)
+    else { return }
+    _ = try? await client.request(
+      CallRelay.typeRelay, requires: [.call], members: members, id: newID())
+  }
+
+  private func groupRelay(
+    _ wake: CallRelay.Wake, _ ring: GroupStartRinger.Ring, ttlS: Int64
+  ) async -> JSONObject? {
+    guard (try? await isMailbox(ring.ourRoot)) == false,
+      let message = GroupCallRing.message(
+        wake, groupId: ring.groupId, callId: ring.callId, from: ring.ourRoot, to: ring.member),
+      case .packed(let jwe)? = try? await packer.packDirect(
+        message, from: ring.ourRoot, to: ring.member, openNavia: false)
+    else { return nil }
+    return GroupCallRing.relayMembers(
+      wake, next: ring.member, token: GroupCallRing.token(key: ring.key, did: ring.member),
+      ttlS: ttlS, jwe: jwe)
   }
 
   public func requestIceServers(from ourDid: String?) async -> CallGrantResult {

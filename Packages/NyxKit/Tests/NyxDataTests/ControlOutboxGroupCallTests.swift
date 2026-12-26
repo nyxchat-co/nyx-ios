@@ -89,19 +89,27 @@ struct ControlOutboxGroupCallTests {
   }
 
   @Test(
-    "each member whose start the mediator took is rung, with the call, our group DID and the queue time"
+    "each member whose start the mediator took is rung, with the call, our group DID and the queue time, and the rings hear of the end once it is queued"
   )
   func takenStartRingsItsMember() async throws {
     let rung = OSAllocatedUnfairLock<[String]>(initialState: [])
-    repository.setGroupStartRings { groupId, callId, ourRoot, recipient, queuedAt in
-      rung.withLock { $0.append("\(groupId)|\(callId)|\(ourRoot)|\(recipient)|\(queuedAt)") }
-    }
+    let ended = OSAllocatedUnfairLock<[String]>(initialState: [])
+    repository.setGroupStartRings(
+      .init(
+        started: { groupId, callId, ourRoot, recipient, queuedAt in
+          rung.withLock { $0.append("\(groupId)|\(callId)|\(ourRoot)|\(recipient)|\(queuedAt)") }
+        }, ended: { callId in ended.withLock { $0.append(callId) } }))
     try await repository.oweGroupCallStart(start)
 
     _ = try await repository.flush()
 
     let ring = { (did: String) in "g1|\(Self.callId)|\(Self.groupMe)|\(did)|\(Self.now)" }
     #expect(rung.withLock { $0 }.sorted() == [ring(Self.ana), ring(Self.ben)])
+    #expect(ended.withLock { $0.isEmpty })
+
+    try await repository.oweGroupCallEnd(groupId: "g1", callId: Self.callId)
+
+    #expect(ended.withLock { $0 } == [Self.callId])
   }
 
   @Test(

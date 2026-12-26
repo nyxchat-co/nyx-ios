@@ -100,7 +100,7 @@ extension AppContainer {
       ) { _ in
         // The report to CallKit must finish before the process suspends.
         let task = BackgroundTask()
-        MainActor.assumeIsolated { task.begin(UIApplication.shared) }
+        MainActor.assumeIsolated { task.begin(named: "call-report") }
         Task {
           await controller.appDidEnterBackground()
           await MainActor.run { task.end() }
@@ -337,12 +337,23 @@ struct SessionCallStoreAdapter: CallStore {
   func prune() async throws { try await store().prune() }
 }
 
+/// Runs `work` on when the app goes behind meanwhile, in the time the system gives.
+func withBackgroundTime(named name: String, _ work: () async -> Void) async {
+  let task = await MainActor.run {
+    let task = BackgroundTask()
+    task.begin(named: name)
+    return task
+  }
+  await work()
+  await task.end()
+}
+
 /// A `UIApplication` background task, ended once: by the work or by the system's expiry.
 @MainActor private final class BackgroundTask {
   private var id = UIBackgroundTaskIdentifier.invalid
 
-  func begin(_ app: UIApplication) {
-    id = app.beginBackgroundTask(withName: "call-report") { [self] in end() }
+  func begin(named name: String) {
+    id = UIApplication.shared.beginBackgroundTask(withName: name) { [self] in end() }
   }
 
   func end() {
