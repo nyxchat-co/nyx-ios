@@ -170,8 +170,8 @@ public final class GroupCallGate: Sendable {
 
   /// How many are in the room of `secret` now (`POST /gcall/peek`), on the route a join takes, in
   /// at most `peekBudget`: a request still open then is cancelled and the answer is unknown. Only
-  /// a whole `{"n": k}` is a count: a 404 is unknown, since a gone room answers as a bad proof does,
-  /// and so does a mediator without the route; anything else is unknown too, with its `Retry-After`.
+  /// a whole `{"n": k}` is a count: anything else is unknown, with its `Retry-After`, and says so when
+  /// the mediator itself does not know the room.
   public func peek(secret: GroupCallSecret, viaTor: Bool) async -> GroupCallPeek {
     hold(secret: secret)
     defer { release(secret: secret) }
@@ -194,6 +194,8 @@ public final class GroupCallGate: Sendable {
         isolation: Self.isolationKey(of: secret))
       switch reply.status {
       case 200: return GroupCallPeek(count: GroupCallPeek.count(in: reply.body))
+      case 404 where GroupCallPeek.isNotFound(reply.body):
+        return GroupCallPeek(count: nil, notFound: true)
       default:
         return GroupCallPeek(count: nil, retryAfterMs: reply.retryAfter.map { Int64($0) * 1_000 })
       }
@@ -237,14 +239,24 @@ public final class GroupCallGate: Sendable {
 }
 
 /// What a peek of a room found: how many are in it (0 for a room that is empty or gone), or nil when
-/// that is unknown, and how long the server asked to wait before the next one.
+/// that is unknown, and how long the server asked to wait before the next one. `notFound` marks the
+/// unknown one of a room the mediator has no record of, which a gone room and a lost record share.
 public struct GroupCallPeek: Sendable, Equatable {
   public let count: Int?
   public let retryAfterMs: Int64?
+  public let notFound: Bool
 
-  public init(count: Int?, retryAfterMs: Int64? = nil) {
+  public init(count: Int?, retryAfterMs: Int64? = nil, notFound: Bool = false) {
     self.count = count
     self.retryAfterMs = retryAfterMs
+    self.notFound = notFound
+  }
+
+  /// Whether a 404 is the mediator's own word on the room, and not that of a proxy or of a server
+  /// without the route.
+  static func isNotFound(_ body: Data) -> Bool {
+    let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    return object?["error"] as? String == "not_found"
   }
 
   /// The count of a peek's answer, or nil for anything that is not `{"n": <count>}` with a

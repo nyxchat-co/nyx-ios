@@ -12,9 +12,12 @@ import os
 struct GroupCallRingWatchTests {
   struct Row: Sendable, CustomTestStringConvertible {
     let testDescription: String
+    var before: GroupCallPeek?
     let answer: GroupCallPeek
     let step: GroupCallRingWatch.Step
   }
+
+  private static let notFound = GroupCallPeek(count: nil, notFound: true)
 
   static let rows = [
     Row(
@@ -31,11 +34,26 @@ struct GroupCallRingWatchTests {
     Row(
       testDescription: "a short Retry-After does not shorten the period",
       answer: GroupCallPeek(count: nil, retryAfterMs: 1_000), step: .peekAgain(afterMs: 5_000)),
+    Row(testDescription: "not_found", answer: notFound, step: .peekAgain(afterMs: 2_000)),
+    Row(
+      testDescription: "not_found, then not_found 2 s later", before: notFound, answer: notFound,
+      step: .stop),
+    Row(
+      testDescription: "not_found, then {n: 1}", before: notFound, answer: GroupCallPeek(count: 1),
+      step: .peekAgain(afterMs: 5_000)),
+    Row(
+      testDescription: "not_found, then timeout", before: notFound,
+      answer: GroupCallPeek(count: nil), step: .peekAgain(afterMs: 5_000)),
+    Row(
+      testDescription: "bare 404 twice", before: GroupCallPeek(count: nil),
+      answer: GroupCallPeek(count: nil), step: .peekAgain(afterMs: 5_000)),
   ]
 
   @Test("the watch's next step after an answer", arguments: rows)
   func steps(row: Row) {
-    #expect(GroupCallRingWatch.next(after: row.answer, periodMs: 5_000) == row.step)
+    var watch = GroupCallRingWatch()
+    if let before = row.before { _ = watch.next(after: before, periodMs: 5_000) }
+    #expect(watch.next(after: row.answer, periodMs: 5_000) == row.step)
   }
 
   @Test("no peek comes sooner than 4 s or later than 6 s")
@@ -107,6 +125,7 @@ struct GroupCallRingWatchModelTests {
     let testDescription: String
     let ageMs: Int64
     let count: Int?
+    var notFound = false
     var answersAfter: Duration = .zero
     let rings: Bool
     let peeks: Int
@@ -118,6 +137,9 @@ struct GroupCallRingWatchModelTests {
     StartRow(testDescription: "people in the room", ageMs: 2_000, count: 2, rings: true, peeks: 1),
     StartRow(testDescription: "an unknown answer", ageMs: 2_000, count: nil, rings: true, peeks: 1),
     StartRow(
+      testDescription: "late start, one not_found", ageMs: 2_000, count: nil, notFound: true,
+      rings: false, peeks: 1),
+    StartRow(
       testDescription: "no answer in time", ageMs: 2_000, count: 0, answersAfter: .seconds(60),
       rings: true, peeks: 1),
   ]
@@ -126,7 +148,7 @@ struct GroupCallRingWatchModelTests {
     "a start that waited 2 s is peeked first, and rings unless its room is found empty",
     arguments: starts)
   func queuedStart(row: StartRow) async {
-    let peeks = PeekScript([], then: GroupCallPeek(count: row.count))
+    let peeks = PeekScript([], then: GroupCallPeek(count: row.count, notFound: row.notFound))
     let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let model = GroupCallRingModel(
       incoming: { stream }, facade: IdleFacade(), answers: .over(IdleFacade()),

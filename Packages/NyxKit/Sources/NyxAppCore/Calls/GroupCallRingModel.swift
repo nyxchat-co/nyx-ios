@@ -44,9 +44,10 @@ public struct GroupCallRingSystem: Sendable {
 
 /// When a ringing call asks the room whether anybody is still in it (`docs/protocols/group-calls.md`,
 /// "Who is notified"). The first peek comes 4 to 6 s after the ring starts and then one every 4 to
-/// 6 s; an empty room takes the ring down, and an answer that is not a count keeps it, waiting at
-/// least as long as the server asked. The 45 s the ring lasts anyway is the model's, not the watch's.
-enum GroupCallRingWatch {
+/// 6 s; an empty room takes the ring down, and so does one the mediator does not know when asked
+/// twice in a row. Any other answer that is not a count keeps it, waiting at least as long as the
+/// server asked. The 45 s the ring lasts anyway is the model's, not the watch's.
+struct GroupCallRingWatch {
   enum Step: Equatable {
     case stop
     case peekAgain(afterMs: Int64)
@@ -54,6 +55,9 @@ enum GroupCallRingWatch {
 
   static let peekMinMs: Int64 = 4_000
   static let peekMaxMs: Int64 = 6_000
+  static let notFoundAgainMs: Int64 = 2_000
+
+  private var wasNotFound = false
 
   static func period() -> Int64 { Int64.random(in: peekMinMs...peekMaxMs) }
 
@@ -62,8 +66,10 @@ enum GroupCallRingWatch {
     now - receivedAt >= CallConstants.offerHoldMinAgeMs
   }
 
-  static func next(after answer: GroupCallPeek, periodMs: Int64) -> Step {
-    if answer.count == 0 { return .stop }
+  mutating func next(after answer: GroupCallPeek, periodMs: Int64) -> Step {
+    if answer.count == 0 || (answer.notFound && wasNotFound) { return .stop }
+    wasNotFound = answer.notFound
+    if answer.notFound { return .peekAgain(afterMs: Self.notFoundAgainMs) }
     return .peekAgain(afterMs: max(periodMs, answer.retryAfterMs ?? 0))
   }
 
@@ -72,11 +78,12 @@ enum GroupCallRingWatch {
     _ call: GroupCall, peek: @Sendable (GroupCall) async -> GroupCallPeek,
     periodMs: @Sendable () -> Int64
   ) async -> Bool {
+    var watch = GroupCallRingWatch()
     var wait = periodMs()
     while !Task.isCancelled {
       try? await Task.sleep(for: .milliseconds(wait))
       guard !Task.isCancelled else { return false }
-      let step = next(after: await peek(call), periodMs: periodMs())
+      let step = watch.next(after: await peek(call), periodMs: periodMs())
       guard !Task.isCancelled else { return false }
       switch step {
       case .stop: return true
@@ -272,12 +279,13 @@ public final class GroupCallRingModel {
     }
   }
 
-  /// Whether one peek finds the room of `call` empty; no answer within `offerHoldMs` says nothing.
+  /// Whether one peek finds the room of `call` empty or unknown to the mediator; no answer within
+  /// `offerHoldMs` says nothing.
   private func roomIsEmpty(_ call: GroupCall) async -> Bool {
     let answer = try? await withTimeoutOrNil(
       .milliseconds(CallConstants.offerHoldMs), clock: ContinuousClock()
     ) { [peek] in await peek(call) }
-    return answer?.count == 0
+    return answer?.count == 0 || answer?.notFound == true
   }
 
   /// Peeks the ringing call's room on its circuit, held while the watch runs.

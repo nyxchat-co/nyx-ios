@@ -147,11 +147,19 @@ struct GroupCallGateTests {
   }
 
   @Test(
-    "a peek is a count only from a whole answer; a 404 or anything else is unknown, with its wait",
+    "a peek is a count only from a whole answer; anything else is unknown, with its wait",
     arguments: [
       (GroupCallJoinReply(status: 200, body: Data(#"{"n":2}"#.utf8)), GroupCallPeek(count: 2)),
       (GroupCallJoinReply(status: 200, body: Data(#"{"n":-1}"#.utf8)), GroupCallPeek(count: nil)),
       (GroupCallJoinReply(status: 404, body: Data()), GroupCallPeek(count: nil)),
+      (
+        GroupCallJoinReply(status: 404, body: Data(#"{"error":"not_found"}"#.utf8)),
+        GroupCallPeek(count: nil, notFound: true)
+      ),
+      (
+        GroupCallJoinReply(status: 503, body: Data(#"{"error":"not_found"}"#.utf8)),
+        GroupCallPeek(count: nil)
+      ),
       (
         GroupCallJoinReply(status: 503, body: Data(), retryAfter: 30),
         GroupCallPeek(count: nil, retryAfterMs: 30_000)

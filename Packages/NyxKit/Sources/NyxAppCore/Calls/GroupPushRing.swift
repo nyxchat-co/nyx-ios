@@ -221,6 +221,7 @@ actor GroupPushRing {
   private func watchRing(_ call: GroupCall) async {
     let until = call.startedAt + GroupCallLimits.ringMaxAgeMs
     var peekAt = ports.nowMs() + ports.watchPeriodMs()
+    var room = GroupCallRingWatch()
     var reason = CallSystemEndReason.unanswered
     while !Task.isCancelled, ports.nowMs() < until {
       if await ports.call(call.callId)?.isLive == false {
@@ -228,7 +229,7 @@ actor GroupPushRing {
         break
       }
       if ports.nowMs() >= peekAt {
-        let step = GroupCallRingWatch.next(
+        let step = room.next(
           after: await ports.peek(call), periodMs: ports.watchPeriodMs())
         guard case .peekAgain(let afterMs) = step else {
           reason = .remoteEnded
