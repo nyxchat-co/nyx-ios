@@ -45,6 +45,20 @@ struct SubscriptionStatusTests {
     #expect(status.tier == expected)
   }
 
+  @Test(
+    "the free note of the code screen shows only for an account known to be free",
+    arguments: [
+      (SubscriptionStatus(enforced: true, tier: .free), true),
+      (SubscriptionStatus(enforced: true, tier: .ended, plan: .monthly), true),
+      (SubscriptionStatus(enforced: true, tier: .active, plan: .monthly), false),
+      (SubscriptionStatus(enforced: true, tier: .free, plan: .activation), false),
+      (SubscriptionStatus(enforced: false, tier: .free), false),
+      (SubscriptionStatus(enforced: true, tier: .free, isLinked: true), false),
+    ])
+  func knownFree(status: SubscriptionStatus, shown: Bool) {
+    #expect(status.isKnownFree == shown)
+  }
+
   @Test("a store plan or tokens left stay active with no batch kept")
   func planBeatsBatch() {
     #expect(resolve(plan: .monthly).tier == .active)

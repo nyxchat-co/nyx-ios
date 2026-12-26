@@ -31,7 +31,9 @@ struct QrGenerateFixture {
   /// The names of the contacts a scan of this device's code verified, as the shell announces them.
 
   /// A view model over the fakes, not yet on screen.
-  func makeViewModel() -> QrGenerateViewModel {
+  func makeViewModel(knownFree: @escaping @Sendable () async -> Bool = { false })
+    -> QrGenerateViewModel
+  {
     QrGenerateViewModel(
       generateInviteQrCodeWithRetryUseCase: generateInviteQrCode,
       getUserProfileUseCase: getUserProfile,
@@ -41,6 +43,7 @@ struct QrGenerateFixture {
       markInviteExportedUseCase: MarkInviteExportedUseCase(inviteRepository: invites),
       createInviteCodeUseCase: CreateInviteCodeUseCase(inviteRepository: invites),
       revokeInviteCodeUseCase: RevokeInviteCodeUseCase(inviteRepository: invites),
+      knownFree: knownFree,
       globalErrorHandler: errorHandler
     )
   }
@@ -342,5 +345,13 @@ struct QrGenerateViewModelTests {
     #expect(state.shouldShowQrCode)
     state.isLoading = true
     #expect(!state.shouldShowQrCode)
+  }
+
+  @Test("the free note waits for the account's own state, and is off while it is unknown")
+  func freeNote() async {
+    let fixture = QrGenerateFixture()
+
+    #expect(await fixture.makeViewModel().isKnownFree() == false)
+    #expect(await fixture.makeViewModel(knownFree: { true }).isKnownFree())
   }
 }

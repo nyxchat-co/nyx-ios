@@ -32,6 +32,9 @@ public struct SubscriptionScreen: View {
         Text(SubscriptionCopy.reason(state.status?.isLinked == true ? .linked : viewModel.reason))
           .settingsTextStyle(NyxTypography.bodyLarge)
           .foregroundStyle(theme.colorScheme.onBackground)
+        if viewModel.reason == .contact, state.status?.isLinked != true {
+          note(L10n.string(.paywallReasonContactNote), NyxTypography.bodyMedium, alpha: 1)
+        }
         if let notice = state.notice, !viewModel.showsStoreUnavailableCard {
           note(SubscriptionCopy.notice(notice), NyxTypography.bodyMedium, alpha: 0.75)
         }
