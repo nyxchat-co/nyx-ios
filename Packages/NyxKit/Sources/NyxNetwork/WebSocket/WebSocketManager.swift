@@ -494,6 +494,12 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     }
   }
 
+  /// The steps of the queue once an authenticated connection has nothing left in the inbound
+  /// stages, nil before. While it stays the same, the queue has nothing more to bring.
+  public var idleQueueSteps: Int? {
+    isConnected && inboundBacklog == 0 ? queueProgress.steps : nil
+  }
+
   /// The frames and characters the inbound stages hold now.
   var inboundHeld: (frames: Int, chars: Int) { inboundBudget.held }
 

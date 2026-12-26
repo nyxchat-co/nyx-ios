@@ -19,19 +19,22 @@ final class GroupRingClaims: Sendable {
 /// The ring of a group call that a VoIP push woke the phone for (`docs/protocols/group-calls.md`,
 /// "Ring wake"). PushKit made the phone report a generic call before the app could read anything,
 /// and the one-to-one controller rings it. A `gcall-ring` off the call lane takes that call over,
-/// waits up to `startWaitMs` for the call's start, then rings it as "Group call" or ends it at once
-/// (`GroupPushRingVerdict`). What the person does with the call during that wait is kept and
-/// carried out after it. Answer hands the system call to `GroupCallAnswer`, which joins under it,
-/// and Decline only stops this phone; the ring stops on the call's end, when the room is found
-/// empty (`GroupCallRingWatch`), when the app locks, and once the ring is 45 s old. A park of the
-/// session is no lock: the ring holds the session open and goes on. A call the
-/// person answered while the app was locked is handed over as soon as the start is read, however
-/// long the PIN took.
+/// waits for the call's start (`start(of:sentAt:)`), then rings it as "Group call" or ends it at
+/// once (`GroupPushRingVerdict`). What the person does with the call during that wait is kept and
+/// carried out after it, and one who answered is told when the call cannot be joined. Answer hands
+/// the system call to `GroupCallAnswer`, which joins under it, and Decline only stops this phone;
+/// the ring stops on the call's end, when the room is found empty (`GroupCallRingWatch`), when the
+/// app locks, and once the ring is 45 s old. A park of the session is no lock: the ring holds the
+/// session open and goes on. A call the person answered while the app was locked is handed over as
+/// soon as the start is read, however long the PIN took.
 actor GroupPushRing {
   struct Ports: Sendable {
     /// The controller's generic ring, handed over.
     let takeRing: @Sendable () async -> CallController.GenericRing?
     let call: @Sendable (String) async -> GroupCall?
+    /// The steps of the mediator's queue while nothing of it is being worked on, nil while
+    /// something is or with no authenticated connection (`WebSocketManager.idleQueueSteps`).
+    let queueSteps: @Sendable () -> Int?
     /// Whether the group's chat is muted or hidden, and how many members it has, us included.
     let chat: @Sendable (String) async -> (silenced: Bool, members: Int)?
     /// The root group DID of a member's DID, which a linked device rings or starts from.
@@ -44,6 +47,8 @@ actor GroupPushRing {
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
     /// Hands an answered call over with its system call, which this ring never ends after it.
     let answered: @Sendable (String, UUID) async -> Void
+    /// Tells the person why the call they answered is not joined.
+    let failed: @Sendable (GroupCallFailure) -> Void
     let notify: @Sendable (NotificationKind) -> Void
     /// Takes back a "New message" that a wake of the start put beside its ring.
     let clearStray: @Sendable () async -> Void
@@ -64,6 +69,7 @@ actor GroupPushRing {
     var ended = false
   }
 
+  /// How long the start is waited for once the mediator's queue is drained.
   static let startWaitMs: Int64 = 10_000
   private static let pollMs: Int64 = 250
 
@@ -100,7 +106,7 @@ actor GroupPushRing {
       await refuse(generic.uuid, GroupPushRingVerdict.end(.silenced))
       return
     }
-    let call = await start(of: delivery.callId)
+    let call = await start(of: delivery.callId, sentAt: sentAt)
     let chat = await ports.chat(delivery.groupId)
     let ringer = await ports.rootOf(delivery.from)
     var starter: String?
@@ -113,7 +119,7 @@ actor GroupPushRing {
         ringAgeMs: ports.monotonicMs() - sentAt, answered: pending?.answered == true))
     guard verdict == .ring, let call, ports.claims.claim(call.callId) else {
       let isDeclined = pending?.ended == true
-      await refuse(generic.uuid, verdict)
+      await refuse(generic.uuid, verdict, isOver: call?.isLive == false)
       // The start left its notice to the ring
       if let call, [.end(.busy), .end(.tooOld)].contains(verdict),
         ports.claims.claim(call.callId), !isDeclined
@@ -185,7 +191,7 @@ actor GroupPushRing {
   func appLocked() async {
     if let pending, !pending.ended {
       self.pending = nil
-      await ports.end(pending.uuid, .remoteEnded)
+      await ports.end(pending.uuid, pending.answered ? .failed : .remoteEnded)
     }
     if let uuid = ringing?.uuid {
       stop()
@@ -201,20 +207,38 @@ actor GroupPushRing {
     ports.holdSession(holds)
   }
 
-  private func refuse(_ uuid: UUID, _ verdict: GroupPushRingVerdict) async {
+  /// `isOver` says that the end of the call was read. Without it the call may well be on, so a
+  /// person who answered is not told that it ended.
+  private func refuse(
+    _ uuid: UUID, _ verdict: GroupPushRingVerdict, isOver: Bool = false
+  ) async {
     log.info("A group ring ended at once: \(String(describing: verdict))")
     let taken = pending
     pending = nil
     guard let taken, taken.uuid == uuid, !taken.ended else { return }
-    await ports.end(uuid, .remoteEnded)
+    let isUnexplained = taken.answered && !isOver
+    await ports.end(uuid, isUnexplained ? .failed : .remoteEnded)
+    if isUnexplained { ports.failed(.unavailable) }
   }
 
-  /// The start of `callId` once the session holds it, or nil after `startWaitMs`.
-  private func start(of callId: String) async -> GroupCall? {
-    let deadline = ports.monotonicMs() + Self.startWaitMs
+  /// The start of `callId` once the session holds it. The ring overtakes the mediator's queue and
+  /// the start is the newest message in it, so the `startWaitMs` for it run only while the queue
+  /// has nothing more to bring. The whole wait lasts as long as a ring at most: 45 s from its
+  /// sending, or from here once the person answered.
+  private func start(of callId: String, sentAt: Int64) async -> GroupCall? {
+    let begunAt = ports.monotonicMs()
+    var idleSince = begunAt
+    var steps: Int?
     while true {
       if let call = await ports.call(callId) { return call }
-      if ports.monotonicMs() >= deadline { return nil }
+      let now = ports.monotonicMs()
+      let current = ports.queueSteps()
+      if current == nil || current != steps { idleSince = now }
+      steps = current
+      let ringsFrom = pending?.answered == true ? begunAt : sentAt
+      if now >= min(idleSince + Self.startWaitMs, ringsFrom + GroupCallLimits.ringMaxAgeMs) {
+        return nil
+      }
       try? await Task.sleep(for: .milliseconds(Self.pollMs))
     }
   }
