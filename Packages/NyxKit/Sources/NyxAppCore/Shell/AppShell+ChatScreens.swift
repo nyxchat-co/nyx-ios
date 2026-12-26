@@ -478,6 +478,7 @@ extension AppShell {
           inviteRepository: session.inviteRepository),
         mailboxMode: { [anonymity = app.maximumAnonymity] in anonymity.isOn },
         knownFree: { [subscription = app.subscription] in await subscription.status().isKnownFree },
+        knownFreeChanges: { [subscription = app.subscription] in subscription.changes() },
         globalErrorHandler: app.errorHandler)
     }
   }

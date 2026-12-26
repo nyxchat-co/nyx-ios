@@ -117,7 +117,12 @@ public struct QrGenerateSection: View {
     .scrollBounceBehavior(.basedOnSize)
     .maxScreenBrightness()
     .onAppear { viewModel.onAppear() }
-    .task { knownFree = await viewModel.isKnownFree() }
+    .task {
+      knownFree = await viewModel.isKnownFree()
+      for await _ in viewModel.subscriptionChanges() {
+        knownFree = await viewModel.isKnownFree()
+      }
+    }
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)
     ) { _ in viewModel.onScreenshotTaken() }
