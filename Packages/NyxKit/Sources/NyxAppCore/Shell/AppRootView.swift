@@ -32,9 +32,19 @@ public struct AppRootView: View {
       initialValue: AppearanceViewModel(store: shell.container.themeModeStore))
   }
 
-  /// Whether the app is blurred: while a security warning shows over it, whatever its risk.
-  static func isBlurredBehind(warning: DeviceIntegrity?) -> Bool {
-    warning != nil
+  /// What of the root is blurred behind the modal that is in front.
+  enum Blurred {
+    case nothing
+    /// The app without the call screens, which are above the security warning.
+    case app
+    case appAndCalls
+  }
+
+  /// The IP question of a group ring opens over everything, a security warning of any risk over
+  /// the app only.
+  static func blurred(warning: DeviceIntegrity?, askingAbout callId: String?) -> Blurred {
+    if callId != nil { return .appAndCalls }
+    return warning == nil ? .nothing : .app
   }
 
   /// The content reads the palette from its environment, so the theme is applied above it. The
@@ -166,6 +176,8 @@ private struct AppRootContent: View {
   }
 
   var body: some View {
+    let blurred = AppRootView.blurred(
+      warning: shell.securityWarning.warningToShow, askingAbout: groupRing.ipWarningCallId)
     VStack(spacing: 0) {
       AppBannerView(viewModel: shell.banner)
       // A phone whose account moved to another one is blocked until it is erased (close 4001)
@@ -199,8 +211,7 @@ private struct AppRootContent: View {
     }
     // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
     // dims it.
-    .modalBlur(AppRootView.isBlurredBehind(warning: shell.securityWarning.warningToShow))
-    .background(theme.colorScheme.background.color.ignoresSafeArea())
+    .modalBlur(blurred == .app)
     .overlay {
       if let warning = shell.securityWarning.warningToShow {
         SecurityWarningDialog(
@@ -238,6 +249,8 @@ private struct AppRootContent: View {
         Task { await groupRing.join() }
       }
     }
+    .modalBlur(blurred == .appAndCalls)
+    .background(theme.colorScheme.background.color.ignoresSafeArea())
     .overlay {
       if let callId = groupRing.ipWarningCallId {
         GroupConfirmationModal(

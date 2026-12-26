@@ -191,6 +191,9 @@ public final class CallScreenModel {
     }
   }
 
+  /// Whether the IP warning of the ringing or the waiting call is open.
+  var showsIpWarning: Bool { pendingMailboxAnswer != nil || pendingWaitingWarning != nil }
+
   func confirmMailboxAnswer() {
     guard let media = pendingMailboxAnswer else { return }
     let callID = pendingAnswerCallID
@@ -368,15 +371,18 @@ struct CallScreen: View {
         endPoint: .bottom
       )
       .ignoresSafeArea()
-      VStack(spacing: 0) {
-        if let waiting = state.waiting { waitingStrip(waiting) }
-        if showsVideo(state) {
-          videoLayout(state)
-        } else {
-          audioLayout(state)
+      ZStack {
+        VStack(spacing: 0) {
+          if let waiting = state.waiting { waitingStrip(waiting) }
+          if showsVideo(state) {
+            videoLayout(state)
+          } else {
+            audioLayout(state)
+          }
         }
+        if state.phase == .unlocking || model.isWaitingPinPending { pin() }
       }
-      if state.phase == .unlocking || model.isWaitingPinPending { pin() }
+      .modalBlur(model.showsIpWarning)
       if model.pendingMailboxAnswer != nil {
         GroupConfirmationModal(
           texts: .callIpAnswer, onConfirm: model.confirmMailboxAnswer,
