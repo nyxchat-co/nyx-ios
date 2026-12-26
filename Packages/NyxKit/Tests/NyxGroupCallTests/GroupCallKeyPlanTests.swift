@@ -234,13 +234,13 @@ import Testing
   }
 
   @Test(
-    "a joiner whose proof came first is asked for its key only when that has not come",
-    arguments: [(true, []), (false, [Plan.Effect.sendNeed(to: "x")])])
-  func proofBeforeAJoin(broughtKey: Bool, effects: [Plan.Effect]) {
+    "a joiner whose proof came first is sent a need, which proves us to it, and then the welcome",
+    arguments: [true, false])
+  func proofBeforeAJoin(broughtKey: Bool) {
     var plan = Plan()
     _ = plan.handle(.proved("x", member: "mx", now: 0))
     if broughtKey { _ = plan.handle(.keyReceived(from: "x")) }
-    #expect(plan.handle(.peerJoined("x", member: "mx", now: 10)) == effects)
+    #expect(plan.handle(.peerJoined("x", member: "mx", now: 10)) == [.sendNeed(to: "x")])
     #expect(plan.handle(.tick(now: 510)) == [.ratchetAndSend(to: ["x"], index: 0)])
   }
 

@@ -145,7 +145,6 @@ struct GroupCallKeyPlan: Sendable {
       let allowed = mayBlindSend(&peer)
       peers[pid] = peer
       if peer.proven { queueWelcome(pid, now: now) }
-      if peer.hasKey { return [] }
       return [allowed ? .sendNeed(to: pid) : .cover(to: [pid])]
     case .peerLeft(let pid, let now):
       parked[pid] = nil
