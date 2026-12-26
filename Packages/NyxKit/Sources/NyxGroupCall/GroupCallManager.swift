@@ -94,7 +94,7 @@ public actor GroupCallManager {
     var startAnnounced = false
     /// The room told who is in it, so `remoteCount` counts.
     var knowsWhoIsIn = false
-    /// The group was told that the call is over.
+    /// The group was told that the call is over, and nobody has proved themself since.
     var isOver = false
     /// It was left because no member proved themself, which says nothing to the group.
     var isUnproven = false
@@ -499,6 +499,7 @@ public actor GroupCallManager {
 
   private func provenChanged(_ proven: [String: String], of id: UUID) async {
     guard let run = latest(id) else { return }
+    if proven.count > run.provenCount { run.isOver = false }
     run.provenCount = proven.count
     if !proven.isEmpty {
       run.hasMet = true

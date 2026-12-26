@@ -571,6 +571,12 @@ struct GroupCallManagerTests {
       ToldOver(testDescription: "another call", steps: [alone, .told("other")], leaves: false),
       ToldOver(testDescription: "someone not proven yet", steps: [anaCame, end], leaves: false),
       ToldOver(
+        testDescription: "someone not proven yet, who then leaves",
+        steps: [anaCame, end, .media([.peers([])])], leaves: true),
+      ToldOver(
+        testDescription: "someone who proves after it and leaves",
+        steps: [anaCame, end, .anaProves, .media([.peerLeft(ana), .peers([])])], leaves: false),
+      ToldOver(
         testDescription: "someone not on the roster", steps: [.media([.peers([stranger])]), end],
         leaves: false),
       ToldOver(
