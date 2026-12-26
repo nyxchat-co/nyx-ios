@@ -28,16 +28,23 @@ struct GroupPushRingTests {
     var all: [String] { lines.withLock { $0 } }
   }
 
-  private static let start = GroupCall(
-    callId: callId, groupId: "g1", starterDid: member,
-    secret: GroupCallSecret(bytes: Data(repeating: 7, count: 32)), video: false,
-    startedAt: now - 2_000, endedAt: nil, own: false)
+  private static let start = call(endedAt: nil)
 
+  private static func call(endedAt: Int64?) -> GroupCall {
+    GroupCall(
+      callId: callId, groupId: "g1", starterDid: member,
+      secret: GroupCallSecret(bytes: Data(repeating: 7, count: 32)), video: false,
+      startedAt: now - 2_000, endedAt: endedAt, own: false)
+  }
+
+  /// The start is there from `startAt` on the clock of the ring, never when nil. `stepMs` is how far
+  /// each reading moves that clock, and `lane` what the mediator's queue says at a time on it.
   /// `onWait` runs once, at the first look for the start, as a person acting on the call while the
   /// app waits for it.
   private func ring(
     generic: CallController.GenericRing? = .init(uuid: uuid, answered: false),
-    call: GroupCall? = start, muted: Bool = false, busy: Bool = false,
+    call: GroupCall = start, startAt: Int64? = 0, muted: Bool = false, busy: Bool = false,
+    stepMs: Int64 = 0, lane: @escaping @Sendable (Int64) -> Int? = { _ in 1 },
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
     claims: GroupRingClaims = GroupRingClaims(),
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil,
@@ -61,8 +68,9 @@ struct GroupPushRingTests {
             waited.withLock { $0 = true }
             await onWait(push)
           }
-          return call
+          return startAt.map { $0 <= clock.withLock { $0 } } == true ? call : nil
         },
+        queueSteps: { lane(clock.withLock { $0 }) },
         chat: { _ in (muted, 3) },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
         busy: { busy }, claims: claims,
@@ -74,15 +82,15 @@ struct GroupPushRingTests {
         answered: { callId, uuid in
           record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
         },
+        failed: { record.add("failed \($0)") },
         notify: { record.add("notify \($0)") }, clearStray: { record.add("clear") },
         peek: { _ in peek },
         holdRoute: { _ in record.holds.withLock { $0 += 1 } },
         releaseRoute: { _ in record.holds.withLock { $0 -= 1 } },
         holdSession: { held in record.sessionHolds.withLock { $0 += held ? 1 : -1 } },
-        // With no start every reading is past the wait for it, so it is not waited for
         monotonicMs: {
           clock.withLock { now in
-            defer { if call == nil { now += GroupPushRing.startWaitMs } }
+            defer { now += stepMs }
             return now
           }
         },
@@ -161,15 +169,77 @@ struct GroupPushRingTests {
     await push.systemEvent(.end(Self.uuid))
   }
 
+  /// How a ring that comes to nothing ends.
+  struct Refusal: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var answered = false
+    var muted = false
+    var startAt: Int64? = 0
+    var isOver = false
+    let lines: [String]
+  }
+
   @Test(
-    "a refused ring ends the reported call at once as ended by the caller, unrung",
-    arguments: [(true, Self.start), (false, nil)] as [(Bool, GroupCall?)])
-  func refusedEnds(muted: Bool, call: GroupCall?) async {
+    "a refused ring ends unrung, and says that the call ended only when its end was read",
+    arguments: [
+      Refusal(testDescription: "a muted chat", muted: true, lines: ["end true remoteEnded"]),
+      Refusal(testDescription: "no start", startAt: nil, lines: ["end true remoteEnded"]),
+      Refusal(
+        testDescription: "answered, no start", answered: true, startAt: nil,
+        lines: ["end true failed", "failed unavailable"]),
+      Refusal(
+        testDescription: "answered, the end was read", answered: true, isOver: true,
+        lines: ["end true remoteEnded"]),
+    ])
+  func refusedEnds(_ refusal: Refusal) async {
     let record = Record()
 
-    await ring(call: call, muted: muted, record: record).received(delivery)
+    await ring(
+      generic: .init(uuid: Self.uuid, answered: refusal.answered),
+      call: Self.call(endedAt: refusal.isOver ? Self.now : nil),
+      startAt: refusal.startAt, muted: refusal.muted, stepMs: GroupPushRing.startWaitMs,
+      record: record
+    ).received(delivery)
 
-    #expect(record.all == ["end true remoteEnded"])
+    #expect(record.all == refusal.lines)
+  }
+
+  /// The wait for a start, with what the mediator's queue says at each time of it.
+  struct StartWait: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var answered = true
+    let startAt: Int64
+    let lane: @Sendable (Int64) -> Int?
+    let isFound: Bool
+  }
+
+  @Test(
+    "the start is waited for while the queue still comes, for at most 45 s",
+    arguments: [
+      StartWait(
+        testDescription: "a backlog", startAt: 35_000, lane: { Int(min($0, 30_000)) },
+        isFound: true),
+      StartWait(
+        testDescription: "a late connection", startAt: 30_000, lane: { $0 < 25_000 ? nil : 1 },
+        isFound: true),
+      StartWait(
+        testDescription: "a drained queue", startAt: 25_000, lane: { _ in 1 }, isFound: false),
+      StartWait(
+        testDescription: "a queue without end", startAt: 55_000, lane: { Int($0) }, isFound: false),
+      StartWait(
+        testDescription: "a ring nobody answered", answered: false, startAt: 50_000,
+        lane: { Int($0) }, isFound: false),
+    ])
+  func waitsForTheStart(_ wait: StartWait) async {
+    let record = Record()
+
+    await ring(
+      generic: .init(uuid: Self.uuid, answered: wait.answered), startAt: wait.startAt,
+      stepMs: 5_000, lane: wait.lane, record: record
+    ).received(delivery)
+
+    #expect(record.all.contains("answered true") == wait.isFound)
+    #expect(record.all.contains("failed unavailable") == (wait.answered && !wait.isFound))
   }
 
   @Test("a ring refused for another call leaves the chat's notice, unless it was declined")

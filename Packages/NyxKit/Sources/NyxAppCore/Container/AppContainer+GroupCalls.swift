@@ -110,6 +110,7 @@ extension AppContainer {
         ports: GroupPushRing.Ports(
           takeRing: { [controller = callController] in await controller.takeGenericRing() },
           call: { [unowned self] in try? await session().groupCallStore.call(callId: $0) },
+          queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           chat: { [unowned self] id in
             guard let chat = try? await session().messageRepository.getConversationById(id)
             else { return nil }
@@ -130,6 +131,7 @@ extension AppContainer {
           answered: { [answer = groupCallAnswer] callId, uuid in
             await answer.answered(callId: callId, system: uuid)
           },
+          failed: { [answer = groupCallAnswer] in answer.failures.send($0) },
           notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
           clearStray: { [unowned self] in await clearReadChatNotice() },
           peek: { [unowned self] in await groupCallManager.peek($0) },
