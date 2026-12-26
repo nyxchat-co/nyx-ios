@@ -52,6 +52,8 @@ struct SubscriptionStatusTests {
       (SubscriptionStatus(enforced: true, tier: .ended, plan: .monthly), true),
       (SubscriptionStatus(enforced: true, tier: .active, plan: .monthly), false),
       (SubscriptionStatus(enforced: true, tier: .free, plan: .activation), false),
+      (SubscriptionStatus(enforced: true, tier: .active, tokensLeft: 40, hasBatch: true), false),
+      (SubscriptionStatus(enforced: true, tier: .active, plan: .yearly, canSubscribe: false), false),
       (SubscriptionStatus(enforced: false, tier: .free), false),
       (SubscriptionStatus(enforced: true, tier: .free, isLinked: true), false),
     ])

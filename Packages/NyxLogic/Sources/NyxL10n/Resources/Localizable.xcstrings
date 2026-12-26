@@ -88820,13 +88820,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "كلاكما يستخدم Nyx مجانًا. إذا اشترك أحدكما أو بدأ الشهر المجاني، يمكنكما الدردشة. ويبقى الآخر مجانيًا."
+            "value" : "كلاكما يستخدم Nyx مجانًا. إذا اشترك أحدكما أو بدأ الشهر المجاني، يمكنكما الدردشة. ويواصل الآخر استخدامه مجانًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ihr nutzt Nyx beide kostenlos. Wenn einer von euch ein Abo abschließt oder den Gratismonat startet, könnt ihr chatten. Der andere bleibt kostenlos."
+            "value" : "Ihr nutzt Nyx beide kostenlos. Wenn einer von euch ein Abo abschließt oder den Gratismonat startet, könnt ihr chatten. Für den anderen bleibt es kostenlos."
           }
         },
         "en" : {
@@ -88856,7 +88856,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usate entrambi Nyx gratis. Se uno di voi si abbona o inizia il mese gratis, potete chattare. L’altro resta gratis."
+            "value" : "Usate entrambi Nyx gratis. Se uno di voi si abbona o inizia il mese gratis, potete chattare. Per l’altro resta gratis."
           }
         },
         "ja" : {
@@ -88886,7 +88886,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oboje koristite Nyx besplatno. Ako jedno od vas uzme pretplatu ili započne besplatan mesec, možete da ćaskate. Drugo ostaje besplatno."
+            "value" : "Oboje koristite Nyx besplatno. Ako jedno od vas uzme pretplatu ili započne besplatan mesec, možete da ćaskate. Drugom ostaje besplatno."
           }
         },
         "zh-Hans" : {

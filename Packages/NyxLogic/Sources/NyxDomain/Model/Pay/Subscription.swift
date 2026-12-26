@@ -97,6 +97,7 @@ public struct SubscriptionStatus: Sendable, Hashable {
     enforced && !isLinked && tier != .active && (plan == nil || tier == .ended)
   }
 
+  /// The purchase ended and the tokens it brought still work until the month does.
   public var endedWithinMonth: Bool { canSubscribe && tier == .active && plan?.isFromStore == true }
 
   /// The store holds a plan of ours that renews: it may be swapped for another one.
