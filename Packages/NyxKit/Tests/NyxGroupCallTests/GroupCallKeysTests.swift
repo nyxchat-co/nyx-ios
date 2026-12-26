@@ -133,13 +133,15 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(h.media.log.withLock { $0.activated } == [0])
   }
 
-  @Test func aPresentParticipantIsSentOurKeySealedForItsMember() async throws {
+  @Test func aPresentParticipantIsAskedThenSentOurKeySealedForItsMemberOnceProven() async throws {
     let h = harness()
     await h.keys.peerPresent(h.pidA)
-    let sent = try #require(h.media.log.withLock { $0.sent }.first)
-    #expect(sent.pid == h.pidA)
+    await prove(h, h.pidA, member: "did:a")
+    let sent = h.media.log.withLock { $0.sent }
+    try #require(sent.map(\.pid) == [h.pidA, h.pidA])
+    #expect(await message(sent[0], member: "did:a") == .need(call: "call", pid: ownPid))
     #expect(
-      await message(sent, member: "did:a")
+      await message(sent[1], member: "did:a")
         == .key(call: "call", pid: ownPid, index: 0, key: Data(repeating: 1, count: 32)))
   }
 
@@ -156,10 +158,12 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(Set(sent.map(\.payload.count)) == [GroupCallPacket.size])
   }
 
-  @Test func aParticipantThatIsNotOnTheRosterGetsNothing() async {
+  @Test func aParticipantThatIsNotOnTheRosterGetsOneCover() async throws {
     let h = harness()
     await h.keys.peerPresent(GroupCallPid.make(secret: secret, groupDid: "did:stranger"))
-    #expect(h.media.log.withLock { $0.sent }.isEmpty)
+    let sent = h.media.log.withLock { $0.sent }
+    #expect(sent.count == 1)
+    #expect(await message(try #require(sent.first), member: "did:stranger") == nil)
   }
 
   @Test func aReceivedKeyIsInstalledOnlyWhenCallPidAndIndexMatch() async throws {
@@ -323,17 +327,17 @@ private struct PrefixChannel: GroupCallKeyChannel {
     await h.keys.tick()
     #expect(h.media.log.withLock { $0.keys[h.pidA] } == [0: Data(repeating: 5, count: 32)])
     #expect(h.proven == [h.pidB: "did:b"])
-    #expect(h.media.log.withLock { $0.sent }.dropFirst(before).map(\.pid) == [h.pidB])
+    // The cover a pid of nobody gets
+    #expect(h.media.log.withLock { $0.sent }.dropFirst(before).map(\.pid) == [h.pidB, h.pidA])
   }
 
   @Test func aMemberAddedDuringTheCallMapsAndAPidThatWasInTheRoomBeforeIsClaimed() async throws {
     let h = harness()
     let pidNew = GroupCallPid.make(secret: secret, groupDid: "did:new")
     await h.keys.peerPresent(pidNew)
-    #expect(h.media.log.withLock { $0.sent }.isEmpty)
 
     await h.keys.membersChanged(["did:a", "did:b", "did:new"])
-    let sent = try #require(h.media.log.withLock { $0.sent }.first)
+    let sent = try #require(h.media.log.withLock { $0.sent }.last)
     #expect(sent.pid == pidNew)
     #expect(await message(sent, member: "did:new") != nil)
 
