@@ -306,6 +306,8 @@ struct GroupCallScreen: View {
 
   private static let stripTile: CGFloat = .ui(96)
 
+  private var listsPeople: Bool { showsParticipants && !model.isLocked }
+
   var body: some View {
     ZStack {
       LinearGradient(
@@ -313,29 +315,30 @@ struct GroupCallScreen: View {
         startPoint: .top, endPoint: .bottom
       )
       .ignoresSafeArea()
-      if model.state.phase == .ended {
-        Text(L10n.string(model.endedKey))
-          .nyxTextStyleInLineBox(NyxTypography.titleMedium)
-          .foregroundStyle(theme.colors.content.color)
-          .multilineTextAlignment(.center)
-          .padding(NyxDimensions.spacingLarge)
-      } else if model.isLocked {
-        VStack(spacing: 0) {
-          lockedStage
-          controls
-        }
-      } else {
-        VStack(spacing: 0) {
-          header
-          stage
-            .padding(.horizontal, NyxDimensions.spacingSmall)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-          controls
+      Group {
+        if model.state.phase == .ended {
+          Text(L10n.string(model.endedKey))
+            .nyxTextStyleInLineBox(NyxTypography.titleMedium)
+            .foregroundStyle(theme.colors.content.color)
+            .multilineTextAlignment(.center)
+            .padding(NyxDimensions.spacingLarge)
+        } else if model.isLocked {
+          VStack(spacing: 0) {
+            lockedStage
+            controls
+          }
+        } else {
+          VStack(spacing: 0) {
+            header
+            stage
+              .padding(.horizontal, NyxDimensions.spacingSmall)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            controls
+          }
         }
       }
-      if showsParticipants, !model.isLocked {
-        participantsSheet
-      }
+      .modalBlur(listsPeople)
+      if listsPeople { participantsSheet }
     }
     .task { await model.watchAudioRoute() }
     .cameraRefusedAlert(
