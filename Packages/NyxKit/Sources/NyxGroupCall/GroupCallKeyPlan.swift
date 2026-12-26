@@ -188,9 +188,9 @@ struct GroupCallKeyPlan: Sendable {
       // An unproven pid gets no key either way, and must not spend its member's blind sends. A
       // proven one is owed a key again, so the `need` repeats until one arrives.
       guard let peer = peers[pid], peer.proven else { return [] }
+      peers[pid]?.hasKey = false
       if let last = lastFailureNeed[pid], now - last < Self.needRepeatMs { return [] }
       lastFailureNeed[pid] = now
-      peers[pid]?.hasKey = false
       peers[pid]?.lastNeed = now
       return [.sendNeed(to: pid)]
     case .reconnected:

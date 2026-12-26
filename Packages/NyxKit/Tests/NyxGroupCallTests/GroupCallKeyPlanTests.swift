@@ -197,6 +197,15 @@ import Testing
     #expect(plan.handle(.tick(now: 20_000)).isEmpty)
   }
 
+  @Test func aKeyThatFailsSoonAfterTheLastNeedIsAskedForOnceThatIsFiveSecondsOld() {
+    var plan = proven(["a"])
+    #expect(plan.handle(.keyFailed("a", now: 1_000)) == [.sendNeed(to: "a")])
+    _ = plan.handle(.keyReceived(from: "a"))
+    #expect(plan.handle(.keyFailed("a", now: 4_000)).isEmpty)
+    #expect(plan.nextDue == 6_000)
+    #expect(plan.handle(.tick(now: 6_000)) == [.sendNeed(to: "a")])
+  }
+
   @Test func aFailingKeyOfAnUnprovenPidSendsNothingAndSpendsNoBlindSend() {
     var plan = Plan()
     _ = plan.handle(.peerPresent("p1", member: "m", now: 0))
