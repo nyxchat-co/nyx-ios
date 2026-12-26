@@ -152,7 +152,8 @@ public actor GroupCallManager {
   public nonisolated let isLinked: @Sendable () async -> Bool
   private let leavesTor: @Sendable () -> Bool
   /// Keeps the app lock's close of the session back, true from the join until the end has been
-  /// stored and sent: the call's keys go through the ratchet sessions as people come and go.
+  /// stored and sent, or `GroupCallLimits.endHoldMs` after it: the call's keys go through the
+  /// ratchet sessions as people come and go.
   private let holdSession: @Sendable (Bool) -> Void
   /// Takes over the system call that rings for a call here, or whose answer waits, for a join made
   /// in the chat; nil when there is none.
@@ -169,6 +170,8 @@ public actor GroupCallManager {
   private let log = NyxLog(.app)
 
   private var current: Run?
+  /// The runs that hold the session open.
+  private var holding: Set<UUID> = []
   /// What the screen shows, which outlives the call.
   private var state = GroupCallState()
   /// What the system said of its calls before a join took them over: the person ended or muted an
@@ -454,6 +457,7 @@ public actor GroupCallManager {
     let media = makeMedia()
     run.media = media
     gate.hold(secret: run.secret)
+    holding.insert(id)
     holdSession(true)
     run.keys = GroupCallKeys(
       media: media, channel: makeChannel(ourDid), secret: run.secret, callId: call.callId,
@@ -824,6 +828,10 @@ public actor GroupCallManager {
   }
 
   private func teardown(_ run: Run) async {
+    Task { [sleep, id = run.id] in
+      await sleep(GroupCallLimits.endHoldMs)
+      giveSessionBack(id)
+    }
     run.opening?.cancel()
     run.request?.cancel()
     run.pump?.cancel()
@@ -846,7 +854,11 @@ public actor GroupCallManager {
     gate.release(secret: run.secret)
     // Sending the end can take a while, and the next call may have begun meanwhile
     if run === current, !run.handsOver { current = nil }
-    holdSession(false)
+    giveSessionBack(run.id)
+  }
+
+  private func giveSessionBack(_ id: UUID) {
+    if holding.remove(id) != nil { holdSession(false) }
   }
 
   /// The last one out ends the call for the group: the call is closed here and a held `gcall-end`

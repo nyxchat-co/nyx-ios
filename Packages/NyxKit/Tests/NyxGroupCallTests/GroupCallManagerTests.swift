@@ -245,7 +245,7 @@ struct GroupCallManagerTests {
     #expect(await manager.controls == GroupCallControls(muted: true, camera: true))
     #expect(log.withLock { $0.filter { $0 == "reportStarted" }.count } == 1)
     // Ours now, so it waits for the others without end
-    #expect(waits.withLock { $0.sorted() } == [8_000, 30_000, 30_000, 30_000])
+    #expect(waits.withLock { $0.sorted() } == [5_000, 8_000, 30_000, 30_000, 30_000])
     await manager.hangUp()
     #expect(ended.withLock { $0.count } == 1)
   }
@@ -795,17 +795,51 @@ struct GroupCallManagerTests {
     #expect(ended.withLock { $0 } == [uuid])
   }
 
-  @Test("a call keeps the session open from its join until its end is stored and sent")
-  func holdsTheSession() async throws {
-    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+  struct Hold: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var peers: [GroupCallPeerSnapshot] = []
+    var flushHangs = false
+    /// What the call does from its hang-up on, in order.
+    let steps: [String]
+  }
 
+  static let holds: [Hold] = [
+    Hold(
+      testDescription: "hang up alone",
+      steps: ["disconnect", "reportEnded", "end", "oweEnd", "flush", "hold false"]),
+    Hold(
+      testDescription: "hang up with others in the room", peers: [peer],
+      steps: ["disconnect", "reportEnded", "hold false"]),
+    Hold(
+      testDescription: "flush hangs", flushHangs: true,
+      steps: ["disconnect", "reportEnded", "end", "oweEnd", "flush", "hold false"]),
+  ]
+
+  @Test(
+    "a call keeps the session open from its join until its end is stored and sent, for 5 s at most",
+    arguments: holds)
+  func holdsTheSession(row: Hold) async throws {
+    let (manager, media) = manager(
+      blockConnect: false, joinable: Self.videoCall, blockFlush: row.flushHangs)
     _ = await manager.join(callId: "c", warned: false)
+    media.sink.yield(.peers(row.peers))
+    try? await Task.sleep(for: .milliseconds(50))
     #expect(log.withLock { $0.contains("hold true") && !$0.contains("hold false") })
-    await manager.hangUp()
+    let joined = log.withLock { $0.count }
 
-    let events = log.withLock { $0 }
-    #expect(events.last == "hold false")
-    #expect(events.contains("oweEnd"))
+    let ending = Task { await manager.hangUp() }
+    if row.flushHangs {
+      await waitUntil { log.withLock { $0.last == "flush" } }
+      #expect(log.withLock { !$0.contains("hold false") })
+    } else {
+      await ending.value
+    }
+    await endWait(of: 5_000)
+    await waitUntil { log.withLock { $0.contains("hold false") } }
+    flushRelease.continuation.finish()
+    await ending.value
+
+    #expect(log.withLock { Array($0[joined...]) } == row.steps)
   }
 
   @Test(
@@ -971,6 +1005,7 @@ private struct StubOutbox: GroupCallOutbox {
     log.withLock { $0.append("oweEnd") }
   }
   func flushGroupCalls() async {
+    log.withLock { $0.append("flush") }
     if let release { for await _ in release {} }
   }
 }

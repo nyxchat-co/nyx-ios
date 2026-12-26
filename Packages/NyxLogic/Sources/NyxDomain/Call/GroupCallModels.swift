@@ -56,6 +56,9 @@ public enum GroupCallLimits {
   /// How long after the mediator took a member's start the end of the call leaves by itself; a
   /// later one goes behind another frame.
   public static let endAtOnceMs: Int64 = 60_000
+  /// How long after the end of a call the session stays open for what is left of it at most: the
+  /// room is left, and the end is stored and sent once.
+  public static let endHoldMs: Int64 = 5_000
   /// The room's size at the SFU.
   public static let maxParticipants = 50
 }
