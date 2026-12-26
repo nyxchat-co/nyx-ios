@@ -634,6 +634,7 @@ struct GroupCallManagerTests {
   }
 
   private static let someoneIn = GroupCallJoinReply(status: 200, body: Data(#"{"n":1}"#.utf8))
+  private static let empty = GroupCallJoinReply(status: 200, body: Data(#"{"n":0}"#.utf8))
 
   struct LowerStart: Sendable, CustomTestStringConvertible {
     let testDescription: String
@@ -645,9 +646,10 @@ struct GroupCallManagerTests {
     let unknown = GroupCallJoinReply(status: 503, body: Data())
     return [
       LowerStart(testDescription: "lower start, 1", peeks: [someoneIn], yields: true),
+      LowerStart(testDescription: "lower start, 0, 0", peeks: [empty, empty], yields: false),
+      LowerStart(testDescription: "lower start, 0, 1", peeks: [empty, someoneIn], yields: true),
       LowerStart(
-        testDescription: "lower start, 0",
-        peeks: [GroupCallJoinReply(status: 200, body: Data(#"{"n":0}"#.utf8))], yields: false),
+        testDescription: "lower start, 0, unknown", peeks: [empty, unknown], yields: false),
       LowerStart(
         testDescription: "lower start, not_found",
         peeks: [GroupCallJoinReply(status: 404, body: Data(#"{"error":"not_found"}"#.utf8))],
@@ -678,6 +680,32 @@ struct GroupCallManagerTests {
 
     #expect(await manager.isIn(callId: Self.lowest) == row.yields)
     #expect(await manager.isInCall)
+    await manager.hangUp()
+  }
+
+  @Test(
+    "of two lower calls that are on the lowest is followed, also when the other answers first",
+    arguments: [true, false])
+  func twoLowerStarts(lowestIsOn: Bool) async throws {
+    let middle = "00000000-0000-4000-8000-000000000001"
+    let calls = [Self.lowest, middle].map { Self.videoCall.under($0) }
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    let ours = await manager.start(groupId: "g", video: false, warned: false)
+    peeks.withLock { $0 = [Self.empty] }
+    rows.send([calls[0]])
+    await waitUntil { waits.withLock { $0.contains(4_000) } }
+
+    peeks.withLock { $0 = [Self.someoneIn] }
+    rows.send(calls)
+    await waitUntil { peeks.withLock { $0.isEmpty } }
+    try await Task.sleep(for: .milliseconds(30))
+    #expect(ours == .started(callId: try #require(await manager.engagedCall(groupId: "g")).callId))
+
+    peeks.withLock { $0 = [lowestIsOn ? Self.someoneIn : Self.empty] }
+    await endWait(of: 4_000)
+    let followed = lowestIsOn ? Self.lowest : middle
+    await waitUntil { await manager.isIn(callId: followed) }
+    #expect(await manager.isIn(callId: followed))
     await manager.hangUp()
   }
 
