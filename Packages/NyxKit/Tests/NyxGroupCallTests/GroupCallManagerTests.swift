@@ -1,6 +1,7 @@
 import Foundation
 import NyxCallProtocol
 import NyxDomain
+import NyxFoundation
 import Testing
 import os
 
@@ -22,7 +23,7 @@ struct GroupCallManagerTests {
   private let connectEntered = AsyncStream.makeStream(of: Void.self)
   private let connectRelease = AsyncStream.makeStream(of: Void.self)
   private let roster = AsyncStream.makeStream(of: Set<String>.self)
-  private let rows = AsyncStream.makeStream(of: [GroupCall].self)
+  private let rows = EventQueue<[GroupCall]>(limit: 8)
   private static let now: Int64 = 1_800_000_000_000
   private let ended = OSAllocatedUnfairLock(initialState: [UUID]())
   private let flushRelease = AsyncStream.makeStream(of: Void.self)
@@ -34,11 +35,14 @@ struct GroupCallManagerTests {
   private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
   private let over = OSAllocatedUnfairLock(initialState: Set<Int>())
   private let hidden = OSAllocatedUnfairLock(initialState: [String]())
+  /// The call a look for one of the group finds, and what it waits for first.
+  private let found = OSAllocatedUnfairLock<String?>(initialState: nil)
+  private let look = AsyncStream.makeStream(of: Void.self)
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
     blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false,
-    joinTakes: Duration = .zero
+    joinTakes: Duration = .zero, blockLook: Bool = false
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -56,7 +60,7 @@ struct GroupCallManagerTests {
         hits: OSAllocatedUnfairLock(initialState: 0)))
     let members = roster.stream
     let manager = GroupCallManager(
-      gate: gate, store: StubStore(log: log, rows: rows.stream, joinable: joinable),
+      gate: gate, store: StubStore(log: log, rows: rows, joinable: joinable),
       outbox: StubOutbox(log: log, release: blockFlush ? flushRelease.stream : nil),
       context: { _ in
         GroupCallContext(
@@ -70,6 +74,11 @@ struct GroupCallManagerTests {
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
       hide: { [hidden] id in hidden.withLock { $0.append(id) } },
+      callToJoin: { [found, look = look.stream, log] _, left in
+        log.withLock { $0.append("look without \(left)") }
+        if blockLook { for await _ in look {} }
+        return found.withLock { $0 }
+      },
       nowMs: { Self.now },
       sleep: { [waits, over] ms in
         let index = waits.withLock {
@@ -263,6 +272,83 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
+  struct Replacement: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let found: String?
+    var aloneAgain = false
+    var lowerStart: String?
+    /// The calls started, and the call this device is in at the end.
+    let starts: Int
+    let endsIn: String?
+  }
+
+  static let lowest = "00000000-0000-4000-8000-000000000000"
+
+  static let replacements: [Replacement] = [
+    Replacement(testDescription: "none", found: nil, starts: 1, endsIn: "ours"),
+    Replacement(testDescription: "N2 with n = 1", found: "n2", starts: 0, endsIn: "n2"),
+    Replacement(
+      testDescription: "joined N2 by replacement, alone 8 s", found: "n2", aloneAgain: true,
+      starts: 0, endsIn: nil),
+    Replacement(
+      testDescription: "both people replace in the same second, no rows", found: nil,
+      lowerStart: lowest, starts: 1, endsIn: lowest),
+  ]
+
+  @Test(
+    "a tap that met nobody goes on once, to a call of the group that is on or to a new one",
+    arguments: replacements)
+  func replacement(row: Replacement) async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    found.withLock { $0 = row.found }
+    _ = await manager.join(callId: "c", warned: false, from: .callButton(video: true))
+    await manager.setMuted(true)
+    await endWait(of: 8_000)
+    await waitUntil { log.withLock { $0.contains("look without c") } }
+    await waitUntil { await manager.observe().first { _ in true }?.phase == .active }
+    #expect(await manager.controls == GroupCallControls(muted: true, camera: true))
+    if let lower = row.lowerStart {
+      rows.send([Self.videoCall.under(lower)])
+      await waitUntil { await manager.isIn(callId: lower) }
+    }
+    if row.aloneAgain {
+      await waitUntil { waits.withLock { $0.filter { $0 == 8_000 }.count } == 2 }
+      await endWait(of: 8_000)
+      await waitUntil { await !manager.isInCall }
+      #expect(await manager.observe().first { _ in true }?.failure == .gone)
+    }
+
+    #expect(log.withLock { $0.filter { $0 == "oweStart" }.count } == row.starts)
+    #expect(log.withLock { $0.filter { $0.hasPrefix("look without") }.count } == 1)
+    #expect(await manager.isInCall == (row.endsIn != nil))
+    if let callId = row.endsIn, callId != "ours" { #expect(await manager.isIn(callId: callId)) }
+    // The system call of the tap is the one that goes on
+    let reported = row.lowerStart == nil ? 1 : 2
+    #expect(log.withLock { $0.filter { $0 == "reportStarted" }.count } == reported)
+    await manager.hangUp()
+  }
+
+  @Test("while another call is looked for the call connects, takes a mute, and ends with a hang-up")
+  func duringTheLook() async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall, blockLook: true)
+    found.withLock { $0 = "n2" }
+    _ = await manager.join(callId: "c", warned: false, from: .callButton(video: false))
+    await endWait(of: 8_000)
+    await waitUntil { log.withLock { $0.contains("look without c") } }
+
+    #expect(await manager.observe().first { _ in true }?.phase == .joining)
+    await manager.setMuted(true)
+    #expect(await manager.controls?.muted == true)
+    await manager.hangUp()
+    await waitUntil { await !manager.isInCall }
+
+    let state = await manager.observe().first { _ in true }
+    #expect(state?.phase == .ended)
+    #expect(state?.failure == nil)
+    #expect(ended.withLock { $0.count } == 1)
+    #expect(log.withLock { $0.filter { $0 == "connect" }.count } == 1)
+  }
+
   struct ProofClock: Sendable, CustomTestStringConvertible {
     enum Step: Sendable {
       case media([GroupCallMediaEvent])
@@ -351,7 +437,7 @@ struct GroupCallManagerTests {
         media.sink.yield(Self.proof(to: media.ownPid.withLock { $0 }))
         await waitUntil { await manager.isWithOthers(callId: "c") }
       case .told:
-        rows.continuation.yield([
+        rows.send([
           GroupCall(
             callId: "c", groupId: "g", starterDid: "did:a", secret: nil, video: false,
             startedAt: Self.now, endedAt: Self.now, own: false)
@@ -516,7 +602,7 @@ struct GroupCallManagerTests {
         media.sink.yield(Self.proof(to: media.ownPid.withLock { $0 }))
         await waitUntil { await manager.isWithOthers(callId: "c") }
       case .told(let callId):
-        rows.continuation.yield([
+        rows.send([
           GroupCall(
             callId: callId, groupId: "g", starterDid: "did:a", secret: nil, video: false,
             startedAt: Self.now, endedAt: Self.now, own: false)
@@ -553,8 +639,8 @@ struct GroupCallManagerTests {
         startedAt: at, endedAt: ended ? at : nil, own: id == ours)
     }
 
-    rows.continuation.yield([row(other, at: storedAt)])
-    if !yields { rows.continuation.yield([row(ours, at: Self.now, ended: true)]) }
+    rows.send([row(other, at: storedAt)])
+    if !yields { rows.send([row(ours, at: Self.now, ended: true)]) }
     for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
     for _ in 0..<400 where yields && !log.withLock({ $0.contains("lookup \(other)") }) {
       try? await Task.sleep(for: .milliseconds(5))
@@ -586,7 +672,7 @@ struct GroupCallManagerTests {
     isTor.withLock { $0 = true }
     let lower = "00000000-0000-4000-8000-000000000000"
 
-    rows.continuation.yield([
+    rows.send([
       GroupCall(
         callId: lower, groupId: "g", starterDid: "did:a",
         secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
@@ -707,6 +793,15 @@ struct GroupCallManagerTests {
   }
 }
 
+extension GroupCall {
+  /// The same call under another id.
+  fileprivate func under(_ callId: String) -> GroupCall {
+    GroupCall(
+      callId: callId, groupId: groupId, starterDid: starterDid, secret: secret, video: video,
+      startedAt: startedAt, endedAt: nil, own: false)
+  }
+}
+
 extension GroupCallManager {
   /// The controls of the call in progress.
   fileprivate var controls: GroupCallControls? {
@@ -771,17 +866,9 @@ private struct IdentityChannel: GroupCallKeyChannel {
 
 private struct StubStore: GroupCallStore {
   let log: OSAllocatedUnfairLock<[String]>
-  /// The rows of the first call's watch; every later one sees none.
-  let rows: OSAllocatedUnfairLock<AsyncStream<[GroupCall]>?>
+  /// What the watch of the call in progress sees.
+  let rows: EventQueue<[GroupCall]>
   let joinable: GroupCall?
-
-  init(
-    log: OSAllocatedUnfairLock<[String]>, rows: AsyncStream<[GroupCall]>, joinable: GroupCall?
-  ) {
-    self.log = log
-    self.joinable = joinable
-    self.rows = OSAllocatedUnfairLock(initialState: rows)
-  }
 
   func insertIfAbsent(_ call: GroupCall) async throws -> Bool {
     log.withLock { $0.append("insert") }
@@ -789,15 +876,10 @@ private struct StubStore: GroupCallStore {
   }
   func call(callId: String) async throws -> GroupCall? {
     log.withLock { $0.append("lookup \(callId)") }
-    return joinable
+    return joinable?.under(callId)
   }
   func live(groupId: String) async throws -> [GroupCall] { [] }
-  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
-    rows.withLock { rows in
-      defer { rows = nil }
-      return rows ?? AsyncStream { _ in }
-    }
-  }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { rows.read() }
   func end(callId: String, at: Int64) async throws -> Bool {
     log.withLock { $0.append("end") }
     return true

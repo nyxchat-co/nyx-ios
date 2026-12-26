@@ -31,7 +31,9 @@ extension AppContainer {
   var groupCallHidden: GroupCallHiddenCalls { single { GroupCallHiddenCalls() } }
 
   /// The facade of the screens over the manager.
-  public var groupCallsService: any GroupCallsFacade {
+  public var groupCallsService: any GroupCallsFacade { groupCalls }
+
+  private var groupCalls: GroupCallsService {
     single {
       GroupCallsService(
         manager: groupCallManager,
@@ -260,7 +262,8 @@ extension AppContainer {
           if await isInOneToOneCall() { return true }
           return await groupCallAnswer.isHolding(otherThan: callId)
         },
-        hide: { [hidden = groupCallHidden] in hidden.hide($0) })
+        hide: { [hidden = groupCallHidden] in hidden.hide($0) },
+        callToJoin: { [unowned self] in await groupCalls.callToJoin(groupId: $0, except: $1) })
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }

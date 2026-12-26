@@ -41,7 +41,8 @@ public struct GroupCallMemberInfo: Sendable, Equatable {
 /// A row can outlive its call, so a joiner who meets nobody ends the call for everyone after
 /// `GroupCallOrigin.emptyRoomMs`. One who has met no member after `GroupCallLimits.proofMs` leaves
 /// whoever sits in the room, tells nobody, and is not offered the call again. The person who tapped
-/// a call button then gets a new call of the group under the same system call.
+/// a call button then goes, under the same system call, to a call of the group that is on, or to a new
+/// one.
 public actor GroupCallManager {
   /// One call from its start or join to the end of its last effect. What still waits on a call that
   /// is over finds its own run and never the next one.
@@ -59,6 +60,8 @@ public actor GroupCallManager {
     /// Whether the system showed `uuid` before this call: it rang here, or an empty room's call
     /// left it.
     let isAdopted: Bool
+    /// Whether it took the place of a call nobody was in: a tap gets one such call.
+    let isReplacement: Bool
     var machine: GroupCallMachine
     var media: (any GroupCallMedia)?
     var keys: GroupCallKeys?
@@ -98,10 +101,12 @@ public actor GroupCallManager {
     var isConcluded = false
     /// Its system call goes on under the call that takes its place.
     var handsOver = false
+    /// Looks for that call among those of the group that are on.
+    var look: Task<String?, Never>?
 
     init(
       call: GroupCall, secret: GroupCallSecret, context: GroupCallContext,
-      origin: GroupCallOrigin?, warned: Bool, adopting system: UUID?
+      origin: GroupCallOrigin?, warned: Bool, adopting system: UUID?, isReplacement: Bool
     ) {
       self.call = call
       self.secret = secret
@@ -111,6 +116,7 @@ public actor GroupCallManager {
       self.warned = warned
       uuid = system ?? UUID()
       isAdopted = system != nil
+      self.isReplacement = isReplacement
       machine = GroupCallMachine(
         callId: call.callId, groupId: call.groupId,
         members: GroupCallManager.memberViews(context))
@@ -149,6 +155,8 @@ public actor GroupCallManager {
   private let isBusy: @Sendable (_ callId: String?) async -> Bool
   /// Keeps `callId` off the strip and out of the starts until the app runs anew.
   private let hide: @Sendable (_ callId: String) -> Void
+  /// The call of `groupId` that is on and that a tap would join, `callId` left out.
+  private let callToJoin: @Sendable (_ groupId: String, _ callId: String) async -> String?
   private let nowMs: @Sendable () -> Int64
   private let sleep: @Sendable (_ ms: Int64) async -> Void
   private let log = NyxLog(.app)
@@ -179,6 +187,9 @@ public actor GroupCallManager {
     takeRing: @escaping @Sendable (String) async -> UUID? = { _ in nil },
     isBusy: @escaping @Sendable (_ callId: String?) async -> Bool = { _ in false },
     hide: @escaping @Sendable (_ callId: String) -> Void = { _ in },
+    callToJoin: @escaping @Sendable (_ groupId: String, _ callId: String) async -> String? = {
+      _, _ in nil
+    },
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     sleep: @escaping @Sendable (_ ms: Int64) async -> Void = {
       try? await Task.sleep(for: .milliseconds($0))
@@ -198,6 +209,7 @@ public actor GroupCallManager {
     self.takeRing = takeRing
     self.isBusy = isBusy
     self.hide = hide
+    self.callToJoin = callToJoin
     self.nowMs = nowMs
     self.sleep = sleep
   }
@@ -226,7 +238,11 @@ public actor GroupCallManager {
 
   private func publish(_ run: Run) {
     guard run === current, !run.handsOver else { return }
-    state = run.machine.state
+    show(run.machine.state)
+  }
+
+  private func show(_ next: GroupCallState) {
+    state = next
     for continuation in observers.values { continuation.yield(state) }
   }
 
@@ -270,7 +286,8 @@ public actor GroupCallManager {
       callId: GroupCallId.make(), groupId: groupId, starterDid: context.ourDid, secret: secret,
       video: video, startedAt: nowMs(), endedAt: nil, own: true)
     let run = Run(
-      call: call, secret: secret, context: context, origin: nil, warned: warned, adopting: system)
+      call: call, secret: secret, context: context, origin: nil, warned: warned, adopting: system,
+      isReplacement: system != nil)
     run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
     return await begin(run, context: context, controls: controls)
   }
@@ -284,27 +301,40 @@ public actor GroupCallManager {
   ) async -> GroupCallEntry {
     await entering {
       if await isLinked() { return .failed(.mainDeviceOnly) }
-      if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
-      guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
-      else { return .failed(.gone) }
-      guard let context = await context(call.groupId) else { return .failed(.unavailable) }
-      if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
-      var system = origin.ring?.system
-      if origin.ring == nil { system = await takeRing(callId) }
-      if let system, endedEarly.contains(system) { return .replaced }
-      let run = Run(
-        call: call, secret: secret, context: context, origin: origin, warned: warned,
-        adopting: system)
-      return await begin(
-        run, context: context,
-        controls: GroupCallControls(muted: muted, camera: origin == .callButton(video: true)))
+      return await enter(callId: callId, warned: warned, from: origin, muted: muted)
     }
+  }
+
+  /// `replacing` is the call whose place, and system call, this one takes.
+  private func enter(
+    callId: String, warned: Bool, from origin: GroupCallOrigin, muted: Bool, replacing: Run? = nil
+  ) async -> GroupCallEntry {
+    if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
+    guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
+    else { return .failed(.gone) }
+    guard let context = await context(call.groupId) else { return .failed(.unavailable) }
+    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
+    var system = replacing?.uuid ?? origin.ring?.system
+    if replacing == nil, origin.ring == nil { system = await takeRing(callId) }
+    if let system, endedEarly.contains(system) { return .replaced }
+    let run = Run(
+      call: call, secret: secret, context: context, origin: origin, warned: warned,
+      adopting: system, isReplacement: replacing != nil)
+    return await begin(
+      run, context: context,
+      controls: GroupCallControls(muted: muted, camera: origin == .callButton(video: true)))
   }
 
   public func hangUp() async {
     guard let current else { return }
-    if current.handsOver { endedEarly.insert(current.uuid) }
+    if current.handsOver { return endHandover(current) }
     await handle(.hangUp, of: current)
+  }
+
+  /// The person hung up between two calls: neither goes on.
+  private func endHandover(_ run: Run) {
+    endedEarly.insert(run.uuid)
+    run.look?.cancel()
   }
 
   /// The route of the account moved: at a level whose route is Tor a call lasts only with its IP
@@ -359,7 +389,12 @@ public actor GroupCallManager {
   }
 
   public func setMuted(_ muted: Bool) async {
-    if let current { await handle(.setMuted(muted), of: current) }
+    guard let current else { return }
+    guard current.handsOver else { return await handle(.setMuted(muted), of: current) }
+    // For the call that takes its place
+    var next = state
+    next.controls.muted = muted
+    show(next)
   }
 
   /// The microphone was granted while the call was on: it starts anew, unless it is muted.
@@ -372,26 +407,30 @@ public actor GroupCallManager {
   }
 
   public func setCamera(_ on: Bool) async {
-    if let current { await handle(.setCamera(on), of: current) }
+    guard let current else { return }
+    guard current.handsOver else { return await handle(.setCamera(on), of: current) }
+    var next = state
+    next.controls.camera = on
+    show(next)
   }
 
   public func flipCamera() async { await current?.media?.flipCamera() }
 
   /// CallKit's end or mute button, for the uuid of the call in progress.
   public func systemEnded(_ uuid: UUID) async {
-    guard let current, uuid == current.uuid, !current.handsOver else {
+    guard let current, uuid == current.uuid else {
       endedEarly.insert(uuid)
       return
     }
-    await handle(.hangUp, of: current)
+    await hangUp()
   }
 
   public func systemMuted(_ uuid: UUID, _ muted: Bool) async {
-    guard let current, uuid == current.uuid, !current.handsOver else {
+    guard let current, uuid == current.uuid else {
       if muted { mutedEarly.insert(uuid) } else { mutedEarly.remove(uuid) }
       return
     }
-    await handle(.setMuted(muted), of: current)
+    await setMuted(muted)
   }
 
   // MARK: - Run
@@ -412,7 +451,7 @@ public actor GroupCallManager {
       ownPid: run.ownPid, roster: context.members.keys.filter { $0 != ourDid },
       provenChanged: { [weak self] proven in await self?.provenChanged(proven, of: id) })
     let effects = run.machine.handle(.join(camera: controls.camera))
-    let startsMuted = mutedEarly.contains(run.uuid) || controls.muted
+    let startsMuted = mutedEarly.remove(run.uuid) != nil || controls.muted
     if startsMuted { _ = run.machine.handle(.setMuted(true)) }
     current = run
     starting = false
@@ -577,12 +616,12 @@ public actor GroupCallManager {
 
   /// Nobody is in the room, so the call is over for the group; or, with `unproven`, no member has
   /// proved themself in time, which says nothing about the call. The person who tapped a call button
-  /// and met nobody gets a new one with the camera, the mute and the IP answer they had, while the
-  /// system call they placed is still on. Without it nobody may be at the phone, and a new call would
-  /// ring the whole group.
+  /// and met nobody goes to another call with the camera, the mute and the IP answer they had, once,
+  /// and while the system call they placed is still on. Without it nobody may be at the phone, and a
+  /// new call would ring the whole group.
   private func leaveEmptyRoom(_ run: Run, unproven: Bool = false) async {
     var isAtThePhone = false
-    if case .callButton = run.origin, !run.hasMet {
+    if case .callButton = run.origin, !run.hasMet, !run.isReplacement {
       isAtThePhone = await system.isOn(uuid: run.uuid)
     }
     let mayLeave = unproven ? !run.hasMet : (!run.hasMet || run.isOver) && run.remoteCount == 0
@@ -593,7 +632,9 @@ public actor GroupCallManager {
     }
     guard isAtThePhone else { return await handle(.failed(.gone), of: run) }
     run.handsOver = true
-    let controls = run.machine.state.controls
+    var connecting = run.machine.state
+    connecting.phase = .joining
+    show(connecting)
     _ = run.machine.handle(.failed(.gone))
     // The session stays open from one call to the next
     holdSession(true)
@@ -604,17 +645,34 @@ public actor GroupCallManager {
     starting = true
     await teardown(run)
     starting = false
-    let (groupId, warned, uuid) = (run.call.groupId, run.warned, run.uuid)
-    let entry = await entering {
-      await open(
-        groupId: groupId, controls: controls, video: controls.camera, warned: warned,
-        adopting: uuid)
-    }
-    if case .started = entry { return }
+    if case .started = await entering({ [id = run.id] in await replace(id) }) { return }
     run.handsOver = false
-    publish(run)
+    let hungUp = endedEarly.contains(run.uuid)
+    var last = run.machine.state
+    if hungUp { last.failure = nil }
+    show(last)
     current = nil
-    await system.reportEnded(uuid: run.uuid, failed: true)
+    await system.reportEnded(uuid: run.uuid, failed: !hungUp)
+  }
+
+  /// The call that takes the place of the run `id`: one of the group that is on, which nobody is
+  /// rung for again, or a new one.
+  private func replace(_ id: UUID) async -> GroupCallEntry {
+    guard let run = latest(id) else { return .failed(.gone) }
+    if await isBusy(nil) { return .failed(.busy) }
+    let look = Task { [callToJoin, call = run.call] in await callToJoin(call.groupId, call.callId) }
+    run.look = look
+    let found = await look.value
+    // Read after the look, during which the person can still turn them
+    let controls = state.controls
+    if let found {
+      return await enter(
+        callId: found, warned: run.warned, from: .callButton(video: controls.camera),
+        muted: controls.muted, replacing: run)
+    }
+    return await open(
+      groupId: run.call.groupId, controls: controls, video: controls.camera, warned: run.warned,
+      adopting: run.uuid)
   }
 
   /// Waits for the room of a call we start. False when the call ended meanwhile or the room could

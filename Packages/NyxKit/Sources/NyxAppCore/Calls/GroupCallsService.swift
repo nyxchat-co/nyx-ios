@@ -206,11 +206,16 @@ struct GroupCallsService: GroupCallsFacade {
   }
 
   /// The open call a start of `groupId` joins instead, for a start that came before the strip
-  /// showed it: the first in id order that `GroupCallStrip.joinsInstead` takes; nil when a start
-  /// is right.
+  /// showed it; nil when a start is right.
   func openCall(groupId: String) async -> String? {
     if let engaged = await manager.engagedCall(groupId: groupId) { return engaged.callId }
-    let calls = (try? await store().live(groupId: groupId)) ?? []
+    return await callToJoin(groupId: groupId)
+  }
+
+  /// The first call of `groupId` in id order that `GroupCallStrip.joinsInstead` takes, `left` not
+  /// among them.
+  func callToJoin(groupId: String, except left: String? = nil) async -> String? {
+    let calls = ((try? await store().live(groupId: groupId)) ?? []).filter { $0.callId != left }
     let skipped = await shown(hidden.ids, of: calls)
     for call in Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()) {
       let now = nowMs()

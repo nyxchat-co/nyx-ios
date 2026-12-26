@@ -48,6 +48,82 @@ struct GroupCallRequestTests {
 
     #expect(await service.openCall(groupId: "g") == (answered ? "c" : nil))
   }
+
+  struct Look: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    /// The live calls of the group by id, with their age and what a peek of their room answers.
+    let live: [(id: String, ageMs: Int64)]
+    var answer: String?
+    let finds: String?
+  }
+
+  nonisolated static let looks: [Look] = [
+    Look(testDescription: "none", live: [], finds: nil),
+    Look(
+      testDescription: "N2 from Y, 7 s old, peek unknown", live: [("c", 0), ("n2", 7_000)],
+      finds: "n2"),
+    Look(
+      testDescription: "N2 with n = 1", live: [("c", 0), ("n2", 600_000)], answer: #"{"n":1}"#,
+      finds: "n2"),
+    Look(
+      testDescription: "N2 with n = 0, 40 s old", live: [("c", 0), ("n2", 40_000)],
+      answer: #"{"n":0}"#, finds: nil),
+    Look(testDescription: "only the call just left", live: [("c", 0)], finds: nil),
+  ]
+
+  @Test(
+    "the look before a new call finds one of the group that is on, never the one just left",
+    arguments: looks)
+  func looksForACall(row: Look) async throws {
+    let now: Int64 = 1_000_000
+    let calls = row.live.map { GroupCallStripTests.call($0.id, startedAt: now - $0.ageMs) }
+    let service = GroupCallsService(
+      manager: try Self.manager(answering: row.answer), store: { StubGroupCalls(calls: calls) },
+      offered: { true }, nowMs: { now })
+
+    #expect(await service.callToJoin(groupId: "g", except: "c") == row.finds)
+  }
+
+  /// A manager that is only asked to peek, and is answered `body`, or not at all.
+  private static func manager(answering body: String?) throws -> GroupCallManager {
+    let route = FixedRoute(body: body)
+    return GroupCallManager(
+      gate: GroupCallGate(
+        client: try ContainerHarness().container.mediatorControlClient, clearnet: route,
+        onion: route),
+      store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
+      members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
+      makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
+      leavesTor: { false })
+  }
+}
+
+private struct FixedRoute: GroupCallJoinRoute {
+  let body: String?
+
+  func post(_ request: Data, path: String, isolation: String) async throws -> GroupCallJoinReply {
+    guard let body else { throw GroupCallJoinRouteError.badResponse }
+    return GroupCallJoinReply(status: 200, body: Data(body.utf8))
+  }
+  func release(_ isolation: String) {}
+}
+
+private struct NoOutbox: GroupCallOutbox {
+  func oweGroupCallStart(_ start: GroupCallStartBody) async throws {}
+  func oweGroupCallEnd(groupId: String, callId: String) async throws {}
+  func flushGroupCalls() async {}
+}
+
+private struct NoChannel: GroupCallKeyChannel {
+  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { nil }
+  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { nil }
+}
+
+private struct NoSystem: GroupCallSystem {
+  func reportStarted(uuid: UUID, hasVideo: Bool) async {}
+  func reportConnected(uuid: UUID) async {}
+  func reportEnded(uuid: UUID, failed: Bool) async {}
+  func isOn(uuid: UUID) async -> Bool { false }
 }
 
 private struct StubGroupCalls: GroupCallStore {
