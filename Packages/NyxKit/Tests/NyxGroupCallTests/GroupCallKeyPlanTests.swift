@@ -133,11 +133,13 @@ import Testing
     #expect(plan.handle(.tick(now: 13_000)).isEmpty)
   }
 
-  @Test func anUnprovenPidIsAskedForItsKeyUntilItsMembersBlindSendsAreSpent() {
+  @Test func anUnprovenPidIsAskedForItsKeyThreeTimesAndThenLeftAlone() {
     var plan = Plan()
-    _ = plan.handle(.peerPresent("a", member: "ma", now: 0))
+    #expect(plan.handle(.peerPresent("a", member: "ma", now: 0)) == [.sendNeed(to: "a")])
     #expect(plan.handle(.tick(now: 3_000)) == [.sendNeed(to: "a")])
-    #expect(plan.handle(.tick(now: 8_000)) == [.cover(to: ["a"])])
+    #expect(plan.handle(.tick(now: 8_000)) == [.sendNeed(to: "a")])
+    #expect(plan.handle(.tick(now: 13_000)).isEmpty)
+    #expect(plan.nextDue == 18_000)
   }
 
   @Test func aNewcomerIsAskedForItsKeyAtOnceAndAgainFiveSecondsLater() {
@@ -161,23 +163,19 @@ import Testing
     #expect(plan.provenPids == ["a"])
   }
 
-  @Test func aMemberGetsTwoBlindSendsPerConnectAndItsFurtherPidsGetACover() {
+  @Test func aMemberHasEightBlindNeedsOutAndAProofGivesBackWhatItsPidCost() {
     var plan = Plan()
-    #expect(plan.handle(.peerPresent("p1", member: "m", now: 0)) == [.sendNeed(to: "p1")])
-    #expect(plan.handle(.peerJoined("p2", member: "m", now: 0)) == [.sendNeed(to: "p2")])
-    #expect(plan.handle(.peerPresent("p3", member: "m", now: 0)) == [.cover(to: ["p3"])])
-    #expect(plan.handle(.peerJoined("p4", member: "m", now: 0)) == [.cover(to: ["p4"])])
+    for n in 1...7 {
+      #expect(plan.handle(.peerPresent("p\(n)", member: "m", now: 0)) == [.sendNeed(to: "p\(n)")])
+    }
+    #expect(plan.handle(.peerJoined("p8", member: "m", now: 0)) == [.sendNeed(to: "p8")])
+    #expect(plan.handle(.peerPresent("p9", member: "m", now: 0)) == [.cover(to: ["p9"])])
     #expect(plan.handle(.peerPresent("other", member: "o", now: 0)) == [.sendNeed(to: "other")])
-  }
 
-  @Test func aProvenPidIsNotCountedAgainstItsMembersBlindBudget() {
-    var plan = Plan()
-    _ = plan.handle(.peerPresent("p1", member: "m", now: 0))
     _ = plan.handle(.proved("p1", member: "m", now: 1))
-    _ = plan.handle(.peerPresent("p2", member: "m", now: 2))
-    _ = plan.handle(.peerPresent("p3", member: "m", now: 2))
-    #expect(
-      plan.handle(.peerPresent("p4", member: "m", now: 2)) == [.cover(to: ["p4"])])
+    #expect(plan.handle(.peerPresent("p10", member: "m", now: 2)) == [.sendNeed(to: "p10")])
+    #expect(plan.handle(.peerPresent("p11", member: "m", now: 2)) == [.cover(to: ["p11"])])
+    // A proven pid costs nothing
     #expect(plan.handle(.keyFailed("p1", now: 100)) == [.sendNeed(to: "p1")])
   }
 

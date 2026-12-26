@@ -171,6 +171,39 @@ import Testing
     #expect(b.hears["a"] == at + hears)
   }
 
+  @Test("11. A silent pid of a member, present first")
+  func silentPid() {
+    let room = Exchange()
+    let silent = Exchange.Party("y", isSilent: true)
+    let b = Exchange.Party("b")
+    room.enter(silent)
+    room.enter(b)
+    room.pass(60_000)
+    room.leave(silent)
+    room.pass(20_000)
+
+    #expect(room.packets.map(\.kind) == Array(repeating: .need, count: 3))
+    #expect(!b.effects.contains { Self.isRotation($0.effect) })
+  }
+
+  @Test("12. 9 silent pids of member Y present, then the real Y", arguments: [true, false])
+  func silentPidsThenTheMember(isPresent: Bool) {
+    let room = Exchange()
+    let y = Exchange.Party("y")
+    let b = Exchange.Party("b")
+    for n in 1...9 { room.enter(Exchange.Party("y\(n)", member: "y", isSilent: true)) }
+    if isPresent { room.enter(y) }
+    room.enter(b)
+    if !isPresent { room.enter(y) }
+    room.pass(20_000)
+
+    let toSilent = room.packets.filter { $0.from == "b" && $0.to != "y" }
+    #expect(toSilent.filter { $0.kind == .need }.count == 8)
+    #expect(!toSilent.contains { $0.kind == .key })
+    #expect(y.hears["b"] == 2 * Self.hop + (isPresent ? 0 : Self.welcome))
+    #expect(b.hears["y"] == 3 * Self.hop + Self.welcome)
+  }
+
   @Test("13. A pid proves after 40 s")
   func provesLate() {
     let room = Exchange()

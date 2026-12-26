@@ -392,18 +392,18 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(Set(sent.map(\.payload.count)) == [GroupCallPacket.size])
   }
 
-  @Test func theThirdPidOfOneMemberGetsACoverNotASealedMessage() async throws {
+  @Test func theNinthPidOfOneMemberGetsACoverNotASealedMessage() async throws {
     let h = harness()
     var pids: [String] = []
-    for _ in 0..<3 { pids.append(GroupCallPid.make(secret: secret, groupDid: "did:a")) }
+    for _ in 0..<8 { pids.append(GroupCallPid.make(secret: secret, groupDid: "did:a")) }
     for pid in pids { await h.keys.peerPresent(pid) }
     await h.keys.peerJoined(GroupCallPid.make(secret: secret, groupDid: "did:a"))
 
     let sent = h.media.log.withLock { $0.sent }
     var sealed = 0
     for item in sent where await message(item, member: "did:a") != nil { sealed += 1 }
-    #expect(sent.count == 4)
-    #expect(sealed == 2)
+    #expect(sent.count == 9)
+    #expect(sealed == 8)
   }
 
   @Test func anUnprovenJoinerCausesNoRatchetStepAndTwoProofsInOneWindowShareOne() async throws {

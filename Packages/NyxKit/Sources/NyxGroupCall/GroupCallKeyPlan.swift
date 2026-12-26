@@ -6,8 +6,8 @@ import Foundation
 ///
 /// A pid is proven when a data message from it opened in the ratchet session of the member its tag
 /// maps to. Only a proven pid is ever sent our key; what goes to a pid before that is a blind
-/// `need`, at most `blindBudget` per member, and a further pid of that member gets a cover packet
-/// instead.
+/// `need`, at most `blindPerPid` for each pid and `blindBudget` outstanding per member, whose
+/// further pids get a cover packet instead. What a pid cost is given back once it proves itself.
 ///
 /// - Every pid is sent a `need` the moment it appears: it asks for the pid's key and proves us to
 ///   it. A joiner's key may have come before the room told us of it, and the SDK drops data from a
@@ -36,7 +36,8 @@ struct GroupCallKeyPlan: Sendable {
   static let missingKeyMs: Int64 = 3_000
   static let needRepeatMs: Int64 = 5_000
   static let needAnswerMs: Int64 = 5_000
-  static let blindBudget = 2
+  static let blindBudget = 8
+  static let blindPerPid = 3
 
   enum Event: Sendable, Equatable {
     /// Already in the room when we arrived, mapped to `member` by its tag.
@@ -83,6 +84,8 @@ struct GroupCallKeyPlan: Sendable {
     var proven = false
     /// The packet that proved it is still being handled: a `need` in it has its answer.
     var isProving = false
+    /// The blind sends it cost its member.
+    var blindNeeds = 0
     /// We sent our key to this pid, so it holds it: its leave needs a rotation.
     var holdsKey = false
     /// A joiner that is owed the ratchet step of a welcome.
@@ -164,6 +167,8 @@ struct GroupCallKeyPlan: Sendable {
       peer.member = member
       peer.proven = true
       peer.isProving = isFirst
+      blindSent[member, default: 0] -= peer.blindNeeds
+      peer.blindNeeds = 0
       peers[pid] = peer
       guard isFirst else { return [] }
       guard peer.awaitsWelcome else { return sendOwn(to: pid, now: now) }
@@ -204,14 +209,15 @@ struct GroupCallKeyPlan: Sendable {
     peer.hasKey = peer.hasKey || proof.hasKey
   }
 
-  /// True when a message may be sealed for `peer` now: it is proven, or its member still has
-  /// blind sends left. A blind send is counted against the member, not the pid.
+  /// True when a message may be sealed for `peer` now: it is proven, or it and its member still have
+  /// blind sends left, of which this takes one.
   private mutating func mayBlindSend(_ peer: inout Peer) -> Bool {
     if peer.proven { return true }
-    guard let member = peer.member else { return false }
+    guard let member = peer.member, peer.blindNeeds < Self.blindPerPid else { return false }
     let used = blindSent[member, default: 0]
     guard used < Self.blindBudget else { return false }
     blindSent[member] = used + 1
+    peer.blindNeeds += 1
     return true
   }
 
@@ -275,7 +281,7 @@ struct GroupCallKeyPlan: Sendable {
         peer.lastNeed = now
         let allowed = mayBlindSend(&peer)
         peers[pid] = peer
-        effects.append(allowed ? .sendNeed(to: pid) : .cover(to: [pid]))
+        if allowed { effects.append(.sendNeed(to: pid)) }
       }
     }
     return effects
