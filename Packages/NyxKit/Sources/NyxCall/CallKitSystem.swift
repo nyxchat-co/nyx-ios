@@ -13,7 +13,7 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   public let events: AsyncStream<CallSystemEvent>
   private let sink: AsyncStream<CallSystemEvent>.Continuation
   private let provider: CXProvider
-  private let controller = CXCallController()
+  private let controller: CXCallController
   private let log = NyxLog(.app)
   /// The calls this device placed: CallKit marks only those connected by a report; an answered
   /// incoming call is connected by the answer.
@@ -34,9 +34,13 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     return configuration
   }
 
-  public override init() {
+  public init(
+    provider: CXProvider = CXProvider(configuration: configuration()),
+    controller: CXCallController = CXCallController()
+  ) {
+    self.provider = provider
+    self.controller = controller
     (events, sink) = AsyncStream.makeStream(of: CallSystemEvent.self)
-    provider = CXProvider(configuration: Self.configuration())
     super.init()
     provider.setDelegate(self, queue: nil)
     NotificationCenter.default.addObserver(

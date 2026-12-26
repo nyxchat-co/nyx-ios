@@ -1,0 +1,286 @@
+import CallKit
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxAppCore
+@testable import NyxCall
+@testable import NyxCallProtocol
+@testable import NyxGroupCall
+@testable import NyxNetwork
+
+/// A group ring that wakes a closed app, through the app's own container: the app delegate's start
+/// with no scene, the reported call answered before the PIN, and a mediator that delivers the ring
+/// on the call lane ahead of a queue whose last message is the start. The socket, Navia's unpack and
+/// the join are the test's; the inbound pipeline, its handlers and the database are the app's.
+@MainActor
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct ClosedAppGroupRingTests {
+  private static let groupId = "group-1"
+  private static let ourDid = "did:peer:2.EzOurGroupDid"
+  private static let member = "did:peer:2.EzMemberGroupDid"
+
+  private let mediator = ScriptedMediator()
+  private let joined = OSAllocatedUnfairLock(initialState: [String]())
+
+  @Test("an answered ring is joined after a cold start, and so is the next with the app behind")
+  func joinsAfterAColdStart() async throws {
+    let harness = try ContainerHarness(directory: try await anEarlierProcess())
+    let container = harness.container
+    mediator.serve(container)
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    answerJoins(in: container)
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    container.startCalls()
+
+    let first = UUID()
+    try await answeredRing(first, in: container)
+    try await unlock(harness)
+    let firstCall = try await deliverRingAndStart(on: 0)
+    #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
+    #expect(await waitUntil { mediator.acked.contains("start-\(firstCall)") })
+    // The drained queue is what the wait for a start counts from
+    #expect(await waitUntil { container.webSocketManager.idleQueueSteps != nil })
+
+    // The phone is put away, which closes the session. The Keychain of a test host takes no ticket
+    // that would bring it back, so it opens with the PIN again
+    harness.lifecycle.background()
+    harness.protectedData.change(available: false)
+    try #require(await waitUntil { !container.authenticationStateManager.isAuthenticated })
+    let second = UUID()
+    try await answeredRing(second, in: container)
+    harness.protectedData.change(available: true)
+    try await unlock(harness)
+    let secondCall = try await deliverRingAndStart(on: 1)
+
+    #expect(
+      await waitUntil {
+        joined.withLock { $0 } == ["\(firstCall) \(first)", "\(secondCall) \(second)"]
+      })
+    #expect(await waitUntil { mediator.acked.contains("start-\(secondCall)") })
+  }
+
+  /// The directory of a process that ended with a group of three in its database.
+  private func anEarlierProcess() async throws -> URL {
+    let harness = try ContainerHarness()
+    let manager = harness.container.authenticationStateManager
+    manager.setSetupCompletedState(true)
+    harness.container.keyGate.load(.testKeys())
+    try await manager.onLoginSuccess()
+    let session = harness.container.session()
+    let members = [Self.ourDid, Self.member, "did:peer:2.EzThirdGroupDid"]
+    try await session.conversationStore.insertConversation(
+      ConversationMapper.toEntity(
+        Conversation(
+          id: Self.groupId, name: "Family",
+          participants: members.map {
+            Participant(
+              userId: $0, displayName: "P", avatarUrl: nil, role: .member, joinedAt: 0,
+              isCurrentUser: $0 == Self.ourDid)
+          }, lastMessage: nil, unreadCount: 0, isPinned: false, createdAt: 0, updatedAt: 0,
+          type: .group, status: .active, avatarUrl: nil)))
+    for member in members {
+      _ = try await session.groupMemberStore.insertMember(
+        GroupMemberRecord(
+          groupId: Self.groupId, groupDid: member, displayName: "P",
+          isSelf: member == Self.ourDid, addedAt: 0))
+    }
+    #expect(manager.onLocked())
+    try #require(await waitUntil { !manager.isAuthenticated })
+    return harness.directory
+  }
+
+  /// Joins nothing, and records the call each answer was handed over for with its system call.
+  private func answerJoins(in container: AppContainer) {
+    let joined = joined
+    _ = container.singles.value("groupCallAnswer") {
+      GroupCallAnswer(
+        ports: GroupCallAnswer.Ports(
+          join: { callId, _, ring in
+            let line = "\(callId) \(ring.system?.uuidString ?? "")"
+            joined.withLock { $0.append(line) }
+            return .started(callId: callId)
+          }, isLive: { _ in true }, end: { _, _ in }, isAppActive: { true },
+          showConfirmNeeded: { _ in }, nowMs: { 0 }))
+    }
+  }
+
+  /// The app comes to the front and the PIN is entered.
+  private func unlock(_ harness: ContainerHarness) async throws {
+    harness.lifecycle.foreground()
+    harness.container.keyGate.load(.testKeys())
+    try await harness.container.authenticationStateManager.onLoginSuccess()
+  }
+
+  /// What the VoIP push does once CallKit shows its call, and CallKit's Answer on it, before the PIN.
+  private func answeredRing(_ uuid: UUID, in container: AppContainer) async throws {
+    let controller = container.callController
+    #expect(await controller.adoptReportedCall(uuid))
+    await controller.ringWake(pushAgeMs: 1_000, id: nil)
+    container.callKitSystem.provider(
+      CXProvider(configuration: CallKitSystem.configuration()),
+      perform: CXAnswerCallAction(call: uuid))
+    for await state in await controller.observeState() where state.phase == .unlocking { break }
+  }
+
+  /// Authenticates the socket of dial `index` and delivers the ring, a message of the queue and the
+  /// start behind it. Returns the call's id.
+  private func deliverRingAndStart(on index: Int) async throws -> String {
+    let callId = UUID().uuidString.lowercased()
+    let socket = try await mediator.authenticate(index)
+    mediator.deliver(
+      "ring-\(callId)", type: GroupCallRing.type,
+      body: GroupCallEndBody(groupId: Self.groupId, callId: callId).encoded(),
+      from: Self.member, to: Self.ourDid, on: socket, isCallLane: true)
+    mediator.deliver(
+      "older-\(callId)", type: "https://didcomm.org/navia/1.0/unknown", body: JSONObject(),
+      from: Self.member, to: Self.ourDid, on: socket)
+    try await Task.sleep(for: .milliseconds(300))
+    mediator.deliver(
+      "start-\(callId)", type: DIDCommType.gcallStart.rawValue,
+      body: GroupCallStartBody(
+        groupId: Self.groupId, callId: callId, secret: .random(), video: false
+      ).encoded(),
+      from: Self.member, to: Self.ourDid, on: socket)
+    return callId
+  }
+}
+
+/// CallKit's side of the calls the app reports. There is none in a test host, where the real one
+/// resets the app's calls and answers no request.
+private final class QuietProvider: CXProvider {
+  override func setDelegate(_ delegate: (any CXProviderDelegate)?, queue: DispatchQueue?) {}
+  override func reportCall(with UUID: UUID, updated update: CXCallUpdate) {}
+  override func reportCall(with UUID: UUID, endedAt: Date?, reason: CXCallEndedReason) {}
+}
+
+/// CallKit's side of the app's requests.
+private final class QuietCallController: CXCallController {
+  override func request(
+    _ transaction: CXTransaction, completion: @escaping @Sendable ((any Error)?) -> Void
+  ) {
+    completion(nil)
+  }
+}
+
+/// A mediator behind the container's own socket manager: each dial opens a socket the test speaks
+/// on, and what it delivers unpacks to the message it was given.
+private final class ScriptedMediator: MediatorSocketDialer {
+  private struct Dial: MediatorDial {
+    let route = MediatorRoute.clearnet
+    let mediator: ScriptedMediator
+
+    func open() -> any WebSocketTransport {
+      let socket = ScriptedSocket()
+      mediator.sockets.withLock { $0.append(socket) }
+      return socket
+    }
+  }
+
+  private static let mediatorDid = "did:peer:2.EzMediatorDid"
+  private static let socketDid = "did:peer:2.EzMediatorFacingDid"
+
+  private let navia = FakeSocketNavia(generatedDID: socketDid)
+  private let packer = FakeFramePacker()
+  private let sockets = OSAllocatedUnfairLock(initialState: [ScriptedSocket]())
+
+  /// The deliveries the app ACKed.
+  var acked: [String] {
+    packer.plaintexts.filter { $0.optString("type") == MediatorPlaintext.typeAck }
+      .compactMap { $0.optJSONObject("body")?.optJSONArray("ids")?.optString(0) }
+  }
+
+  /// Puts a socket manager over this mediator in `container`, before anything asked for one.
+  @MainActor
+  func serve(_ container: AppContainer) {
+    packer.answer { _ in .packed(FakeFramePacker.packed) }
+    guard
+      let endpoint = MediatorEndpoint(
+        webSocketURL: "wss://mediator.nyx.test/ws", mediatorDID: Self.mediatorDid)
+    else { preconditionFailure("the endpoint does not parse") }
+    let monitor = container.webSocketLivenessMonitor
+    _ = container.singles.value("webSocketManager") {
+      WebSocketManager(
+        dialer: self, routeStore: container.mediatorRouteStore, powSolver: FakePowSolver(),
+        endpoint: endpoint, packer: packer, navia: navia, readSocketDID: { nil },
+        saveSocketDID: { _ in },
+        mediatorDidRepository: FakeMediatorDidRepository(did: Self.socketDid),
+        inboxJournal: {
+          SessionInboxJournal(recorder: { container.session().inboxJournalRecorder })
+        },
+        ackTracker: AckTracker(), controlCorrelator: container.controlCorrelator,
+        lockDeadlineCheck: container.appLockObserver, keyGate: container.keyGate,
+        isInForeground: { monitor.isInForeground }, deviceEpoch: FakeDeviceEpoch(),
+        supersededState: FakeSuperseded(), buildNumber: 1)
+    }
+  }
+
+  func prepare(attempt: Int) async -> (any MediatorDial)? { Dial(mediator: self) }
+  func endSession() {}
+  func release() async {}
+
+  /// Takes the AUTH on the socket of dial `index`.
+  func authenticate(_ index: Int) async throws -> ScriptedSocket {
+    try #require(await waitUntil { self.sockets.withLock { $0.count > index } }, "no dial")
+    let socket = sockets.withLock { $0[index] }
+    let auths = {
+      self.packer.plaintexts.filter { $0.optString("type") == MediatorPlaintext.typeAuth }
+    }
+    socket.emit(.opened)
+    socket.emit(
+      .text(#"{"type":"\#(MediatorDirectFrame.typeHello)","challenge":"yB3_hQ0xk-2pLm9Wq7TzAg"}"#))
+    try #require(await waitUntil { auths().count > index }, "no AUTH")
+    let frame = #"{"ack":\#(index)}"#
+    navia.stubUnpack(
+      frame,
+      to: message(
+        "auth-ack-\(index)", type: MediatorPlaintext.typeAck,
+        body: #"{"ids":["\#(auths()[index].optString("id"))"]}"#, from: Self.mediatorDid,
+        to: Self.socketDid))
+    socket.emit(.text(frame))
+    return socket
+  }
+
+  func deliver(
+    _ id: String, type: String, body: JSONObject, from: String, to: String,
+    on socket: ScriptedSocket, isCallLane: Bool = false
+  ) {
+    navia.stubUnpack(
+      "jwe-\(id)",
+      to: message(id, type: type, body: body.serialized() ?? "", from: from, to: to))
+    let lane = isCallLane ? #","lane":"call","age_ms":1000"# : ""
+    socket.emit(.text(#"{"delivery_id":"\#(id)","json":"jwe-\#(id)"\#(lane)}"#))
+  }
+
+  private func message(_ id: String, type: String, body: String, from: String, to: String)
+    -> UnpackedMessage
+  {
+    let now = UInt64(Date().timeIntervalSince1970)
+    return UnpackedMessage(
+      id: id, msgType: type, body: body, from: from, to: [to], createdTime: now,
+      expiresTime: now + 86_400)
+  }
+}
+
+private final class ScriptedSocket: WebSocketTransport {
+  let events: AsyncStream<WebSocketEvent>
+  private let sink: AsyncStream<WebSocketEvent>.Continuation
+
+  init() { (events, sink) = AsyncStream.makeStream() }
+
+  func emit(_ event: WebSocketEvent) { sink.yield(event) }
+  func send(_ text: String) -> Bool { true }
+  func close(code: Int, reason: String?) {}
+  func cancel() {}
+}
