@@ -16,6 +16,7 @@ public struct QrGenerateSection: View {
   @Environment(\.nyxTheme) private var theme
   @Environment(\.inAppNotifier) private var notifier
   @Environment(\.displayScale) private var displayScale
+  @State private var knownFree = false
   /// The widest the square grows, `Modifier.widthIn(max = 380.dp)`.
   static let contentMaxSide: CGFloat = .ui(380)
   /// The spinner's side, `Modifier.size(48.dp)`.
@@ -101,6 +102,11 @@ public struct QrGenerateSection: View {
         if state.shouldShowQrCode {
           shareButtons(state)
           validForLine
+          if knownFree {
+            centered(
+              L10n.string(.qrGenerateFreeNote), style: Self.smallStyle,
+              color: theme.colors.contentSecondary)
+          }
           wordCodeBlock(state)
         }
       }
@@ -111,6 +117,7 @@ public struct QrGenerateSection: View {
     .scrollBounceBehavior(.basedOnSize)
     .maxScreenBrightness()
     .onAppear { viewModel.onAppear() }
+    .task { knownFree = await viewModel.isKnownFree() }
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)
     ) { _ in viewModel.onScreenshotTaken() }

@@ -88814,6 +88814,89 @@
         }
       }
     },
+    "paywall_reason_contact_note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلاكما يستخدم Nyx مجانًا. إذا اشترك أحدكما أو بدأ الشهر المجاني، يمكنكما الدردشة. ويبقى الآخر مجانيًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ihr nutzt Nyx beide kostenlos. Wenn einer von euch ein Abo abschließt oder den Gratismonat startet, könnt ihr chatten. Der andere bleibt kostenlos."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You both use Nyx for free. If one of you subscribes or starts the free month, you can chat. The other stays free."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los dos usan Nyx gratis. Si uno de los dos se suscribe o empieza el mes gratis, podrán chatear. El otro sigue gratis."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هر دوی شما از Nyx رایگان استفاده می‌کنید. اگر یکی از شما اشتراک بگیرد یا ماه رایگان را شروع کند، می‌توانید گفتگو کنید. دیگری رایگان می‌ماند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous utilisez tous les deux Nyx gratuitement. Si l’un de vous prend un abonnement ou commence le mois gratuit, vous pouvez discuter. L’autre reste en gratuit."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usate entrambi Nyx gratis. Se uno di voi si abbona o inizia il mese gratis, potete chattare. L’altro resta gratis."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お二人とも Nyx を無料で使っています。どちらかがサブスクリプションに加入するか、無料の1か月を始めると、チャットできます。もう一方は無料のままです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "두 분 모두 Nyx를 무료로 사용하고 있습니다. 한 분이 구독하거나 무료 한 달을 시작하면 대화할 수 있습니다. 다른 한 분은 계속 무료입니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vocês dois usam o Nyx de graça. Se um de vocês assinar ou começar o mês grátis, vocês podem conversar. O outro continua grátis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы оба пользуетесь Nyx бесплатно. Если один из вас оформит подписку или начнёт бесплатный месяц, вы сможете переписываться. Другой продолжит пользоваться бесплатно."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oboje koristite Nyx besplatno. Ako jedno od vas uzme pretplatu ili započne besplatan mesec, možete da ćaskate. Drugo ostaje besplatno."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你们两人都免费使用 Nyx。只要其中一人订阅或开始免费一个月，你们就可以聊天。另一人仍然免费使用。"
+          }
+        }
+      }
+    },
     "paywall_reason_group" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -96036,6 +96119,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "生成代码失败"
+          }
+        }
+      }
+    },
+    "qr_generate_free_note" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا كنتما تستخدمان Nyx مجانًا، فأحدكما يحتاج إلى اشتراك أو إلى الشهر المجاني."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn ihr Nyx beide kostenlos nutzt, braucht einer von euch ein Abo oder den Gratismonat."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you both use Nyx for free, one of you needs a subscription or the free month."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si los dos usan Nyx gratis, uno de los dos necesita una suscripción o el mes gratis."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر هر دو از Nyx رایگان استفاده می‌کنید، یکی از شما به اشتراک یا ماه رایگان نیاز دارد."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si vous utilisez tous les deux Nyx gratuitement, l’un de vous a besoin d’un abonnement ou du mois gratuit."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se usate entrambi Nyx gratis, uno di voi ha bisogno di un abbonamento o del mese gratis."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "お二人とも Nyx を無料で使っている場合、どちらか一方にサブスクリプションか無料の1か月が必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "두 분 모두 Nyx를 무료로 사용하면 한 분은 구독이나 무료 한 달이 필요합니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se vocês dois usam o Nyx de graça, um de vocês precisa de uma assinatura ou do mês grátis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если вы оба пользуетесь Nyx бесплатно, одному из вас нужна подписка или бесплатный месяц."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako oboje koristite Nyx besplatno, jednom od vas je potrebna pretplata ili besplatan mesec."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你们两人都免费使用 Nyx，其中一人需要订阅或免费一个月。"
           }
         }
       }

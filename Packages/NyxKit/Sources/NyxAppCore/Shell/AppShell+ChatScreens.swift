@@ -477,6 +477,7 @@ extension AppShell {
         revokeInviteCodeUseCase: RevokeInviteCodeUseCase(
           inviteRepository: session.inviteRepository),
         mailboxMode: { [anonymity = app.maximumAnonymity] in anonymity.isOn },
+        knownFree: { [subscription = app.subscription] in await subscription.status().isKnownFree },
         globalErrorHandler: app.errorHandler)
     }
   }
