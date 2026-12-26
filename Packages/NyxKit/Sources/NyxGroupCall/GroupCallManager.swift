@@ -72,6 +72,8 @@ public actor GroupCallManager {
     var request: Task<GroupCallJoinResult, Never>?
     var pump: Task<Void, Never>?
     var watcher: Task<Void, Never>?
+    /// The calls of the group that were on when ours began, so none of them started with it.
+    var before: Set<String> = []
     /// The lower calls of the group whose rooms were asked for, and the tasks that ask.
     var asked: Set<String> = []
     var questions: [Task<Void, Never>] = []
@@ -285,6 +287,7 @@ public actor GroupCallManager {
       return .failed(.unavailable)
     }
     if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
+    let before = (try? await store.live(groupId: groupId)) ?? []
     if let system, endedEarly.contains(system) { return .replaced }
     let secret = GroupCallSecret.random()
     let call = GroupCall(
@@ -293,6 +296,7 @@ public actor GroupCallManager {
     let run = Run(
       call: call, secret: secret, context: context, origin: nil, warned: warned, adopting: system,
       isReplacement: system != nil)
+    run.before = Set(before.map(\.callId))
     run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
     return await begin(run, context: context, controls: controls)
   }
@@ -472,11 +476,8 @@ public actor GroupCallManager {
           await self?.remoteEnded(id)
           return
         }
-        // A row stored before our start is no simultaneous start
-        let lower = calls.filter {
-          $0.isLive && !$0.own && $0.callId < call.callId && $0.startedAt >= call.startedAt
-        }
-        await self?.saw(lower, of: id)
+        await self?.saw(
+          calls.filter { $0.isLive && !$0.own && $0.callId < call.callId }, of: id)
       }
     }
     let sets = members(call.groupId)
@@ -584,7 +585,8 @@ public actor GroupCallManager {
     guard let run = latest(id), run.call.own,
       nowMs() - run.call.startedAt < Self.yieldWindowMs
     else { return }
-    for call in lower where run.asked.insert(call.callId).inserted {
+    for call in lower
+    where !run.before.contains(call.callId) && run.asked.insert(call.callId).inserted {
       run.questions.append(
         Task {
           guard await isOn(call), !Task.isCancelled else { return }

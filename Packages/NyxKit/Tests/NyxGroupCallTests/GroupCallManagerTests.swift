@@ -39,6 +39,9 @@ struct GroupCallManagerTests {
   private let found = OSAllocatedUnfairLock<String?>(initialState: nil)
   private let look = AsyncStream.makeStream(of: Void.self)
   private let peeks = OSAllocatedUnfairLock(initialState: [GroupCallJoinReply]())
+  private let clock = OSAllocatedUnfairLock(initialState: now)
+  /// The calls of the group that are on when one starts.
+  private let before = OSAllocatedUnfairLock(initialState: [GroupCall]())
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
@@ -61,7 +64,7 @@ struct GroupCallManagerTests {
         hits: OSAllocatedUnfairLock(initialState: 0)))
     let members = roster.stream
     let manager = GroupCallManager(
-      gate: gate, store: StubStore(log: log, rows: rows, joinable: joinable),
+      gate: gate, store: StubStore(log: log, rows: rows, joinable: joinable, before: before),
       outbox: StubOutbox(log: log, release: blockFlush ? flushRelease.stream : nil),
       context: { _ in
         GroupCallContext(
@@ -80,7 +83,7 @@ struct GroupCallManagerTests {
         if blockLook { for await _ in look {} }
         return found.withLock { $0 }
       },
-      nowMs: { Self.now },
+      nowMs: { [clock] in clock.withLock { $0 } },
       sleep: { [waits, over] ms in
         let index = waits.withLock {
           $0.append(ms)
@@ -672,32 +675,50 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
-  @Test(
-    "a call started at the same time with a lower id is joined instead of ours, only then",
-    arguments: [
-      ("00000000-0000-4000-8000-000000000000", now, true),
-      ("00000000-0000-4000-8000-000000000000", now - 1, false),
-      ("ffffffff-ffff-4fff-bfff-ffffffffffff", now, false),
-    ])
-  func yieldsToTheLowerCall(other: String, storedAt: Int64, yields: Bool) async throws {
+  struct Other: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var id = lowest
+    var isBefore = false
+    /// When its row was stored, against the start of ours, by a clock that was turned meanwhile.
+    var storedAfterMs: Int64 = 0
+    var ourAgeMs: Int64 = 0
+    let counts: Bool
+  }
+
+  static let others: [Other] = [
+    Other(testDescription: "in the baseline", isBefore: true, counts: false),
+    Other(
+      testDescription: "arrives after, phone clock 5 min fast", storedAfterMs: 300_000,
+      counts: true),
+    Other(
+      testDescription: "arrives after, phone clock 5 min slow", storedAfterMs: -300_000,
+      counts: true),
+    Other(testDescription: "arrives after, own call 16 s old", ourAgeMs: 16_000, counts: false),
+    Other(
+      testDescription: "arrives after, a higher id", id: "ffffffff-ffff-4fff-bfff-ffffffffffff",
+      counts: false),
+  ]
+
+  @Test("our call gives way to a lower one that was not there when ours began", arguments: others)
+  func simultaneousStart(row: Other) async throws {
     let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    let other = Self.videoCall.under(row.id, startedAt: Self.now + row.storedAfterMs)
+    if row.isBefore { before.withLock { $0 = [other] } }
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    clock.withLock { $0 += row.ourAgeMs }
     peeks.withLock { $0 = [Self.someoneIn] }
-    let ours = try #require(await manager.start(groupId: "g", video: false, warned: false).callId)
-    func row(_ id: String, at: Int64, ended: Bool = false) -> GroupCall {
-      GroupCall(
-        callId: id, groupId: "g", starterDid: "did:a",
-        secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
-        startedAt: at, endedAt: ended ? at : nil, own: id == ours)
+
+    rows.send([other])
+    if row.counts {
+      await waitUntil { await manager.isIn(callId: row.id) }
+    } else {
+      try await Task.sleep(for: .milliseconds(50))
     }
 
-    rows.send([row(other, at: storedAt)])
-    if !yields { rows.send([row(ours, at: Self.now, ended: true)]) }
-    for _ in 0..<400 where await manager.isInCall { try? await Task.sleep(for: .milliseconds(5)) }
-    for _ in 0..<400 where yields && !log.withLock({ $0.contains("lookup \(other)") }) {
-      try? await Task.sleep(for: .milliseconds(5))
-    }
-
-    #expect(log.withLock { $0.contains("lookup \(other)") } == yields)
+    #expect(await manager.isIn(callId: row.id) == row.counts)
+    #expect(peeks.withLock { $0.isEmpty } == row.counts)
+    #expect(await manager.isInCall)
+    await manager.hangUp()
   }
 
   @Test(
@@ -847,10 +868,10 @@ struct GroupCallManagerTests {
 
 extension GroupCall {
   /// The same call under another id.
-  fileprivate func under(_ callId: String) -> GroupCall {
+  fileprivate func under(_ callId: String, startedAt: Int64? = nil) -> GroupCall {
     GroupCall(
       callId: callId, groupId: groupId, starterDid: starterDid, secret: secret, video: video,
-      startedAt: startedAt, endedAt: nil, own: false)
+      startedAt: startedAt ?? self.startedAt, endedAt: nil, own: false)
   }
 }
 
@@ -921,6 +942,7 @@ private struct StubStore: GroupCallStore {
   /// What the watch of the call in progress sees.
   let rows: EventQueue<[GroupCall]>
   let joinable: GroupCall?
+  let before: OSAllocatedUnfairLock<[GroupCall]>
 
   func insertIfAbsent(_ call: GroupCall) async throws -> Bool {
     log.withLock { $0.append("insert") }
@@ -930,7 +952,7 @@ private struct StubStore: GroupCallStore {
     log.withLock { $0.append("lookup \(callId)") }
     return joinable?.under(callId)
   }
-  func live(groupId: String) async throws -> [GroupCall] { [] }
+  func live(groupId: String) async throws -> [GroupCall] { before.withLock { $0 } }
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { rows.read() }
   func end(callId: String, at: Int64) async throws -> Bool {
     log.withLock { $0.append("end") }
