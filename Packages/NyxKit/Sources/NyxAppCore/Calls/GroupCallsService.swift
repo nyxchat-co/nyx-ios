@@ -4,14 +4,19 @@ import NyxGroupCall
 import os
 
 /// The calls a chat's strip hid in this session, their end seen or their room found empty or never
-/// answering, and those this device left because no member proved themself there. A strip and a start pass over them to the next open call, so a call
-/// whose quiet end never arrived does not hide the newer ones of its group.
+/// answering, and those this device left because no member proved themself there, which are never
+/// offered again. A strip and a start pass over them to the next open call, so a call whose quiet
+/// end never arrived does not hide the newer ones of its group.
 final class GroupCallHiddenCalls: Sendable {
-  private let state = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+  private let state = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
 
-  var ids: Set<String> { state.withLock { $0 } }
+  var ids: Set<String> { state.withLock { Set($0.keys) } }
 
-  func hide(_ callId: String) { state.withLock { _ = $0.insert(callId) } }
+  func hide(_ callId: String, forGood: Bool = false) {
+    state.withLock { $0[callId] = forGood || $0[callId] == true }
+  }
+
+  func isForGood(_ callId: String) -> Bool { state.withLock { $0[callId] == true } }
 }
 
 /// The starts and joins asked for, in order: one whose question is answered after a newer one was
@@ -86,7 +91,7 @@ struct GroupCallsService: GroupCallsFacade {
         } else if let engaged = await manager.engagedCall(groupId: groupId) {
           live = engaged
         } else {
-          let skipped = await shown(hidden.ids, of: calls)
+          let skipped = await skipped(of: calls)
           live = Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()).first
         }
         if let following, following.callId == live?.callId { continue }
@@ -123,10 +128,11 @@ struct GroupCallsService: GroupCallsFacade {
     return await answeredAt(callId)
   }
 
-  /// The hidden calls without those `leftAt(_:)` knows, which are offered again.
-  private func shown(_ hidden: Set<String>, of calls: [GroupCall]) async -> Set<String> {
-    var skipped = hidden
-    for call in calls where hidden.contains(call.callId) {
+  /// The calls a strip and a start pass over: the hidden ones without those `leftAt(_:)` knows,
+  /// unless they are hidden for good.
+  private func skipped(of calls: [GroupCall]) async -> Set<String> {
+    var skipped = hidden.ids
+    for call in calls where skipped.contains(call.callId) && !hidden.isForGood(call.callId) {
       if await leftAt(call.callId) != nil { skipped.remove(call.callId) }
     }
     return skipped
@@ -216,7 +222,7 @@ struct GroupCallsService: GroupCallsFacade {
   /// among them.
   func callToJoin(groupId: String, except left: String? = nil) async -> String? {
     let calls = ((try? await store().live(groupId: groupId)) ?? []).filter { $0.callId != left }
-    let skipped = await shown(hidden.ids, of: calls)
+    let skipped = await skipped(of: calls)
     for call in Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()) {
       let now = nowMs()
       let answer = await manager.peek(call)
