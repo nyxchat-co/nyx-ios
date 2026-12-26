@@ -658,7 +658,10 @@ public final class SessionContainer: Sendable {
     single {
       GroupCallRepositoryImpl(
         store: groupCallStore,
+        isIn: { [unowned app] in await app.groupCallManager.isIn(callId: $0) },
         isInWithOthers: { [unowned app] in await app.groupCallManager.isWithOthers(callId: $0) },
+        rootOf: { [deviceDirectory] in (try? await deviceDirectory.rootOf($0)) ?? $0 },
+        countIn: { [unowned app] in await app.groupCallManager.peek($0).count },
         clock: app.systemClock)
     }
   }

@@ -16,10 +16,25 @@ struct GroupCallRepositoryTests {
   private let store = MemoryGroupCallStore()
   private let repository: GroupCallRepositoryImpl
   private let isInWithOthers = OSAllocatedUnfairLock(initialState: false)
+  /// What each look at the room finds, and how often it was looked at.
+  private let counts = OSAllocatedUnfairLock(initialState: [Int?]())
+  private let looks = OSAllocatedUnfairLock(initialState: 0)
+  private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
+  private let isIn = OSAllocatedUnfairLock(initialState: false)
 
   init() {
     repository = GroupCallRepositoryImpl(
-      store: store, isInWithOthers: { [isInWithOthers] _ in isInWithOthers.withLock { $0 } },
+      store: store, isIn: { [isIn] _ in isIn.withLock { $0 } },
+      isInWithOthers: { [isInWithOthers] _ in isInWithOthers.withLock { $0 } },
+      rootOf: { $0 == "did:1.phone" ? "did:1" : $0 },
+      countIn: { [counts, looks] _ in
+        looks.withLock { $0 += 1 }
+        return counts.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+      },
+      sleep: { [waits] ms in
+        waits.withLock { $0.append(ms) }
+        try? await Task.sleep(for: .milliseconds(100))
+      },
       clock: ManualClock(wallMillis: Self.now))
   }
 
@@ -123,6 +138,59 @@ struct GroupCallRepositoryTests {
     #expect(ended)
     #expect(!twice)
     #expect(await store.rows.first?.secret == nil)
+  }
+
+  struct End: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var from = "did:2"
+    var finds: [Int?] = []
+    var joined = false
+    let looks: Int
+    let closes: Bool
+  }
+
+  static let ends: [End] = [
+    End(testDescription: "end from the starter", from: "did:1", looks: 0, closes: true),
+    End(
+      testDescription: "end from the starter, another device", from: "did:1.phone", looks: 0,
+      closes: true),
+    End(testDescription: "end from another member, 0", finds: [0], looks: 1, closes: true),
+    End(testDescription: "end from another member, timeout", finds: [nil], looks: 1, closes: true),
+    End(
+      testDescription: "end from another member, 1, then 0", finds: [1, 0], looks: 2,
+      closes: true),
+    End(
+      testDescription: "end from another member, 1, then 1", finds: [1, 1], looks: 2,
+      closes: false),
+    End(
+      testDescription: "end from another member, in the call alone", joined: true, looks: 0,
+      closes: true),
+  ]
+
+  @Test(
+    "an end counts at once from the starter, and from another member by the room", arguments: ends)
+  func whoEnds(row: End) async throws {
+    let body = start()
+    _ = try await repository.applyStart(
+      body, from: "did:1", conversation: group(), receivedAt: Self.now)
+    counts.withLock { $0 = row.finds }
+    isIn.withLock { $0 = row.joined }
+    let end = GroupCallEndBody(groupId: "g1", callId: body.callId)
+
+    let atOnce = try await repository.applyEnd(end, from: row.from, at: Self.now)
+    // A second end while the first is checked asks nothing more
+    if row.finds.count == 2 {
+      _ = try await repository.applyEnd(end, from: row.from, at: Self.now)
+    }
+    for _ in 0..<400 where await store.rows.first?.isLive == row.closes {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+
+    #expect(atOnce == (row.looks == 0))
+    #expect(await store.rows.first?.isLive == !row.closes)
+    #expect(looks.withLock { $0 } == row.looks)
+    #expect(waits.withLock { $0 } == (row.looks == 2 ? [11_000] : []))
   }
 
   @Test("an end of a call this device is in with others closes nothing")

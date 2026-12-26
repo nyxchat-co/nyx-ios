@@ -72,6 +72,9 @@ public actor GroupCallManager {
     var request: Task<GroupCallJoinResult, Never>?
     var pump: Task<Void, Never>?
     var watcher: Task<Void, Never>?
+    /// The lower calls of the group whose rooms were asked for, and the tasks that ask.
+    var asked: Set<String> = []
+    var questions: [Task<Void, Never>] = []
     var membership: Task<Void, Never>?
     /// Ends a join that takes too long, then a room nobody else is in.
     var deadline: Task<Void, Never>?
@@ -129,6 +132,8 @@ public actor GroupCallManager {
   /// A call we started this recently, with nobody else in it yet, gives way to a start of the same
   /// group with a lower id.
   static let yieldWindowMs: Int64 = 15_000
+  /// How long the room of such a start that gave no answer is left before it is asked again.
+  static let askAgainMs: Int64 = 4_000
   /// A start or join that has no room by then is given up.
   static let joinWindowMs: Int64 = 30_000
 
@@ -471,11 +476,7 @@ public actor GroupCallManager {
         let lower = calls.filter {
           $0.isLive && !$0.own && $0.callId < call.callId && $0.startedAt >= call.startedAt
         }
-        if let first = lower.min(by: { $0.callId < $1.callId }),
-          await self?.yields(id, to: first) == true
-        {
-          return
-        }
+        await self?.saw(lower, of: id)
       }
     }
     let sets = members(call.groupId)
@@ -577,19 +578,41 @@ public actor GroupCallManager {
     }
   }
 
-  /// Two members started a call of the group at once: the one with the higher id leaves its own,
-  /// quietly unless its start already went, and joins the lower one. Only while our call is young
-  /// and nobody else is in it.
-  private func yields(_ id: UUID, to lower: GroupCall) async -> Bool {
-    guard let run = latest(id), run.call.own, isInCall, run.remoteCount == 0,
+  /// Two members started a call of the group at once: the one with the higher id gives way to a
+  /// lower one that is seen while its own is young, once that is found to be on.
+  private func saw(_ lower: [GroupCall], of id: UUID) {
+    guard let run = latest(id), run.call.own,
       nowMs() - run.call.startedAt < Self.yieldWindowMs
-    else { return false }
+    else { return }
+    for call in lower where run.asked.insert(call.callId).inserted {
+      run.questions.append(
+        Task {
+          guard await isOn(call), !Task.isCancelled else { return }
+          // The hang-up cancels this task, and the work must not inherit that
+          Task { await yield(id, to: call) }
+        })
+    }
+  }
+
+  /// Whether `call` is on: somebody is in its room, or nothing is known of it after two peeks.
+  private func isOn(_ call: GroupCall) async -> Bool {
+    var answer = await peek(call)
+    if answer.count == nil, !answer.notFound {
+      await sleep(Self.askAgainMs)
+      answer = await peek(call)
+    }
+    guard answer.count != 0, !answer.notFound else { return false }
+    return (try? await store.call(callId: call.callId))?.isLive == true
+  }
+
+  /// Leaves our own call, quietly unless its start already went, and joins `lower`, unless
+  /// somebody came to ours.
+  private func yield(_ id: UUID, to lower: GroupCall) async {
+    guard let run = latest(id), isInCall, run.remoteCount == 0 else { return }
     let muted = run.machine.state.controls.muted
     await handle(.hangUp, of: run)
-    // The hang-up cancelled the watcher this runs in; the join must not inherit that.
     // The IP warning was accepted for our call only: where it is needed, the strip joins this one
-    Task { _ = await join(callId: lower.callId, warned: false, muted: muted) }
-    return true
+    _ = await join(callId: lower.callId, warned: false, muted: muted)
   }
 
   /// Counts the wait of a joiner for somebody else in the room, from our own connection, so the
@@ -803,6 +826,7 @@ public actor GroupCallManager {
     run.request?.cancel()
     run.pump?.cancel()
     run.watcher?.cancel()
+    for question in run.questions { question.cancel() }
     run.membership?.cancel()
     run.deadline?.cancel()
     run.proofDeadline?.cancel()

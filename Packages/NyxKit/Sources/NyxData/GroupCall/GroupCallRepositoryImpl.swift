@@ -1,6 +1,7 @@
 import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
+import os
 
 /// A `gcall-start` that was recorded: the call, and what the in-app ring needs to decide whether to
 /// show it.
@@ -35,11 +36,20 @@ public struct IncomingGroupCall: Sendable, Equatable {
 /// chat's notification goes with it when it may ring, so a call never rings and says "New message"
 /// too; otherwise it names that notification for its inbound handler to post, unless the chat is
 /// muted. An end closes the call and blanks its secret, unless this device is in that call with
-/// others, who prove it is on: the last one of us to leave says the end. Nothing here is sent; the
-/// ring a push wakes the phone for reads the start from the store (`docs/protocols/group-calls.md`, "Ring wake").
+/// others, who prove it is on: the last one of us to leave says the end. Out of the call the end of
+/// its starter counts at once, and that of any other member once the room is found empty or does
+/// not answer: a leaver is still counted for a while, so a room with somebody in it is asked twice.
+/// Nothing here is sent; the ring a push wakes the phone for reads the start from the store
+/// (`docs/protocols/group-calls.md`, "Ring wake").
 public final class GroupCallRepositoryImpl: GroupCallInbox {
   private let store: any GroupCallStore
+  private let isIn: @Sendable (_ callId: String) async -> Bool
   private let isInWithOthers: @Sendable (_ callId: String) async -> Bool
+  private let rootOf: @Sendable (_ did: String) async -> String
+  private let countIn: @Sendable (GroupCall) async -> Int?
+  private let sleep: @Sendable (_ ms: Int64) async -> Void
+  /// The calls whose end is being checked.
+  private let checking = OSAllocatedUnfairLock<Set<String>>(initialState: [])
   private let clock: any NyxClock
   private let log = NyxLog(.groups)
 
@@ -48,13 +58,27 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
   /// The ids of the calls a `gcall-end` closed, for the same consumer.
   public let ended = EventQueue<String>(limit: 8)
 
+  /// Past the 10 s the mediator keeps a count.
+  private static let countedMs: Int64 = 11_000
+
+  /// `countIn` peeks the room of a call once: how many are in it, or nil when that is unknown.
   public init(
     store: any GroupCallStore,
+    isIn: @escaping @Sendable (_ callId: String) async -> Bool = { _ in false },
     isInWithOthers: @escaping @Sendable (_ callId: String) async -> Bool = { _ in false },
+    rootOf: @escaping @Sendable (_ did: String) async -> String = { $0 },
+    countIn: @escaping @Sendable (GroupCall) async -> Int? = { _ in nil },
+    sleep: @escaping @Sendable (_ ms: Int64) async -> Void = {
+      try? await Task.sleep(for: .milliseconds($0))
+    },
     clock: any NyxClock = SystemClock()
   ) {
     self.store = store
+    self.isIn = isIn
     self.isInWithOthers = isInWithOthers
+    self.rootOf = rootOf
+    self.countIn = countIn
+    self.sleep = sleep
     self.clock = clock
   }
 
@@ -87,11 +111,35 @@ public final class GroupCallRepositoryImpl: GroupCallInbox {
   }
 
   public func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool {
-    guard let call = try await store.call(callId: end.callId),
+    guard let call = try await store.call(callId: end.callId), call.isLive,
       KotlinText.equals(call.groupId, end.groupId), await !isInWithOthers(end.callId)
     else { return false }
-    let closed = try await store.end(callId: end.callId, at: at)
-    if closed { ended.send(end.callId) }
+    if await isIn(call.callId) { return try await close(call, at: at) }
+    let (starter, sender) = (await rootOf(call.starterDid), await rootOf(from))
+    if KotlinText.equals(starter, sender) { return try await close(call, at: at) }
+    guard checking.withLock({ $0.insert(call.callId).inserted }) else { return false }
+    Task { await closeUnlessOn(call, at: at) }
+    return false
+  }
+
+  private func close(_ call: GroupCall, at: Int64) async throws -> Bool {
+    let closed = try await store.end(callId: call.callId, at: at)
+    if closed { ended.send(call.callId) }
     return closed
+  }
+
+  private func closeUnlessOn(_ call: GroupCall, at: Int64) async {
+    defer { checking.withLock { _ = $0.remove(call.callId) } }
+    if await countIn(call) ?? 0 > 0 {
+      await sleep(Self.countedMs)
+      if await countIn(call) ?? 0 > 0 { return }
+    }
+    // Joined meanwhile, the call is its members' to end
+    guard await !isIn(call.callId) else { return }
+    do {
+      _ = try await close(call, at: at)
+    } catch {
+      log.warning("The end of a group call was not stored: \(errorTypeName(error))")
+    }
   }
 }

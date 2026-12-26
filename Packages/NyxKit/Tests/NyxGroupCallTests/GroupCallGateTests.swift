@@ -61,8 +61,15 @@ struct ScriptedRoute: GroupCallJoinRoute {
   /// How long the mediator takes to answer.
   var delay: Duration = .zero
   var cancelled = OSAllocatedUnfairLock(initialState: false)
+  /// The answers of the peeks in turn, then `reply` for every one after.
+  var peeks = OSAllocatedUnfairLock(initialState: [GroupCallJoinReply]())
 
   func post(_ body: Data, path: String, isolation: String) async throws -> GroupCallJoinReply {
+    if path == ClearnetGroupCallJoin.peekPath,
+      let answer = peeks.withLock({ $0.isEmpty ? nil : $0.removeFirst() })
+    {
+      return answer
+    }
     hits.withLock { $0 += 1 }
     keys.withLock { $0.append(isolation) }
     do {

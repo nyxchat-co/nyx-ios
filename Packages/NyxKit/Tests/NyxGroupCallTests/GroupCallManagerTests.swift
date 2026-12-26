@@ -38,6 +38,7 @@ struct GroupCallManagerTests {
   /// The call a look for one of the group finds, and what it waits for first.
   private let found = OSAllocatedUnfairLock<String?>(initialState: nil)
   private let look = AsyncStream.makeStream(of: Void.self)
+  private let peeks = OSAllocatedUnfairLock(initialState: [GroupCallJoinReply]())
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
@@ -54,7 +55,7 @@ struct GroupCallManagerTests {
       control: ScriptedControl([.acked]), isMailbox: { _ in true },
       clearnet: ScriptedRoute(
         reply: .success(GroupCallJoinReply(status: 200, body: Data(Self.grantBody.utf8))),
-        hits: joinHits, delay: joinTakes, cancelled: joinCancelled),
+        hits: joinHits, delay: joinTakes, cancelled: joinCancelled, peeks: peeks),
       onion: ScriptedRoute(
         reply: .success(GroupCallJoinReply(status: 404, body: Data())),
         hits: OSAllocatedUnfairLock(initialState: 0)))
@@ -308,6 +309,7 @@ struct GroupCallManagerTests {
     await waitUntil { await manager.observe().first { _ in true }?.phase == .active }
     #expect(await manager.controls == GroupCallControls(muted: true, camera: true))
     if let lower = row.lowerStart {
+      peeks.withLock { $0 = [Self.someoneIn] }
       rows.send([Self.videoCall.under(lower)])
       await waitUntil { await manager.isIn(callId: lower) }
     }
@@ -622,6 +624,54 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
+  private static let someoneIn = GroupCallJoinReply(status: 200, body: Data(#"{"n":1}"#.utf8))
+
+  struct LowerStart: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let peeks: [GroupCallJoinReply]
+    let yields: Bool
+  }
+
+  static let lowerStarts: [LowerStart] = {
+    let unknown = GroupCallJoinReply(status: 503, body: Data())
+    return [
+      LowerStart(testDescription: "lower start, 1", peeks: [someoneIn], yields: true),
+      LowerStart(
+        testDescription: "lower start, 0",
+        peeks: [GroupCallJoinReply(status: 200, body: Data(#"{"n":0}"#.utf8))], yields: false),
+      LowerStart(
+        testDescription: "lower start, not_found",
+        peeks: [GroupCallJoinReply(status: 404, body: Data(#"{"error":"not_found"}"#.utf8))],
+        yields: false),
+      LowerStart(
+        testDescription: "lower start, unknown, unknown", peeks: [unknown, unknown], yields: true),
+    ]
+  }()
+
+  @Test("our young call gives way to a lower start whose room is not empty", arguments: lowerStarts)
+  func lowerStart(row: LowerStart) async throws {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    let joined = joinHits.withLock { $0 }
+    peeks.withLock { $0 = row.peeks }
+
+    rows.send([Self.videoCall.under(Self.lowest)])
+    if row.peeks.count > 1 { await endWait(of: 4_000) }
+    await waitUntil { peeks.withLock { $0.isEmpty } }
+    if !row.yields {
+      try await Task.sleep(for: .milliseconds(30))
+      rows.send([Self.videoCall.under(Self.lowest)])
+      try await Task.sleep(for: .milliseconds(30))
+      // Not asked for again
+      #expect(joinHits.withLock { $0 } == joined)
+    }
+    await waitUntil { await manager.isIn(callId: Self.lowest) == row.yields }
+
+    #expect(await manager.isIn(callId: Self.lowest) == row.yields)
+    #expect(await manager.isInCall)
+    await manager.hangUp()
+  }
+
   @Test(
     "a call started at the same time with a lower id is joined instead of ours, only then",
     arguments: [
@@ -630,7 +680,8 @@ struct GroupCallManagerTests {
       ("ffffffff-ffff-4fff-bfff-ffffffffffff", now, false),
     ])
   func yieldsToTheLowerCall(other: String, storedAt: Int64, yields: Bool) async throws {
-    let (manager, _) = manager(blockConnect: false)
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    peeks.withLock { $0 = [Self.someoneIn] }
     let ours = try #require(await manager.start(groupId: "g", video: false, warned: false).callId)
     func row(_ id: String, at: Int64, ended: Bool = false) -> GroupCall {
       GroupCall(
@@ -678,7 +729,8 @@ struct GroupCallManagerTests {
         secret: GroupCallSecret(bytes: Data(repeating: 1, count: 32)), video: false,
         startedAt: Self.now, endedAt: nil, own: false)
     ])
-    await waitUntil { log.withLock { $0.contains("lookup \(lower)") } }
+    await endWait(of: 4_000)
+    await waitUntil { await !manager.isInCall }
     try? await Task.sleep(for: .milliseconds(50))
 
     #expect(log.withLock { $0.contains("lookup \(lower)") })

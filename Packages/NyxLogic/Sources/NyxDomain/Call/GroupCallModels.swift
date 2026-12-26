@@ -118,8 +118,11 @@ public protocol GroupCallInbox: Sendable {
     _ start: GroupCallStartBody, from: String, conversation: Conversation, receivedAt: Int64
   ) async throws -> RecordedGroupCall?
 
-  /// A member's `gcall-end`. Ends the call for any member of the group that holds it; a call
-  /// already ended, or unknown, changes nothing.
+  /// A member's `gcall-end`. Ends the call at once when its starter says so, and otherwise only
+  /// once nobody is found in its room, after this returns; a call already ended, or unknown,
+  /// changes nothing.
+  ///
+  /// - Returns: whether it ended the call at once.
   func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool
 }
 
