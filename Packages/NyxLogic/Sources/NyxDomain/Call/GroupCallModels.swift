@@ -50,6 +50,9 @@ public enum GroupCallLimits {
   public static let emptyRoomMs: Int64 = 8_000
   /// The same wait of a join from the strip or a ring, which then ends.
   public static let emptyRoomJoinMs: Int64 = 20_000
+  /// How long a join waits, from each connection, for a member to prove themself, whoever is in
+  /// the room.
+  public static let proofMs: Int64 = 30_000
   /// How long after the mediator took a member's start the end of the call leaves by itself; a
   /// later one goes behind another frame.
   public static let endAtOnceMs: Int64 = 60_000

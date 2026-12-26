@@ -3,8 +3,8 @@ import NyxDomain
 import NyxGroupCall
 import os
 
-/// The calls a chat's strip hid in this session: their end was seen, or their room was found
-/// empty or never answered. A strip and a start pass over them to the next open call, so a call
+/// The calls a chat's strip hid in this session, their end seen or their room found empty or never
+/// answering, and those this device left because no member proved themself there. A strip and a start pass over them to the next open call, so a call
 /// whose quiet end never arrived does not hide the newer ones of its group.
 final class GroupCallHiddenCalls: Sendable {
   private let state = OSAllocatedUnfairLock<Set<String>>(initialState: [])

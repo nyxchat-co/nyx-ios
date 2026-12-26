@@ -39,8 +39,9 @@ public struct GroupCallMemberInfo: Sendable, Equatable {
 /// answered busy by the inbox through `isInCall`.
 ///
 /// A row can outlive its call, so a joiner who meets nobody ends the call for everyone after
-/// `GroupCallOrigin.emptyRoomMs`. The person who tapped a call button then gets a new call of the
-/// group under the same system call.
+/// `GroupCallOrigin.emptyRoomMs`. One who has met no member after `GroupCallLimits.proofMs` leaves
+/// whoever sits in the room, tells nobody, and is not offered the call again. The person who tapped
+/// a call button then gets a new call of the group under the same system call.
 public actor GroupCallManager {
   /// One call from its start or join to the end of its last effect. What still waits on a call that
   /// is over finds its own run and never the next one.
@@ -71,6 +72,8 @@ public actor GroupCallManager {
     var membership: Task<Void, Never>?
     /// Ends a join that takes too long, then a room nobody else is in.
     var deadline: Task<Void, Never>?
+    /// Ends the wait of a joiner for a first member to prove themself.
+    var proofDeadline: Task<Void, Never>?
     var remoteCount = 0
     /// How many proven participants the call showed last.
     var provenCount = 0
@@ -85,6 +88,8 @@ public actor GroupCallManager {
     var knowsWhoIsIn = false
     /// The group was told that the call is over.
     var isOver = false
+    /// It was left because no member proved themself, which says nothing to the group.
+    var isUnproven = false
     /// Our DID left the group during the call: the call ends here and nothing is announced.
     var removedFromGroup = false
     /// The last member set of the group the call saw.
@@ -142,6 +147,8 @@ public actor GroupCallManager {
   /// Whether another call is on than the group call `callId`: a one-to-one call, or the answered
   /// ring of another group.
   private let isBusy: @Sendable (_ callId: String?) async -> Bool
+  /// Keeps `callId` off the strip and out of the starts until the app runs anew.
+  private let hide: @Sendable (_ callId: String) -> Void
   private let nowMs: @Sendable () -> Int64
   private let sleep: @Sendable (_ ms: Int64) async -> Void
   private let log = NyxLog(.app)
@@ -171,6 +178,7 @@ public actor GroupCallManager {
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
     takeRing: @escaping @Sendable (String) async -> UUID? = { _ in nil },
     isBusy: @escaping @Sendable (_ callId: String?) async -> Bool = { _ in false },
+    hide: @escaping @Sendable (_ callId: String) -> Void = { _ in },
     nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
     sleep: @escaping @Sendable (_ ms: Int64) async -> Void = {
       try? await Task.sleep(for: .milliseconds($0))
@@ -189,6 +197,7 @@ public actor GroupCallManager {
     self.holdSession = holdSession
     self.takeRing = takeRing
     self.isBusy = isBusy
+    self.hide = hide
     self.nowMs = nowMs
     self.sleep = sleep
   }
@@ -446,7 +455,10 @@ public actor GroupCallManager {
   private func provenChanged(_ proven: [String: String], of id: UUID) async {
     guard let run = latest(id) else { return }
     run.provenCount = proven.count
-    if !proven.isEmpty { run.hasMet = true }
+    if !proven.isEmpty {
+      run.hasMet = true
+      run.proofDeadline?.cancel()
+    }
     await handle(.proven(proven), of: run)
   }
 
@@ -550,17 +562,35 @@ public actor GroupCallManager {
     setDeadline(of: run, ms: origin.emptyRoomMs)
   }
 
-  /// Nobody is in the room: the call is over for the group. The person who tapped a call button and
-  /// met nobody gets a new one with the camera, the mute and the IP answer they had, while the system
-  /// call they placed is still on. Without it nobody may be at the phone, and a new call would ring
-  /// the whole group.
-  private func leaveEmptyRoom(_ run: Run) async {
+  /// Gives a joiner `GroupCallLimits.proofMs` from our own connection to meet a member. Unlike the
+  /// wait for somebody in the room, nothing but that connection starts it anew.
+  private func waitForProof(_ run: Run) {
+    guard run.origin != nil, !run.hasMet, run.machine.state.phase == .active else { return }
+    run.proofDeadline?.cancel()
+    run.proofDeadline = Task { [sleep, id = run.id] in
+      await sleep(GroupCallLimits.proofMs)
+      guard !Task.isCancelled else { return }
+      // The end of the run cancels this task, and the work must not inherit that
+      Task { if let run = latest(id) { await leaveEmptyRoom(run, unproven: true) } }
+    }
+  }
+
+  /// Nobody is in the room, so the call is over for the group; or, with `unproven`, no member has
+  /// proved themself in time, which says nothing about the call. The person who tapped a call button
+  /// and met nobody gets a new one with the camera, the mute and the IP answer they had, while the
+  /// system call they placed is still on. Without it nobody may be at the phone, and a new call would
+  /// ring the whole group.
+  private func leaveEmptyRoom(_ run: Run, unproven: Bool = false) async {
     var isAtThePhone = false
     if case .callButton = run.origin, !run.hasMet {
       isAtThePhone = await system.isOn(uuid: run.uuid)
     }
-    guard run.machine.state.phase == .active, !run.hasMet || run.isOver, run.remoteCount == 0
-    else { return }
+    let mayLeave = unproven ? !run.hasMet : (!run.hasMet || run.isOver) && run.remoteCount == 0
+    guard run.machine.state.phase == .active, mayLeave else { return }
+    if unproven {
+      run.isUnproven = true
+      hide(run.call.callId)
+    }
     guard isAtThePhone else { return await handle(.failed(.gone), of: run) }
     run.handsOver = true
     let controls = run.machine.state.controls
@@ -667,6 +697,7 @@ public actor GroupCallManager {
       }
       await handle(.connected, of: run)
       waitForSomeone(run)
+      waitForProof(run)
       if !run.isAdopted { await system.reportConnected(uuid: run.uuid) }
       leaveIfOver(run)
     } catch {
@@ -680,6 +711,7 @@ public actor GroupCallManager {
     switch event {
     case .reconnecting:
       run.deadline?.cancel()
+      run.proofDeadline?.cancel()
       if run.remoteCount > 0 { run.lostOthers = true }
       await handle(.reconnecting, of: run)
     case .reconnected(let present):
@@ -687,6 +719,7 @@ public actor GroupCallManager {
       run.remoteCount = present.count
       await handle(.reconnected, of: run)
       waitForSomeone(run)
+      waitForProof(run)
       await run.keys?.reconnected(present: present)
       leaveIfOver(run)
     case .keyFailed(let pid): await run.keys?.keyFailed(pid)
@@ -714,6 +747,7 @@ public actor GroupCallManager {
     run.watcher?.cancel()
     run.membership?.cancel()
     run.deadline?.cancel()
+    run.proofDeadline?.cancel()
     await run.keys?.stop()
     await run.media?.disconnect()
   }
@@ -733,11 +767,11 @@ public actor GroupCallManager {
 
   /// The last one out ends the call for the group: the call is closed here and a held `gcall-end`
   /// goes to the members. An own call whose start never went ends quietly, and so does one we leave
-  /// because the group was told already, and one that failed or whose connection was broken with
+  /// because the group was told already or no member proved themself, and one that failed or whose connection was broken with
   /// others in the room: they may be there still. One we leave with proven participants in it stays
   /// offered for `rejoinWindowMs`.
   private func closeIfEmpty(_ run: Run) async {
-    guard run.connectedOnce, !run.removedFromGroup else { return }
+    guard run.connectedOnce, !run.removedFromGroup, !run.isUnproven else { return }
     let call = run.call
     if run.provenCount > 0 { leftWithOthers[call.callId] = nowMs() }
     let failure = run.machine.state.failure

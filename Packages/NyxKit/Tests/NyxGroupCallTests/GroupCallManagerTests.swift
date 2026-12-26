@@ -30,9 +30,10 @@ struct GroupCallManagerTests {
   private let joinHits = OSAllocatedUnfairLock(initialState: 0)
   private let joinCancelled = OSAllocatedUnfairLock(initialState: false)
   private let isOnSystem = OSAllocatedUnfairLock(initialState: true)
-  /// The waits the manager began, and those that are over.
+  /// The waits the manager began, and the places of those that are over.
   private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
-  private let over = OSAllocatedUnfairLock(initialState: Set<Int64>())
+  private let over = OSAllocatedUnfairLock(initialState: Set<Int>())
+  private let hidden = OSAllocatedUnfairLock(initialState: [String]())
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
@@ -68,14 +69,25 @@ struct GroupCallManagerTests {
       leavesTor: { isTor.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
+      hide: { [hidden] id in hidden.withLock { $0.append(id) } },
       nowMs: { Self.now },
       sleep: { [waits, over] ms in
-        waits.withLock { $0.append(ms) }
-        while !Task.isCancelled, !over.withLock({ $0.contains(ms) }) {
+        let index = waits.withLock {
+          $0.append(ms)
+          return $0.count - 1
+        }
+        while !Task.isCancelled, !over.withLock({ $0.contains(index) }) {
           try? await Task.sleep(for: .milliseconds(5))
         }
       })
     return (manager, media)
+  }
+
+  /// Ends the waits of `ms` begun so far, once there is one.
+  private func endWait(of ms: Int64) async {
+    await waitUntil { waits.withLock { $0.contains(ms) } }
+    let begun = waits.withLock { $0.indices.filter { [all = $0] in all[$0] == ms } }
+    over.withLock { $0.formUnion(begun) }
   }
 
   /// Polls until `isTrue`, for at most 2 s.
@@ -164,7 +176,7 @@ struct GroupCallManagerTests {
     for await _ in connectEntered.stream { break }
 
     #expect(await manager.start(groupId: "g", video: false, warned: false) == .failed(.busy))
-    over.withLock { _ = $0.insert(30_000) }
+    await endWait(of: 30_000)
     await waitUntil { await !manager.isInCall }
 
     #expect(await manager.observe().first { _ in true }?.failure == .unavailable)
@@ -202,9 +214,10 @@ struct GroupCallManagerTests {
     _ = await manager.join(callId: "c", warned: false, from: row.origin)
     await manager.setMuted(true)
     await waitUntil { waits.withLock { $0.contains(row.afterMs) } }
-    #expect(waits.withLock { $0.sorted() } == [row.afterMs, 30_000])
+    // The join's own, then the two that begin with the connection
+    #expect(waits.withLock { $0.sorted() } == [row.afterMs, 30_000, 30_000])
 
-    over.withLock { _ = $0.insert(row.afterMs) }
+    await endWait(of: row.afterMs)
     await waitUntil { log.withLock { $0.contains(row.startsNew ? "oweStart" : "hold false") } }
     await waitUntil { log.withLock { $0.contains("oweEnd") } }
 
@@ -219,7 +232,7 @@ struct GroupCallManagerTests {
     #expect(await manager.controls == GroupCallControls(muted: true, camera: true))
     #expect(log.withLock { $0.filter { $0 == "reportStarted" }.count } == 1)
     // Ours now, so it waits for the others without end
-    #expect(waits.withLock { $0.sorted() } == [8_000, 30_000, 30_000])
+    #expect(waits.withLock { $0.sorted() } == [8_000, 30_000, 30_000, 30_000])
     await manager.hangUp()
     #expect(ended.withLock { $0.count } == 1)
   }
@@ -242,11 +255,128 @@ struct GroupCallManagerTests {
     await waitUntil { await manager.isWithOthers(callId: "c") }
     #expect(await manager.isWithOthers(callId: "c"))
     media.sink.yield(.peers([]))
-    over.withLock { _ = $0.insert(20_000) }
+    await endWait(of: 20_000)
     try? await Task.sleep(for: .milliseconds(50))
 
     #expect(await manager.isInCall)
     #expect(waits.withLock { $0.filter { $0 == 20_000 }.count } == 3)
+    await manager.hangUp()
+  }
+
+  struct ProofClock: Sendable, CustomTestStringConvertible {
+    enum Step: Sendable {
+      case media([GroupCallMediaEvent])
+      case anaProves
+      case told
+      /// The wait of this many ms ends.
+      case over(Int64)
+    }
+    enum Result: Sendable {
+      case stays
+      /// Left for a new call of the group, or with "This group call has ended".
+      case leaves(hidden: Bool, tellsTheEnd: Bool)
+    }
+    let testDescription: String
+    var origin: GroupCallOrigin? = .strip
+    let steps: [Step]
+    let result: Result
+    /// The waits of 30 s begun: a join's own, and one for a proof at each connection.
+    var waits = 2
+  }
+
+  static let proofClocks: [ProofClock] = {
+    let silent = GroupCallPeerSnapshot(pid: "x", muted: false, camera: false, speaking: false)
+    let other = GroupCallPeerSnapshot(pid: "y", muted: false, camera: false, speaking: false)
+    let left = ProofClock.Result.leaves(hidden: true, tellsTheEnd: false)
+    let button = GroupCallOrigin.callButton(video: false)
+    return [
+      ProofClock(
+        testDescription: "a member proves at 4 s, leaves at 10 s",
+        steps: [
+          .media([.peers([peer]), .peerJoined(ana)]), .anaProves,
+          .media([.peerLeft(ana), .peers([])]), .over(20_000), .over(30_000),
+        ], result: .stays),
+      ProofClock(
+        testDescription: "one silent pid the whole time",
+        steps: [.media([.peers([silent])]), .over(20_000), .over(30_000)], result: left),
+      ProofClock(
+        testDescription: "one silent pid the whole time, call button", origin: button,
+        steps: [.media([.peers([silent])]), .over(8_000), .over(30_000)], result: left,
+        // With the join of the new call
+        waits: 3),
+      ProofClock(
+        testDescription: "silent pids that change every 15 s",
+        steps: [
+          .media([.peers([silent])]), .media([.peers([silent, other])]), .media([.peers([other])]),
+          .over(20_000), .over(30_000),
+        ], result: left),
+      ProofClock(
+        testDescription: "nobody at all", steps: [.over(20_000)],
+        result: .leaves(hidden: false, tellsTheEnd: true)),
+      ProofClock(
+        testDescription: "silent pid leaves at 12 s, room empty",
+        steps: [.media([.peers([silent])]), .media([.peers([])]), .over(20_000)],
+        result: .leaves(hidden: false, tellsTheEnd: true)),
+      ProofClock(
+        testDescription: "reconnect at 25 s, silent pid still there",
+        steps: [
+          .media([.peers([silent]), .reconnecting]), .over(30_000),
+          .media([.reconnected(present: ["x"])]), .over(30_000),
+        ], result: left, waits: 3),
+      ProofClock(
+        testDescription: "starter with a silent pid", origin: nil,
+        steps: [.media([.peers([silent])]), .over(20_000), .over(30_000)], result: .stays, waits: 1),
+      ProofClock(
+        testDescription: "end received, only silent pids in the room",
+        steps: [.media([.peers([silent])]), .told, .over(30_000)], result: left),
+    ]
+  }()
+
+  @Test(
+    "a joiner who has met no member 30 s after the connection leaves whoever is in the room, quietly",
+    arguments: proofClocks)
+  func proofClock(row: ProofClock) async throws {
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    if let origin = row.origin {
+      _ = await manager.join(callId: "c", warned: false, from: origin)
+    } else {
+      _ = await manager.start(groupId: "g", video: false, warned: false)
+    }
+    let begun = { waits.withLock { $0.filter { $0 == 30_000 }.count } }
+    await waitUntil { begun() == min(row.waits, 2) }
+    for step in row.steps {
+      switch step {
+      case .media(let events): for event in events { media.sink.yield(event) }
+      case .anaProves:
+        media.sink.yield(Self.proof(to: media.ownPid.withLock { $0 }))
+        await waitUntil { await manager.isWithOthers(callId: "c") }
+      case .told:
+        rows.continuation.yield([
+          GroupCall(
+            callId: "c", groupId: "g", starterDid: "did:a", secret: nil, video: false,
+            startedAt: Self.now, endedAt: Self.now, own: false)
+        ])
+      case .over(let ms): await endWait(of: ms)
+      }
+      try await Task.sleep(for: .milliseconds(30))
+    }
+
+    #expect(begun() == row.waits)
+    guard case .leaves(let isHidden, let tellsTheEnd) = row.result else {
+      #expect(await manager.isInCall)
+      #expect(hidden.withLock { $0.isEmpty })
+      await manager.hangUp()
+      return
+    }
+    let startsNew = row.origin == .callButton(video: false)
+    await waitUntil { await !manager.isIn(callId: "c") }
+    if startsNew { await waitUntil { log.withLock { $0.contains("oweStart") } } }
+    await waitUntil { log.withLock { $0.contains("hold false") } }
+    #expect(await !manager.isIn(callId: "c"))
+    #expect(await manager.isInCall == startsNew)
+    #expect(hidden.withLock { $0 } == (isHidden ? ["c"] : []))
+    #expect(log.withLock { $0.contains("end") && $0.contains("oweEnd") } == tellsTheEnd)
+    if !startsNew { #expect(await manager.observe().first { _ in true }?.failure == .gone) }
     await manager.hangUp()
   }
 
