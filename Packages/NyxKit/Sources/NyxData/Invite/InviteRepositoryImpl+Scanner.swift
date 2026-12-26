@@ -154,6 +154,7 @@ extension InviteRepositoryImpl {
     case .nacked(.paymentRequired, _): .failure(PaymentRequiredError())
     case .nacked(let code, let retryAfterSeconds):
       .failure(MediatorNackedError(code: code, retryAfterSeconds: retryAfterSeconds))
+    case .unpaidAgain: .failure(MediatorNackedError(code: .unavailable, retryAfterSeconds: nil))
     case .timedOut, .failed: .failure(SendUnconfirmedError(reason: "Frame was not confirmed"))
     case .notConnected: .failure(KotlinException("Connection lost. Please try again."))
     }

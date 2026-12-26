@@ -135,7 +135,7 @@ public final class NaviaControlWire: ControlWire {
         followers()?.frameWent(to: to)
         return .acked
       case .nacked(let code, _): return Self.result(of: code)
-      case .timedOut: return .unconfirmed
+      case .timedOut, .unpaidAgain: return .unconfirmed
       case .notConnected, .failed: return .held
       }
     } catch is CancellationError {

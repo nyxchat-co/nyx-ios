@@ -293,7 +293,7 @@ extension WhistleRepositoryImpl {
       switch answer {
       case .acked:
         return .success(())
-      case .nacked, .notConnected, .timedOut, .failed:
+      case .nacked, .unpaidAgain, .notConnected, .timedOut, .failed:
         log.warning("The whistle close was not accepted")
         return .error(.networkError(message: "Could not send the whistle close"))
       }

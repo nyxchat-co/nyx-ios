@@ -449,10 +449,11 @@ struct MailboxLinksTests {
   @Test(
     "a send refused for payment says so only when the wallet is empty",
     arguments: [
-      (PayFundResult.noToken, NackCode.paymentRequired), (.unavailable, .unavailable),
-      (.funded, .unavailable),
+      (PayFundResult.noToken, AckResult.nacked(code: .paymentRequired, retryAfterSeconds: nil)),
+      (.unavailable, .nacked(code: .unavailable, retryAfterSeconds: nil)),
+      (.funded, .unpaidAgain),
     ])
-  func refusedForPayment(funded: PayFundResult, code: NackCode) async throws {
+  func refusedForPayment(funded: PayFundResult, answer: AckResult) async throws {
     let rig = Self(funding: FixedFunding(result: funded))
     rig.dial()
     try await rig.acknowledgeAuth()
@@ -468,7 +469,7 @@ struct MailboxLinksTests {
       socket.push(rig.mediatorNack(for: "m-1", to: Self.did, code: .paymentRequired))
     }
 
-    #expect(try await sending.value == .nacked(code: code, retryAfterSeconds: nil))
+    #expect(try await sending.value == answer)
   }
 
   // MARK: Support

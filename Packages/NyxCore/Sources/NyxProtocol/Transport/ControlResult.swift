@@ -114,6 +114,10 @@ public enum AckResult: Sendable, Equatable {
   /// again is safe. `retryAfterSeconds` is the NACK's `retry_after_s`, when it carried one.
   case nacked(code: NackCode, retryAfterSeconds: Int64?)
 
+  /// The mediator asked for a mark, and asked again although one was just paid for. Nothing was
+  /// delivered; each further try can cost another token, so it counts against the frame.
+  case unpaidAgain
+
   /// No matching ACK arrived within the timeout.
   case timedOut
 
@@ -133,6 +137,7 @@ public enum AckResult: Sendable, Equatable {
     case .acked: return
     case .nacked(let code, let retryAfterSeconds):
       throw MediatorNackedError(code: code, retryAfterSeconds: retryAfterSeconds)
+    case .unpaidAgain: throw MediatorNackedError(code: .unavailable, retryAfterSeconds: nil)
     case .timedOut: throw SendUnconfirmedError(reason: "The mediator did not answer in time")
     case .notConnected: throw WebSocketSendError.notConnected
     case .failed(let reason): throw SendUnconfirmedError(reason: "The send failed: \(reason)")
