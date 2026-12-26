@@ -49,6 +49,22 @@ struct GroupCallRequestTests {
     #expect(await service.openCall(groupId: "g") == (answered ? "c" : nil))
   }
 
+  @Test(
+    "a hidden call this device left with someone in it is joined again, but not one hidden for good",
+    arguments: [true, false])
+  func hiddenForGood(isForGood: Bool) async throws {
+    let harness = try ContainerHarness()
+    let hidden = GroupCallHiddenCalls()
+    hidden.hide("c", forGood: isForGood)
+    hidden.hide("c")
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager,
+      store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
+      nowMs: { 5_000 }, answeredAt: { _ in 4_000 }, hidden: hidden)
+
+    #expect(await service.openCall(groupId: "g") == (isForGood ? nil : "c"))
+  }
+
   struct Look: Sendable, CustomTestStringConvertible {
     let testDescription: String
     /// The live calls of the group by id, with their age and what a peek of their room answers.

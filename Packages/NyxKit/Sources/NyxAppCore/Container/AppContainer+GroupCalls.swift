@@ -265,7 +265,7 @@ extension AppContainer {
           if await isInOneToOneCall() { return true }
           return await groupCallAnswer.isHolding(otherThan: callId)
         },
-        hide: { [hidden = groupCallHidden] in hidden.hide($0) },
+        hide: { [hidden = groupCallHidden] in hidden.hide($0, forGood: true) },
         callToJoin: { [unowned self] in await groupCalls.callToJoin(groupId: $0, except: $1) })
       Task { [routes = mediatorRouteRepository] in
         for await _ in routes.torForAll() { await manager.routeChanged() }

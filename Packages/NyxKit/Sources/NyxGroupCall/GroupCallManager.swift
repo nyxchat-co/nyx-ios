@@ -76,6 +76,8 @@ public actor GroupCallManager {
     var before: Set<String> = []
     /// The lower calls of the group whose rooms were asked for, and the tasks that ask.
     var asked: Set<String> = []
+    /// Which of them were found to be on, and which not.
+    var answers: [String: Bool] = [:]
     var questions: [Task<Void, Never>] = []
     var membership: Task<Void, Never>?
     /// Ends a join that takes too long, then a room nobody else is in.
@@ -134,7 +136,8 @@ public actor GroupCallManager {
   /// A call we started this recently, with nobody else in it yet, gives way to a start of the same
   /// group with a lower id.
   static let yieldWindowMs: Int64 = 15_000
-  /// How long the room of such a start that gave no answer is left before it is asked again.
+  /// How long the room of such a start that was empty or gave no answer is left before it is asked
+  /// again.
   static let askAgainMs: Int64 = 4_000
   /// A start or join that has no room by then is given up.
   static let joinWindowMs: Int64 = 30_000
@@ -585,7 +588,8 @@ public actor GroupCallManager {
   }
 
   /// Two members started a call of the group at once: the one with the higher id gives way to a
-  /// lower one that is seen while its own is young, once that is found to be on.
+  /// lower one that is seen while its own is young, once that is found to be on. Of several, all go
+  /// to the lowest.
   private func saw(_ lower: [GroupCall], of id: UUID) {
     guard let run = latest(id), run.call.own,
       nowMs() - run.call.startedAt < Self.yieldWindowMs
@@ -594,32 +598,45 @@ public actor GroupCallManager {
     where !run.before.contains(call.callId) && run.asked.insert(call.callId).inserted {
       run.questions.append(
         Task {
-          guard await isOn(call), !Task.isCancelled else { return }
+          let isOn = await isOn(call)
+          guard !Task.isCancelled else { return }
           // The hang-up cancels this task, and the work must not inherit that
-          Task { await yield(id, to: call) }
+          Task { await answered(call.callId, isOn: isOn, of: id) }
         })
     }
   }
 
-  /// Whether `call` is on: somebody is in its room, or nothing is known of it after two peeks.
+  private func answered(_ callId: String, isOn: Bool, of id: UUID) async {
+    guard let run = latest(id) else { return }
+    run.answers[callId] = isOn
+    // One below it whose room has not answered yet may be the one everyone goes to
+    guard let lowest = run.asked.sorted().first(where: { run.answers[$0] != false }),
+      run.answers[lowest] == true
+    else { return }
+    await yield(id, to: lowest)
+  }
+
+  /// Whether `call` is on: somebody is in its room, or two peeks gave no answer. A room can be empty
+  /// for a moment while its starter changes seats, so that is asked twice as well.
   private func isOn(_ call: GroupCall) async -> Bool {
-    var answer = await peek(call)
-    if answer.count == nil, !answer.notFound {
+    let first = await peek(call)
+    var answer = first
+    if !first.notFound, first.count ?? 0 == 0 {
       await sleep(Self.askAgainMs)
       answer = await peek(call)
     }
-    guard answer.count != 0, !answer.notFound else { return false }
+    guard answer.count ?? first.count != 0, !answer.notFound else { return false }
     return (try? await store.call(callId: call.callId))?.isLive == true
   }
 
   /// Leaves our own call, quietly unless its start already went, and joins `lower`, unless
   /// somebody came to ours.
-  private func yield(_ id: UUID, to lower: GroupCall) async {
+  private func yield(_ id: UUID, to lower: String) async {
     guard let run = latest(id), isInCall, run.remoteCount == 0 else { return }
     let muted = run.machine.state.controls.muted
     await handle(.hangUp, of: run)
     // The IP warning was accepted for our call only: where it is needed, the strip joins this one
-    _ = await join(callId: lower.callId, warned: false, muted: muted)
+    _ = await join(callId: lower, warned: false, muted: muted)
   }
 
   /// Counts the wait of a joiner for somebody else in the room, from our own connection, so the
