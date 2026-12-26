@@ -30,13 +30,9 @@ struct ContainerHarness {
   /// the container through unowned references, as the app's live as long as its process.
   private static var kept: [AppContainer] = []
 
-  /// `directory` is the one an earlier process of the app left, a new one without it.
-  init(routeStore: MediatorRouteStore = .chosen(), directory: URL? = nil) throws {
-    self.directory =
-      directory
-      ?? FileManager.default.temporaryDirectory
+  init(routeStore: MediatorRouteStore = .chosen()) throws {
+    directory = FileManager.default.temporaryDirectory
       .appending(path: "NyxAppCoreTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-    let directory = self.directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     platform = AppPlatform(
       appIdentifierPrefix: "",
