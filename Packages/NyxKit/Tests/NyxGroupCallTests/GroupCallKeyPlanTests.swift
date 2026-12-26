@@ -142,6 +142,19 @@ import Testing
     #expect(plan.nextDue == 18_000)
   }
 
+  @Test func anUnprovenPidIsAskedThreeTimesAgainAfterAReconnection() {
+    var plan = Plan()
+    let needs = { (from: Int64, to: Int64) in
+      stride(from: from, through: to, by: 1_000).filter {
+        plan.handle(.tick(now: $0)).contains(.sendNeed(to: "a"))
+      }
+    }
+    _ = plan.handle(.peerPresent("a", member: "ma", now: 0))
+    #expect(needs(1_000, 30_000) == [3_000, 8_000])
+    _ = plan.handle(.reconnected(now: 30_000))
+    #expect(needs(31_000, 60_000) == [35_000, 40_000])
+  }
+
   @Test func aNewcomerIsAskedForItsKeyAtOnceAndAgainFiveSecondsLater() {
     var plan = Plan()
     #expect(plan.handle(.peerJoined("n", member: "mn", now: 1_000)) == [.sendNeed(to: "n")])
@@ -215,13 +228,13 @@ import Testing
   }
 
   @Test(
-    "a reconnect sends our key and a need to the proven pids, a cover to everyone else",
+    "a reconnect sends our key to the proven pids and a need to every pid",
     arguments: [
       (
         ["a", "b"], ["u"],
-        [Plan.Effect.resend(to: ["a", "b"], index: 0), .needRound(to: ["a", "b"])]
+        [Plan.Effect.resend(to: ["a", "b"], index: 0), .needRound(to: ["a", "b", "u"])]
       ),
-      ([], ["u"], [Plan.Effect.resend(to: [], index: 0), .needRound(to: [])]),
+      ([], ["u"], [Plan.Effect.resend(to: [], index: 0), .needRound(to: ["u"])]),
       ([], [], []),
     ])
   func reconnect(proven provenPids: [String], unproven: [String], effects: [Plan.Effect]) {

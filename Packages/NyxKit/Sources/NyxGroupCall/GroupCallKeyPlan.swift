@@ -24,7 +24,10 @@ import Foundation
 ///   here before us and 5 s when it joined, then every 5 s. A `need` proves its sender, and is
 ///   answered at most once per 5 s per asker: the one that proved it, by what the proof brings.
 /// - A proof that comes before the room reported its pid waits for that report; one of a pid that
-///   left is never taken.
+///   left is never taken. A joiner proven that way is sent a `need` too, also when its key came
+///   along: the `need` proves us to it, and a 1.0 joiner asks the unproven twice at most.
+/// - After a reconnection our key and a `need` go to every proven pid, and a `need` to every other,
+///   whose blind sends are counted anew.
 struct GroupCallKeyPlan: Sendable {
   static let ringSize = 16
   /// The sender cryptor stays at this key index; a rotation replaces the key in place.
@@ -166,8 +169,7 @@ struct GroupCallKeyPlan: Sendable {
       peer.member = member
       peer.proven = true
       peer.isProving = isFirst
-      blindSent[member, default: 0] -= peer.blindNeeds
-      peer.blindNeeds = 0
+      giveBack(&peer)
       peers[pid] = peer
       guard isFirst else { return [] }
       guard peer.awaitsWelcome else { return sendOwn(to: pid, now: now) }
@@ -193,10 +195,10 @@ struct GroupCallKeyPlan: Sendable {
       lastFailureNeed[pid] = now
       peers[pid]?.lastNeed = now
       return [.sendNeed(to: pid)]
-    case .reconnected:
+    case .reconnected(let now):
       guard !peers.isEmpty else { return [] }
-      let proven = provenPids
-      return [.resend(to: proven, index: activeIndex), .needRound(to: proven)]
+      let asked = presentPids.filter { mayAskAnew($0, now: now) }
+      return [.resend(to: provenPids, index: activeIndex), .needRound(to: asked)]
     case .tick(let now):
       return tick(now)
     }
@@ -218,6 +220,23 @@ struct GroupCallKeyPlan: Sendable {
     blindSent[member] = used + 1
     peer.blindNeeds += 1
     return true
+  }
+
+  private mutating func giveBack(_ peer: inout Peer) {
+    if let member = peer.member { blindSent[member, default: 0] -= peer.blindNeeds }
+    peer.blindNeeds = 0
+  }
+
+  /// Whether `pid` may be sent a `need` on a new connection, where what it cost before is forgotten.
+  private mutating func mayAskAnew(_ pid: String, now: Int64) -> Bool {
+    guard var peer = peers[pid] else { return false }
+    if !peer.proven {
+      giveBack(&peer)
+      peer.lastNeed = now
+    }
+    let allowed = mayBlindSend(&peer)
+    peers[pid] = peer
+    return allowed
   }
 
   private mutating func sendOwn(to pid: String, now: Int64) -> [Effect] {
