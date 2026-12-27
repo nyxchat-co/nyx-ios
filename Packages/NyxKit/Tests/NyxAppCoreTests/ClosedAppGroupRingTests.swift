@@ -5,6 +5,7 @@ import NyxFoundation
 import NyxNavia
 import NyxPersistence
 import NyxProtocol
+import NyxPush
 import NyxTestSupport
 import Testing
 import os
@@ -31,7 +32,8 @@ struct ClosedAppGroupRingTests {
 
   @Test("an answered ring is joined after a cold start, and so is the next with the app behind")
   func joinsAfterAColdStart() async throws {
-    let harness = try ContainerHarness(directory: try await anEarlierProcess())
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
     let container = harness.container
     mediator.serve(container)
     _ = container.singles.value("callKitSystem") {
@@ -45,11 +47,19 @@ struct ClosedAppGroupRingTests {
     container.startCalls()
 
     let first = UUID()
+    // The wake of the start came just before the ring, and shows nothing more from then on
+    harness.notificationCenter.delivered = [
+      DeliveredNotification(identifier: "m", wakeAlert: .kinds([.chat]), date: Date())
+    ]
     try await answeredRing(first, in: container)
+    let notices = Task { await container.ringNotices.ringStarted() }
+    #expect(await waitUntil { harness.notificationCenter.delivered.isEmpty })
     try await unlock(harness)
     let firstCall = try await deliverRingAndStart(on: 0)
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
     #expect(await waitUntil { mediator.acked.contains("start-\(firstCall)") })
+    await notices.value
+    #expect(harness.notificationCenter.addedCount == 0)
     // The drained queue is what the wait for a start counts from
     #expect(await waitUntil { container.webSocketManager.idleQueueSteps != nil })
 
@@ -69,10 +79,11 @@ struct ClosedAppGroupRingTests {
         joined.withLock { $0 } == ["\(firstCall) \(first)", "\(secondCall) \(second)"]
       })
     #expect(await waitUntil { mediator.acked.contains("start-\(secondCall)") })
+    try await end(harness)
   }
 
-  /// The directory of a process that ended with a group of three in its database.
-  private func anEarlierProcess() async throws -> URL {
+  /// A process that ended with a group of three in the database, one file for every container here.
+  private func anEarlierProcess() async throws {
     let harness = try ContainerHarness()
     let manager = harness.container.authenticationStateManager
     manager.setSetupCompletedState(true)
@@ -96,9 +107,15 @@ struct ClosedAppGroupRingTests {
           groupId: Self.groupId, groupDid: member, displayName: "P",
           isSelf: member == Self.ourDid, addedAt: 0))
     }
+    try await end(harness)
+  }
+
+  /// Ends the process of `harness`, whose work would go on and hold the database's one writer.
+  private func end(_ harness: ContainerHarness) async throws {
+    let manager = harness.container.authenticationStateManager
     #expect(manager.onLocked())
     try #require(await waitUntil { !manager.isAuthenticated })
-    return harness.directory
+    try harness.container.session().database.close()
   }
 
   /// Joins nothing, and records the call each answer was handed over for with its system call.

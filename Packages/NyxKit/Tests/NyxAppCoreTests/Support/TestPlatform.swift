@@ -30,13 +30,9 @@ struct ContainerHarness {
   /// the container through unowned references, as the app's live as long as its process.
   private static var kept: [AppContainer] = []
 
-  /// `directory` is the one an earlier process of the app left, a new one without it.
-  init(routeStore: MediatorRouteStore = .chosen(), directory: URL? = nil) throws {
-    self.directory =
-      directory
-      ?? FileManager.default.temporaryDirectory
+  init(routeStore: MediatorRouteStore = .chosen()) throws {
+    directory = FileManager.default.temporaryDirectory
       .appending(path: "NyxAppCoreTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-    let directory = self.directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     platform = AppPlatform(
       appIdentifierPrefix: "",
@@ -93,7 +89,7 @@ struct ProcessLivenessLifecycle: AppLifecycleSource {
   }
 }
 
-/// A notification center where nothing is allowed unless the test says so, nothing shows and the
+/// A notification center where nothing is allowed and nothing shows unless the test says so, and the
 /// user declines the permission dialog. It counts what reached it, and keeps what was set for a
 /// date.
 final class QuietNotificationCenter: UserNotificationCenter {
@@ -103,6 +99,7 @@ final class QuietNotificationCenter: UserNotificationCenter {
     var settings = NotificationSettingsSnapshot(authorization: .denied, alertsEnabled: false)
     var scheduled: [ScheduledNotification] = []
     var removed: [[String]] = []
+    var delivered: [DeliveredNotification] = []
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -123,6 +120,12 @@ final class QuietNotificationCenter: UserNotificationCenter {
 
   /// The notifications waiting for their time, one per identifier.
   var scheduled: [ScheduledNotification] { state.withLock { $0.scheduled } }
+
+  /// The notifications on screen.
+  var delivered: [DeliveredNotification] {
+    get { state.withLock { $0.delivered } }
+    set { state.withLock { $0.delivered = newValue } }
+  }
 
   /// The identifiers of each removal, in order.
   var removed: [[String]] { state.withLock { $0.removed } }
@@ -149,10 +152,11 @@ final class QuietNotificationCenter: UserNotificationCenter {
     state.withLock { $0.scheduled.map(\.identifier) }
   }
 
-  func deliveredNotifications() async -> [DeliveredNotification] { [] }
+  func deliveredNotifications() async -> [DeliveredNotification] { delivered }
 
   func removeNotifications(withIdentifiers identifiers: [String]) {
     state.withLock { state in
+      state.delivered.removeAll { identifiers.contains($0.identifier) }
       state.removed.append(identifiers)
       state.scheduled.removeAll { identifiers.contains($0.identifier) }
     }
