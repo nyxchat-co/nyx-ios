@@ -417,6 +417,7 @@ struct CallMachineTests {
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 300)
     #expect(rig.phase == .ringing)
     #expect(rig.machine.state.callID == Self.ids[0])
+    #expect(rig.send(.decline).contains(.ringFinished(id: Self.ringId)))
   }
 
   @Test("a cancel wake after the held offer was queued files it missed with no notice")
@@ -556,6 +557,7 @@ struct CallMachineTests {
       #expect(rig.machine.ringsGenerically)
       let fx = rig.send(.ringTaken, advance: 2_000)
       #expect(rig.phase == .idle)
+      #expect(fx.contains(.ringFinished(id: Self.ringId)))
       #expect(fx.contains(.cancelTimer(.ringDeadline)))
       #expect(!fx.contains { if case .file = $0 { true } else { false } })
       #expect(!fx.contains(where: Self.isNotice))
@@ -567,6 +569,95 @@ struct CallMachineTests {
     #expect(!rig.machine.ringsGenerically)
     rig.send(.ringTaken)
     #expect(rig.phase == .ringing)
+  }
+
+  /// What came of a call that rang over the socket, half a second after its offer.
+  enum SocketCall: Sendable, CaseIterable {
+    case rings, declined, missed, answered
+
+    func play(_ rig: inout Rig) {
+      rig.send(
+        .offerReceived(
+          peer: CallMachineTests.alice, signal: CallMachineTests.offer(CallMachineTests.ids[0]),
+          ageMs: 0))
+      switch self {
+      case .rings: break
+      case .declined: rig.send(.decline, advance: 500)
+      case .missed:
+        rig.send(
+          .signalReceived(
+            peer: CallMachineTests.alice,
+            signal: CallSignal(
+              callId: CallMachineTests.ids[0], seq: 2, payload: .end(.cancelled))), advance: 500)
+      case .answered:
+        rig.send(.accept(media: [.audio]), advance: 500)
+        rig.send(.hangUp)
+      }
+    }
+  }
+
+  @Test(
+    "the push of a call that rang over the socket does not ring, and the next push does",
+    arguments: SocketCall.allCases, [1_000, 4_000, 7_000] as [Int64])
+  func latePush(call: SocketCall, afterMs: Int64) {
+    var rig = Rig()
+    let offeredAt = rig.now
+    call.play(&rig)
+    let phase = rig.phase
+    rig.now = offeredAt + afterMs
+
+    // The same push twice
+    for _ in 0..<2 {
+      let fx = rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 100)
+      #expect(fx == [.ringFinished(id: Self.ringId), .redial])
+      #expect(rig.phase == phase)
+    }
+
+    if call != .rings {
+      rig.send(.ringWake(deadlineMs: 40_000, id: "b0b1b2b3b4b5b6b7"))
+      #expect(rig.phase == .pendingUnlock)
+    }
+  }
+
+  @Test(
+    "another caller's push in the place of that one asks for the socket, over which it rings",
+    arguments: [1_000, 4_000, 7_000] as [Int64])
+  func anotherCallersPush(afterMs: Int64) {
+    var rig = Rig()
+    let offeredAt = rig.now
+    SocketCall.declined.play(&rig)
+    rig.now = offeredAt + afterMs
+
+    let fx = rig.send(.ringWake(deadlineMs: 40_000, id: "b0b1b2b3b4b5b6b7"))
+    #expect(fx.contains(.redial))
+    rig.send(
+      .offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000), advance: 500)
+
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.peer == Self.bob)
+  }
+
+  @Test("the push of a group call whose ring was read first does not ring")
+  func latePushOfAGroupCall() {
+    var rig = Rig()
+    rig.send(.groupRingRead(ageMs: 2_000))
+
+    #expect(
+      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 5_000).contains(.redial))
+    #expect(rig.phase == .idle)
+  }
+
+  @Test("a push rings when the session is closed, or 8 s after the offer was sent")
+  func pushThatRings() {
+    for (ageMs, isUsable) in [(Int64(0), false), (4_500, true)] {
+      var rig = Rig()
+      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: ageMs))
+      rig.send(.timerFired(.offerHold), advance: 1_500)
+      rig.send(.decline, advance: 500)
+      rig.send(.sessionUsable(isUsable))
+      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 1_600)
+      #expect(rig.phase == .pendingUnlock)
+    }
   }
 
   @Test("a decline on the generic ring sends nothing and files the offer after the PIN")

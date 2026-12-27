@@ -37,6 +37,15 @@ public struct CallMachine: Sendable {
     var ringId: String?
   }
 
+  /// The push of a call that came over the socket first, which may still come until `until`. It
+  /// carries nothing that names the call, so the next push is taken for it.
+  private struct LatePush {
+    let until: Int64
+    /// The id of the push taken for it, which the provider can deliver twice.
+    var id: String?
+    var hasCome = false
+  }
+
   private static let rememberedCapacity = 64
 
   private var seen: [String: Bool]
@@ -80,6 +89,7 @@ public struct CallMachine: Sendable {
   /// The ids of the rings the pushes woke that this ring answers for, until it ends: a cancel ends
   /// the ring when none is left.
   private var ringIds: Set<String> = []
+  private var latePushes: [LatePush] = []
   private var ringTimes: [String: [Int64]] = [:]
   /// The relay of our `renegotiate` that is still on its way.
   private var renegotiationToken: Int?
@@ -131,6 +141,7 @@ public struct CallMachine: Sendable {
     case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
     case .ringCancelled(let id, let ageMs): ringCancelled(id, ageMs, now, &effects)
     case .ringTaken: ringTaken(&effects)
+    case .groupRingRead(let age): expectPush(ageMs: age, now)
     case .sessionUsable(let usable): sessionChanged(usable, &effects)
     case .socketAuthenticated: socketAuthenticated(&effects)
     case .timerFired(let timer): timerFired(timer, now, &effects)
@@ -345,7 +356,19 @@ public struct CallMachine: Sendable {
   private mutating func ringWake(
     _ deadlineMs: Int64, _ id: String?, _ now: Int64, _ fx: inout [CallEffect]
   ) {
-    releaseHold(now, &fx)
+    let isLate = takeLatePush(id, now)
+    if holding != nil {
+      releaseHold(now, &fx)
+      if let id { ringIds.insert(id) }
+      return
+    }
+    // With the session closed another caller's offer could not be read, so the push rings
+    if isLate, sessionUsable {
+      if let id { fx.append(.ringFinished(id: id)) }
+      // It may be another caller's after all, whose offer then rings off the socket
+      fx.append(.redial)
+      return
+    }
     guard state.phase == .idle || state.phase == .ended else {
       // A second push for a ring that still waits: its caller may still call when the first
       // one's cancel comes.
@@ -359,6 +382,21 @@ public struct CallMachine: Sendable {
     state.isNamed = false
     fx.append(.startTimer(.ringDeadline, afterMs: deadlineMs))
     if sessionUsable { fx.append(.startTimer(.redial, afterMs: CallConstants.foregroundRedialMs)) }
+  }
+
+  /// The push of a call `ageMs` old, read off the socket, may still be on its way.
+  private mutating func expectPush(ageMs: Int64, _ now: Int64) {
+    latePushes.append(LatePush(until: now - ageMs + CallConstants.latePushMs))
+  }
+
+  /// Whether the push `id` is the one of a call that came over the socket.
+  private mutating func takeLatePush(_ id: String?, _ now: Int64) -> Bool {
+    latePushes.removeAll { $0.until <= now }
+    if let id, latePushes.contains(where: { $0.id == id }) { return true }
+    guard let index = latePushes.firstIndex(where: { !$0.hasCome }) else { return false }
+    latePushes[index].hasCome = true
+    latePushes[index].id = id
+    return true
   }
 
   /// A cancel wake for the ring `id`, `ageMs` old. The ring that waits on the PIN, and holds no
@@ -405,6 +443,7 @@ public struct CallMachine: Sendable {
 
   private mutating func ringTaken(_ fx: inout [CallEffect]) {
     guard ringsGenerically else { return }
+    for id in ringIds.sorted() { fx.append(.ringFinished(id: id)) }
     fx.append(contentsOf: [
       .cancelTimer(.ringDeadline), .cancelTimer(.redial), .cancelTimer(.fetching),
     ])
@@ -676,6 +715,9 @@ public struct CallMachine: Sendable {
       store(file(heldOffer, match.outcome), &fx)
       return
     }
+
+    // A generic ring is the offer's own push
+    if !ringsGenerically { expectPush(ageMs: ageMs, now) }
 
     guard ageMs < CallConstants.answerableAgeMs else {
       missed(heldOffer, now, &fx)

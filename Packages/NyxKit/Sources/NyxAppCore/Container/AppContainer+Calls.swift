@@ -164,9 +164,9 @@ extension AppContainer {
           isOpened: { [visibility = platform.visibility, unowned self] in
             visibility.isVisible() && authenticationStateManager.isAuthenticated
           },
+          queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           isAllRead: { [unowned self] in
-            guard webSocketManager.idleQueueSteps != nil else { return false }
-            return (try? await session().conversationStore.getUnreadTotal()) == 0
+            (try? await session().conversationStore.getUnreadTotal()) == 0
           },
           inBackgroundTime: { await withBackgroundTime(named: "nyx-ring-notice", $0) }))
     }
@@ -175,33 +175,31 @@ extension AppContainer {
   /// The PushKit registry; it must exist from launch for a woken process to receive its push.
   var voipPushRegistry: VoipPushRegistry {
     single {
-      let controller = callController
-      let appLock = appLockObserver
       return VoipPushRegistry(
         handler: RingPushHandler(
           reporter: CallKitRingReporter(system: callKitSystem),
           verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
-          onRing: { [unowned self] uuid, age, id in
-            guard await controller.adoptReportedCall(uuid) else {
-              // A ring that waits answers for this push too; this push's own call is ended.
-              await controller.ringWake(pushAgeMs: age, id: id)
-              await endCancelledRings()
-              return false
-            }
-            // A resume past the deadline locks before the ring reads the session.
-            _ = appLock.checkLockDeadline()
-            await controller.ringWake(pushAgeMs: age, id: id)
-            Task { await ringNotices.ringStarted() }
-            // A cancel may have landed between the verdict and the ring
-            await endCancelledRings()
-            watchCancelledRings()
-            return true
-          }),
+          onRing: { [unowned self] in await pushRang(uuid: $0, ageMs: $1, id: $2) }),
         allowed: mediatorRouteStore.knownPushAllowed,
         onToken: { [unowned self] token in
           Task { await pushRegistrar.setVoipToken(token) }
         })
     }
+  }
+
+  /// A VoIP push `id`, `ageMs` old, whose call the system shows as `uuid`. Returns whether the call
+  /// rings; one that does not is the caller's to end.
+  func pushRang(uuid: UUID, ageMs: Int64?, id: String?) async -> Bool {
+    // Its Answer would end the joined call
+    if await isInGroupCall() { return false }
+    // A resume past the deadline locks before the ring reads the session.
+    _ = appLockObserver.checkLockDeadline()
+    let rings = await callController.ringWake(uuid: uuid, pushAgeMs: ageMs, id: id)
+    if rings { Task { await ringNotices.ringStarted() } }
+    // A cancel may have landed between the verdict and the ring
+    await endCancelledRings()
+    if rings { watchCancelledRings() }
+    return rings
   }
 
   /// Hands the call engine every ring the extension recorded as cancelled, with its age.

@@ -444,9 +444,26 @@ public actor CallController {
     publishHold()
   }
 
-  /// A push-woken ring `id`: the deadline comes from the push's age (`CallRingDeadline`).
-  public func ringWake(pushAgeMs: Int64?, id: String?) async {
-    await handle(.ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id))
+  /// A push-woken ring `id`, reported to the system as `uuid` before it reached the controller, as
+  /// PushKit demands: the deadline comes from the push's age (`CallRingDeadline`). The report and the
+  /// ring go through the gate as one, so the end of an earlier call never takes `uuid` with it.
+  ///
+  /// - Returns: false when the push rings nothing here, since a call is already in progress or the
+  ///   push's own call came over the socket: the report belongs to no call, and the caller ends it.
+  public func ringWake(uuid: UUID, pushAgeMs: Int64?, id: String?) async -> Bool {
+    await enterGate()
+    defer { leaveGate() }
+    let isFree = !machine.state.isNonTerminal
+    if isFree {
+      systemUUID = uuid
+      systemReported = true
+      systemShowsVideo = false
+    }
+    await apply(.ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id))
+    guard isFree, !machine.state.isNonTerminal else { return isFree }
+    systemUUID = nil
+    systemReported = false
+    return false
   }
 
   /// Whether the ring a push woke still waits on the PIN with no offer, the one state in which a
@@ -459,21 +476,6 @@ public actor CallController {
     await enterGate()
     defer { leaveGate() }
     await mirrorToSystem(appIsBackground: true)
-  }
-
-  /// The UUID the system call surface knows the current call by. A ring wake reports its call
-  /// before it reaches the controller (PushKit demands it), so the PushKit handler hands its UUID
-  /// over here.
-  ///
-  /// - Returns: false when a call is already in progress: the new report belongs to no call, and
-  ///   the caller ends it.
-  public func adoptReportedCall(_ uuid: UUID) async -> Bool {
-    guard systemUUID == nil || machine.state.phase == .idle || machine.state.phase == .ended
-    else { return false }
-    systemUUID = uuid
-    systemReported = true
-    systemShowsVideo = false
-    return true
   }
 
   /// The system call of a push-woken ring that holds no offer, and whether the person already
@@ -492,11 +494,15 @@ public actor CallController {
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the controller forgets its system call and
   /// files nothing, and the CallKit events of that call go to the other system events from now.
   ///
+  /// - Parameter ageMs: how old the group call's ring is. Its push may come after it.
   /// - Returns: nil when no generic ring is on, or it already holds a one-to-one offer.
-  public func takeGenericRing() async -> GenericRing? {
+  public func takeGenericRing(ageMs: Int64) async -> GenericRing? {
     await enterGate()
     defer { leaveGate() }
-    guard machine.ringsGenerically, let uuid = systemUUID, systemReported else { return nil }
+    guard machine.ringsGenerically, let uuid = systemUUID, systemReported else {
+      await apply(.groupRingRead(ageMs: ageMs))
+      return nil
+    }
     let ring = GenericRing(uuid: uuid, answered: machine.state.phase != .pendingUnlock)
     systemUUID = nil
     systemReported = false

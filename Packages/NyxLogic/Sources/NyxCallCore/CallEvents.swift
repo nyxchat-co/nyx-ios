@@ -58,7 +58,8 @@ public enum CallEvent: Sendable {
   case pinSucceeded
   /// A ring wake (PushKit) with the local ring deadline already worked out (`CallRingDeadline`),
   /// for the ring `id` its payload carries, nil from a server that sends none. A wake while a
-  /// generic ring waits adds its id to that ring.
+  /// generic ring waits adds its id to that ring. The push of a call that already came over the
+  /// socket does not ring.
   case ringWake(deadlineMs: Int64, id: String?)
   /// A cancel wake ended the ring `id`, `ageMs` ago, before anyone answered. It ends the generic
   /// ring that waits on the PIN once every push it answers for is cancelled; with no call in
@@ -68,6 +69,9 @@ public enum CallEvent: Sendable {
   /// The ring a push woke turned out to be a group call's, which takes its system call over
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the generic ring ends with no log and no notice.
   case ringTaken
+  /// A group call's ring, `ageMs` old, came over the socket with no generic ring for it: its push
+  /// may still come, and does not ring.
+  case groupRingRead(ageMs: Int64)
   /// The session is usable (Navia open and unlocked) or closed. A close during an engaged call
   /// is deferred by the controller; the machine only reads the fact.
   case sessionUsable(Bool)

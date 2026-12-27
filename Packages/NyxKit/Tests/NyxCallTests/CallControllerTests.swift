@@ -118,8 +118,13 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
   let callKit: AsyncStream<CallSystemEvent>.Continuation
   let recorder: Recorder
   let reportFailure: (any Error)?
-  init(recorder: Recorder, reportFailure: (any Error)? = nil) {
+  /// When set, an end waits for the test to let it through, as CallKit takes its time.
+  let endGate: AsyncStream<Void>?
+  init(
+    recorder: Recorder, reportFailure: (any Error)? = nil, endGate: AsyncStream<Void>? = nil
+  ) {
     self.recorder = recorder
+    self.endGate = endGate
     self.reportFailure = reportFailure
     (events, callKit) = AsyncStream.makeStream(of: CallSystemEvent.self)
   }
@@ -135,7 +140,10 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
   }
   func reportMuted(uuid: UUID, muted: Bool) async {}
   func requestAnswer(uuid: UUID) async {}
-  func requestEnd(uuid: UUID) async { await recorder.endRequested(uuid) }
+  func requestEnd(uuid: UUID) async {
+    await recorder.endRequested(uuid)
+    if let endGate { for await _ in endGate { break } }
+  }
   func reportConnecting(uuid: UUID) async { await recorder.connectingReported(uuid) }
 }
 
@@ -373,17 +381,6 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.microphone.last == false })
   }
 
-  @Test("a ring wake reports a generic call to the system before anything else")
-  func ringWake() async {
-    let recorder = Recorder()
-    let controller = makeController(recorder)
-
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
-
-    #expect(await recorder.incoming.count == 1)
-    #expect(await controller.state.phase == .pendingUnlock)
-  }
-
   @Test(
     "an unmuted offer on the open socket is reported to CallKit, whether the app is active or not",
     arguments: [true, false])
@@ -423,7 +420,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
 
     #expect(await controller.state.phase == .ringing)
-    #expect(await !controller.adoptReportedCall(UUID()))
+    #expect(await !controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: nil))
   }
 
   @Test("a muted chat's call in the active app shows, answerable, with no report and no notice")
@@ -486,13 +483,14 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await recorder.missed == banners)
   }
 
-  @Test("a VoIP push report is not adopted while the call already rings")
-  func voipPushWhileRinging() async {
+  @Test(
+    "a VoIP push does not ring while a call rings, muted ones included", arguments: [[], ["c1"]])
+  func voipPushWhileRinging(muted: Set<String>) async {
     let recorder = Recorder()
-    let controller = makeController(recorder, foreground: Foreground(true))
+    let controller = makeController(recorder, foreground: Foreground(true), muted: muted)
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
 
-    #expect(await !controller.adoptReportedCall(UUID()))
+    #expect(await !controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: nil))
   }
 
   @Test(
@@ -500,12 +498,50 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   func voipRing(active: Bool) async {
     let recorder = Recorder()
     let controller = makeController(recorder, foreground: Foreground(active))
-    #expect(await controller.adoptReportedCall(UUID()))
 
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    #expect(await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7"))
 
     #expect(await controller.state.phase == .pendingUnlock)
     #expect(await recorder.incoming.isEmpty)
+  }
+
+  @Test("a push that lands while a decline waits for the system rings, and is ended by its own")
+  func pushDuringADecline() async {
+    let recorder = Recorder()
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+    let controller = makeController(recorder, system: FakeSystem(recorder: recorder, endGate: gate))
+    let (first, second) = (UUID(), UUID())
+    _ = await controller.ringWake(uuid: first, pushAgeMs: nil, id: "a0a1a2a3a4a5a6a7")
+    let decline = Task { await controller.handle(.decline) }
+    #expect(await eventually { await recorder.endRequests == [first] })
+
+    let push = Task {
+      await controller.ringWake(uuid: second, pushAgeMs: nil, id: "b0b1b2b3b4b5b6b7")
+    }
+    try? await Task.sleep(for: .milliseconds(50))
+    open.yield()
+    await decline.value
+
+    #expect(await push.value)
+    #expect(await controller.state.phase == .pendingUnlock)
+    open.yield()
+    await controller.handle(.decline)
+    #expect(await recorder.endRequests == [first, second])
+  }
+
+  @Test("the push of a call that was declined over the socket is not the controller's to end")
+  func latePush() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(.decline)
+
+    #expect(await !controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: "a0a1a2a3a4a5a6a7"))
+
+    #expect(await controller.state.phase == .ended)
+    #expect(await recorder.endRequests == recorder.incoming)
+    #expect(await recorder.ended.isEmpty)
   }
 
   @Test("answering a muted call that only rang in the app registers it as started here")
@@ -610,7 +646,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     await controller.handle(.hangUp)
     #expect(await eventually { holds.all.count == 2 })
 
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
 
     #expect(await controller.state.phase == .pendingUnlock)
     #expect(holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"])
@@ -862,7 +898,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let recorder = Recorder()
     let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
     await controller.handle(.sessionUsable(true))
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
     await controller.handle(.accept(media: [.audio]))
     #expect(await controller.state.phase == .fetching)
 
@@ -881,7 +917,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let recorder = Recorder()
     let controller = makeController(
       recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
     await controller.handle(.answerTapped)
     #expect(await controller.state.phase == .unlocking)
     await controller.handle(.pinSucceeded)
@@ -896,7 +932,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let recorder = Recorder()
     let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
     await controller.handle(.sessionUsable(true))
-    await controller.ringWake(pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
     await controller.handle(.accept(media: [.audio]))
     await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
     #expect(await eventually { await controller.heldAnswerMedia() != nil })
