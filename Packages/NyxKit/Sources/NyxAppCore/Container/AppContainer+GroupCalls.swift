@@ -108,7 +108,9 @@ extension AppContainer {
     single {
       let ring = GroupPushRing(
         ports: GroupPushRing.Ports(
-          takeRing: { [controller = callController] in await controller.takeGenericRing() },
+          takeRing: { [controller = callController] ageMs in
+            await controller.takeGenericRing(ageMs: ageMs)
+          },
           call: { [unowned self] in try? await session().groupCallStore.call(callId: $0) },
           queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           chat: { [unowned self] id in

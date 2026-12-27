@@ -29,8 +29,8 @@ final class GroupRingClaims: Sendable {
 /// soon as the start is read, however long the PIN took.
 actor GroupPushRing {
   struct Ports: Sendable {
-    /// The controller's generic ring, handed over.
-    let takeRing: @Sendable () async -> CallController.GenericRing?
+    /// The controller's generic ring, handed over to a `gcall-ring` that is this old.
+    let takeRing: @Sendable (_ ageMs: Int64) async -> CallController.GenericRing?
     let call: @Sendable (String) async -> GroupCall?
     /// The steps of the mediator's queue while nothing of it is being worked on, nil while
     /// something is or with no authenticated connection (`WebSocketManager.idleQueueSteps`).
@@ -105,7 +105,7 @@ actor GroupPushRing {
     }
     let sentAt = ports.monotonicMs() - delivery.ageMs
     isTakingRing = true
-    let generic = await ports.takeRing()
+    let generic = await ports.takeRing(delivery.ageMs)
     isTakingRing = false
     guard let generic else { return }
     pending = Pending(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)

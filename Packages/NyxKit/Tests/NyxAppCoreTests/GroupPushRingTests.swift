@@ -58,7 +58,7 @@ struct GroupPushRingTests {
     let box = OSAllocatedUnfairLock<GroupPushRing?>(initialState: nil)
     let push = GroupPushRing(
       ports: GroupPushRing.Ports(
-        takeRing: {
+        takeRing: { _ in
           generics.withLock { $0.isEmpty ? nil : $0.removeFirst() }
         },
         call: { id in

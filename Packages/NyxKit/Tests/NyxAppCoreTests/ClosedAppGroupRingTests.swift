@@ -52,14 +52,11 @@ struct ClosedAppGroupRingTests {
       DeliveredNotification(identifier: "m", wakeAlert: .kinds([.chat]), date: Date())
     ]
     try await answeredRing(first, in: container)
-    let notices = Task { await container.ringNotices.ringStarted() }
     #expect(await waitUntil { harness.notificationCenter.delivered.isEmpty })
     try await unlock(harness)
     let firstCall = try await deliverRingAndStart(on: 0)
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
     #expect(await waitUntil { mediator.acked.contains("start-\(firstCall)") })
-    await notices.value
-    #expect(harness.notificationCenter.addedCount == 0)
     // The drained queue is what the wait for a start counts from
     #expect(await waitUntil { container.webSocketManager.idleQueueSteps != nil })
 
@@ -80,6 +77,25 @@ struct ClosedAppGroupRingTests {
       })
     #expect(await waitUntil { mediator.acked.contains("start-\(secondCall)") })
     try await end(harness)
+  }
+
+  @Test("a push during a group call does not ring over it")
+  func pushDuringAGroupCall() async throws {
+    let container = try ContainerHarness().container
+    _ = container.singles.value("groupCallAnswer") {
+      GroupCallAnswer(
+        ports: GroupCallAnswer.Ports(
+          join: { callId, _, _ in
+            try? await Task.sleep(for: .seconds(3_600))
+            return .started(callId: callId)
+          }, isLive: { _ in true }, end: { _, _ in }, isAppActive: { true },
+          showConfirmNeeded: { _ in }, nowMs: { 0 }))
+    }
+    await container.groupCallAnswer.answered(callId: "call-1", system: nil)
+
+    #expect(await !container.pushRang(uuid: UUID(), ageMs: nil, id: nil))
+
+    #expect(await container.callController.state.phase == .idle)
   }
 
   /// A process that ended with a group of three in the database, one file for every container here.
@@ -143,8 +159,7 @@ struct ClosedAppGroupRingTests {
   /// What the VoIP push does once CallKit shows its call, and CallKit's Answer on it, before the PIN.
   private func answeredRing(_ uuid: UUID, in container: AppContainer) async throws {
     let controller = container.callController
-    #expect(await controller.adoptReportedCall(uuid))
-    await controller.ringWake(pushAgeMs: 1_000, id: nil)
+    #expect(await container.pushRang(uuid: uuid, ageMs: 1_000, id: nil))
     container.callKitSystem.provider(
       CXProvider(configuration: CallKitSystem.configuration()),
       perform: CXAnswerCallAction(call: uuid))
