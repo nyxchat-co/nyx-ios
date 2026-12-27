@@ -30,6 +30,9 @@ struct GroupCallManagerTests {
   private let disconnectRelease = AsyncStream.makeStream(of: Void.self)
   private let joinHits = OSAllocatedUnfairLock(initialState: 0)
   private let joinCancelled = OSAllocatedUnfairLock(initialState: false)
+  private let pids = OSAllocatedUnfairLock(initialState: [String]())
+  /// How many of the next rooms do not come up.
+  private let deadRooms = OSAllocatedUnfairLock(initialState: 0)
   private let isOnSystem = OSAllocatedUnfairLock(initialState: true)
   /// The waits the manager began, and the places of those that are over.
   private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
@@ -46,19 +49,28 @@ struct GroupCallManagerTests {
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
     blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false,
-    joinTakes: Duration = .zero, blockLook: Bool = false
+    joinTakes: Duration = .zero, blockLook: Bool = false,
+    joinAnswers: Result<GroupCallJoinReply, GroupCallJoinRouteError> = .success(
+      GroupCallJoinReply(status: 200, body: Data(grantBody.utf8)))
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
-    let media = StubMedia(
-      log: log, entered: connectEntered.continuation,
-      release: blockConnect ? connectRelease.stream : nil,
-      disconnectRelease: blockDisconnect ? disconnectRelease.stream : nil)
+    let room: @Sendable () -> StubMedia = {
+      [
+        entered = connectEntered.continuation, release = connectRelease.stream,
+        disconnectRelease = disconnectRelease.stream, deadRooms
+      ] in
+      StubMedia(
+        log: log, entered: entered, release: blockConnect ? release : nil,
+        disconnectRelease: blockDisconnect ? disconnectRelease : nil, dead: deadRooms)
+    }
+    let media = room()
+    let rooms = OSAllocatedUnfairLock(initialState: [media])
     let gate = scriptedGate(
       control: ScriptedControl([.acked]), isMailbox: { _ in true },
       clearnet: ScriptedRoute(
-        reply: .success(GroupCallJoinReply(status: 200, body: Data(Self.grantBody.utf8))),
-        hits: joinHits, delay: joinTakes, cancelled: joinCancelled, peeks: peeks),
+        reply: joinAnswers, hits: joinHits, delay: joinTakes, cancelled: joinCancelled,
+        peeks: peeks, pids: pids),
       onion: ScriptedRoute(
         reply: .success(GroupCallJoinReply(status: 404, body: Data())),
         hits: OSAllocatedUnfairLock(initialState: 0)))
@@ -72,7 +84,9 @@ struct GroupCallManagerTests {
           members: [Self.mailbox: GroupCallMemberInfo(name: "Me")]
             .merging(alone ? [:] : ["did:a": GroupCallMemberInfo(name: "Ana")]) { $1 })
       },
-      members: { _ in members }, makeMedia: { media }, makeChannel: { _ in IdentityChannel() },
+      members: { _ in members },
+      makeMedia: { rooms.withLock { $0.popLast() } ?? room() },
+      makeChannel: { _ in IdentityChannel() },
       system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
@@ -196,6 +210,99 @@ struct GroupCallManagerTests {
     #expect(log.withLock { !$0.contains("oweEnd") })
     connectRelease.continuation.yield()
     _ = await joining.value
+  }
+
+  struct FailedTry: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var answer: Result<GroupCallJoinReply, GroupCallJoinRouteError> = .success(
+      GroupCallJoinReply(status: 200, body: Data(grantBody.utf8)))
+    var deadRooms = 0
+    /// What one try leaves behind.
+    var room: [String] = ["disconnect"]
+  }
+
+  static let failedTries: [FailedTry] = [
+    FailedTry(testDescription: "no answer", answer: .failure(.badResponse)),
+    FailedTry(
+      testDescription: "a 503", answer: .success(GroupCallJoinReply(status: 503, body: Data()))),
+    FailedTry(
+      testDescription: "the room does not come up", deadRooms: 100, room: ["connect", "disconnect"]),
+  ]
+
+  @Test(
+    "a join that got no place is tried again under a new pseudonym, its room closed first, until the window ends",
+    arguments: failedTries)
+  func triesAgain(row: FailedTry) async {
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall, joinAnswers: row.answer)
+    deadRooms.withLock { $0 = row.deadRooms }
+    let joining = Task { await manager.join(callId: "c", warned: false) }
+
+    var expected: [Int64] = [30_000]
+    for wait: Int64 in [1_000, 2_000, 3_000, 3_000] {
+      expected.append(wait)
+      await waitUntil { waits.withLock { $0 } == expected }
+      #expect(waits.withLock { $0 } == expected)
+      #expect(await manager.observe().first { _ in true }?.phase == .joining)
+      let tries = expected.count - 1
+      await waitUntil { log.withLock { $0.filter { $0 == "disconnect" }.count } == tries }
+      #expect(
+        log.withLock { $0.filter(["connect", "disconnect"].contains) }
+          == (0..<tries).flatMap { _ in row.room })
+      #expect(Set(pids.withLock { $0 }).count == tries)
+      if tries < 4 { await endWait(of: wait) }
+    }
+    await endWait(of: 30_000)
+    _ = await joining.value
+
+    #expect(await manager.observe().first { _ in true }?.failure == .unavailable)
+    #expect(joinHits.withLock { $0 } == 4)
+    #expect(ended.withLock { $0.count } == 1)
+  }
+
+  @Test("a room that comes up on the second try is the call's, and its start goes out once")
+  func secondRoom() async {
+    let (manager, _) = manager(blockConnect: false)
+    deadRooms.withLock { $0 = 1 }
+    let starting = Task { await manager.start(groupId: "g", video: false, warned: false) }
+
+    await endWait(of: 1_000)
+    _ = await starting.value
+
+    #expect(await manager.observe().first { _ in true }?.phase == .active)
+    let events = log.withLock { $0 }
+    #expect(events.filter { $0 == "oweStart" }.count == 1)
+    #expect(events.filter { $0 == "reportStarted" }.count == 1)
+    await manager.hangUp()
+  }
+
+  @Test(
+    "a refusal ends a join at once",
+    arguments: [(404, GroupCallFailure.gone), (429, GroupCallFailure.rateLimited)])
+  func refusedJoin(status: Int, failure: GroupCallFailure) async {
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall,
+      joinAnswers: .success(GroupCallJoinReply(status: status, body: Data())))
+
+    _ = await manager.join(callId: "c", warned: false)
+
+    #expect(await manager.observe().first { _ in true }?.failure == failure)
+    #expect(joinHits.withLock { $0 } == 1)
+  }
+
+  @Test("a hang-up between two tries ends the join, and no other try is made")
+  func hangUpBetweenTries() async {
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall, joinAnswers: .failure(.badResponse))
+    let joining = Task { await manager.join(callId: "c", warned: false) }
+    await waitUntil { waits.withLock { $0.contains(1_000) } }
+
+    await manager.hangUp()
+    _ = await joining.value
+
+    #expect(await manager.observe().first { _ in true }?.failure == nil)
+    #expect(await !manager.isInCall)
+    #expect(joinHits.withLock { $0 } == 1)
   }
 
   struct EmptyRoom: Sendable, CustomTestStringConvertible {
@@ -964,11 +1071,15 @@ final class StubMedia: GroupCallMedia, @unchecked Sendable {
   private let release: AsyncStream<Void>?
   private let disconnectRelease: AsyncStream<Void>?
   let ownPid = OSAllocatedUnfairLock(initialState: "")
+  /// How many of the rooms to come do not connect.
+  private let dead: OSAllocatedUnfairLock<Int>
 
   init(
     log: OSAllocatedUnfairLock<[String]>, entered: AsyncStream<Void>.Continuation,
-    release: AsyncStream<Void>?, disconnectRelease: AsyncStream<Void>?
+    release: AsyncStream<Void>?, disconnectRelease: AsyncStream<Void>?,
+    dead: OSAllocatedUnfairLock<Int>
   ) {
+    self.dead = dead
     (events, sink) = AsyncStream.makeStream(of: GroupCallMediaEvent.self)
     self.disconnectRelease = disconnectRelease
     self.log = log
@@ -981,6 +1092,11 @@ final class StubMedia: GroupCallMedia, @unchecked Sendable {
     entered.yield()
     if let release { for await _ in release { break } }
     log.withLock { $0.append("connect") }
+    let isDead = dead.withLock { dead in
+      defer { dead = max(dead - 1, 0) }
+      return dead > 0
+    }
+    if isDead { throw GroupCallJoinRouteError.badResponse }
   }
   func disconnect() async {
     log.withLock { $0.append("disconnect") }

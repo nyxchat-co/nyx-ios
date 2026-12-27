@@ -13,6 +13,8 @@ struct GroupCallMachine: Sendable {
   enum Event: Sendable, Equatable {
     case join(camera: Bool)
     case grantReceived
+    /// The place asked for came to nothing and its room is closed: another one is asked for.
+    case tryAgain
     case failed(GroupCallFailure)
     case connected
     case reconnecting
@@ -58,6 +60,10 @@ struct GroupCallMachine: Sendable {
       return [.reportStarted, .requestGrant]
     case (.joining, .grantReceived):
       return [.connect]
+    case (.joining, .tryAgain):
+      peers = []
+      proven = [:]
+      return [.requestGrant]
     case (.joining, .connected):
       state.phase = .active
       refresh()
