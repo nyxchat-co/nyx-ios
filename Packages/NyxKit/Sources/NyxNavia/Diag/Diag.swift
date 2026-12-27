@@ -17,6 +17,25 @@ public enum DiagRoute {
   public static let main = 3
 }
 
+/// The `outcome` of `call.setup` for one failed try to get into a group call's room, with
+/// nyx-android's numbers. Those below 8 are a one-to-one call's.
+public enum DiagGroupJoin {
+  /// The connection failed before any answer.
+  public static let noAnswer = 8
+
+  /// Nothing came within the time of one try.
+  public static let timedOut = 9
+  public static let torNotRunning = 10
+  public static let http4xx = 11
+  public static let http5xx = 12
+
+  /// A 2xx whose grant could not be used, or a redirect.
+  public static let badAnswer = 13
+
+  /// The room did not connect.
+  public static let media = 14
+}
+
 /// The one call that logs a diagnostic event: `Diag.event(.wsClose, (.close, 1006))`.
 ///
 /// An event is a code from navia's closed table and integers: there is no argument that takes text,

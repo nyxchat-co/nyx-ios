@@ -117,7 +117,9 @@ struct GroupCallRequestTests {
 private struct FixedRoute: GroupCallJoinRoute {
   let body: String?
 
-  func post(_ request: Data, path: String, isolation: String) async throws -> GroupCallJoinReply {
+  func post(_ request: Data, path: String, host: Int, isolation: String) async throws
+    -> GroupCallJoinReply
+  {
     guard let body else { throw GroupCallJoinRouteError.badResponse }
     return GroupCallJoinReply(status: 200, body: Data(body.utf8))
   }

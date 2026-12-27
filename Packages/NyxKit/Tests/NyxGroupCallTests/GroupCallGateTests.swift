@@ -2,6 +2,7 @@ import Foundation
 import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
+import NyxNavia
 import NyxProtocol
 import NyxTestSupport
 import Testing
@@ -63,14 +64,26 @@ struct ScriptedRoute: GroupCallJoinRoute {
   var cancelled = OSAllocatedUnfairLock(initialState: false)
   /// The answers of the peeks in turn, then `reply` for every one after.
   var peeks = OSAllocatedUnfairLock(initialState: [GroupCallJoinReply]())
+  /// The pseudonym of each join.
+  var pids = OSAllocatedUnfairLock(initialState: [String]())
+  var hosts = 1
+  /// The host of each request, and which hosts answer on which circuit.
+  var asked = OSAllocatedUnfairLock(initialState: [Int]())
+  var isUp: @Sendable (_ host: Int, _ isolation: String) -> Bool = { _, _ in true }
 
-  func post(_ body: Data, path: String, isolation: String) async throws -> GroupCallJoinReply {
+  func post(_ body: Data, path: String, host: Int, isolation: String) async throws
+    -> GroupCallJoinReply
+  {
+    asked.withLock { $0.append(host % hosts) }
     if path == ClearnetGroupCallJoin.peekPath,
       let answer = peeks.withLock({ $0.isEmpty ? nil : $0.removeFirst() })
     {
       return answer
     }
     hits.withLock { $0 += 1 }
+    if let pid = try? JSONObject(parsing: String(decoding: body, as: UTF8.self)).optString("pid") {
+      pids.withLock { $0.append(pid) }
+    }
     keys.withLock { $0.append(isolation) }
     do {
       try await Task.sleep(for: delay)
@@ -78,6 +91,7 @@ struct ScriptedRoute: GroupCallJoinRoute {
       cancelled.withLock { $0 = true }
       throw error
     }
+    guard isUp(host % hosts, isolation) else { throw GroupCallJoinRouteError.badResponse }
     return try reply.get()
   }
 
@@ -89,6 +103,7 @@ func scriptedGate(
   control: ScriptedControl, funding: (any PayFunding)? = nil,
   isMailbox: @escaping @Sendable (String) async throws -> Bool, linkComesUp: Bool = true,
   clearnet: ScriptedRoute, onion: ScriptedRoute, peekBudget: Duration = .seconds(3),
+  joinBudget: Duration = .seconds(10),
   writer: FakeConnectionWriter = FakeConnectionWriter(),
   packer: FakeFramePacker = FakeFramePacker(),
   correlator: ControlCorrelator = connected()
@@ -102,7 +117,7 @@ func scriptedGate(
   return GroupCallGate(
     client: client, mailboxControl: control, isMailbox: isMailbox,
     bringUpMailbox: { _ in linkComesUp }, funding: funding, clearnet: clearnet, onion: onion,
-    peekBudget: peekBudget)
+    peekBudget: peekBudget, joinBudget: joinBudget)
 }
 
 /// The correlator of a connection that lists `gcall/1`.
@@ -311,22 +326,34 @@ struct GroupCallGateTests {
   }
 
   @Test(
-    "a 404 is gone, a 429 is a rate limit, anything else but a grant is unavailable, and a failed route is too"
+    "a 404 is gone, a 429 is a rate limit, anything else but a grant is unavailable, and each says why"
   )
   func joinAnswers() async {
-    func answer(_ status: Int) async -> GroupCallJoinResult {
-      await gate(
-        clearnet: .success(GroupCallJoinReply(status: status, body: Data("{}".utf8)))
-      ).join(secret: secret, pid: "p", viaTor: false)
+    func expect(
+      _ result: GroupCallJoinResult, _ failure: Int,
+      from answer: Result<GroupCallJoinReply, GroupCallJoinRouteError>,
+      after delay: Duration = .zero
+    ) async {
+      let got = await scriptedGate(
+        control: ScriptedControl([]), isMailbox: { _ in false },
+        clearnet: ScriptedRoute(reply: answer, hits: clearnetHits, delay: delay), onion: onion,
+        joinBudget: .milliseconds(200)
+      ).askForPlace(secret: secret, pid: "p", viaTor: false)
+      #expect(got.result == result)
+      #expect(got.failure == failure)
+    }
+    func status(_ status: Int) -> Result<GroupCallJoinReply, GroupCallJoinRouteError> {
+      .success(GroupCallJoinReply(status: status, body: Data("{}".utf8)))
     }
 
-    #expect(await answer(404) == .gone)
-    #expect(await answer(429) == .rateLimited)
-    #expect(await answer(503) == .unavailable)
-    #expect(await answer(200) == .unavailable)
-    let failed = await gate(clearnet: .failure(.torNotReady))
-      .join(secret: secret, pid: "p", viaTor: false)
-    #expect(failed == .unavailable)
+    await expect(.gone, DiagGroupJoin.http4xx, from: status(404))
+    await expect(.rateLimited, DiagGroupJoin.http4xx, from: status(429))
+    await expect(.unavailable, DiagGroupJoin.http4xx, from: status(403))
+    await expect(.unavailable, DiagGroupJoin.http5xx, from: status(503))
+    await expect(.unavailable, DiagGroupJoin.badAnswer, from: status(200))
+    await expect(.unavailable, DiagGroupJoin.torNotRunning, from: .failure(.torNotReady))
+    await expect(.unavailable, DiagGroupJoin.noAnswer, from: .failure(.badResponse))
+    await expect(.unavailable, DiagGroupJoin.timedOut, from: status(200), after: .seconds(30))
   }
 
   @Test(
@@ -371,6 +398,84 @@ struct GroupCallGateTests {
     calls.hold(secret: other)
     _ = await calls.peek(secret: other, viaTor: true)
     #expect(!onionReleased.withLock { $0 }.contains("nyx-gcall-" + other.room))
+  }
+
+  /// A gate whose onion service has two hosts and grants every join that `isUp` lets through.
+  private func onionGate(
+    asked: OSAllocatedUnfairLock<[Int]> = OSAllocatedUnfairLock(initialState: []),
+    isUp: @escaping @Sendable (_ host: Int, _ isolation: String) -> Bool
+  ) -> GroupCallGate {
+    scriptedGate(
+      control: ScriptedControl([]), isMailbox: { _ in false },
+      clearnet: ScriptedRoute(reply: .failure(.badResponse), hits: clearnetHits),
+      onion: ScriptedRoute(
+        reply: .success(GroupCallJoinReply(status: 200, body: Data(Self.grantBody.utf8))),
+        hits: onionHits, keys: onionKeys, released: onionReleased, hosts: 2, asked: asked,
+        isUp: isUp))
+  }
+
+  @Test("every third try goes to the spare onion host, and a new call begins with what answered")
+  func spareHost() async {
+    let asked = OSAllocatedUnfairLock(initialState: [Int]())
+    let up = OSAllocatedUnfairLock<Int?>(initialState: nil)
+    let calls = onionGate(asked: asked, isUp: { host, _ in up.withLock { $0 } == host })
+    func tries(_ count: Int) async -> [Int] {
+      let room = GroupCallSecret.random()
+      asked.withLock { $0 = [] }
+      calls.hold(secret: room)
+      for _ in 0..<count { _ = await calls.join(secret: room, pid: "p", viaTor: true) }
+      calls.release(secret: room)
+      return asked.withLock { $0 }
+    }
+
+    #expect(await tries(7) == [0, 0, 1, 0, 0, 1, 0])
+
+    for _ in 0..<2 { _ = await calls.peek(secret: secret, viaTor: true) }
+    #expect(await tries(1) == [0])
+
+    up.withLock { $0 = 1 }
+    #expect(await tries(4) == [0, 0, 1, 1])
+    #expect(await tries(1) == [1])
+  }
+
+  @Test("a circuit that failed a join is left for a new one, and all of them close at the end")
+  func deadCircuit() async {
+    let first = "nyx-gcall-" + secret.room
+    let calls = onionGate(isUp: { host, isolation in host == 0 && isolation != first })
+    calls.hold(secret: secret)
+
+    var granted: [Bool] = []
+    for _ in 0..<3 {
+      if case .granted = await calls.join(secret: secret, pid: "p", viaTor: true) {
+        granted.append(true)
+      } else {
+        granted.append(false)
+      }
+    }
+
+    #expect(granted == [false, true, true])
+    #expect(onionKeys.withLock { $0 } == [first, first + "-1", first + "-1"])
+    #expect(onionReleased.withLock { $0 }.isEmpty)
+    calls.release(secret: secret)
+    #expect(onionReleased.withLock { $0 } == [first, first + "-1"])
+  }
+
+  @Test("a peek that is over leaves the circuit to a join that is on its way")
+  func joinHoldsTheCircuit() async {
+    var slow = onion
+    slow.delay = .milliseconds(300)
+    slow.peeks.withLock { $0 = [GroupCallJoinReply(status: 404, body: Data())] }
+    let calls = scriptedGate(
+      control: ScriptedControl([]), isMailbox: { _ in false },
+      clearnet: ScriptedRoute(reply: .failure(.badResponse), hits: clearnetHits), onion: slow)
+    let join = Task { [secret] in await calls.join(secret: secret, pid: "p", viaTor: true) }
+    while onionHits.withLock({ $0 }) == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+
+    _ = await calls.peek(secret: secret, viaTor: true)
+
+    #expect(onionReleased.withLock { $0 }.isEmpty)
+    _ = await join.value
+    #expect(onionReleased.withLock { $0 } == ["nyx-gcall-" + secret.room])
   }
 
   @Test("a peek that outlasts its budget is cancelled and unknown")
