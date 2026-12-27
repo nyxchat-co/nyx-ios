@@ -9,6 +9,7 @@ import NyxL10n
 import NyxNetwork
 import NyxPay
 import NyxPersistence
+import NyxPush
 import NyxPushCore
 import UIKit
 import notify
@@ -149,6 +150,28 @@ extension AppContainer {
     }
   }
 
+  var ringNotices: RingNotices {
+    single {
+      RingNotices(
+        center: platform.notificationCenter, notifier: incomingNotifier,
+        ports: RingNotices.Ports(
+          isRinging: { [unowned self] in
+            let state = await callController.state
+            let rings = [.pendingUnlock, .unlocking, .fetching, .ringing].contains(state.phase)
+            if state.direction == .incoming, rings { return true }
+            return await groupPushRing.isEngaged
+          },
+          isOpened: { [visibility = platform.visibility, unowned self] in
+            visibility.isVisible() && authenticationStateManager.isAuthenticated
+          },
+          isAllRead: { [unowned self] in
+            guard webSocketManager.idleQueueSteps != nil else { return false }
+            return (try? await session().conversationStore.getUnreadTotal()) == 0
+          },
+          inBackgroundTime: { await withBackgroundTime(named: "nyx-ring-notice", $0) }))
+    }
+  }
+
   /// The PushKit registry; it must exist from launch for a woken process to receive its push.
   var voipPushRegistry: VoipPushRegistry {
     single {
@@ -168,6 +191,7 @@ extension AppContainer {
             // A resume past the deadline locks before the ring reads the session.
             _ = appLock.checkLockDeadline()
             await controller.ringWake(pushAgeMs: age, id: id)
+            Task { await ringNotices.ringStarted() }
             // A cancel may have landed between the verdict and the ring
             await endCancelledRings()
             watchCancelledRings()

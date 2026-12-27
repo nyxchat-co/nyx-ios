@@ -4561,6 +4561,13 @@ Each entry: what Android does, what iOS does instead, and why.
   extension starts afresh when no wake alert of its own is still delivered (the user opened or
   swiped it away). An update of a showing kind alerts again every time, where Android alerts
   again at most once per 30 minutes: the extension keeps no alert times yet.
+- **"New message" beside a push's ring.** Android decides before it posts. The extension cannot
+  drop an alert, so the app takes a wake alert that shows only "New message" off the screen while
+  a VoIP push rings (`RingNotices`): one from up to 8 s before the ring at once, a later one
+  within a quarter of a second, whose sound may still be heard. A new alert replaces the one
+  before and takes its own date, so the extension marks the kinds that waited longer
+  (`nyx.older`), and those stay. The notice comes back without a sound when the ring ends with
+  neither an opened app nor a "Missed call"; if the process ends during the ring, it does not.
 - **Wakes while off.** Android posts nothing for a wake that arrives while background delivery is
   off, or while a logout's clean-up is owed. An APNs alert always shows (plan R8: no filtering
   entitlement), so iOS shows the neutral "New message" beside the kinds the replaced alert

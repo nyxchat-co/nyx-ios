@@ -5,6 +5,7 @@ import NyxFoundation
 import NyxNavia
 import NyxPersistence
 import NyxProtocol
+import NyxPush
 import NyxTestSupport
 import Testing
 import os
@@ -46,11 +47,19 @@ struct ClosedAppGroupRingTests {
     container.startCalls()
 
     let first = UUID()
+    // The wake of the start came just before the ring, and shows nothing more from then on
+    harness.notificationCenter.delivered = [
+      DeliveredNotification(identifier: "m", wakeAlert: .kinds([.chat]), date: Date())
+    ]
     try await answeredRing(first, in: container)
+    let notices = Task { await container.ringNotices.ringStarted() }
+    #expect(await waitUntil { harness.notificationCenter.delivered.isEmpty })
     try await unlock(harness)
     let firstCall = try await deliverRingAndStart(on: 0)
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
     #expect(await waitUntil { mediator.acked.contains("start-\(firstCall)") })
+    await notices.value
+    #expect(harness.notificationCenter.addedCount == 0)
     // The drained queue is what the wait for a start counts from
     #expect(await waitUntil { container.webSocketManager.idleQueueSteps != nil })
 

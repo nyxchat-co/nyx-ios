@@ -102,6 +102,24 @@ struct WakeDeliveryTests {
     #expect(content.userInfo[WakeContent.unrecordedKey] as? [String] == ["MESSAGE"])
   }
 
+  @Test(
+    "should mark the kinds that waited on screen before the wake, and keep the mark",
+    arguments: [(2.0, []), (7.9, []), (8.0, ["CHAT"]), (3_600.0, ["CHAT"])])
+  func older(age: TimeInterval, marked: [String]) {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let first = WakeContent.content(for: .kinds([.chat]), from: pushed(), texts: texts)
+
+    let second = WakeContent.content(
+      for: .kinds([.chat, .connection]), from: pushed(), texts: texts,
+      older: WakeContent.older(
+        in: first, deliveredAt: now.addingTimeInterval(-age), now: now))
+
+    #expect(second.userInfo[WakeContent.olderKey] as? [String] == marked)
+    // The next wake comes a second later
+    let kept = WakeContent.older(in: second, deliveredAt: now, now: now.addingTimeInterval(1))
+    #expect(kept.map(\.rawValue) == marked)
+  }
+
   @Test("should deliver a push that is not a wake as it was sent")
   func asSent() {
     let original = pushed()
