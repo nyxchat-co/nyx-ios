@@ -164,9 +164,9 @@ extension AppContainer {
           isOpened: { [visibility = platform.visibility, unowned self] in
             visibility.isVisible() && authenticationStateManager.isAuthenticated
           },
+          queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           isAllRead: { [unowned self] in
-            guard webSocketManager.idleQueueSteps != nil else { return false }
-            return (try? await session().conversationStore.getUnreadTotal()) == 0
+            (try? await session().conversationStore.getUnreadTotal()) == 0
           },
           inBackgroundTime: { await withBackgroundTime(named: "nyx-ring-notice", $0) }))
     }

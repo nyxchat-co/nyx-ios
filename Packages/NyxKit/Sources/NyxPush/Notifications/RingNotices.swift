@@ -18,7 +18,10 @@ public actor RingNotices {
     let isRinging: @Sendable () async -> Bool
     /// Whether the app is on screen and unlocked.
     let isOpened: @Sendable () async -> Bool
-    /// Whether the session read all the mediator had and no chat has anything unread.
+    /// The steps of the mediator's queue while nothing of it is being worked on, nil while
+    /// something is or with no authenticated connection.
+    let queueSteps: @Sendable () -> Int?
+    /// Whether the open session says that no chat has anything unread.
     let isAllRead: @Sendable () async -> Bool
     /// Keeps the process running for the work after the ring, which may be all that did.
     let inBackgroundTime: @Sendable (@Sendable () async -> Void) async -> Void
@@ -28,6 +31,7 @@ public actor RingNotices {
     public init(
       isRinging: @escaping @Sendable () async -> Bool,
       isOpened: @escaping @Sendable () async -> Bool,
+      queueSteps: @escaping @Sendable () -> Int?,
       isAllRead: @escaping @Sendable () async -> Bool,
       inBackgroundTime: @escaping @Sendable (@Sendable () async -> Void) async -> Void,
       now: @escaping @Sendable () -> Date = { Date() },
@@ -35,6 +39,7 @@ public actor RingNotices {
     ) {
       self.isRinging = isRinging
       self.isOpened = isOpened
+      self.queueSteps = queueSteps
       self.isAllRead = isAllRead
       self.inBackgroundTime = inBackgroundTime
       self.now = now
@@ -71,12 +76,16 @@ public actor RingNotices {
     defer { isWatching = false }
     held = []
     let begun = ports.now()
-    while await ports.isRinging() {
-      if await ports.isOpened() { return }
-      await takeOff(since: begun.addingTimeInterval(-WakeContent.freshFor))
-      await ports.sleep(Self.pollPeriod)
-      guard await !ports.isRinging(), !held.isEmpty else { continue }
-      await ports.inBackgroundTime { await self.settle(since: begun) }
+    while true {
+      if await ports.isRinging() {
+        if await ports.isOpened() { return }
+        await takeOff(since: begun.addingTimeInterval(-WakeContent.freshFor))
+        await ports.sleep(Self.pollPeriod)
+      } else if held.isEmpty {
+        return
+      } else {
+        await ports.inBackgroundTime { await self.settle(since: begun) }
+      }
     }
   }
 
@@ -91,13 +100,15 @@ public actor RingNotices {
   }
 
   private func settle(since begun: Date) async {
+    // A connection just made is idle too, before its first delivery
+    let steps = ports.queueSteps()
     await ports.sleep(Self.missedCallWait)
     guard await !ports.isRinging() else { return }
     let owed = held
     held = []
     if await ports.isOpened() { return }
     if await showsMissedCall(since: begun) { return }
-    if await ports.isAllRead() { return }
+    if let steps, steps == ports.queueSteps(), await ports.isAllRead() { return }
     // Both say "New message"
     await notifier.putBack(owed.contains(.chat) ? .chat : .message)
   }

@@ -24,6 +24,8 @@ struct RingNoticesTests {
     let testDescription: String
     var events: [(at: Double, event: Event)]
     var rings = 10.0
+    /// The steps of the drained queue, by the seconds from the start of the ring.
+    var steps: @Sendable (Double) -> Int? = { _ in 1 }
     var isAllRead = false
     /// On screen half a second before the ring ends, and at the end.
     var during: [String] = []
@@ -66,6 +68,14 @@ struct RingNoticesTests {
       testDescription: "a session that is open and has nothing unread",
       events: [(-2, .wake([.chat]))], isAllRead: true, after: []),
     Row(
+      testDescription: "nothing unread, but the queue moved after the ring",
+      events: [(-2, .wake([.chat]))], steps: { $0 < 12 ? 1 : 2 }, isAllRead: true,
+      after: ["quiet CHAT"]),
+    Row(
+      testDescription: "nothing unread, and no connection",
+      events: [(-2, .wake([.chat]))], steps: { _ in nil }, isAllRead: true,
+      after: ["quiet CHAT"]),
+    Row(
       testDescription: "a second ring right after the first, declined too",
       events: [(-2, .wake([.chat])), (11, .ring(until: 20)), (15, .wake([.chat]))],
       after: ["quiet CHAT"]),
@@ -105,6 +115,7 @@ struct RingNoticesTests {
       ports: RingNotices.Ports(
         isRinging: { script.withLockUnchecked { $0.seconds < $0.ringsUntil && $0.seconds >= 0 } },
         isOpened: { script.withLockUnchecked { $0.isOpen } },
+        queueSteps: { row.steps(script.withLockUnchecked { $0.seconds }) },
         isAllRead: { row.isAllRead }, inBackgroundTime: { await $0() },
         now: { Self.start.addingTimeInterval(script.withLockUnchecked { $0.seconds }) },
         sleep: { duration in
@@ -117,6 +128,31 @@ struct RingNoticesTests {
     #expect(script.withLockUnchecked { $0.during } == row.during)
     #expect(onScreen == row.after)
     #expect(center.added.allSatisfy { !$0.alerts })
+  }
+
+  @Test("a ring that ends between two looks at it still owes its notice")
+  func endsBetweenTwoLooks() async {
+    let looks = OSAllocatedUnfairLock(initialState: 0)
+    center.now = Self.start
+    center.deliverWakeAlert(.kinds([.chat]), identifier: "wake")
+    let notifier = SystemIncomingNotifier(
+      center: center, pushState: nil, texts: WakeTexts(), isInForeground: { false },
+      clock: ManualClock(wallMillis: 0), log: RecordingLogSink().log(.push))
+    let notices = RingNotices(
+      center: center, notifier: notifier,
+      ports: RingNotices.Ports(
+        isRinging: {
+          looks.withLock {
+            $0 += 1
+            return $0 <= 2
+          }
+        }, isOpened: { false }, queueSteps: { nil }, isAllRead: { false },
+        inBackgroundTime: { await $0() },
+        now: { Self.start }, sleep: { _ in }))
+
+    await notices.ringStarted()
+
+    #expect(onScreen == ["quiet CHAT"])
   }
 
   /// Moves the time on and lets what is due by then happen.
