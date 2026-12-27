@@ -39,6 +39,18 @@ import Testing
     #expect(m.state.phase == .active)
   }
 
+  @Test func anotherTryAsksForAPlaceAndForgetsWhoWasInTheRoomOfTheLast() {
+    var m = machine()
+    _ = m.handle(.join(camera: false))
+    _ = m.handle(.peers([peer("pa")]))
+    _ = m.handle(.proven(["pa": "did:a"]))
+
+    #expect(m.handle(.tryAgain) == [.requestGrant])
+    _ = m.handle(.connected)
+
+    #expect(m.state.participants.isEmpty)
+  }
+
   @Test func aPeerBecomesATileOnlyOnceItsPidIsProven() {
     var m = active()
     _ = m.handle(
