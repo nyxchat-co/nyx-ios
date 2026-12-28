@@ -15,11 +15,12 @@ extension TorControllerTests {
 
     await warmup.want(true)
     #expect(await waitUntil { engine.started.count == 1 })
-    #expect(engine.calls == ["listener:set", "start"])
-
     await warmup.want(false)
     #expect(await waitUntil { controller.status == .off })
+
+    #expect(engine.calls.prefix(2) == ["listener:set", "start"])
     #expect(engine.calls.contains("stop"))
+    #expect(!engine.calls.contains("dormant:true") && !engine.calls.contains("openPort"))
   }
 
   @Test(
