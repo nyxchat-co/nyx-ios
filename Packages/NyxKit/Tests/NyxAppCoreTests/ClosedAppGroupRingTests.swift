@@ -88,7 +88,8 @@ struct ClosedAppGroupRingTests {
           join: { callId, _, _ in
             try? await Task.sleep(for: .seconds(3_600))
             return .started(callId: callId)
-          }, isLive: { _ in true }, end: { _, _ in }, isAppActive: { true },
+          }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in },
+          leavesTor: { false }, isAppActive: { true },
           showConfirmNeeded: { _ in }, nowMs: { 0 }))
     }
     await container.groupCallAnswer.answered(callId: "call-1", system: nil)
@@ -144,7 +145,8 @@ struct ClosedAppGroupRingTests {
             let line = "\(callId) \(ring.system?.uuidString ?? "")"
             joined.withLock { $0.append(line) }
             return .started(callId: callId)
-          }, isLive: { _ in true }, end: { _, _ in }, isAppActive: { true },
+          }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in },
+          leavesTor: { false }, isAppActive: { true },
           showConfirmNeeded: { _ in }, nowMs: { 0 }))
     }
   }

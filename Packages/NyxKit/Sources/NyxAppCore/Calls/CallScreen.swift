@@ -61,6 +61,10 @@ public final class CallScreenModel {
       // The first state is a call's from before this screen watched
       let beganUnseen = isFirst || !isOnScreen()
       isFirst = false
+      // The question about an answered ring stays open as its call is read
+      if pendingMailboxAnswer != nil, pendingAnswerCallID == nil, next.isNonTerminal {
+        pendingAnswerCallID = next.callID
+      }
       // The camera of a new call is the front one, whatever the last call flipped to
       if next.callID != state.callID { isFrontCamera = true }
       // A new call starts unmuted, as the controller starts it; glare and a waiting call's answer
@@ -172,7 +176,8 @@ public final class CallScreenModel {
 
   /// The media of an answer that waits for the person to accept the IP warning of a mailbox call.
   private(set) var pendingMailboxAnswer: Set<CallMedia>?
-  /// The call the open IP warning was shown for: the person's answer counts for that call only.
+  /// The call the open IP warning was shown for: the person's answer counts for that call only. Nil
+  /// for a ring they answered whose call is not read yet.
   private var pendingAnswerCallID: String?
 
   /// Another call may ring by the time the system's questions are answered: the tap was not for it.
@@ -200,13 +205,14 @@ public final class CallScreenModel {
     pendingMailboxAnswer = nil
     pendingAnswerCallID = nil
     Task {
+      guard let callID else { return await calls.confirmMailboxWarning(callID: nil) }
       // An answer the system took goes on without the microphone
       let isHeld = await calls.heldMailboxAnswer() != nil
       guard await microphone() || isHeld else { return }
       let media = await CallCameraAccess.allowing(media)
       guard state.callID == callID else { return }
       isCameraOn = media.contains(.video)
-      if let callID { await calls.confirmMailboxWarning(callID: callID) }
+      await calls.confirmMailboxWarning(callID: callID)
       await calls.answer(media: media)
     }
   }
@@ -247,16 +253,20 @@ public final class CallScreenModel {
   func showHeldAnswer() {
     let callID = state.callID
     Task {
-      if let media = await calls.heldMailboxAnswer(), callID != nil, state.callID == callID,
-        state.phase != .ended, state.phase != .idle
-      {
+      let media = await calls.heldMailboxAnswer()
+      guard state.callID == callID, state.isNonTerminal else { return }
+      if let media {
         pendingAnswerCallID = callID
         pendingMailboxAnswer = media
         // The person answered it already, and the question is on this screen
         if isOnScreen() { showRing() }
+      } else if state.phase == .fetching {
+        // A lock took the answer back
+        pendingMailboxAnswer = nil
       }
     }
   }
+
   func decline() {
     declinedHere = true
     Task { await calls.decline() }
@@ -572,8 +582,10 @@ struct CallScreen: View {
 
   @ViewBuilder private func controls(_ state: CallState) -> some View {
     switch state.phase {
-    case .pendingUnlock, .unlocking, .fetching, .ringing:
+    case .pendingUnlock, .unlocking, .ringing:
       incomingButtons(state)
+    case .fetching:
+      hangUpButton(state)
     case .ended, .idle:
       EmptyView()
     default:
@@ -587,10 +599,7 @@ struct CallScreen: View {
           speakerControl
             .frame(maxWidth: .infinity)
         }
-        CallCircleButton(
-          label: L10n.string(.callHangUp), icon: .phoneFilled, rotation: .degrees(135),
-          tone: showsVideo(state) ? .glass : .decline
-        ) { model.hangUp() }
+        hangUpButton(state)
         HStack(spacing: 0) {
           CallIconButton(
             label: L10n.string(model.isCameraOn ? .callCameraOff : .callCameraOn),
@@ -607,6 +616,13 @@ struct CallScreen: View {
       }
       .padding(.horizontal, .ui(16))
     }
+  }
+
+  private func hangUpButton(_ state: CallState) -> some View {
+    CallCircleButton(
+      label: L10n.string(.callHangUp), icon: .phoneFilled, rotation: .degrees(135),
+      tone: showsVideo(state) ? .glass : .decline
+    ) { model.hangUp() }
   }
 
   private var speakerControl: some View {

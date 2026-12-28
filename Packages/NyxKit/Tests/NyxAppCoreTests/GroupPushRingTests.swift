@@ -47,7 +47,8 @@ struct GroupPushRingTests {
     call: GroupCall = start, startAt: Int64? = 0, muted: Bool = false, busy: Bool = false,
     stepMs: Int64 = 0, lane: @escaping @Sendable (Int64) -> Int? = { _ in 1 },
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
-    claims: GroupRingClaims = GroupRingClaims(),
+    claims: GroupRingClaims = GroupRingClaims(), isDeclined: Bool = false,
+    answer: GroupCallAnswer? = nil,
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil,
     onRing: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
@@ -61,6 +62,7 @@ struct GroupPushRingTests {
         takeRing: { _ in
           generics.withLock { $0.isEmpty ? nil : $0.removeFirst() }
         },
+        isDeclined: { _ in isDeclined },
         call: { id in
           if let onWait, !waited.withLock({ $0 }), let push = box.withLock({ $0 }) {
             waited.withLock { $0 = true }
@@ -78,8 +80,11 @@ struct GroupPushRingTests {
           if let onRing, let push = box.withLock({ $0 }) { await onRing(push) }
         },
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
+        waits: { await answer?.waits(callId: $0, system: $1, isWarned: $2) },
+        waitIsOver: { await answer?.waitIsOver(system: $0) },
         answered: { callId, uuid in
           record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
+          await answer?.answered(callId: callId, system: uuid)
         },
         failed: { record.add("failed \($0)") },
         notify: { record.add("notify \($0)") }, clearStray: { record.add("clear") },
@@ -248,7 +253,7 @@ struct GroupPushRingTests {
         lines: ["end true failed", "failed unavailable"]),
       Refusal(
         testDescription: "answered, the end was read", answered: true, isOver: true,
-        lines: ["end true remoteEnded"]),
+        lines: ["end true remoteEnded", "failed gone"]),
     ])
   func refusedEnds(_ refusal: Refusal) async {
     let record = Record()
@@ -348,6 +353,92 @@ struct GroupPushRingTests {
     await push.received(delivery)
 
     #expect(record.all == (action == "answer" ? ["answered true", "ring true", "clear"] : []))
+  }
+
+  /// The IP question of an answered ring whose start is read after `onWait`, and what comes of it.
+  struct Question: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var answered = true
+    var isWarned = false
+    var leavesTor = true
+    var startAt: Int64? = 0
+    var isOver = false
+    /// Runs before the start is read, with the question as it is then.
+    var onWait: @Sendable (GroupPushRing, GroupCallAnswer) async -> Void = { _, _ in }
+    /// Each join, with whether the question was accepted.
+    var joins: [Bool] = []
+    /// Whether the question is open once the ring is worked out.
+    var asks = false
+  }
+
+  @Test(
+    "an answered ring asks the IP question before its start is read, and joins with what was said",
+    arguments: [
+      Question(testDescription: "accepted on the generic ring", isWarned: true, joins: [true]),
+      Question(
+        testDescription: "accepted before the start is read",
+        onWait: { _, answer in await answer.confirm(callId: callId) }, joins: [true]),
+      Question(testDescription: "still open as the start is read", asks: true),
+      Question(
+        testDescription: "answered during the wait", answered: false,
+        onWait: { push, answer in
+          await push.systemEvent(.answer(uuid))
+          await answer.confirm(callId: callId)
+        }, joins: [true]),
+      Question(
+        testDescription: "accepted for another call",
+        onWait: { _, answer in await answer.confirm(callId: "other") }, asks: true),
+      Question(
+        testDescription: "the phone locks after it was accepted", isWarned: true,
+        onWait: { _, answer in await answer.phoneLocked() }, asks: true),
+      Question(
+        testDescription: "turned down", onWait: { _, answer in await answer.decline() }),
+      Question(testDescription: "no start", startAt: nil),
+      Question(testDescription: "the end was read", isOver: true),
+      Question(testDescription: "a level that needs none", leavesTor: false, joins: [false]),
+    ])
+  func asksBeforeTheStart(_ row: Question) async {
+    let record = Record()
+    let joins = OSAllocatedUnfairLock(initialState: [Bool]())
+    let asked = OSAllocatedUnfairLock(initialState: false)
+    let box = OSAllocatedUnfairLock<GroupPushRing?>(initialState: nil)
+    let answer = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { callId, warned, _ in
+          joins.withLock { $0.append(warned) }
+          return .started(callId: callId)
+        },
+        isLive: { _ in true }, end: { _, _ in },
+        hangUp: { uuid in await box.withLock { $0 }?.systemEvent(.end(uuid)) },
+        leavesTor: { row.leavesTor }, isAppActive: { true }, showConfirmNeeded: { _ in },
+        nowMs: { 0 }, sleep: { _ in try? await Task.sleep(for: .seconds(3_600)) }))
+    let push = ring(
+      generic: .init(uuid: Self.uuid, answered: row.answered, warned: row.isWarned),
+      call: Self.call(endedAt: row.isOver ? Self.now : nil), startAt: row.startAt,
+      stepMs: GroupPushRing.startWaitMs, record: record, answer: answer,
+      onWait: { push in
+        let isOpen = await answer.observe().first { _ in true }??.asks == true
+        asked.withLock { $0 = isOpen }
+        await row.onWait(push, answer)
+      })
+    box.withLock { $0 = push }
+
+    await push.received(delivery)
+
+    await waitUntil { joins.withLock { $0 } == row.joins }
+    #expect(joins.withLock { $0 } == row.joins)
+    #expect(asked.withLock { $0 } == (row.answered && !row.isWarned && row.leavesTor))
+    let shown = await answer.observe().first { _ in true } ?? nil
+    #expect(shown == (row.asks ? AnsweredGroupRing(callId: Self.callId, asks: true) : nil))
+  }
+
+  @Test("the call of a ring the person declined before it was read never rings")
+  func declinedBeforeItWasRead() async {
+    let claims = GroupRingClaims()
+
+    await ring(generic: nil, record: Record(), claims: claims, isDeclined: true).received(delivery)
+
+    #expect(claims.isClaimed(Self.callId))
   }
 
   @MainActor

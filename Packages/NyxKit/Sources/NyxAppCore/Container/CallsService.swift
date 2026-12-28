@@ -181,7 +181,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     await controller.waitingNeedsMailboxWarning()
   }
 
-  public func confirmMailboxWarning(callID: String) async {
+  public func confirmMailboxWarning(callID: String?) async {
     await controller.confirmMailboxWarning(callID: callID)
   }
 

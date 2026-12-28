@@ -12,6 +12,10 @@ import SwiftUI
 public final class GroupCallScreenModel {
   public private(set) var state = GroupCallState()
   public private(set) var isVisible = false
+  /// A group call was answered and is not joined yet: the screen says "Connecting" and nothing of
+  /// the group, whose chat is not read by then.
+  var isConnecting: Bool { answered && !isVisible && !isLocked }
+  private var answered = false
   /// While the app is locked the screen names neither the group nor anyone in it; the call goes on.
   private(set) var isLocked = false
   /// The group's name, the screen's title; nil while the app is locked.
@@ -31,6 +35,7 @@ public final class GroupCallScreenModel {
   private var peopleOf: String?
   private var peopleTasks: [Task<Void, Never>] = []
   private let locked: AsyncStream<Bool>
+  private let answers: GroupCallAnswer?
   private let isOnScreen: @MainActor () -> Bool
   private let onNeedsSubscription: @MainActor () -> Void
   private var hideTask: Task<Void, Never>?
@@ -39,7 +44,7 @@ public final class GroupCallScreenModel {
   private var titleFor: String?
   private var connectedFor: String?
 
-  public init(
+  init(
     calls: any GroupCallsFacade,
     groupName: @escaping @Sendable (String) async -> String? = { _ in nil },
     members: @escaping @Sendable (String) -> AsyncThrowingStream<[GroupMember], any Error> = { _ in
@@ -50,6 +55,7 @@ public final class GroupCallScreenModel {
         AttachmentImageRef?, any Error
       > = { AsyncThrowingStream { $0.finish() } },
     locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
+    answers: GroupCallAnswer? = nil,
     isOnScreen: @escaping @MainActor () -> Bool = { true },
     onNeedsSubscription: @escaping @MainActor () -> Void
   ) {
@@ -58,12 +64,14 @@ public final class GroupCallScreenModel {
     self.members = members
     self.observeOwnPicture = observeOwnPicture
     self.locked = locked
+    self.answers = answers
     self.isOnScreen = isOnScreen
     self.onNeedsSubscription = onNeedsSubscription
   }
 
   public func observe() async {
     async let locks: Void = observeLocks()
+    async let _ = observeAnswers()
     var isFirst = true
     for await next in calls.observeState() {
       // A call that had ended before this screen watched is not news
@@ -108,6 +116,11 @@ public final class GroupCallScreenModel {
       isLocked = locked
       loadTitle(of: state.groupId)
     }
+  }
+
+  private func observeAnswers() async {
+    guard let answers else { return }
+    for await next in await answers.observe() { answered = next != nil }
   }
 
   /// Keeps the title and the connect time of the call `next` is about.
@@ -193,7 +206,13 @@ public final class GroupCallScreenModel {
     }
   }
   public func flipCamera() { Task { await calls.flipCamera() } }
-  public func hangUp() { Task { await calls.hangUp() } }
+  public func hangUp() {
+    let declines = isConnecting
+    Task {
+      if declines { await answers?.decline() }
+      await calls.hangUp()
+    }
+  }
 
   func select(_ route: CallAudioRoute) {
     self.route = route
@@ -221,6 +240,7 @@ public final class GroupCallScreenModel {
 
   /// The connection while it is not up, else the time since it connected.
   func status(at now: Date) -> String {
+    if isConnecting { return L10n.string(.callConnecting) }
     switch state.phase {
     case .joining: return L10n.string(.callConnecting)
     case .reconnecting: return L10n.string(.callReconnecting)
@@ -316,7 +336,12 @@ struct GroupCallScreen: View {
       )
       .ignoresSafeArea()
       Group {
-        if model.state.phase == .ended {
+        if model.isConnecting {
+          VStack(spacing: 0) {
+            nameAndStatus(L10n.string(.groupCallTitle))
+            hangUpButton.padding(.vertical, NyxDimensions.spacingLarge)
+          }
+        } else if model.state.phase == .ended {
           Text(L10n.string(model.endedKey))
             .nyxTextStyleInLineBox(NyxTypography.titleMedium)
             .foregroundStyle(theme.colors.content.color)
@@ -324,7 +349,9 @@ struct GroupCallScreen: View {
             .padding(NyxDimensions.spacingLarge)
         } else if model.isLocked {
           VStack(spacing: 0) {
-            lockedStage
+            // As the one-to-one call shows itself then: its time, and nothing of the group, its
+            // people or their pictures
+            nameAndStatus(L10n.string(.callCallerGeneric))
             controls
           }
         } else {
@@ -346,11 +373,9 @@ struct GroupCallScreen: View {
     )
   }
 
-  /// The call while the app is locked, as the one-to-one call shows itself then: its time, and
-  /// nothing of the group, its people or their pictures.
-  private var lockedStage: some View {
+  private func nameAndStatus(_ name: String) -> some View {
     VStack(spacing: NyxDimensions.textGap) {
-      Text(L10n.string(.callCallerGeneric))
+      Text(name)
         .nyxTextStyleInLineBox(NyxTypography.titleLarge)
         .foregroundStyle(theme.colors.content.color)
       TimelineView(.periodic(from: model.connectedAt ?? .now, by: 1)) { context in
@@ -497,9 +522,7 @@ struct GroupCallScreen: View {
         .frame(maxWidth: .infinity)
       }
       .frame(maxWidth: .infinity)
-      CallCircleButton(
-        label: L10n.string(.callHangUp), icon: .phoneFilled, rotation: .degrees(135),
-        tone: .decline, action: model.hangUp)
+      hangUpButton
       HStack(spacing: 0) {
         CallIconButton(
           label: L10n.string(controls.camera ? .callCameraOff : .callCameraOn),
@@ -516,6 +539,12 @@ struct GroupCallScreen: View {
       .frame(maxWidth: .infinity)
     }
     .padding(.vertical, NyxDimensions.spacingLarge)
+  }
+
+  private var hangUpButton: some View {
+    CallCircleButton(
+      label: L10n.string(.callHangUp), icon: .phoneFilled, rotation: .degrees(135),
+      tone: .decline, action: model.hangUp)
   }
 
   private func hideParticipants() { showsParticipants = false }

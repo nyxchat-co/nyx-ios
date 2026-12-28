@@ -122,6 +122,7 @@ private struct AppRootContent: View {
         members: { [container = shell.container] in container.groupMembers($0) },
         observeOwnPicture: { [container = shell.container] in container.ownPicture() },
         locked: shell.container.authenticationStateManager.observeIsLocked(),
+        answers: shell.container.groupCallAnswer,
         isOnScreen: { UIApplication.shared.applicationState != .background },
         onNeedsSubscription: { shell.container.openPaywall(.call) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
@@ -141,9 +142,10 @@ private struct AppRootContent: View {
     }
   }
 
-  /// The call that is up while the app is on screen: its microphone is checked.
+  /// The call that is up while the app is on screen: its microphone is checked, once the IP question
+  /// about it is answered.
   private var checkedCall: String? {
-    guard scenePhase == .active else { return nil }
+    guard scenePhase == .active, !call.showsIpWarning else { return nil }
     switch call.state.phase {
     case .accepting, .connecting, .active, .reconnecting: return call.state.callID
     default: break
@@ -160,7 +162,7 @@ private struct AppRootContent: View {
   }
 
   private var showsGroupCall: Bool {
-    groupCall.isVisible && !showsCall && !shell.superseded.isSuperseded
+    (groupCall.isVisible || groupCall.isConnecting) && !showsCall && !shell.superseded.isSuperseded
       && !shell.updateRequired.showsFullScreen
   }
 

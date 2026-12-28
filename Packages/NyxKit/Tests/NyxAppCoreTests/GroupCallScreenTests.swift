@@ -7,6 +7,7 @@ import NyxFoundation
 import NyxL10n
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxAppCore
 
@@ -200,6 +201,38 @@ struct GroupCallScreenTests {
     await model.confirmIpWarning(of: "c")
 
     #expect(facade.joins == [nil])
+  }
+
+  @Test("an answered call that is not joined yet shows as connecting in the open app, and hangs up")
+  func answeredShowsConnecting() async {
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let hungUp = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+    let answers = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { callId, _, _ in .started(callId: callId) }, isLive: { _ in true },
+        end: { _, _ in }, hangUp: { uuid in hungUp.withLock { $0 = uuid } }, leavesTor: { true },
+        isAppActive: { true }, showConfirmNeeded: { _ in }, nowMs: { 0 }))
+    let model = GroupCallScreenModel(
+      calls: RecordingFacade(entry: .needsIpWarning), locked: locks, answers: answers,
+      onNeedsSubscription: {})
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    let ring = UUID()
+
+    await answers.waits(callId: "c", system: ring, isWarned: true)
+    await waitUntil { model.isConnecting }
+    #expect(model.status(at: .now) == L10n.string(.callConnecting))
+    lock.yield(true)
+    await waitUntil { !model.isConnecting }
+    lock.yield(false)
+    await waitUntil { model.isConnecting }
+    model.hangUp()
+    await waitUntil { hungUp.withLock { $0 } == ring }
+    await answers.waitIsOver(system: ring)
+    await waitUntil { !model.isConnecting }
+
+    #expect(hungUp.withLock { $0 } == ring)
+    #expect(!model.isConnecting && !model.isVisible)
   }
 
   enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, joinInTheChat, decline }

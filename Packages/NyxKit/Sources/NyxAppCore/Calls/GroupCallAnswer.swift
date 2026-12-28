@@ -5,14 +5,24 @@ import NyxDomain
 import NyxFoundation
 import NyxGroupCall
 
+/// The answered ring of a group call that the app shows: which call it is, and whether the IP
+/// question about it is open.
+struct AnsweredGroupRing: Sendable, Equatable {
+  let callId: String
+  let asks: Bool
+}
+
 /// The answered ring of a group call from the Answer until the join has it
 /// (`docs/protocols/group-calls.md`, "Ring wake"). The system call that rang stays answered all
 /// that time and becomes the group call's own: the ring that reported it hands it over here by its
-/// UUID, and a join that starts hands it on to `GroupCallManager`. While it is here, this actor
-/// alone ends it.
+/// UUID, and a join that starts hands it on to `GroupCallManager`. From then on this actor alone
+/// ends it.
 ///
-/// At Medium and Maximum the join first needs the IP question, which only the open app can ask.
-/// The answer is then held for `holdMs`, with the call up on the system so that its pill opens the
+/// At Medium and Maximum the join first needs the IP question, which only the open app can ask. An
+/// answer whose start `GroupPushRing` still waits for is shown here already (`waits`), so the
+/// question comes at once and the join goes out as soon as the start is read; the system call is
+/// that ring's until then. Once the call is read, an answer without the person's word is held for
+/// `holdMs`, with the call up on the system so that its pill opens the
 /// app, and with the "Open Nyx to confirm this call" notice when the app is not in front. Nothing
 /// reaches the join route or the media node meanwhile, and the consent is for this call only. Behind
 /// another app or a locked screen iOS runs the process for less than that, some 30 s: the answer is
@@ -26,6 +36,10 @@ actor GroupCallAnswer {
         -> GroupCallEntry
     let isLive: @Sendable (_ callId: String) async -> Bool
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
+    /// Ends an answered system call as the person's own hang-up, which every owner of it hears.
+    let hangUp: @Sendable (UUID) async -> Void
+    /// Whether the call's media would leave Tor at the level the device has now.
+    let leavesTor: @Sendable () -> Bool
     let isAppActive: @Sendable () async -> Bool
     /// Posts or withdraws the "Open Nyx to confirm this call" notice.
     let showConfirmNeeded: @Sendable (Bool) async -> Void
@@ -40,12 +54,19 @@ actor GroupCallAnswer {
     }
   }
 
+  private enum Stage: Equatable {
+    /// The start of the call is not read yet. `isWarned` is the person's word on the IP question.
+    case waiting(isWarned: Bool)
+    case joining
+    /// The call was read and the IP question is open.
+    case held
+  }
+
   private struct Answer {
     let callId: String
     /// The system call that rang, nil when the system refused the ring.
     let system: UUID?
-    /// Whether it waits for the IP question; otherwise a join of it runs.
-    var isHeld = false
+    var stage = Stage.joining
     /// The person ended the system call while the join ran.
     var isOver = false
   }
@@ -57,32 +78,31 @@ actor GroupCallAnswer {
   /// Why an answered call was not joined, for the app to say.
   nonisolated let failures = EventQueue<GroupCallFailure>(limit: 1)
   private let ports: Ports
-  private var current: Answer?
+  private var current: Answer? { didSet { publish() } }
   private var timeout: Task<Void, Never>?
   /// The background time of the held answer.
   private var backgroundTime: Int?
   /// When each answer that was given up stopped waiting.
   private var givenUp: [String: Int64] = [:]
-  private var observers: [UUID: AsyncStream<String?>.Continuation] = [:]
+  private var observers: [UUID: AsyncStream<AnsweredGroupRing?>.Continuation] = [:]
 
   init(ports: Ports) {
     self.ports = ports
   }
 
-  /// Whether an answered call is here, which counts as a call that is on.
-  var isHolding: Bool { current != nil }
+  /// Whether an answered call is here, which counts as a call that is on. One that is not read yet
+  /// is still its ring's.
+  var isHolding: Bool { current != nil && !isWaiting }
 
   /// Whether the answered call here is another one than `callId`.
-  func isHolding(otherThan callId: String?) -> Bool {
-    current.map { $0.callId != callId } ?? false
-  }
+  func isHolding(otherThan callId: String?) -> Bool { isHolding && current?.callId != callId }
 
-  /// The call that waits for the IP question, the current one first, then every change.
-  func observe() -> AsyncStream<String?> {
+  /// The answered call, the current one first, then every change.
+  func observe() -> AsyncStream<AnsweredGroupRing?> {
     let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(
-      of: String?.self, bufferingPolicy: .bufferingNewest(1))
-    continuation.yield(heldCallId)
+      of: AnsweredGroupRing?.self, bufferingPolicy: .bufferingNewest(1))
+    continuation.yield(shown)
     observers[id] = continuation
     continuation.onTermination = { [weak self] _ in
       Task { await self?.stopObserving(id) }
@@ -90,23 +110,46 @@ actor GroupCallAnswer {
     return stream
   }
 
+  /// The person answered the ring `system`, whose start is still waited for. `isWarned` is whether
+  /// they accepted the IP question for this ring before it was known as a group call's.
+  func waits(callId: String, system: UUID, isWarned: Bool) async {
+    guard current == nil else { return }
+    current = Answer(callId: callId, system: system, stage: .waiting(isWarned: isWarned))
+    await showIfConfirmNeeded()
+  }
+
+  /// The wait for the start of the ring `system` ended without one.
+  func waitIsOver(system: UUID) async {
+    guard isWaiting, current?.system == system else { return }
+    current = nil
+    await ports.showConfirmNeeded(false)
+  }
+
   /// The person answered the ring of `callId`, which was the system call `system`. Returns before
   /// the join ends, which may ask for the microphone.
   func answered(callId: String, system: UUID?) async {
-    guard current == nil else {
+    var isWarned = false
+    if case .waiting(let warned) = current?.stage, current?.system == system {
+      if asks { return await hold() }
+      isWarned = warned
+    } else if current != nil {
       if let system { await ports.end(system, .failed) }
       return
     }
     current = Answer(callId: callId, system: system)
     ports.holdSession(true)
     Task {
-      await join(warned: false)
+      await join(warned: isWarned)
       ports.holdSession(false)
     }
   }
 
   /// The person accepted the IP question that was shown for `callId`, and for no other call.
   func confirm(callId: String) async {
+    if isWaiting, current?.callId == callId {
+      current?.stage = .waiting(isWarned: true)
+      return await ports.showConfirmNeeded(false)
+    }
     guard heldCallId == callId else { return }
     release()
     ports.holdSession(true)
@@ -115,9 +158,22 @@ actor GroupCallAnswer {
     ports.holdSession(false)
   }
 
+  /// The person turned the IP question down, or hung up before the call was joined.
+  func decline() async {
+    if heldCallId != nil { return await cancel() }
+    if let system = current?.system { await ports.hangUp(system) }
+  }
+
+  /// The phone locked: the word given for a call that is not read yet is asked for again.
+  func phoneLocked() async {
+    guard case .waiting(isWarned: true) = current?.stage else { return }
+    current?.stage = .waiting(isWarned: false)
+    await showIfConfirmNeeded()
+  }
+
   /// The person turned the IP question down, it stayed unanswered, or the app locked.
   func cancel() async {
-    guard let held = current, held.isHeld else { return }
+    guard let held = current, held.stage == .held else { return }
     release()
     current = nil
     givenUp[held.callId] = ports.nowMs()
@@ -138,13 +194,17 @@ actor GroupCallAnswer {
 
   /// The call ended for the group. One that is being joined learns it from the store.
   func callEnded(_ callId: String) async {
-    if heldCallId == callId { await cancel() }
+    guard heldCallId == callId else { return }
+    await cancel()
+    failures.send(.gone)
   }
 
   /// The person ended the system call, which reports itself.
   func systemEnded(_ uuid: UUID) async {
     guard let answer = current, answer.system == uuid else { return }
-    if answer.isHeld {
+    if isWaiting {
+      await waitIsOver(system: uuid)
+    } else if answer.stage == .held {
       release()
       current = nil
       givenUp[answer.callId] = ports.nowMs()
@@ -164,7 +224,24 @@ actor GroupCallAnswer {
     return at
   }
 
-  private var heldCallId: String? { current?.isHeld == true ? current?.callId : nil }
+  private var heldCallId: String? { current?.stage == .held ? current?.callId : nil }
+
+  private var isWaiting: Bool {
+    if case .waiting = current?.stage { true } else { false }
+  }
+
+  /// Whether the IP question is open.
+  private var asks: Bool {
+    switch current?.stage {
+    case .waiting(let isWarned): !isWarned && ports.leavesTor()
+    case .held: true
+    case .joining, nil: false
+    }
+  }
+
+  private var shown: AnsweredGroupRing? {
+    current.map { AnsweredGroupRing(callId: $0.callId, asks: asks) }
+  }
 
   private func join(warned: Bool) async {
     guard let answer = current else { return }
@@ -186,17 +263,20 @@ actor GroupCallAnswer {
   }
 
   private func hold() async {
-    current?.isHeld = true
-    publish()
+    current?.stage = .held
     timeout = Task { [ports] in
       await ports.sleep(Self.holdMs)
       if !Task.isCancelled { await self.cancel() }
     }
     await beginBackgroundTime()
-    guard await !ports.isAppActive(), heldCallId != nil else { return }
+    await showIfConfirmNeeded()
+  }
+
+  private func showIfConfirmNeeded() async {
+    guard await !ports.isAppActive(), asks else { return }
     await ports.showConfirmNeeded(true)
     // Answered or given up while the notice was on its way
-    if heldCallId == nil { await ports.showConfirmNeeded(false) }
+    if !asks { await ports.showConfirmNeeded(false) }
   }
 
   private func beginBackgroundTime() async {
@@ -219,15 +299,14 @@ actor GroupCallAnswer {
   }
 
   private func release() {
-    current?.isHeld = false
+    current?.stage = .joining
     timeout?.cancel()
     timeout = nil
-    publish()
     Task { [ports] in await ports.showConfirmNeeded(false) }
   }
 
   private func publish() {
-    for continuation in observers.values { continuation.yield(heldCallId) }
+    for continuation in observers.values { continuation.yield(shown) }
   }
 
   private func stopObserving(_ id: UUID) { observers[id] = nil }

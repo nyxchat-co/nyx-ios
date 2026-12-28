@@ -856,6 +856,18 @@ struct CallMachineTests {
     #expect(Self.token(of: fx) != nil)
   }
 
+  @Test("unlocking the phone before the PIN leaves the answer standing")
+  func phoneUnlockedBeforeThePin() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.accept(media: [.audio]))
+    rig.send(.sessionUsable(false))
+    rig.send(.sessionUsable(true))
+    rig.send(.pinSucceeded)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    #expect(rig.phase == .accepting)
+  }
+
   @Test("CallKit's Answer on a named ring accepts with audio only")
   func systemAnswerOnNamedRing() {
     var rig = Rig(usable: true)

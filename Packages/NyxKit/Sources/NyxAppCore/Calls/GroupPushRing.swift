@@ -20,8 +20,9 @@ final class GroupRingClaims: Sendable {
 /// "Ring wake"). PushKit made the phone report a generic call before the app could read anything,
 /// and the one-to-one controller rings it. A `gcall-ring` off the call lane takes that call over,
 /// waits for the call's start (`start(of:sentAt:)`), then rings it as "Group call" or ends it at
-/// once (`GroupPushRingVerdict`). An Answer during that wait is carried out after it, and the person
-/// is told when the call cannot be joined; a Decline or the app's lock ends the wait. Answer hands
+/// once (`GroupPushRingVerdict`). An Answer before or during that wait is carried out after it, with
+/// what the person said to the IP question that `GroupCallAnswer` asks meanwhile, and they are told
+/// when the call cannot be joined; a Decline or the app's lock ends the wait. Answer hands
 /// the system call to `GroupCallAnswer`, which joins under it, and Decline only stops this phone;
 /// the ring stops on the call's end, when the room is found empty (`GroupCallRingWatch`), when the
 /// app locks, and once the ring is 45 s old. A park of the session is no lock: the ring holds the
@@ -31,6 +32,8 @@ actor GroupPushRing {
   struct Ports: Sendable {
     /// The controller's generic ring, handed over to a `gcall-ring` that is this old.
     let takeRing: @Sendable (_ ageMs: Int64) async -> CallController.GenericRing?
+    /// Whether the person declined the generic ring a `gcall-ring` this old belongs to.
+    let isDeclined: @Sendable (_ ageMs: Int64) async -> Bool
     let call: @Sendable (String) async -> GroupCall?
     /// The steps of the mediator's queue while nothing of it is being worked on, nil while
     /// something is or with no authenticated connection (`WebSocketManager.idleQueueSteps`).
@@ -45,6 +48,10 @@ actor GroupPushRing {
     /// Shows the reported call as the group call from now on, with or without video.
     let ring: @Sendable (UUID, Bool) async -> Void
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
+    /// Shows an answered ring whose start is waited for, with whether its IP question is accepted.
+    let waits: @Sendable (_ callId: String, _ system: UUID, _ isWarned: Bool) async -> Void
+    /// The wait for the start of an answered ring ended without one.
+    let waitIsOver: @Sendable (_ system: UUID) async -> Void
     /// Hands an answered call over with its system call, which this ring never ends after it.
     let answered: @Sendable (String, UUID) async -> Void
     /// Tells the person why the call they answered is not joined.
@@ -107,8 +114,13 @@ actor GroupPushRing {
     isTakingRing = true
     let generic = await ports.takeRing(delivery.ageMs)
     isTakingRing = false
-    guard let generic else { return }
+    guard let generic else {
+      // Its start would ring anew
+      if await ports.isDeclined(delivery.ageMs) { _ = ports.claims.claim(delivery.callId) }
+      return
+    }
     pending = Pending(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)
+    if generic.answered { await showWait(generic.uuid, isWarned: generic.warned) }
     if await ports.chat(delivery.groupId)?.silenced == true {
       await refuse(generic.uuid, GroupPushRingVerdict.end(.silenced))
       return
@@ -169,8 +181,10 @@ actor GroupPushRing {
     switch event {
     case .answer(let uuid) where uuid == pending?.uuid:
       pending?.answered = true
+      await showWait(uuid, isWarned: false)
     case .end(let uuid) where uuid == pending?.uuid:
       if let callId = stopWaiting()?.callId { _ = ports.claims.claim(callId) }
+      await ports.waitIsOver(uuid)
     case .answer(let uuid) where uuid == ringing?.uuid:
       ports.holdSession(true)
       if let call = stop() { await ports.answered(call.callId, uuid) }
@@ -192,6 +206,7 @@ actor GroupPushRing {
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.
   func appLocked() async {
     if let waited = stopWaiting() {
+      await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, waited.answered ? .failed : .remoteEnded)
     }
     if let uuid = ringing?.uuid {
@@ -211,6 +226,13 @@ actor GroupPushRing {
     return waited
   }
 
+  private func showWait(_ uuid: UUID, isWarned: Bool) async {
+    guard let waited = pending(uuid) else { return }
+    await ports.waits(waited.callId, uuid, isWarned)
+    // Over while that was on its way
+    if pending(uuid) == nil { await ports.waitIsOver(uuid) }
+  }
+
   private func updateHold() {
     let holds = pending != nil || ringing != nil
     guard holds != holdsSession else { return }
@@ -219,16 +241,17 @@ actor GroupPushRing {
   }
 
   /// `isOver` says that the end of the call was read. Without it the call may well be on, so a
-  /// person who answered is not told that it ended.
+  /// person who answered is told that it is unavailable, not that it ended.
   private func refuse(
     _ uuid: UUID, _ verdict: GroupPushRingVerdict, isOver: Bool = false
   ) async {
     log.info("A group ring ended at once: \(String(describing: verdict))")
     guard let taken = pending(uuid) else { return }
     pending = nil
-    let isUnexplained = taken.answered && !isOver
-    await ports.end(uuid, isUnexplained ? .failed : .remoteEnded)
-    if isUnexplained { ports.failed(.unavailable) }
+    guard taken.answered else { return await ports.end(uuid, .remoteEnded) }
+    await ports.waitIsOver(uuid)
+    await ports.end(uuid, isOver ? .remoteEnded : .failed)
+    ports.failed(isOver ? .gone : .unavailable)
   }
 
   /// The start of `callId` once the session holds it, or nil once the ring `uuid` no longer waits

@@ -441,6 +441,14 @@ public struct CallMachine: Sendable {
       && [.pendingUnlock, .unlocking, .fetching].contains(state.phase)
   }
 
+  /// Whether the person answered the ring a push woke and its call is not read yet.
+  public var answerAwaitsCall: Bool { state.phase == .fetching && answerOnPin }
+
+  /// Whether the person declined the ring that a call `ageMs` old rang with, before it was read.
+  public func isDeclined(ageMs: Int64, now: Int64) -> Bool {
+    remembered.contains { $0.outcome == .declined && now - ageMs <= $0.atMs }
+  }
+
   private mutating func ringTaken(_ fx: inout [CallEffect]) {
     guard ringsGenerically else { return }
     for id in ringIds.sorted() { fx.append(.ringFinished(id: id)) }
@@ -451,6 +459,9 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func sessionChanged(_ usable: Bool, _ fx: inout [CallEffect]) {
+    // Unlocking the phone reports a session that waits for its PIN as closed once more, which
+    // takes no answer back
+    if !usable, !sessionUsable { return }
     sessionUsable = usable
     guard !usable else {
       // Our own call names its peer again once the keys are back; a generic ring waits for the

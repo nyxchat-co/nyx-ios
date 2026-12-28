@@ -117,10 +117,13 @@ public final class GroupCallRingModel {
   }
 
   public private(set) var offer: Offer?
-  /// The call whose join waits for an answer to the IP warning of Medium and Maximum, if any. A
-  /// parked session keeps the answer, and the question waits for its return.
-  public var ipWarningCallId: String? { isLocked ? nil : heldCallId }
-  private var heldCallId: String?
+  /// The answered call the IP warning of Medium and Maximum is open for, if any. A parked session
+  /// keeps the answer, and the question waits for its return.
+  public var ipWarningCallId: String? {
+    guard !isLocked, let answered, answered.asks else { return nil }
+    return answered.callId
+  }
+  private var answered: AnsweredGroupRing?
   private var isLocked = false
   /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
   /// it, and it does not ring then.
@@ -315,7 +318,7 @@ public final class GroupCallRingModel {
   }
 
   private func observeAnswers() async {
-    for await callId in await answers.observe() { heldCallId = callId }
+    for await next in await answers.observe() { answered = next }
   }
 
   /// A `gcall-end` takes the offer of its call down, or the answer to it that waits.
@@ -406,7 +409,7 @@ public final class GroupCallRingModel {
     await answers.confirm(callId: callId)
   }
 
-  public func cancelIpWarning() async { await answers.cancel() }
+  public func cancelIpWarning() async { await answers.decline() }
 
   public func dismiss() {
     if offer != nil { holdSession(false) }

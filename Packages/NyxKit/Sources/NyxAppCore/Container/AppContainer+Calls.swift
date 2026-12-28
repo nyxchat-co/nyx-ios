@@ -94,7 +94,7 @@ extension AppContainer {
             mailboxLinks.releaseForCall(did)
           }
         },
-        leavesTor: { [unowned self] _ in mediatorRouteRepository.isTorForAll })
+        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
       Task { await controller.bind() }
       NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -271,9 +271,12 @@ extension AppContainer {
       Task {
         for await now in usableChanges { await controller.handle(.sessionUsable(now)) }
       }
-      Task { @MainActor [protectedData = platform.protectedData] in
+      Task { @MainActor [protectedData = platform.protectedData, answer = groupCallAnswer] in
         apply(nil, nil, protectedData.isAvailable)
-        protectedData.observe { apply(nil, nil, $0) }
+        protectedData.observe { isAvailable in
+          apply(nil, nil, isAvailable)
+          if !isAvailable { Task { await answer.phoneLocked() } }
+        }
       }
       Task { [self] in
         for await authenticated in authenticationStateManager.observeIsAuthenticated() {

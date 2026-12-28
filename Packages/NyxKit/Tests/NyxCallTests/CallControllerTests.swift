@@ -271,7 +271,7 @@ private func makeController(
     isAppActive: { await foreground?.active ?? false },
     isMailbox: { mailboxes.contains($0) },
     holdLink: { did, held in holds?.record(held ? "hold:\(did)" : "release:\(did)") },
-    leavesTor: { _ in leavesTor })
+    leavesTor: { leavesTor })
 }
 
 /// The holds and releases of a mailbox link the controller asked for, in order.
@@ -925,6 +925,98 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await eventually { await controller.heldAnswerMedia() != nil })
     #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  /// What happens to an answered push ring at a Tor level from its question on.
+  struct AskedRing: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var leavesTor = true
+    let steps: @Sendable (CallController) async -> Void
+    let phase: CallPhase
+    var asksNow = false
+    /// Whether the call that is there by then still needs the person's word.
+    var needsWarning = false
+  }
+
+  private static let offered = CallEvent.offerReceived(
+    peer: peer, signal: ringingOffer, ageMs: 100)
+
+  @Test(
+    "an answered push ring asks before its call is read, once, and what is said goes to that call",
+    arguments: [
+      AskedRing(
+        testDescription: "accepted before the offer",
+        steps: {
+          await $0.confirmMailboxWarning(callID: nil)
+          await $0.handle(offered)
+        }, phase: .connecting),
+      AskedRing(
+        testDescription: "accepted after it",
+        steps: {
+          await $0.handle(offered)
+          #expect(await $0.heldAnswerMedia() == [.audio])
+          await $0.confirmMailboxWarning(callID: nil)
+        }, phase: .connecting),
+      AskedRing(
+        testDescription: "a headset does not answer for the person",
+        steps: {
+          await $0.handle(.accept(media: [.audio]))
+          await $0.handle(offered)
+          await $0.handle(.accept(media: [.audio]))
+        }, phase: .accepting, asksNow: true, needsWarning: true),
+      AskedRing(
+        testDescription: "turned down",
+        steps: {
+          await $0.declineHeldAnswer()
+          await $0.handle(offered)
+          #expect(await $0.hasDeclined(ageMs: 100))
+        }, phase: .ended),
+      AskedRing(
+        testDescription: "the ring is over before it is answered",
+        steps: {
+          await $0.handle(.timerFired(.fetching))
+          await $0.confirmMailboxWarning(callID: nil)
+        }, phase: .ended),
+      AskedRing(
+        testDescription: "accepted, and the app locks before the offer",
+        steps: {
+          await $0.confirmMailboxWarning(callID: nil)
+          await $0.handle(.sessionUsable(false))
+          await $0.handle(.sessionUsable(true))
+          await $0.handle(offered)
+        }, phase: .ringing, needsWarning: true),
+      AskedRing(
+        testDescription: "the app locks while it is asked",
+        steps: { await $0.handle(.sessionUsable(false)) }, phase: .fetching),
+      AskedRing(
+        testDescription: "accepted for a ring a group call takes, and an offer rings after it",
+        steps: {
+          await $0.confirmMailboxWarning(callID: nil)
+          #expect(await $0.takeGenericRing(ageMs: 100)?.warned == true)
+          await $0.handle(offered)
+        }, phase: .ringing, needsWarning: true),
+      AskedRing(
+        testDescription: "a group call takes the ring while it is asked",
+        steps: { #expect(await $0.takeGenericRing(ageMs: 100)?.warned == false) }, phase: .idle),
+      AskedRing(
+        testDescription: "a level that needs no question", leavesTor: false,
+        steps: { await $0.handle(offered) }, phase: .connecting),
+    ])
+  func answeredRingAsksAtOnce(_ row: AskedRing) async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), leavesTor: row.leavesTor)
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    await controller.handle(.answerTapped)
+    #expect(await eventually { await controller.state.phase == .fetching })
+    #expect(await (controller.heldAnswerMedia() != nil) == row.leavesTor)
+
+    await row.steps(controller)
+
+    #expect(await eventually { await controller.state.phase == row.phase })
+    #expect(await (controller.heldAnswerMedia() != nil) == row.asksNow)
+    #expect(await controller.incomingNeedsMailboxWarning() == row.needsWarning)
+    #expect(await recorder.grantsAsked.count == (row.phase == .connecting ? 1 : 0))
   }
 
   @Test("a held answer that is never confirmed declines the call and asks for nothing")
