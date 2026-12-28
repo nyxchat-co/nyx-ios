@@ -1123,6 +1123,18 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
+  @Test("calls whose room is gone are ended, unless a call is on")
+  func expiresCalls() async {
+    let (manager, _) = manager(blockConnect: false)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    await manager.expireCalls()
+    #expect(!log.withLock { $0 }.contains { $0.hasPrefix("expire") })
+
+    await manager.hangUp()
+    await manager.expireCalls()
+    #expect(log.withLock { $0 }.filter { $0.hasPrefix("expire") } == ["expire 43200000"])
+  }
+
   @Test("our own removal from the group ends the call and announces nothing")
   func removedFromTheGroup() async {
     let (manager, _) = manager(blockConnect: false)
@@ -1239,7 +1251,9 @@ private struct StubStore: GroupCallStore {
     log.withLock { $0.append("end") }
     return true
   }
-  func expire(startedBefore before: Int64, at: Int64) async throws {}
+  func expire(startedBefore before: Int64, at: Int64) async throws {
+    log.withLock { $0.append("expire \(at - before)") }
+  }
 }
 
 private struct StubOutbox: GroupCallOutbox {
