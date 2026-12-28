@@ -48,15 +48,18 @@ public final class CallScreenModel {
   private let isOnScreen: @MainActor () -> Bool
   /// Whether the app is in front and unlocked.
   private let isInFront: @MainActor () -> Bool
+  private let isLocked: @MainActor () -> Bool
   /// The wait before an ended call goes from the screen.
   private let endedShown: @MainActor () async -> Void
-  /// The ended screen went, and the person came to the call in this chat from outside the app.
+  /// The ended screen went, and the person came to the call in this chat from outside the app, which
+  /// is in front or locked.
   private let onReturn: @MainActor (_ conversationID: String) -> Void
 
   public init(
     calls: any CallsFacade, microphone: @escaping @MainActor () async -> Bool = { true },
     isOnScreen: @escaping @MainActor () -> Bool = { true },
     isInFront: @escaping @MainActor () -> Bool = { true },
+    isLocked: @escaping @MainActor () -> Bool = { false },
     endedShown: @escaping @MainActor () async -> Void = {
       try? await Task.sleep(for: .seconds(2))
     },
@@ -67,6 +70,7 @@ public final class CallScreenModel {
     self.microphone = microphone
     self.isOnScreen = isOnScreen
     self.isInFront = isInFront
+    self.isLocked = isLocked
     self.endedShown = endedShown
     self.onReturn = onReturn
     self.onNeedsSubscription = onNeedsSubscription
@@ -179,7 +183,8 @@ public final class CallScreenModel {
 
   private func returnToChat(after call: CallState) {
     defer { returnChat = nil }
-    guard let returnChat, call.failure != .needsSubscription, isInFront() else { return }
+    guard let returnChat, call.failure != .needsSubscription, isInFront() || isLocked()
+    else { return }
     onReturn(returnChat)
   }
 
@@ -215,9 +220,7 @@ public final class CallScreenModel {
     }
     guard state.phase == .ended, state.failure != .needsSubscription else { return }
     hideTask?.cancel()
-    endedUnseen = true
-    isVisible = false
-    returnChat = nil
+    leaveEnded(state)
   }
 
   /// The media of an answer that waits for the person to accept the IP warning of a mailbox call.

@@ -129,6 +129,7 @@ public final class LogInViewModel: BaseViewModel {
   private let repairSetupFlag: any NoParamsUseCase<Void>
   private let clock: any Clock<Duration>
   private let usesFaceID: @Sendable () -> Bool
+  let onUnlocked: @MainActor () -> Void
 
   @ObservationIgnored private var isObservingPinAttempts = false
   @ObservationIgnored private var isCountdownRunning = false
@@ -151,7 +152,8 @@ public final class LogInViewModel: BaseViewModel {
   @ObservationIgnored private var setupFlagLost = false
 
   /// `clock` times the lockout countdown. `usesFaceID` tells whether the device's biometry is Face ID,
-  /// which picks the wording of the message after a failed biometric unlock.
+  /// which picks the wording of the message after a failed biometric unlock. `onUnlocked` runs with
+  /// every `loginSuccess`, for a screen that can go before it sees one.
   public init(
     getLockScreenProfileUseCase: any NoParamsUseCase<GetLockScreenProfileUseCase.Result>,
     validatePinUseCase: any UseCase<ValidatePinUseCase.Params, ValidatePinUseCase.Result>,
@@ -166,7 +168,8 @@ public final class LogInViewModel: BaseViewModel {
     repairSetupFlag: any NoParamsUseCase<Void>,
     globalErrorHandler: (any ErrorHandler)? = nil,
     clock: any Clock<Duration> = ContinuousClock(),
-    usesFaceID: @escaping @Sendable () -> Bool = LogInViewModel.deviceUsesFaceID
+    usesFaceID: @escaping @Sendable () -> Bool = LogInViewModel.deviceUsesFaceID,
+    onUnlocked: @escaping @MainActor () -> Void = {}
   ) {
     self.getLockScreenProfileUseCase = getLockScreenProfileUseCase
     self.validatePinUseCase = validatePinUseCase
@@ -179,6 +182,7 @@ public final class LogInViewModel: BaseViewModel {
     self.repairSetupFlag = repairSetupFlag
     self.clock = clock
     self.usesFaceID = usesFaceID
+    self.onUnlocked = onUnlocked
     super.init(logCategory: .lock, globalErrorHandler: globalErrorHandler)
   }
 
@@ -399,7 +403,7 @@ public final class LogInViewModel: BaseViewModel {
         case .success:
           // The gate is open: an interrupted restore's leftovers go before the chat list shows.
           try await recoverInterruptedRestore()
-          state.loginSuccess = true
+          succeed()
         case .invalidated: try await onBiometricInvalidated()
         case .error: showBiometricFailure()
         }
@@ -444,6 +448,11 @@ public final class LogInViewModel: BaseViewModel {
 
   public func onChatsDamagedDismissed() {
     state.chatsDamaged = false
+  }
+
+  private func succeed() {
+    state.loginSuccess = true
+    onUnlocked()
   }
 
   /// The unlock failed after the user passed the prompt: the PIN pad says so. Biometrics stay on
@@ -546,7 +555,7 @@ public final class LogInViewModel: BaseViewModel {
 
       // The keys are in the gate: a biometric block is wrapped before the chat list shows
       if biometricEnrolDue { try await enrolBiometricBlock() }
-      state.loginSuccess = true
+      succeed()
 
     case .invalidPin:
       let remainingAttempts = try await firstPinAttemptInfo().remainingAttempts

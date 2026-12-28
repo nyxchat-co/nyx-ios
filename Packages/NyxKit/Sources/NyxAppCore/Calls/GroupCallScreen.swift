@@ -104,8 +104,7 @@ public final class GroupCallScreenModel {
       case .ended
       where endedUnseen
         || (next.failure != .needsSubscription && (endedBefore || !isOnScreen())):
-        endedUnseen = true
-        isVisible = false
+        endUnseen(next)
       case .ended:
         isVisible = true
         if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
@@ -124,16 +123,21 @@ public final class GroupCallScreenModel {
     guard connectedFor == call.callId, let answers,
       await answers.wasJoinedFromOutside(call.callId)
     else { return }
-    // The next call can begin, or the phone lock, while the answer is asked
-    if !Task.isCancelled, isInFront(), !isLocked { onReturn(call.groupId) }
+    // The next call can begin while the answer is asked
+    if !Task.isCancelled, isInFront() || isLocked { onReturn(call.groupId) }
+  }
+
+  private func endUnseen(_ call: GroupCallState) {
+    endedUnseen = true
+    isVisible = false
+    if isLocked { hideTask = Task { [weak self] in await self?.leaveEnded(call) } }
   }
 
   /// The app went to the background: an ended call does not wait there for the person's return.
   func leftScreen() {
     guard state.phase == .ended, state.failure != .needsSubscription else { return }
     hideTask?.cancel()
-    endedUnseen = true
-    isVisible = false
+    endUnseen(state)
   }
 
   private func observeLocks() async {
