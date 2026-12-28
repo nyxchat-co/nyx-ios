@@ -169,10 +169,11 @@ struct ClosedAppGroupRingTests {
         ConversationMapper.toEntity(
           Conversation(
             id: id, name: "Ana",
-            participants: [Self.ourDid, Self.member].map {
+            participants: ["ours", "theirs"].map {
+              // Not the group's DIDs: the suite shares one database
               Participant(
-                userId: $0, displayName: "P", avatarUrl: nil, role: .member, joinedAt: 0,
-                isCurrentUser: $0 == Self.ourDid)
+                userId: "did:peer:2.Ez\($0)-\(id)", displayName: "P", avatarUrl: nil,
+                role: .member, joinedAt: 0, isCurrentUser: $0 == "ours")
             }, lastMessage: nil, unreadCount: 0, isPinned: false, createdAt: 0, updatedAt: 0,
             type: .direct, status: .active, avatarUrl: nil, isHidden: hidden, blocked: blocked)))
     }
