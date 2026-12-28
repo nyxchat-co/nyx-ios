@@ -142,6 +142,40 @@ struct GroupCallAnswerTests {
     if let expected = row.failure { #expect(await failure.value == expected) }
   }
 
+  @Test(
+    "an answer hung up while it is joined asks nothing and says no failure, whatever the join finds",
+    arguments: [uuid, nil], [GroupCallEntry.needsIpWarning, .replaced, .failed(.unavailable)])
+  func hungUpWhileJoining(system: UUID?, entry: GroupCallEntry) async {
+    let log = Lines()
+    let (joined, joins) = AsyncStream.makeStream(of: Void.self)
+    let answer = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { _, _, _ in
+          log.add("join")
+          for await _ in joined { break }
+          return entry
+        },
+        isLive: { _ in true }, end: { _, reason in log.add("end \(reason)") },
+        hangUp: { _ in log.add("hang up") }, leavesTor: { true }, isAppActive: { true },
+        showConfirmNeeded: { _ in }, backgroundTime: StubBackgroundTime(log: log), nowMs: { 0 },
+        sleep: { _ in try? await Task.sleep(for: .seconds(60)) }))
+    let failure = OSAllocatedUnfairLock<GroupCallFailure?>(initialState: nil)
+    let failures = Task {
+      for await next in await answer.failures.read() { failure.withLock { $0 = next } }
+    }
+    defer { failures.cancel() }
+    await answer.answered(callId: "c", system: system)
+    await waitUntil { log.all == ["join"] }
+
+    await answer.decline()
+    joins.finish()
+    try? await Task.sleep(for: .milliseconds(50))
+
+    #expect(await !answer.isHolding)
+    #expect(log.all == (system == nil ? ["join"] : ["join", "hang up"]))
+    #expect(failure.withLock { $0 } == nil)
+  }
+
   @MainActor
   @Test("the answers and the push's ring are made without the session, as in a locked launch")
   func madeWhileLocked() throws {

@@ -67,7 +67,7 @@ actor GroupCallAnswer {
     /// The system call that rang, nil when the system refused the ring.
     let system: UUID?
     var stage = Stage.joining
-    /// The person ended the system call while the join ran.
+    /// The person hung up while the join ran.
     var isOver = false
   }
 
@@ -161,6 +161,7 @@ actor GroupCallAnswer {
   /// The person turned the IP question down, or hung up before the call was joined.
   func decline() async {
     if heldCallId != nil { return await cancel() }
+    if current?.stage == .joining { current?.isOver = true }
     if let system = current?.system { await ports.hangUp(system) }
   }
 
