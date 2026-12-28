@@ -257,6 +257,28 @@ struct CallScreenObserveTests {
     task.cancel()
   }
 
+  @Test("the question about an answered ring stays the one question as its call is read")
+  func ringQuestionFollowsItsCall() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let model = CallScreenModel(calls: FakeCalls(stream: stream, held: [.audio]))
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    continuation.yield(Self.state(.fetching))
+    while model.pendingMailboxAnswer == nil { await Task.yield() }
+
+    var questions: [Set<CallMedia>?] = []
+    var read = Self.state(.accepting)
+    read.callID = "c1"
+    continuation.yield(read)
+    while model.state.callID == nil { await Task.yield() }
+    questions.append(model.pendingMailboxAnswer)
+    continuation.yield(Self.state(.idle))
+    while model.state.phase != .idle { await Task.yield() }
+    questions.append(model.pendingMailboxAnswer)
+
+    #expect(questions == [[.audio], nil])
+  }
+
   @Test("a late observer of an already ended call shows nothing")
   func lateObserverShowsNothing() async {
     let shown = await Self.visibility([Self.state(.ended, .declined)])
@@ -284,7 +306,7 @@ private struct FakeCalls: CallsFacade {
   func isMailboxChat(conversationID: String) async -> Bool { false }
   func incomingNeedsMailboxWarning() async -> Bool { false }
   func waitingNeedsMailboxWarning() async -> Bool { false }
-  func confirmMailboxWarning(callID: String) async {}
+  func confirmMailboxWarning(callID: String?) async {}
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
   func heldMailboxAnswer() async -> Set<CallMedia>? { held }
   func declineHeldMailboxAnswer() async {}

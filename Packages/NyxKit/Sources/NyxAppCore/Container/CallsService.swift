@@ -181,7 +181,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     await controller.waitingNeedsMailboxWarning()
   }
 
-  public func confirmMailboxWarning(callID: String) async {
+  public func confirmMailboxWarning(callID: String?) async {
     await controller.confirmMailboxWarning(callID: callID)
   }
 
@@ -260,6 +260,7 @@ enum CallAudioRoute: Equatable {
 struct AppCallEnvironment: CallEnvironment {
   let authenticated: @Sendable () -> AsyncStream<Bool>
   let connect: @Sendable () async -> Void
+  let routeWanted: @Sendable (Bool) async -> Void
   let missedTitle: @Sendable () -> String
   let incomingTitle: @Sendable () -> String
   let confirmTitle: @Sendable () -> String
@@ -284,6 +285,7 @@ struct AppCallEnvironment: CallEnvironment {
     }
   }
 
+  func wantRoute(_ wanted: Bool) async { await routeWanted(wanted) }
   func dialAndDrain() async { await connect() }
   func redial() async { await connect() }
 

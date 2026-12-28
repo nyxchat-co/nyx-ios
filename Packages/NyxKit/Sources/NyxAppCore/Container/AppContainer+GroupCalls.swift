@@ -69,6 +69,12 @@ extension AppContainer {
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
+          hangUp: { [unowned self] uuid in
+            await callKitSystem.requestEnd(uuid: uuid)
+            // The system tells it too, unless it has let go of the call already
+            await groupPushRing.systemEvent(.end(uuid))
+          },
+          leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
           isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
           showConfirmNeeded: {
             await CallConfirmNotice.show($0, title: L10n.string(.callConfirmNeeded))
@@ -111,6 +117,7 @@ extension AppContainer {
           takeRing: { [controller = callController] ageMs in
             await controller.takeGenericRing(ageMs: ageMs)
           },
+          isDeclined: { [controller = callController] in await controller.hasDeclined(ageMs: $0) },
           call: { [unowned self] in try? await session().groupCallStore.call(callId: $0) },
           queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           chat: { [unowned self] id in
@@ -130,6 +137,10 @@ extension AppContainer {
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
+          waits: { [answer = groupCallAnswer] callId, uuid, isWarned in
+            await answer.waits(callId: callId, system: uuid, isWarned: isWarned)
+          },
+          waitIsOver: { [answer = groupCallAnswer] in await answer.waitIsOver(system: $0) },
           answered: { [answer = groupCallAnswer] callId, uuid in
             await answer.answered(callId: callId, system: uuid)
           },

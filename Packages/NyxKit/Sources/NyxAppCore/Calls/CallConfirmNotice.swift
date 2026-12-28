@@ -11,6 +11,11 @@ enum CallConfirmNotice {
       center.removeDeliveredNotifications(withIdentifiers: [identifier])
       return
     }
+    // Asked for again as the call moves from its ring to its answer: it alerts once
+    let isUp = await center.deliveredNotifications().contains {
+      $0.request.identifier == identifier
+    }
+    if isUp { return }
     // Generic, like the other call notices: no name, no mailbox
     let content = UNMutableNotificationContent()
     content.title = title

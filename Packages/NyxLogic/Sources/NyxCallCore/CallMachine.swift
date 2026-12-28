@@ -254,9 +254,7 @@ public struct CallMachine: Sendable {
       fx.append(.cancelTimer(.redial))
       if sessionUsable {
         answerOnPin = true
-        state.phase = .fetching
-        fx.append(.drain)
-        fx.append(.startTimer(.fetching, afterMs: CallConstants.fetchingWaitMs))
+        startFetching(&fx)
       } else {
         state.phase = .unlocking
         answerOnPin = true
@@ -276,6 +274,13 @@ public struct CallMachine: Sendable {
     }
   }
 
+  private mutating func startFetching(_ fx: inout [CallEffect]) {
+    state.phase = .fetching
+    fx.append(.drain)
+    let wait = dialsOverTor ? CallConstants.fetchingWaitTorMs : CallConstants.fetchingWaitMs
+    fx.append(.startTimer(.fetching, afterMs: wait))
+  }
+
   private mutating func pinSucceeded(_ fx: inout [CallEffect]) {
     guard state.phase == .unlocking else { return }
     sessionUsable = true
@@ -286,9 +291,7 @@ public struct CallMachine: Sendable {
       applyHeld()
       answerAfterPin(&fx)
     } else {
-      state.phase = .fetching
-      fx.append(.drain)
-      fx.append(.startTimer(.fetching, afterMs: CallConstants.fetchingWaitMs))
+      startFetching(&fx)
     }
   }
 
@@ -441,6 +444,23 @@ public struct CallMachine: Sendable {
       && [.pendingUnlock, .unlocking, .fetching].contains(state.phase)
   }
 
+  /// Whether the person answered the ring a push woke and its call is not read yet.
+  public var answerAwaitsCall: Bool { state.phase == .fetching && answerOnPin }
+
+  /// Whether the person answered a ring whose call is still to come, so the way to the mediator is
+  /// wanted. Never true for a ring that only rings, nor once a lock took the answer back.
+  public var wantsRoute: Bool {
+    answerAwaitsCall || (state.phase == .unlocking && answerOnPin)
+  }
+
+  /// Whether the dial of an answered ring goes over Tor; the owner says so with the answer.
+  public var dialsOverTor = false
+
+  /// Whether the person declined the ring that a call `ageMs` old rang with, before it was read.
+  public func isDeclined(ageMs: Int64, now: Int64) -> Bool {
+    remembered.contains { $0.outcome == .declined && now - ageMs <= $0.atMs }
+  }
+
   private mutating func ringTaken(_ fx: inout [CallEffect]) {
     guard ringsGenerically else { return }
     for id in ringIds.sorted() { fx.append(.ringFinished(id: id)) }
@@ -451,6 +471,9 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func sessionChanged(_ usable: Bool, _ fx: inout [CallEffect]) {
+    // Unlocking the phone reports a session that waits for its PIN as closed once more, which
+    // takes no answer back
+    if !usable, !sessionUsable { return }
     sessionUsable = usable
     guard !usable else {
       // Our own call names its peer again once the keys are back; a generic ring waits for the

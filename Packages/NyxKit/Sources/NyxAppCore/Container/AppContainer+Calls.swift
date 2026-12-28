@@ -11,6 +11,8 @@ import NyxPay
 import NyxPersistence
 import NyxPush
 import NyxPushCore
+import NyxTor
+import NyxWake
 import UIKit
 import notify
 import os
@@ -69,6 +71,16 @@ extension AppContainer {
     }
   }
 
+  /// The bridge choice is the copy the closed app starts Tor with: the saved one is not readable on
+  /// a locked phone.
+  var ringTorWarmup: RingTorWarmup {
+    single {
+      RingTorWarmup(
+        tor: torController, bridges: { [store = wakeTagStore] in try store.bridges() },
+        isTor: { [store = mediatorRouteStore] in store.isTor })
+    }
+  }
+
   var callController: CallController {
     single {
       let controller = CallController(
@@ -77,6 +89,7 @@ extension AppContainer {
         environment: AppCallEnvironment(
           authenticated: { [unowned self] in authenticationStateManager.observeIsAuthenticated() },
           connect: { [unowned self] in try? await webSocketRepository.connect() },
+          routeWanted: { [unowned self] in await ringTorWarmup.want($0) },
           missedTitle: { L10n.string(.callLogMissed) },
           incomingTitle: { L10n.string(.notificationIncomingCall) },
           confirmTitle: { L10n.string(.callConfirmNeeded) },
@@ -94,7 +107,7 @@ extension AppContainer {
             mailboxLinks.releaseForCall(did)
           }
         },
-        leavesTor: { [unowned self] _ in mediatorRouteRepository.isTorForAll })
+        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
       Task { await controller.bind() }
       NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -271,9 +284,17 @@ extension AppContainer {
       Task {
         for await now in usableChanges { await controller.handle(.sessionUsable(now)) }
       }
-      Task { @MainActor [protectedData = platform.protectedData] in
+      Task {
+        @MainActor [
+          protectedData = platform.protectedData, answer = groupCallAnswer, warmup = ringTorWarmup
+        ] in
         apply(nil, nil, protectedData.isAvailable)
-        protectedData.observe { apply(nil, nil, $0) }
+        protectedData.observe { isAvailable in
+          apply(nil, nil, isAvailable)
+          Task {
+            if isAvailable { await warmup.phoneUnlocked() } else { await answer.phoneLocked() }
+          }
+        }
       }
       Task { [self] in
         for await authenticated in authenticationStateManager.observeIsAuthenticated() {

@@ -52,7 +52,7 @@ struct GroupCallAnswerTests {
       log: ["join false", "end unanswered"], notice: [true, false]),
     Row(
       testDescription: "the call ended meanwhile", then: .callOver,
-      log: ["join false", "end unanswered"], notice: [false]),
+      log: ["join false", "end unanswered"], notice: [false], failure: .gone),
     Row(
       testDescription: "ended on the system, which knows it", then: .endedOnTheSystem,
       log: ["join false"], notice: [false]),
@@ -90,7 +90,7 @@ struct GroupCallAnswerTests {
           #expect(uuid == Self.uuid)
           log.add("end \(reason)")
         },
-        isAppActive: { row.isAppActive },
+        hangUp: { _ in }, leavesTor: { true }, isAppActive: { row.isAppActive },
         showConfirmNeeded: { shown in notice.withLock { $0.append(shown) } },
         backgroundTime: background, nowMs: { 0 },
         sleep: {
@@ -99,7 +99,9 @@ struct GroupCallAnswerTests {
         }))
     let held = OSAllocatedUnfairLock<String?>(initialState: nil)
     let observing = Task {
-      for await callId in await answer.observe() { held.withLock { $0 = callId } }
+      for await next in await answer.observe() {
+        held.withLock { $0 = next?.asks == true ? next?.callId : nil }
+      }
     }
     let failure = Task { await answer.failures.read().first { _ in true } }
     defer {
@@ -160,7 +162,8 @@ extension GroupCallAnswer {
     GroupCallAnswer(
       ports: Ports(
         join: { await facade.join(callId: $0, warned: $1, from: .ring($2)) }, isLive: { _ in true },
-        end: { uuid, _ in end(uuid) }, isAppActive: { true }, showConfirmNeeded: { _ in },
+        end: { uuid, _ in end(uuid) }, hangUp: { _ in }, leavesTor: { true }, isAppActive: { true },
+        showConfirmNeeded: { _ in },
         nowMs: { 0 }))
   }
 }

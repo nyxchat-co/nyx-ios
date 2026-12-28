@@ -59,19 +59,26 @@ public actor CallController {
     (try? await isMailboxLookup(did)) ?? true
   }
 
-  /// Whether the media of a call on a DID of ours leaves Tor: the device is at a level that uses
-  /// it, or the DID is a mailbox. Read fresh at each decision, never kept in the call.
-  private let leavesTor: @Sendable (String) async -> Bool
+  /// Whether the device is at a level that uses Tor, which the media of every call leaves. Read
+  /// fresh at each decision, never kept in the call.
+  private let leavesTor: @Sendable () async -> Bool
   /// Whether a call on `did` shows the person's IP address to the call server, so that it needs
   /// the warning first.
   private func needsWarning(_ did: String) async -> Bool {
     if await isMailbox(did) { return true }
-    return await leavesTor(did)
+    return await leavesTor()
   }
 
   /// The calls whose person accepted that warning, by call ID: held in memory, used by that call
   /// only, and dropped when the call is over or another one takes its place.
   private var consents: Set<String> = []
+  /// The warning of an answered push ring at a Tor level. The person sees it before the call is
+  /// read, and what they say goes to the call the ring turns out to be, or to the group call that
+  /// takes the ring over.
+  private enum RingWarning { case none, open, accepted }
+  private var ringWarning = RingWarning.none
+  /// What the environment was last told of `machine.wantsRoute`.
+  private var routeWanted = false
   /// The grant request of an incoming call that waits for the warning to be accepted: nothing
   /// reaches the call server before.
   private var parkedGrant: (token: Int, ourDid: String, callID: String)?
@@ -108,7 +115,7 @@ public actor CallController {
     isAppActive: @escaping @Sendable () async -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
     holdLink: @escaping @Sendable (String, Bool) async -> Void = { _, _ in },
-    leavesTor: @escaping @Sendable (String) async -> Bool = { _ in false }
+    leavesTor: @escaping @Sendable () async -> Bool = { false }
   ) {
     isMailboxLookup = isMailbox
     self.leavesTor = leavesTor
@@ -286,17 +293,43 @@ public actor CallController {
   }
 
   private func releaseHeld() {
-    heldAnswer = nil
-    heldTimeout?.cancel()
-    heldTimeout = nil
+    dropHeld()
     Task { [environment] in await environment.showConfirmNeeded(false) }
   }
 
+  private func dropHeld() {
+    heldAnswer = nil
+    heldTimeout?.cancel()
+    heldTimeout = nil
+    ringWarning = .none
+  }
+
+  /// Asks about the IP address of an answered push ring as soon as its call is being fetched. A
+  /// lock during the fetch takes the answer and the warning back.
+  private func warnOfAnsweredRing() async {
+    if machine.answerAwaitsCall {
+      guard ringWarning == .none, await leavesTor() else { return }
+      ringWarning = .open
+      await holdAnswer([.audio])
+    } else if machine.state.phase == .fetching, ringWarning != .none {
+      releaseHeld()
+    }
+  }
+
   /// The person accepted that the incoming call `callID` shows their IP address to the call
-  /// server. It counts for that call only; an answer held for it goes on.
-  public func confirmMailboxWarning(callID: String) {
+  /// server. It counts for that call only; an answer held for it goes on. `callID` is nil for an
+  /// answered ring whose call was not read when they were asked.
+  public func confirmMailboxWarning(callID: String?) {
+    if callID == nil, ringWarning != .open { return }
+    guard let callID = callID ?? machine.state.callID else {
+      releaseHeld()
+      ringWarning = .accepted
+      publish()
+      return
+    }
     guard callID == machine.state.callID || callID == machine.state.waiting?.callID else { return }
     consents.insert(callID)
+    if ringWarning == .open { releaseHeld() }
     guard let parked = parkedGrant, parked.callID == callID else { return }
     parkedGrant = nil
     releaseHeld()
@@ -354,9 +387,9 @@ public actor CallController {
   /// the request is parked and the answer held, like a system answer taken at the gate. An
   /// outgoing call never gets here unwarned; if it does, it ends.
   private func holdGrantForWarning(token: Int, ourDid: String?, callID: String?) async -> Bool {
-    guard let ourDid, let callID, await needsWarning(ourDid), !consents.contains(callID) else {
-      return false
-    }
+    guard let ourDid, let callID, !consents.contains(callID) else { return false }
+    // A question that is open is answered first, whatever the level is by now
+    if ringWarning != .open, await !needsWarning(ourDid) { return false }
     let state = machine.state
     guard state.callID == callID, state.phase == .accepting else { return true }
     guard state.direction == .incoming else {
@@ -380,7 +413,13 @@ public actor CallController {
     if case .offerReceived(let peer, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
+    let wasFetching = machine.state.phase == .fetching
+    switch event {
+    case .accept, .answerTapped, .pinSucceeded: machine.dialsOverTor = await leavesTor()
+    default: break
+    }
     let effects = machine.handle(event, now: clock.nowMs())
+    if wasFetching { reportWait(event) }
     // Glare and a waiting call's answer never pass through the end, so they keep the switch
     if wasOver, machine.state.phase != .idle, machine.state.phase != .ended {
       microphoneMuted = false
@@ -390,6 +429,10 @@ public actor CallController {
       let callID = machine.state.callID
     {
       consents.insert(callID)
+    }
+    if callBefore == nil, ringWarning == .accepted, let callID = machine.state.callID {
+      consents.insert(callID)
+      ringWarning = .none
     }
     if let peer = machine.state.peer {
       lastPeer = peer
@@ -402,14 +445,34 @@ public actor CallController {
       consents.removeAll()
       parkedGrant = nil
       if heldAnswer != nil { releaseHeld() }
+      ringWarning = .none
     }
     dropStaleConsent()
     await holdMailboxLinks()
     await routeThroughSystem(event)
     await mirrorToSystem()
+    await warnOfAnsweredRing()
     publish()
+    if routeWanted != machine.wantsRoute {
+      routeWanted.toggle()
+      await environment.wantRoute(routeWanted)
+    }
     for effect in effects { run(effect) }
     releaseMailboxLinks()
+  }
+
+  /// Marks in the diagnostic log how far the fetch of an answered ring has come.
+  private func reportWait(_ event: CallEvent) {
+    let outcome: Int
+    if case .socketAuthenticated = event {
+      outcome = DiagRingWait.connected
+    } else if machine.state.phase == .idle || machine.state.callID != nil {
+      // A group call that takes the ring leaves nothing on
+      outcome = DiagRingWait.read
+    } else {
+      return
+    }
+    Diag.event(.callSetup, (.outcome, outcome), (.ice, 0))
   }
 
   /// The mailbox DIDs of the running call and of the waiting ring: the links they need.
@@ -479,14 +542,16 @@ public actor CallController {
   }
 
   /// The system call of a push-woken ring that holds no offer, and whether the person already
-  /// answered it (through the PIN when the app was locked).
+  /// answered it (through the PIN when the app was locked) and accepted its IP warning.
   public struct GenericRing: Sendable, Equatable {
     public let uuid: UUID
     public let answered: Bool
+    public let warned: Bool
 
-    public init(uuid: UUID, answered: Bool) {
+    public init(uuid: UUID, answered: Bool, warned: Bool = false) {
       self.uuid = uuid
       self.answered = answered
+      self.warned = warned
     }
   }
 
@@ -503,12 +568,20 @@ public actor CallController {
       await apply(.groupRingRead(ageMs: ageMs))
       return nil
     }
-    let ring = GenericRing(uuid: uuid, answered: machine.state.phase != .pendingUnlock)
+    let ring = GenericRing(
+      uuid: uuid, answered: machine.state.phase != .pendingUnlock, warned: ringWarning == .accepted)
+    // The group call's answer goes on with the question and its notice
+    dropHeld()
     systemUUID = nil
     systemReported = false
     systemShowsVideo = false
     await apply(.ringTaken)
     return ring
+  }
+
+  /// Whether the person declined the generic ring that a group call's ring, `ageMs` old, belongs to.
+  public func hasDeclined(ageMs: Int64) -> Bool {
+    machine.isDeclined(ageMs: ageMs, now: clock.nowMs())
   }
 
   // MARK: - The system call surface

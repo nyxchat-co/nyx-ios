@@ -15,8 +15,10 @@ public enum CallConstants {
   public static let offerHoldMinAgeMs: Int64 = 2_000
   public static let offerHoldMs: Int64 = 1_500
 
-  /// The wait for the first offer after the AUTH of a push-woken answer: 15 s.
+  /// The wait for the AUTH of a push-woken answer, and then for its first offer: 15 s each.
   public static let fetchingWaitMs: Int64 = 15_000
+  /// The first of the two over Tor, which has to start and find the onion service: 30 s.
+  public static let fetchingWaitTorMs: Int64 = 30_000
 
   /// The wait for the grant of an `ice-servers-request`. A mailbox's link is closed while idle and
   /// is brought up first, then the mediator replies; 5 s of slack keep this timer behind both. A
