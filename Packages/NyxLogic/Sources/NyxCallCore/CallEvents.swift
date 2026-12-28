@@ -56,6 +56,8 @@ public enum CallEvent: Sendable {
   /// send video yet is a `media` renegotiation, and the camera starts once it is answered.
   case cameraToggled(Bool)
   case pinSucceeded
+  /// The app is in front of the person, where the PIN can be entered.
+  case appInFront
   /// A ring wake (PushKit) with the local ring deadline already worked out (`CallRingDeadline`),
   /// for the ring `id` its payload carries, nil from a server that sends none. A wake while a
   /// generic ring waits adds its id to that ring. The push of a call that already came over the

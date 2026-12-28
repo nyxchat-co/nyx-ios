@@ -51,7 +51,15 @@ extension AppContainer {
 
   var callPathMonitor: NWPathMonitor { single { NWPathMonitor() } }
 
-  var callKitSystem: CallKitSystem { single { CallKitSystem() } }
+  var callKitSystem: CallKitSystem {
+    single { CallKitSystem(openingRingName: { L10n.string(.callIncomingCameraOff) }) }
+  }
+
+  /// Whether the Answer to a ring reported now needs the app in front: the session is locked, or
+  /// this process has not opened it yet.
+  private var ringOpensApp: @Sendable () -> Bool {
+    { [unowned self] in CallKitSystem.lockedRingOpensApp && !appLockObserver.isSessionUsable }
+  }
 
   var callSignaling: MediatorCallSignaling {
     single {
@@ -97,6 +105,7 @@ extension AppContainer {
           ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) }),
         clock: ContinuousCallClock(),
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+        answerNeedsApp: ringOpensApp,
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
         holdLink: { [unowned self] did, held in
           if held {
@@ -120,6 +129,9 @@ extension AppContainer {
           await MainActor.run { task.end() }
         }
       }
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { _ in Task { await controller.handle(.appInFront) } }
       return controller
     }
   }
@@ -185,14 +197,18 @@ extension AppContainer {
     }
   }
 
+  var ringPushHandler: RingPushHandler {
+    RingPushHandler(
+      reporter: CallKitRingReporter(system: callKitSystem), opensApp: ringOpensApp,
+      verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
+      onRing: { [unowned self] in await pushRang(uuid: $0, ageMs: $1, id: $2, opensApp: $3) })
+  }
+
   /// The PushKit registry; it must exist from launch for a woken process to receive its push.
   var voipPushRegistry: VoipPushRegistry {
     single {
       return VoipPushRegistry(
-        handler: RingPushHandler(
-          reporter: CallKitRingReporter(system: callKitSystem),
-          verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
-          onRing: { [unowned self] in await pushRang(uuid: $0, ageMs: $1, id: $2) }),
+        handler: ringPushHandler,
         allowed: mediatorRouteStore.knownPushAllowed,
         onToken: { [unowned self] token in
           Task { await pushRegistrar.setVoipToken(token) }
@@ -200,14 +216,15 @@ extension AppContainer {
     }
   }
 
-  /// A VoIP push `id`, `ageMs` old, whose call the system shows as `uuid`. Returns whether the call
-  /// rings; one that does not is the caller's to end.
-  func pushRang(uuid: UUID, ageMs: Int64?, id: String?) async -> Bool {
+  /// A VoIP push `id`, `ageMs` old, whose call the system shows as `uuid`, with `opensApp` as one
+  /// that opens the app. Returns whether the call rings; one that does not is the caller's to end.
+  func pushRang(uuid: UUID, ageMs: Int64?, id: String?, opensApp: Bool = false) async -> Bool {
     // Its Answer would end the joined call
     if await isInGroupCall() { return false }
     // A resume past the deadline locks before the ring reads the session.
     _ = appLockObserver.checkLockDeadline()
-    let rings = await callController.ringWake(uuid: uuid, pushAgeMs: ageMs, id: id)
+    let rings = await callController.ringWake(
+      uuid: uuid, pushAgeMs: ageMs, id: id, opensApp: opensApp)
     if rings { Task { await ringNotices.ringStarted() } }
     // A cancel may have landed between the verdict and the ring
     await endCancelledRings()

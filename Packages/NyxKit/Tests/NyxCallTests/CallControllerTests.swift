@@ -19,6 +19,9 @@ private actor Recorder {
   var grantsAsked: [String?] = []
   var releasedFrom: [String?] = []
   var incoming: [UUID] = []
+  /// The rings whose Answer opens the app, and what each was shown as once its call was read.
+  var opening: [UUID] = []
+  var read: [Bool] = []
   var outgoing: [UUID] = []
   var ended: [(UUID, CallSystemEndReason)] = []
   var endRequests: [UUID] = []
@@ -47,6 +50,8 @@ private actor Recorder {
     incoming.append(uuid)
     surface.append(.rang(uuid))
   }
+  func opening(_ uuid: UUID) { opening.append(uuid) }
+  func read(hasVideo: Bool) { read.append(hasVideo) }
   func outgoing(_ uuid: UUID) {
     outgoing.append(uuid)
     surface.append(.started(uuid))
@@ -153,6 +158,10 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
   func reportIncoming(uuid: UUID, hasVideo: Bool) async throws {
     if let reportFailure { throw reportFailure }
     await recorder.incoming(uuid)
+  }
+  func reportIncomingOpeningApp(uuid: UUID) async throws { await recorder.opening(uuid) }
+  func reportIncomingRead(uuid: UUID, hasVideo: Bool) async {
+    await recorder.read(hasVideo: hasVideo)
   }
   func reportOutgoingStarted(uuid: UUID, hasVideo: Bool) async { await recorder.outgoing(uuid) }
   func reportConnected(uuid: UUID) async {}
@@ -284,7 +293,7 @@ private func makeController(
   muted: Set<String> = [], mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
-  takesPin: Bool = true, interrupted: [CallLogEntry] = []
+  takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = []
 ) -> CallController {
   CallController(
     signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
@@ -294,6 +303,7 @@ private func makeController(
     environment: FakeEnvironment(recorder: recorder, takesPin: takesPin),
     clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
     isAppActive: { await foreground?.active ?? false },
+    answerNeedsApp: { answerNeedsApp },
     isMailbox: { mailboxes.contains($0) },
     holdLink: { did, held in holds?.record(held ? "hold:\(did)" : "release:\(did)") },
     leavesTor: { leavesTor })
@@ -656,6 +666,69 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await controller.state.phase == .pendingUnlock)
     #expect(await recorder.incoming.isEmpty)
+  }
+
+  @Test(
+    "a ring that opens the app shows as what it is once its call is read, answered or not",
+    arguments: [true, false], [true, false])
+  func readAfterTheUnlock(answers: Bool, video: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, answerNeedsApp: true)
+    let offer = CallSignal(
+      callId: callID, seq: 1,
+      payload: .offer(rev: 1, media: video ? [.audio, .video] : [.audio], sdp: "v=0 offer"))
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: nil, opensApp: true)
+    if answers {
+      await controller.handle(.accept(media: [.audio]))
+      #expect(await eventually { await controller.state.phase == .fetching })
+    }
+    await controller.handle(.sessionUsable(true))
+    #expect(await recorder.read.isEmpty)
+
+    await controller.handle(.offerReceived(peer: peer, signal: offer, ageMs: 3_000))
+    #expect(await controller.state.phase == (answers ? .accepting : .ringing))
+    await controller.handle(.socketAuthenticated)
+
+    #expect(await recorder.read == [video])
+  }
+
+  @Test("a call that rings while the app is locked is reported as one that opens it")
+  func ringWhileLocked() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, answerNeedsApp: true)
+
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    #expect(await recorder.opening.count == 1)
+    #expect(await recorder.incoming.isEmpty)
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await recorder.read == [false] })
+  }
+
+  @Test(
+    "an answered ring waits 60 s for the PIN when the app is in front, and 40 s when it is not",
+    arguments: [true, false])
+  func waitForThePin(inFront: Bool) async {
+    let recorder = Recorder()
+    let clock = ScriptedCallClock()
+    let controller = makeController(
+      recorder, foreground: Foreground(inFront), clock: clock, takesPin: false)
+    // Each timer starts on a task of its own
+    let settle = { try? await Task.sleep(for: .milliseconds(100)) }
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: nil)
+    await settle()
+    clock.advance(ms: 10_000)
+    await controller.handle(.accept(media: [.audio]))
+    await settle()
+
+    clock.advance(ms: 30_000)
+    await settle()
+    #expect(await controller.state.phase == (inFront ? .unlocking : .ended))
+    clock.advance(ms: 20_000)
+
+    #expect(await eventually { await controller.state.phase == .ended })
+    #expect(await recorder.ended.map(\.1) == [.unanswered])
+    #expect(await eventually { await recorder.missed == 1 })
   }
 
   @Test("a push that lands while a decline waits for the system rings, and is ended by its own")

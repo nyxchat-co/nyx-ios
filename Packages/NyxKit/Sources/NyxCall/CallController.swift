@@ -21,6 +21,8 @@ public actor CallController {
   private let environment: any CallEnvironment
   private let clock: any CallClock
   private let isAppActive: @Sendable () async -> Bool
+  /// Whether an Answer made now needs the app in front.
+  private let answerNeedsApp: @Sendable () -> Bool
   /// Holds (true) or releases (false) the link of a mailbox DID for the life of a call on it.
   private let holdLink: @Sendable (_ mailboxDid: String, _ held: Bool) async -> Void
   /// The mailbox DIDs whose links calls hold: the running call's and the waiting ring's, and a
@@ -37,6 +39,8 @@ public actor CallController {
   private var systemReported = false
   /// Whether the system knows the incoming call as a video call.
   private var systemShowsVideo = false
+  /// The system shows a ring that opens the app, whose call is not read yet.
+  private var systemOpensApp = false
   /// The system filtered the call (Focus, Do Not Disturb, block list): it stays silent, on the
   /// in-app screen only.
   private var filteredBySystem = false
@@ -112,7 +116,8 @@ public actor CallController {
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
     store: any CallStore, environment: any CallEnvironment, clock: any CallClock,
-    isAppActive: @escaping @Sendable () async -> Bool = { false }, seen: [String: Bool] = [:],
+    isAppActive: @escaping @Sendable () async -> Bool = { false },
+    answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
     holdLink: @escaping @Sendable (String, Bool) async -> Void = { _, _ in },
     leavesTor: @escaping @Sendable () async -> Bool = { false }
@@ -121,6 +126,7 @@ public actor CallController {
     self.leavesTor = leavesTor
     self.holdLink = holdLink
     self.isAppActive = isAppActive
+    self.answerNeedsApp = answerNeedsApp
     self.signaling = signaling
     self.engines = engines
     self.system = system
@@ -529,7 +535,9 @@ public actor CallController {
   ///
   /// - Returns: false when the push rings nothing here, since a call is already in progress or the
   ///   push's own call came over the socket: the report belongs to no call, and the caller ends it.
-  public func ringWake(uuid: UUID, pushAgeMs: Int64?, id: String?) async -> Bool {
+  public func ringWake(
+    uuid: UUID, pushAgeMs: Int64?, id: String?, opensApp: Bool = false
+  ) async -> Bool {
     await enterGate()
     defer { leaveGate() }
     let isFree = !machine.state.isNonTerminal
@@ -537,6 +545,7 @@ public actor CallController {
       systemUUID = uuid
       systemReported = true
       systemShowsVideo = false
+      systemOpensApp = opensApp
     }
     await apply(.ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id))
     guard isFree, !machine.state.isNonTerminal else { return isFree }
@@ -591,6 +600,7 @@ public actor CallController {
     systemUUID = nil
     systemReported = false
     systemShowsVideo = false
+    systemOpensApp = false
     await apply(.ringTaken)
     return ring
   }
@@ -652,6 +662,10 @@ public actor CallController {
   private func mirrorToSystem(appIsBackground: Bool = false) async {
     let state = machine.state
     defer { lastPhase = state.phase }
+    if systemOpensApp, systemReported, state.callID != nil, state.isNamed, let uuid = systemUUID {
+      systemOpensApp = false
+      await system.reportIncomingRead(uuid: uuid, hasVideo: state.media.contains(.video))
+    }
     switch state.phase {
     case .pendingUnlock, .ringing, .unlocking, .fetching:
       let inactive = await appIsInactive(knownBackground: appIsBackground)
@@ -668,9 +682,14 @@ public actor CallController {
         let uuid = systemUUID ?? UUID()
         systemUUID = uuid
         do {
-          try await system.reportIncoming(uuid: uuid, hasVideo: state.media.contains(.video))
+          if answerNeedsApp() {
+            try await system.reportIncomingOpeningApp(uuid: uuid)
+            systemOpensApp = true
+          } else {
+            try await system.reportIncoming(uuid: uuid, hasVideo: state.media.contains(.video))
+            systemShowsVideo = state.media.contains(.video)
+          }
           systemReported = true
-          systemShowsVideo = state.media.contains(.video)
         } catch CallSystemReportError.filtered {
           // Focus is absolute: the call stays silent, on the in-app screen only
           filteredBySystem = true
@@ -679,7 +698,7 @@ public actor CallController {
         } catch {
           log.warning("Incoming call not reported to the system: \(errorTypeName(error))")
         }
-      } else if let uuid = systemUUID, systemReported, !systemShowsVideo,
+      } else if let uuid = systemUUID, systemReported, !systemShowsVideo, !systemOpensApp,
         state.media.contains(.video)
       {
         // A push-woken call rang as voice, before its offer was known
@@ -716,6 +735,7 @@ public actor CallController {
     systemUUID = nil
     systemReported = false
     systemShowsVideo = false
+    systemOpensApp = false
     filteredBySystem = false
     endedLocally = false
     if silentNoticeShown {
@@ -942,7 +962,8 @@ public actor CallController {
     case .ringFinished(let id):
       Task { [environment] in await environment.ringFinished(id: id) }
     case .requestPin:
-      Task { [environment] in
+      Task { [environment, isAppActive] in
+        if await isAppActive() { await self.handle(.appInFront) }
         if await environment.requestPin() { await self.handle(.pinSucceeded) }
       }
     case .drain:

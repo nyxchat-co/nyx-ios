@@ -5,8 +5,9 @@ import NyxPushCore
 /// the callback returns" is testable without PushKit.
 public protocol RingReporter: Sendable {
   /// Reports an incoming call under `uuid`, generic, without suspending: the report is made
-  /// before this returns. `completion` runs with whether CallKit accepted it.
-  func reportNow(uuid: UUID, completion: @escaping @Sendable (Bool) -> Void)
+  /// before this returns. With `opensApp` the system brings the app forward for its Answer.
+  /// `completion` runs with whether CallKit accepted it.
+  func reportNow(uuid: UUID, opensApp: Bool, completion: @escaping @Sendable (Bool) -> Void)
   /// Ends a call that was reported only to satisfy PushKit.
   func end(uuid: UUID) async
 }
@@ -18,14 +19,20 @@ public protocol RingReporter: Sendable {
 public struct RingPushHandler: Sendable {
   private let reporter: any RingReporter
   private let verdict: @Sendable ([String: String]) -> RingVerdict
-  private let onRing: @Sendable (UUID, Int64?, String?) async -> Bool
+  private let opensApp: @Sendable () -> Bool
+  private let onRing:
+    @Sendable (_ uuid: UUID, _ ageMs: Int64?, _ id: String?, _ opensApp: Bool)
+      async -> Bool
 
-  /// `onRing` returns false when the controller did not take the call.
+  /// `opensApp` says whether an Answer made now needs the app in front. `onRing` returns false when
+  /// the controller did not take the call.
   public init(
-    reporter: any RingReporter, verdict: @escaping @Sendable ([String: String]) -> RingVerdict,
-    onRing: @escaping @Sendable (UUID, Int64?, String?) async -> Bool
+    reporter: any RingReporter, opensApp: @escaping @Sendable () -> Bool = { false },
+    verdict: @escaping @Sendable ([String: String]) -> RingVerdict,
+    onRing: @escaping @Sendable (UUID, Int64?, String?, Bool) async -> Bool
   ) {
     self.reporter = reporter
+    self.opensApp = opensApp
     self.verdict = verdict
     self.onRing = onRing
   }
@@ -36,16 +43,17 @@ public struct RingPushHandler: Sendable {
   ) {
     let uuid = UUID()
     let verdict = verdict(payload)
+    let opensApp = opensApp()
     let reporter = reporter
     let onRing = onRing
-    reporter.reportNow(uuid: uuid) { reported in
+    reporter.reportNow(uuid: uuid, opensApp: opensApp) { reported in
       guard reported else {
         completion()
         return
       }
       Task {
         var kept = false
-        if case .ring(let id) = verdict { kept = await onRing(uuid, ageMs, id) }
+        if case .ring(let id) = verdict { kept = await onRing(uuid, ageMs, id, opensApp) }
         if !kept { await reporter.end(uuid: uuid) }
         completion()
       }

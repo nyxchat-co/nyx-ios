@@ -75,6 +75,8 @@ public struct CallMachine: Sendable {
   /// The PIN step began with a tap on Answer, so a correct PIN answers the call
   /// (`docs/protocols/calls.md`, "On the device").
   private var answerOnPin = false
+  /// The app was in front for the PIN of an answered ring, so the ring lasts as long as its caller's.
+  private var wasInFrontForPin = false
   private var remoteSeqs: [Int64] = []
   private var remoteUfrag: String?
   private var hasRemoteDescription = false
@@ -150,6 +152,7 @@ public struct CallMachine: Sendable {
     case .declineWaiting: declineWaiting(&effects)
     case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
     case .pinSucceeded: pinSucceeded(&effects)
+    case .appInFront: appInFront(now, &effects)
     case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
     case .ringCancelled(let id, let ageMs): ringCancelled(id, ageMs, now, &effects)
     case .ringTaken: ringTaken(&effects)
@@ -294,6 +297,12 @@ public struct CallMachine: Sendable {
     fx.append(.startTimer(.fetching, afterMs: wait))
   }
 
+  private mutating func appInFront(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard state.phase == .unlocking, !wasInFrontForPin else { return }
+    wasInFrontForPin = true
+    ringForWakes(now, &fx)
+  }
+
   private mutating func pinSucceeded(_ fx: inout [CallEffect]) {
     guard state.phase == .unlocking else { return }
     sessionUsable = true
@@ -406,7 +415,10 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func ringForWakes(_ now: Int64, _ fx: inout [CallEffect]) {
-    guard ringWaitsOnPin, let last = wakes.map(\.deadlineMs).max() else { return }
+    let ends = wakes.map {
+      wasInFrontForPin ? $0.atMs + CallConstants.ringTimeoutMs : $0.deadlineMs
+    }
+    guard ringWaitsOnPin, let last = ends.max() else { return }
     fx.append(.startTimer(.ringDeadline, afterMs: max(0, last - now)))
   }
 
@@ -1347,6 +1359,7 @@ public struct CallMachine: Sendable {
 
   private mutating func clearCallContext() {
     answerOnPin = false
+    wasInFrontForPin = false
     sentSeq = 0
     localRev = 1
     remoteRev = 0
