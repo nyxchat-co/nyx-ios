@@ -400,7 +400,7 @@ public final class CallScreenModel {
 /// The call over the whole app (`docs/protocols/calls.md`, "On the device"), always on the dark
 /// palette: a generic "Nyx" ring until the PIN, the contact's name after it, a swipe handle to
 /// answer or decline an incoming call, and speaker, mute, camera, flip and hang up in one. A second
-/// incoming call shows as a strip with "end and answer" and "decline".
+/// incoming call shows as a card with "end and answer" and "decline".
 struct CallScreen: View {
   let model: CallScreenModel
   /// The PIN step, shown over the call while it waits to be unlocked.
@@ -421,11 +421,11 @@ struct CallScreen: View {
       )
       .ignoresSafeArea()
       ZStack {
-        VStack(spacing: 0) {
-          if model.secondCaller != nil { waitingStrip }
-          if showsVideo(state) {
-            videoLayout(state)
-          } else {
+        if showsVideo(state) {
+          videoLayout(state)
+        } else {
+          VStack(spacing: 0) {
+            secondCaller
             audioLayout(state)
           }
         }
@@ -481,16 +481,10 @@ struct CallScreen: View {
 
   private func audioLayout(_ state: CallState) -> some View {
     GeometryReader { proxy in
-      VStack(spacing: 0) {
-        CallAvatar(
-          name: Self.title(state), seed: Self.avatarSeed(state),
-          picture: Self.picture(state), rings: rings(state)
-        )
-        .padding(.top, proxy.size.height * Self.avatarCentre - CallAvatar.size / 2)
-        nameAndStatus(state).padding(.top, CallAvatar.reach + 16)
-        Spacer(minLength: 0)
-        controls(state)
-          .padding(.bottom, Self.controlsBottomPadding)
+      // A second caller's card leaves less room, and the controls need it more than the avatar
+      ViewThatFits(in: .vertical) {
+        audioColumn(state, height: proxy.size.height, hasAvatar: true)
+        audioColumn(state, height: proxy.size.height, hasAvatar: model.secondCaller == nil)
       }
       .frame(maxWidth: .infinity)
       .overlay(alignment: .topTrailing) {
@@ -502,6 +496,24 @@ struct CallScreen: View {
             .padding(.ui(16))
         }
       }
+    }
+  }
+
+  private func audioColumn(
+    _ state: CallState, height: CGFloat, hasAvatar: Bool
+  ) -> some View {
+    VStack(spacing: 0) {
+      if hasAvatar {
+        CallAvatar(
+          name: Self.title(state), seed: Self.avatarSeed(state),
+          picture: Self.picture(state), rings: rings(state)
+        )
+        .padding(.top, height * Self.avatarCentre - CallAvatar.size / 2)
+      }
+      nameAndStatus(state).padding(.top, hasAvatar ? CallAvatar.reach + 16 : 16)
+      Spacer(minLength: 0)
+      controls(state)
+        .padding(.bottom, Self.controlsBottomPadding)
     }
   }
 
@@ -517,12 +529,15 @@ struct CallScreen: View {
           .scaleEffect(x: state.remoteScreenSharing ? 1 : -1, y: 1)
         }
         .accessibilityHidden(true)
-        if model.isCameraOn {
-          CallVideoView(source: .local)
-            .scaleEffect(x: model.isFrontCamera ? -1 : 1, y: 1)
-            .frame(width: .ui(104), height: .ui(144))
-            .clipShape(RoundedRectangle(cornerRadius: .ui(16)))
-            .padding(.ui(16))
+        VStack(alignment: .trailing, spacing: 0) {
+          secondCaller
+          if model.isCameraOn {
+            CallVideoView(source: .local)
+              .scaleEffect(x: model.isFrontCamera ? -1 : 1, y: 1)
+              .frame(width: .ui(104), height: .ui(144))
+              .clipShape(RoundedRectangle(cornerRadius: .ui(16)))
+              .padding(.ui(16))
+          }
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -679,22 +694,9 @@ struct CallScreen: View {
       decline: { model.decline() })
   }
 
-  private var waitingStrip: some View {
-    VStack(spacing: .ui(8)) {
-      // Always generic: the name appears once the call is answered under the PIN
-      Text(L10n.string(.callCallerGeneric))
-        .nyxTextStyle(NyxTypography.bodyLarge)
-        .foregroundStyle(colors.content.color)
-      HStack(spacing: .ui(12)) {
-        GlassButton(L10n.string(.callAnswer), size: .small, icon: .phone) {
-          model.endAndAnswerWaiting()
-        }
-        GlassButton(L10n.string(.callDecline), size: .small, icon: nil) {
-          model.declineWaiting()
-        }
-      }
+  @ViewBuilder private var secondCaller: some View {
+    if model.secondCaller != nil {
+      SecondCallerCard(answer: model.endAndAnswerWaiting, decline: model.declineWaiting)
     }
-    .padding(.ui(24))
-    .frame(maxWidth: .infinity)
   }
 }

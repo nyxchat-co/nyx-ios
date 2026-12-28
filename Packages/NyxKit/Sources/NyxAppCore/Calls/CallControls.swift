@@ -4,7 +4,8 @@ import NyxL10n
 import SwiftUI
 
 /// The 72 point face of a call button: Accept or Decline, or the neutral glass of Hang up on a
-/// video call. Accept carries a soft glow and a thin ring 6 points out.
+/// video call. Accept carries a soft glow and a thin ring 6 points out. The small one, 48 points,
+/// is the plain circle.
 struct CallCircleFace: View {
   enum Tone {
     case accept
@@ -16,17 +17,19 @@ struct CallCircleFace: View {
   let icon: NyxIcon
   var rotation: Angle = .zero
   let tone: Tone
+  var isSmall = false
 
   static let side: CGFloat = .ui(72)
+  private var diameter: CGFloat { isSmall ? .ui(48) : Self.side }
 
   var body: some View {
-    NyxIconView(icon: icon, size: .ui(28))
+    NyxIconView(icon: icon, size: .ui(isSmall ? 24 : 28))
       .rotationEffect(rotation)
       .foregroundStyle(glyph)
-      .frame(width: Self.side, height: Self.side)
+      .frame(width: diameter, height: diameter)
       .background { fill }
       .background {
-        if tone == .accept {
+        if tone == .accept, !isSmall {
           Circle()
             .stroke(theme.colors.onlineGreen.copy(alpha: 0.6).color, lineWidth: 1)
             .padding(-6)
@@ -47,7 +50,7 @@ struct CallCircleFace: View {
     switch tone {
     case .accept:
       Circle().fill(theme.colors.onlineGreen.color)
-        .shadow(color: theme.colors.onlineGreen.copy(alpha: 0.5).color, radius: 20)
+        .shadow(color: theme.colors.onlineGreen.copy(alpha: 0.5).color, radius: isSmall ? 0 : 20)
     case .decline: Circle().fill(theme.colors.danger.color)
     case .glass: Color.clear.glassFill(in: Circle())
     }
@@ -59,11 +62,12 @@ struct CallCircleButton: View {
   let icon: NyxIcon
   var rotation: Angle = .zero
   let tone: CallCircleFace.Tone
+  var isSmall = false
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
-      CallCircleFace(icon: icon, rotation: rotation, tone: tone)
+      CallCircleFace(icon: icon, rotation: rotation, tone: tone, isSmall: isSmall)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(label)
