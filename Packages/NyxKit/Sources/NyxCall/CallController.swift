@@ -157,15 +157,18 @@ public actor CallController {
     machine.merge(seen: seen)
   }
 
-  /// A call a process death interrupted is over for the peer too: `end{failed}` goes out, and the
-  /// row, left `IN_PROGRESS`, is filed as failed, or as answered when the call had connected. One that cannot be sent waits for the next
+  /// A call a process death interrupted, which we placed or which had connected, is over for the
+  /// peer too: `end{failed}` goes out, and the row, left `IN_PROGRESS`, is filed as failed, or as answered when the call had connected. One that cannot be sent waits for the next
   /// connection.
   public func endInterruptedCalls() async {
     guard !recovering, let entries = try? await store.inProgress(), !entries.isEmpty else { return }
     recovering = true
     defer { recovering = false }
     for entry in entries where entry.callID != machine.state.callID {
-      if let peer = try? await store.callPeer(conversationID: entry.conversationID) {
+      // An end for a call that never connected would tell its caller that this phone was on
+      if entry.direction == .outgoing || entry.connectedAt != nil,
+        let peer = try? await store.callPeer(conversationID: entry.conversationID)
+      {
         // A `seq` no earlier signal of the call used, whatever the dead process had sent
         let signal = CallSignal(callId: entry.callID, seq: 1_000_000, payload: .end(.failed))
         if case .failed = await signaling.relay(signal, to: peer) { continue }
@@ -190,7 +193,7 @@ public actor CallController {
     let id = UUID()
     let (stream, continuation) = AsyncStream.makeStream(of: CallState.self)
     stateContinuations[id] = continuation
-    continuation.yield(machine.state)
+    continuation.yield(state)
     continuation.onTermination = { [weak self] _ in
       Task { await self?.removeObserver(id) }
     }
@@ -236,7 +239,11 @@ public actor CallController {
     releaseMailboxLinks()
   }
 
-  public var state: CallState { machine.state }
+  public var state: CallState {
+    var state = machine.state
+    state.isMuted = microphoneMuted
+    return state
+  }
 
   // MARK: - Input
 
@@ -420,11 +427,12 @@ public actor CallController {
     }
     let effects = machine.handle(event, now: clock.nowMs())
     if wasFetching { reportWait(event) }
-    // The call that was on ended and another one rings, in one step
+    // The call that was on ended, and the one that waited rings or is answered, in one step
+    let answersWaiting = if case .endAndAnswerWaiting = event { true } else { false }
     let isReplaced =
-      !wasOver && callBefore != nil && machine.state.phase == .ringing
-      && machine.state.callID != callBefore
-    // Glare and a waiting call's answer never pass through the end, so they keep the switch
+      !wasOver && callBefore != nil && machine.state.callID != callBefore
+      && (answersWaiting || machine.state.phase == .ringing)
+    // Glare goes on as the call the person placed, so it keeps the switch
     if wasOver || isReplaced, machine.state.phase != .idle, machine.state.phase != .ended {
       microphoneMuted = false
     }
@@ -454,7 +462,10 @@ public actor CallController {
     dropStaleConsent()
     await holdMailboxLinks()
     await routeThroughSystem(event)
-    if isReplaced { await closeSystemCall(.remoteEnded) }
+    if isReplaced {
+      await closeSystemCall(.remoteEnded)
+      if answersWaiting { await startOnSystem() }
+    }
     await mirrorToSystem()
     await warnOfAnsweredRing()
     publish()
@@ -507,7 +518,7 @@ public actor CallController {
   }
 
   private func publish() {
-    let state = machine.state
+    let state = state
     for continuation in stateContinuations.values { continuation.yield(state) }
     publishHold()
   }
@@ -718,12 +729,7 @@ public actor CallController {
   /// answers or ends, the audio session activates, and the lock screen stops ringing.
   private func routeThroughSystem(_ event: CallEvent) async {
     if case .accept = event, !systemReported, machine.state.phase == .accepting {
-      // Answered on the in-app screen, which never rang on the system: the system gets the call
-      // as one this device started, so it hands the app the audio session without any ring UI.
-      let uuid = UUID()
-      systemUUID = uuid
-      systemReported = true
-      await system.reportOutgoingStarted(uuid: uuid, hasVideo: machine.state.media.contains(.video))
+      await startOnSystem()
       return
     }
     guard let uuid = systemUUID, systemReported else { return }
@@ -736,6 +742,15 @@ public actor CallController {
     default:
       break
     }
+  }
+
+  /// Answered on the in-app screen, which never rang on the system: the system gets the call as one
+  /// this device started, so it hands the app the audio session without any ring UI.
+  private func startOnSystem() async {
+    let uuid = UUID()
+    systemUUID = uuid
+    systemReported = true
+    await system.reportOutgoingStarted(uuid: uuid, hasVideo: machine.state.media.contains(.video))
   }
 
   private static func systemReason(_ state: CallState) -> CallSystemEndReason {
@@ -988,7 +1003,10 @@ public actor CallController {
   }
 
   private func setMicrophone(muted: Bool) {
-    microphoneMuted = muted
+    if microphoneMuted != muted {
+      microphoneMuted = muted
+      publish()
+    }
     guard let engine else { return }
     muteLane.run { await engine.setMuted(muted) }
   }

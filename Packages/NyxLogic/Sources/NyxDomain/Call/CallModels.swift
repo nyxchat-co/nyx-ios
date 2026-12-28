@@ -125,6 +125,8 @@ public struct CallState: Sendable, Hashable {
   public var remoteVideo = false
   /// True while the peer says its picture is a screen, which is then drawn whole and can be zoomed.
   public var remoteScreenSharing = false
+  /// Whether our microphone is off. Every call starts with it on.
+  public var isMuted = false
 
   public init() {}
 
