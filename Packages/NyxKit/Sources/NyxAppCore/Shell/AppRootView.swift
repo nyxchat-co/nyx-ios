@@ -115,6 +115,7 @@ private struct AppRootContent: View {
         isInFront: { [session = shell.container.authenticationStateManager] in
           UIApplication.shared.applicationState == .active && !session.isLocked
         },
+        isLocked: { [session = shell.container.authenticationStateManager] in session.isLocked },
         onNeedsSubscription: {
           shell.container.openPaywall(.call)
         },
@@ -242,10 +243,7 @@ private struct AppRootContent: View {
               LoginView(
                 viewModel: callPin,
                 onUpdate: shell.openUpdate,
-                onLoginSuccess: {
-                  shell.container.navigationHandler.send(ScreenNavigation.loginSucceeded)
-                  call.pinSucceeded()
-                }))
+                onLoginSuccess: { call.pinSucceeded() }))
           })
       }
     }

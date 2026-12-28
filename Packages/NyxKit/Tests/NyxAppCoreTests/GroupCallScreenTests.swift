@@ -9,6 +9,7 @@ import NyxTestSupport
 import Testing
 import os
 
+@testable import FeatureLock
 @testable import NyxAppCore
 
 /// The entry rules of the in-app ring and the paging of the tiles.
@@ -243,6 +244,7 @@ struct GroupCallScreenTests {
     var connects = true
     var isInFront = true
     var locks = false
+    var endsAway = false
     var opens = false
   }
 
@@ -255,7 +257,11 @@ struct GroupCallScreenTests {
       ReturnRow(testDescription: "not answered here", answers: false),
       ReturnRow(testDescription: "never connected", connects: false),
       ReturnRow(testDescription: "the app is not in front", isInFront: false),
-      ReturnRow(testDescription: "the app is locked", locks: true),
+      ReturnRow(testDescription: "the app locked during it", locks: true, opens: true),
+      ReturnRow(testDescription: "ended away, before the lock", isInFront: false, endsAway: true),
+      ReturnRow(
+        testDescription: "ended away, after the lock", isInFront: false, locks: true,
+        endsAway: true, opens: true),
     ])
   func chatAfterTheCall(row: ReturnRow) async {
     let (states, publish) = AsyncStream.makeStream(of: GroupCallState.self)
@@ -272,9 +278,11 @@ struct GroupCallScreenTests {
         nowMs: { 0 }))
     var opened: [String] = []
     var isOver = false
+    var onScreen = true
     let model = GroupCallScreenModel(
       calls: RunningFacade(states: states), locked: locks, answers: answers,
-      isInFront: { row.isInFront }, endedShown: { while !isOver { await Task.yield() } },
+      isOnScreen: { onScreen }, isInFront: { row.isInFront },
+      endedShown: { while !isOver { await Task.yield() } },
       onNeedsSubscription: {}, onReturn: { opened.append($0) })
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
@@ -294,9 +302,10 @@ struct GroupCallScreenTests {
     publish.yield(state)
     await waitUntil { model.isVisible }
     state.phase = .ended
+    onScreen = !row.endsAway
     publish.yield(state)
     await waitUntil { model.state.phase == .ended }
-    #expect(opened.isEmpty)
+    if !row.endsAway { #expect(opened.isEmpty) }
     isOver = true
     await model.hideTask?.value
 
@@ -317,6 +326,35 @@ struct GroupCallScreenTests {
 
     #expect(shell.notificationRouteHandler.takeChatRequest() == (isElsewhere ? nil : "g"))
     #expect(shell.notificationRouteHandler.tabRequest == (isElsewhere ? nil : .chats))
+  }
+
+  @Test("the chat after a call waits for the PIN of an app that locked during it")
+  func chatAfterTheCallWaits() async throws {
+    let harness = try ContainerHarness()
+    let manager = harness.container.authenticationStateManager
+    let shell = AppShell(container: harness.container)
+    shell.router.setStartDestination(Destinations.login)
+    manager.setSetupCompletedState(true)
+    harness.container.keyGate.load(.testKeys())
+    try await manager.onLoginSuccess()
+    #expect(manager.onLocked())
+
+    shell.openChat(afterCallIn: "g")
+    #expect(shell.notificationRouteHandler.takeChatRequest() == "g")
+    await shell.openChat(afterCallWith: "a")
+    #expect(shell.notificationRouteHandler.takeChatRequest() == "a")
+  }
+
+  @Test("the PIN of an answered call opens Nyx under it")
+  func pinOfACall() async throws {
+    let shell = AppShell(container: try ContainerHarness().container)
+    shell.router.setStartDestination(Destinations.login)
+    shell.start()
+
+    shell.callPinViewModel().onUnlocked()
+
+    await waitUntil { shell.router.stack?.routes == [Destinations.home] }
+    #expect(shell.router.stack?.routes == [Destinations.home])
   }
 
   @Test("a call that ended shows its end once, and asks for a subscription once")

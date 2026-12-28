@@ -356,6 +356,8 @@ struct CallScreenObserveTests {
     var direction = CallDirection.incoming
     var isOnScreen = true
     var isInFront = true
+    var isLocked = false
+    var endsAway = false
     var failure: CallFailure?
     var opens: [String] = []
   }
@@ -379,7 +381,14 @@ struct CallScreenObserveTests {
         testDescription: "never connected",
         steps: [(.pendingUnlock, "a"), (.unlocking, "a"), (.accepting, "a"), (.ended, "a")]),
       ReturnRow(testDescription: "missed", steps: [(.pendingUnlock, "a"), (.ended, "a")]),
-      ReturnRow(testDescription: "the app is locked or away again", isInFront: false),
+      ReturnRow(testDescription: "the app is away again", isInFront: false),
+      ReturnRow(
+        testDescription: "ended away, before the lock", isInFront: false, endsAway: true),
+      ReturnRow(
+        testDescription: "the app locked during it", isInFront: false, isLocked: true, opens: ["a"]),
+      ReturnRow(
+        testDescription: "ended away, after the lock", isInFront: false, isLocked: true,
+        endsAway: true, opens: ["a"]),
       ReturnRow(testDescription: "needs a subscription", failure: .needsSubscription),
       ReturnRow(
         testDescription: "a second caller still rings",
@@ -407,7 +416,8 @@ struct CallScreenObserveTests {
     var isOver = false
     let model = CallScreenModel(
       calls: FakeCalls(stream: stream), isOnScreen: { onScreen }, isInFront: { row.isInFront },
-      endedShown: { while !isOver { await Task.yield() } }, onReturn: { opened.append($0) })
+      isLocked: { row.isLocked }, endedShown: { while !isOver { await Task.yield() } },
+      onReturn: { opened.append($0) })
     let task = Task { await model.observe() }
     defer { task.cancel() }
 
@@ -421,10 +431,11 @@ struct CallScreenObserveTests {
         displayName: "Ana")
       // The app comes to the front for the call itself
       if phase == .active { onScreen = true }
+      if phase == .ended, row.endsAway { onScreen = false }
       continuation.yield(next)
       while model.state != next { await Task.yield() }
     }
-    #expect(opened.isEmpty)
+    if !row.endsAway { #expect(opened.isEmpty) }
     isOver = true
     await model.hideTask?.value
 
