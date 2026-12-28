@@ -36,20 +36,33 @@ public final class CallScreenModel {
   /// The incoming ring has not shown yet, as the app was off screen; `ringTask` shows it.
   private var ringUnseen = false
   private var ringTask: Task<Void, Never>?
+  /// The person answered with the app closed, locked or behind another one, this call or one that
+  /// went over into it.
+  private var cameFromOutside = false
+  /// The chat of the last call that connected since, which opens once no call is left.
+  private var returnChat: String?
   private let calls: any CallsFacade
   /// Opens the paywall: a call ended for want of a subscription.
   private let onNeedsSubscription: @MainActor () -> Void
   private let microphone: @MainActor () async -> Bool
   private let isOnScreen: @MainActor () -> Bool
+  /// Whether the app is in front and unlocked.
+  private let isInFront: @MainActor () -> Bool
+  /// The ended screen went, and the person came to the call in this chat from outside the app.
+  private let onReturn: @MainActor (_ conversationID: String) -> Void
 
   public init(
     calls: any CallsFacade, microphone: @escaping @MainActor () async -> Bool = { true },
     isOnScreen: @escaping @MainActor () -> Bool = { true },
-    onNeedsSubscription: @escaping @MainActor () -> Void = {}
+    isInFront: @escaping @MainActor () -> Bool = { true },
+    onNeedsSubscription: @escaping @MainActor () -> Void = {},
+    onReturn: @escaping @MainActor (_ conversationID: String) -> Void = { _ in }
   ) {
     self.calls = calls
     self.microphone = microphone
     self.isOnScreen = isOnScreen
+    self.isInFront = isInFront
+    self.onReturn = onReturn
     self.onNeedsSubscription = onNeedsSubscription
   }
 
@@ -64,6 +77,7 @@ public final class CallScreenModel {
       if pendingMailboxAnswer != nil, pendingAnswerCallID == nil, next.isNonTerminal {
         pendingAnswerCallID = next.callID
       }
+      followAnswer(next, after: before, isUnseen: beganUnseen)
       // The camera of a new call is the front one, whatever the last call flipped to
       if next.callID != state.callID { isFrontCamera = true }
       // The call that waited rings or is answered as a voice call
@@ -109,6 +123,7 @@ public final class CallScreenModel {
         endedUnseen = true
         isWaitingPinPending = false
         isVisible = false
+        returnToChat(after: next)
       case .ended:
         forgetRing()
         isWaitingPinPending = false
@@ -116,7 +131,7 @@ public final class CallScreenModel {
         if next.failure == .needsSubscription { onNeedsSubscription() }
         hideTask = Task { [weak self] in
           try? await Task.sleep(for: .seconds(2))
-          if !Task.isCancelled { self?.isVisible = false }
+          if !Task.isCancelled { self?.leaveEnded(next) }
         }
       case .preparing:
         endedUnseen = false
@@ -131,6 +146,30 @@ public final class CallScreenModel {
         isVisible = true
       }
     }
+  }
+
+  private func followAnswer(_ next: CallState, after before: CallPhase, isUnseen: Bool) {
+    if [.idle, .ended].contains(before), next.isNonTerminal {
+      cameFromOutside = false
+      returnChat = nil
+    }
+    let rings: [CallPhase] = [.idle, .pendingUnlock, .ringing]
+    let isTaken = rings.contains(before) && !rings.contains(next.phase)
+    if next.direction == .incoming, next.phase == .unlocking || (isTaken && isUnseen) {
+      cameFromOutside = true
+    }
+    if next.phase == .active, cameFromOutside { returnChat = next.peer?.conversationID }
+  }
+
+  private func leaveEnded(_ call: CallState) {
+    isVisible = false
+    returnToChat(after: call)
+  }
+
+  private func returnToChat(after call: CallState) {
+    defer { returnChat = nil }
+    guard let returnChat, call.failure != .needsSubscription, isInFront() else { return }
+    onReturn(returnChat)
   }
 
   /// The app is on screen: a ring that has not shown does so if it goes on for a second.
@@ -167,6 +206,7 @@ public final class CallScreenModel {
     hideTask?.cancel()
     endedUnseen = true
     isVisible = false
+    returnChat = nil
   }
 
   /// The media of an answer that waits for the person to accept the IP warning of a mailbox call.

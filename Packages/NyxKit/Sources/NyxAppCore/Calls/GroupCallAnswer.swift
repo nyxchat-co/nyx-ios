@@ -71,7 +71,7 @@ actor GroupCallAnswer {
     var stage = Stage.joining
     /// The person hung up while the join ran.
     var isOver = false
-    /// The person answered with Nyx off the screen.
+    /// The person answered with Nyx off the screen or locked.
     var isFromOutside = false
   }
 
@@ -88,7 +88,7 @@ actor GroupCallAnswer {
   private var backgroundTime: Int?
   /// When each answer that was given up stopped waiting.
   private var givenUp: [String: Int64] = [:]
-  /// The last call that was joined from an answer given with Nyx off the screen.
+  /// The last call that was joined from an answer given with Nyx off the screen or locked.
   private var joinedFromOutside: String?
   private var observers: [UUID: AsyncStream<AnsweredGroupRing?>.Continuation] = [:]
 
@@ -117,11 +117,13 @@ actor GroupCallAnswer {
   }
 
   /// The person answered the ring `system`, whose start is still waited for. `isWarned` is whether
-  /// they accepted the IP question for this ring before it was known as a group call's.
-  func waits(callId: String, system: UUID, isWarned: Bool) async {
+  /// they accepted the IP question for this ring before it was known as a group call's, and `atPin`
+  /// whether the app was locked, which is on screen by now.
+  func waits(callId: String, system: UUID, isWarned: Bool, atPin: Bool = false) async {
     guard current == nil else { return }
-    current = Answer(callId: callId, system: system, stage: .waiting(isWarned: isWarned))
-    await noteWhereAnswered(callId)
+    current = Answer(
+      callId: callId, system: system, stage: .waiting(isWarned: isWarned), isFromOutside: atPin)
+    if !atPin { await noteWhereAnswered(callId) }
     await showIfConfirmNeeded()
   }
 
@@ -160,7 +162,7 @@ actor GroupCallAnswer {
     if current?.callId == callId { current?.isFromOutside = isOutside }
   }
 
-  /// Whether `callId` was joined from its ring, answered with Nyx off the screen.
+  /// Whether `callId` was joined from its ring, answered with Nyx off the screen or locked.
   func wasJoinedFromOutside(_ callId: String) -> Bool { joinedFromOutside == callId }
 
   /// The person accepted the IP question that was shown for `callId`, and for no other call.

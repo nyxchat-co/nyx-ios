@@ -567,15 +567,17 @@ public actor CallController {
   }
 
   /// The system call of a push-woken ring that holds no offer, and whether the person already
-  /// answered it (through the PIN when the app was locked) and accepted its IP warning.
+  /// answered it, did so with the app locked (`atPin`), and accepted its IP warning.
   public struct GenericRing: Sendable, Equatable {
     public let uuid: UUID
     public let answered: Bool
+    public let atPin: Bool
     public let warned: Bool
 
-    public init(uuid: UUID, answered: Bool, warned: Bool = false) {
+    public init(uuid: UUID, answered: Bool, atPin: Bool = false, warned: Bool = false) {
       self.uuid = uuid
       self.answered = answered
+      self.atPin = atPin
       self.warned = warned
     }
   }
@@ -594,7 +596,8 @@ public actor CallController {
       return nil
     }
     let ring = GenericRing(
-      uuid: uuid, answered: machine.state.phase != .pendingUnlock, warned: ringWarning == .accepted)
+      uuid: uuid, answered: machine.state.phase != .pendingUnlock,
+      atPin: machine.isAnsweredAtPin, warned: ringWarning == .accepted)
     // The group call's answer goes on with the question and its notice
     dropHeld()
     systemUUID = nil

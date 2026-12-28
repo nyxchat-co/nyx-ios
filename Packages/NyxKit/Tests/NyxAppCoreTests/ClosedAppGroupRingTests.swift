@@ -58,6 +58,11 @@ struct ClosedAppGroupRingTests {
     try await unlock(harness)
     let firstCall = try await deliverRingAndStart(on: 0)
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
+    // The group's chat follows the call, though the app is on screen since the PIN
+    for _ in 0..<100 where await !container.groupCallAnswer.wasJoinedFromOutside(firstCall) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await container.groupCallAnswer.wasJoinedFromOutside(firstCall))
     #expect(await waitUntil { mediator.acked.contains("start-\(firstCall)") })
     // The drained queue is what the wait for a start counts from
     #expect(await waitUntil { container.webSocketManager.idleQueueSteps != nil })
@@ -146,6 +151,44 @@ struct ClosedAppGroupRingTests {
     let plain = Ring(name: "Nyx", hasVideo: false, handle: "Nyx")
     #expect(provider.rings.withLock { $0 } == [opening, plain, opening])
     #expect(provider.configuration.supportsVideo)
+  }
+
+  @Test("the chat after a call opens unless it is hidden, or its contact is blocked or gone")
+  func chatThatMayOpen() async throws {
+    let harness = try ContainerHarness()
+    let container = harness.container
+    let shell = AppShell(container: container)
+    container.authenticationStateManager.setSetupCompletedState(true)
+    try await unlock(harness)
+    shell.router.setStartDestination(Destinations.home)
+    shell.start()
+    for (id, hidden, blocked) in [
+      ("open", false, false), ("hidden", true, false), ("blocked", false, true),
+    ] {
+      try await container.session().conversationStore.insertConversation(
+        ConversationMapper.toEntity(
+          Conversation(
+            id: id, name: "Ana",
+            participants: [Self.ourDid, Self.member].map {
+              Participant(
+                userId: $0, displayName: "P", avatarUrl: nil, role: .member, joinedAt: 0,
+                isCurrentUser: $0 == Self.ourDid)
+            }, lastMessage: nil, unreadCount: 0, isPinned: false, createdAt: 0, updatedAt: 0,
+            type: .direct, status: .active, avatarUrl: nil, isHidden: hidden, blocked: blocked)))
+    }
+
+    var opened: [String] = []
+    for id in ["open", "hidden", "blocked", "gone"] {
+      await shell.openChat(afterCallWith: id)
+      if let chat = shell.notificationRouteHandler.takeChatRequest(),
+        await shell.canOpenReminderChat(chat)
+      {
+        opened.append(chat)
+      }
+    }
+
+    #expect(opened == ["open"])
+    try await end(harness)
   }
 
   @Test("a push during a group call does not ring over it")

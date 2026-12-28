@@ -369,6 +369,12 @@ public final class AppShell {
     notificationRouteHandler.openChat(groupId)
   }
 
+  /// The same for the chat of a one-to-one call, unless its contact is gone or blocked.
+  func openChat(afterCallWith conversationId: String) async {
+    let peer = try? await container.session().callStore.callPeer(conversationID: conversationId)
+    if peer != nil { openChat(afterCallIn: conversationId) }
+  }
+
   /// The chat the generic "New message" is about: the one visible chat with an unread message
   /// (`FindUnreadChatUseCase`).
   func soleUnreadChat() async -> String? {

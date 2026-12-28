@@ -48,8 +48,10 @@ actor GroupPushRing {
     /// Shows the reported call as the group call from now on, with or without video.
     let ring: @Sendable (UUID, Bool) async -> Void
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
-    /// Shows an answered ring whose start is waited for, with whether its IP question is accepted.
-    let waits: @Sendable (_ callId: String, _ system: UUID, _ isWarned: Bool) async -> Void
+    /// Shows an answered ring whose start is waited for, with whether its IP question is accepted
+    /// and whether it was answered with the app locked.
+    let waits:
+      @Sendable (_ callId: String, _ system: UUID, _ isWarned: Bool, _ atPin: Bool) async -> Void
     /// The wait for the start of an answered ring ended without one.
     let waitIsOver: @Sendable (_ system: UUID) async -> Void
     /// Hands an answered call over with its system call, which this ring never ends after it.
@@ -120,7 +122,9 @@ actor GroupPushRing {
       return
     }
     pending = Pending(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)
-    if generic.answered { await showWait(generic.uuid, isWarned: generic.warned) }
+    if generic.answered {
+      await showWait(generic.uuid, isWarned: generic.warned, atPin: generic.atPin)
+    }
     if await ports.chat(delivery.groupId)?.silenced == true {
       await refuse(generic.uuid, GroupPushRingVerdict.end(.silenced))
       return
@@ -181,7 +185,7 @@ actor GroupPushRing {
     switch event {
     case .answer(let uuid) where uuid == pending?.uuid:
       pending?.answered = true
-      await showWait(uuid, isWarned: false)
+      await showWait(uuid, isWarned: false, atPin: false)
     case .end(let uuid) where uuid == pending?.uuid:
       if let callId = stopWaiting()?.callId { _ = ports.claims.claim(callId) }
       await ports.waitIsOver(uuid)
@@ -226,9 +230,9 @@ actor GroupPushRing {
     return waited
   }
 
-  private func showWait(_ uuid: UUID, isWarned: Bool) async {
+  private func showWait(_ uuid: UUID, isWarned: Bool, atPin: Bool) async {
     guard let waited = pending(uuid) else { return }
-    await ports.waits(waited.callId, uuid, isWarned)
+    await ports.waits(waited.callId, uuid, isWarned, atPin)
     // Over while that was on its way
     if pending(uuid) == nil { await ports.waitIsOver(uuid) }
   }

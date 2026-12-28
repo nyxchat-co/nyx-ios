@@ -80,7 +80,7 @@ struct GroupPushRingTests {
           if let onRing, let push = box.withLock({ $0 }) { await onRing(push) }
         },
         end: { uuid, reason in record.add("end \(uuid == Self.uuid) \(reason)") },
-        waits: { await answer?.waits(callId: $0, system: $1, isWarned: $2) },
+        waits: { await answer?.waits(callId: $0, system: $1, isWarned: $2, atPin: $3) },
         waitIsOver: { await answer?.waitIsOver(system: $0) },
         answered: { callId, uuid in
           record.add("answered \(callId == Self.callId && uuid == Self.uuid)")
