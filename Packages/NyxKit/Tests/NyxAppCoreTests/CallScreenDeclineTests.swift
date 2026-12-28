@@ -404,9 +404,10 @@ struct CallScreenObserveTests {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
     var onScreen = row.isOnScreen
     var opened: [String] = []
+    var isOver = false
     let model = CallScreenModel(
       calls: FakeCalls(stream: stream), isOnScreen: { onScreen }, isInFront: { row.isInFront },
-      onReturn: { opened.append($0) })
+      endedShown: { while !isOver { await Task.yield() } }, onReturn: { opened.append($0) })
     let task = Task { await model.observe() }
     defer { task.cancel() }
 
@@ -424,10 +425,58 @@ struct CallScreenObserveTests {
       while model.state != next { await Task.yield() }
     }
     #expect(opened.isEmpty)
-    // The ended screen stays for 2 s
-    try? await Task.sleep(for: .milliseconds(2_300))
+    isOver = true
+    await model.hideTask?.value
 
     #expect(opened == row.opens)
+  }
+
+  @Test("a call that ended shows its end once, and asks for a subscription once")
+  func endShowsOnce() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    var isOver = false
+    var asked = 0
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream), endedShown: { while !isOver { await Task.yield() } },
+      onNeedsSubscription: { asked += 1 })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    var ended = Self.state(.ended, .failed)
+    ended.failure = .needsSubscription
+    continuation.yield(Self.state(.preparing))
+    continuation.yield(ended)
+    ended.isMuted = true
+    continuation.yield(ended)
+    while !model.state.isMuted { await Task.yield() }
+    #expect(model.isVisible)
+    isOver = true
+    await model.hideTask?.value
+
+    ended.isMuted = false
+    continuation.yield(ended)
+    while model.state.isMuted { await Task.yield() }
+
+    #expect(!model.isVisible)
+    #expect(asked == 1)
+  }
+
+  @Test(
+    "a call that comes in starts with the camera off, and one that glare made keeps it",
+    arguments: [
+      (CallPhase.ended, CallPhase.pendingUnlock, false), (.active, .ringing, false),
+      (.offered, .accepting, true),
+    ])
+  func cameraOfTheNextCall(before: CallPhase, next: CallPhase, isOn: Bool) async {
+    var (placed, first, second) = (Self.state(.preparing), Self.state(before), Self.state(next))
+    placed.callID = "c1"
+    placed.media = [.audio, .video]
+    first.callID = "c1"
+    second.callID = next == .pendingUnlock ? nil : "c2"
+    second.direction = .incoming
+    var cameras: [Bool] = []
+    _ = await Self.visibility(
+      [placed, first, second], afterEach: { cameras.append($0.isCameraOn) })
+    #expect(cameras == [true, true, isOn])
   }
 
   @Test("a late observer of an already ended call shows nothing")

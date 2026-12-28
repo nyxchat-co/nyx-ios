@@ -35,10 +35,14 @@ extension AppContainer {
   /// Who asks for the paywall, and why.
   public var paywallRequests: PaywallRequests { single { PaywallRequests() } }
 
-  /// Opens the paywall, saying `reason`.
-  public func openPaywall(_ reason: PaywallReason) {
+  /// Opens the paywall, saying `reason`; never over the PIN of a locked app.
+  @discardableResult
+  public func openPaywall(_ reason: PaywallReason) -> Task<Void, Never> {
     Task {
-      paywallRequests.setPending(await paywallReason(reason))
+      let reason = await paywallReason(reason)
+      guard authenticationStateManager.isAuthenticated, !authenticationStateManager.isLocked
+      else { return }
+      paywallRequests.setPending(reason)
       navigationHandler.send(ScreenNavigation.subscription)
     }
   }
