@@ -69,7 +69,8 @@ public final class CallScreenModel {
       if next.callID != state.callID { isFrontCamera = true }
       // A new call starts unmuted, as the controller starts it; glare and a waiting call's answer
       // never pass through the end, so they keep the switch
-      if before == .idle || before == .ended, next.phase != .idle, next.phase != .ended {
+      let isNext = next.phase == .ringing && next.callID != state.callID
+      if isNext || before == .idle || before == .ended, next.phase != .idle, next.phase != .ended {
         isMuted = false
       }
       state = next
