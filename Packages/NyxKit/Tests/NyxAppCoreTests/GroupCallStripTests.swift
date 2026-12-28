@@ -72,19 +72,19 @@ struct GroupCallRequestTests {
   }
 
   @Test(
-    "a hidden call this device left with someone in it is joined again, but not one hidden for good",
-    arguments: [true, false])
-  func hiddenForGood(isForGood: Bool) async throws {
+    "a hidden call is joined again only if this device answered its ring after it was hidden",
+    arguments: [(Int64(3_000), true), (4_500, false), (.max, false)])
+  func answeredAfterHidden(hiddenAt: Int64, joins: Bool) async throws {
     let harness = try ContainerHarness()
     let hidden = GroupCallHiddenCalls()
-    hidden.hide("c", forGood: isForGood)
-    hidden.hide("c")
+    hidden.hide("c", at: hiddenAt)
+    hidden.hide("c", at: 2_000)
     let service = GroupCallsService(
       manager: harness.container.groupCallManager,
       store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
       nowMs: { 5_000 }, answeredAt: { _ in 4_000 }, hidden: hidden)
 
-    #expect(await service.openCall(groupId: "g") == (isForGood ? nil : "c"))
+    #expect(await service.openCall(groupId: "g") == (joins ? "c" : nil))
   }
 
   struct Look: Sendable, CustomTestStringConvertible {
@@ -180,7 +180,7 @@ private struct FixedRoute: GroupCallJoinRoute {
   func release(_ isolation: String) {}
 }
 
-private struct NoOutbox: GroupCallOutbox {
+struct NoOutbox: GroupCallOutbox {
   func oweGroupCallStart(_ start: GroupCallStartBody) async throws {}
   func oweGroupCallEnd(groupId: String, callId: String) async throws {}
   func flushGroupCalls() async {}
@@ -191,7 +191,7 @@ private struct NoChannel: GroupCallKeyChannel {
   func open(_ ciphertext: Data, from memberDid: String) async -> Data? { nil }
 }
 
-private struct NoSystem: GroupCallSystem {
+struct NoSystem: GroupCallSystem {
   func reportStarted(uuid: UUID, hasVideo: Bool) async {}
   func reportConnected(uuid: UUID) async {}
   func reportEnded(uuid: UUID, failed: Bool) async {}
