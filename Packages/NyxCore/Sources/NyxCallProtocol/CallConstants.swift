@@ -7,7 +7,8 @@ public enum CallConstants {
   /// How long the caller rings before it gives up: 60 s.
   public static let ringTimeoutMs: Int64 = 60_000
 
-  /// An offer rings only while its queue age is below this: 50 s.
+  /// An offer rings only while its queue age is below this: 50 s. One the person answered before it
+  /// was read is taken until `ringTimeoutMs`, as its caller still rings.
   public static let answerableAgeMs: Int64 = 50_000
 
   /// An offer this old or older was drained from the queue, and its `end` may be the next message
