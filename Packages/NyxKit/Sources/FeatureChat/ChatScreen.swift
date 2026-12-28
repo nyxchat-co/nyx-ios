@@ -426,6 +426,8 @@ public struct ChatScreen: View {
     .task(id: state.isGroup && scenePhase == .active) {
       // The strip peeks the room: only while the chat is on screen and the app is active
       guard state.isGroup, scenePhase == .active, let groupCalls else { return }
+      // Nothing asks about the call once this ends, so the strip goes with it
+      defer { joinable = nil }
       for await next in groupCalls.observeJoinable(groupId: viewModel.conversationId) {
         joinable = next
       }
