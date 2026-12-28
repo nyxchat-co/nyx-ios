@@ -26,10 +26,13 @@ import os
 /// can show (`WakeNotifier.canShowMessageWakes()`), never `ring`. When `wakes` would be empty it
 /// sends `push-unregister "apns"` instead, if a registration exists.
 ///
-/// **Rings.** The PushKit token is registered as `apns-voip` under the current key, when the key or
-/// the token changed or the registration is 7 days old. The mediator seals rings under the key that
-/// registration carries, so the previous key is deleted only once it has moved to the current one,
-/// and until then an `apns` registration carries the current key again instead of a fresh one.
+/// **Rings.** The PushKit token is registered as `apns-voip` under the current key, once on each
+/// authenticated connection, as the mediator may have dropped the row meanwhile and nothing tells
+/// the app, and when the key or the token changed or the registration is 7 days old. The `apns`
+/// one is not: the mediator takes 6 of them an hour, and 60 of the other. The mediator seals rings
+/// under the key that registration carries, so the previous key is deleted only once it has moved
+/// to the current one, and until then an `apns` registration carries the current key again instead
+/// of a fresh one.
 ///
 /// **Its answer.** An ACK makes the key current, deletes the previous one unless rings may still
 /// come under it, and records the day and the `wakes`; it clears pending-register unless a new
@@ -117,6 +120,9 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// `ring` wake beside the `apns` registration, under the same device push key
   /// (`docs/protocols/calls.md`).
   private let voipToken = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+  /// The last connection on which the mediator ACKed the `apns-voip` registration.
+  private let voipConnection = OSAllocatedUnfairLock<Int?>(initialState: nil)
 
   /// Told when the mediator ACKed a withdrawal of every registration, so a socket kept open only
   /// to carry it can close.
@@ -239,9 +245,11 @@ public final class PushRegistrar: PushRegistrationRepository {
       try await sendLock.withLock {
         // The level and the key are read again here: a withdrawal may have run while this waited.
         let state = store.read()
+        let connection = control.connectionID()
         guard pushAllowed() == true, !state.pendingUnregister, state.registeredDay != nil,
           let slot = state.currentKey,
-          state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day),
+          state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day)
+            || voipConnection.withLock({ $0 }) != connection,
           let key = keys.existing(in: slot)
         else { return }
         // Without an answer the mediator may hold it all the same
@@ -260,6 +268,7 @@ public final class PushRegistrar: PushRegistrationRepository {
           log.warning("VoIP push registration not acknowledged")
           return
         }
+        voipConnection.withLock { $0 = connection }
         let registered = try store.update { state in
           guard state.currentKey == slot else { return state }
           var next = state

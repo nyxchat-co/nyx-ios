@@ -276,6 +276,8 @@ private struct SilentPushControl: PushControl {
 
   func listsApns() -> Bool { false }
 
+  func connectionID() -> Int? { nil }
+
   func send(_ type: String, members: JSONObject, id: String) async throws -> ControlResult {
     .acked
   }
