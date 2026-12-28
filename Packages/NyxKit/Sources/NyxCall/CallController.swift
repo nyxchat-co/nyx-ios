@@ -256,7 +256,7 @@ public actor CallController {
   /// One event at a time: the CallKit mirror awaits, and an event that slipped in between would
   /// see a half-applied call.
   private var busy = false
-  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private(set) var waiting: [CheckedContinuation<Void, Never>] = []
 
   private func enterGate() async {
     if busy {
@@ -667,7 +667,8 @@ public actor CallController {
     defer { lastPhase = state.phase }
     if systemOpensApp, systemReported, state.callID != nil, state.isNamed, let uuid = systemUUID {
       systemOpensApp = false
-      await system.reportIncomingRead(uuid: uuid, hasVideo: state.media.contains(.video))
+      systemShowsVideo = state.media.contains(.video)
+      await system.reportIncomingRead(uuid: uuid, hasVideo: systemShowsVideo)
     }
     switch state.phase {
     case .pendingUnlock, .ringing, .unlocking, .fetching:

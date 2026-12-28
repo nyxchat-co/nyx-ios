@@ -58,6 +58,17 @@ import Testing
     #expect(configuration.categoryOptions == session.categoryOptions)
   }
 
+  @Test(
+    "a call read after the ring opened the app takes the route of its media",
+    arguments: [true, false])
+  func routeOfAReadCall(hasVideo: Bool) async throws {
+    let system = CallKitSystem()
+
+    await system.reportIncomingRead(uuid: UUID(), hasVideo: hasVideo)
+
+    #expect(try activate(system).mode == (hasVideo ? .videoChat : .voiceChat))
+  }
+
   @Test("a group ring that is over leaves the next call on the earpiece")
   func endedGroupRingRoutesNothing() throws {
     let system = CallKitSystem()

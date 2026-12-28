@@ -239,6 +239,9 @@ private final class ScriptedCallClock: CallClock {
     }
   }
 
+  /// When the sleeps under way end.
+  var deadlines: [Int64] { state.withLock { $0.sleepers.map(\.deadline) } }
+
   func advance(ms: Int64) {
     let due = state.withLock { state -> [CheckedContinuation<Void, Never>] in
       state.now += ms
@@ -713,18 +716,18 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let clock = ScriptedCallClock()
     let controller = makeController(
       recorder, foreground: Foreground(inFront), clock: clock, takesPin: false)
-    // Each timer starts on a task of its own
-    let settle = { try? await Task.sleep(for: .milliseconds(100)) }
     _ = await controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: nil)
-    await settle()
+    // Each timer starts on a task of its own
+    #expect(await eventually { clock.deadlines == [40_000] })
     clock.advance(ms: 10_000)
     await controller.handle(.accept(media: [.audio]))
-    await settle()
+    #expect(await eventually { clock.deadlines == (inFront ? [40_000, 60_000] : [40_000]) })
 
     clock.advance(ms: 30_000)
-    await settle()
-    #expect(await controller.state.phase == (inFront ? .unlocking : .ended))
-    clock.advance(ms: 20_000)
+    if inFront {
+      #expect(await controller.state.phase == .unlocking)
+      clock.advance(ms: 20_000)
+    }
 
     #expect(await eventually { await controller.state.phase == .ended })
     #expect(await recorder.ended.map(\.1) == [.unanswered])
@@ -744,7 +747,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let push = Task {
       await controller.ringWake(uuid: second, pushAgeMs: nil, id: "b0b1b2b3b4b5b6b7")
     }
-    try? await Task.sleep(for: .milliseconds(50))
+    #expect(await eventually { await controller.waiting.count == 1 })
     open.yield()
     await decline.value
 
@@ -773,10 +776,10 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let push = Task {
       await controller.ringWake(uuid: second, pushAgeMs: nil, id: "b0b1b2b3b4b5b6b7")
     }
-    try? await Task.sleep(for: .milliseconds(50))
+    #expect(await eventually { await controller.waiting.count == 1 })
 
     system.callKit.yield(answers ? .answer(first) : .end(first))
-    try? await Task.sleep(for: .milliseconds(50))
+    #expect(await eventually { await controller.waiting.count == 2 })
     open.finish()
     await decline.value
     _ = await push.value
