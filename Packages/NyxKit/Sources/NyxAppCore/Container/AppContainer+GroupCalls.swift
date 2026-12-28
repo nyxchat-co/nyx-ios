@@ -301,7 +301,7 @@ extension AppContainer {
           case .mute(let uuid, let muted): await manager.systemMuted(uuid, muted)
           case .reset:
             await answer.cancel()
-            Task { await manager.hangUp() }
+            Task { await groupCallsService.hangUp() }
           default: break
           }
         }

@@ -59,9 +59,16 @@ public actor GroupCallManager {
     let roster: Set<String>
     /// Our pseudonym in the room.
     var ownPid = ""
+    /// Our pseudonyms of earlier places. The room may show one for a while after its connection
+    /// failed, and that is nobody.
+    var leftPids: Set<String> = []
     /// Counts the places asked for. What still comes from the room of an earlier one is not the
     /// call's.
     var seat = 0
+    /// How many of them were given.
+    var given = 0
+    /// The requests for a place that got no answer since the last one that was given.
+    var unanswered = 0
     /// The wait before the next place is asked for.
     var pause: Task<Void, Never>?
     /// What the join was asked from; nil for a call we started, which waits for people without end.
@@ -155,6 +162,9 @@ public actor GroupCallManager {
   static let joinWindowMs: Int64 = 30_000
   /// The waits before each new try of a join, the last one for all that follow.
   private static let joinRetryMs: [Int64] = [1_000, 2_000, 3_000]
+  /// The places a call takes whose room does not connect, the first and three more: the mediator
+  /// gives a room a fixed number of them for its whole life.
+  private static let mostPlaces = 4
 
   private let gate: GroupCallGate
   private let store: any GroupCallStore
@@ -278,12 +288,17 @@ public actor GroupCallManager {
   /// while). The start is fanned out to the group as a held message once we are in the room, so a
   /// peek of it never finds the room empty and a hang-up before that announces nothing. The call
   /// shows as joining, and can be hung up, from the start.
-  public func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
+  /// `isWanted` is asked last before the call begins: a hang-up can come while it is prepared.
+  public func start(
+    groupId: String, video: Bool, warned: Bool,
+    isWanted: @escaping @Sendable () -> Bool = { true }
+  ) async -> GroupCallEntry {
     await entering {
       if await isLinked() { return .failed(.mainDeviceOnly) }
       if await isBusy(nil) { return .failed(.busy) }
       return await open(
-        groupId: groupId, controls: GroupCallControls(camera: video), video: video, warned: warned)
+        groupId: groupId, controls: GroupCallControls(camera: video), video: video, warned: warned,
+        isWanted: isWanted)
     }
   }
 
@@ -301,13 +316,14 @@ public actor GroupCallManager {
   /// A new call in `groupId`, under the system call `system` when it takes another call's place.
   private func open(
     groupId: String, controls: GroupCallControls, video: Bool, warned: Bool,
-    adopting system: UUID? = nil
+    adopting system: UUID? = nil, isWanted: () -> Bool = { true }
   ) async -> GroupCallEntry {
     guard let context = await context(groupId), context.members.count > 1 else {
       return .failed(.unavailable)
     }
     if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     let before = (try? await store.live(groupId: groupId)) ?? []
+    guard isWanted() else { return .replaced }
     if let system, endedEarly.contains(system) { return .replaced }
     let secret = GroupCallSecret.random()
     let call = GroupCall(
@@ -324,19 +340,22 @@ public actor GroupCallManager {
   /// Joins the live call `callId` of a group. A join that answers a ring takes over its system call
   /// once it is `.started`, and from then on ends it; any other entry leaves that call to the
   /// caller. A join made in the chat while the call rings here goes on under that system call too.
-  /// `muted` carries the mute of a call this one takes the place of.
+  /// `muted` carries the mute of a call this one takes the place of. `isWanted` is as for a start.
   public func join(
-    callId: String, warned: Bool, from origin: GroupCallOrigin = .strip, muted: Bool = false
+    callId: String, warned: Bool, from origin: GroupCallOrigin = .strip, muted: Bool = false,
+    isWanted: @escaping @Sendable () -> Bool = { true }
   ) async -> GroupCallEntry {
     await entering {
       if await isLinked() { return .failed(.mainDeviceOnly) }
-      return await enter(callId: callId, warned: warned, from: origin, muted: muted)
+      return await enter(
+        callId: callId, warned: warned, from: origin, muted: muted, isWanted: isWanted)
     }
   }
 
   /// `replacing` is the call whose place, and system call, this one takes.
   private func enter(
-    callId: String, warned: Bool, from origin: GroupCallOrigin, muted: Bool, replacing: Run? = nil
+    callId: String, warned: Bool, from origin: GroupCallOrigin, muted: Bool,
+    replacing: Run? = nil, isWanted: () -> Bool = { true }
   ) async -> GroupCallEntry {
     if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
@@ -345,6 +364,12 @@ public actor GroupCallManager {
     if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
     var system = replacing?.uuid ?? origin.ring?.system
     if replacing == nil, origin.ring == nil { system = await takeRing(callId) }
+    guard isWanted() else {
+      if origin.ring == nil, let system {
+        await self.system.reportEnded(uuid: system, failed: false)
+      }
+      return .replaced
+    }
     if let system, endedEarly.contains(system) { return .replaced }
     let run = Run(
       call: call, secret: secret, context: context, origin: origin, warned: warned,
@@ -502,6 +527,7 @@ public actor GroupCallManager {
   /// A pseudonym for the run, with a room connection and keys of its own.
   private func takeSeat(_ run: Run) {
     run.seat += 1
+    if !run.ownPid.isEmpty { run.leftPids.insert(run.ownPid) }
     run.ownPid = GroupCallPid.make(secret: run.secret, groupDid: run.ourDid)
     run.remoteCount = 0
     run.knowsWhoIsIn = false
@@ -803,16 +829,23 @@ public actor GroupCallManager {
     if let opening = run.opening, !(await openRoom(opening, of: run)) { return }
     guard run.machine.state.phase == .joining else { return }
     let (secret, pid, viaTor) = (run.secret, run.ownPid, leavesTor())
-    let request = Task { [gate] in await gate.join(secret: secret, pid: pid, viaTor: viaTor) }
+    let request = Task { [gate, failed = run.unanswered] in
+      await gate.join(secret: secret, pid: pid, viaTor: viaTor, failed: failed)
+    }
     run.request = request
     switch await request.value {
     case .granted(let grant):
       run.grant = grant
+      run.given += 1
+      run.unanswered = 0
       await handle(.grantReceived, of: run)
     // A room we have just opened cannot have ended: the mediator does not know it yet, or any more
     case .gone: await handle(.failed(run.call.own ? .unavailable : .gone), of: run)
     case .rateLimited: await handle(.failed(.rateLimited), of: run)
-    case .unavailable: await tryAgain(run)
+    case .unavailable:
+      run.unanswered += 1
+      await tryAgain(run)
+    case .notSent: await tryAgain(run)
     }
   }
 
@@ -850,12 +883,18 @@ public actor GroupCallManager {
       guard run.machine.state.phase == .joining else { return }
       log.debug("Group call connect failed")
       Diag.event(.callSetup, (.outcome, DiagGroupJoin.media), (.ice, 0))
-      await tryAgain(run)
+      if run.given < Self.mostPlaces {
+        await tryAgain(run)
+      } else {
+        await handle(.failed(.unavailable), of: run)
+      }
     }
   }
 
   private func mediaEvent(_ event: GroupCallMediaEvent, of id: UUID, seat: Int) async {
-    guard let run = latest(id), run.seat == seat else { return }
+    guard let run = latest(id), run.seat == seat, let event = event.without(run.leftPids) else {
+      return
+    }
     switch event {
     case .reconnecting:
       run.deadline?.cancel()
