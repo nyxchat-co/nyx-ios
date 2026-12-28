@@ -534,6 +534,36 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await recorder.endRequests == [first, second])
   }
 
+  @Test(
+    "an Answer or an end of the call before leaves the ring that took its place alone",
+    arguments: [true, false])
+  func systemEventOfTheCallBefore(answers: Bool) async {
+    let recorder = Recorder()
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+    let system = FakeSystem(recorder: recorder, endGate: gate)
+    let controller = makeController(recorder, system: system, takesPin: false)
+    let passedOn = OSAllocatedUnfairLock(initialState: [CallSystemEvent]())
+    await controller.setOtherSystemEvents { event in passedOn.withLock { $0.append(event) } }
+    await controller.bind()
+    let (first, second) = (UUID(), UUID())
+    _ = await controller.ringWake(uuid: first, pushAgeMs: nil, id: "a0a1a2a3a4a5a6a7")
+    let decline = Task { await controller.handle(.decline) }
+    #expect(await eventually { await recorder.endRequests == [first] })
+    let push = Task {
+      await controller.ringWake(uuid: second, pushAgeMs: nil, id: "b0b1b2b3b4b5b6b7")
+    }
+    try? await Task.sleep(for: .milliseconds(50))
+
+    system.callKit.yield(answers ? .answer(first) : .end(first))
+    try? await Task.sleep(for: .milliseconds(50))
+    open.finish()
+    await decline.value
+    _ = await push.value
+
+    #expect(await eventually { passedOn.withLock { $0.count } == 1 })
+    #expect(await controller.state.phase == .pendingUnlock)
+  }
+
   @Test("the push of a call that was declined over the socket is not the controller's to end")
   func latePush() async {
     let recorder = Recorder()
