@@ -410,10 +410,11 @@ public actor GroupCallManager {
     return current.machine.state.phase == .active && current.provenCount > 0
   }
 
-  /// How many are in `call`'s room now, on the route a join of it takes.
-  public func peek(_ call: GroupCall) async -> GroupCallPeek {
+  /// How many are in `call`'s room now, on the route a join of it takes. `isPatient` when nobody
+  /// waits for the answer.
+  public func peek(_ call: GroupCall, isPatient: Bool = false) async -> GroupCallPeek {
     guard let secret = call.secret else { return GroupCallPeek(count: 0) }
-    return await gate.peek(secret: secret, viaTor: leavesTor())
+    return await gate.peek(secret: secret, viaTor: leavesTor(), isPatient: isPatient)
   }
 
   /// When this device left `callId` with proven participants still in it, for `rejoinWindowMs`.

@@ -172,7 +172,7 @@ struct GroupCallsService: GroupCallsFacade {
         try? await Task.sleep(for: .milliseconds(GroupCallStrip.afterLeavingMs()))
         continue
       }
-      let answer = await manager.peek(call)
+      let answer = await manager.peek(call, isPatient: true)
       let step = strip.next(
         answer, nowMs: nowMs(), periodMs: period,
         leftAt: await leftAt(call.callId))

@@ -488,6 +488,32 @@ struct GroupCallGateTests {
     #expect(onionReleased.withLock { $0 } == [first, first + "-1"])
   }
 
+  @Test(
+    "a peek nobody waits for has the time of a join, and leaves a circuit that gave no answer",
+    arguments: [true, false])
+  func patientPeek(isPatient: Bool) async {
+    let first = "nyx-gcall-" + secret.room
+    var slow = ScriptedRoute(
+      reply: .success(GroupCallJoinReply(status: 200, body: Data(#"{"n":0}"#.utf8))),
+      hits: onionHits, keys: onionKeys, released: onionReleased,
+      isUp: { _, isolation in isolation != first })
+    slow.delay = .milliseconds(200)
+    let calls = scriptedGate(
+      control: ScriptedControl([]), isMailbox: { _ in false },
+      clearnet: ScriptedRoute(reply: .failure(.badResponse), hits: clearnetHits), onion: slow,
+      peekBudget: .milliseconds(50))
+    calls.hold(secret: secret)
+
+    var counts: [Int?] = []
+    for _ in 0..<2 {
+      counts.append(
+        await calls.peek(secret: secret, viaTor: true, isPatient: isPatient).count)
+    }
+
+    #expect(counts == (isPatient ? [nil, 0] : [nil, nil]))
+    #expect(onionKeys.withLock { $0 } == [first, isPatient ? first + "-1" : first])
+  }
+
   @Test("a peek that is over leaves the circuit to a join that is on its way")
   func joinHoldsTheCircuit() async {
     var slow = onion
