@@ -124,7 +124,9 @@ private struct AppRootContent: View {
         locked: shell.container.authenticationStateManager.observeIsLocked(),
         answers: shell.container.groupCallAnswer,
         isOnScreen: { UIApplication.shared.applicationState != .background },
-        onNeedsSubscription: { shell.container.openPaywall(.call) }))
+        isInFront: { UIApplication.shared.applicationState == .active },
+        onNeedsSubscription: { shell.container.openPaywall(.call) },
+        onReturn: { shell.openChat(afterCallIn: $0) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
     _callPin = State(initialValue: shell.callPinViewModel())
     _screenSecurity = State(

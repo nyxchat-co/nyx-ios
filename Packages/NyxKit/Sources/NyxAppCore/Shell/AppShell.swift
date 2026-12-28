@@ -363,6 +363,12 @@ public final class AppShell {
     return chat.map { !$0.isHidden && $0.type != ConversationType.whistle.rawValue } ?? false
   }
 
+  /// Opens the group's chat over the chat list, unless the person is on another screen.
+  func openChat(afterCallIn groupId: String) {
+    guard router.stack?.routes == [Destinations.home] else { return }
+    notificationRouteHandler.openChat(groupId)
+  }
+
   /// The chat the generic "New message" is about: the one visible chat with an unread message
   /// (`FindUnreadChatUseCase`).
   func soleUnreadChat() async -> String? {

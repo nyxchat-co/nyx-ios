@@ -153,6 +153,12 @@ public final class NotificationRouteHandler {
     chatRequestedAt = chat == nil ? nil : now()
   }
 
+  /// Asks the main screen for a chat, with the chat list under it.
+  func openChat(_ chat: String) {
+    tabRequest = .chats
+    requestChat(chat)
+  }
+
   /// The internal id of the chat a wake alert names, or nil: a list route, or any other value.
   private static func chat(of userInfo: [AnyHashable: Any]) -> String? {
     guard let chat = userInfo[WakeContent.chatKey] as? String, !chat.isEmpty else { return nil }

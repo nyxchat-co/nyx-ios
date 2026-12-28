@@ -37,7 +37,10 @@ public final class GroupCallScreenModel {
   private let locked: AsyncStream<Bool>
   private let answers: GroupCallAnswer?
   private let isOnScreen: @MainActor () -> Bool
+  private let isInFront: @MainActor () -> Bool
   private let onNeedsSubscription: @MainActor () -> Void
+  /// The ended screen of a call in this group went, and the person came to it from outside the app.
+  private let onReturn: @MainActor (_ groupId: String) -> Void
   private var hideTask: Task<Void, Never>?
   /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
   private var endedUnseen = false
@@ -57,7 +60,9 @@ public final class GroupCallScreenModel {
     locked: AsyncStream<Bool> = AsyncStream { $0.finish() },
     answers: GroupCallAnswer? = nil,
     isOnScreen: @escaping @MainActor () -> Bool = { true },
-    onNeedsSubscription: @escaping @MainActor () -> Void
+    isInFront: @escaping @MainActor () -> Bool = { true },
+    onNeedsSubscription: @escaping @MainActor () -> Void,
+    onReturn: @escaping @MainActor (_ groupId: String) -> Void = { _ in }
   ) {
     self.calls = calls
     self.groupName = groupName
@@ -66,7 +71,9 @@ public final class GroupCallScreenModel {
     self.locked = locked
     self.answers = answers
     self.isOnScreen = isOnScreen
+    self.isInFront = isInFront
     self.onNeedsSubscription = onNeedsSubscription
+    self.onReturn = onReturn
   }
 
   public func observe() async {
@@ -96,11 +103,20 @@ public final class GroupCallScreenModel {
         if next.failure == .needsSubscription { onNeedsSubscription() }
         hideTask = Task { [weak self] in
           try? await Task.sleep(for: Self.endedShown)
-          if !Task.isCancelled { self?.isVisible = false }
+          if !Task.isCancelled { await self?.leaveEnded(next) }
         }
       }
     }
     await locks
+  }
+
+  private func leaveEnded(_ call: GroupCallState) async {
+    isVisible = false
+    guard connectedFor == call.callId, let answers,
+      await answers.wasJoinedFromOutside(call.callId)
+    else { return }
+    // The next call can begin, or the phone lock, while the answer is asked
+    if !Task.isCancelled, isInFront(), !isLocked { onReturn(call.groupId) }
   }
 
   /// The app went to the background: an ended call does not wait there for the person's return.

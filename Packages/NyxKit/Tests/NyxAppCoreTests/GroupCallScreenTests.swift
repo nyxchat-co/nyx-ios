@@ -235,6 +235,88 @@ struct GroupCallScreenTests {
     #expect(!model.isConnecting && !model.isVisible)
   }
 
+  struct ReturnRow: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var isOutside = true
+    var waits = false
+    var answers = true
+    var connects = true
+    var isInFront = true
+    var locks = false
+    var opens = false
+  }
+
+  @Test(
+    "the group's chat follows a call that was answered from outside the app and joined",
+    arguments: [
+      ReturnRow(testDescription: "joined", opens: true),
+      ReturnRow(testDescription: "answered before the call was read", waits: true, opens: true),
+      ReturnRow(testDescription: "answered in the open app", isOutside: false),
+      ReturnRow(testDescription: "not answered here", answers: false),
+      ReturnRow(testDescription: "never connected", connects: false),
+      ReturnRow(testDescription: "the app is not in front", isInFront: false),
+      ReturnRow(testDescription: "the app is locked", locks: true),
+    ])
+  func chatAfterTheCall(row: ReturnRow) async {
+    let (states, publish) = AsyncStream.makeStream(of: GroupCallState.self)
+    let (locks, lock) = AsyncStream.makeStream(of: Bool.self)
+    let joins = OSAllocatedUnfairLock(initialState: 0)
+    let answers = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { callId, _, _ in
+          joins.withLock { $0 += 1 }
+          return .started(callId: callId)
+        }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in }, leavesTor: { false },
+        isAppActive: { !row.isOutside }, isOnScreen: { !row.isOutside },
+        showConfirmNeeded: { _ in },
+        nowMs: { 0 }))
+    var opened: [String] = []
+    let model = GroupCallScreenModel(
+      calls: RunningFacade(states: states), locked: locks, answers: answers,
+      isInFront: { row.isInFront }, onNeedsSubscription: {}, onReturn: { opened.append($0) })
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+
+    if row.answers {
+      let ring = UUID()
+      if row.waits { await answers.waits(callId: "c", system: ring, isWarned: false) }
+      await answers.answered(callId: "c", system: ring)
+      await waitUntil { joins.withLock { $0 } == 1 }
+    }
+    if row.locks {
+      lock.yield(true)
+      await waitUntil { model.isLocked }
+    }
+    var state = GroupCallState(phase: row.connects ? .active : .joining, callId: "c")
+    state.groupId = "g"
+    publish.yield(state)
+    await waitUntil { model.isVisible }
+    state.phase = .ended
+    publish.yield(state)
+    await waitUntil { model.state.phase == .ended }
+    #expect(opened.isEmpty)
+    await waitUntil { !model.isVisible }
+    try? await Task.sleep(for: .milliseconds(50))
+
+    #expect(opened == (row.opens ? ["g"] : []))
+  }
+
+  @Test("the chat after a call opens over the chat list only", arguments: [true, false])
+  func chatAfterTheCallStays(isElsewhere: Bool) async throws {
+    let shell = AppShell(container: try ContainerHarness().container)
+    shell.router.setStartDestination(Destinations.home)
+    shell.start()
+    if isElsewhere {
+      shell.container.navigationHandler.send(ScreenNavigation.openChat("other"))
+      await waitUntil { shell.router.stack?.entries.count == 2 }
+    }
+
+    shell.openChat(afterCallIn: "g")
+
+    #expect(shell.notificationRouteHandler.takeChatRequest() == (isElsewhere ? nil : "g"))
+    #expect(shell.notificationRouteHandler.tabRequest == (isElsewhere ? nil : .chats))
+  }
+
   enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, joinInTheChat, decline }
 
   @Test(
