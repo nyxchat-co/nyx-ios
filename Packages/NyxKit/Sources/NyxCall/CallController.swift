@@ -588,11 +588,8 @@ public actor CallController {
 
   private func systemEvent(_ event: CallSystemEvent) async {
     switch event {
-    case .answer(let uuid) where uuid == systemUUID:
-      await handle(.accept(media: [.audio]))
-    case .end(let uuid) where uuid == systemUUID:
-      systemReported = false
-      await handle(.hangUp)
+    case .answer(let uuid) where uuid == systemUUID, .end(let uuid) where uuid == systemUUID:
+      if await !takeSystemEvent(event, of: uuid) { await otherSystemEvents(event) }
     case .mute(let uuid, let muted) where uuid == systemUUID:
       setMicrophone(muted: muted)
     case .audioSession(let active):
@@ -609,6 +606,21 @@ public actor CallController {
     default:
       await otherSystemEvents(event)
     }
+  }
+
+  /// The Answer or the end of the system call `uuid`. False when that call is not ours any more: it
+  /// ended, or a group call took it, while the event waited for the gate.
+  private func takeSystemEvent(_ event: CallSystemEvent, of uuid: UUID) async -> Bool {
+    await enterGate()
+    defer { leaveGate() }
+    guard uuid == systemUUID else { return false }
+    if case .end = event {
+      systemReported = false
+      await apply(.hangUp)
+    } else if await passesMailboxWarning(.accept(media: [.audio]), warned: false) {
+      await apply(.accept(media: [.audio]))
+    }
+    return true
   }
 
   private func isMuted(_ peer: CallPeer?) async -> Bool {

@@ -31,6 +31,9 @@ final class GroupCallRequests: Sendable {
     }
   }
 
+  /// Nothing that was asked for goes on.
+  func drop() { last.withLock { $0 += 1 } }
+
   func isLast(_ request: Int) -> Bool { last.withLock { $0 == request } }
 }
 
@@ -208,7 +211,9 @@ struct GroupCallsService: GroupCallsFacade {
     var camera = false
     if video { camera = await CallCameraAccess.granted() }
     guard requests.isLast(request) else { return .replaced }
-    return await manager.start(groupId: groupId, video: camera, warned: warned)
+    return await manager.start(
+      groupId: groupId, video: camera, warned: warned,
+      isWanted: { [requests] in requests.isLast(request) })
   }
 
   /// The open call a start of `groupId` joins instead, for a start that came before the strip
@@ -259,12 +264,18 @@ struct GroupCallsService: GroupCallsFacade {
       origin = .callButton(video: false)
     }
     guard requests.isLast(request) else { return .replaced }
-    let entry = await manager.join(callId: callId, warned: warned, from: origin)
+    let entry = await manager.join(
+      callId: callId, warned: warned, from: origin,
+      isWanted: { [requests] in requests.isLast(request) })
     if case .started = entry { joined() }
     return entry
   }
 
-  func hangUp() async { await manager.hangUp() }
+  /// Ends the call that is on, and the one that is still being asked for.
+  func hangUp() async {
+    requests.drop()
+    await manager.hangUp()
+  }
   func setMuted(_ muted: Bool) async { await manager.setMuted(muted) }
   func setCamera(_ on: Bool) async { await manager.setCamera(on) }
   func flipCamera() async { await manager.flipCamera() }

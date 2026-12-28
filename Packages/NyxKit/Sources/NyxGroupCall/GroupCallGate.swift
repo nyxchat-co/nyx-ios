@@ -29,6 +29,8 @@ public enum GroupCallJoinResult: Sendable, Equatable {
   case rateLimited
   /// The kill switch is on (503), or no route carried the request.
   case unavailable
+  /// Tor does not run, so the request never left the phone.
+  case notSent
 }
 
 /// The mediator side of a group call (`docs/protocols/group-calls.md`, "Mediator"): opening a room
@@ -42,7 +44,7 @@ public enum GroupCallJoinResult: Sendable, Equatable {
 /// Over Tor a request goes to the onion host that answered last, and after every second failure in a
 /// row to a spare, which may not be up. After a failed join the room goes on under an isolation key
 /// of its own again: Arti keeps a circuit it does not know to be dead for the next request with the
-/// same key.
+/// same key. After `keysPerRoom` keys the first one comes round again.
 public final class GroupCallGate: Sendable {
   private let client: MediatorControlClient
   private let mailboxControl: (any WhistleControl)?
@@ -71,8 +73,13 @@ public final class GroupCallGate: Sendable {
     /// The call, each strip and ring that follows the room, and each request in flight.
     var holders = 0
     var failedJoins = 0
-    var failedInARow = 0
+    /// The places of the isolation keys a request went out on.
+    var opened: Set<Int> = []
   }
+
+  /// Every key has a port open until the last holder of the room lets go, and all of Tor shares the
+  /// ports of one session.
+  static let keysPerRoom = 8
 
   public init(
     client: MediatorControlClient, mailboxControl: (any WhistleControl)? = nil,
@@ -147,32 +154,27 @@ public final class GroupCallGate: Sendable {
   }
 
   /// Trades the secret for a grant, in one request that has `joinBudget` at most. `viaTor` sends it
-  /// through the mediator's onion service: the levels that use Tor, and a mailbox's group.
-  public func join(secret: GroupCallSecret, pid: String, viaTor: Bool) async -> GroupCallJoinResult
+  /// through the mediator's onion service: the levels that use Tor, and a mailbox's group. `failed`
+  /// is how many requests of the same call got no answer in a row.
+  public func join(secret: GroupCallSecret, pid: String, viaTor: Bool, failed: Int = 0) async
+    -> GroupCallJoinResult
   {
     hold(secret: secret)
     defer { release(secret: secret) }
-    let (result, failure) = await askForPlace(secret: secret, pid: pid, viaTor: viaTor)
+    let (result, failure) = await askForPlace(
+      secret: secret, pid: pid, viaTor: viaTor, failed: failed)
     // Nobody waits for the answer of a cancelled one, which says nothing of the way
     if Task.isCancelled { return result }
-    state.withLock { state in
-      // A refusal came by a way that works
-      if result == .unavailable {
-        state.held[secret.room]?.failedJoins += 1
-        state.held[secret.room]?.failedInARow += 1
-      } else {
-        state.held[secret.room]?.failedInARow = 0
-      }
-    }
+    // A refusal came by a way that works
+    if result == .unavailable { state.withLock { $0.held[secret.room]?.failedJoins += 1 } }
     if let failure { Diag.event(.callSetup, (.outcome, failure), (.ice, 0)) }
     return result
   }
 
   /// The result of one join, with the `DiagGroupJoin` of one that got no grant.
-  func askForPlace(secret: GroupCallSecret, pid: String, viaTor: Bool) async -> (
+  func askForPlace(secret: GroupCallSecret, pid: String, viaTor: Bool, failed: Int = 0) async -> (
     result: GroupCallJoinResult, failure: Int?
   ) {
-    let failed = state.withLock { $0.held[secret.room]?.failedInARow ?? 0 }
     do {
       let reply = try await post(
         GroupCallControl.joinBody(secret: secret, pid: pid), path: ClearnetGroupCallJoin.path,
@@ -192,12 +194,19 @@ public final class GroupCallGate: Sendable {
       }
     } catch {
       log.debug("Group call join not carried: \(errorTypeName(error))")
-      switch error {
-      case GroupCallJoinRouteError.timedOut: return (.unavailable, DiagGroupJoin.timedOut)
-      case GroupCallJoinRouteError.torNotReady, is TorNotRunningError, is TorEngineError:
-        return (.unavailable, DiagGroupJoin.torNotRunning)
-      default: return (.unavailable, DiagGroupJoin.noAnswer)
+      if Self.neverLeft(error) { return (.notSent, DiagGroupJoin.torNotRunning) }
+      if case GroupCallJoinRouteError.timedOut = error {
+        return (.unavailable, DiagGroupJoin.timedOut)
       }
+      return (.unavailable, DiagGroupJoin.noAnswer)
+    }
+  }
+
+  /// Whether a request ended with `error` before the phone sent it.
+  private static func neverLeft(_ error: any Error) -> Bool {
+    switch error {
+    case GroupCallJoinRouteError.torNotReady, is TorNotRunningError, is TorEngineError: true
+    default: false
     }
   }
 
@@ -209,10 +218,11 @@ public final class GroupCallGate: Sendable {
   ) async throws -> GroupCallJoinReply {
     let route = viaTor ? onion : clearnet
     let (host, key) = state.withLock { state in
-      (
+      let place = (state.held[secret.room]?.failedJoins ?? 0) % Self.keysPerRoom
+      if viaTor { state.held[secret.room]?.opened.insert(place) }
+      return (
         state.answeredHost + Self.spare(after: failed, of: route.hosts),
-        Self.isolationKey(
-          of: secret, failedJoins: state.held[secret.room]?.failedJoins ?? 0)
+        Self.isolationKey(of: secret, place: place)
       )
     }
     let reply = try await withTimeoutOrNil(budget, clock: ContinuousClock()) {
@@ -232,10 +242,10 @@ public final class GroupCallGate: Sendable {
     return 1 + failed / 3 % (hosts - 1)
   }
 
-  /// The Tor circuit the join and the peeks of `secret`'s room share after `failedJoins` of its joins
-  /// failed, and nothing else does.
-  private static func isolationKey(of secret: GroupCallSecret, failedJoins: Int) -> String {
-    "nyx-gcall-" + secret.room + (failedJoins > 0 ? "-\(failedJoins)" : "")
+  /// One of the Tor circuits that the join and the peeks of `secret`'s room share, and nothing else
+  /// does.
+  private static func isolationKey(of secret: GroupCallSecret, place: Int) -> String {
+    "nyx-gcall-" + secret.room + (place > 0 ? "-\(place)" : "")
   }
 
   /// Takes a hold on the circuit of the room of `secret`, given back with `release(secret:)`.
@@ -253,8 +263,8 @@ public final class GroupCallGate: Sendable {
       }
       state.held[secret.room] = nil
       // Under the lock: a holder that comes now opens the port after it closed, not before
-      for failed in 0...(room?.failedJoins ?? 0) {
-        onion.release(Self.isolationKey(of: secret, failedJoins: failed))
+      for place in room?.opened.sorted() ?? [] {
+        onion.release(Self.isolationKey(of: secret, place: place))
       }
     }
   }
@@ -280,7 +290,7 @@ public final class GroupCallGate: Sendable {
         return GroupCallPeek(count: nil, retryAfterMs: reply.retryAfter.map { Int64($0) * 1_000 })
       }
     } catch {
-      if !Task.isCancelled { state.withLock { $0.failedPeeks += 1 } }
+      if !Task.isCancelled, !Self.neverLeft(error) { state.withLock { $0.failedPeeks += 1 } }
       return GroupCallPeek(count: nil)
     }
   }

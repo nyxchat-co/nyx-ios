@@ -35,6 +35,27 @@ struct GroupCallRequestTests {
     #expect(await second.value == .failed(.gone))
   }
 
+  @Test("a hang-up while the microphone is asked for ends the join")
+  func hangUpBeforeTheJoin() async throws {
+    let (question, reply) = AsyncStream.makeStream(of: Void.self)
+    let (asked, asks) = AsyncStream.makeStream(of: Void.self)
+    let service = GroupCallsService(
+      manager: try ContainerHarness().container.groupCallManager, store: { StubGroupCalls() },
+      offered: { true }, nowMs: { 0 },
+      microphone: {
+        asks.yield()
+        for await _ in question { break }
+        return true
+      })
+    let join = Task { await service.join(callId: "a", warned: true, from: .strip) }
+    for await _ in asked { break }
+
+    await service.hangUp()
+    reply.finish()
+
+    #expect(await join.value == .replaced)
+  }
+
   @Test(
     "a start joins an older call whose room does not answer only if its ring was answered here",
     arguments: [true, false])

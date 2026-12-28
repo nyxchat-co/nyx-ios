@@ -70,6 +70,8 @@ struct ScriptedRoute: GroupCallJoinRoute {
   /// The host of each request, and which hosts answer on which circuit.
   var asked = OSAllocatedUnfairLock(initialState: [Int]())
   var isUp: @Sendable (_ host: Int, _ isolation: String) -> Bool = { _, _ in true }
+  /// Why each of the first requests fails; every one after goes on.
+  var failures = OSAllocatedUnfairLock(initialState: [GroupCallJoinRouteError]())
 
   func post(_ body: Data, path: String, host: Int, isolation: String) async throws
     -> GroupCallJoinReply
@@ -85,6 +87,7 @@ struct ScriptedRoute: GroupCallJoinRoute {
       pids.withLock { $0.append(pid) }
     }
     keys.withLock { $0.append(isolation) }
+    if let failure = failures.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { throw failure }
     do {
       try await Task.sleep(for: delay)
     } catch {
@@ -351,7 +354,7 @@ struct GroupCallGateTests {
     await expect(.unavailable, DiagGroupJoin.http4xx, from: status(403))
     await expect(.unavailable, DiagGroupJoin.http5xx, from: status(503))
     await expect(.unavailable, DiagGroupJoin.badAnswer, from: status(200))
-    await expect(.unavailable, DiagGroupJoin.torNotRunning, from: .failure(.torNotReady))
+    await expect(.notSent, DiagGroupJoin.torNotRunning, from: .failure(.torNotReady))
     await expect(.unavailable, DiagGroupJoin.noAnswer, from: .failure(.badResponse))
     await expect(.unavailable, DiagGroupJoin.timedOut, from: status(200), after: .seconds(30))
   }
@@ -380,9 +383,10 @@ struct GroupCallGateTests {
     arguments: [
       (1, 1, true), (2, 1, false), (2, 2, true), (0, 1, true),
     ])
-  func circuitIsReleased(holds: Int, releases: Int, closed: Bool) {
+  func circuitIsReleased(holds: Int, releases: Int, closed: Bool) async {
     let calls = gate()
     for _ in 0..<holds { calls.hold(secret: secret) }
+    _ = await calls.peek(secret: secret, viaTor: true)
     for _ in 0..<releases { calls.release(secret: secret) }
 
     #expect(onionReleased.withLock { $0 }.contains("nyx-gcall-" + secret.room) == closed)
@@ -414,6 +418,26 @@ struct GroupCallGateTests {
         isUp: isUp))
   }
 
+  @Test("a room has eight circuits at most, and gives back only those a request went out on")
+  func circuitsComeRound() async {
+    let first = "nyx-gcall-" + secret.room
+    let calls = onionGate(isUp: { _, _ in false })
+    calls.hold(secret: secret)
+
+    for _ in 0..<10 { _ = await calls.join(secret: secret, pid: "p", viaTor: true) }
+    calls.release(secret: secret)
+
+    let all = [first] + (1..<8).map { first + "-\($0)" }
+    #expect(onionKeys.withLock { $0 } == all + all.prefix(2))
+    #expect(onionReleased.withLock { $0 } == all)
+
+    onionReleased.withLock { $0 = [] }
+    calls.hold(secret: secret)
+    _ = await calls.join(secret: secret, pid: "p", viaTor: false)
+    calls.release(secret: secret)
+    #expect(onionReleased.withLock { $0 }.isEmpty)
+  }
+
   @Test("every third try goes to the spare onion host, and a new call begins with what answered")
   func spareHost() async {
     let asked = OSAllocatedUnfairLock(initialState: [Int]())
@@ -423,7 +447,11 @@ struct GroupCallGateTests {
       let room = GroupCallSecret.random()
       asked.withLock { $0 = [] }
       calls.hold(secret: room)
-      for _ in 0..<count { _ = await calls.join(secret: room, pid: "p", viaTor: true) }
+      var failed = 0
+      for _ in 0..<count {
+        let result = await calls.join(secret: room, pid: "p", viaTor: true, failed: failed)
+        failed = result == .unavailable ? failed + 1 : 0
+      }
       calls.release(secret: room)
       return asked.withLock { $0 }
     }

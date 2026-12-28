@@ -33,6 +33,8 @@ struct GroupCallManagerTests {
   private let pids = OSAllocatedUnfairLock(initialState: [String]())
   /// How many of the next rooms do not come up.
   private let deadRooms = OSAllocatedUnfairLock(initialState: 0)
+  /// The rooms made, in order.
+  private let made = OSAllocatedUnfairLock(initialState: [StubMedia]())
   private let isOnSystem = OSAllocatedUnfairLock(initialState: true)
   /// The waits the manager began, and the places of those that are over.
   private let waits = OSAllocatedUnfairLock(initialState: [Int64]())
@@ -51,7 +53,8 @@ struct GroupCallManagerTests {
     blockDisconnect: Bool = false, ringing: UUID? = nil, busy: Bool = false, alone: Bool = false,
     joinTakes: Duration = .zero, blockLook: Bool = false,
     joinAnswers: Result<GroupCallJoinReply, GroupCallJoinRouteError> = .success(
-      GroupCallJoinReply(status: 200, body: Data(grantBody.utf8)))
+      GroupCallJoinReply(status: 200, body: Data(grantBody.utf8))),
+    onion: ScriptedRoute? = nil
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -71,9 +74,10 @@ struct GroupCallManagerTests {
       clearnet: ScriptedRoute(
         reply: joinAnswers, hits: joinHits, delay: joinTakes, cancelled: joinCancelled,
         peeks: peeks, pids: pids),
-      onion: ScriptedRoute(
-        reply: .success(GroupCallJoinReply(status: 404, body: Data())),
-        hits: OSAllocatedUnfairLock(initialState: 0)))
+      onion: onion
+        ?? ScriptedRoute(
+          reply: .success(GroupCallJoinReply(status: 404, body: Data())),
+          hits: OSAllocatedUnfairLock(initialState: 0)))
     let members = roster.stream
     let manager = GroupCallManager(
       gate: gate, store: StubStore(log: log, rows: rows, joinable: joinable, before: before),
@@ -85,7 +89,11 @@ struct GroupCallManagerTests {
             .merging(alone ? [:] : ["did:a": GroupCallMemberInfo(name: "Ana")]) { $1 })
       },
       members: { _ in members },
-      makeMedia: { rooms.withLock { $0.popLast() } ?? room() },
+      makeMedia: { [made] in
+        let next = rooms.withLock { $0.popLast() } ?? room()
+        made.withLock { $0.append(next) }
+        return next
+      },
       makeChannel: { _ in IdentityChannel() },
       system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } },
@@ -219,6 +227,8 @@ struct GroupCallManagerTests {
     var deadRooms = 0
     /// What one try leaves behind.
     var room: [String] = ["disconnect"]
+    /// The waits before the tries after the first.
+    var waits: [Int64] = [1_000, 2_000, 3_000, 3_000]
   }
 
   static let failedTries: [FailedTry] = [
@@ -226,11 +236,13 @@ struct GroupCallManagerTests {
     FailedTry(
       testDescription: "a 503", answer: .success(GroupCallJoinReply(status: 503, body: Data()))),
     FailedTry(
-      testDescription: "the room does not come up", deadRooms: 100, room: ["connect", "disconnect"]),
+      testDescription: "the room does not come up", deadRooms: 100,
+      room: ["connect", "disconnect"],
+      waits: [1_000, 2_000, 3_000]),
   ]
 
   @Test(
-    "a join that got no place is tried again under a new pseudonym, its room closed first, until the window ends",
+    "a join that got no place is tried again under a new pseudonym, its room closed first, until the window ends or four places led to no room",
     arguments: failedTries)
   func triesAgain(row: FailedTry) async {
     let (manager, _) = manager(
@@ -239,7 +251,7 @@ struct GroupCallManagerTests {
     let joining = Task { await manager.join(callId: "c", warned: false) }
 
     var expected: [Int64] = [30_000]
-    for wait: Int64 in [1_000, 2_000, 3_000, 3_000] {
+    for wait in row.waits {
       expected.append(wait)
       await waitUntil { waits.withLock { $0 } == expected }
       #expect(waits.withLock { $0 } == expected)
@@ -252,12 +264,97 @@ struct GroupCallManagerTests {
       #expect(Set(pids.withLock { $0 }).count == tries)
       if tries < 4 { await endWait(of: wait) }
     }
-    await endWait(of: 30_000)
+    if row.waits.count == 4 { await endWait(of: 30_000) }
     _ = await joining.value
 
     #expect(await manager.observe().first { _ in true }?.failure == .unavailable)
     #expect(joinHits.withLock { $0 } == 4)
     #expect(ended.withLock { $0.count } == 1)
+  }
+
+  @Test(
+    "the spare host is asked after two requests of one call without an answer, not for one that never left"
+  )
+  func countsItsOwnRequests() async {
+    let asked = OSAllocatedUnfairLock(initialState: [Int]())
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall,
+      onion: ScriptedRoute(
+        reply: .failure(.badResponse), hits: joinHits, hosts: 2, asked: asked,
+        failures: OSAllocatedUnfairLock(initialState: [.torNotReady])))
+    isTor.withLock { $0 = true }
+    await manager.holdRoute(of: Self.videoCall)
+
+    for hosts in [[0, 0, 0, 1], [0]] {
+      asked.withLock { $0 = [] }
+      waits.withLock { $0 = [] }
+      over.withLock { $0 = [] }
+      let joining = Task { await manager.join(callId: "c", warned: true) }
+      for wait: Int64 in [1_000, 2_000, 3_000].prefix(hosts.count - 1) { await endWait(of: wait) }
+      await waitUntil { asked.withLock { $0.count } == hosts.count }
+      await manager.hangUp()
+      _ = await joining.value
+      #expect(asked.withLock { $0 } == hosts)
+    }
+  }
+
+  struct OldSeat: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    /// What the room says, with our pseudonym of the place before.
+    let events: @Sendable (_ old: String) -> [GroupCallMediaEvent]
+    let isEmpty: Bool
+  }
+
+  static let oldSeats: [OldSeat] = [
+    OldSeat(testDescription: "alone", events: { [.peers([snapshot($0)])] }, isEmpty: true),
+    OldSeat(
+      testDescription: "with Ana", events: { [.peers([snapshot($0), peer])] }, isEmpty: false),
+    OldSeat(
+      testDescription: "after a break in which Ana left",
+      events: { [.peers([snapshot($0), peer]), .reconnecting, .reconnected(present: [$0])] },
+      isEmpty: true),
+  ]
+
+  private static func snapshot(_ pid: String) -> GroupCallPeerSnapshot {
+    GroupCallPeerSnapshot(pid: pid, muted: false, camera: false, speaking: false)
+  }
+
+  @Test(
+    "our own earlier place in the room is nobody: we wait for someone, and tell the end",
+    arguments: oldSeats)
+  func ownOldSeat(row: OldSeat) async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    deadRooms.withLock { $0 = 1 }
+    let joining = Task { await manager.join(callId: "c", warned: false) }
+    await endWait(of: 1_000)
+    _ = await joining.value
+    let old = pids.withLock { $0[0] }
+
+    for event in row.events(old) { made.withLock { $0[1] }.sink.yield(event) }
+    try? await Task.sleep(for: .milliseconds(50))
+
+    let shown = await manager.observe().first { _ in true }
+    #expect(shown?.participants.contains { $0.pid == old } == false)
+    let deadlines = waits.withLock { $0.filter { $0 == GroupCallLimits.emptyRoomJoinMs }.count }
+    #expect(deadlines == (row.events(old).count > 1 ? 2 : 1))
+    await manager.hangUp()
+    await waitUntil { log.withLock { $0.contains("hold false") } }
+    #expect(log.withLock { $0.contains("oweEnd") } == row.isEmpty)
+  }
+
+  @Test("a join hung up while it was prepared does not begin, and ends the ring it took")
+  func hungUpBeforeItBegan() async {
+    let uuid = UUID()
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall, ringing: uuid)
+
+    let joined = await manager.join(callId: "c", warned: false, isWanted: { false })
+    let started = await manager.start(
+      groupId: "g", video: false, warned: false, isWanted: { false })
+
+    #expect(joined == .replaced && started == .replaced)
+    #expect(await !manager.isInCall)
+    #expect(joinHits.withLock { $0 } == 0)
+    #expect(ended.withLock { $0 } == [uuid])
   }
 
   @Test("a room that comes up on the second try is the call's, and its start goes out once")
