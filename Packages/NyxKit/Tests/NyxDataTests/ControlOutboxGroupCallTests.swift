@@ -246,6 +246,49 @@ struct ControlOutboxGroupCallTests {
     #expect(body.n == Self.now)
   }
 
+  @Test("a member's new key has ours go to that member once more, and the same key again does not")
+  func memberKeyIsAnswered() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    repository.setGroupRingKeys(keys)
+    let advertised = OSAllocatedUnfairLock(initialState: [String]())
+    let ringKeys = GroupRingKeyRepository(
+      store: keys, groupMembers: db.groupMembers, mailboxes: MailboxStore(database: db.database),
+      devices: nil, outbox: { [repository] in repository },
+      sessionsReady: { AsyncStream { $0.finish() } },
+      readvertise: { groupId in advertised.withLock { $0.append(groupId) } }, clock: clock)
+    await ringKeys.reconcile("g1")
+    _ = try await repository.releaseBehind(Self.ana)
+
+    var sent: [Int] = []
+    for n: Int64 in [5, 5, 4, 6, 6] {
+      let body = GroupRingKeyBody(groupId: "g1", key: Data(repeating: 2, count: 32), n: n)
+      let taken = try await ringKeys.applyRingKey(body, from: Self.ana)
+      let owes = { (try? await owed.contains("GCALL_RING_KEY|\(Self.ana)")) == true }
+      for _ in 0..<200 where await owes() != taken { try await Task.sleep(for: .milliseconds(10)) }
+      _ = try await repository.releaseBehind(Self.ana)
+      sent.append(wire.sent.filter { $0.to == Self.ana }.count)
+    }
+
+    #expect(sent == [2, 2, 2, 3, 3])
+    #expect(wire.sent.allSatisfy { $0.to == Self.ana })
+    #expect(advertised.withLock { $0 } == ["g1"])
+  }
+
+  @Test("a member that leaves while it is owed our key again has ours made anew")
+  func leaverOwedAgainHeldOurKey() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    repository.setGroupRingKeys(keys)
+    _ = try await repository.reconcileGroupRingKey(groupId: "g1")
+    _ = try await keys.acceptPeerKey(
+      groupId: "g1", did: Self.ana, key: Data(repeating: 2, count: 32), n: 5)
+    #expect(try await keys.rows(groupId: "g1").first { $0.did == Self.ana }?.sentN == 0)
+
+    try await db.groupMembers.markLeft(
+      groupId: "g1", groupDid: Self.ana, leftAt: Self.now, reason: "LEFT")
+
+    #expect(try await repository.reconcileGroupRingKey(groupId: "g1"))
+  }
+
   @Test("a start for a group that is not ours queues nothing")
   func unknownGroupQueuesNothing() async throws {
     try await repository.oweGroupCallStart(

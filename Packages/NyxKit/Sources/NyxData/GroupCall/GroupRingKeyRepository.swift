@@ -62,13 +62,18 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     held.1?.cancel()
   }
 
+  /// A key that is taken has ours go to `from` once more (`GroupRingKeyStore.acceptPeerKey`). The
+  /// same key again is not taken, so two phones do not go on answering each other.
   public func applyRingKey(_ body: GroupRingKeyBody, from: String) async throws -> Bool {
     let root = try await devices.rootOf(from)
     guard try await groupMembers.isMember(groupId: body.groupId, groupDid: root) else {
       return false
     }
-    return try await store.acceptPeerKey(
+    let taken = try await store.acceptPeerKey(
       groupId: body.groupId, did: from, key: body.key, n: body.n)
+    // Apart from the frame's handling: a key made anew waits for the mediator's answer
+    if taken { Task { await reconcile(body.groupId) } }
+    return taken
   }
 
   /// Starts the watches, unless they still run. A lock closes the database, which ends them all,
