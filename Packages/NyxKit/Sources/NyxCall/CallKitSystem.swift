@@ -23,6 +23,7 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   private let loudspeaker = OSAllocatedUnfairLock(initialState: Set<UUID>())
   /// Whether CallKit's audio session is active, so that only a call's route changes are logged.
   private let audioActive = OSAllocatedUnfairLock(initialState: false)
+  private static let startAttempts = 10
 
   public static func configuration() -> CXProviderConfiguration {
     let configuration = CXProviderConfiguration()
@@ -119,10 +120,20 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     action.isVideo = hasVideo
     outgoing.withLock { _ = $0.insert(uuid) }
     if onLoudspeaker { routeToLoudspeaker(uuid) }
-    do { try await controller.request(CXTransaction(action: action)) } catch {
-      log.warning(
-        "Outgoing call not started on the system: \(errorTypeName(error)) \((error as NSError).code)"
-      )
+    // The system may still be closing the call this one takes the place of
+    for attempt in 1...Self.startAttempts {
+      do {
+        return try await controller.request(CXTransaction(action: action))
+      } catch let error as CXErrorCodeRequestTransactionError
+        where error.code == .maximumCallGroupsReached && attempt < Self.startAttempts
+      {
+        try? await Task.sleep(for: .milliseconds(100))
+      } catch {
+        log.warning(
+          "Outgoing call not started on the system: \(errorTypeName(error)) \((error as NSError).code)"
+        )
+        return
+      }
     }
   }
 

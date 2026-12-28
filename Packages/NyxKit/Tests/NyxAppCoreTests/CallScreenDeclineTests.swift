@@ -128,21 +128,42 @@ struct CallScreenObserveTests {
     task.cancel()
   }
 
-  @Test("a call that rings as the one before it ends shows, unmuted")
-  func nextCallStartsUnmuted() async {
-    var (first, second) = (Self.state(.active), Self.state(.ringing))
+  @Test(
+    "a waiting call that is answered, or rings as the first ends, shows with the camera off",
+    arguments: [CallPhase.accepting, .ringing])
+  func nextCallStartsWithoutTheCamera(phase: CallPhase) async {
+    var (preparing, first, second) = (
+      Self.state(.preparing), Self.state(.active), Self.state(phase)
+    )
+    preparing.media = [.audio, .video]
     first.callID = "c1"
+    first.isMuted = true
+    first.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
     second.callID = "c2"
     second.direction = .incoming
-    var muted: [Bool] = []
+    var controls: [[Bool]] = []
     let shown = await Self.visibility(
-      [first, second],
-      afterEach: { model in
-        muted.append(model.isMuted)
-        model.isMuted = true
-      })
-    #expect(shown == [true, true])
-    #expect(muted == [false, false])
+      [preparing, first, second], afterEach: { controls.append([$0.isCameraOn, $0.state.isMuted]) })
+    #expect(shown == [true, true, true])
+    #expect(controls == [[true, false], [true, true], [false, false]])
+  }
+
+  private static let peer = CallPeer(
+    conversationID: "c2", ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs",
+    displayName: "Ana")
+
+  @Test(
+    "a second caller shows beside a call that is on, and beside one that rings only when it is named",
+    arguments: [
+      (CallPhase.active, false, true), (.offered, false, true), (.ringing, true, true),
+      (.ringing, false, false), (.unlocking, false, false),
+    ])
+  func secondCaller(phase: CallPhase, isNamed: Bool, shows: Bool) async {
+    var state = Self.state(phase)
+    state.isNamed = isNamed
+    state.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
+    _ = await Self.visibility(
+      [state], afterEach: { #expect(($0.secondCaller != nil) == shows) })
   }
 
   @Test("a CallKit decline after an in-app decline stays hidden")

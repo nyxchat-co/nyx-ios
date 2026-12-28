@@ -22,9 +22,10 @@ private actor Recorder {
   var outgoing: [UUID] = []
   var ended: [(UUID, CallSystemEndReason)] = []
   var endRequests: [UUID] = []
-  /// The rings and the ends the system was told of, in order.
+  /// The rings, the starts and the ends the system was told of, in order.
   enum SurfaceStep: Equatable {
     case rang(UUID)
+    case started(UUID)
     case over(UUID)
   }
   var surface: [SurfaceStep] = []
@@ -46,7 +47,10 @@ private actor Recorder {
     incoming.append(uuid)
     surface.append(.rang(uuid))
   }
-  func outgoing(_ uuid: UUID) { outgoing.append(uuid) }
+  func outgoing(_ uuid: UUID) {
+    outgoing.append(uuid)
+    surface.append(.started(uuid))
+  }
   func ended(_ uuid: UUID, _ reason: CallSystemEndReason) {
     ended.append((uuid, reason))
     surface.append(.over(uuid))
@@ -167,14 +171,15 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
 private struct FakeStore: CallStore {
   let recorder: Recorder
   var muted: Set<String> = []
+  var interrupted: [CallLogEntry] = []
   func isMuted(conversationID: String) async -> Bool { muted.contains(conversationID) }
   func file(_ entry: CallLogEntry) async throws { await recorder.filed(entry) }
   func observeLog() -> AsyncStream<[CallLogEntry]> { AsyncStream { $0.finish() } }
   func log(conversationID: String) async throws -> [CallLogEntry] { [] }
   func markSeen(callID: String, ended: Bool) async throws {}
   func seen() async throws -> [String: Bool] { [:] }
-  func inProgress() async throws -> [CallLogEntry] { [] }
-  func callPeer(conversationID: String) async throws -> CallPeer? { nil }
+  func inProgress() async throws -> [CallLogEntry] { interrupted }
+  func callPeer(conversationID: String) async throws -> CallPeer? { peer }
   func prune() async throws {}
 }
 
@@ -279,13 +284,13 @@ private func makeController(
   muted: Set<String> = [], mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
-  takesPin: Bool = true
+  takesPin: Bool = true, interrupted: [CallLogEntry] = []
 ) -> CallController {
   CallController(
     signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
     engines: FakeEngines(recorder: recorder),
     system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
-    store: FakeStore(recorder: recorder, muted: muted),
+    store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
     environment: FakeEnvironment(recorder: recorder, takesPin: takesPin),
     clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
     isAppActive: { await foreground?.active ?? false },
@@ -556,6 +561,79 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     // The next call's microphone is on
     await controller.handle(.accept(media: [.audio]))
     #expect(await eventually { await recorder.microphone.last == false })
+  }
+
+  @Test(
+    "Answer on a waiting call ends the first one's system call and starts its own, unmuted",
+    arguments: [true, false])
+  func answeredWaitingCallIsANewSystemCall(firstOnlyRings: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true))
+    await controller.handle(.sessionUsable(true))
+    if firstOnlyRings {
+      await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    } else {
+      await controller.handle(.start(peer: peer, media: [.audio]))
+    }
+    let second = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.ours2", peerDid: "did:peer:2.second",
+      displayName: "Bo")
+    let secondOffer = CallSignal(
+      callId: "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6f", seq: 1,
+      payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+    await controller.handle(.offerReceived(peer: second, signal: secondOffer, ageMs: 100))
+    await controller.setMuted(true)
+    #expect(await controller.state.isMuted)
+
+    await controller.handle(.endAndAnswerWaiting)
+
+    let state = await controller.state
+    #expect(state.peer == second)
+    #expect(!state.isMuted)
+    let surface = await recorder.surface
+    let first = await firstOnlyRings ? recorder.incoming.first : recorder.outgoing.first
+    let next = await recorder.outgoing.last
+    #expect(first != next)
+    if let first, let next {
+      #expect(
+        surface == [firstOnlyRings ? .rang(first) : .started(first), .over(first), .started(next)])
+    }
+    #expect(await eventually { await recorder.microphone.last == false })
+  }
+
+  @Test("a mute from the system's call screen shows on the app's")
+  func systemMuteIsPublished() async {
+    let recorder = Recorder()
+    let system = FakeSystem(recorder: recorder)
+    let controller = makeController(recorder, system: system)
+    await controller.bind()
+    await controller.handle(.start(peer: peer, media: [.audio]))
+    var states = await controller.observeState().makeAsyncIterator()
+    #expect(await states.next()?.isMuted == false)
+
+    if let uuid = await recorder.outgoing.first { system.callKit.yield(.mute(uuid, true)) }
+
+    #expect(await eventually { await controller.state.isMuted })
+    #expect(await states.next()?.isMuted == true)
+  }
+
+  @Test(
+    "a call the app's death interrupted is filed, and its peer hears of it only if we placed it or it had connected",
+    arguments: [
+      (.outgoing, nil, true), (.incoming, 1_000, true), (.incoming, nil, false),
+    ] as [(CallDirection, Int64?, Bool)])
+  func interruptedCall(direction: CallDirection, connectedAt: Int64?, tells: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder,
+      interrupted: [
+        CallLogEntry(
+          callID: callID, conversationID: "c1", direction: direction, media: [.audio],
+          outcome: .inProgress, createdAt: 0, connectedAt: connectedAt, endedAt: nil)
+      ])
+    await controller.endInterruptedCalls()
+    #expect(await recorder.relayed.map(\.payload) == (tells ? [.end(.failed)] : []))
+    #expect(await recorder.filed.map(\.outcome) == [connectedAt == nil ? .failed : .answered])
   }
 
   @Test(

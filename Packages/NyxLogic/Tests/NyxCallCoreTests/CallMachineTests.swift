@@ -1068,23 +1068,34 @@ struct CallMachineTests {
 
   // MARK: - Call waiting
 
-  @Test("a second offer during a call waits, and End and answer takes it")
-  func callWaiting() {
+  @Test(
+    "a second offer during a call waits, and its Answer ends the first as a hang-up or a decline",
+    arguments: [(FirstCall.active, EndReason.hangup), (.ringing, .declined)])
+  func callWaiting(first: FirstCall, reason: EndReason) {
     var rig = Rig()
-    Self.outgoingToConnecting(&rig)
-    rig.send(.iceState(.connected))
+    first.play(&rig)
+    let phase = rig.phase
     rig.send(
       .offerReceived(
         peer: Self.bob, signal: Self.offer("00000000-0000-4000-8000-000000000555"), ageMs: 10))
     #expect(rig.machine.state.waiting?.peer == Self.bob)
-    #expect(rig.phase == .active)
+    #expect(rig.phase == phase)
 
     let fx = rig.send(.endAndAnswerWaiting)
-    #expect(fx.contains(.closeMedia))
+    #expect(Self.sentSignals(fx).map(\.payload) == [.end(reason)])
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
     #expect(Self.token(of: fx) != nil)
     #expect(!fx.contains { Self.isFile($0, .missed) || Self.isNotice($0) })
+  }
+
+  @Test("Answer on a waiting call does nothing while a nameless first call only rings")
+  func callWaitingBehindANamelessRing() {
+    var rig = Rig(usable: false)
+    FirstCall.ringing.play(&rig)
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 10))
+    #expect(rig.send(.endAndAnswerWaiting).isEmpty)
+    #expect(rig.machine.state.waiting?.peer == Self.bob)
   }
 
   /// The ways a waiting call ends with nobody taking it.

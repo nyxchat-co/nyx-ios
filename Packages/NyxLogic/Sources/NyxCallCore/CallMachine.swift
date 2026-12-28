@@ -349,7 +349,8 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func endAndAnswerWaiting(_ now: Int64, _ fx: inout [CallEffect]) {
-    guard state.isEngaged || state.phase == .offered, let waiting = takeWaiting(&fx) else { return }
+    // On a locked phone the PIN belongs to the first ring
+    guard state.isNamed || state.holdsLockClose, let waiting = takeWaiting(&fx) else { return }
     hangUp(now, &fx)
     reset()
     ring(waiting, now, &fx)

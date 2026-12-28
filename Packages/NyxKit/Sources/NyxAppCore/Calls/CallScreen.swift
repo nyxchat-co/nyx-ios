@@ -19,7 +19,6 @@ public final class CallScreenModel {
   public private(set) var isVisible = false
   /// When the call connected, on this screen's clock, for the timer.
   public private(set) var connectedAt: Date?
-  public var isMuted = false
   private(set) var route = CallAudioRoute.earpiece
   private(set) var externalRoutes: [CallAudioRoute] = []
   public var isCameraOn = false
@@ -67,12 +66,8 @@ public final class CallScreenModel {
       }
       // The camera of a new call is the front one, whatever the last call flipped to
       if next.callID != state.callID { isFrontCamera = true }
-      // A new call starts unmuted, as the controller starts it; glare and a waiting call's answer
-      // never pass through the end, so they keep the switch
-      let isNext = next.phase == .ringing && next.callID != state.callID
-      if isNext || before == .idle || before == .ended, next.phase != .idle, next.phase != .ended {
-        isMuted = false
-      }
+      // The call that waited rings or is answered as a voice call
+      if let waiting = state.waiting, next.callID == waiting.callID { isCameraOn = false }
       state = next
       // A call that ended, or whose waiting call went, takes its open IP warning with it: the
       // warning never asks to answer a call that is no longer there
@@ -100,7 +95,6 @@ public final class CallScreenModel {
         isVisible = false
         declinedHere = false
         endedUnseen = false
-        isMuted = false
         route = .earpiece
         isCameraOn = false
         isFrontCamera = true
@@ -290,8 +284,7 @@ public final class CallScreenModel {
   }
   func hangUp() { Task { await calls.hangUp() } }
   func toggleMute() {
-    isMuted.toggle()
-    let muted = isMuted
+    let muted = !state.isMuted
     Task { await calls.setMuted(muted) }
   }
   func select(_ route: CallAudioRoute) {
@@ -357,6 +350,11 @@ public final class CallScreenModel {
     }
   }
   func declineWaiting() { Task { await calls.declineWaiting() } }
+
+  /// The caller the strip shows. While a nameless first call only rings, the PIN is that call's.
+  var secondCaller: WaitingCall? {
+    state.isNamed || state.holdsLockClose ? state.waiting : nil
+  }
 }
 
 /// The call over the whole app (`docs/protocols/calls.md`, "On the device"), always on the dark
@@ -384,7 +382,7 @@ struct CallScreen: View {
       .ignoresSafeArea()
       ZStack {
         VStack(spacing: 0) {
-          if let waiting = state.waiting { waitingStrip(waiting) }
+          if model.secondCaller != nil { waitingStrip }
           if showsVideo(state) {
             videoLayout(state)
           } else {
@@ -593,8 +591,8 @@ struct CallScreen: View {
       HStack(spacing: 0) {
         HStack(spacing: 0) {
           CallIconButton(
-            label: model.isMuted ? L10n.string(.callUnmute) : L10n.string(.callMute),
-            control: .mute, isOn: model.isMuted
+            label: model.state.isMuted ? L10n.string(.callUnmute) : L10n.string(.callMute),
+            control: .mute, isOn: model.state.isMuted
           ) { model.toggleMute() }
           .frame(maxWidth: .infinity)
           speakerControl
@@ -641,7 +639,7 @@ struct CallScreen: View {
       decline: { model.decline() })
   }
 
-  private func waitingStrip(_ waiting: WaitingCall) -> some View {
+  private var waitingStrip: some View {
     VStack(spacing: .ui(8)) {
       // Always generic: the name appears once the call is answered under the PIN
       Text(L10n.string(.callCallerGeneric))
