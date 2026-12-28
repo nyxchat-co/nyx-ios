@@ -49,11 +49,16 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
   /// ICE policy alone.
   private static let relayCheckSeconds = 6
 
+  /// The SDK writes room names, participants and server addresses to the system log. It takes its
+  /// logger once, at its first line, so this comes before anything of it is made.
+  private static let silenceSDK: Void = LiveKitSDK.disableLogging()
+
   public override init() {
     let (stream, continuation) = AsyncStream.makeStream(of: GroupCallMediaEvent.self)
     events = stream
     sink = continuation
     super.init()
+    Self.silenceSDK
   }
 
   public func prepare(callId: String, pid: String) async {
@@ -108,7 +113,8 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
   /// Media encryption only: `encryptionOptions:` would also encrypt the data packets, and the key
   /// messages, which carry their own ratchet encryption, would be dropped.
   static func roomOptions(keyProvider: BaseKeyProvider) -> RoomOptions {
-    RoomOptions(
+    silenceSDK
+    return RoomOptions(
       adaptiveStream: true, dynacast: true,
       e2eeOptions: E2EEOptions(keyProvider: keyProvider, encryptionType: .gcm))
   }
