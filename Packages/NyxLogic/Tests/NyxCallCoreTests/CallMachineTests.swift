@@ -911,6 +911,42 @@ struct CallMachineTests {
     #expect(Self.token(of: fx) != nil)
   }
 
+  @Test("the PIN has until the caller gives up once the app is in front, and only after an Answer")
+  func timeForThePin() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    #expect(rig.send(.appInFront).isEmpty)
+    rig.send(.answerTapped, advance: 10_000)
+    #expect(
+      rig.send(.appInFront, advance: 2_000) == [.startTimer(.ringDeadline, afterMs: 48_000)])
+    #expect(rig.send(.appInFront, advance: 5_000).isEmpty)
+
+    // The push of another call has a caller of its own
+    #expect(
+      rig.send(.ringWake(deadlineMs: 40_000, id: "b0b1b2b3b4b5b6b7"), advance: 5_000)
+        == [.startTimer(.ringDeadline, afterMs: 60_000)])
+
+    let fx = rig.send(.timerFired(.ringDeadline), advance: 60_000)
+    #expect(rig.phase == .ended)
+    #expect(fx.contains { if case .notifyMissed = $0 { true } else { false } })
+  }
+
+  @Test("the answer given before the PIN takes a video call without our camera")
+  func cameraOfALockedAnswer() {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.accept(media: [.audio]))
+    rig.send(.pinSucceeded)
+    let asked = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(Self.ids[0], media: [.audio, .video]), ageMs: 3_000))
+    let fx = rig.send(.grantReceived(token: Self.token(of: asked) ?? 0, grant: Self.grant))
+    let cameras = fx.compactMap {
+      if case .createAnswer(_, _, _, _, let cameraEnabled, _) = $0 { cameraEnabled } else { nil }
+    }
+    #expect(cameras == [false])
+  }
+
   @Test("unlocking the phone before the PIN leaves the answer standing")
   func phoneUnlockedBeforeThePin() {
     var rig = Rig(usable: false)
