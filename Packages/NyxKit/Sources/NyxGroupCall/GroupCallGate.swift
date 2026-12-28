@@ -42,9 +42,9 @@ public enum GroupCallJoinResult: Sendable, Equatable {
 /// participant id and nothing else, so the mediator learns of no account that joins.
 ///
 /// Over Tor a request goes to the onion host that answered last, and after every second failure in a
-/// row to a spare, which may not be up. After a failed join the room goes on under an isolation key
-/// of its own again: Arti keeps a circuit it does not know to be dead for the next request with the
-/// same key. After `keysPerRoom` keys the first one comes round again.
+/// row to a spare, which may not be up. After a failed join or patient peek the room goes on under an
+/// isolation key of its own again: Arti keeps a circuit it does not know to be dead for the next
+/// request with the same key. After `keysPerRoom` keys the first one comes round again.
 public final class GroupCallGate: Sendable {
   private let client: MediatorControlClient
   private let mailboxControl: (any WhistleControl)?
@@ -72,7 +72,8 @@ public final class GroupCallGate: Sendable {
   private struct HeldRoom {
     /// The call, each strip and ring that follows the room, and each request in flight.
     var holders = 0
-    var failedJoins = 0
+    /// The joins and patient peeks that failed.
+    var lostRequests = 0
     /// The places of the isolation keys a request went out on.
     var opened: Set<Int> = []
   }
@@ -166,7 +167,7 @@ public final class GroupCallGate: Sendable {
     // Nobody waits for the answer of a cancelled one, which says nothing of the way
     if Task.isCancelled { return result }
     // A refusal came by a way that works
-    if result == .unavailable { state.withLock { $0.held[secret.room]?.failedJoins += 1 } }
+    if result == .unavailable { state.withLock { $0.held[secret.room]?.lostRequests += 1 } }
     if let failure { Diag.event(.callSetup, (.outcome, failure), (.ice, 0)) }
     return result
   }
@@ -218,7 +219,7 @@ public final class GroupCallGate: Sendable {
   ) async throws -> GroupCallJoinReply {
     let route = viaTor ? onion : clearnet
     let (host, key) = state.withLock { state in
-      let place = (state.held[secret.room]?.failedJoins ?? 0) % Self.keysPerRoom
+      let place = (state.held[secret.room]?.lostRequests ?? 0) % Self.keysPerRoom
       if viaTor { state.held[secret.room]?.opened.insert(place) }
       return (
         state.answeredHost + Self.spare(after: failed, of: route.hosts),
@@ -270,17 +271,20 @@ public final class GroupCallGate: Sendable {
   }
 
   /// How many are in the room of `secret` now (`POST /gcall/peek`), on the route a join takes, in
-  /// at most `peekBudget`: a request still open then is cancelled and the answer is unknown. Only
-  /// a whole `{"n": k}` is a count: anything else is unknown, with its `Retry-After`, and says so when
-  /// the mediator itself does not know the room.
-  public func peek(secret: GroupCallSecret, viaTor: Bool) async -> GroupCallPeek {
+  /// at most `peekBudget`: a request still open then is cancelled and the answer is unknown. One
+  /// that `isPatient` has the time of a join, in which a new circuit can come up. Only a whole
+  /// `{"n": k}` is a count: anything else is unknown, with its `Retry-After`, and says so when the
+  /// mediator itself does not know the room.
+  public func peek(secret: GroupCallSecret, viaTor: Bool, isPatient: Bool = false) async
+    -> GroupCallPeek
+  {
     hold(secret: secret)
     defer { release(secret: secret) }
     do {
       let reply = try await post(
         GroupCallControl.peekBody(secret: secret), path: ClearnetGroupCallJoin.peekPath,
         about: secret, viaTor: viaTor, failed: state.withLock { $0.failedPeeks },
-        within: peekBudget)
+        within: isPatient ? joinBudget : peekBudget)
       state.withLock { $0.failedPeeks = 0 }
       switch reply.status {
       case 200: return GroupCallPeek(count: GroupCallPeek.count(in: reply.body))
@@ -290,7 +294,13 @@ public final class GroupCallGate: Sendable {
         return GroupCallPeek(count: nil, retryAfterMs: reply.retryAfter.map { Int64($0) * 1_000 })
       }
     } catch {
-      if !Task.isCancelled, !Self.neverLeft(error) { state.withLock { $0.failedPeeks += 1 } }
+      log.debug("Group call peek not carried: \(errorTypeName(error))")
+      if !Task.isCancelled, !Self.neverLeft(error) {
+        state.withLock { state in
+          state.failedPeeks += 1
+          if isPatient { state.held[secret.room]?.lostRequests += 1 }
+        }
+      }
       return GroupCallPeek(count: nil)
     }
   }

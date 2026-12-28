@@ -3,6 +3,7 @@ import NyxCallProtocol
 import NyxDomain
 import NyxGroupCall
 import Testing
+import os
 
 @testable import NyxAppCore
 
@@ -121,9 +122,30 @@ struct GroupCallRequestTests {
     #expect(await service.callToJoin(groupId: "g", except: "c") == row.finds)
   }
 
-  /// A manager that is only asked to peek, and is answered `body`, or not at all.
-  private static func manager(answering body: String?) throws -> GroupCallManager {
-    let route = FixedRoute(body: body)
+  @Test(
+    "the strip of an empty room goes although the circuit it began with gives no answer",
+    .timeLimit(.minutes(1)))
+  func stripOnADeadCircuit() async throws {
+    let call = GroupCallStripTests.call("c")
+    let service = GroupCallsService(
+      manager: try Self.manager(answering: #"{"n":0}"#, deadCircuits: 1),
+      store: { StubGroupCalls(calls: [call]) }, offered: { true }, nowMs: { 60_000 })
+
+    var shown: [String?] = []
+    for await next in service.observeJoinable(groupId: "g") {
+      shown.append(next?.callId)
+      if next == nil { break }
+    }
+
+    #expect(shown == ["c", nil])
+  }
+
+  /// A manager that is only asked to peek, and is answered `body`, or not at all. The first
+  /// `deadCircuits` circuits answer nothing.
+  private static func manager(answering body: String?, deadCircuits: Int = 0) throws
+    -> GroupCallManager
+  {
+    let route = FixedRoute(body: body, deadCircuits: deadCircuits)
     return GroupCallManager(
       gate: GroupCallGate(
         client: try ContainerHarness().container.mediatorControlClient, clearnet: route,
@@ -131,17 +153,28 @@ struct GroupCallRequestTests {
       store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
       makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
-      leavesTor: { false })
+      leavesTor: { true })
   }
 }
 
 private struct FixedRoute: GroupCallJoinRoute {
   let body: String?
+  let deadCircuits: Int
+  private let circuits = OSAllocatedUnfairLock(initialState: [String]())
+
+  init(body: String?, deadCircuits: Int) {
+    self.body = body
+    self.deadCircuits = deadCircuits
+  }
 
   func post(_ request: Data, path: String, host: Int, isolation: String) async throws
     -> GroupCallJoinReply
   {
-    guard let body else { throw GroupCallJoinRouteError.badResponse }
+    let place = circuits.withLock { circuits in
+      if !circuits.contains(isolation) { circuits.append(isolation) }
+      return circuits.firstIndex(of: isolation) ?? 0
+    }
+    guard let body, place >= deadCircuits else { throw GroupCallJoinRouteError.badResponse }
     return GroupCallJoinReply(status: 200, body: Data(body.utf8))
   }
   func release(_ isolation: String) {}
@@ -171,7 +204,9 @@ private struct StubGroupCalls: GroupCallStore {
   func insertIfAbsent(_ call: GroupCall) async throws -> Bool { false }
   func call(callId: String) async throws -> GroupCall? { nil }
   func live(groupId: String) async throws -> [GroupCall] { calls }
-  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { AsyncStream { $0.finish() } }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
+    AsyncStream { $0.yield(calls) }
+  }
   func end(callId: String, at: Int64) async throws -> Bool { false }
   func expire(startedBefore before: Int64, at: Int64) async throws {}
 }
