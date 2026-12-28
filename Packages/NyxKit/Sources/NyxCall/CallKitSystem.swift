@@ -24,6 +24,10 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   /// Whether CallKit's audio session is active, so that only a call's route changes are logged.
   private let audioActive = OSAllocatedUnfairLock(initialState: false)
   private static let startAttempts = 10
+  /// The switch of the rings that open the app (`reportIncomingOpeningApp`): off, each rings as a
+  /// voice call that says "Nyx".
+  public static let lockedRingOpensApp = true
+  private let openingRingName: @Sendable () -> String
 
   public static func configuration() -> CXProviderConfiguration {
     let configuration = CXProviderConfiguration()
@@ -37,8 +41,10 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
 
   public init(
     provider: CXProvider = CXProvider(configuration: configuration()),
-    controller: CXCallController = CXCallController()
+    controller: CXCallController = CXCallController(),
+    openingRingName: @escaping @Sendable () -> String = { "Nyx" }
   ) {
+    self.openingRingName = openingRingName
     self.provider = provider
     self.controller = controller
     (events, sink) = AsyncStream.makeStream(of: CallSystemEvent.self)
@@ -66,6 +72,18 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   public func reportIncoming(uuid: UUID, hasVideo: Bool) async throws {
     try await reportIncoming(uuid: uuid, update: Self.update(hasVideo: hasVideo))
     if hasVideo { routeToLoudspeaker(uuid) }
+  }
+
+  /// The system unlocks the phone and opens the app after the Answer of a video call only. It starts
+  /// no camera, which the wording says.
+  private var openingUpdate: CXCallUpdate { Self.update(hasVideo: true, name: openingRingName()) }
+
+  public func reportIncomingOpeningApp(uuid: UUID) async throws {
+    try await reportIncoming(uuid: uuid, update: openingUpdate)
+  }
+
+  public func reportIncomingRead(uuid: UUID, hasVideo: Bool) async {
+    provider.reportCall(with: uuid, updated: Self.update(hasVideo: hasVideo))
   }
 
   /// The ring of a group call, named `name`; it joins on the loudspeaker like every group call.
@@ -193,10 +211,11 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
 
   /// Reports an incoming call without a suspension point, for the PushKit callback, which must
   /// report before it returns. `completion` runs with whether CallKit accepted the call.
-  func reportIncomingNow(uuid: UUID, completion: @escaping @Sendable (Bool) -> Void) {
-    provider.reportNewIncomingCall(with: uuid, update: Self.update(hasVideo: false)) { error in
-      completion(error == nil)
-    }
+  func reportIncomingNow(
+    uuid: UUID, opensApp: Bool, completion: @escaping @Sendable (Bool) -> Void
+  ) {
+    let update = opensApp ? openingUpdate : Self.update(hasVideo: false)
+    provider.reportNewIncomingCall(with: uuid, update: update) { error in completion(error == nil) }
   }
 
   // MARK: - CXProviderDelegate

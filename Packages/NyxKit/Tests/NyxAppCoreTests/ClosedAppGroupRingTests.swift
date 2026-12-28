@@ -2,6 +2,7 @@ import CallKit
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxL10n
 import NyxNavia
 import NyxPay
 import NyxPersistence
@@ -119,6 +120,32 @@ struct ClosedAppGroupRingTests {
       Self.ourDid, request: .changed)
     #expect(attributes?.groupVerifier == GroupCallRing.verifier(key: key, did: Self.ourDid))
     try await end(harness)
+  }
+
+  @Test("a ring opens the app for its Answer only while the session is closed or locked")
+  func ringThatOpensTheApp() async throws {
+    let harness = try ContainerHarness()
+    let container = harness.container
+    let provider = QuietProvider(configuration: CallKitSystem.configuration())
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: provider, controller: QuietCallController(),
+        openingRingName: { L10n.string(.callIncomingCameraOff) })
+    }
+    container.authenticationStateManager.setSetupCompletedState(true)
+    let push = { container.ringPushHandler.handle(payload: [:], ageMs: nil) {} }
+
+    push()
+    try await unlock(harness)
+    #expect(await waitUntil { container.appLockObserver.isSessionUsable })
+    push()
+    try await end(harness)
+    push()
+
+    let opening = Ring(name: "Incoming call, camera off", hasVideo: true, handle: "Nyx")
+    let plain = Ring(name: "Nyx", hasVideo: false, handle: "Nyx")
+    #expect(provider.rings.withLock { $0 } == [opening, plain, opening])
+    #expect(provider.configuration.supportsVideo)
   }
 
   @Test("a push during a group call does not ring over it")
@@ -243,9 +270,27 @@ private struct SilentPayDevices: PayDevices {
   func send(to deviceId: String, _ items: [SyncItem]) async {}
 }
 
+/// What the system was given to show of a ring.
+private struct Ring: Equatable {
+  let name: String?
+  let hasVideo: Bool
+  let handle: String?
+}
+
 /// CallKit's side of the calls the app reports. There is none in a test host, where the real one
 /// resets the app's calls and answers no request.
 private final class QuietProvider: CXProvider {
+  let rings = OSAllocatedUnfairLock(initialState: [Ring]())
+
+  override func reportNewIncomingCall(
+    with UUID: UUID, update: CXCallUpdate, completion: @escaping @Sendable ((any Error)?) -> Void
+  ) {
+    let ring = Ring(
+      name: update.localizedCallerName, hasVideo: update.hasVideo,
+      handle: update.remoteHandle?.value)
+    rings.withLock { $0.append(ring) }
+    completion(nil)
+  }
   override func setDelegate(_ delegate: (any CXProviderDelegate)?, queue: DispatchQueue?) {}
   override func reportCall(with UUID: UUID, updated update: CXCallUpdate) {}
   override func reportCall(with UUID: UUID, endedAt: Date?, reason: CXCallEndedReason) {}

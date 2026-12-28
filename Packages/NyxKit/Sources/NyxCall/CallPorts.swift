@@ -112,6 +112,11 @@ public protocol CallSystem: Sendable {
 
   /// Reports a new incoming call under `uuid`. A call already reported under it is not an error.
   func reportIncoming(uuid: UUID, hasVideo: Bool) async throws
+  /// Reports a new incoming call whose Answer brings the app forward, for the PIN: it shows as a
+  /// video call, the only kind the system unlocks the phone for, with wording that says so.
+  func reportIncomingOpeningApp(uuid: UUID) async throws
+  /// The call of a ring that opened the app is read: from now on it shows as what it is.
+  func reportIncomingRead(uuid: UUID, hasVideo: Bool) async
   func reportOutgoingStarted(uuid: UUID, hasVideo: Bool) async
   func reportConnected(uuid: UUID) async
   func reportEnded(uuid: UUID, reason: CallSystemEndReason) async

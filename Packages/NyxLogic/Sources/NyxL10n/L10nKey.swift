@@ -265,6 +265,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case callFsiDenied = "call_fsi_denied"
   case callFsiOpenSettings = "call_fsi_open_settings"
   case callHangUp = "call_hang_up"
+  case callIncomingCameraOff = "call_incoming_camera_off"
   case callIncomingVideo = "call_incoming_video"
   case callInfoDeleteLog = "call_info_delete_log"
   case callInfoDeleteLogConfirmBody = "call_info_delete_log_confirm_body"

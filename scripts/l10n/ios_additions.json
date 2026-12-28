@@ -71,6 +71,24 @@
       "zh-Hans": "打开 Nyx 以确认此通话"
     }
   },
+  "call_incoming_camera_off": {
+    "comment": "iOS only: the system call screen's caller line while Nyx is locked, where the call shows as a video call so that Answer opens the app. It is kept short, names nobody and does not say what kind of call it is, which is not known yet.",
+    "text": {
+      "ar": "مكالمة واردة، الكاميرا متوقفة",
+      "de": "Eingehender Anruf, Kamera aus",
+      "en": "Incoming call, camera off",
+      "es": "Llamada entrante, cámara desactivada",
+      "fa": "تماس ورودی، دوربین خاموش",
+      "fr": "Appel entrant, caméra désactivée",
+      "it": "Chiamata in arrivo, fotocamera spenta",
+      "ja": "着信、カメラはオフ",
+      "ko": "수신 전화, 카메라 꺼짐",
+      "pt": "Chamada recebida, câmera desligada",
+      "ru": "Входящий звонок, камера выключена",
+      "sr-Latn": "Dolazni poziv, kamera isključena",
+      "zh-Hans": "来电，摄像头已关闭"
+    }
+  },
   "clock_fault_banner": {
     "comment": "iOS only: the quiet banner while this phone's clock is what stops frames from unpacking (expired or not yet valid), until a frame passes.",
     "text": {

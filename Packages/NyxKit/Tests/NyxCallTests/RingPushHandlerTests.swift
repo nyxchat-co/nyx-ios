@@ -7,7 +7,9 @@ import Testing
 private actor FakeReporter: RingReporter {
   var reported: [UUID] = []
   var ended: [UUID] = []
-  nonisolated func reportNow(uuid: UUID, completion: @escaping @Sendable (Bool) -> Void) {
+  nonisolated func reportNow(
+    uuid: UUID, opensApp: Bool, completion: @escaping @Sendable (Bool) -> Void
+  ) {
     Task {
       await self.record(uuid)
       completion(true)
@@ -32,7 +34,7 @@ private actor Rings {
     let seen = Rings()
     let handler = RingPushHandler(
       reporter: reporter, verdict: { _ in verdict },
-      onRing: { _, _, _ in
+      onRing: { _, _, _, _ in
         await seen.add()
         return true
       })
