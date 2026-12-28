@@ -246,7 +246,6 @@ extension AppContainer {
       let inbox = CallInbox(
         resolver: callsService, target: controller,
         inGroupCall: { [unowned self] in await isInGroupCall() },
-        refuse: { peer, signal in _ = await signaling.relay(signal, to: peer) },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
         groupRing: { [ring = groupPushRing] delivery in Task { await ring.received(delivery) } })

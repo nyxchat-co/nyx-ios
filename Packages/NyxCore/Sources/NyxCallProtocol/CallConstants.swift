@@ -77,6 +77,10 @@ public enum CallConstants {
   /// later when the offer is not ACKed, and APNs never keeps one for later.
   public static let latePushMs: Int64 = 8_000
 
+  /// How much later than it did a call can seem to have been queued: its offer's own way here, which
+  /// takes seconds over Tor.
+  public static let queuedAtErrorMs: Int64 = 5_000
+
   /// The last this many `seq` values of a call are remembered for deduplication.
   public static let seqWindow = 256
 

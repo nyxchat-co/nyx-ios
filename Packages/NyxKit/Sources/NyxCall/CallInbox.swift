@@ -6,13 +6,16 @@ import NyxProtocol
 
 /// What `CallInbox` hands a delivery to: the controller.
 public protocol CallInboxTarget: Sendable {
-  func offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64) async
+  func offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool) async
   func signalReceived(peer: CallPeer, signal: CallSignal) async
 }
 
 extension CallController: CallInboxTarget {
-  public func offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64) async {
-    await handle(.offerReceived(peer: peer, signal: signal, ageMs: ageMs))
+  public func offerReceived(
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool
+  ) async {
+    await handle(
+      .offerReceived(peer: peer, signal: signal, ageMs: ageMs, inGroupCall: inGroupCall))
   }
 
   public func signalReceived(peer: CallPeer, signal: CallSignal) async {
@@ -48,16 +51,14 @@ public struct CallInbox: Sendable {
   private let resolver: any CallPeerResolver
   private let target: any CallInboxTarget
   private let inGroupCall: @Sendable () async -> Bool
-  private let refuse: @Sendable (CallPeer, CallSignal) async -> Void
   private let routing: (any CallDeviceRouting)?
   private let groupRing: @Sendable (GroupRingDelivery) async -> Void
 
-  /// `inGroupCall` is true while a group call is in progress: a one-to-one offer meanwhile is
-  /// answered `busy` through `refuse` and never rings.
+  /// `inGroupCall` is true while a group call is in progress: a one-to-one offer meanwhile never
+  /// rings.
   public init(
     resolver: any CallPeerResolver, target: any CallInboxTarget,
     inGroupCall: @escaping @Sendable () async -> Bool = { false },
-    refuse: @escaping @Sendable (CallPeer, CallSignal) async -> Void = { _, _ in },
     routing: (any CallDeviceRouting)? = nil,
     groupRing: @escaping @Sendable (GroupRingDelivery) async -> Void = { _ in }
   ) {
@@ -66,7 +67,6 @@ public struct CallInbox: Sendable {
     self.resolver = resolver
     self.target = target
     self.inGroupCall = inGroupCall
-    self.refuse = refuse
   }
 
   public func receive(_ delivery: CallLaneDelivery) async {
@@ -90,11 +90,8 @@ public struct CallInbox: Sendable {
     if let routing, await !routing.admit(signal, from: message.from, peer: peer) { return }
     switch signal.payload {
     case .offer:
-      if await inGroupCall() {
-        await refuse(peer, CallSignal(callId: signal.callId, seq: 1, payload: .end(.busy)))
-        return
-      }
-      await target.offerReceived(peer: peer, signal: signal, ageMs: delivery.ageMs)
+      await target.offerReceived(
+        peer: peer, signal: signal, ageMs: delivery.ageMs, inGroupCall: await inGroupCall())
     default:
       await target.signalReceived(peer: peer, signal: signal)
     }

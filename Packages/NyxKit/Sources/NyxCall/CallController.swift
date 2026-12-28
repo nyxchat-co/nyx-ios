@@ -410,7 +410,7 @@ public actor CallController {
 
   /// `handle` inside the gate.
   private func apply(_ event: CallEvent, startWarned: Bool = false) async {
-    if case .offerReceived(let peer, _, _) = event { lastPeer = peer }
+    if case .offerReceived(let peer, _, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
     let wasFetching = machine.state.phase == .fetching
@@ -420,8 +420,12 @@ public actor CallController {
     }
     let effects = machine.handle(event, now: clock.nowMs())
     if wasFetching { reportWait(event) }
+    // The call that was on ended and another one rings, in one step
+    let isReplaced =
+      !wasOver && callBefore != nil && machine.state.phase == .ringing
+      && machine.state.callID != callBefore
     // Glare and a waiting call's answer never pass through the end, so they keep the switch
-    if wasOver, machine.state.phase != .idle, machine.state.phase != .ended {
+    if wasOver || isReplaced, machine.state.phase != .idle, machine.state.phase != .ended {
       microphoneMuted = false
     }
     // The confirmation given with a start belongs to the call that start made, if it made one
@@ -439,10 +443,10 @@ public actor CallController {
       activeDid = peer.ourDid
     }
     // Whatever ended the call, a timer included, takes the person's consent with it
-    if machine.state.phase == .ended {
+    if machine.state.phase == .ended || isReplaced {
       grantRequest?.cancel()
       grantRequest = nil
-      consents.removeAll()
+      if !isReplaced { consents.removeAll() }
       parkedGrant = nil
       if heldAnswer != nil { releaseHeld() }
       ringWarning = .none
@@ -450,6 +454,7 @@ public actor CallController {
     dropStaleConsent()
     await holdMailboxLinks()
     await routeThroughSystem(event)
+    if isReplaced { await closeSystemCall(.remoteEnded) }
     await mirrorToSystem()
     await warnOfAnsweredRing()
     publish()
@@ -684,20 +689,27 @@ public actor CallController {
       }
       if lastPhase != .active, let uuid = systemUUID { await system.reportConnected(uuid: uuid) }
     case .ended:
-      if lastPhase != .ended, let uuid = systemUUID, systemReported, !endedLocally {
-        await system.reportEnded(uuid: uuid, reason: Self.systemReason(state))
-      }
-      systemUUID = nil
-      systemReported = false
-      systemShowsVideo = false
-      filteredBySystem = false
-      endedLocally = false
-      if silentNoticeShown {
-        silentNoticeShown = false
-        await environment.showSilentIncoming(false)
-      }
+      // A report that came after the end is ended by the push that made it
+      await closeSystemCall(lastPhase == .ended ? nil : Self.systemReason(state))
     default:
       break
+    }
+  }
+
+  /// Lets go of the system call of a call that is over, and ends it there for `reason` unless the
+  /// person's own end did.
+  private func closeSystemCall(_ reason: CallSystemEndReason?) async {
+    if let reason, let uuid = systemUUID, systemReported, !endedLocally {
+      await system.reportEnded(uuid: uuid, reason: reason)
+    }
+    systemUUID = nil
+    systemReported = false
+    systemShowsVideo = false
+    filteredBySystem = false
+    endedLocally = false
+    if silentNoticeShown {
+      silentNoticeShown = false
+      await environment.showSilentIncoming(false)
     }
   }
 

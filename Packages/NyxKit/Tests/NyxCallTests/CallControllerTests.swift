@@ -22,6 +22,12 @@ private actor Recorder {
   var outgoing: [UUID] = []
   var ended: [(UUID, CallSystemEndReason)] = []
   var endRequests: [UUID] = []
+  /// The rings and the ends the system was told of, in order.
+  enum SurfaceStep: Equatable {
+    case rang(UUID)
+    case over(UUID)
+  }
+  var surface: [SurfaceStep] = []
   var filed: [CallLogEntry] = []
   var offersCreated = 0
   var notices: [Bool] = []
@@ -36,10 +42,19 @@ private actor Recorder {
   func released(_ names: [String]) { released.append(names) }
   func asked(_ ourDid: String?) { grantsAsked.append(ourDid) }
   func releasedOn(_ ourDid: String?) { releasedFrom.append(ourDid) }
-  func incoming(_ uuid: UUID) { incoming.append(uuid) }
+  func incoming(_ uuid: UUID) {
+    incoming.append(uuid)
+    surface.append(.rang(uuid))
+  }
   func outgoing(_ uuid: UUID) { outgoing.append(uuid) }
-  func ended(_ uuid: UUID, _ reason: CallSystemEndReason) { ended.append((uuid, reason)) }
-  func endRequested(_ uuid: UUID) { endRequests.append(uuid) }
+  func ended(_ uuid: UUID, _ reason: CallSystemEndReason) {
+    ended.append((uuid, reason))
+    surface.append(.over(uuid))
+  }
+  func endRequested(_ uuid: UUID) {
+    endRequests.append(uuid)
+    surface.append(.over(uuid))
+  }
   func filed(_ entry: CallLogEntry) { filed.append(entry) }
   func offerCreated() { offersCreated += 1 }
   func notice(_ shown: Bool) { notices.append(shown) }
@@ -486,6 +501,61 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     try? await Task.sleep(for: .milliseconds(300))
     #expect(await recorder.missed == banners)
+  }
+
+  @Test(
+    "an offer during a group call sends nothing, rings nowhere and is announced unless muted",
+    arguments: [([], 1), (["c1"], 0)] as [(Set<String>, Int)])
+  func offerDuringAGroupCall(muted: Set<String>, banners: Int) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), muted: muted)
+    await controller.handle(.sessionUsable(true))
+    await controller.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100, inGroupCall: true)
+
+    #expect(await eventually { await recorder.filed.map(\.outcome) == [.missed] })
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(await recorder.missed == banners)
+    #expect(await recorder.relayed.isEmpty)
+    #expect(await recorder.incoming.isEmpty)
+  }
+
+  @Test(
+    "a call that takes the place of an ended one rings on the system as a call of its own",
+    arguments: [true, false])
+  func nextCallIsANewSystemCall(hungUpHere: Bool) async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true))
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    let second = CallPeer(
+      conversationID: "c2", ourDid: "did:peer:2.ours2", peerDid: "did:peer:2.second",
+      displayName: "Bo")
+    let secondOffer = CallSignal(
+      callId: "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6f", seq: 1,
+      payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+    await controller.handle(.offerReceived(peer: second, signal: secondOffer, ageMs: 100))
+    await controller.setMuted(true)
+
+    if hungUpHere {
+      await controller.handle(.decline)
+    } else {
+      await controller.handle(
+        .signalReceived(
+          peer: peer, signal: CallSignal(callId: callID, seq: 2, payload: .end(.cancelled))))
+    }
+
+    let state = await controller.state
+    #expect(state.phase == .ringing)
+    #expect(state.peer == second)
+    let rung = await recorder.incoming
+    #expect(rung.count == 2 && rung[0] != rung[1])
+    #expect(await recorder.endRequests == (hungUpHere ? [rung[0]] : []))
+    #expect(await recorder.ended.map(\.0) == (hungUpHere ? [] : [rung[0]]))
+    #expect(await recorder.surface == [.rang(rung[0]), .over(rung[0]), .rang(rung[1])])
+
+    // The next call's microphone is on
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await recorder.microphone.last == false })
   }
 
   @Test(

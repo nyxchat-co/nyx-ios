@@ -128,6 +128,23 @@ struct CallScreenObserveTests {
     task.cancel()
   }
 
+  @Test("a call that rings as the one before it ends shows, unmuted")
+  func nextCallStartsUnmuted() async {
+    var (first, second) = (Self.state(.active), Self.state(.ringing))
+    first.callID = "c1"
+    second.callID = "c2"
+    second.direction = .incoming
+    var muted: [Bool] = []
+    let shown = await Self.visibility(
+      [first, second],
+      afterEach: { model in
+        muted.append(model.isMuted)
+        model.isMuted = true
+      })
+    #expect(shown == [true, true])
+    #expect(muted == [false, false])
+  }
+
   @Test("a CallKit decline after an in-app decline stays hidden")
   func secondSystemDeclineStaysHidden() async {
     let shown = await Self.visibility(

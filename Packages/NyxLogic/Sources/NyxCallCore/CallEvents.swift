@@ -88,8 +88,10 @@ public enum CallEvent: Sendable {
   case relayAcked(token: Int)
   case relayFailed(token: Int, failure: CallFailure, mayBeQueued: Bool)
 
-  // The wire. `offerReceived` carries the call lane's `age_ms`.
-  case offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64)
+  // The wire. `offerReceived` carries the call lane's `age_ms`. An offer during a group call is a
+  // missed one: it never rings, and nothing goes back that would tell its caller of the other call.
+  case offerReceived(
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool = false)
   case signalReceived(peer: CallPeer, signal: CallSignal)
 
   // The media
