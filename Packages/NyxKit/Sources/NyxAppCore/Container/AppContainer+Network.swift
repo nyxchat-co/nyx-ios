@@ -286,9 +286,10 @@ extension AppContainer {
         whistleSession: mailboxMaintenance,
         notificationPermissionPrompter: notificationPermissionRequester,
         issuePayTokens: { [unowned self] in
-          await session().pay.engine.sessionOpened()
-          await session().ringTokenSync.give()
+          // The pay pass may wait for hours for its turn, and what rings a phone does not need it
           session().groupRingKeys.start()
+          await session().ringTokenSync.give()
+          await session().pay.engine.sessionOpened()
         },
         mainSocketWanted: { [unowned self] in await session().mainSocketWantedUseCase() })
     }

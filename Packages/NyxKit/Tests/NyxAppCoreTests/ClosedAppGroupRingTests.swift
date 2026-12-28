@@ -3,6 +3,7 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxNavia
+import NyxPay
 import NyxPersistence
 import NyxProtocol
 import NyxPush
@@ -76,6 +77,47 @@ struct ClosedAppGroupRingTests {
         joined.withLock { $0 } == ["\(firstCall) \(first)", "\(secondCall) \(second)"]
       })
     #expect(await waitUntil { mediator.acked.contains("start-\(secondCall)") })
+    try await end(harness)
+  }
+
+  @Test("a connected session owes the group its ring key while the pay pass is not over")
+  func ringKeyBesideThePayPass() async throws {
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
+    let container = harness.container
+    mediator.serve(container)
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    let session = container.session()
+    _ = session.singles.value("pay") {
+      PayModule(
+        store: PayStore(database: session.database), preferences: container.autoDownloadPreferences,
+        controlClient: container.mediatorControlClient, tor: container.torController,
+        torHttp: container.torHttp, onionHosts: .none, pinnedSession: container.pinnedSession,
+        gate: container.clearnetGate, origin: container.mediatorOrigin, issuerURL: nil,
+        bridges: container.torBridgeStore.current, devices: SilentPayDevices(),
+        chats: PayActiveChats(
+          conversations: session.conversationStore, messages: session.messageStore,
+          members: session.groupMemberStore, devices: session.deviceStore))
+    }
+    try await unlock(harness)
+    _ = try await mediator.authenticate(
+      0,
+      session:
+        #"{"nonce":"n","features":["pay/1","push/1","call/2"],"pay":{"epoch":"2026-12","next_from":"2026-12-25"}}"#
+    )
+
+    let owed = MessageControlOutboxStore(database: session.database)
+    let keysOwed = { try await owed.getAll().filter { $0.kind == "GCALL_RING_KEY" }.count }
+    for _ in 0..<100 where try await keysOwed() != 2 {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    #expect(try await keysOwed() == 2)
+    let key = try #require(
+      try await session.groupRingKeyStore.key(groupId: Self.groupId, did: Self.ourDid))
+    let attributes = try await session.receiveDidAttributesReader.attributesFor(
+      Self.ourDid, request: .changed)
+    #expect(attributes?.groupVerifier == GroupCallRing.verifier(key: key, did: Self.ourDid))
     try await end(harness)
   }
 
@@ -191,6 +233,16 @@ struct ClosedAppGroupRingTests {
   }
 }
 
+/// An account that never says whether this device is its main one, so a pay pass does not end.
+private struct SilentPayDevices: PayDevices {
+  func isMain() async -> Bool {
+    try? await Task.sleep(for: .seconds(3_600))
+    return false
+  }
+  func linked() async -> [String] { [] }
+  func send(to deviceId: String, _ items: [SyncItem]) async {}
+}
+
 /// CallKit's side of the calls the app reports. There is none in a test host, where the real one
 /// resets the app's calls and answers no request.
 private final class QuietProvider: CXProvider {
@@ -265,7 +317,7 @@ private final class ScriptedMediator: MediatorSocketDialer {
   func release() async {}
 
   /// Takes the AUTH on the socket of dial `index`.
-  func authenticate(_ index: Int) async throws -> ScriptedSocket {
+  func authenticate(_ index: Int, session: String = "null") async throws -> ScriptedSocket {
     try #require(await waitUntil { self.sockets.withLock { $0.count > index } }, "no dial")
     let socket = sockets.withLock { $0[index] }
     let auths = {
@@ -280,7 +332,8 @@ private final class ScriptedMediator: MediatorSocketDialer {
       frame,
       to: message(
         "auth-ack-\(index)", type: MediatorPlaintext.typeAck,
-        body: #"{"ids":["\#(auths()[index].optString("id"))"]}"#, from: Self.mediatorDid,
+        body: #"{"ids":["\#(auths()[index].optString("id"))"],"session":\#(session)}"#,
+        from: Self.mediatorDid,
         to: Self.socketDid))
     socket.emit(.text(frame))
     return socket
