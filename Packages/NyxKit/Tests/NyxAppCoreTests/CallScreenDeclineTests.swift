@@ -1,5 +1,7 @@
 import NyxCallProtocol
 import NyxDomain
+import NyxTestSupport
+import SwiftUI
 import Testing
 
 @testable import NyxAppCore
@@ -164,6 +166,34 @@ struct CallScreenObserveTests {
     state.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
     _ = await Self.visibility(
       [state], afterEach: { #expect(($0.secondCaller != nil) == shows) })
+  }
+
+  @Test(
+    "Hang up and the answer handle stay on a small screen beside a second caller, whatever the text size",
+    arguments: [CallPhase.active, .ringing], [DynamicTypeSize.large, .accessibility5])
+  func controlsBesideASecondCaller(phase: CallPhase, textSize: DynamicTypeSize) async {
+    let phone = CGSize(width: 375, height: 667)
+    func lowestRows(of state: CallState) async -> Int {
+      var rows = 0
+      _ = await Self.visibility(
+        [state],
+        afterEach: { model in
+          let screen = CallScreen(model: model, pin: { AnyView(EmptyView()) })
+            .environment(\.dynamicTypeSize, textSize)
+          let colour: UInt32 = phase == .active ? 0xE22B1F : 0x84D25D
+          let snapshot = ViewSnapshot(screen, size: phone)
+          rows = (400..<667).count {
+            snapshot.count(near: colour, in: CGRect(x: 0, y: $0, width: 375, height: 1)) > 0
+          }
+        })
+      return rows
+    }
+    var state = Self.state(phase)
+    state.isNamed = true
+    state.direction = .incoming
+    state.peer = Self.peer
+    state.waiting = WaitingCall(callID: "c3", peer: Self.peer, media: [.audio])
+    #expect(await lowestRows(of: state) >= 60)
   }
 
   @Test("a CallKit decline after an in-app decline stays hidden")
