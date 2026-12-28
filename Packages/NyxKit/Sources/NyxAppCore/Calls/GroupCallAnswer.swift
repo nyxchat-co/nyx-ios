@@ -41,6 +41,8 @@ actor GroupCallAnswer {
     /// Whether the call's media would leave Tor at the level the device has now.
     let leavesTor: @Sendable () -> Bool
     let isAppActive: @Sendable () async -> Bool
+    /// False while Nyx is closed or behind another app.
+    var isOnScreen: @Sendable () async -> Bool = { true }
     /// Posts or withdraws the "Open Nyx to confirm this call" notice.
     let showConfirmNeeded: @Sendable (Bool) async -> Void
     /// Keeps the session open while a join runs; a held answer needs no session until the app is
@@ -69,6 +71,8 @@ actor GroupCallAnswer {
     var stage = Stage.joining
     /// The person hung up while the join ran.
     var isOver = false
+    /// The person answered with Nyx off the screen.
+    var isFromOutside = false
   }
 
   /// Longer than the 30 s of a one-to-one call, whose caller waits, and still short: the call shows
@@ -84,6 +88,8 @@ actor GroupCallAnswer {
   private var backgroundTime: Int?
   /// When each answer that was given up stopped waiting.
   private var givenUp: [String: Int64] = [:]
+  /// The last call that was joined from an answer given with Nyx off the screen.
+  private var joinedFromOutside: String?
   private var observers: [UUID: AsyncStream<AnsweredGroupRing?>.Continuation] = [:]
 
   init(ports: Ports) {
@@ -115,6 +121,7 @@ actor GroupCallAnswer {
   func waits(callId: String, system: UUID, isWarned: Bool) async {
     guard current == nil else { return }
     current = Answer(callId: callId, system: system, stage: .waiting(isWarned: isWarned))
+    await noteWhereAnswered(callId)
     await showIfConfirmNeeded()
   }
 
@@ -129,20 +136,32 @@ actor GroupCallAnswer {
   /// the join ends, which may ask for the microphone.
   func answered(callId: String, system: UUID?) async {
     var isWarned = false
+    var isFromOutside: Bool?
     if case .waiting(let warned) = current?.stage, current?.system == system {
       if asks { return await hold() }
       isWarned = warned
+      isFromOutside = current?.isFromOutside
     } else if current != nil {
       if let system { await ports.end(system, .failed) }
       return
     }
-    current = Answer(callId: callId, system: system)
+    current = Answer(
+      callId: callId, system: system, isFromOutside: isFromOutside ?? false)
     ports.holdSession(true)
     Task {
+      if isFromOutside == nil { await noteWhereAnswered(callId) }
       await join(warned: isWarned)
       ports.holdSession(false)
     }
   }
+
+  private func noteWhereAnswered(_ callId: String) async {
+    let isOutside = await !ports.isOnScreen()
+    if current?.callId == callId { current?.isFromOutside = isOutside }
+  }
+
+  /// Whether `callId` was joined from its ring, answered with Nyx off the screen.
+  func wasJoinedFromOutside(_ callId: String) -> Bool { joinedFromOutside == callId }
 
   /// The person accepted the IP question that was shown for `callId`, and for no other call.
   func confirm(callId: String) async {
@@ -252,6 +271,9 @@ actor GroupCallAnswer {
     if entry == .needsIpWarning { asks = await ports.isLive(answer.callId) }
     if asks, current?.isOver == false { return await hold() }
     let isOver = current?.isOver == true
+    if case .started = entry, !isOver, current?.isFromOutside == true {
+      joinedFromOutside = answer.callId
+    }
     current = nil
     if isOver { return }
     switch entry {

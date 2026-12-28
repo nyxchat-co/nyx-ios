@@ -76,6 +76,9 @@ extension AppContainer {
           },
           leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
           isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+          isOnScreen: {
+            await MainActor.run { UIApplication.shared.applicationState != .background }
+          },
           showConfirmNeeded: {
             await CallConfirmNotice.show($0, title: L10n.string(.callConfirmNeeded))
           },
