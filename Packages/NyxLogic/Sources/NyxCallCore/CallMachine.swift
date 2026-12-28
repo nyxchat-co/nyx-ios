@@ -75,6 +75,8 @@ public struct CallMachine: Sendable {
   /// The PIN step began with a tap on Answer, so a correct PIN answers the call
   /// (`docs/protocols/calls.md`, "On the device").
   private var answerOnPin = false
+  /// The person answered and then entered the PIN.
+  public private(set) var isAnsweredAtPin = false
   /// The app was in front for the PIN of an answered ring, so the ring lasts as long as its caller's.
   private var wasInFrontForPin = false
   private var remoteSeqs: [Int64] = []
@@ -306,6 +308,7 @@ public struct CallMachine: Sendable {
   private mutating func pinSucceeded(_ fx: inout [CallEffect]) {
     guard state.phase == .unlocking else { return }
     sessionUsable = true
+    isAnsweredAtPin = true
     flushDeferredStore(&fx)
     if held != nil {
       state.phase = .ringing
@@ -1359,6 +1362,7 @@ public struct CallMachine: Sendable {
 
   private mutating func clearCallContext() {
     answerOnPin = false
+    isAnsweredAtPin = false
     wasInFrontForPin = false
     sentSeq = 0
     localRev = 1

@@ -112,9 +112,13 @@ private struct AppRootContent: View {
         calls: shell.container.callsService,
         microphone: { [microphone = shell.container.callMicrophone] in await microphone.allows() },
         isOnScreen: { UIApplication.shared.applicationState != .background },
+        isInFront: { [session = shell.container.authenticationStateManager] in
+          UIApplication.shared.applicationState == .active && !session.isLocked
+        },
         onNeedsSubscription: {
           shell.container.openPaywall(.call)
-        }))
+        },
+        onReturn: { chat in Task { await shell.openChat(afterCallWith: chat) } }))
     _groupCall = State(
       initialValue: GroupCallScreenModel(
         calls: shell.container.groupCallsService,

@@ -140,8 +140,8 @@ extension AppContainer {
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
-          waits: { [answer = groupCallAnswer] callId, uuid, isWarned in
-            await answer.waits(callId: callId, system: uuid, isWarned: isWarned)
+          waits: { [answer = groupCallAnswer] callId, uuid, isWarned, atPin in
+            await answer.waits(callId: callId, system: uuid, isWarned: isWarned, atPin: atPin)
           },
           waitIsOver: { [answer = groupCallAnswer] in await answer.waitIsOver(system: $0) },
           answered: { [answer = groupCallAnswer] callId, uuid in
