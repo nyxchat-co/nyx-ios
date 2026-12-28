@@ -337,11 +337,32 @@ final class PushRegistrarTests {
     #expect(control.sent.first.flatMap(sentKey) == keystore.keys[.b])
     #expect(keystore.keys[.a] == nil)
 
-    // And nothing is sent on the connections after it
+    // And nothing more is sent on this connection
     control.clearSent()
     try await registrar.syncOnConnection()
     await registrar.setVoipToken("voip-token")
     #expect(control.sent.isEmpty)
+  }
+
+  @Test("should register rings again once on each connection, under the key they have")
+  func ringsOnceAConnection() async throws {
+    // Given - both registered today
+    let registrar = registrar()
+    try await registrar.syncOnConnection()
+    await registrar.setVoipToken("voip-token")
+    let key = try #require(keystore.keys[.a])
+    control.clearSent()
+
+    // When - a new connection, where the first try is refused
+    control.reconnect()
+    control.enqueue(.nacked(code: .rateLimited, retryAfterSeconds: 60))
+    for _ in 0..<3 { try await registrar.syncOnConnection() }
+    await registrar.setVoipToken("voip-token")
+
+    // Then
+    #expect(control.sent.map { $0.member("platform") } == ["apns-voip", "apns-voip"])
+    #expect(control.sent.map(sentKey) == [key, key])
+    #expect(keystore.keys[.a] == key)
   }
 
   @Test("should refresh when the clock went back before the registration day")

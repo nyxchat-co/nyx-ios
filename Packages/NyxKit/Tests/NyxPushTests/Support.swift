@@ -58,6 +58,7 @@ final class FakePushControl: PushControl {
   private struct State: Sendable {
     var listsPush = true
     var listsApns = true
+    var connection = 1
     var sent: [SentFrame] = []
     var answers: [ControlResult] = []
     var pending: TestGate?
@@ -117,6 +118,11 @@ final class FakePushControl: PushControl {
   func listsPush() -> Bool { listsPushFeature }
 
   func listsApns() -> Bool { listsApnsFeature }
+
+  func connectionID() -> Int? { state.withLock { $0.connection } }
+
+  /// The socket went, and a new one authenticated.
+  func reconnect() { state.withLock { $0.connection += 1 } }
 
   func send(_ type: String, members: JSONObject, id: String) async throws -> ControlResult {
     let frame = SentFrame(type: type, members: members, id: id)
