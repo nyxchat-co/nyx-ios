@@ -729,6 +729,10 @@ public final class SessionContainer: Sendable {
           try? await groupRingKeyStore.key(groupId: $0, did: $1)
         },
         ring: { [unowned app] in await app.callSignaling.ringGroup($0, ttlS: $1) },
+        laterCall: { [groupCallStore] groupId, callId, sinceMs in
+          ((try? await groupCallStore.live(groupId: groupId)) ?? [])
+            .contains { $0.callId != callId && $0.startedAt >= sinceMs }
+        },
         cancel: { [unowned app] in await app.callSignaling.cancelGroupRing($0) },
         nowMs: { [clock = app.systemClock] in clock.currentTimeMillis }))
     return ControlOutboxRepositoryImpl.GroupStartRings(
@@ -744,12 +748,16 @@ public final class SessionContainer: Sendable {
       ended: { [holdSession = app.holdSession] callId in
         // Before the call gives its own hold back: a cancel is packed with the session open
         holdSession(true)
+        let cancelled = AsyncOneShot<Void>()
         Task {
-          await withBackgroundTime(named: "nyx-group-ring") {
-            _ = try? await withTimeoutOrNil(
-              .milliseconds(GroupCallLimits.endHoldMs), clock: ContinuousClock()
-            ) { await ringer.ended(callId) }
-          }
+          await withBackgroundTime(named: "nyx-group-ring") { await ringer.ended(callId) }
+          cancelled.complete(())
+        }
+        // A cancel that waits for a connection goes on without the hold
+        Task {
+          _ = try? await withTimeoutOrNil(
+            .milliseconds(GroupCallLimits.endHoldMs), clock: ContinuousClock()
+          ) { try await cancelled.value() }
           holdSession(false)
         }
       })

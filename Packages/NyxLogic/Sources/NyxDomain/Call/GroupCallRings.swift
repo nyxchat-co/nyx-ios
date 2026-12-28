@@ -5,7 +5,7 @@ import Foundation
 /// of at most `GroupCallLimits.ringMaxMembers`, for a start queued at most
 /// `GroupCallLimits.ringMaxAgeMs` ago and a call still live here, never on a device of our own, only
 /// with a ring key the member handed us, and only for what is left of the 45 s. A call that ends
-/// while its rings last cancels them.
+/// while its rings last cancels them, again and again while no answer comes.
 ///
 /// Each ring and each cancel leaves after a wait of its own, so the members' phones are not woken
 /// at one moment, which would show the push service that they belong together.
@@ -36,7 +36,11 @@ public actor GroupStartRinger {
     let ringKey: @Sendable (_ groupId: String, _ member: String) async -> Data?
     /// Sends the ring for so many seconds, and tells whether the mediator took it.
     let ring: @Sendable (Ring, _ ttlS: Int64) async -> Bool
-    let cancel: @Sendable (Ring) async -> Void
+    /// Whether a call of the group other than `callId`, still open, reached this phone at `sinceMs`
+    /// or later.
+    let laterCall: @Sendable (_ groupId: String, _ callId: String, _ sinceMs: Int64) async -> Bool
+    /// Sends the cancel of a ring, and tells whether the mediator answered it, with whatever answer.
+    let cancel: @Sendable (Ring) async -> Bool
     let nowMs: @Sendable () -> Int64
     let spreadMs: @Sendable () -> Int64
     let sleep: @Sendable (_ ms: Int64) async -> Void
@@ -47,7 +51,8 @@ public actor GroupStartRinger {
       isLive: @escaping @Sendable (String) async -> Bool,
       ringKey: @escaping @Sendable (String, String) async -> Data?,
       ring: @escaping @Sendable (Ring, Int64) async -> Bool,
-      cancel: @escaping @Sendable (Ring) async -> Void,
+      laterCall: @escaping @Sendable (String, String, Int64) async -> Bool,
+      cancel: @escaping @Sendable (Ring) async -> Bool,
       nowMs: @escaping @Sendable () -> Int64,
       spreadMs: @escaping @Sendable () -> Int64 = { Int64.random(in: 0...spreadMaxMs) },
       sleep: @escaping @Sendable (Int64) async -> Void = {
@@ -59,6 +64,7 @@ public actor GroupStartRinger {
       self.isLive = isLive
       self.ringKey = ringKey
       self.ring = ring
+      self.laterCall = laterCall
       self.cancel = cancel
       self.nowMs = nowMs
       self.spreadMs = spreadMs
@@ -67,6 +73,7 @@ public actor GroupStartRinger {
   }
 
   public static let spreadMaxMs: Int64 = 3_000
+  private static let cancelRetryMs: Int64 = 2_000
 
   private let ports: Ports
   /// The rings the mediator took, by call, with the time each start was queued.
@@ -118,7 +125,14 @@ public actor GroupStartRinger {
         let wait = ports.spreadMs()
         group.addTask { [ports] in
           await ports.sleep(wait)
-          if ports.nowMs() - queuedAt <= GroupCallLimits.ringMaxAgeMs { await ports.cancel(ring) }
+          // The mediator holds one ring for each token, whoever sent it, so a cancel sent once the
+          // group has a later call would end the ring of that one
+          while ports.nowMs() - queuedAt <= GroupCallLimits.ringMaxAgeMs,
+            await !ports.laterCall(ring.groupId, ring.callId, queuedAt)
+          {
+            if await ports.cancel(ring) { return }
+            await ports.sleep(Self.cancelRetryMs)
+          }
         }
       }
     }

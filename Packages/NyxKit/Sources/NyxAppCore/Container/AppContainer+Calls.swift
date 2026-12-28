@@ -307,6 +307,7 @@ extension AppContainer {
             }
             await controller.loadSeen()
             try? await session().callStore.prune()
+            await groupCallManager.expireCalls()
           }
         }
       }

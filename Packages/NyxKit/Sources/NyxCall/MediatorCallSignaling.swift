@@ -293,13 +293,21 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     }
   }
 
-  /// Ends `ring` on a phone that was woken and has not read it. One attempt.
-  public func cancelGroupRing(_ ring: GroupStartRinger.Ring) async {
+  /// Ends `ring` on a phone that was woken and has not read it.
+  ///
+  /// - Returns: false when no connection took it or no answer came, so it is worth another attempt.
+  public func cancelGroupRing(_ ring: GroupStartRinger.Ring) async -> Bool {
     guard
       let members = await groupRelay(.cancel, ring, ttlS: GroupCallRing.cancelTtlSeconds)
-    else { return }
-    _ = try? await client.request(
+    else { return true }
+    switch try? await client.request(
       CallRelay.typeRelay, requires: [.call], members: members, id: newID())
+    {
+    case .timedOut, .connectionLost, .nacked(.staleSession, _), .notSent(.notConnected),
+      .notSent(.noSession), .notSent(.connectionChanged), .notSent(.socketRefused):
+      return false
+    default: return true
+    }
   }
 
   private func groupRelay(

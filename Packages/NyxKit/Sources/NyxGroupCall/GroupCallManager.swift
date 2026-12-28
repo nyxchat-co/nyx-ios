@@ -400,6 +400,13 @@ public actor GroupCallManager {
     await hangUp()
   }
 
+  /// Ends the calls whose room is gone, which nobody may have told us of. A call that is on goes on.
+  public func expireCalls() async {
+    guard !isInCall else { return }
+    let now = nowMs()
+    try? await store.expire(startedBefore: now - GroupCallLimits.roomLifetimeMs, at: now)
+  }
+
   /// Whether this device is in `callId` now.
   public func isIn(callId: String) -> Bool { isInCall && current?.call.callId == callId }
 

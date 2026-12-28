@@ -117,6 +117,9 @@ ANDROID_ONLY_KEYS = {
     # The start-with-the-phone notice of some Android makers.
     "auto_launch_title",
     "auto_launch_message",
+    # The notice of an Android maker whose lock screen hides the ring.
+    "lock_screen_calls_hidden_title",
+    "lock_screen_calls_hidden_message",
     # The first PIN after the Android update that renews the biometric key.
     "login_pin_first",
 }

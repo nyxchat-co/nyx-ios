@@ -32,7 +32,8 @@ struct GroupCallRingsTests {
         ring: { ring, ttlS in
           rung.withLock { $0.append("\(ring.member) \(ttlS)") }
           return true
-        }, cancel: { _ in }, nowMs: { Self.now }, spreadMs: { 0 }, sleep: { _ in }))
+        }, laterCall: { _, _, _ in false }, cancel: { _ in true }, nowMs: { Self.now },
+        spreadMs: { 0 }, sleep: { _ in }))
     for recipient in recipients {
       await ringer.started(
         groupId: Self.groupId, callId: Self.callId, ourRoot: Self.ours, recipient: recipient,
@@ -60,6 +61,10 @@ struct GroupCallRingsTests {
     let testDescription: String
     let atMs: Int64
     var ringTakesMs: Int64 = 0
+    /// When another call of the group that is still open reached this phone.
+    var otherAtMs: Int64?
+    /// How many cancels get no answer.
+    var unanswered = 0
     let sent: [String]
   }
 
@@ -77,6 +82,21 @@ struct GroupCallRingsTests {
       Ending(
         testDescription: "ended while the first was on its way", atMs: 1_500, ringTakesMs: 2_000,
         sent: ["ring for 44 s a 3", "cancel a 3"]),
+      Ending(
+        testDescription: "ended, with an older call of the group still open", atMs: 10_000,
+        otherAtMs: -60_000, sent: both + ["cancel a 10", "cancel b 12"]),
+      Ending(
+        testDescription: "ended, and a later call of the group began", atMs: 10_000,
+        otherAtMs: 5_000, sent: both),
+      Ending(
+        testDescription: "ended with no connection for a while", atMs: 10_000, unanswered: 3,
+        sent: both + ["cancel a 10", "cancel a 12", "cancel b 12", "cancel a 14", "cancel b 14"]),
+      Ending(
+        testDescription: "a later call began while the cancel waited for a connection",
+        atMs: 10_000, otherAtMs: 11_000, unanswered: 1, sent: both + ["cancel a 10"]),
+      Ending(
+        testDescription: "no connection until the rings are over", atMs: 41_500, unanswered: 9,
+        sent: both + ["cancel a 41", "cancel a 43", "cancel b 43"]),
     ]
   }()
 
@@ -87,6 +107,7 @@ struct GroupCallRingsTests {
   func endedRings(row: Ending) async {
     let clock = TestClock()
     let sent = OSAllocatedUnfairLock(initialState: [String]())
+    let unanswered = OSAllocatedUnfairLock(initialState: row.unanswered)
     let waits = OSAllocatedUnfairLock<[Int64]>(initialState: [1_000, 3_000, 0, 2_000])
     let passed: @Sendable () -> Int64 = { clock.now.offset.wholeMilliseconds }
     let sleep: @Sendable (Int64) async -> Void = { try? await clock.sleep(for: .milliseconds($0)) }
@@ -99,7 +120,16 @@ struct GroupCallRingsTests {
           sent.withLock { $0.append("ring for \(ttlS) s \(ring.member) \(passed() / 1_000)") }
           return true
         },
-        cancel: { ring in sent.withLock { $0.append("cancel \(ring.member) \(passed() / 1_000)") }
+        laterCall: { _, _, sinceMs in
+          guard let at = row.otherAtMs, at <= passed() else { return false }
+          return Self.now + at >= sinceMs
+        },
+        cancel: { ring in
+          sent.withLock { $0.append("cancel \(ring.member) \(passed() / 1_000)") }
+          return unanswered.withLock { left in
+            left -= 1
+            return left < 0
+          }
         },
         nowMs: { Self.now + passed() }, spreadMs: { waits.withLock { $0.removeFirst() } },
         sleep: sleep))
@@ -128,7 +158,8 @@ struct GroupCallRingsTests {
     await run(60_000)
     for task in tasks { await task.value }
 
-    #expect(sent.withLock { $0 } == row.sent)
+    // Two that leave at one moment have no order
+    #expect(sent.withLock { $0 }.sorted() == row.sent.sorted())
   }
 
   private static func call(
