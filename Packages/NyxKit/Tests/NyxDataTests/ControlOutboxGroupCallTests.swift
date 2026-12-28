@@ -246,7 +246,7 @@ struct ControlOutboxGroupCallTests {
     #expect(body.n == Self.now)
   }
 
-  @Test("a member's new key has ours go to that member once more, and the same key again does not")
+  @Test("a member's first key has ours go to that member once more, and no later one does")
   func memberKeyIsAnswered() async throws {
     let keys = GroupRingKeyStore(database: db.database)
     repository.setGroupRingKeys(keys)
@@ -262,14 +262,13 @@ struct ControlOutboxGroupCallTests {
     var sent: [Int] = []
     for n: Int64 in [5, 5, 4, 6, 6] {
       let body = GroupRingKeyBody(groupId: "g1", key: Data(repeating: 2, count: 32), n: n)
-      let taken = try await ringKeys.applyRingKey(body, from: Self.ana)
-      let owes = { (try? await owed.contains("GCALL_RING_KEY|\(Self.ana)")) == true }
-      for _ in 0..<200 where await owes() != taken { try await Task.sleep(for: .milliseconds(10)) }
+      _ = try await ringKeys.applyRingKey(body, from: Self.ana)
+      await ringKeys.reconcile("g1")
       _ = try await repository.releaseBehind(Self.ana)
       sent.append(wire.sent.filter { $0.to == Self.ana }.count)
     }
 
-    #expect(sent == [2, 2, 2, 3, 3])
+    #expect(sent == [2, 2, 2, 2, 2])
     #expect(wire.sent.allSatisfy { $0.to == Self.ana })
     #expect(advertised.withLock { $0 } == ["g1"])
   }
