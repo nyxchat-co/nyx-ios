@@ -190,6 +190,9 @@ public struct ContinuousCallClock: CallClock {
 public protocol CallEnvironment: Sendable {
   /// Asks for the PIN in the call screen; true once the session is usable.
   func requestPin() async -> Bool
+  /// Whether an answered ring waits for the PIN or its call, so the route to the mediator may get
+  /// ready. No request goes out for it.
+  func wantRoute(_ wanted: Bool) async
   /// Dials the mediator when the socket is down and drains the call lane.
   func dialAndDrain() async
   /// The redial after a ring wake with a usable session and no offer.
@@ -209,6 +212,7 @@ public protocol CallEnvironment: Sendable {
 }
 
 extension CallEnvironment {
+  public func wantRoute(_ wanted: Bool) async {}
   public func showConfirmNeeded(_ shown: Bool) async {}
   public func ringFinished(id: String) async {}
 }

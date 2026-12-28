@@ -77,6 +77,8 @@ public actor CallController {
   /// takes the ring over.
   private enum RingWarning { case none, open, accepted }
   private var ringWarning = RingWarning.none
+  /// What the environment was last told of `machine.wantsRoute`.
+  private var routeWanted = false
   /// The grant request of an incoming call that waits for the warning to be accepted: nothing
   /// reaches the call server before.
   private var parkedGrant: (token: Int, ourDid: String, callID: String)?
@@ -411,7 +413,13 @@ public actor CallController {
     if case .offerReceived(let peer, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
+    let wasFetching = machine.state.phase == .fetching
+    switch event {
+    case .accept, .answerTapped, .pinSucceeded: machine.dialsOverTor = await leavesTor()
+    default: break
+    }
     let effects = machine.handle(event, now: clock.nowMs())
+    if wasFetching { reportWait(event) }
     // Glare and a waiting call's answer never pass through the end, so they keep the switch
     if wasOver, machine.state.phase != .idle, machine.state.phase != .ended {
       microphoneMuted = false
@@ -445,8 +453,26 @@ public actor CallController {
     await mirrorToSystem()
     await warnOfAnsweredRing()
     publish()
+    if routeWanted != machine.wantsRoute {
+      routeWanted.toggle()
+      await environment.wantRoute(routeWanted)
+    }
     for effect in effects { run(effect) }
     releaseMailboxLinks()
+  }
+
+  /// Marks in the diagnostic log how far the fetch of an answered ring has come.
+  private func reportWait(_ event: CallEvent) {
+    let outcome: Int
+    if case .socketAuthenticated = event {
+      outcome = DiagRingWait.connected
+    } else if machine.state.phase == .idle || machine.state.callID != nil {
+      // A group call that takes the ring leaves nothing on
+      outcome = DiagRingWait.read
+    } else {
+      return
+    }
+    Diag.event(.callSetup, (.outcome, outcome), (.ice, 0))
   }
 
   /// The mailbox DIDs of the running call and of the waiting ring: the links they need.

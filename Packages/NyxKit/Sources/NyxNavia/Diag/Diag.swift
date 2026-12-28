@@ -17,8 +17,18 @@ public enum DiagRoute {
   public static let main = 3
 }
 
+/// The `outcome` of `call.setup` for the wait of an answered push ring, so the log shows where its
+/// time went, with nyx-android's numbers. Those below 7 are a one-to-one call's media.
+public enum DiagRingWait {
+  /// The call that rang was read: an offer or the start of a group call.
+  public static let read = 7
+
+  /// The mediator took the connection.
+  public static let connected = 15
+}
+
 /// The `outcome` of `call.setup` for one failed try to get into a group call's room, with
-/// nyx-android's numbers. Those below 8 are a one-to-one call's.
+/// nyx-android's numbers. 15 is taken (`DiagRingWait`).
 public enum DiagGroupJoin {
   /// The connection failed before any answer.
   public static let noAnswer = 8

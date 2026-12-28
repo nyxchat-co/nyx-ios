@@ -868,6 +868,20 @@ struct CallMachineTests {
     #expect(rig.phase == .accepting)
   }
 
+  @Test(
+    "an answered ring waits longer for the connection over Tor, and as long as ever for its call",
+    arguments: [(false, 15_000), (true, 30_000)] as [(Bool, Int64)])
+  func fetchingWaits(overTor: Bool, wait: Int64) {
+    var rig = Rig(usable: false)
+    rig.machine.dialsOverTor = overTor
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    rig.send(.accept(media: [.audio]))
+
+    #expect(rig.send(.pinSucceeded).contains(.startTimer(.fetching, afterMs: wait)))
+    #expect(
+      rig.send(.socketAuthenticated).contains(.startTimer(.fetching, afterMs: 15_000)))
+  }
+
   @Test("CallKit's Answer on a named ring accepts with audio only")
   func systemAnswerOnNamedRing() {
     var rig = Rig(usable: true)
