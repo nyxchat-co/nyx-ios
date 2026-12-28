@@ -28,7 +28,7 @@ public final class CallScreenModel {
   public private(set) var remoteVideoLive = false
   /// True while the PIN is asked for to answer the waiting call.
   public private(set) var isWaitingPinPending = false
-  private var hideTask: Task<Void, Never>?
+  private(set) var hideTask: Task<Void, Never>?
   /// The user declined with this screen's own button, so the ended screen is the answer to the tap.
   private var declinedHere = false
   /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
@@ -48,6 +48,8 @@ public final class CallScreenModel {
   private let isOnScreen: @MainActor () -> Bool
   /// Whether the app is in front and unlocked.
   private let isInFront: @MainActor () -> Bool
+  /// The wait before an ended call goes from the screen.
+  private let endedShown: @MainActor () async -> Void
   /// The ended screen went, and the person came to the call in this chat from outside the app.
   private let onReturn: @MainActor (_ conversationID: String) -> Void
 
@@ -55,6 +57,9 @@ public final class CallScreenModel {
     calls: any CallsFacade, microphone: @escaping @MainActor () async -> Bool = { true },
     isOnScreen: @escaping @MainActor () -> Bool = { true },
     isInFront: @escaping @MainActor () -> Bool = { true },
+    endedShown: @escaping @MainActor () async -> Void = {
+      try? await Task.sleep(for: .seconds(2))
+    },
     onNeedsSubscription: @escaping @MainActor () -> Void = {},
     onReturn: @escaping @MainActor (_ conversationID: String) -> Void = { _ in }
   ) {
@@ -62,6 +67,7 @@ public final class CallScreenModel {
     self.microphone = microphone
     self.isOnScreen = isOnScreen
     self.isInFront = isInFront
+    self.endedShown = endedShown
     self.onReturn = onReturn
     self.onNeedsSubscription = onNeedsSubscription
   }
@@ -78,8 +84,12 @@ public final class CallScreenModel {
         pendingAnswerCallID = next.callID
       }
       followAnswer(next, after: before, isUnseen: beganUnseen)
-      // The camera of a new call is the front one, whatever the last call flipped to
-      if next.callID != state.callID { isFrontCamera = true }
+      // The camera of a new call is the front one and off, whatever it was in the last call. Glare
+      // goes on as the call the person placed
+      if next.callID != state.callID {
+        isFrontCamera = true
+        if ![.preparing, .offered].contains(before) { isCameraOn = false }
+      }
       // The call that waited rings or is answered as a voice call
       if let waiting = state.waiting, next.callID == waiting.callID { isCameraOn = false }
       state = next
@@ -128,9 +138,9 @@ public final class CallScreenModel {
         forgetRing()
         isWaitingPinPending = false
         isVisible = true
-        if next.failure == .needsSubscription { onNeedsSubscription() }
-        hideTask = Task { [weak self] in
-          try? await Task.sleep(for: .seconds(2))
+        if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
+        hideTask = Task { [weak self, endedShown] in
+          await endedShown()
           if !Task.isCancelled { self?.leaveEnded(next) }
         }
       case .preparing:
@@ -162,6 +172,7 @@ public final class CallScreenModel {
   }
 
   private func leaveEnded(_ call: CallState) {
+    endedUnseen = true
     isVisible = false
     returnToChat(after: call)
   }

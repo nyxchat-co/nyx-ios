@@ -38,10 +38,12 @@ public final class GroupCallScreenModel {
   private let answers: GroupCallAnswer?
   private let isOnScreen: @MainActor () -> Bool
   private let isInFront: @MainActor () -> Bool
+  /// The wait before an ended call goes from the screen.
+  private let endedShown: @MainActor () async -> Void
   private let onNeedsSubscription: @MainActor () -> Void
   /// The ended screen of a call in this group went, and the person came to it from outside the app.
   private let onReturn: @MainActor (_ groupId: String) -> Void
-  private var hideTask: Task<Void, Never>?
+  private(set) var hideTask: Task<Void, Never>?
   /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
   private var endedUnseen = false
   private var titleFor: String?
@@ -61,6 +63,9 @@ public final class GroupCallScreenModel {
     answers: GroupCallAnswer? = nil,
     isOnScreen: @escaping @MainActor () -> Bool = { true },
     isInFront: @escaping @MainActor () -> Bool = { true },
+    endedShown: @escaping @MainActor () async -> Void = {
+      try? await Task.sleep(for: .milliseconds(2_500))
+    },
     onNeedsSubscription: @escaping @MainActor () -> Void,
     onReturn: @escaping @MainActor (_ groupId: String) -> Void = { _ in }
   ) {
@@ -72,6 +77,7 @@ public final class GroupCallScreenModel {
     self.answers = answers
     self.isOnScreen = isOnScreen
     self.isInFront = isInFront
+    self.endedShown = endedShown
     self.onNeedsSubscription = onNeedsSubscription
     self.onReturn = onReturn
   }
@@ -84,6 +90,7 @@ public final class GroupCallScreenModel {
       // A call that had ended before this screen watched is not news
       let endedBefore = isFirst && next.phase == .ended
       isFirst = false
+      let before = state.phase
       state = next
       follow(next)
       hideTask?.cancel()
@@ -95,14 +102,15 @@ public final class GroupCallScreenModel {
         endedUnseen = false
         isVisible = true
       case .ended
-      where next.failure != .needsSubscription && (endedUnseen || endedBefore || !isOnScreen()):
+      where endedUnseen
+        || (next.failure != .needsSubscription && (endedBefore || !isOnScreen())):
         endedUnseen = true
         isVisible = false
       case .ended:
         isVisible = true
-        if next.failure == .needsSubscription { onNeedsSubscription() }
-        hideTask = Task { [weak self] in
-          try? await Task.sleep(for: Self.endedShown)
+        if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
+        hideTask = Task { [weak self, endedShown] in
+          await endedShown()
           if !Task.isCancelled { await self?.leaveEnded(next) }
         }
       }
@@ -111,6 +119,7 @@ public final class GroupCallScreenModel {
   }
 
   private func leaveEnded(_ call: GroupCallState) async {
+    endedUnseen = true
     isVisible = false
     guard connectedFor == call.callId, let answers,
       await answers.wasJoinedFromOutside(call.callId)
@@ -250,9 +259,6 @@ public final class GroupCallScreenModel {
     route = CallAudioRoute.current
     externalRoutes = CallAudioRoute.external
   }
-
-  /// How long the end of a call stays on screen.
-  static let endedShown = Duration.milliseconds(2_500)
 
   /// The connection while it is not up, else the time since it connected.
   func status(at now: Date) -> String {

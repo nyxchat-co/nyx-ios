@@ -83,7 +83,8 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   }
 
   public func reportIncomingRead(uuid: UUID, hasVideo: Bool) async {
-    provider.reportCall(with: uuid, updated: Self.update(hasVideo: hasVideo))
+    if hasVideo { return await reportIncomingVideo(uuid: uuid) }
+    provider.reportCall(with: uuid, updated: Self.update(hasVideo: false))
   }
 
   /// The ring of a group call, named `name`; it joins on the loudspeaker like every group call.

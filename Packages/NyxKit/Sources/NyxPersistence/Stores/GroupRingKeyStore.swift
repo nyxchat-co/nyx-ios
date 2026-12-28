@@ -117,10 +117,11 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
-  /// Takes the key of the member DID `did` in `groupId` when `n` is greater than the stored one. The
-  /// DID is then owed ours again, as an app too old to have a key of its own dropped the one it was
-  /// sent. That is a `sent_n` of 0, which no key has: the row still says that the DID may hold ours,
-  /// so ours is made anew when it leaves meanwhile.
+  /// Takes the key of the member DID `did` in `groupId` when `n` is greater than the stored one. With
+  /// its first key the DID is owed ours again, as an app too old to have a key of its own dropped the
+  /// one it was sent. That is a `sent_n` of 0, which no key has: the row still says that the DID may
+  /// hold ours, so ours is made anew when it leaves meanwhile. A later key is answered with nothing:
+  /// the answer would tell the member that this phone is on.
   ///
   /// - Returns: whether it was taken.
   public func acceptPeerKey(groupId: String, did: String, key: Data, n: Int64) async throws -> Bool
@@ -130,7 +131,7 @@ public struct GroupRingKeyStore: Sendable {
         sql: """
           INSERT INTO group_ring_keys (group_id, did, key, n, sent_n) VALUES (?, ?, ?, ?, NULL) \
           ON CONFLICT(group_id, did) DO UPDATE SET key = excluded.key, n = excluded.n, \
-          sent_n = CASE WHEN sent_n IS NULL THEN NULL ELSE 0 END \
+          sent_n = CASE WHEN sent_n IS NOT NULL AND group_ring_keys.n IS NULL THEN 0 ELSE sent_n END \
           WHERE group_ring_keys.n IS NULL OR group_ring_keys.n < excluded.n
           """,
         arguments: [groupId, did, key, n])

@@ -62,8 +62,7 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     held.1?.cancel()
   }
 
-  /// A key that is taken has ours go to `from` once more (`GroupRingKeyStore.acceptPeerKey`). The
-  /// same key again is not taken, so two phones do not go on answering each other.
+  /// The first key of `from` has ours go to it once more (`GroupRingKeyStore.acceptPeerKey`).
   public func applyRingKey(_ body: GroupRingKeyBody, from: String) async throws -> Bool {
     let root = try await devices.rootOf(from)
     guard try await groupMembers.isMember(groupId: body.groupId, groupDid: root) else {

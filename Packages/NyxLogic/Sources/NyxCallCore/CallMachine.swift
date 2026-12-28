@@ -270,12 +270,11 @@ public struct CallMachine: Sendable {
     switch state.phase {
     case .pendingUnlock:
       fx.append(.cancelTimer(.redial))
+      answerOnPin = true
       if sessionUsable {
-        answerOnPin = true
-        startFetching(&fx)
+        answerRing(&fx)
       } else {
         state.phase = .unlocking
-        answerOnPin = true
         fx.append(.requestPin)
       }
     case .ringing where !state.isNamed:
@@ -290,6 +289,15 @@ public struct CallMachine: Sendable {
     default:
       break
     }
+  }
+
+  /// Answers the call the ring holds, or fetches it first.
+  private mutating func answerRing(_ fx: inout [CallEffect]) {
+    guard held != nil else { return startFetching(&fx) }
+    state.phase = .ringing
+    state.isNamed = true
+    applyHeld()
+    answerAfterPin(&fx)
   }
 
   private mutating func startFetching(_ fx: inout [CallEffect]) {
@@ -310,14 +318,7 @@ public struct CallMachine: Sendable {
     sessionUsable = true
     isAnsweredAtPin = true
     flushDeferredStore(&fx)
-    if held != nil {
-      state.phase = .ringing
-      state.isNamed = true
-      applyHeld()
-      answerAfterPin(&fx)
-    } else {
-      startFetching(&fx)
-    }
+    answerRing(&fx)
   }
 
   private mutating func answerAfterPin(_ fx: inout [CallEffect]) {
@@ -530,14 +531,10 @@ public struct CallMachine: Sendable {
       return
     }
     // The session closes: a ringing call drops to the generic ring and keeps its offer in memory;
-    // any other call goes on, shown as generic.
+    // any other call goes on, or shows its end, as generic.
     answerOnPin = false
-    if state.phase == .ringing {
-      state.phase = .pendingUnlock
-      state.isNamed = false
-    } else if state.isNonTerminal {
-      state.isNamed = false
-    }
+    state.isNamed = false
+    if state.phase == .ringing { state.phase = .pendingUnlock }
   }
 
   private mutating func socketAuthenticated(_ fx: inout [CallEffect]) {
@@ -788,7 +785,9 @@ public struct CallMachine: Sendable {
     // A generic ring is the offer's own push
     if !ringsGenerically { expectPush(ageMs: ageMs, now) }
 
-    guard !inGroupCall, ageMs < CallConstants.answerableAgeMs else {
+    // The PIN of an answered ring can take as long as the caller rings
+    let answerableMs = wantsRoute ? CallConstants.ringTimeoutMs : CallConstants.answerableAgeMs
+    guard !inGroupCall, ageMs < answerableMs else {
       missed(heldOffer, now, &fx)
       closeWake(queuedAtMs: now - ageMs, now, &fx)
       return
@@ -815,7 +814,7 @@ public struct CallMachine: Sendable {
       } else {
         ring(heldOffer, now, &fx)
       }
-    case .pendingUnlock:
+    case .pendingUnlock where held == nil:
       // The generic ring gets its offer over a live socket: the ring continues.
       adopt(heldOffer)
       state.phase = .ringing
@@ -826,7 +825,7 @@ public struct CallMachine: Sendable {
     case .fetching:
       adopt(heldOffer)
       state.phase = .ringing
-      state.isNamed = true
+      state.isNamed = sessionUsable
       fx.append(.cancelTimer(.fetching))
       fx.append(
         .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
@@ -850,7 +849,7 @@ public struct CallMachine: Sendable {
       } else {
         waitOn(heldOffer, now, &fx)
       }
-    case .ringing, .accepting:
+    case .pendingUnlock, .ringing, .accepting:
       waitOn(heldOffer, now, &fx)
     }
   }
@@ -987,7 +986,7 @@ public struct CallMachine: Sendable {
     seen[theirs.signal.callId] = false
     store(.markSeen(callID: theirs.signal.callId, ended: false), &fx)
     isPolite = true
-    state.isNamed = true
+    state.isNamed = sessionUsable
     beginAnswer(chosen, &fx)
   }
 

@@ -782,17 +782,17 @@ struct CallMachineTests {
     let second = "b0b1b2b3b4b5b6b7"
     rig.send(.ringWake(deadlineMs: 40_000, id: second), advance: 35_000)
     rig.send(.answerTapped)
-    rig.send(.sessionUsable(true), advance: 15_000)
+    rig.send(.sessionUsable(true), advance: 24_500)
     rig.send(.pinSucceeded)
 
     let old = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 51_000),
+      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_500),
       advance: 500)
     #expect(rig.phase == .fetching)
     #expect(old.contains { Self.isFile($0, .missed) })
     #expect(old.contains(.ringFinished(id: Self.ringId)) == oldCallRang)
 
-    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 16_000))
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 25_500))
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
   }
@@ -802,9 +802,9 @@ struct CallMachineTests {
     var rig = Rig(usable: false)
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
     rig.send(.answerTapped)
-    rig.send(.sessionUsable(true), advance: 50_000)
+    rig.send(.sessionUsable(true), advance: 60_000)
     rig.send(.pinSucceeded)
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 51_000))
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 61_000))
     #expect(rig.phase == .ended)
 
     rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
@@ -929,6 +929,44 @@ struct CallMachineTests {
     let fx = rig.send(.timerFired(.ringDeadline), advance: 60_000)
     #expect(rig.phase == .ended)
     #expect(fx.contains { if case .notifyMissed = $0 { true } else { false } })
+  }
+
+  @Test(
+    "a call its caller still rings for is taken after the PIN of an Answer, and never rings that late",
+    arguments: [(true, 47_000, .accepting), (true, 57_000, .ended), (false, 47_000, .ended)]
+      as [(Bool, Int64, CallPhase)])
+  func callReadLate(answered: Bool, readAfterMs: Int64, phase: CallPhase) {
+    var rig = Rig(usable: !answered)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    if answered {
+      rig.send(.answerTapped)
+      rig.send(.appInFront)
+    }
+    rig.send(.pinSucceeded, advance: readAfterMs)
+
+    // The push came 3 s after its offer
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: readAfterMs + 3_000))
+
+    #expect(rig.phase == phase)
+  }
+
+  @Test("Answer takes the offer a ring kept over a lock, and a second caller waits behind it")
+  func ringThatKeptItsOffer() {
+    var rig = Rig(usable: true)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
+    rig.send(.sessionUsable(false))
+    rig.send(.sessionUsable(true))
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 0))
+    #expect(rig.machine.state.callID == Self.ids[0])
+    #expect(rig.machine.state.waiting?.callID == Self.ids[1])
+
+    let fx = rig.send(.answerTapped)
+
+    #expect(rig.phase == .accepting)
+    #expect(rig.machine.state.isNamed)
+    #expect(Self.token(of: fx) != nil)
   }
 
   @Test("the answer given before the PIN takes a video call without our camera")
@@ -1785,7 +1823,7 @@ struct CallMachineTests {
   }
 
   @Test(
-    "the ended call keeps its peer and its name, also after a push ring resolved its offer and the session closed"
+    "the ended call of an answered push ring keeps its peer, and names it until the session closes"
   )
   func endedKeepsThePeer() {
     var rig = Rig(usable: false)
@@ -1797,11 +1835,12 @@ struct CallMachineTests {
     #expect(rig.phase == .accepting)
 
     rig.send(.hangUp)
+    #expect(rig.machine.state.isNamed)
     rig.send(.sessionUsable(false))
 
     #expect(rig.phase == .ended)
     #expect(rig.machine.state.peer == Self.alice)
-    #expect(rig.machine.state.isNamed)
+    #expect(!rig.machine.state.isNamed)
   }
 
   // MARK: - Screen share

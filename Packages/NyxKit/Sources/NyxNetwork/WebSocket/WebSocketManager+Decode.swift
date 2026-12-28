@@ -17,7 +17,7 @@ extension WebSocketManager {
     let generation = generation ?? stateLock.withLock { $0.connectionGeneration }
     let lane = MediatorEnvelope.lane(frame)
     let charge = inboundBudget.charge(chars: frame.utf16.count)
-    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.answerableAgeMs) {
+    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
       let call = InboundFrame(text: frame, generation: generation, charge: charge, callAgeMs: age)
       if !enqueue(call, on: callFrames) {
         log.error("Inbound queue closed - call frame dropped")
@@ -46,7 +46,7 @@ extension WebSocketManager {
     let generation = stateLock.withLock { $0.connectionGeneration }
     let charge = inboundBudget.charge(chars: frame.utf16.count)
     if origin.isMailbox,
-      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.answerableAgeMs)
+      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs)
     {
       let call = InboundFrame(
         text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: age)
@@ -693,7 +693,7 @@ extension WebSocketManager {
       guard let handler else { return }
       await handler(
         CallLaneDelivery(
-          deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.answerableAgeMs,
+          deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.ringTimeoutMs,
           message: unpacked,
           originDid: frame.origin?.whistleDid))
     case .naviaClosed:

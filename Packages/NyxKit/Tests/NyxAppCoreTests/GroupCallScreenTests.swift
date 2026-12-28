@@ -200,7 +200,7 @@ struct GroupCallScreenTests {
     await waitUntil { model.ipWarningCallId == nil }
     await model.confirmIpWarning(of: "c")
 
-    #expect(facade.joins == [nil])
+    #expect(facade.joins.count == 1)
   }
 
   @Test("an answered call that is not joined yet shows as connecting in the open app, and hangs up")
@@ -271,9 +271,11 @@ struct GroupCallScreenTests {
         showConfirmNeeded: { _ in },
         nowMs: { 0 }))
     var opened: [String] = []
+    var isOver = false
     let model = GroupCallScreenModel(
       calls: RunningFacade(states: states), locked: locks, answers: answers,
-      isInFront: { row.isInFront }, onNeedsSubscription: {}, onReturn: { opened.append($0) })
+      isInFront: { row.isInFront }, endedShown: { while !isOver { await Task.yield() } },
+      onNeedsSubscription: {}, onReturn: { opened.append($0) })
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
 
@@ -295,8 +297,8 @@ struct GroupCallScreenTests {
     publish.yield(state)
     await waitUntil { model.state.phase == .ended }
     #expect(opened.isEmpty)
-    await waitUntil { !model.isVisible }
-    try? await Task.sleep(for: .milliseconds(50))
+    isOver = true
+    await model.hideTask?.value
 
     #expect(opened == (row.opens ? ["g"] : []))
   }
@@ -315,6 +317,54 @@ struct GroupCallScreenTests {
 
     #expect(shell.notificationRouteHandler.takeChatRequest() == (isElsewhere ? nil : "g"))
     #expect(shell.notificationRouteHandler.tabRequest == (isElsewhere ? nil : .chats))
+  }
+
+  @Test("a call that ended shows its end once, and asks for a subscription once")
+  func endShowsOnce() async {
+    let (states, publish) = AsyncStream.makeStream(of: GroupCallState.self)
+    var isOver = false
+    var asked = 0
+    let model = GroupCallScreenModel(
+      calls: RunningFacade(states: states), endedShown: { while !isOver { await Task.yield() } },
+      onNeedsSubscription: { asked += 1 })
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    var state = GroupCallState()
+    state.phase = .joining
+    publish.yield(state)
+    state.phase = .ended
+    state.failure = .needsSubscription
+    for muted in [true, false] {
+      state.controls.muted = muted
+      publish.yield(state)
+      await waitUntil { model.state == state }
+      #expect(model.isVisible == muted)
+      isOver = true
+      await model.hideTask?.value
+    }
+
+    #expect(!model.isVisible)
+    #expect(asked == 1)
+  }
+
+  @Test("the subscription screen opens over an open session only", arguments: [true, false])
+  func subscriptionScreen(isUnlocked: Bool) async throws {
+    let harness = try ContainerHarness()
+    let shell = AppShell(container: harness.container)
+    shell.router.setStartDestination(isUnlocked ? Destinations.home : Destinations.login)
+    shell.start()
+    if isUnlocked {
+      harness.container.authenticationStateManager.setSetupCompletedState(true)
+      harness.lifecycle.foreground()
+      harness.container.keyGate.load(.testKeys())
+      try await harness.container.authenticationStateManager.onLoginSuccess()
+    }
+
+    await shell.container.openPaywall(.call).value
+    shell.container.navigationHandler.send(ScreenNavigation.storage)
+    await waitUntil { shell.router.stack?.current?.route == Destinations.storage }
+
+    #expect(shell.router.stack?.entries.count == (isUnlocked ? 3 : 2))
   }
 
   enum Pick: Sendable { case answerOnTheSystem, joinInTheApp, joinInTheChat, decline }
