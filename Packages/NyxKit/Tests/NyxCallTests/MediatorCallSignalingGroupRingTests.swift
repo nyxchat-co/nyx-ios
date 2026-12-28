@@ -98,4 +98,14 @@ struct MediatorCallSignalingGroupRingTests {
     let answered = await signaling(outcome).cancelGroupRing(ring)
     #expect(answered == [.refused, .taken].contains(outcome))
   }
+
+  @Test(
+    "a ring that went out with no answer counts as taken, so that its cancel follows",
+    arguments: Outcome.allCases)
+  func ringTaken(outcome: Outcome) async {
+    let ring = GroupStartRinger.Ring(
+      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
+    let taken = await signaling(outcome).ringGroup(ring, ttlS: 31)
+    #expect(taken == [.lost, .taken].contains(outcome))
+  }
 }

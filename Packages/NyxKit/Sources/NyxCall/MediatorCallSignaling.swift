@@ -270,7 +270,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// start's own wake still reaches the member. A mailbox DID never rings: its main socket must not
   /// speak for it. The ring goes from the root, as the start did, so the member matches the two.
   ///
-  /// - Returns: whether the mediator took the ring.
+  /// - Returns: whether the mediator took the ring, or may have: an answer can be lost on its way.
   public func ringGroup(_ ring: GroupStartRinger.Ring, ttlS: Int64) async -> Bool {
     guard let members = await groupRelay(.ring, ring, ttlS: ttlS) else { return false }
     var staleRetried = false
@@ -281,7 +281,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
           CallRelay.typeRelay, requires: [.call], members: members, id: newID())
       else { return false }
       switch result {
-      case .acked, .replied, .nacked(.replayed, _): return true
+      case .acked, .replied, .nacked(.replayed, _), .timedOut, .connectionLost: return true
       case .nacked(.staleSession, _) where !staleRetried: staleRetried = true
       case .nacked(.paymentRequired, _) where !paid:
         paid = true
