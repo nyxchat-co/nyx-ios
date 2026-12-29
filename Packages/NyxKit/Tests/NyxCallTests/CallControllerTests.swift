@@ -25,6 +25,7 @@ private actor Recorder {
   var outgoing: [UUID] = []
   var ended: [(UUID, CallSystemEndReason)] = []
   var endRequests: [UUID] = []
+  private(set) var answerRequests = 0
   /// The rings, the starts and the ends the system was told of, in order.
   enum SurfaceStep: Equatable {
     case rang(UUID)
@@ -60,6 +61,7 @@ private actor Recorder {
     ended.append((uuid, reason))
     surface.append(.over(uuid))
   }
+  func answerRequested() { answerRequests += 1 }
   func endRequested(_ uuid: UUID) {
     endRequests.append(uuid)
     surface.append(.over(uuid))
@@ -169,7 +171,11 @@ private final class FakeSystem: CallSystem, @unchecked Sendable {
     await recorder.ended(uuid, reason)
   }
   func reportMuted(uuid: UUID, muted: Bool) async {}
-  func requestAnswer(uuid: UUID) async {}
+  /// CallKit performs every Answer it is asked for, an answered call's too.
+  func requestAnswer(uuid: UUID) async {
+    await recorder.answerRequested()
+    callKit.yield(.answer(uuid))
+  }
   func requestEnd(uuid: UUID) async {
     await recorder.endRequested(uuid)
     if let endGate { for await _ in endGate { break } }
@@ -801,6 +807,26 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await controller.state.phase == .ended)
     #expect(await recorder.endRequests == recorder.incoming)
     #expect(await recorder.ended.isEmpty)
+  }
+
+  @Test("an Answer in the app goes to the system once and does not go round")
+  func answerDoesNotEcho() async {
+    let recorder = Recorder()
+    let system = FakeSystem(recorder: recorder)
+    let controller = makeController(recorder, system: system)
+    let performed = OSAllocatedUnfairLock(initialState: false)
+    await controller.setOtherSystemEvents { _ in performed.withLock { $0 = true } }
+    await controller.bind()
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await recorder.answerRequests == 1)
+
+    // Passed on after the Answer that came back was taken
+    system.callKit.yield(.answer(UUID()))
+    #expect(await eventually { performed.withLock { $0 } })
+    #expect(await recorder.answerRequests == 1)
   }
 
   @Test("answering a muted call that only rang in the app registers it as started here")

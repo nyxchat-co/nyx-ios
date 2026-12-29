@@ -421,8 +421,11 @@ public actor CallController {
     if let parked = parkedGrant, parked.callID != machine.state.callID { parkedGrant = nil }
   }
 
-  /// `handle` inside the gate.
-  private func apply(_ event: CallEvent, startWarned: Bool = false) async {
+  /// `handle` inside the gate. An event that came from CallKit does not go back to it: CallKit
+  /// performs an Answer asked of it every time, and each would bring the next one.
+  private func apply(
+    _ event: CallEvent, startWarned: Bool = false, fromSystem: Bool = false
+  ) async {
     if case .offerReceived(let peer, _, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
@@ -467,7 +470,7 @@ public actor CallController {
     }
     dropStaleConsent()
     await holdMailboxLinks()
-    await routeThroughSystem(event)
+    if !fromSystem { await routeThroughSystem(event) }
     if isReplaced {
       await closeSystemCall(.remoteEnded)
       if answersWaiting { await startOnSystem() }
@@ -645,9 +648,9 @@ public actor CallController {
     guard uuid == systemUUID else { return false }
     if case .end = event {
       systemReported = false
-      await apply(.hangUp)
+      await apply(.hangUp, fromSystem: true)
     } else if await passesMailboxWarning(.accept(media: [.audio]), warned: false) {
-      await apply(.accept(media: [.audio]))
+      await apply(.accept(media: [.audio]), fromSystem: true)
     }
     return true
   }
