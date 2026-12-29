@@ -84,6 +84,15 @@ extension uses it too, else the system's.
   Secure Enclave PIN known-answer vector without Android.
 - `Packages/NyxCore/Tests/Fixtures/PROVENANCE.md` says where each shared fixture comes from.
 
+## Releases
+
+Xcode Cloud archives a tag that starts with `v` and delivers it to TestFlight; the signing stays with Apple, and no key
+is on GitHub. Its scripts are in `ci_scripts/`: `ci_post_clone.sh` installs the pinned Navia build and names the production
+mediator from `Config/Production.xcconfig`, and `ci_post_xcodebuild.sh` stops an archive that `check_archive.sh` refuses.
+The build number is Xcode Cloud's own; it has to stay above the last build in App Store Connect.
+
+`scripts/release/testflight.sh` does the same from a Mac, with an App Store Connect API key.
+
 ## Gates
 
 Run before every pull request, with Navia fetched:

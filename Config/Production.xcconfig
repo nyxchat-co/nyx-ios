@@ -1,0 +1,6 @@
+// The production mediator of the published app. The values are in every build's Info.plist, so they are not
+// secret. ci_scripts/ci_post_clone.sh copies this file to Config/Mediator.xcconfig, where they are explained.
+
+BASE_URL_WEBSOCKET = wss:/$()/mediator.nyxchat.co/ws
+FIXED_MEDIATOR_DID = did:peer:2.Vz6MkfAGRLAXL9ompKL46wPkMcV9ivrpqE61RvnEFXFWqaFvs.Ez6LShPKfP9uGYD62pUFxENLTiZ4c3kcz4uwQ5RWT8rajuXzr.SeyJ0IjoiRElEQ29tbU1lc3NhZ2luZyIsInMiOnsidXJpIjoiaHR0cHM6Ly9tZWRpYXRvci5ueXhjaGF0LmNvIiwiYSI6WyJkaWRjb21tL3YyIl0sInIiOltdfX0
+MEDIATOR_ONION_HOSTS = 3426kdd5v27cc26saxp2pcipam36hlc5w67oiejzda4eixpql2toq5id.onion
