@@ -65,6 +65,8 @@ public final class QrScanViewModel: BaseViewModel {
   private let sendInviteMessageUseCase: SendInviteMessageUseCase
   private let takeInviteCodeUseCase: TakeInviteCodeUseCase
   private let wordCode: WordCode
+  /// The attempts refused for payment, which outlive this view model.
+  private let unpaidCodes: UnpaidCodeStore
   private let generatePairwiseDidUseCase: GeneratePairwiseDidUseCase
   private let getUserProfileUseCase: any NoParamsUseCase<GetUserProfileUseCase.Result>
   private let observeWebSocketConnectionUseCase: any NoParamsSyncUseCase<AsyncStream<Bool>>
@@ -124,6 +126,7 @@ public final class QrScanViewModel: BaseViewModel {
     sendInviteMessageUseCase: SendInviteMessageUseCase,
     takeInviteCodeUseCase: TakeInviteCodeUseCase,
     wordCode: WordCode,
+    unpaidCodes: UnpaidCodeStore,
     generatePairwiseDidUseCase: GeneratePairwiseDidUseCase,
     getUserProfileUseCase: any NoParamsUseCase<GetUserProfileUseCase.Result>,
     observeWebSocketConnectionUseCase: any NoParamsSyncUseCase<AsyncStream<Bool>>,
@@ -158,6 +161,7 @@ public final class QrScanViewModel: BaseViewModel {
     self.sendInviteMessageUseCase = sendInviteMessageUseCase
     self.takeInviteCodeUseCase = takeInviteCodeUseCase
     self.wordCode = wordCode
+    self.unpaidCodes = unpaidCodes
     self.generatePairwiseDidUseCase = generatePairwiseDidUseCase
     self.getUserProfileUseCase = getUserProfileUseCase
     self.observeWebSocketConnectionUseCase = observeWebSocketConnectionUseCase
@@ -486,16 +490,6 @@ public final class QrScanViewModel: BaseViewModel {
 
   // MARK: - A one-time word code
 
-  /// What the attempts at one code keep between retries, in memory only: the claim the mediator
-  /// stores with the slot and the receive DID that claim was made from. A retry with the same
-  /// claim gets the same blob back, so a failure after the take costs nothing; a new claim would
-  /// find the slot gone and burn the code.
-  private struct CodeAttempt {
-    var code: Data
-    var claim: Data
-    let did: String
-  }
-
   /// How long an attempt is kept for a retry before its DID is withdrawn.
   static let codeAttemptLifetime: Duration = .seconds(600)
 
@@ -565,29 +559,16 @@ public final class QrScanViewModel: BaseViewModel {
       attempt = kept
     } else {
       endAttempt(withdrawing: true)
-      let myDid: String
-      switch try await mintReceiveDid() {
-      case .ready(let did): myDid = did
-      case .failed: return codeProblem(.failed)
-      }
-      // The mediator routes the accept to our DID only once it is advertised
-      let advertised: Bool
-      do {
-        if case .success = try await sendAuthMessageUseCase.advertise(myDid: myDid) {
-          advertised = true
-        } else {
-          advertised = false
+      if let unpaid = unpaidCodes.attempt(for: code) {
+        // The connection its DID was advertised on may have ended since
+        guard case .success = try await sendAuthMessageUseCase.advertise(myDid: unpaid.did) else {
+          return codeProblem(.failed)
         }
-      } catch {
-        endAttempt(withdrawing: true, did: myDid)
-        throw error
+        attempt = unpaid
+      } else {
+        guard let made = try await newAttempt(at: code) else { return codeProblem(.failed) }
+        attempt = made
       }
-      guard advertised else {
-        endAttempt(withdrawing: true, did: myDid)
-        return codeProblem(.failed)
-      }
-      attempt = CodeAttempt(code: code, claim: TakeInviteCodeUseCase.newClaim(), did: myDid)
-      keep(attempt)
     }
     guard await canSend(from: attempt.did) else { return codeProblem(.noInternet) }
 
@@ -605,11 +586,35 @@ public final class QrScanViewModel: BaseViewModel {
     if result.finished { endAttempt(withdrawing: false) }
   }
 
+  /// A new receive DID, advertised, and a new claim for `code`; nil when the DID was not made or
+  /// not advertised.
+  private func newAttempt(at code: Data) async throws -> CodeAttempt? {
+    guard case .ready(let myDid) = try await mintReceiveDid() else { return nil }
+    // The mediator routes the accept to our DID only once it is advertised
+    do {
+      guard case .success = try await sendAuthMessageUseCase.advertise(myDid: myDid) else {
+        endAttempt(withdrawing: true, did: myDid)
+        return nil
+      }
+    } catch {
+      endAttempt(withdrawing: true, did: myDid)
+      throw error
+    }
+    let attempt = CodeAttempt(code: code, claim: TakeInviteCodeUseCase.newClaim(), did: myDid)
+    keep(attempt)
+    return attempt
+  }
+
   private func takeAndSend(
     _ attempt: CodeAttempt, myName: String, note: String
   ) async throws -> (problem: CodeEntryProblem?, finished: Bool) {
-    let taken = await takeInviteCodeUseCase(
-      code: attempt.code, via: attempt.did, claim: attempt.claim)
+    let taken: CodeTake
+    if let invite = attempt.invite {
+      taken = invite
+    } else {
+      taken = await takeInviteCodeUseCase(
+        code: attempt.code, via: attempt.did, claim: attempt.claim)
+    }
     guard case .taken(let ownerDid, let nonce, let keys, let kem) = taken else {
       switch taken {
       case .rateLimited(let retryAfter):
@@ -631,15 +636,24 @@ public final class QrScanViewModel: BaseViewModel {
     switch result {
     case .success:
       log.info("[SENDER] Code request sent")
+      unpaidCodes.forget(attempt.code)
       return (nil, true)
     case .failure(let failure) where failure is SendUnconfirmedError:
       // Written, and maybe not answered: the PENDING row stays, as for a scanned code
+      unpaidCodes.forget(attempt.code)
       return (nil, true)
-    case .failure(let failure):
+    case .failure(let failure) where failure is PaymentRequiredError:
+      // The code is used up, so its invite waits for the subscription past the sheet and a lock
+      var unpaid = attempt
+      unpaid.invite = taken
+      unpaidCodes.keep(unpaid)
+      _ = try await deleteConversationUseCase(pendingRow.id)
+      _ = await onNeedsSubscription()
+      return (.failed, true)
+    case .failure:
       // Nothing will answer an INVITE that never left: its row goes, and the attempt stays for the
       // retry, which takes the same blob again
       _ = try await deleteConversationUseCase(pendingRow.id)
-      if failure is PaymentRequiredError { _ = await onNeedsSubscription() }
       return (.failed, false)
     }
   }
@@ -716,7 +730,7 @@ public final class QrScanViewModel: BaseViewModel {
   }
 
   /// The app locked: a code kept for a retry (its claim, receive DID and text) is wiped and its DID
-  /// withdrawn, and the sheet is cleared. A request in flight finishes first, then does the same.
+  /// withdrawn, unless it waits in `unpaidCodes`, and the sheet is cleared. A request in flight finishes first, then does the same.
   public func onAppLocked() {
     if state.codeEntry.isSending {
       lockedWhileSending = true

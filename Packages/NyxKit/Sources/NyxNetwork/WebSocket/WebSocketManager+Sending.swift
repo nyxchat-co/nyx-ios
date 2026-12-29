@@ -111,6 +111,7 @@ extension WebSocketManager {
       case .timedOut: err = 1
       case .failed: err = 2
       case .nacked(let code, _): err = 3 + Diag.nack(code)
+      case .unpaidAgain: err = 3 + Diag.nack(.paymentRequired)
       }
       Diag.event(.sendFail, (.kind, 0), (.err, err), (.route, DiagRoute.main))
     }

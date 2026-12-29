@@ -211,11 +211,11 @@ final class ForwardPickerViewModel {
   private struct HiddenNote: Error {}
 
   private static func refusal(_ error: AppError) -> L10nKey {
-    if case .validationError(_, _, let field, _) = error,
-      field == ForwardMessagesUseCase.fieldTargets
-    {
-      return .forwardRefusedTargets
+    guard case .validationError(_, _, let field, _) = error else { return .forwardRefused }
+    return switch field {
+    case ForwardMessagesUseCase.fieldTargets: .forwardRefusedTargets
+    case ForwardMessagesUseCase.fieldItems: .forwardRefusedNotHere
+    default: .forwardRefused
     }
-    return .forwardRefused
   }
 }

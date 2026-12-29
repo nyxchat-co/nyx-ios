@@ -51,6 +51,7 @@ public final class FakeWebSocketRepository: WebSocketRepository {
   private let softUpdateValue = StateValue<SoftUpdate?>(nil)
   private let clockFaultValue = StateValue(false)
   private let readersPastFirstValue = OSAllocatedUnfairLock(initialState: 0)
+  private let queue = OSAllocatedUnfairLock(initialState: QueueProgress())
   private let handlers = OSAllocatedUnfairLock<
     [String: @Sendable (String) async throws -> Void]
   >(initialState: [:])
@@ -88,6 +89,11 @@ public final class FakeWebSocketRepository: WebSocketRepository {
   }
 
   public var isConnected: Bool { connection.value }
+
+  public var queueProgress: QueueProgress {
+    get { queue.withLock { $0 } }
+    set { queue.withLock { $0 = newValue } }
+  }
 
   /// What `observeIsDialling()` streams.
   public var isDialling: Bool {

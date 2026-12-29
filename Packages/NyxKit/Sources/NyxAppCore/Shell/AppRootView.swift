@@ -32,9 +32,19 @@ public struct AppRootView: View {
       initialValue: AppearanceViewModel(store: shell.container.themeModeStore))
   }
 
-  /// Whether the app is blurred: while a security warning shows over it, whatever its risk.
-  static func isBlurredBehind(warning: DeviceIntegrity?) -> Bool {
-    warning != nil
+  /// What of the root is blurred behind the modal that is in front.
+  enum Blurred {
+    case nothing
+    /// The app without the call screens, which are above the security warning.
+    case app
+    case appAndCalls
+  }
+
+  /// The IP question of a group ring opens over everything, a security warning of any risk over
+  /// the app only.
+  static func blurred(warning: DeviceIntegrity?, askingAbout callId: String?) -> Blurred {
+    if callId != nil { return .appAndCalls }
+    return warning == nil ? .nothing : .app
   }
 
   /// The content reads the palette from its environment, so the theme is applied above it. The
@@ -100,9 +110,16 @@ private struct AppRootContent: View {
     _call = State(
       initialValue: CallScreenModel(
         calls: shell.container.callsService,
+        microphone: { [microphone = shell.container.callMicrophone] in await microphone.allows() },
+        isOnScreen: { UIApplication.shared.applicationState != .background },
+        isInFront: { [session = shell.container.authenticationStateManager] in
+          UIApplication.shared.applicationState == .active && !session.isLocked
+        },
+        isLocked: { [session = shell.container.authenticationStateManager] in session.isLocked },
         onNeedsSubscription: {
           shell.container.openPaywall(.call)
-        }))
+        },
+        onReturn: { chat in Task { await shell.openChat(afterCallWith: chat) } }))
     _groupCall = State(
       initialValue: GroupCallScreenModel(
         calls: shell.container.groupCallsService,
@@ -110,7 +127,11 @@ private struct AppRootContent: View {
         members: { [container = shell.container] in container.groupMembers($0) },
         observeOwnPicture: { [container = shell.container] in container.ownPicture() },
         locked: shell.container.authenticationStateManager.observeIsLocked(),
-        onNeedsSubscription: { shell.container.openPaywall(.call) }))
+        answers: shell.container.groupCallAnswer,
+        isOnScreen: { UIApplication.shared.applicationState != .background },
+        isInFront: { UIApplication.shared.applicationState == .active },
+        onNeedsSubscription: { shell.container.openPaywall(.call) },
+        onReturn: { shell.openChat(afterCallIn: $0) }))
     _groupRing = State(initialValue: shell.container.makeGroupCallRingModel())
     _callPin = State(initialValue: shell.callPinViewModel())
     _screenSecurity = State(
@@ -128,17 +149,44 @@ private struct AppRootContent: View {
     }
   }
 
+  /// The call that is up while the app is on screen: its microphone is checked, once the IP question
+  /// about it is answered.
+  private var checkedCall: String? {
+    guard scenePhase == .active, !call.showsIpWarning else { return nil }
+    switch call.state.phase {
+    case .accepting, .connecting, .active, .reconnecting: return call.state.callID
+    default: break
+    }
+    switch groupCall.state.phase {
+    case .joining, .active, .reconnecting: return groupCall.state.callId
+    case .idle, .ended: return nil
+    }
+  }
+
   /// Below the gates that block the app: a superseded or outdated phone shows no call over them.
   private var showsCall: Bool {
     call.isVisible && !shell.superseded.isSuperseded && !shell.updateRequired.showsFullScreen
   }
 
   private var showsGroupCall: Bool {
-    groupCall.isVisible && !showsCall && !shell.superseded.isSuperseded
+    (groupCall.isVisible || groupCall.isConnecting) && !showsCall && !shell.superseded.isSuperseded
       && !shell.updateRequired.showsFullScreen
   }
 
+  /// In the background the system has the screen. An inactive scene still counts: a hand over the
+  /// sensor must not end what it started.
+  private var callDisplay: CallDisplay {
+    if scenePhase == .background { return CallDisplay() }
+    if showsCall {
+      return CallDisplay(
+        call.state, showsVideo: call.isCameraOn || call.remoteVideoLive, route: call.route)
+    }
+    return showsGroupCall ? CallDisplay(groupCall.state) : CallDisplay()
+  }
+
   var body: some View {
+    let blurred = AppRootView.blurred(
+      warning: shell.securityWarning.warningToShow, askingAbout: groupRing.ipWarningCallId)
     VStack(spacing: 0) {
       AppBannerView(viewModel: shell.banner)
       // A phone whose account moved to another one is blocked until it is erased (close 4001)
@@ -172,8 +220,7 @@ private struct AppRootContent: View {
     }
     // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
     // dims it.
-    .modalBlur(AppRootView.isBlurredBehind(warning: shell.securityWarning.warningToShow))
-    .background(theme.colorScheme.background.color.ignoresSafeArea())
+    .modalBlur(blurred == .app)
     .overlay {
       if let warning = shell.securityWarning.warningToShow {
         SecurityWarningDialog(
@@ -196,10 +243,7 @@ private struct AppRootContent: View {
               LoginView(
                 viewModel: callPin,
                 onUpdate: shell.openUpdate,
-                onLoginSuccess: {
-                  shell.container.navigationHandler.send(ScreenNavigation.loginSucceeded)
-                  call.pinSucceeded()
-                }))
+                onLoginSuccess: { call.pinSucceeded() }))
           })
       }
     }
@@ -208,28 +252,42 @@ private struct AppRootContent: View {
     }
     .overlay(alignment: .top) {
       GroupCallRingBanner(model: groupRing) {
-        Task { _ = await groupRing.join() }
+        Task { await groupRing.join() }
       }
     }
+    .modalBlur(blurred == .appAndCalls)
+    .background(theme.colorScheme.background.color.ignoresSafeArea())
     .overlay {
-      if groupRing.asksIpWarning {
+      if let callId = groupRing.ipWarningCallId {
         GroupConfirmationModal(
-          texts: .callIp,
-          onConfirm: { Task { await groupRing.confirmIpWarning() } },
-          onDismiss: { groupRing.cancelIpWarning() })
+          texts: .callIpAnswer,
+          onConfirm: { Task { await groupRing.confirmIpWarning(of: callId) } },
+          onDismiss: { Task { await groupRing.cancelIpWarning() } }
+        )
+        .id(callId)
       }
     }
     .preferredColorScheme(showsCall || showsGroupCall ? .dark : nil)
     .onChange(of: showsCall || showsGroupCall) { _, shown in NyxAppDelegate.lockPortrait(shown) }
+    .onChange(of: callDisplay, initial: true) { _, display in display.apply() }
     .onChange(of: showsCall || showsGroupCall || groupRing.offer != nil, initial: true) { _, isUp in
       shell.notifier.isCallUp = isUp
+    }
+    .onChange(of: checkedCall, initial: true) { _, callID in
+      guard let callID else { return }
+      Task { await shell.container.callMicrophone.check(callID: callID) }
     }
     .task { await call.observe() }
     .task { await answerAtTheResume() }
     .task { await groupCall.observe() }
     .task { await groupRing.observe() }
     .task {
-      for await _ in shell.container.presenceCheck.uncountedUnlocks {
+      for await failure in shell.container.groupCallAnswer.failures.read() {
+        shell.notifier.show(Notice(tone: .error, title: GroupCallText.failure(failure)))
+      }
+    }
+    .task {
+      for await _ in shell.container.presenceCheck.uncountedUnlocks.read() {
         shell.notifier.show(
           Notice(
             tone: .error, title: L10n.string(.presenceUnlockNotCounted), showsOverCalls: true))
@@ -249,6 +307,12 @@ private struct AppRootContent: View {
     }
     .onChange(of: scenePhase, initial: true) { _, phase in
       if phase == .active { shell.sceneBecameActive() }
+      if phase == .background {
+        call.leftScreen()
+        groupCall.leftScreen()
+      } else {
+        call.cameOnScreen()
+      }
     }
     // The attachment pictures' loader and the export launcher of every screen: the app's one
     // of each, over the objects the lock's cleanup empties

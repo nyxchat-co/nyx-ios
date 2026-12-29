@@ -14,7 +14,7 @@ struct BackupFailureTextTests {
     let keys: [(BackupFailure, L10nKey)] = [
       (.wrongPassphrase, .backupErrorWrongPassphrase), (.corrupt, .backupErrorCorrupt),
       (.newerSchema, .backupErrorNewer), (.notFreshInstall, .backupErrorNotFresh),
-      (.io(), .backupErrorIo), (.io(cause: "x"), .backupErrorIo),
+      (.noSpace, .backupErrorNoSpace), (.io(), .backupErrorIo), (.io(cause: "x"), .backupErrorIo),
     ]
 
     for (failure, key) in keys {

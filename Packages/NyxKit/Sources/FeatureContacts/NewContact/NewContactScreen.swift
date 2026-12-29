@@ -115,6 +115,7 @@ public struct NewContactScreen: View {
         fillsWidth: true
       ) { viewModel.onStartChatClicked() }
     }
+    .modalBlur(showCodeEntry)
     // Color(0xFF090C10)
     .background(theme.colors.background.color.ignoresSafeArea())
     .overlay {

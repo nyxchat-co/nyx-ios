@@ -377,11 +377,10 @@ struct ReadvertiseReceiveDidsUseCaseTests {
     let running = Task { try await useCase.readvertiseUntilCancelled() }
     defer { running.cancel() }
     #expect(await settling.waitForSleepers(1))
-    #expect(settling.nextDeadline == .at(AppConstants.Invite.drainSettle))
     #expect(asked.withLock { $0.isEmpty })
 
     // When
-    settling.advance(by: AppConstants.Invite.drainSettle)
+    await settle(settling)
 
     // Then
     #expect(await waitUntil { released.withLock { $0 } == 1 })
@@ -390,11 +389,52 @@ struct ReadvertiseReceiveDidsUseCaseTests {
     #expect(routing.request(for: Self.invite1) == .changed)
 
     // A DID that is left may have come to only wait, so the demand is asked again with nothing dropped
-    for wait in [Duration.seconds(60 * 60), AppConstants.Invite.drainSettle] {
-      #expect(await settling.waitForSleepers(1))
-      settling.advance(by: wait)
-    }
+    #expect(await settling.waitForSleepers(1))
+    settling.advance(by: .seconds(60 * 60))
+    await settle(settling)
     #expect(await waitUntil { released.withLock { $0 } == 2 })
+  }
+
+  @Test("an unanswered invite waits while the queue is still coming, and through a suspension")
+  func unansweredInviteWaitsForTheQueue() async throws {
+    // Given a connection that keeps bringing deliveries from before it came up
+    let since: Int64 = 1_000
+    let settling = TestClock()
+    let useCase = ReadvertiseReceiveDidsUseCase(
+      inviteRepository: inviteRepository,
+      mediatorRoutingRepository: routing, webSocketRepository: webSocketRepository,
+      pushRegistration: push, mailboxRegistry: mailboxes, clock: ManualClock(wallMillis: since),
+      sleeper: clock, drainSleeper: settling, jitter: { .zero }, log: sink.log(.websocket))
+    let running = Task { try await useCase.readvertiseUntilCancelled() }
+    defer { running.cancel() }
+    var steps = 0
+    await settle(settling) {
+      steps += 1
+      webSocketRepository.queueProgress = QueueProgress(steps: steps, settledUntil: since - 1)
+    }
+
+    // When the app is suspended for longer than the queue takes to settle
+    #expect(await settling.waitForSleepers(1))
+    settling.advance(by: AppConstants.Invite.drainSettle)
+
+    // Then nothing is dropped until a delivery from after the connection came up is settled
+    #expect(await settling.waitForSleepers(1))
+    #expect(!inviteRepository.calls.contains(.dropUnansweredInvites(since: since)))
+    webSocketRepository.queueProgress = QueueProgress(steps: steps + 1, settledUntil: since + 1)
+    settling.advance(by: AppConstants.Invite.drainStep)
+    #expect(
+      await waitUntil {
+        inviteRepository.calls.contains(.dropUnansweredInvites(since: since))
+      })
+  }
+
+  /// Lets `clock` pass the time a quiet connection takes to settle, one look at a time.
+  private func settle(_ clock: TestClock, beforeEach look: () -> Void = {}) async {
+    for _ in 0..<Int(AppConstants.Invite.drainSettle / AppConstants.Invite.drainStep) {
+      #expect(await clock.waitForSleepers(1))
+      look()
+      clock.advance(by: AppConstants.Invite.drainStep)
+    }
   }
 
   // MARK: The daily pass

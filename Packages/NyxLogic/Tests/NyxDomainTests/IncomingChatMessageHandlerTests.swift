@@ -134,6 +134,26 @@ struct IncomingChatMessageHandlerTests {
     #expect(groupLookups.isEmpty)
   }
 
+  @Test(
+    "should store a text of exactly the budget and drop one a byte over it",
+    arguments: [false, true])
+  func chatTextBudget(inObject: Bool) async throws {
+    givenGroupMember()
+    // Two-byte characters and quotes, which the wire escapes
+    let full = String(repeating: "ж\"", count: MessageText.maxChatTextBytes / 4)
+    #expect(MessageText.wireBytes(full) == Int64(MessageText.maxChatTextBytes))
+
+    for text in [full + "a", full] {
+      let body = ReplyToCodec.bodyOf(
+        text, replyTo: nil, timer: inObject ? ChatTimer(secs: 86_400, rev: 1) : nil)
+      let bodyText = body.objectValue?.serialized() ?? text
+      try await handler.handleMessage(chatMessage(from: Self.memberGroupDid, body: bodyText))
+    }
+
+    #expect(savedMessages.map(\.content) == [full])
+    #expect(pendingFrames.held.isEmpty)
+  }
+
   // MARK: Sender authentication
 
   // MARK: Message id limits (`docs/protocols/whistles.md`, "Transport: one socket over Tor per

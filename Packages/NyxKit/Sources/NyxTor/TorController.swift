@@ -190,7 +190,7 @@ public actor TorController: TorPorts {
       if onionHosts.isEmpty { return fail(Self.codeNoOnionHosts) }
       // Read here, under the lock: lines saved a moment before were saved while nothing ran, so
       // `reroute` did nothing and only this launch can pick them up
-      try await launch(freshPlan(try await choice(), wakeOnly: holds == [.wake]))
+      try await launch(freshPlan(try await choice()))
       return hub.current
     }
   }
@@ -349,11 +349,16 @@ public actor TorController: TorPorts {
   }
 
   /// The plan of a session that starts from nothing. A session held only by a wake pass uses the
-  /// remembered route and never probes direct, and does not count as the process's cold start.
-  private func freshPlan(_ choice: TorBridgeChoice, wakeOnly: Bool) -> Plan {
+  /// remembered route and never probes direct, and does not count as the process's cold start. Nor
+  /// does one for an answered ring, whose person waits: the route that worked last goes first.
+  private func freshPlan(_ choice: TorBridgeChoice) -> Plan {
     let trigger: TorRoutePolicy.Trigger =
-      wakeOnly ? .wakeOnly : (directProbed ? .start : .coldStart)
-    if !wakeOnly { directProbed = true }
+      if holds == [.wake] {
+        .wakeOnly
+      } else {
+        directProbed || holds.contains(.ring) ? .start : .coldStart
+      }
+    if trigger == .coldStart { directProbed = true }
     return Plan(
       choice: choice, ladder: ladder(choice, trigger), patience: carried?.patience ?? 1,
       unreachable: carried?.unreachable ?? false)
@@ -372,7 +377,7 @@ public actor TorController: TorPorts {
     let keeps =
       running.route == choice.bridge || (running.route == .none && choice.webtunnel == nil)
     guard keeps else {
-      try await relaunch(freshPlan(choice, wakeOnly: holds == [.wake]))
+      try await relaunch(freshPlan(choice))
       return
     }
     var kept = running
@@ -402,7 +407,18 @@ public actor TorController: TorPorts {
     try await launch(plan)
   }
 
+  private static func reportBootstrap(_ percent: Int, on route: TorBridgeSetting) {
+    let transport =
+      switch route {
+      case .none: 0
+      case .snowflake: 1
+      case .webtunnel: 2
+      }
+    Diag.event(.torBootstrap, (.pct, percent), (.transport, transport))
+  }
+
   private func launch(_ plan: Plan) async throws {
+    Self.reportBootstrap(0, on: plan.route)
     let changes = network.changes
     nextGeneration += 1
     let generation = nextGeneration
@@ -594,13 +610,7 @@ public actor TorController: TorPorts {
     if status == .ready {
       if !current.readyHandled {
         current.readyHandled = true
-        let transport =
-          switch current.route {
-          case .none: 0
-          case .snowflake: 1
-          case .webtunnel: 2
-          }
-        Diag.event(.torBootstrap, (.pct, 100), (.transport, transport))
+        Self.reportBootstrap(100, on: current.route)
         current.watch.patience = 1
         current.unreachable = false
         carried = nil
@@ -916,6 +926,10 @@ public enum TorHold: Sendable, Hashable {
   /// The main account's socket and blobs while "Use Tor for all chats" is on
   /// (`MainOnionRoute`); held until the session ends or the person turns the route off.
   case main
+
+  /// A ring the person answered (`RingTorWarmup`), from the Answer until its call is read or the
+  /// ring is over.
+  case ring
 
   /// The closed app's read of the wake log (`WakeLogPass`), for the length of one refresh task.
   case wake

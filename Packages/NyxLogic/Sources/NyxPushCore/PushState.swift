@@ -37,6 +37,24 @@ public struct RingMark: Sendable, Hashable, Codable {
   }
 }
 
+/// What the mediator may hold as this install's `apns-voip` registration.
+public struct VoipRegistration: Sendable, Hashable, Codable {
+  /// The slot of the device push key it carries; nil once that key is deleted.
+  public var key: DevicePushKeySlot?
+
+  /// The PushKit token of the last ACKed one, as hex; nil while none was.
+  public var token: String?
+
+  /// The epoch day it was sent.
+  public var day: Int64?
+
+  public init(key: DevicePushKeySlot? = nil, token: String? = nil, day: Int64? = nil) {
+    self.key = key
+    self.token = token
+    self.day = day
+  }
+}
+
 /// The push state of `docs/protocols/push.md`, kept by `PushStateStore`: the port of
 /// nyx-android's `PushState`, with `apnsContacted` for Firebase's `firebaseContacted` and with the
 /// kinds the wake alert still shows (plan O3).
@@ -67,7 +85,8 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
   /// together with `pendingRegister`: the later action clears the other.
   public var pendingUnregister: Bool
 
-  /// The epoch day of the last ACKed registration, or nil when the mediator holds none.
+  /// The epoch day of the last ACKed registration, or nil when the mediator holds none, or may
+  /// have taken it off without its answer coming through.
   public var registeredDay: Int64?
 
   /// The wake types of that registration.
@@ -75,6 +94,9 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
 
   /// The slot of the device push key that registration carried.
   public var currentKey: DevicePushKeySlot?
+
+  /// The `apns-voip` registration beside it, or nil when the mediator holds none.
+  public var voip: VoipRegistration?
 
   /// A logout could not finish dropping this install's registration, so the mediator may still
   /// wake this install for the account that logged out. The next sync finishes it before anything
@@ -114,6 +136,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
     registeredDay: Int64? = nil,
     registeredWakes: Set<PushWakeType> = [],
     currentKey: DevicePushKeySlot? = nil,
+    voip: VoipRegistration? = nil,
     pendingLogoutCleanUp: Bool = false,
     kindsShown: Set<NotificationKind> = [],
     quietUntilMs: Int64 = 0,
@@ -129,6 +152,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
     self.registeredDay = registeredDay
     self.registeredWakes = registeredWakes
     self.currentKey = currentKey
+    self.voip = voip
     self.pendingLogoutCleanUp = pendingLogoutCleanUp
     self.kindsShown = kindsShown
     self.quietUntilMs = quietUntilMs
@@ -174,6 +198,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
       + "registeredDay=\(registeredDay.map(String.init) ?? "null"), "
       + "registeredWakes=\(registeredWakes.map(\.wire).sorted()), "
       + "currentKey=\(currentKey?.wire ?? "null"), "
+      + "voip=\(voip.map { $0.key?.wire ?? "no key" } ?? "null"), "
       + "pendingLogoutCleanUp=\(pendingLogoutCleanUp), "
       + "kindsShown=\(NotificationKind.allCases.filter(kindsShown.contains).map(\.rawValue)), "
       + "quietUntilMs=\(quietUntilMs), soleChat=\(soleChat == nil ? "none" : "set"), "
@@ -195,6 +220,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
         "registeredDay": registeredDay as Any,
         "registeredWakes": registeredWakes,
         "currentKey": currentKey as Any,
+        "voip": voip?.key as Any,
         "pendingLogoutCleanUp": pendingLogoutCleanUp,
         "kindsShown": kindsShown,
         "quietUntilMs": quietUntilMs,

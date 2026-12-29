@@ -58,7 +58,7 @@ extension WhistleRepositoryImpl {
           conversationId: conversation.id, expectedStatus: ConversationStatus.active.rawValue,
           newStatus: ConversationStatus.closed.rawValue)
         if moved == 0 { return false }
-        if let note = close.note,
+        if let note = close.note, !MessageText.isOverChatBudget(note),
           try await messageStore.findBySenderAndWireId(senderDid: threadDid, wireId: closeId) == nil
         {
           try await storeMessage(
@@ -158,7 +158,7 @@ extension WhistleRepositoryImpl {
         conversationId: conversation.id, expectedStatus: validated.rawValue,
         newStatus: ConversationStatus.closed.rawValue)
       if moved == 0 { return false }
-      if let note = close.note,
+      if let note = close.note, !MessageText.isOverChatBudget(note),
         try await messageStore.findBySenderAndWireId(
           senderDid: organisation.userId, wireId: closeId) == nil
       {
@@ -293,7 +293,7 @@ extension WhistleRepositoryImpl {
       switch answer {
       case .acked:
         return .success(())
-      case .nacked, .notConnected, .timedOut, .failed:
+      case .nacked, .unpaidAgain, .notConnected, .timedOut, .failed:
         log.warning("The whistle close was not accepted")
         return .error(.networkError(message: "Could not send the whistle close"))
       }

@@ -147,6 +147,11 @@ public final class IncomingChatMessageHandler: Sendable {
       // link preview or timer is read in one: the splitter drops them and keeps the text.
       let split = ReplyToCodec.splitBody(
         bodyContent, isWhistle: conversation.type == .whistle, isGroup: conversation.type == .group)
+      // What no composer sends, dropped as an edit or a caption over its limit is
+      if MessageText.isOverReceivedBudget(split.text) {
+        log.warning("Message over the chat text budget dropped")
+        return
+      }
       var incomingMessage = Message.createTextMessage(
         conversationId: conversationId, senderId: from, content: split.text, clock: clock)
       incomingMessage.replyTo = split.replyTo

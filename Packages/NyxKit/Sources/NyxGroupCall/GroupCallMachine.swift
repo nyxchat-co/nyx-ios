@@ -13,6 +13,8 @@ struct GroupCallMachine: Sendable {
   enum Event: Sendable, Equatable {
     case join(camera: Bool)
     case grantReceived
+    /// The place asked for came to nothing and its room is closed: another one is asked for.
+    case tryAgain
     case failed(GroupCallFailure)
     case connected
     case reconnecting
@@ -23,7 +25,6 @@ struct GroupCallMachine: Sendable {
     case proven([String: String])
     /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
-    case ended
     case hangUp
     case setMuted(Bool)
     case setCamera(Bool)
@@ -59,6 +60,10 @@ struct GroupCallMachine: Sendable {
       return [.reportStarted, .requestGrant]
     case (.joining, .grantReceived):
       return [.connect]
+    case (.joining, .tryAgain):
+      peers = []
+      proven = [:]
+      return [.requestGrant]
     case (.joining, .connected):
       state.phase = .active
       refresh()
@@ -84,6 +89,9 @@ struct GroupCallMachine: Sendable {
       self.members = members
       refresh()
       return []
+    case (.joining, .setMuted(let muted)):
+      state.controls.muted = muted
+      return []
     case (.active, .setMuted(let muted)), (.reconnecting, .setMuted(let muted)):
       state.controls.muted = muted
       return [.setMicrophone(!muted)]
@@ -96,8 +104,6 @@ struct GroupCallMachine: Sendable {
     case (.active, .disconnected(let failed)), (.reconnecting, .disconnected(let failed)),
       (.joining, .disconnected(let failed)):
       return finish(failure: failed ? .connectionLost : nil, disconnect: false)
-    case (.joining, .ended), (.active, .ended), (.reconnecting, .ended):
-      return finish(failure: .gone)
     case (.joining, .hangUp), (.active, .hangUp), (.reconnecting, .hangUp):
       return finish(failure: nil)
     default:

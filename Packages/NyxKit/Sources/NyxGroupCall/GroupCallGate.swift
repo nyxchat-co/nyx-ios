@@ -2,8 +2,10 @@ import Foundation
 import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
+import NyxNavia
 import NyxNetwork
 import NyxProtocol
+import NyxTor
 import os
 
 /// How `gcall-open` ended.
@@ -23,8 +25,12 @@ public enum GroupCallJoinResult: Sendable, Equatable {
   case granted(GroupCallJoinGrant)
   /// The room is unknown, expired or the token is wrong: one answer for all three (404).
   case gone
+  /// Too many joins of late (429).
+  case rateLimited
   /// The kill switch is on (503), or no route carried the request.
   case unavailable
+  /// Tor does not run, so the request never left the phone.
+  case notSent
 }
 
 /// The mediator side of a group call (`docs/protocols/group-calls.md`, "Mediator"): opening a room
@@ -34,6 +40,11 @@ public enum GroupCallJoinResult: Sendable, Equatable {
 /// `gcall-open` goes from our group DID, on that DID's own socket (the mailbox's link when the DID
 /// is a mailbox). The join is an HTTP request that carries a room, a join token and a random
 /// participant id and nothing else, so the mediator learns of no account that joins.
+///
+/// Over Tor a request goes to the onion host that answered last, and after every second failure in a
+/// row to a spare, which may not be up. After a failed join or patient peek the room goes on under an
+/// isolation key of its own again: Arti keeps a circuit it does not know to be dead for the next
+/// request with the same key. After `keysPerRoom` keys the first one comes round again.
 public final class GroupCallGate: Sendable {
   private let client: MediatorControlClient
   private let mailboxControl: (any WhistleControl)?
@@ -45,10 +56,31 @@ public final class GroupCallGate: Sendable {
   private let onion: any GroupCallJoinRoute
   private let newID: @Sendable () -> String
   private let peekBudget: Duration
-  /// How many hold the circuit of each room: the call, each strip and ring that follows the room,
-  /// and each peek in flight.
-  private let holders = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+  private let joinBudget: Duration
+  private let state = OSAllocatedUnfairLock(initialState: State())
   private let log = NyxLog(.websocket)
+
+  private struct State {
+    /// The rooms somebody asks about.
+    var held: [String: HeldRoom] = [:]
+    /// The onion host that answered last.
+    var answeredHost = 0
+    /// The peeks that failed since an answer.
+    var failedPeeks = 0
+  }
+
+  private struct HeldRoom {
+    /// The call, each strip and ring that follows the room, and each request in flight.
+    var holders = 0
+    /// The joins and patient peeks that failed.
+    var lostRequests = 0
+    /// The places of the isolation keys a request went out on.
+    var opened: Set<Int> = []
+  }
+
+  /// Every key has a port open until the last holder of the room lets go, and all of Tor shares the
+  /// ports of one session.
+  static let keysPerRoom = 8
 
   public init(
     client: MediatorControlClient, mailboxControl: (any WhistleControl)? = nil,
@@ -57,7 +89,7 @@ public final class GroupCallGate: Sendable {
     funding: (any PayFunding)? = nil, isPayEnforced: @escaping @Sendable () -> Bool = { true },
     clearnet: any GroupCallJoinRoute, onion: any GroupCallJoinRoute,
     newID: @escaping @Sendable () -> String = WireLimits.newID,
-    peekBudget: Duration = .seconds(3)
+    peekBudget: Duration = .seconds(3), joinBudget: Duration = .seconds(10)
   ) {
     self.client = client
     self.mailboxControl = mailboxControl
@@ -69,7 +101,11 @@ public final class GroupCallGate: Sendable {
     self.onion = onion
     self.newID = newID
     self.peekBudget = peekBudget
+    self.joinBudget = joinBudget
   }
+
+  /// How long an open waits for a connection that lists `gcall/1`.
+  static let sessionWait: Duration = .seconds(10)
 
   /// True when the current connection lists `gcall/1`.
   public var isOffered: Bool { client.lists(.gcall) }
@@ -118,80 +154,153 @@ public final class GroupCallGate: Sendable {
     return .unavailable
   }
 
-  /// Trades the secret for a grant. `viaTor` sends the request through the mediator's onion
-  /// service: the levels that use Tor, and a mailbox's group.
-  public func join(secret: GroupCallSecret, pid: String, viaTor: Bool) async -> GroupCallJoinResult
+  /// Trades the secret for a grant, in one request that has `joinBudget` at most. `viaTor` sends it
+  /// through the mediator's onion service: the levels that use Tor, and a mailbox's group. `failed`
+  /// is how many requests of the same call got no answer in a row.
+  public func join(secret: GroupCallSecret, pid: String, viaTor: Bool, failed: Int = 0) async
+    -> GroupCallJoinResult
   {
-    let body = GroupCallControl.joinBody(secret: secret, pid: pid)
+    hold(secret: secret)
+    defer { release(secret: secret) }
+    let (result, failure) = await askForPlace(
+      secret: secret, pid: pid, viaTor: viaTor, failed: failed)
+    // Nobody waits for the answer of a cancelled one, which says nothing of the way
+    if Task.isCancelled { return result }
+    // A refusal came by a way that works
+    if result == .unavailable { state.withLock { $0.held[secret.room]?.lostRequests += 1 } }
+    if let failure { Diag.event(.callSetup, (.outcome, failure), (.ice, 0)) }
+    return result
+  }
+
+  /// The result of one join, with the `DiagGroupJoin` of one that got no grant.
+  func askForPlace(secret: GroupCallSecret, pid: String, viaTor: Bool, failed: Int = 0) async -> (
+    result: GroupCallJoinResult, failure: Int?
+  ) {
     do {
-      let reply = try await (viaTor ? onion : clearnet).post(
-        body, isolation: Self.isolationKey(of: secret))
+      let reply = try await post(
+        GroupCallControl.joinBody(secret: secret, pid: pid), path: ClearnetGroupCallJoin.path,
+        about: secret, viaTor: viaTor, failed: failed, within: joinBudget)
       switch reply.status {
       case 200:
-        guard
-          let grant = GroupCallJoinGrant.parse(body: String(decoding: reply.body, as: UTF8.self))
-        else { return .unavailable }
-        return .granted(grant)
-      case 404: return .gone
-      default: return .unavailable
+        let body = String(decoding: reply.body, as: UTF8.self)
+        guard let grant = GroupCallJoinGrant.parse(body: body) else {
+          return (.unavailable, DiagGroupJoin.badAnswer)
+        }
+        return (.granted(grant), nil)
+      case 404: return (.gone, DiagGroupJoin.http4xx)
+      case 429: return (.rateLimited, DiagGroupJoin.http4xx)
+      case 400..<500: return (.unavailable, DiagGroupJoin.http4xx)
+      case 500...: return (.unavailable, DiagGroupJoin.http5xx)
+      default: return (.unavailable, DiagGroupJoin.badAnswer)
       }
-    } catch is CancellationError {
-      return .unavailable
     } catch {
       log.debug("Group call join not carried: \(errorTypeName(error))")
-      return .unavailable
+      if Self.neverLeft(error) { return (.notSent, DiagGroupJoin.torNotRunning) }
+      if case GroupCallJoinRouteError.timedOut = error {
+        return (.unavailable, DiagGroupJoin.timedOut)
+      }
+      return (.unavailable, DiagGroupJoin.noAnswer)
     }
   }
 
-  /// The Tor circuit the join and the peeks of `secret`'s room share, and nothing else does.
-  static func isolationKey(of secret: GroupCallSecret) -> String { "nyx-gcall-" + secret.room }
+  /// Whether a request ended with `error` before the phone sent it.
+  private static func neverLeft(_ error: any Error) -> Bool {
+    switch error {
+    case GroupCallJoinRouteError.torNotReady, is TorNotRunningError, is TorEngineError: true
+    default: false
+    }
+  }
+
+  /// `body` on the route of the level, answered within `budget`. `failed` is how many requests like
+  /// it failed in a row.
+  private func post(
+    _ body: Data, path: String, about secret: GroupCallSecret, viaTor: Bool, failed: Int,
+    within budget: Duration
+  ) async throws -> GroupCallJoinReply {
+    let route = viaTor ? onion : clearnet
+    let (host, key) = state.withLock { state in
+      let place = (state.held[secret.room]?.lostRequests ?? 0) % Self.keysPerRoom
+      if viaTor { state.held[secret.room]?.opened.insert(place) }
+      return (
+        state.answeredHost + Self.spare(after: failed, of: route.hosts),
+        Self.isolationKey(of: secret, place: place)
+      )
+    }
+    let reply = try await withTimeoutOrNil(budget, clock: ContinuousClock()) {
+      try await route.post(body, path: path, host: host, isolation: key)
+    }
+    guard let reply else { throw GroupCallJoinRouteError.timedOut }
+    if viaTor, [200, 404, 429].contains(reply.status) {
+      state.withLock { $0.answeredHost = host }
+    }
+    return reply
+  }
+
+  /// How many places after the host that answered last the request after `failed` others goes: none,
+  /// but for each third one.
+  private static func spare(after failed: Int, of hosts: Int) -> Int {
+    guard hosts > 1, failed % 3 == 2 else { return 0 }
+    return 1 + failed / 3 % (hosts - 1)
+  }
+
+  /// One of the Tor circuits that the join and the peeks of `secret`'s room share, and nothing else
+  /// does.
+  private static func isolationKey(of secret: GroupCallSecret, place: Int) -> String {
+    "nyx-gcall-" + secret.room + (place > 0 ? "-\(place)" : "")
+  }
 
   /// Takes a hold on the circuit of the room of `secret`, given back with `release(secret:)`.
   public func hold(secret: GroupCallSecret) {
-    holders.withLock { $0[Self.isolationKey(of: secret), default: 0] += 1 }
+    state.withLock { $0.held[secret.room, default: HeldRoom()].holders += 1 }
   }
 
   /// Gives back one hold on the circuit of the room of `secret`; the last one closes it.
   public func release(secret: GroupCallSecret) {
-    let key = Self.isolationKey(of: secret)
-    let last = holders.withLock { holders -> Bool in
-      let left = (holders[key] ?? 0) - 1
-      holders[key] = left > 0 ? left : nil
-      return left <= 0
+    state.withLock { state in
+      let room = state.held[secret.room]
+      if let room, room.holders > 1 {
+        state.held[secret.room]?.holders -= 1
+        return
+      }
+      state.held[secret.room] = nil
+      // Under the lock: a holder that comes now opens the port after it closed, not before
+      for place in room?.opened.sorted() ?? [] {
+        onion.release(Self.isolationKey(of: secret, place: place))
+      }
     }
-    if last { onion.release(key) }
   }
 
   /// How many are in the room of `secret` now (`POST /gcall/peek`), on the route a join takes, in
-  /// at most `peekBudget`: a request still open then is cancelled and the answer is unknown. Only
-  /// a whole `{"n": k}` is a count: a 404 is unknown, since a gone room answers as a bad proof does,
-  /// and so does a mediator without the route; anything else is unknown too, with its `Retry-After`.
-  public func peek(secret: GroupCallSecret, viaTor: Bool) async -> GroupCallPeek {
+  /// at most `peekBudget`: a request still open then is cancelled and the answer is unknown. One
+  /// that `isPatient` has the time of a join, in which a new circuit can come up. Only a whole
+  /// `{"n": k}` is a count: anything else is unknown, with its `Retry-After`, and says so when the
+  /// mediator itself does not know the room.
+  public func peek(secret: GroupCallSecret, viaTor: Bool, isPatient: Bool = false) async
+    -> GroupCallPeek
+  {
     hold(secret: secret)
     defer { release(secret: secret) }
-    return await withTaskGroup(of: GroupCallPeek?.self) { group in
-      group.addTask { await self.ask(secret: secret, viaTor: viaTor) }
-      group.addTask { [peekBudget] in
-        try? await Task.sleep(for: peekBudget)
-        return nil
-      }
-      let first = await group.next() ?? nil
-      group.cancelAll()
-      return first ?? GroupCallPeek(count: nil)
-    }
-  }
-
-  private func ask(secret: GroupCallSecret, viaTor: Bool) async -> GroupCallPeek {
     do {
-      let reply = try await (viaTor ? onion : clearnet).post(
+      let reply = try await post(
         GroupCallControl.peekBody(secret: secret), path: ClearnetGroupCallJoin.peekPath,
-        isolation: Self.isolationKey(of: secret))
+        about: secret, viaTor: viaTor, failed: state.withLock { $0.failedPeeks },
+        within: isPatient ? joinBudget : peekBudget)
+      state.withLock { $0.failedPeeks = 0 }
       switch reply.status {
       case 200: return GroupCallPeek(count: GroupCallPeek.count(in: reply.body))
+      case 404 where GroupCallPeek.isNotFound(reply.body):
+        return GroupCallPeek(count: nil, notFound: true)
       default:
         return GroupCallPeek(count: nil, retryAfterMs: reply.retryAfter.map { Int64($0) * 1_000 })
       }
     } catch {
+      log.debug("Group call peek not carried: \(errorTypeName(error))")
+      if !Task.isCancelled, !Self.neverLeft(error) {
+        state.withLock { state in
+          state.failedPeeks += 1
+          if isPatient { state.held[secret.room]?.lostRequests += 1 }
+        }
+      }
       return GroupCallPeek(count: nil)
     }
   }
@@ -219,20 +328,36 @@ public final class GroupCallGate: Sendable {
         ).result
       }
     }
+    // A phone that just came back to the app is still connecting
+    let isListed = try await withTimeoutOrNil(Self.sessionWait, clock: ContinuousClock()) {
+      [client] in await client.observeConnection().first { $0?.lists(.gcall) == true } != nil
+    }
+    guard isListed == true else { return .notSent(.noSession) }
+    // The mediator takes a request from the socket's own DID only; the group DID is in the members
     return try await client.request(
-      GroupCallControl.typeOpen, requires: [.gcall], members: members, id: id, from: ourDid)
+      GroupCallControl.typeOpen, requires: [.gcall], members: members, id: id)
   }
 }
 
 /// What a peek of a room found: how many are in it (0 for a room that is empty or gone), or nil when
-/// that is unknown, and how long the server asked to wait before the next one.
+/// that is unknown, and how long the server asked to wait before the next one. `notFound` marks the
+/// unknown one of a room the mediator has no record of, which a gone room and a lost record share.
 public struct GroupCallPeek: Sendable, Equatable {
   public let count: Int?
   public let retryAfterMs: Int64?
+  public let notFound: Bool
 
-  public init(count: Int?, retryAfterMs: Int64? = nil) {
+  public init(count: Int?, retryAfterMs: Int64? = nil, notFound: Bool = false) {
     self.count = count
     self.retryAfterMs = retryAfterMs
+    self.notFound = notFound
+  }
+
+  /// Whether a 404 is the mediator's own word on the room, and not that of a proxy or of a server
+  /// without the route.
+  static func isNotFound(_ body: Data) -> Bool {
+    let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+    return object?["error"] as? String == "not_found"
   }
 
   /// The count of a peek's answer, or nil for anything that is not `{"n": <count>}` with a

@@ -283,7 +283,7 @@ struct PresenceCheckTests {
 
   @Test func anUnlockWhoseCountCouldNotBeWrittenIsToldToTheUser() async {
     let rig = rig(Self.counting(used: Self.day), at: Self.later(Self.hour), failingSaves: 2)
-    var notices = rig.check.uncountedUnlocks.makeAsyncIterator()
+    var notices = rig.check.uncountedUnlocks.read().makeAsyncIterator()
 
     #expect(await rig.check.confirm() == false)
 

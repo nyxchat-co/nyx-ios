@@ -15,9 +15,9 @@ extension WebSocketManager {
   /// the current one, serves the tests that feed frames without a socket. Returns at once.
   func onInboundFrame(_ frame: String, generation: Int? = nil) {
     let generation = generation ?? stateLock.withLock { $0.connectionGeneration }
-    let queue = MediatorEnvelope.lane(frame) == .control ? controlFrames : mainFrames
+    let lane = MediatorEnvelope.lane(frame)
     let charge = inboundBudget.charge(chars: frame.utf16.count)
-    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.answerableAgeMs) {
+    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
       let call = InboundFrame(text: frame, generation: generation, charge: charge, callAgeMs: age)
       if !enqueue(call, on: callFrames) {
         log.error("Inbound queue closed - call frame dropped")
@@ -25,7 +25,11 @@ extension WebSocketManager {
       }
       return
     }
-    if !enqueue(InboundFrame(text: frame, generation: generation, charge: charge), on: queue) {
+    if lane == .main { countQueueStep(generation: generation) }
+    if !enqueue(
+      InboundFrame(text: frame, generation: generation, charge: charge),
+      on: lane == .control ? controlFrames : mainFrames)
+    {
       log.error("Inbound queue closed - frame dropped")
       charge.release()
     }
@@ -42,7 +46,7 @@ extension WebSocketManager {
     let generation = stateLock.withLock { $0.connectionGeneration }
     let charge = inboundBudget.charge(chars: frame.utf16.count)
     if origin.isMailbox,
-      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.answerableAgeMs)
+      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs)
     {
       let call = InboundFrame(
         text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: age)
@@ -689,7 +693,7 @@ extension WebSocketManager {
       guard let handler else { return }
       await handler(
         CallLaneDelivery(
-          deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.answerableAgeMs,
+          deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.ringTimeoutMs,
           message: unpacked,
           originDid: frame.origin?.whistleDid))
     case .naviaClosed:

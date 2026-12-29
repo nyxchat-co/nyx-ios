@@ -7,6 +7,7 @@ import NyxProtocol
 /// tests can stand a fake in for the manager.
 protocol WebSocketManaging: Sendable {
   var isConnected: Bool { get }
+  var queueProgress: QueueProgress { get }
   func observeIsConnected() -> AsyncStream<Bool>
   func connect()
   func disconnect()
@@ -87,6 +88,8 @@ public final class WebSocketRepositoryImpl: WebSocketRepository {
     log.debug("Disconnecting from WebSocket")
     webSocketManager.disconnect()
   }
+
+  public var queueProgress: QueueProgress { webSocketManager.queueProgress }
 
   public func awaitInboundIdle() async throws {
     try await webSocketManager.awaitInboundIdle()

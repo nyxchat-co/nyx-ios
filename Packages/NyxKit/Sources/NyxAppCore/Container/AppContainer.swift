@@ -193,6 +193,8 @@ public final class AppContainer: Sendable {
   /// An invite link that waits for its "Add <name>?" confirmation. It holds the link in memory
   /// only, so it is the app's one store, never written down.
   public var pendingInviteStore: PendingInviteStore { single { PendingInviteStore() } }
+  /// The word-code requests that wait for a subscription, in memory only.
+  var unpaidCodeStore: UnpaidCodeStore { single { UnpaidCodeStore() } }
   /// A verification link that waits for its "Verify <name>?" sheet, in memory only like the invite
   /// link beside it.
   public var pendingVerifyLinkStore: PendingVerifyLinkStore {

@@ -13,15 +13,16 @@ public protocol DuressResponse: Sendable {
   func run() async -> Bool
 }
 
-/// What the app leaves in the system outside its own files and Keychain items: the notifications
-/// shown and scheduled, the pending background tasks, and the exports the share sheet may still
-/// hold. The duress erase clears them with `clear()` before the wipe. Nyx-android's `DeviceTraces`.
+/// What the app leaves in the system outside its own files and Keychain items: the registration for
+/// pushes, the notifications shown and scheduled, the pending background tasks, and the exports the
+/// share sheet may still hold. The duress erase clears them with `clear()` before the wipe.
+/// Nyx-android's `DeviceTraces`.
 ///
 /// Every step is best effort and silent: nothing is thrown, and nothing is logged, since the erase
 /// must leave no sign of itself.
 public protocol DeviceTraces: Sendable {
   /// Clears the traces above; each one is tried whatever the one before did.
-  func clear()
+  func clear() async
 }
 
 /// The lock of the session that the duress erase starts with: `AuthenticationStateManager`'s
@@ -92,7 +93,7 @@ public final class DuressWipe: DuressResponse {
       await waitForLockClose(
         for: AppConstants.WebSocket.sessionCloseInboundWait + Self.closeMargin)
     }
-    traces.clear()
+    await traces.clear()
     var wiped = true
     do {
       try await wipe.wipe()

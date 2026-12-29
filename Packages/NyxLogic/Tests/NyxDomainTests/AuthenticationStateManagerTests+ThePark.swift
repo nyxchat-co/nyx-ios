@@ -53,6 +53,20 @@ extension AuthenticationStateManagerTests {
     #expect(databaseLock.calls.last == .closeForLock)
   }
 
+  @Test("should tell a park from the lock that follows it at the deadline")
+  func parkIsNoLock() async throws {
+    try await signIn()
+    var locks = manager.observeSessionLock().makeAsyncIterator()
+    #expect(await locks.next() == .open)
+
+    manager.park(closeAfter: nil)
+    while let lock = await locks.next(), lock != .parked { #expect(lock == .open) }
+    manager.onLocked(closeAfter: nil)
+    while let lock = await locks.next(), lock != .locked { #expect(lock == .parked) }
+
+    #expect(manager.isLocked && !manager.isParked)
+  }
+
   // MARK: - The resume
 
   @Test("should reopen the session from the ticket and spend it")

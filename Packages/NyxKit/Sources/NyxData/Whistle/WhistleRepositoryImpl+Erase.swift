@@ -72,7 +72,7 @@ extension WhistleRepositoryImpl {
       {
       case .acked:
         return .success(())
-      case .nacked, .notConnected, .timedOut, .failed:
+      case .nacked, .unpaidAgain, .notConnected, .timedOut, .failed:
         log.warning("The whistle erase was not confirmed")
         return .error(.networkError(message: "Could not reach the organisation"))
       }

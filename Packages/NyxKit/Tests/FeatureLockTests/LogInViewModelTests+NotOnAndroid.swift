@@ -385,6 +385,19 @@ extension LogInViewModelTests {
     viewModel.clear()
   }
 
+  @Test("should hand on each unlock itself, by PIN or by biometrics", arguments: [true, false])
+  func handsOnTheUnlock(isPin: Bool) async {
+    session.manager.setSetupCompletedState(true)
+    var unlocks = 0
+    let viewModel = makeViewModel(onUnlocked: { unlocks += 1 })
+
+    if isPin { viewModel.onPinChange("123456") } else { viewModel.requestBiometricAuthentication() }
+    await advanceUntilIdle(viewModel)
+
+    #expect(unlocks == 1)
+    await session.settle()
+  }
+
   @Test("should act on a login success once, and drop one left from an earlier login on appearing")
   func loginSuccessIsOneShot() async {
     // Given - a biometric login that went through
@@ -523,7 +536,9 @@ extension LogInViewModelTests {
   }
 
   /// The view model as Android's test builds it, started as Android's `init` starts it.
-  func makeViewModel(usesFaceID: Bool = false) -> LogInViewModel {
+  func makeViewModel(
+    usesFaceID: Bool = false, onUnlocked: @escaping @MainActor () -> Void = {}
+  ) -> LogInViewModel {
     let viewModel = LogInViewModel(
       getLockScreenProfileUseCase: getLockScreenProfileUseCase,
       validatePinUseCase: validatePinUseCase,
@@ -536,7 +551,8 @@ extension LogInViewModelTests {
       repairSetupFlag: repairSetupFlag,
       globalErrorHandler: errorHandler,
       clock: clock,
-      usesFaceID: { usesFaceID }
+      usesFaceID: { usesFaceID },
+      onUnlocked: onUnlocked
     )
     viewModel.start()
     return viewModel

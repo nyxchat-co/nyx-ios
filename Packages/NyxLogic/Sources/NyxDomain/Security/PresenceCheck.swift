@@ -1,4 +1,5 @@
 import Foundation
+import NyxFoundation
 import os
 
 /// Where the presence state lives: a file readable after the first unlock, so a launch in the
@@ -148,11 +149,10 @@ public final class PresenceCheck: PresenceConfirming, PresenceResetting {
   private let holdBackground: @Sendable () -> @Sendable () -> Void
   private let flags = OSAllocatedUnfairLock(initialState: Flags())
   private let journal = NSLock()
-  private let uncountedContinuation: AsyncStream<Void>.Continuation
 
   /// One element for each unlock whose count could not be written, so the deadline on disk is
   /// older than the unlock. The screen tells the user.
-  public let uncountedUnlocks: AsyncStream<Void>
+  public let uncountedUnlocks = EventQueue<Void>(limit: 1)
 
   /// `holdBackground` asks the system for background time and returns what ends it; the erase
   /// holds it, so a phone that is locked again mid-erase does not suspend it.
@@ -172,9 +172,6 @@ public final class PresenceCheck: PresenceConfirming, PresenceResetting {
     self.duress = duress
     self.sessionLock = sessionLock
     self.holdBackground = holdBackground
-    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
-    uncountedUnlocks = stream
-    uncountedContinuation = continuation
   }
 
   /// A look at the clocks: the launch, a return to the foreground, the background wake-up and a
@@ -281,7 +278,7 @@ public final class PresenceCheck: PresenceConfirming, PresenceResetting {
       settle(state, remindedBefore: 0, onDisk: state)
       return false
     case .notWritten(let advanced, let onDisk):
-      uncountedContinuation.yield()
+      uncountedUnlocks.send(())
       settle(advanced, remindedBefore: advanced.remindedStage, onDisk: onDisk)
       return false
     }

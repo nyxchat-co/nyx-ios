@@ -5,11 +5,14 @@ import Foundation
 /// rules are tested without a room or a timer.
 ///
 /// A pid is proven when a data message from it opened in the ratchet session of the member its tag
-/// maps to. Only a proven pid is welcomed, rotated to, sent a resend or answered; the one thing
-/// that goes to a pid before that is the blind send (our key at connect, a `need`), at most
-/// `blindBudget` per member, and a further pid of that member gets a cover packet instead.
+/// maps to. Only a proven pid is ever sent our key; what goes to a pid before that is a blind
+/// `need`, at most `blindPerPid` for each pid and `blindBudget` outstanding per member, whose
+/// further pids get a cover packet instead. What a pid cost is given back once it proves itself.
 ///
-/// - A newcomer sends its key to everyone already in the room.
+/// - Every pid is sent a `need` the moment it appears: it asks for the pid's key and proves us to
+///   it. A joiner's key may have come before the room told us of it, and the SDK drops data from a
+///   participant it does not know yet.
+/// - A pid that was in the room before us is sent our key once it is proven.
 /// - Everyone already there ratchets its key one step when a joiner is proven and sends the new
 ///   material to the joiner only. Proofs within 500 ms share one step; a joiner that proves
 ///   nothing causes none.
@@ -17,12 +20,14 @@ import Foundation
 ///   proven participants for index 0, where it replaces the old key in place (the SDK keeps the
 ///   sender cryptor at index 0; receivers apply it at once), and switches its own encryption 250 ms
 ///   later. Leaves within 3 s share one rotation, deferred at most 10 s.
-/// - A newcomer is sent `need` the moment it appears: its key may have come before the room told
-///   us of it, and the SDK drops data from a participant it does not know yet.
-/// - A participant whose key has not arrived 3 s after it appeared is sent `need`, again every 5 s.
-///   A `need` is answered at most once per 5 s per asker, and proves its sender.
+/// - A participant whose key has not arrived is sent `need` again, 3 s after it appeared when it was
+///   here before us and 5 s when it joined, then every 5 s. A `need` proves its sender, and is
+///   answered at most once per 5 s per asker: the one that proved it, by what the proof brings.
 /// - A proof that comes before the room reported its pid waits for that report; one of a pid that
-///   left is never taken.
+///   left is never taken. A joiner proven that way is sent a `need` too, also when its key came
+///   along: the `need` proves us to it, and a 1.0 joiner asks the unproven twice at most.
+/// - After a reconnection our key and a `need` go to every proven pid, and a `need` to every other,
+///   whose blind sends are counted anew.
 struct GroupCallKeyPlan: Sendable {
   static let ringSize = 16
   /// The sender cryptor stays at this key index; a rotation replaces the key in place.
@@ -34,7 +39,8 @@ struct GroupCallKeyPlan: Sendable {
   static let missingKeyMs: Int64 = 3_000
   static let needRepeatMs: Int64 = 5_000
   static let needAnswerMs: Int64 = 5_000
-  static let blindBudget = 2
+  static let blindBudget = 8
+  static let blindPerPid = 3
 
   enum Event: Sendable, Equatable {
     /// Already in the room when we arrived, mapped to `member` by its tag.
@@ -79,6 +85,10 @@ struct GroupCallKeyPlan: Sendable {
     var hasKey = false
     var lastNeed: Int64?
     var proven = false
+    /// The packet that proved it is still being handled: a `need` in it has its answer.
+    var isProving = false
+    /// The blind sends it cost its member.
+    var blindNeeds = 0
     /// We sent our key to this pid, so it holds it: its leave needs a rotation.
     var holdsKey = false
     /// A joiner that is owed the ratchet step of a welcome.
@@ -126,9 +136,9 @@ struct GroupCallKeyPlan: Sendable {
       peer.member = member
       unpark(pid, into: &peer)
       let allowed = mayBlindSend(&peer)
-      peer.holdsKey = peer.holdsKey || allowed
       peers[pid] = peer
-      return [allowed ? .sendOwn(to: [pid], index: activeIndex) : .cover(to: [pid])]
+      if peer.proven { return sendOwn(to: pid, now: now) }
+      return [allowed ? .sendNeed(to: pid) : .cover(to: [pid])]
     case .peerJoined(let pid, let member, let now):
       var peer = peers[pid] ?? Peer(since: now)
       peer.member = member
@@ -155,35 +165,40 @@ struct GroupCallKeyPlan: Sendable {
         parked[pid] = (member, parked[pid]?.hasKey ?? false)
         return []
       }
+      let isFirst = !peer.proven
       peer.member = member
       peer.proven = true
-      let welcome = peer.awaitsWelcome
+      peer.isProving = isFirst
+      giveBack(&peer)
       peers[pid] = peer
-      if welcome { queueWelcome(pid, now: now) }
+      guard isFirst else { return [] }
+      guard peer.awaitsWelcome else { return sendOwn(to: pid, now: now) }
+      queueWelcome(pid, now: now)
       return []
     case .keyReceived(let pid):
       peers[pid]?.hasKey = true
+      peers[pid]?.isProving = false
       parked[pid]?.hasKey = true
       return []
     case .needReceived(let pid, let now):
-      guard let peer = peers[pid], !peer.awaitsWelcome else { return [] }
+      guard let peer = peers[pid] else { return [] }
+      peers[pid]?.isProving = false
+      if peer.isProving || peer.awaitsWelcome { return [] }
       if let last = lastAnswer[pid], now - last < Self.needAnswerMs { return [] }
-      lastAnswer[pid] = now
-      peers[pid]?.holdsKey = true
-      return [.sendOwn(to: [pid], index: activeIndex)]
+      return sendOwn(to: pid, now: now)
     case .keyFailed(let pid, let now):
       // An unproven pid gets no key either way, and must not spend its member's blind sends. A
       // proven one is owed a key again, so the `need` repeats until one arrives.
       guard let peer = peers[pid], peer.proven else { return [] }
+      peers[pid]?.hasKey = false
       if let last = lastFailureNeed[pid], now - last < Self.needRepeatMs { return [] }
       lastFailureNeed[pid] = now
-      peers[pid]?.hasKey = false
       peers[pid]?.lastNeed = now
       return [.sendNeed(to: pid)]
-    case .reconnected:
+    case .reconnected(let now):
       guard !peers.isEmpty else { return [] }
-      let proven = provenPids
-      return [.resend(to: proven, index: activeIndex), .needRound(to: proven)]
+      let asked = presentPids.filter { mayAskAnew($0, now: now) }
+      return [.resend(to: provenPids, index: activeIndex), .needRound(to: asked)]
     case .tick(let now):
       return tick(now)
     }
@@ -195,15 +210,39 @@ struct GroupCallKeyPlan: Sendable {
     peer.hasKey = peer.hasKey || proof.hasKey
   }
 
-  /// True when a message may be sealed for `peer` now: it is proven, or its member still has
-  /// blind sends left. A blind send is counted against the member, not the pid.
+  /// True when a message may be sealed for `peer` now: it is proven, or it and its member still have
+  /// blind sends left, of which this takes one.
   private mutating func mayBlindSend(_ peer: inout Peer) -> Bool {
     if peer.proven { return true }
-    guard let member = peer.member else { return false }
+    guard let member = peer.member, peer.blindNeeds < Self.blindPerPid else { return false }
     let used = blindSent[member, default: 0]
     guard used < Self.blindBudget else { return false }
     blindSent[member] = used + 1
+    peer.blindNeeds += 1
     return true
+  }
+
+  private mutating func giveBack(_ peer: inout Peer) {
+    if let member = peer.member { blindSent[member, default: 0] -= peer.blindNeeds }
+    peer.blindNeeds = 0
+  }
+
+  /// Whether `pid` may be sent a `need` on a new connection, where what it cost before is forgotten.
+  private mutating func mayAskAnew(_ pid: String, now: Int64) -> Bool {
+    guard var peer = peers[pid] else { return false }
+    if !peer.proven {
+      giveBack(&peer)
+      peer.lastNeed = now
+    }
+    let allowed = mayBlindSend(&peer)
+    peers[pid] = peer
+    return allowed
+  }
+
+  private mutating func sendOwn(to pid: String, now: Int64) -> [Effect] {
+    lastAnswer[pid] = now
+    peers[pid]?.holdsKey = true
+    return [.sendOwn(to: [pid], index: activeIndex)]
   }
 
   private mutating func queueWelcome(_ pid: String, now: Int64) {
@@ -211,6 +250,7 @@ struct GroupCallKeyPlan: Sendable {
       peers[pid]?.awaitsWelcome = false
       return
     }
+    lastAnswer[pid] = now
     if !joiners.contains(pid) { joiners.append(pid) }
     if joinDue == nil { joinDue = now + Self.joinBatchMs }
   }
@@ -259,7 +299,7 @@ struct GroupCallKeyPlan: Sendable {
         peer.lastNeed = now
         let allowed = mayBlindSend(&peer)
         peers[pid] = peer
-        effects.append(allowed ? .sendNeed(to: pid) : .cover(to: [pid]))
+        if allowed { effects.append(.sendNeed(to: pid)) }
       }
     }
     return effects

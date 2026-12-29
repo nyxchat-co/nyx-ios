@@ -1,5 +1,20 @@
 import NyxProtocol
 
+/// What a connection has brought of the mediator's queue, by which one that has drained is told
+/// from one still coming.
+public struct QueueProgress: Sendable, Equatable {
+  /// Goes up with each delivery that arrives and each one that is settled.
+  public var steps: Int
+  /// The latest time the mediator received a settled delivery, on this device's clock in
+  /// milliseconds since 1970; nil while none is.
+  public var settledUntil: Int64?
+
+  public init(steps: Int = 0, settledUntil: Int64? = nil) {
+    self.steps = steps
+    self.settledUntil = settledUntil
+  }
+}
+
 /// The mediator WebSocket as the domain uses it: nyx-android's `WebSocketRepository`. Its results
 /// are NyxProtocol's `AckResult`, a refused or unconfirmed send throws NyxProtocol's
 /// `MediatorNackedError` or `SendUnconfirmedError`, and a frame over the app's budget is refused
@@ -43,6 +58,9 @@ public protocol WebSocketRepository: Sendable {
 
   /// Disconnects from the mediator.
   func disconnect() async throws
+
+  /// What the main connection in use has brought of the mediator's queue; empty on a new one.
+  var queueProgress: QueueProgress { get }
 
   /// Waits until no inbound message is being handled: at once when none is, and otherwise once
   /// every handler has returned for the message in hand.

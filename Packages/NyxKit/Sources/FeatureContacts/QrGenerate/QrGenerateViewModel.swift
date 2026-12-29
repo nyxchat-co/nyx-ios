@@ -40,6 +40,8 @@ public final class QrGenerateViewModel: BaseViewModel {
   private let createInviteCodeUseCase: CreateInviteCodeUseCase
   private let revokeInviteCodeUseCase: RevokeInviteCodeUseCase
   private let mailboxMode: @MainActor () -> Bool
+  private let knownFree: @Sendable () async -> Bool
+  private let knownFreeChanges: @Sendable () -> AsyncStream<Void>
 
   @ObservationIgnored private var hasAttemptedGeneration = false
   @ObservationIgnored private var hasAppeared = false
@@ -54,9 +56,15 @@ public final class QrGenerateViewModel: BaseViewModel {
     createInviteCodeUseCase: CreateInviteCodeUseCase,
     revokeInviteCodeUseCase: RevokeInviteCodeUseCase,
     mailboxMode: @escaping @MainActor () -> Bool = { false },
+    knownFree: @escaping @Sendable () async -> Bool = { false },
+    knownFreeChanges: @escaping @Sendable () -> AsyncStream<Void> = {
+      AsyncStream { $0.finish() }
+    },
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.mailboxMode = mailboxMode
+    self.knownFree = knownFree
+    self.knownFreeChanges = knownFreeChanges
     self.generateInviteQrCodeWithRetryUseCase = generateInviteQrCodeWithRetryUseCase
     self.getUserProfileUseCase = getUserProfileUseCase
     self.observeWebSocketConnectionUseCase = observeWebSocketConnectionUseCase
@@ -66,6 +74,13 @@ public final class QrGenerateViewModel: BaseViewModel {
     self.revokeInviteCodeUseCase = revokeInviteCodeUseCase
     super.init(logCategory: .contacts, globalErrorHandler: globalErrorHandler)
   }
+
+  /// Whether this account's own subscription state says it is free; false while that is unknown.
+  /// It reads nothing of whoever scans the code.
+  public func isKnownFree() async -> Bool { await knownFree() }
+
+  /// Yields when the subscription may have changed, so the answer is read again.
+  public func subscriptionChanges() -> AsyncStream<Void> { knownFreeChanges() }
 
   /// Starts following the mediator connection the first time the tab appears.
   /// The first time the connection is up, the QR code is generated.

@@ -24,23 +24,35 @@ struct GroupCallRingTests {
       GroupCallRing.token(key: key, did: did + "2") != GroupCallRing.token(key: key, did: did))
   }
 
-  @Test("the relay rings the member for 45 s with the token, and the inner message names the call")
-  func relay() throws {
+  /// The members as Android writes them.
+  @Test(
+    "a ring and its cancel are written byte for byte as Android's, and name the call",
+    arguments: [
+      (CallRelay.Wake.ring, 31, "ring", "gcall-ring"), (.cancel, 60, "cancel", "gcall-end"),
+    ] as [(CallRelay.Wake, Int64, String, String)])
+  func relay(wake: CallRelay.Wake, ttlS: Int64, kind: String, type: String) throws {
     let token = GroupCallRing.token(key: key, did: did)
     let members = try #require(
-      GroupCallRing.relayMembers(next: did, token: token, jwe: #"{"protected":"x"}"#))
-
-    #expect(members.optString("next") == did)
-    #expect(members.optString("auth") == Base64Url.encode(token))
-    #expect(members.optJSONObject("wake")?.optString("kind") == "ring")
-    #expect(members.optLong("ttl_s") == 45)
-    #expect(GroupCallRing.relayMembers(next: did, token: token, jwe: "not json") == nil)
+      GroupCallRing.relayMembers(
+        wake, next: did, token: token, ttlS: ttlS, jwe: #"{"protected":"x"}"#))
+    #expect(
+      members.serialized() == """
+        {"next":"did:peer:2.EzMemberGroupDid","auth":"1xM_C_XqsiFMQC7YqobxFeIkcZb03Fg2e-a9n9Aa94I",\
+        "ttl_s":\(ttlS),"json":{"protected":"x"},"wake":{"kind":"\(kind)"}}
+        """)
+    #expect(
+      GroupCallRing.relayMembers(wake, next: did, token: token, ttlS: ttlS, jwe: "not json") == nil)
 
     let message = try JSONObject(
       parsing: try #require(
-        GroupCallRing.message(groupId: "g1", callId: "c1", from: "did:a", to: did)))
-    #expect(message.optString("type") == GroupCallRing.type)
-    #expect(message.optJSONObject("body")?.optString("call_id") == "c1")
+        GroupCallRing.message(
+          wake, groupId: "8C5D2F7A-3B1E-4C9D-A6F0-1E2D3C4B5A69",
+          callId: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c", from: "did:a", to: did)))
+    #expect(message.optString("type") == "https://didcomm.org/navia/1.0/\(type)")
+    #expect(
+      message.optJSONObject("body")?.serialized()
+        == #"{"group_id":"8C5D2F7A-3B1E-4C9D-A6F0-1E2D3C4B5A69","call_id":"6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}"#
+    )
   }
 
   @Test(

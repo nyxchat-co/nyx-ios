@@ -255,6 +255,7 @@ public struct MediatorAuthenticator: Sendable {
     switch result {
     case .acked: "Acked"
     case .nacked: "Nacked"
+    case .unpaidAgain: "UnpaidAgain"
     case .timedOut: "TimedOut"
     case .notConnected: "NotConnected"
     case .failed: "Failed"

@@ -15,24 +15,45 @@ public protocol MaximumAnonymityRepository: Sendable {
 /// How many 1:1 chats there are, how many of them already run on a mailbox, and how many of the
 /// rest wait for the contact to answer their move. `waitingBack` counts the chats that wait for the
 /// answer to their move back to the main account. `back` marks the view of a lower level, where
-/// `moved` counts the chats that are off their mailbox and `waiting` those that wait to be.
+/// `moved` counts the chats that are off their mailbox and `waiting` those that wait to be. `quiet`
+/// of the chats left were asked and did not follow: the contact has not answered for two weeks, or
+/// the mediator refused the last attempt; `quietBack` counts them for the move back.
 public struct MailboxMigrationProgress: Sendable, Hashable {
   public let moved: Int
   public let total: Int
   public let waiting: Int
   public let waitingBack: Int
   public let back: Bool
+  public let quiet: Int
+  public let quietBack: Int
 
-  public init(moved: Int, total: Int, waiting: Int = 0, waitingBack: Int = 0, back: Bool = false) {
+  public init(
+    moved: Int, total: Int, waiting: Int = 0, waitingBack: Int = 0, back: Bool = false,
+    quiet: Int = 0, quietBack: Int = 0
+  ) {
     self.moved = moved
     self.total = total
     self.waiting = waiting
     self.waitingBack = waitingBack
     self.back = back
+    self.quiet = quiet
+    self.quietBack = quietBack
   }
 
   /// Every chat left to move waits for its contact, so no move of ours is due in the coming days.
   public var onlyWaiting: Bool { waiting > 0 && moved + waiting == total }
+
+  /// Every chat left to move is a quiet one.
+  public var onlyQuiet: Bool { quiet > 0 && moved + quiet == total }
+
+  /// What the strip above the chat list shows of a view of `shown(atMaximum:)`: the move without the
+  /// quiet chats, whose contact may never follow and would keep it there for good; nil when no other
+  /// chat is left to move.
+  public var inStrip: MailboxMigrationProgress? {
+    let rest = total - quiet
+    guard moved < rest else { return nil }
+    return MailboxMigrationProgress(moved: moved, total: rest, waiting: waiting, back: back)
+  }
 
   /// What to show at a level: the move onto mailboxes at Maximum, the move back below it, and
   /// nothing while no chat is left to move.
@@ -41,7 +62,7 @@ public struct MailboxMigrationProgress: Sendable, Hashable {
       atMaximum
       ? self
       : MailboxMigrationProgress(
-        moved: total - moved, total: total, waiting: waitingBack, back: true)
+        moved: total - moved, total: total, waiting: waitingBack, back: true, quiet: quietBack)
     return view.total > 0 && view.moved < view.total ? view : nil
   }
 }

@@ -283,12 +283,12 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
 
   /// Drops the invites on this connection that nobody answered in time, closes their DIDs and lets
   /// the main socket go if nothing holds it any more (`InviteRepository.dropUnansweredInvites`).
-  /// An invite is judged by a moment the connection had been up for, `Invite.drainSettle` later,
-  /// when all that waited at the mediator then has come. Runs until cancelled.
+  /// An invite is judged by a moment the connection had been up for, once all that waited at the
+  /// mediator then has come (`awaitDrained(since:)`). Runs until cancelled.
   private func dropUnansweredInvites() async throws {
     while true {
       let since = clock.currentTimeMillis
-      try await drainSleeper.sleep(for: AppConstants.Invite.drainSettle)
+      try await awaitDrained(since: since)
       let dropped = try await source(Self.sourceUnanswered) {
         let mailboxes = Set(try await mailboxRegistry.mailboxDids().map(CodeUnitKey.init))
         return try await inviteRepository.dropUnansweredInvites(since: since) {
@@ -300,6 +300,30 @@ public struct ReadvertiseReceiveDidsUseCase: NoParamsUseCase {
       // disconnect cancels this one
       Task { [mainSocketDemandChanged] in await mainSocketDemandChanged() }
       try await drainSleeper.sleep(for: Self.unansweredInterval)
+    }
+  }
+
+  /// Returns once the connection has brought all that the mediator held at `since`: it has held for
+  /// `Invite.drainSettle`, and either a delivery from after `since` is settled or none has arrived
+  /// or been settled for as long. Time the app spent suspended counts towards neither.
+  private func awaitDrained(since: Int64) async throws {
+    let step = AppConstants.Invite.drainStep
+    let settle = AppConstants.Invite.drainSettle
+    var held = Duration.zero
+    var quiet = Duration.zero
+    var steps = webSocketRepository.queueProgress.steps
+    while true {
+      let slept = try await drainSleeper.measure { try await drainSleeper.sleep(for: step) }
+      let queue = webSocketRepository.queueProgress
+      if slept >= step * 2 {
+        quiet = .zero
+      } else {
+        held += step
+        quiet = queue.steps == steps ? quiet + step : .zero
+      }
+      steps = queue.steps
+      let caughtUp = queue.settledUntil.map { $0 > since } ?? false
+      if quiet >= settle || (caughtUp && held >= settle) { return }
     }
   }
 

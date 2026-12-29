@@ -88,10 +88,24 @@ final class PushStateStoreTests {
       Set(json.keys) == [
         "token", "apns_contacted", "pending_register", "register_requests",
         "pending_unregister",
-        "registered_wakes", "current_key", "pending_logout_clean_up", "kinds_shown",
+        "registered_wakes", "current_key", "voip", "pending_logout_clean_up", "kinds_shown",
         "quiet_until", "cancelled_rings", "finished_rings",
       ])
     #expect(json["current_key"] as? String == "a")
+  }
+
+  @Test("should take a file without the ring registration for one under the current key")
+  func fileWithoutVoip() throws {
+    // Given - a registered install, and the same file without the record
+    try store().update { _ in PushState(registeredDay: 20_366, currentKey: .b) }
+    #expect(store().read().voip == nil)
+    var json = try #require(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: stateURL)) as? [String: Any])
+    json["voip"] = nil
+    try JSONSerialization.data(withJSONObject: json).write(to: stateURL)
+
+    // Then
+    #expect(store().read().voip == VoipRegistration(key: .b, day: 20_366))
   }
 
   @Test("should hand back the state an update wrote")

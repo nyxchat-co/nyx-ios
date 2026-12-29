@@ -245,6 +245,7 @@ struct WebSocketRepositoryImplTests {
 /// A `WebSocketManaging` whose connection state the test sets and whose sends answer as it
 /// scripts them, recording every call.
 final class FakeWebSocketManager: WebSocketManaging {
+  let queueProgress = QueueProgress()
   enum Call: Equatable, Sendable {
     case connect
     case disconnect

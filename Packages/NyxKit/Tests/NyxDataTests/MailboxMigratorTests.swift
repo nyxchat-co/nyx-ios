@@ -215,7 +215,7 @@ struct MailboxMigratorTests {
   }
 
   private func currentProgress() async throws -> (
-    moved: Int, total: Int, waiting: Int, waitingBack: Int
+    moved: Int, total: Int, waiting: Int, waitingBack: Int, quiet: Int, quietBack: Int
   )? {
     for try await value in store.observeProgress() { return value }
     return nil
@@ -297,6 +297,41 @@ struct MailboxMigratorTests {
     advance(Self.day)
     await migrator.run()
     #expect(sentOnFirst() == 2)
+  }
+
+  @Test("a chat nobody answered for 14 days is a quiet one, until the answer comes")
+  func silentChatIsQuiet() async throws {
+    let migrator = migrator()
+    await migrator.run()
+    let first = try #require(channel.rotations.first)
+    #expect(try await currentProgress()?.quiet == 0)
+
+    advance(AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds)
+    await migrator.run()
+    let silent = try #require(try await currentProgress())
+    #expect(silent.quiet == 1 && silent.moved == 0 && silent.total == 2)
+
+    answered.withLock { _ = $0.insert(first.mailboxDid) }
+    await migrator.run()
+    let moved = try #require(try await currentProgress())
+    #expect(moved.quiet == 0 && moved.quietBack == 0 && moved.moved == 1)
+  }
+
+  @Test(
+    "the answer to a first rebind says whether its chat is a quiet one",
+    arguments: [
+      (.acked, 0), (.timedOut, 0), (.notConnected, 0),
+      (.nacked(code: .gone, retryAfterSeconds: nil), 1),
+      (.nacked(code: .paymentRequired, retryAfterSeconds: nil), 1),
+      (.nacked(code: .rateLimited, retryAfterSeconds: 5), 0),
+    ] as [(AckResult, Int)])
+  func refusedChatIsQuiet(answer: AckResult, quiet: Int) async throws {
+    channel.rotationAnswer.withLock { $0 = answer }
+
+    await migrator().run()
+
+    #expect(channel.rotations.count == 1)
+    #expect(try await currentProgress()?.quiet == quiet)
   }
 
   @Test("the old DID is closed 2 to 5 days after the answer")

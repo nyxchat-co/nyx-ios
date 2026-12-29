@@ -55,6 +55,19 @@ struct DiagLogTests {
     #expect(sealed.dropped == 1)
   }
 
+  @Test("a forgotten log hands the next table nothing of what waited")
+  func forgetDropsWhatWaits() async throws {
+    open.withLock { $0 = false }
+    log.record(.wsClose, [Self.close, Self.by])
+    log.recordCrash(.crashHang, [], frames: ["Nyx+0x10"], at: Self.moment)
+
+    log.forget()
+    open.withLock { $0 = true }
+    await log.flush()
+
+    #expect(try await stored().isEmpty)
+  }
+
   @Test("events wait in memory while the table is closed, and are written when it opens")
   func waitsForTheTable() async throws {
     open.withLock { $0 = false }

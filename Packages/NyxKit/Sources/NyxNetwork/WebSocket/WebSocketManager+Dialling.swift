@@ -459,7 +459,7 @@ extension WebSocketManager {
           case .timedOut: 0
           case .notConnected: 1
           case .failed: 2
-          case .acked, .nacked: 3
+          case .acked, .nacked, .unpaidAgain: 3
           }
         Diag.event(.wsAuthRefused, (.reason, refusal))
         isConnectedState.set(false)

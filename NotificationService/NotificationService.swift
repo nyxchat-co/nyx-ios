@@ -27,10 +27,15 @@ final class NotificationService: UNNotificationServiceExtension {
     self.delivery.withLock { $0 = delivery }
     let data = WakePayload.data(of: request.content.userInfo)
     UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
-      let onScreen = delivered.lazy.compactMap { WakeContent.alert(of: $0.request.content) }.first
+      let onScreen = delivered.first { WakeContent.isWakeAlert($0.request.content) }
       let alert =
-        handler?.onMessage(data, onScreen: onScreen) ?? .neutralUnrecorded
-      delivery.deliver(alert)
+        handler?.onMessage(
+          data, onScreen: onScreen.flatMap { WakeContent.alert(of: $0.request.content) })
+        ?? .neutralUnrecorded
+      delivery.deliver(
+        alert,
+        older: onScreen.map { WakeContent.older(in: $0.request.content, deliveredAt: $0.date) }
+          ?? [])
     }
   }
 

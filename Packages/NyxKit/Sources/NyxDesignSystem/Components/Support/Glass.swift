@@ -97,7 +97,8 @@ private struct ModalBlurModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     content
-      .environment(\.glassStill, active)
+      // A blur further out keeps the glass still, whatever this one does
+      .transformEnvironment(\.glassStill) { $0 = $0 || active }
       .blur(radius: active ? ModalBlur.radius(displayScale: displayScale) : 0)
   }
 }

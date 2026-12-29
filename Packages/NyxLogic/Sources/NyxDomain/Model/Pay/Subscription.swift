@@ -90,6 +90,13 @@ public struct SubscriptionStatus: Sendable, Hashable {
   /// no tokens, nothing that ended.
   public var wantsOffer: Bool { enforced && tier == .free && plan == nil && !isLinked }
 
+  /// This account is known to be free: nothing is held, no code, nothing running, and payment is
+  /// enforced. It says nothing of anyone else, and a linked device never knows, since the main
+  /// device holds the purchase.
+  public var isKnownFree: Bool {
+    enforced && !isLinked && tier != .active && (plan == nil || tier == .ended)
+  }
+
   /// The purchase ended and the tokens it brought still work until the month does.
   public var endedWithinMonth: Bool { canSubscribe && tier == .active && plan?.isFromStore == true }
 

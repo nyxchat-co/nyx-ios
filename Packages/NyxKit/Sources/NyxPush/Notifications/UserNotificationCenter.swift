@@ -160,10 +160,19 @@ public struct DeliveredNotification: Sendable, Hashable {
   /// What it shows when it is a wake alert the notification service extension delivered
   /// (`WakeContent.alert(of:)`), or nil for any other notification.
   public var wakeAlert: WakeAlert?
+  /// When it went on screen.
+  public var date: Date
+  /// The kinds of a wake alert that waited on screen before it (`WakeContent.olderKey`).
+  public var olderKinds: Set<NotificationKind>
 
-  public init(identifier: String, wakeAlert: WakeAlert? = nil) {
+  public init(
+    identifier: String, wakeAlert: WakeAlert? = nil, date: Date = .distantPast,
+    olderKinds: Set<NotificationKind> = []
+  ) {
     self.identifier = identifier
     self.wakeAlert = wakeAlert
+    self.date = date
+    self.olderKinds = olderKinds
   }
 }
 
@@ -237,7 +246,8 @@ public final class SystemUserNotificationCenter: UserNotificationCenter, @unchec
   public func deliveredNotifications() async -> [DeliveredNotification] {
     await withCheckedContinuation { continuation in
       center.getDeliveredNotifications { notifications in
-        continuation.resume(returning: notifications.map { Self.delivered($0.request) })
+        continuation.resume(
+          returning: notifications.map { Self.delivered($0.request, at: $0.date) })
       }
     }
   }
@@ -339,8 +349,10 @@ public final class SystemUserNotificationCenter: UserNotificationCenter, @unchec
   }
 
   /// The notification on screen of `request`, a wake alert when its content says so.
-  static func delivered(_ request: UNNotificationRequest) -> DeliveredNotification {
+  static func delivered(_ request: UNNotificationRequest, at date: Date) -> DeliveredNotification {
     DeliveredNotification(
-      identifier: request.identifier, wakeAlert: WakeContent.alert(of: request.content))
+      identifier: request.identifier, wakeAlert: WakeContent.alert(of: request.content), date: date,
+      // Read at the alert's own time: only what it took over
+      olderKinds: WakeContent.older(in: request.content, deliveredAt: date, now: date))
   }
 }

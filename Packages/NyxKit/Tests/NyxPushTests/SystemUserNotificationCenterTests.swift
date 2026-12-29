@@ -54,6 +54,7 @@ struct SystemUserNotificationCenterTests {
     #expect(
       NotificationKind.allCases.map(\.rawValue) == [
         "CHAT", "WHISTLE", "CONNECTION", "MESSAGE", "REACTION", "MISSED_CALL", "CALL_ENDED",
+        "MISSED_GROUP_CALL",
       ])
   }
 
@@ -124,7 +125,7 @@ struct SystemUserNotificationCenterTests {
   func localIsNotWakeAlert() {
     let request = SystemUserNotificationCenter.request(for: Self.alerting)
 
-    #expect(SystemUserNotificationCenter.delivered(request).wakeAlert == nil)
+    #expect(SystemUserNotificationCenter.delivered(request, at: Date()).wakeAlert == nil)
   }
 
   @Test("should alert with the default sound, or show passively without one")
@@ -147,15 +148,19 @@ struct SystemUserNotificationCenterTests {
     content.body = "New message"
     content.userInfo = [
       WakeContent.kindsKey: ["CHAT", "WHISTLE"], WakeContent.unrecordedKey: ["WHISTLE"],
+      WakeContent.olderKey: ["CHAT"],
     ]
     let request = UNNotificationRequest(identifier: "m", content: content, trigger: nil)
 
     // When
-    let delivered = SystemUserNotificationCenter.delivered(request)
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    let delivered = SystemUserNotificationCenter.delivered(request, at: date)
 
     // Then
     #expect(delivered.identifier == "m")
     #expect(delivered.wakeAlert == .kinds([.chat, .whistle], unrecorded: [.whistle]))
+    #expect(delivered.date == date)
+    #expect(delivered.olderKinds == [.chat])
   }
 
   @Test(

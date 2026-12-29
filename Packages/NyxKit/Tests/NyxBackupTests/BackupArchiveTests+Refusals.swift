@@ -338,6 +338,23 @@ extension BackupArchiveTests {
     #expect(!target.marker.pending)
   }
 
+  @Test("a restore that finds no space says so and keeps nothing")
+  func fullDiskFailsTheRestore() async throws {
+    try await Seed.populate(source, whistle: false)
+    try await source.put(
+      "contacts",
+      [
+        "id": "long", "display_name": .text(String(repeating: "x", count: 100_000)),
+        "did": "did:peer:long",
+      ])
+    let bytes = try await source.backup()
+    // SQLite takes no page beyond the ones the empty database has
+    _ = try await target.backupDatabase.write { try $0.rows("PRAGMA max_page_count = 1").count }
+
+    #expect(try await target.restoreFailure(bytes) == .noSpace)
+    try await assertNothingKept()
+  }
+
   @Test("a restore whose history cannot be written fails and undoes what it did")
   func historyThatCannotBeWrittenFailsTheRestore() async throws {
     try await Seed.populate(source, whistle: false)

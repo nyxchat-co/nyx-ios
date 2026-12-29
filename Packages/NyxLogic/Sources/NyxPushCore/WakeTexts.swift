@@ -31,7 +31,7 @@ public struct WakeTexts: Sendable {
     case .chat, .whistle, .message: .notificationNewMessage
     case .connection: .notificationConnection
     case .reaction: .notificationReactionBody
-    case .missedCall: .callNotificationMissed
+    case .missedCall, .missedGroupCall: .callNotificationMissed
     case .callEnded: .callEnded
     }
   }

@@ -139,7 +139,7 @@ extension MessageRepositoryImpl {
         return FanOut(delivered: delivered, held: true)
       case .nacked(.gone, _):
         try await recipientGone(message.id, recipientDid: recipientDid)
-      case .nacked, .timedOut, .notConnected, .failed:
+      case .nacked, .unpaidAgain, .timedOut, .notConnected, .failed:
         continue
       }
     }

@@ -411,6 +411,8 @@ public final class WhistleRepositoryImpl: WhistleRepository {
       return true
     case .notConnected, .timedOut, .failed:
       log.info("The whistle open is still owed: the link did not answer")
+    case .unpaidAgain:
+      log.warning("The whistle open is still owed: it was paid for and refused")
     case .nacked(let code, _):
       log.warning("The whistle open was refused: \(code.rawValue)")
     }

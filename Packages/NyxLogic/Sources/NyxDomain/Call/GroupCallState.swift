@@ -14,6 +14,10 @@ public enum GroupCallFailure: Sendable, Equatable {
   case gone
   /// The group's call needs a subscription the account does not have.
   case needsSubscription
+  /// Too many calls were opened or joined of late.
+  case rateLimited
+  /// Another call is on, on this device.
+  case busy
   /// No route to the mediator or the media server, or the kill switch is on.
   case unavailable
   /// A TURN relay was not the path of the media, so nothing was sent.
@@ -93,7 +97,33 @@ public enum GroupCallEntry: Sendable, Equatable {
   case started(callId: String)
   /// Medium and Maximum show their IP warning first; ask again with `warned: true`.
   case needsIpWarning
+  /// The microphone is refused, which the app has said.
+  case microphoneRefused
+  /// Another start or join was asked for while this one's question was open, and goes on instead.
+  case replaced
   case failed(GroupCallFailure)
+}
+
+/// A join that answers a ring. `system` is the system call that rang and was answered, which the
+/// group call goes on under; nil when the system refused the ring.
+public struct GroupCallRingAnswer: Sendable, Equatable {
+  public let system: UUID?
+
+  public init(system: UUID?) { self.system = system }
+}
+
+/// What a join was asked from. It decides the camera, which only the person's own tap on a video
+/// call turns on, and what becomes of a join that meets nobody.
+public enum GroupCallOrigin: Sendable, Equatable {
+  /// A call button of the chat, which found the group's call on.
+  case callButton(video: Bool)
+  /// The chat's strip.
+  case strip
+  case ring(GroupCallRingAnswer)
+
+  public var ring: GroupCallRingAnswer? {
+    if case .ring(let answer) = self { answer } else { nil }
+  }
 }
 
 /// What the UI asks of the group call runtime, and what it observes.
@@ -111,7 +141,7 @@ public protocol GroupCallsFacade: Sendable {
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.
   func openCall(groupId: String) async -> String?
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry
-  func join(callId: String, warned: Bool) async -> GroupCallEntry
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry
   func hangUp() async
   func setMuted(_ muted: Bool) async
   func setCamera(_ on: Bool) async

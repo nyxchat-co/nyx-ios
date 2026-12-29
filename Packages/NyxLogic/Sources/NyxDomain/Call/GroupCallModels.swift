@@ -45,6 +45,20 @@ public enum GroupCallLimits {
   public static let ringMaxMembers = 8
   /// A start older than this, by network time, no longer rings.
   public static let ringMaxAgeMs: Int64 = 45_000
+  /// How long a tap on a call button waits in a room nobody else is in, before it gets a call of
+  /// its own.
+  public static let emptyRoomMs: Int64 = 8_000
+  /// The same wait of a join from the strip or a ring, which then ends.
+  public static let emptyRoomJoinMs: Int64 = 20_000
+  /// How long a join waits, from each connection, for a member to prove themself, whoever is in
+  /// the room.
+  public static let proofMs: Int64 = 30_000
+  /// How long after the mediator took a member's start the end of the call leaves by itself; a
+  /// later one goes behind another frame.
+  public static let endAtOnceMs: Int64 = 60_000
+  /// How long after the end of a call the session stays open for what is left of it at most: the
+  /// room is left, and the end is stored and sent once.
+  public static let endHoldMs: Int64 = 5_000
   /// The room's size at the SFU.
   public static let maxParticipants = 50
 }
@@ -90,7 +104,8 @@ public protocol GroupCallOutbox: Sendable {
 
 /// A `gcall-start` that was recorded, and what its inbound handler still has to post.
 public struct RecordedGroupCall: Sendable, Equatable {
-  /// The notification kind to post, or nil when the call is our own or its chat is muted.
+  /// The notification kind to post, or nil when the call is our own, its chat is muted, or it may
+  /// ring and the ring decides.
   public let notice: NotificationKind?
 
   public init(notice: NotificationKind?) { self.notice = notice }
@@ -99,16 +114,18 @@ public struct RecordedGroupCall: Sendable, Equatable {
 /// What a group call frame from a member does here.
 public protocol GroupCallInbox: Sendable {
   /// A member's `gcall-start`. Stores it when the group is ours, the call id is new and the sender
-  /// is the member that `from` names. It posts nothing itself: the caller posts `notice`, which a
-  /// muted chat or a call of our own leaves nil.
+  /// is the member that `from` names. It posts nothing itself: the caller posts `notice`.
   ///
   /// - Returns: the recorded call, or nil when it was not recorded.
   func applyStart(
     _ start: GroupCallStartBody, from: String, conversation: Conversation, receivedAt: Int64
   ) async throws -> RecordedGroupCall?
 
-  /// A member's `gcall-end`. Ends the call for any member of the group that holds it; a call
-  /// already ended, or unknown, changes nothing.
+  /// A member's `gcall-end`. Ends the call at once when its starter says so, and otherwise only
+  /// once nobody is found in its room, after this returns; a call already ended, or unknown,
+  /// changes nothing.
+  ///
+  /// - Returns: whether it ended the call at once.
   func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool
 }
 

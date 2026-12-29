@@ -123,7 +123,7 @@ private struct RecordingCalls: CallsFacade {
   func isMailboxChat(conversationID: String) async -> Bool { false }
   func incomingNeedsMailboxWarning() async -> Bool { false }
   func waitingNeedsMailboxWarning() async -> Bool { false }
-  func confirmMailboxWarning(callID: String) async {}
+  func confirmMailboxWarning(callID: String?) async {}
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
   func heldMailboxAnswer() async -> Set<CallMedia>? { nil }
   func declineHeldMailboxAnswer() async {}

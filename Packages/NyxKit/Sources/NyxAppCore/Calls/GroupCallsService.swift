@@ -3,15 +3,54 @@ import NyxDomain
 import NyxGroupCall
 import os
 
-/// The calls a chat's strip hid in this session: their end was seen, or their room was found
-/// empty or never answered. A strip and a start pass over them to the next open call, so a call
-/// whose quiet end never arrived does not hide the newer ones of its group.
+/// The calls a chat's strip hid in this session, their end seen or their room found empty or never
+/// answering, and those this device left because no member proved themself there, which are never
+/// offered again. A strip and a start pass over them to the next open call, so a call whose quiet
+/// end never arrived does not hide the newer ones of its group.
 final class GroupCallHiddenCalls: Sendable {
-  private let state = OSAllocatedUnfairLock<Set<String>>(initialState: [])
+  /// When each was hidden last.
+  private let hiddenAt = OSAllocatedUnfairLock<[String: Int64]>(initialState: [:])
 
-  var ids: Set<String> { state.withLock { $0 } }
+  var ids: Set<String> { hiddenAt.withLock { Set($0.keys) } }
 
-  func hide(_ callId: String) { state.withLock { _ = $0.insert(callId) } }
+  func hide(_ callId: String, at ms: Int64) {
+    hiddenAt.withLock { $0[callId] = max($0[callId] ?? ms, ms) }
+  }
+
+  func hideForGood(_ callId: String) { hide(callId, at: .max) }
+
+  /// Whether `callId` stays hidden although this device left it at `leftAt`. Only a later leave
+  /// brings it back: the strip hid it knowing of the earlier ones.
+  func hides(_ callId: String, leftAt: Int64) -> Bool {
+    hiddenAt.withLock { $0[callId].map { leftAt <= $0 } ?? false }
+  }
+}
+
+/// The starts and joins asked for, in order: one whose question is answered after a newer one was
+/// asked for does not go on.
+final class GroupCallRequests: Sendable {
+  private let last = OSAllocatedUnfairLock(initialState: 0)
+
+  func next() -> Int {
+    last.withLock {
+      $0 += 1
+      return $0
+    }
+  }
+
+  /// Nothing that was asked for goes on.
+  func drop() { last.withLock { $0 += 1 } }
+
+  func isLast(_ request: Int) -> Bool { last.withLock { $0 == request } }
+}
+
+/// What makes a chat's strip look again at which call it follows.
+private enum StripChange {
+  case calls([GroupCall])
+  /// This device joined or left a call.
+  case engagement
+  /// The strip hid the call it followed and asks no more.
+  case hid(callId: String)
 }
 
 /// `GroupCallsFacade` over the group call manager and the session's group call table.
@@ -20,7 +59,14 @@ struct GroupCallsService: GroupCallsFacade {
   let store: @Sendable () -> any GroupCallStore
   let offered: @Sendable () -> Bool
   let nowMs: @Sendable () -> Int64
+  var microphone: @Sendable () async -> Bool = { true }
+  /// When this device last had an answer to the ring of the call that was not joined
+  /// (`GroupCallAnswer.answeredAt(callId:)`).
+  var answeredAt: @Sendable (_ callId: String) async -> Int64? = { _ in nil }
+  /// Takes "Missed call" back once this device is in a group call.
+  var joined: @Sendable () -> Void = {}
   var hidden = GroupCallHiddenCalls()
+  var requests = GroupCallRequests()
 
   func observeState() -> AsyncStream<GroupCallState> {
     let (stream, continuation) = AsyncStream.makeStream(of: GroupCallState.self)
@@ -37,34 +83,37 @@ struct GroupCallsService: GroupCallsFacade {
   /// while it is on screen and the app is active, so nothing is peeked in the background.
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> {
     let (stream, continuation) = AsyncStream.makeStream(of: GroupCall?.self)
-    // The group's calls as the store has them, and nil when a strip hid the call it followed
-    let (changes, change) = AsyncStream.makeStream(of: [GroupCall]?.self)
+    let (changes, change) = AsyncStream.makeStream(of: StripChange.self)
     let source = Task {
-      for await calls in store().observeCalls(groupId: groupId) { change.yield(calls) }
+      for await calls in store().observeCalls(groupId: groupId) { change.yield(.calls(calls)) }
       change.finish()
     }
-    // This device joining or leaving a call changes what the strip follows
     let engagement = Task {
       var engaged: String?
       for await state in await manager.observe() {
         let now = state.phase == .idle || state.phase == .ended ? nil : state.callId
         guard now != engaged else { continue }
         engaged = now
-        change.yield(nil)
+        change.yield(.engagement)
       }
     }
     let task = Task { [hidden, manager] in
       var calls: [GroupCall] = []
       var following: (callId: String?, task: Task<Void, Never>?)?
       for await next in changes {
-        if let next { calls = next }
+        switch next {
+        case .calls(let next): calls = next
+        case .engagement: break
+        // Nothing asks for the call any more, so it cannot count as followed
+        case .hid(let callId): if following?.callId == callId { following = nil }
+        }
         let live: GroupCall?
         if !offered() {
           live = nil
         } else if let engaged = await manager.engagedCall(groupId: groupId) {
           live = engaged
         } else {
-          let skipped = await shown(hidden.ids, of: calls)
+          let skipped = await skipped(of: calls)
           live = Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()).first
         }
         if let following, following.callId == live?.callId { continue }
@@ -78,8 +127,8 @@ struct GroupCallsService: GroupCallsFacade {
           live.callId,
           Task {
             guard await follow(live, into: continuation) else { return }
-            hidden.hide(live.callId)
-            change.yield(nil)
+            hidden.hide(live.callId, at: nowMs())
+            change.yield(.hid(callId: live.callId))
           }
         )
       }
@@ -94,12 +143,20 @@ struct GroupCallsService: GroupCallsFacade {
     return stream
   }
 
-  /// The hidden calls without those this device left with someone still in them, which are offered
-  /// again for `GroupCallManager.rejoinWindowMs`.
-  private func shown(_ hidden: Set<String>, of calls: [GroupCall]) async -> Set<String> {
-    var skipped = hidden
-    for call in calls where hidden.contains(call.callId) {
-      if await manager.leftAt(callId: call.callId) != nil { skipped.remove(call.callId) }
+  /// When this device left `callId` with someone still in it, or gave up an answer to its ring:
+  /// either way the call is joined and not doubled for `GroupCallManager.rejoinWindowMs`.
+  private func leftAt(_ callId: String) async -> Int64? {
+    [await manager.leftAt(callId: callId), await answeredAt(callId)].compactMap { $0 }.max()
+  }
+
+  /// The calls a strip and a start pass over: the hidden ones without those this device left
+  /// (`leftAt(_:)`) after they were hidden.
+  private func skipped(of calls: [GroupCall]) async -> Set<String> {
+    var skipped = hidden.ids
+    for call in calls where skipped.contains(call.callId) {
+      if let leftAt = await leftAt(call.callId), !hidden.hides(call.callId, leftAt: leftAt) {
+        skipped.remove(call.callId)
+      }
     }
     return skipped
   }
@@ -135,10 +192,10 @@ struct GroupCallsService: GroupCallsFacade {
         try? await Task.sleep(for: .milliseconds(GroupCallStrip.afterLeavingMs()))
         continue
       }
-      let answer = await manager.peek(call)
+      let answer = await manager.peek(call, isPatient: true)
       let step = strip.next(
         answer, nowMs: nowMs(), periodMs: period,
-        leftAt: await manager.leftAt(callId: call.callId))
+        leftAt: await leftAt(call.callId))
       guard !Task.isCancelled else { return false }
       switch step {
       case .hide:
@@ -160,30 +217,41 @@ struct GroupCallsService: GroupCallsFacade {
   /// Starts a call in `groupId`, or joins the one that is on there: a group never gets a second
   /// call while one is on, whichever entry asked.
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
-    guard offered() else { return .failed(.unavailable) }
+    let request = requests.next()
     guard await worksHere() else { return .failed(.mainDeviceOnly) }
+    // Before the look for an open call: somebody may start one while the question is open
+    if await manager.engagedCall(groupId: groupId) == nil, await !microphone() {
+      return .microphoneRefused
+    }
     if let open = await openCall(groupId: groupId) {
       if await manager.isIn(callId: open) { return .started(callId: open) }
-      return await manager.join(callId: open, warned: warned)
+      return await enter(open, warned: warned, from: .callButton(video: video), request: request)
     }
     // A refused camera starts the call with audio only
     var camera = false
     if video { camera = await CallCameraAccess.granted() }
-    return await manager.start(groupId: groupId, video: camera, warned: warned)
+    guard requests.isLast(request) else { return .replaced }
+    return await manager.start(
+      groupId: groupId, video: camera, warned: warned,
+      isWanted: { [requests] in requests.isLast(request) })
   }
 
   /// The open call a start of `groupId` joins instead, for a start that came before the strip
-  /// showed it: the first in id order that `GroupCallStrip.joinsInstead` takes; nil when a start
-  /// is right.
+  /// showed it; nil when a start is right.
   func openCall(groupId: String) async -> String? {
-    guard offered() else { return nil }
     if let engaged = await manager.engagedCall(groupId: groupId) { return engaged.callId }
-    let calls = (try? await store().live(groupId: groupId)) ?? []
-    let skipped = await shown(hidden.ids, of: calls)
+    return await callToJoin(groupId: groupId)
+  }
+
+  /// The first call of `groupId` in id order that `GroupCallStrip.joinsInstead` takes, `left` not
+  /// among them.
+  func callToJoin(groupId: String, except left: String? = nil) async -> String? {
+    let calls = ((try? await store().live(groupId: groupId)) ?? []).filter { $0.callId != left }
+    let skipped = await skipped(of: calls)
     for call in Self.openCalls(of: calls, hidden: skipped, nowMs: nowMs()) {
       let now = nowMs()
       let answer = await manager.peek(call)
-      let leftAt = await manager.leftAt(callId: call.callId)
+      let leftAt = await leftAt(call.callId)
       if GroupCallStrip.joinsInstead(call, answer: answer, nowMs: now, leftAt: leftAt) {
         return call.callId
       }
@@ -201,12 +269,33 @@ struct GroupCallsService: GroupCallsFacade {
     .sorted { $0.callId < $1.callId }
   }
 
-  func join(callId: String, warned: Bool) async -> GroupCallEntry {
-    guard offered() else { return .failed(.unavailable) }
-    return await manager.join(callId: callId, warned: warned)
+  func join(callId: String, warned: Bool, from origin: GroupCallOrigin) async -> GroupCallEntry {
+    let request = requests.next()
+    guard await microphone() else { return .microphoneRefused }
+    return await enter(callId, warned: warned, from: origin, request: request)
   }
 
-  func hangUp() async { await manager.hangUp() }
+  private func enter(
+    _ callId: String, warned: Bool, from origin: GroupCallOrigin, request: Int
+  ) async -> GroupCallEntry {
+    var origin = origin
+    // A refused camera joins with audio only
+    if origin == .callButton(video: true), await !CallCameraAccess.granted() {
+      origin = .callButton(video: false)
+    }
+    guard requests.isLast(request) else { return .replaced }
+    let entry = await manager.join(
+      callId: callId, warned: warned, from: origin,
+      isWanted: { [requests] in requests.isLast(request) })
+    if case .started = entry { joined() }
+    return entry
+  }
+
+  /// Ends the call that is on, and the one that is still being asked for.
+  func hangUp() async {
+    requests.drop()
+    await manager.hangUp()
+  }
   func setMuted(_ muted: Bool) async { await manager.setMuted(muted) }
   func setCamera(_ on: Bool) async { await manager.setCamera(on) }
   func flipCamera() async { await manager.flipCamera() }

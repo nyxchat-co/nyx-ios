@@ -238,7 +238,7 @@ extension WebSocketManager {
             cancelSocket: true)
         }
       }
-    case .acked, .nacked:
+    case .acked, .nacked, .unpaidAgain:
       // A NACK is an answer too, though the mediator ACKs an empty ACK
       log.debug("Liveness probe answered - socket kept")
     case .notConnected, .failed:

@@ -1,5 +1,7 @@
 import Foundation
 import LiveKit
+import NyxCallProtocol
+import OSLog
 import Testing
 
 @testable import NyxGroupCall
@@ -11,6 +13,26 @@ import Testing
 
     #expect(options.e2eeOptions != nil)
     #expect(options.encryptionOptions == nil)
+  }
+
+  @Test("a call leaves nothing of the SDK in the system log")
+  func sdkIsSilent() async throws {
+    let started = Date()
+    let media = LiveKitGroupCallMedia()
+    await media.prepare(callId: "call", pid: "me")
+
+    await #expect(throws: (any Error).self) {
+      try await media.connect(
+        grant: GroupCallJoinGrant(
+          sfuURL: "ws://127.0.0.1:1", token: "t",
+          ice: IceServersGrant(servers: [], ttlSeconds: 600), ttlSeconds: 60))
+    }
+
+    let store = try OSLogStore(scope: .currentProcessIdentifier)
+    let entries = try store.getEntries(
+      at: store.position(date: started),
+      matching: NSPredicate(format: "subsystem == %@", "io.livekit.sdk"))
+    #expect(entries.map(\.composedMessage) == [])
   }
 
   @Test func everyKeyIndexOfALeaverIsOverwrittenSoItsFramesNoLongerOpen() async throws {

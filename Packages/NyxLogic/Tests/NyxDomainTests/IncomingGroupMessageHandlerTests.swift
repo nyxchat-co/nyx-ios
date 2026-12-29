@@ -615,6 +615,31 @@ struct IncomingGroupMessageHandlerTests {
       ])
   }
 
+  @Test("should cut every name a group frame carries to a display name's length")
+  func boundsNames() async throws {
+    givenInvitesStored()
+    givenAccept()
+    givenMembersUpdated()
+    let long = String(repeating: "😀", count: 100)
+    let cut = String(repeating: "😀", count: DisplayNameSanitizer.maxCodePoints)
+
+    _ = try await handler.handleMessage(groupInviteMessage(groupName: long, inviterName: long))
+    _ = try await handler.handleMessage(groupInviteAcceptMessage(accepterName: long))
+    _ = try await handler.handleMessage(
+      groupMembersMessage(groupId: Self.groupId, members: [(long, Self.accepterGroupDid)]))
+
+    #expect(storedInvites.map(\.groupName) == [cut])
+    #expect(storedInvites.map(\.inviterName) == [cut])
+    #expect(
+      acceptsMarked == [marked(accepterName: cut, accepterPairwiseDid: Self.accepterPairwiseDid)])
+    #expect(
+      memberUpdates == [
+        .updateGroupMembers(
+          groupId: Self.groupId, senderGroupDid: Self.inviterGroupDid,
+          members: [GroupMember(name: cut, groupDid: Self.accepterGroupDid)])
+      ])
+  }
+
   @Test("should keep a member whose name is blank and drop one with no DID")
   func keepsNamelessDropsDidless() async throws {
     // A list where one entry has no name and one has no DID.

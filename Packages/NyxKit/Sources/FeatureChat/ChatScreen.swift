@@ -306,7 +306,7 @@ public struct ChatScreen: View {
               let inIt = joinable.callId == engagedCallId
               // The call's own screen is over the app while this device is in it
               GroupCallToast(inIt: inIt) {
-                if !inIt { requestGroupCall(.join(callId: joinable.callId)) }
+                if !inIt { requestGroupCall(.join(callId: joinable.callId, from: .strip)) }
               }
             }
           }
@@ -426,6 +426,8 @@ public struct ChatScreen: View {
     .task(id: state.isGroup && scenePhase == .active) {
       // The strip peeks the room: only while the chat is on screen and the app is active
       guard state.isGroup, scenePhase == .active, let groupCalls else { return }
+      // Nothing asks about the call once this ends, so the strip goes with it
+      defer { joinable = nil }
       for await next in groupCalls.observeJoinable(groupId: viewModel.conversationId) {
         joinable = next
       }
@@ -918,6 +920,7 @@ public struct ChatScreen: View {
 
     if state.showLeaveGroupConfirmation {
       LeaveGroupConfirmationModal(
+        isCreator: state.isGroupCreator,
         onConfirm: { viewModel.onLeaveGroupConfirmed() },
         onDismiss: { viewModel.onLeaveGroupDismissed() })
     }
@@ -934,7 +937,8 @@ public struct ChatScreen: View {
       return {
         viewModel.onChatMenuDismissed()
         if case .join(let callId) = header {
-          requestGroupCall(.join(callId: callId))
+          requestGroupCall(
+            .join(callId: callId, from: .callButton(video: media == .video)))
         } else {
           requestGroupCall(.start(video: media == .video))
         }
@@ -973,24 +977,25 @@ public struct ChatScreen: View {
           case .start(let video):
             await groupCalls.start(
               groupId: viewModel.conversationId, video: video, warned: warned)
-          case .join(let callId): await groupCalls.join(callId: callId, warned: warned)
+          case .join(let callId, let origin):
+            await groupCalls.join(callId: callId, warned: warned, from: origin)
           }
         switch entry {
-        case .started: break
+        case .started, .microphoneRefused, .replaced: break
         case .needsIpWarning: ipGroupCall = request
         case .failed(.needsSubscription): onEvent(.openSubscription(.call))
         case .failed(let failure): callBlockedText = GroupCallText.failure(failure)
         }
       }
     }
-    guard case .start = request else { return ask(request) }
+    guard case .start(let video) = request else { return ask(request) }
     Task { @MainActor in
       guard await groupCalls.worksHere() else {
         callBlockedText = GroupCallText.failure(.mainDeviceOnly)
         return
       }
       if let open = await groupCalls.openCall(groupId: viewModel.conversationId) {
-        ask(.join(callId: open))
+        ask(.join(callId: open, from: .callButton(video: video)))
       } else {
         afterSubscriptionCheck { ask(request) }
       }
@@ -1085,7 +1090,7 @@ public struct ChatScreen: View {
 
     if let request = ipGroupCall {
       GroupConfirmationModal(
-        texts: .callIp,
+        texts: request.isJoin ? .callIpAnswer : .callIp,
         onConfirm: {
           ipGroupCall = nil
           requestGroupCall(request, warned: true)

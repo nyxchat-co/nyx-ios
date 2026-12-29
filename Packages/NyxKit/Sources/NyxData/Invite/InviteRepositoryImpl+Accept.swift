@@ -350,7 +350,7 @@ extension InviteRepositoryImpl {
       // A requester that is gone but was reached before has the chat, so it is ours too
       case .nacked(.gone, _): nil
       // update_required included: the accept stays recorded and goes again once the app is current
-      case .nacked: "refused by the mediator"
+      case .nacked, .unpaidAgain: "refused by the mediator"
       case .timedOut: "no answer in time"
       case .notConnected: "socket not ready"
       case .failed: "connection lost"

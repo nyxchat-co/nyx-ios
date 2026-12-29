@@ -543,8 +543,13 @@ final class SystemIncomingNotifierTests {
   @Test(
     "should take a wake alert of cleared kinds only off the screen, and keep one that shows another"
   )
-  func clearWakeAlerts() async {
-    // Given - two wake alerts the extension delivered
+  func clearWakeAlerts() async throws {
+    // Given - two wake alerts the extension recorded and delivered
+    try pushState.update { state in
+      var next = state
+      next.kindsShown = [.chat, .connection, .whistle]
+      return next
+    }
     center.deliverWakeAlert(.kinds([.chat, .connection]), identifier: "wake-chat")
     center.deliverWakeAlert(.kinds([.chat, .whistle]), identifier: "wake-mixed")
 
@@ -554,6 +559,13 @@ final class SystemIncomingNotifierTests {
 
     // Then
     #expect(center.onScreen.map(\.identifier) == ["wake-mixed"])
+
+    // When - the tab of the other kind is on screen too
+    notifier.clearIncoming([.whistle])
+    await notifier.idle()
+
+    // Then
+    #expect(center.onScreen.isEmpty)
   }
 
   @Test("should log only the type of an error the center throws, and go on")

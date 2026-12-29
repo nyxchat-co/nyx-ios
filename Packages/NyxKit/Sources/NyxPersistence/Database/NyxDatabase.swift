@@ -422,7 +422,8 @@ public final class NyxDatabase: Sendable, DatabaseLock {
 
   /// `error` as the lock leaves it: a connection the lock closed under a call that had already
   /// taken the pool fails in GRDB with `SQLITE_MISUSE`, which is `NyxDatabaseError.closed` here.
-  /// Damage is `ChatsDamagedError`, and the first of it is told to the session.
+  /// Damage is `ChatsDamagedError`, and the first of it is told to the session. A full disk and a
+  /// failed write are `StorageUnavailableError`; a failed read is thrown as it is.
   ///
   /// With `writer`, the damage was met on the pool's writer, which SQLCipher then refuses every
   /// access on, as a reader: the pool is replaced.
@@ -441,8 +442,18 @@ public final class NyxDatabase: Sendable, DatabaseLock {
       told?()
       return ChatsDamagedError()
     }
+    if let error = error as? DatabaseError, Self.refusedWrites.contains(error.extendedResultCode) {
+      return StorageUnavailableError()
+    }
     return error
   }
+
+  /// What SQLite says when the storage takes no write. `SHMSIZE` is the WAL index that could not
+  /// grow.
+  private static let refusedWrites: [ResultCode] = [
+    .SQLITE_FULL, .SQLITE_IOERR_WRITE, .SQLITE_IOERR_FSYNC, .SQLITE_IOERR_DIR_FSYNC,
+    .SQLITE_IOERR_TRUNCATE, .SQLITE_IOERR_SHMSIZE,
+  ]
 
   /// Opens a new pool in place of `poisoned`, whose writer met a damaged page. A call that already
   /// holds the old pool runs to its end on it; the streams of the old pool end quietly, and each

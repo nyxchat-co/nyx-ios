@@ -180,6 +180,32 @@ extension QrScanViewModelTests {
     #expect(claims.count == 2 && claims[0] != claims[1])
   }
 
+  @Test("an INVITE refused for payment is sent later with the invite already taken, after a lock")
+  func unpaidCodeIsResumed() async {
+    let viewModel = await codeViewModel(taking: taken)
+    fixture.invites.stub {
+      $0.sendInviteMessage = { _, _, _, _, _ in .failure(PaymentRequiredError()) }
+    }
+    viewModel.onCodeSubmitted(Self.codeText, note: "")
+    await fixture.settle(viewModel)
+    #expect(viewModel.state.codeEntry == CodeEntryState(problem: .failed))
+    viewModel.onCodeEntryDismissed()
+    viewModel.onAppLocked()
+
+    // The next session makes its own view model, and the mediator no longer serves the slot
+    fixture.invites.stub {
+      $0.takeInviteCode = { _, _, _ in .invalid }
+      $0.sendInviteMessage = { _, _, _, _, _ in .success("invite-id") }
+    }
+    let next = fixture.makeViewModel(canSendFrom: { _ in true })
+    next.onCodeSubmitted(Self.codeText, note: "")
+
+    #expect(await waitUntil { next.state.codeEntry == CodeEntryState(sent: true) })
+    #expect(claims.count == 1 && fixture.generatedDids.count == 1)
+    #expect(fixture.sentAuths.count == 2 && fixture.sentInvites.count == 2)
+    #expect(!fixture.invites.calls.contains(.withdrawInviteDid(QrScanFixture.myPairwiseDid)))
+  }
+
   @Test("a code is let through on a link of its own while the main socket is down")
   func codeOnAMailboxLink() async {
     let viewModel = await codeViewModel(taking: taken, canSendFrom: { _ in true })

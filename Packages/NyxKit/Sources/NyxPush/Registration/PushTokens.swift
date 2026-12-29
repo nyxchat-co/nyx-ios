@@ -18,8 +18,6 @@ import NyxPushCore
 ///
 /// Every call can contact Apple, so callers check the privacy level's push first. Constructing this value touches nothing. Safe from any thread.
 public final class PushTokens: Sendable {
-  static let installMarker = "install_marker"
-
   private let client: any PushTokenClient
   private let store: PushStateStore
   private let lock = AsyncLock()
@@ -29,7 +27,7 @@ public final class PushTokens: Sendable {
     self.store = store
   }
 
-  private var markerURL: URL { store.directory.appending(path: Self.installMarker) }
+  private var markerURL: URL { store.installMarkerURL }
 
   /// The token a registration carries: the current one, fetched from APNs, and recorded. At the
   /// first registration since the app was installed or restored, the install is unregistered and

@@ -58,11 +58,12 @@ struct NaviaControlWireWhistleTests {
   @Test("the answers of the mediator map to the wire results of the main socket's")
   func answersMap() async throws {
     let cases: [(AckResult, WireResult)] = [
-      (.acked, .acked), (.timedOut, .unconfirmed), (.notConnected, .held),
-      (.failed(reason: "x"), .held),
+      (.acked, .acked), (.timedOut, .unconfirmed), (.unpaidAgain, .unconfirmed),
+      (.notConnected, .held), (.failed(reason: "x"), .held),
       (.nacked(code: .replayed, retryAfterSeconds: nil), .acked),
       (.nacked(code: .forbidden, retryAfterSeconds: nil), .refused),
       (.nacked(code: .staleSession, retryAfterSeconds: nil), .unconfirmed),
+      (.nacked(code: .paymentRequired, retryAfterSeconds: nil), .unpaid),
       (.nacked(code: .rateLimited, retryAfterSeconds: 5), .held),
     ]
     for (answer, expected) in cases {

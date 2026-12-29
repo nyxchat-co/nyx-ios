@@ -137,7 +137,7 @@ extension GroupRepositoryImpl {
         // A refusal or a socket that was not there wrote nothing; a timeout or a drop may have
         // let the invite through
         switch answer {
-        case .nacked, .notConnected: break
+        case .nacked, .unpaidAgain, .notConnected: break
         case .acked, .timedOut, .failed: mayBeOut = true
         }
         if answer != .acked { return .error(GroupFailure.socketRefused.appError) }

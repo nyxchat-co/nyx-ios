@@ -43,6 +43,21 @@ struct ChatsMoveProgressTests {
     #expect(visible == MailboxMigrationProgress(moved: 2, total: 3, waiting: 1, back: true))
   }
 
+  @Test
+  @MainActor
+  func leavesOutTheChatsWhoseContactDidNotFollow() {
+    let left = MailboxMigrationProgress(moved: 2, total: 5, quiet: 1)
+    #expect(
+      ChatsViewModel.visibleMove(atMaximum: true, progress: left)
+        == MailboxMigrationProgress(moved: 2, total: 4))
+
+    let done = MailboxMigrationProgress(moved: 4, total: 5, quiet: 1)
+    #expect(ChatsViewModel.visibleMove(atMaximum: true, progress: done) == nil)
+
+    let back = MailboxMigrationProgress(moved: 1, total: 5, quietBack: 1)
+    #expect(ChatsViewModel.visibleMove(atMaximum: false, progress: back) == nil)
+  }
+
   @Test(arguments: [
     (false, false, L10nKey.maxAnonymityListBanner),
     (false, true, .maxAnonymityListBannerWaiting),

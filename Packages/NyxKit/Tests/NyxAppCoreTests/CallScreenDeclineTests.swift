@@ -1,5 +1,7 @@
 import NyxCallProtocol
 import NyxDomain
+import NyxTestSupport
+import SwiftUI
 import Testing
 
 @testable import NyxAppCore
@@ -43,10 +45,12 @@ struct CallScreenObserveTests {
 
   /// Publishes `phases` one by one and returns whether the screen showed after each.
   private static func visibility(
-    _ phases: [CallState], decliningInAppBefore: Set<Int> = []
+    _ phases: [CallState], decliningInAppBefore: Set<Int> = [],
+    isOnScreen: @escaping @MainActor () -> Bool = { true },
+    afterEach: (CallScreenModel) -> Void = { _ in }
   ) async -> [Bool] {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
-    let model = CallScreenModel(calls: FakeCalls(stream: stream))
+    let model = CallScreenModel(calls: FakeCalls(stream: stream), isOnScreen: isOnScreen)
     let task = Task { await model.observe() }
     var shown: [Bool] = []
     for (index, next) in phases.enumerated() {
@@ -56,11 +60,55 @@ struct CallScreenObserveTests {
         await Task.yield()
       }
       for _ in 0..<5 { await Task.yield() }
+      afterEach(model)
       shown.append(model.isVisible)
     }
     continuation.finish()
     task.cancel()
     return shown
+  }
+
+  @Test("an answer waits for the microphone", arguments: [true, false])
+  func answerWaitsForTheMicrophone(granted: Bool) async {
+    var asked = 0
+    await confirmation(expectedCount: granted ? 1 : 0) { answered in
+      let (stream, _) = AsyncStream<CallState>.makeStream()
+      let model = CallScreenModel(
+        calls: FakeCalls(stream: stream, answered: { answered() }),
+        microphone: {
+          asked += 1
+          return granted
+        })
+      model.answer([.audio])
+      while asked == 0 { await Task.yield() }
+      for _ in 0..<20 { await Task.yield() }
+    }
+  }
+
+  @Test("an answer goes to the call it was given to", arguments: ["c1", "c2"])
+  func answerIsForItsCall(ringingAtTheEnd: String) async {
+    await confirmation(expectedCount: ringingAtTheEnd == "c1" ? 1 : 0) { answered in
+      let (stream, continuation) = AsyncStream<CallState>.makeStream()
+      let (question, reply) = AsyncStream<Void>.makeStream()
+      let model = CallScreenModel(
+        calls: FakeCalls(stream: stream, answered: { answered() }),
+        microphone: {
+          for await _ in question {}
+          return true
+        })
+      let task = Task { await model.observe() }
+      for callID in ["c1", ringingAtTheEnd] {
+        if model.state.callID == "c1" { model.answer([.audio]) }
+        var ringing = Self.state(.ringing)
+        ringing.callID = callID
+        continuation.yield(ringing)
+        while model.state.callID != callID { await Task.yield() }
+      }
+      reply.finish()
+      for _ in 0..<50 { await Task.yield() }
+      continuation.finish()
+      task.cancel()
+    }
   }
 
   @Test("the IP warning of an answer held for a mailbox call goes when the call ends")
@@ -80,6 +128,72 @@ struct CallScreenObserveTests {
     #expect(model.pendingMailboxAnswer == nil)
     continuation.finish()
     task.cancel()
+  }
+
+  @Test(
+    "a waiting call that is answered, or rings as the first ends, shows with the camera off",
+    arguments: [CallPhase.accepting, .ringing])
+  func nextCallStartsWithoutTheCamera(phase: CallPhase) async {
+    var (preparing, first, second) = (
+      Self.state(.preparing), Self.state(.active), Self.state(phase)
+    )
+    preparing.media = [.audio, .video]
+    first.callID = "c1"
+    first.isMuted = true
+    first.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
+    second.callID = "c2"
+    second.direction = .incoming
+    var controls: [[Bool]] = []
+    let shown = await Self.visibility(
+      [preparing, first, second], afterEach: { controls.append([$0.isCameraOn, $0.state.isMuted]) })
+    #expect(shown == [true, true, true])
+    #expect(controls == [[true, false], [true, true], [false, false]])
+  }
+
+  private static let peer = CallPeer(
+    conversationID: "c2", ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs",
+    displayName: "Ana")
+
+  @Test(
+    "a second caller shows beside a call that is on, and beside one that rings only when it is named",
+    arguments: [
+      (CallPhase.active, false, true), (.offered, false, true), (.ringing, true, true),
+      (.ringing, false, false), (.unlocking, false, false),
+    ])
+  func secondCaller(phase: CallPhase, isNamed: Bool, shows: Bool) async {
+    var state = Self.state(phase)
+    state.isNamed = isNamed
+    state.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
+    _ = await Self.visibility(
+      [state], afterEach: { #expect(($0.secondCaller != nil) == shows) })
+  }
+
+  @Test(
+    "Hang up and the answer handle stay on a small screen beside a second caller, whatever the text size",
+    arguments: [CallPhase.active, .ringing], [DynamicTypeSize.large, .accessibility5])
+  func controlsBesideASecondCaller(phase: CallPhase, textSize: DynamicTypeSize) async {
+    let phone = CGSize(width: 375, height: 667)
+    func lowestRows(of state: CallState) async -> Int {
+      var rows = 0
+      _ = await Self.visibility(
+        [state],
+        afterEach: { model in
+          let screen = CallScreen(model: model, pin: { AnyView(EmptyView()) })
+            .environment(\.dynamicTypeSize, textSize)
+          let colour: UInt32 = phase == .active ? 0xE22B1F : 0x84D25D
+          let snapshot = ViewSnapshot(screen, size: phone)
+          rows = (400..<667).count {
+            snapshot.count(near: colour, in: CGRect(x: 0, y: $0, width: 375, height: 1)) > 0
+          }
+        })
+      return rows
+    }
+    var state = Self.state(phase)
+    state.isNamed = true
+    state.direction = .incoming
+    state.peer = Self.peer
+    state.waiting = WaitingCall(callID: "c3", peer: Self.peer, media: [.audio])
+    #expect(await lowestRows(of: state) >= 60)
   }
 
   @Test("a CallKit decline after an in-app decline stays hidden")
@@ -113,6 +227,269 @@ struct CallScreenObserveTests {
     task.cancel()
   }
 
+  @Test(
+    "a call that ends in the background shows no ended screen, unless it needs a subscription",
+    arguments: [
+      (true, nil, true), (false, nil, false), (false, .needsSubscription, true),
+    ] as [(Bool, CallFailure?, Bool)])
+  func endInTheBackground(isOnScreen: Bool, failure: CallFailure?, shows: Bool) async {
+    var ended = Self.state(.ended, .missed)
+    ended.failure = failure
+    // The second update of the same end comes with the app back on screen
+    var again = ended
+    again.outcome = .failed
+    var onScreen = isOnScreen
+    let shown = await Self.visibility(
+      [Self.state(.ringing), ended, again], isOnScreen: { onScreen },
+      afterEach: { if $0.state.phase == .ended { onScreen = true } })
+    #expect(shown == [true, shows, shows])
+  }
+
+  @Test(
+    "an ended call goes from the screen with the app, unless it needs a subscription",
+    arguments: [(nil, false), (.needsSubscription, true)] as [(CallFailure?, Bool)])
+  func leavingAfterTheEnd(failure: CallFailure?, shows: Bool) async {
+    var ended = Self.state(.ended, .answered)
+    ended.failure = failure
+    let shown = await Self.visibility(
+      [Self.state(.active), ended], afterEach: { $0.leftScreen() })
+    #expect(shown == [true, shows])
+  }
+
+  @Test(
+    "a ring from before the app came on screen shows once it goes on there, and its end does not",
+    arguments: [CallPhase.pendingUnlock, .ringing], [RingStart.offScreen, .beforeTheScreen, .left])
+  func ringFromBefore(phase: CallPhase, start: RingStart) async {
+    var ringing = Self.state(phase)
+    ringing.direction = .incoming
+    for goesOn in [true, false] {
+      let (stream, continuation) = AsyncStream<CallState>.makeStream()
+      var onScreen = start != .offScreen
+      let model = CallScreenModel(calls: FakeCalls(stream: stream), isOnScreen: { onScreen })
+      let task = Task { await model.observe() }
+      if start != .beforeTheScreen { continuation.yield(Self.state(.idle)) }
+      continuation.yield(ringing)
+      while model.state.phase != phase { await Task.yield() }
+      if start == .left {
+        #expect(model.isVisible)
+        model.leftScreen()
+      }
+      onScreen = true
+      model.cameOnScreen()
+      #expect(!model.isVisible)
+
+      if goesOn {
+        for _ in 0..<600 where !model.isVisible { try? await Task.sleep(for: .milliseconds(5)) }
+      } else {
+        continuation.yield(Self.state(.ended, .missed))
+        while model.state.phase != .ended { await Task.yield() }
+      }
+      #expect(model.isVisible == goesOn)
+      continuation.finish()
+      task.cancel()
+    }
+  }
+
+  enum RingStart { case offScreen, beforeTheScreen, left }
+
+  @Test("a ring that ends on the open app shows its end")
+  func ringWatchedToItsEnd() async {
+    var ringing = Self.state(.ringing)
+    ringing.direction = .incoming
+    let shown = await Self.visibility([
+      Self.state(.idle), ringing, Self.state(.ended, .missed),
+    ])
+    #expect(shown == [false, true, true])
+  }
+
+  @Test("an answer held for the IP warning shows at once when the app comes on screen")
+  func heldAnswerShowsAtOnce() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    var onScreen = false
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, held: [.audio]), isOnScreen: { onScreen })
+    let task = Task { await model.observe() }
+    var ringing = Self.state(.ringing)
+    ringing.direction = .incoming
+    ringing.callID = "c1"
+    continuation.yield(ringing)
+    while model.pendingMailboxAnswer == nil { await Task.yield() }
+    #expect(!model.isVisible)
+
+    onScreen = true
+    model.cameOnScreen()
+    for _ in 0..<50 where !model.isVisible { await Task.yield() }
+
+    #expect(model.isVisible)
+    continuation.finish()
+    task.cancel()
+  }
+
+  @Test("the question about an answered ring stays the one question as its call is read")
+  func ringQuestionFollowsItsCall() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let model = CallScreenModel(calls: FakeCalls(stream: stream, held: [.audio]))
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    continuation.yield(Self.state(.fetching))
+    while model.pendingMailboxAnswer == nil { await Task.yield() }
+
+    var questions: [Set<CallMedia>?] = []
+    var read = Self.state(.accepting)
+    read.callID = "c1"
+    continuation.yield(read)
+    while model.state.callID == nil { await Task.yield() }
+    questions.append(model.pendingMailboxAnswer)
+    continuation.yield(Self.state(.idle))
+    while model.state.phase != .idle { await Task.yield() }
+    questions.append(model.pendingMailboxAnswer)
+
+    #expect(questions == [[.audio], nil])
+  }
+
+  struct ReturnRow: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    /// The calls' states in order: each phase, and the chat its call is in.
+    var steps: [(CallPhase, String)] = [
+      (.pendingUnlock, "a"), (.unlocking, "a"), (.accepting, "a"), (.active, "a"), (.ended, "a"),
+    ]
+    var direction = CallDirection.incoming
+    var isOnScreen = true
+    var isInFront = true
+    var isLocked = false
+    var endsAway = false
+    var failure: CallFailure?
+    var opens: [String] = []
+  }
+
+  @Test(
+    "the chat follows a call that was answered with the app closed, locked or behind another one",
+    arguments: [
+      ReturnRow(testDescription: "answered at the PIN", opens: ["a"]),
+      ReturnRow(
+        testDescription: "answered behind another app",
+        steps: [(.ringing, "a"), (.accepting, "a"), (.active, "a"), (.ended, "a")],
+        isOnScreen: false, opens: ["a"]),
+      ReturnRow(
+        testDescription: "answered in the open app",
+        steps: [(.idle, "a"), (.ringing, "a"), (.accepting, "a"), (.active, "a"), (.ended, "a")]),
+      ReturnRow(
+        testDescription: "placed here",
+        steps: [(.preparing, "a"), (.active, "a"), (.ended, "a")], direction: .outgoing,
+        isOnScreen: false),
+      ReturnRow(
+        testDescription: "never connected",
+        steps: [(.pendingUnlock, "a"), (.unlocking, "a"), (.accepting, "a"), (.ended, "a")]),
+      ReturnRow(testDescription: "missed", steps: [(.pendingUnlock, "a"), (.ended, "a")]),
+      ReturnRow(testDescription: "the app is away again", isInFront: false),
+      ReturnRow(
+        testDescription: "ended away, before the lock", isInFront: false, endsAway: true),
+      ReturnRow(
+        testDescription: "the app locked during it", isInFront: false, isLocked: true, opens: ["a"]),
+      ReturnRow(
+        testDescription: "ended away, after the lock", isInFront: false, isLocked: true,
+        endsAway: true, opens: ["a"]),
+      ReturnRow(testDescription: "needs a subscription", failure: .needsSubscription),
+      ReturnRow(
+        testDescription: "a second caller still rings",
+        steps: [(.unlocking, "a"), (.active, "a"), (.ringing, "b")]),
+      ReturnRow(
+        testDescription: "a second caller was answered after the first",
+        steps: [
+          (.unlocking, "a"), (.active, "a"), (.ringing, "b"), (.accepting, "b"), (.active, "b"),
+          (.ended, "b"),
+        ], opens: ["b"]),
+      ReturnRow(
+        testDescription: "a second caller gave up",
+        steps: [(.unlocking, "a"), (.active, "a"), (.ringing, "b"), (.ended, "b")], opens: ["a"]),
+      ReturnRow(
+        testDescription: "a call of the open app after it",
+        steps: [
+          (.unlocking, "a"), (.active, "a"), (.ended, "a"), (.ringing, "b"), (.accepting, "b"),
+          (.active, "b"), (.ended, "b"),
+        ]),
+    ])
+  func chatAfterTheCall(row: ReturnRow) async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    var onScreen = row.isOnScreen
+    var opened: [String] = []
+    var isOver = false
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream), isOnScreen: { onScreen }, isInFront: { row.isInFront },
+      isLocked: { row.isLocked }, endedShown: { while !isOver { await Task.yield() } },
+      onReturn: { opened.append($0) })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+
+    for (phase, chat) in row.steps {
+      var next = Self.state(phase, phase == .ended ? .answered : nil)
+      next.callID = chat
+      next.direction = row.direction
+      next.failure = phase == .ended ? row.failure : nil
+      next.peer = CallPeer(
+        conversationID: chat, ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs",
+        displayName: "Ana")
+      // The app comes to the front for the call itself
+      if phase == .active { onScreen = true }
+      if phase == .ended, row.endsAway { onScreen = false }
+      continuation.yield(next)
+      while model.state != next { await Task.yield() }
+    }
+    if !row.endsAway { #expect(opened.isEmpty) }
+    isOver = true
+    await model.hideTask?.value
+
+    #expect(opened == row.opens)
+  }
+
+  @Test("a call that ended shows its end once, and asks for a subscription once")
+  func endShowsOnce() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    var isOver = false
+    var asked = 0
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream), endedShown: { while !isOver { await Task.yield() } },
+      onNeedsSubscription: { asked += 1 })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    var ended = Self.state(.ended, .failed)
+    ended.failure = .needsSubscription
+    continuation.yield(Self.state(.preparing))
+    continuation.yield(ended)
+    ended.isMuted = true
+    continuation.yield(ended)
+    while !model.state.isMuted { await Task.yield() }
+    #expect(model.isVisible)
+    isOver = true
+    await model.hideTask?.value
+
+    ended.isMuted = false
+    continuation.yield(ended)
+    while model.state.isMuted { await Task.yield() }
+
+    #expect(!model.isVisible)
+    #expect(asked == 1)
+  }
+
+  @Test(
+    "a call that comes in starts with the camera off, and one that glare made keeps it",
+    arguments: [
+      (CallPhase.ended, CallPhase.pendingUnlock, false), (.active, .ringing, false),
+      (.offered, .accepting, true),
+    ])
+  func cameraOfTheNextCall(before: CallPhase, next: CallPhase, isOn: Bool) async {
+    var (placed, first, second) = (Self.state(.preparing), Self.state(before), Self.state(next))
+    placed.callID = "c1"
+    placed.media = [.audio, .video]
+    first.callID = "c1"
+    second.callID = next == .pendingUnlock ? nil : "c2"
+    second.direction = .incoming
+    var cameras: [Bool] = []
+    _ = await Self.visibility(
+      [placed, first, second], afterEach: { cameras.append($0.isCameraOn) })
+    #expect(cameras == [true, true, isOn])
+  }
+
   @Test("a late observer of an already ended call shows nothing")
   func lateObserverShowsNothing() async {
     let shown = await Self.visibility([Self.state(.ended, .declined)])
@@ -123,6 +500,7 @@ struct CallScreenObserveTests {
 private struct FakeCalls: CallsFacade {
   let stream: AsyncStream<CallState>
   var held: Set<CallMedia>? = nil
+  var answered: @Sendable () async -> Void = {}
 
   func deleteCalls(callIDs: [String]) async throws {}
   func deleteLog(conversationID: String) async throws {}
@@ -139,11 +517,11 @@ private struct FakeCalls: CallsFacade {
   func isMailboxChat(conversationID: String) async -> Bool { false }
   func incomingNeedsMailboxWarning() async -> Bool { false }
   func waitingNeedsMailboxWarning() async -> Bool { false }
-  func confirmMailboxWarning(callID: String) async {}
+  func confirmMailboxWarning(callID: String?) async {}
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
   func heldMailboxAnswer() async -> Set<CallMedia>? { held }
   func declineHeldMailboxAnswer() async {}
-  func answer(media: Set<CallMedia>) async {}
+  func answer(media: Set<CallMedia>) async { await answered() }
   func decline() async {}
   func pinEntered() async {}
   func declineBusy() async {}

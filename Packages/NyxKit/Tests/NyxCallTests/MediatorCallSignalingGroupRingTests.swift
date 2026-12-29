@@ -26,11 +26,18 @@ struct MediatorCallSignalingGroupRingTests {
   private let packer = FakeFramePacker()
   private let writer = FakeConnectionWriter()
 
-  private func signaling() -> MediatorCallSignaling {
+  /// What becomes of a relay.
+  enum Outcome: Sendable, CaseIterable {
+    case noConnection, notWritten, lost, stale, refused, taken
+  }
+
+  private func signaling(_ outcome: Outcome = .notWritten) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
-    correlator.onAuthenticated(
-      connectionID: 1,
-      session: MediatorSession(nonce: "nxOV5L-Q5IU1RQVVwZqaVg", features: [.call, .iceServers]))
+    if outcome != .noConnection {
+      correlator.onAuthenticated(
+        connectionID: 1,
+        session: MediatorSession(nonce: "nxOV5L-Q5IU1RQVVwZqaVg", features: [.call, .iceServers]))
+    }
     let dids = FakeMediatorDidRepository()
     dids.did = "did:peer:2.EzSocket"
     let client = MediatorControlClient(
@@ -38,33 +45,67 @@ struct MediatorCallSignalingGroupRingTests {
       mediatorDidRepository: dids, lockDeadlineCheck: FakeLockDeadlineCheck(),
       mediatorDID: "did:peer:2.EzMediator")
     packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
-    writer.answer { _ in false }
+    writer.answer { [correlator] _ in
+      switch outcome {
+      case .noConnection, .notWritten: return false
+      case .lost: correlator.onConnectionEnded(connectionID: 1)
+      case .stale:
+        correlator.onNack(
+          connectionID: 1, ids: ["relay"], code: .staleSession, retryAfterSeconds: nil)
+      case .refused:
+        correlator.onNack(
+          connectionID: 1, ids: ["relay"], code: .notCallable, retryAfterSeconds: nil)
+      case .taken: correlator.onAck(connectionID: 1, ids: ["relay"])
+      }
+      return true
+    }
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
-      isMailbox: { _ in false }, devices: LinkedDevice())
+      isMailbox: { _ in false }, devices: LinkedDevice(), newID: { "relay" })
   }
 
-  private func ring(key: Data?) async -> Bool {
-    await signaling().ringGroup(
-      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, ringKey: key)
-  }
-
-  @Test("a member that has handed us no key is not rung")
-  func noKeyNoRelay() async {
-    #expect(await ring(key: nil) == false)
-    #expect(packer.calls.isEmpty)
-  }
-
-  @Test("the ring goes from the root, even on a linked device, with the token of the member's key")
-  func ringFromRootWithTheKeyToken() async {
-    _ = await ring(key: Self.key)
+  @Test(
+    "a ring and its cancel go from the root, even on a linked device, with the token of the member's key",
+    arguments: [true, false])
+  func fromTheRootWithTheKeyToken(cancels: Bool) async {
+    let ring = GroupStartRinger.Ring(
+      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
+    if cancels {
+      _ = await signaling().cancelGroupRing(ring)
+    } else {
+      #expect(await !signaling().ringGroup(ring, ttlS: 31))
+    }
 
     let inner = packer.calls.first
     #expect(inner?.from == Self.root)
     #expect(inner?.to == Self.member)
-    let relay = packer.plaintexts.first { $0.optString("type") == CallRelay.typeRelay }
+    let relays = packer.plaintexts.filter { $0.optString("type") == CallRelay.typeRelay }
+    #expect(relays.count == 1)
+    let body = relays.first?.optJSONObject("body")
     #expect(
-      relay?.optJSONObject("body")?.optString("auth")
+      body?.optString("auth")
         == Base64Url.encode(GroupCallRing.token(key: Self.key, did: Self.member)))
+    #expect(body?.optLong("ttl_s") == (cancels ? 60 : 31))
+    #expect(body?.optJSONObject("wake")?.optString("kind") == (cancels ? "cancel" : "ring"))
+  }
+
+  @Test(
+    "a cancel is worth another attempt without a connection or an answer, and not after a refusal",
+    arguments: Outcome.allCases)
+  func cancelAnswered(outcome: Outcome) async {
+    let ring = GroupStartRinger.Ring(
+      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
+    let answered = await signaling(outcome).cancelGroupRing(ring)
+    #expect(answered == [.refused, .taken].contains(outcome))
+  }
+
+  @Test(
+    "a ring that went out with no answer counts as taken, so that its cancel follows",
+    arguments: Outcome.allCases)
+  func ringTaken(outcome: Outcome) async {
+    let ring = GroupStartRinger.Ring(
+      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
+    let taken = await signaling(outcome).ringGroup(ring, ttlS: 31)
+    #expect(taken == [.lost, .taken].contains(outcome))
   }
 }

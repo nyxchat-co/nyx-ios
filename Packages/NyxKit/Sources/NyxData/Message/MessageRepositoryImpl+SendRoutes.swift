@@ -248,6 +248,8 @@ extension MessageRepositoryImpl {
       }
       if code == .rateLimited { noteResendOwed(message.id) }
       return try await markFailed(message)
+    case .unpaidAgain:
+      return try await markFailed(message)
     }
   }
 

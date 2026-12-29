@@ -472,15 +472,14 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     guard case .nacked(.paymentRequired, _) = result, let payFunding = payFunding() else {
       return result
     }
-    // Refused although a mark was just set, or with no word on the mark: a later try may work, and
-    // only an empty wallet is a missing subscription
-    guard mayPay else { return .nacked(code: .unavailable, retryAfterSeconds: nil) }
+    guard mayPay else { return .unpaidAgain }
     let funded = await payFunding.fund(
       required: [PayMark(did: to, kind: .in)], optional: [PayMark(did: mailboxDid, kind: .in)],
       on: .mailbox(mailboxDid))
     switch funded {
     case .funded: break
     case .noToken: return result
+    // With no word on the mark a later try may work: only an empty wallet is a missing subscription
     case .unavailable: return .nacked(code: .unavailable, retryAfterSeconds: nil)
     }
     return try await send(

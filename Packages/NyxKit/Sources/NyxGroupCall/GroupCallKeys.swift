@@ -13,10 +13,10 @@ public protocol GroupCallKeyChannel: Sendable {
 /// connecting until the ordinary `init` over the mediator has made one.
 ///
 /// Every packet is `GroupCallPacket`: a message sealed in the ratchet session of the pair, or a
-/// cover where the plan does not allow one or the pair has no session. A pid is shown, heard and
-/// given keys only after a message of it opened in the session of the member its tag maps to. A
-/// key is taken at index 0 only, and never from a pid after it left: a packet that was in flight
-/// at the leave would otherwise undo the overwrite of its key.
+/// cover where the plan does not allow one, no member tags the pid or the pair has no session. A pid
+/// is shown, heard and given keys only after a message of it opened in the session of the member its
+/// tag maps to. A key is taken at index 0 only, and never from a pid after it left: a packet that
+/// was in flight at the leave would otherwise undo the overwrite of its key.
 actor GroupCallKeys {
   private var plan = GroupCallKeyPlan()
   private let media: any GroupCallMedia
@@ -100,7 +100,7 @@ actor GroupCallKeys {
   func peerPresent(_ pid: String) async {
     left.remove(pid)
     guard let member = map(pid) else {
-      note(pid, joined: false)
+      await note(pid, joined: false)
       return
     }
     await apply(plan.handle(.peerPresent(pid, member: member, now: now())))
@@ -111,7 +111,7 @@ actor GroupCallKeys {
   func peerJoined(_ pid: String) async {
     left.remove(pid)
     guard let member = map(pid) else {
-      note(pid, joined: true)
+      await note(pid, joined: true)
       return
     }
     await apply(plan.handle(.peerJoined(pid, member: member, now: now())))
@@ -186,8 +186,10 @@ actor GroupCallKeys {
     return member
   }
 
-  private func note(_ pid: String, joined: Bool) {
-    if pid != ownPid { unmapped[pid] = joined }
+  private func note(_ pid: String, joined: Bool) async {
+    guard pid != ownPid else { return }
+    unmapped[pid] = joined
+    await sendCover(to: pid)
   }
 
   private func publish() async {

@@ -6,6 +6,7 @@ import Testing
 
 @testable import FeatureLock
 @testable import NyxAppCore
+@testable import NyxCall
 @testable import NyxDomain
 @testable import NyxSecurity
 
@@ -50,6 +51,73 @@ struct DuressWiringTests {
     let erase = try #require(response as? DuressWipe)
     #expect(erase === container.duressWipe)
     #expect(try #require(erase.wipe as? DeviceWipeImpl) === container.deviceWipe)
+  }
+
+  @Test("the erase ends both kinds of push, and PushKit is asked again for the next account")
+  func eraseStopsPushes() async throws {
+    let voip = container.voipPushRegistry
+    voip.setAllowed(true)
+
+    await container.deviceTraces.stopPushes()
+
+    #expect(harness.remoteNotifications.unregisterCalls == 1)
+    #expect(voip.desiredPushTypes == [])
+
+    voip.setAllowed(true)
+    #expect(voip.desiredPushTypes == [.voIP])
+  }
+
+  @Test("the pushes a wipe stopped stay off until the next account")
+  func unfinishedWipeKeepsPushesOff() async throws {
+    let voip = container.voipPushRegistry
+    let route = container.mediatorRouteStore
+    #expect(route.chooseInitialLevel(.standard))
+    let reset = InstallReset(
+      stores: [], marker: UntouchedMarker(), containerStores: UntouchedStores(failing: true),
+      setupFlag: { false })
+
+    container.stopPushes()
+    await #expect(throws: UntouchedStores.Refused.self) {
+      try await container.makeDeviceWipe(installReset: reset).wipe()
+    }
+    container.startCalls()
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(voip.desiredPushTypes == [])
+
+    #expect(route.chooseInitialLevel(.standard))
+    for _ in 0..<200 where voip.desiredPushTypes != [.voIP] {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(voip.desiredPushTypes == [.voIP])
+  }
+
+  @Test("the wipe leaves the files of a first launch")
+  func wipeLeavesAFirstLaunch() async throws {
+    let root = harness.directory
+    let push = container.platform.pushStateStore
+    try push.makeDirectory()
+    let leftovers = [
+      root.appending(path: "notifications/post_notifications_requested"),
+      root.appending(path: "diag/crash"), root.appending(path: "diag/pending"),
+      push.installMarkerURL,
+    ]
+    for file in leftovers {
+      try FileManager.default.createDirectory(
+        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data("x".utf8).write(to: file)
+    }
+    let mirror = FilePushAllowedMirror(directory: root)
+    mirror.save(true)
+    let reset = InstallReset(
+      stores: [], marker: FileInstallMarker(url: root.appending(path: InstallReset.markerFileName)),
+      containerStores: FileContainerStores(root: root), setupFlag: { false })
+    try reset.resetIfNewInstall()
+
+    try await container.makeDeviceWipe(installReset: reset).wipe()
+
+    #expect(leftovers.filter { FileManager.default.fileExists(atPath: $0.path) } == [])
+    #expect(mirror.current() != true)
+    #expect(try !reset.resetIfNewInstall())
   }
 
   @Test("the wipe's first step forgets the wake keys, so none is left when the directories go")

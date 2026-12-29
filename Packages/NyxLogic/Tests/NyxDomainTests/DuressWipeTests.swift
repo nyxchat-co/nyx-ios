@@ -34,7 +34,7 @@ struct DuressWipeTests {
 
   private struct Traces: DeviceTraces {
     let timeline: Timeline
-    func clear() { timeline.record("traces") }
+    func clear() async { timeline.record("traces") }
   }
 
   private final class Wipe: DeviceWipe {

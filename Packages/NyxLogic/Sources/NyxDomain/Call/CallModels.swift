@@ -125,6 +125,8 @@ public struct CallState: Sendable, Hashable {
   public var remoteVideo = false
   /// True while the peer says its picture is a screen, which is then drawn whole and can be zoomed.
   public var remoteScreenSharing = false
+  /// Whether our microphone is off. Every call starts with it on.
+  public var isMuted = false
 
   public init() {}
 
@@ -253,8 +255,9 @@ public protocol CallsFacade: Sendable {
   func incomingNeedsMailboxWarning() async -> Bool
   /// Whether the waiting call leaves Tor and its IP warning is not accepted yet.
   func waitingNeedsMailboxWarning() async -> Bool
-  /// The person accepted the IP warning of the incoming call `callID`, for that call only.
-  func confirmMailboxWarning(callID: String) async
+  /// The person accepted the IP warning of the incoming call `callID`, for that call only. `callID`
+  /// is nil for a ring they answered before its call was read.
+  func confirmMailboxWarning(callID: String?) async
   /// A chat on a mailbox is on screen or not: its link stays open, and is the one never closed to
   /// make room, while it is.
   func setMailboxChatOpen(conversationID: String, open: Bool) async
@@ -322,7 +325,7 @@ extension CallsFacade {
   public func isMailboxChat(conversationID: String) async -> Bool { false }
   public func incomingNeedsMailboxWarning() async -> Bool { false }
   public func waitingNeedsMailboxWarning() async -> Bool { false }
-  public func confirmMailboxWarning(callID: String) async {}
+  public func confirmMailboxWarning(callID: String?) async {}
   public func start(conversationID: String, media: Set<CallMedia>) async {
     await start(conversationID: conversationID, media: media, warned: false)
   }

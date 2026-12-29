@@ -156,6 +156,15 @@ extension AppContainer {
     }
   }
 
+  /// What the wipe removes whole. The install marker is not among it: without it the next launch
+  /// would erase once more, and a launch on a locked phone, whose Keychain refuses that, would not
+  /// start.
+  var wipedLeftovers: [URL] {
+    ["notifications", "diag", FilePushAllowedMirror.fileName].map {
+      platform.applicationSupportDirectory.appending(path: $0)
+    } + [platform.pushStateStore.installMarkerURL]
+  }
+
   var deviceWipe: DeviceWipeImpl {
     // The wipe erases the push keys and state itself (`eraseKeys`), so its reset has no extra
     single {
@@ -169,17 +178,31 @@ extension AppContainer {
   var duressWipe: DuressWipe {
     single {
       DuressWipe(
-        keyGate: keyGate, authState: authenticationStateManager, traces: SystemDeviceTraces(),
+        keyGate: keyGate, authState: authenticationStateManager, traces: deviceTraces,
         wipe: deviceWipe, routing: WelcomeRouting(navigationHandler: navigationHandler))
     }
   }
 
+  var deviceTraces: SystemDeviceTraces {
+    SystemDeviceTraces(stopPushes: { [unowned self] in stopPushes() })
+  }
+
+  /// Tells the system that this install takes no more pushes, of either kind. The next account
+  /// registers again: with APNs at its first registration, with PushKit once its level is known.
+  @MainActor func stopPushes() {
+    mediatorRouteStore.withdrawPushDecision()
+    remoteNotificationRegistration.unregisterForRemoteNotifications()
+    if singles.isBuilt("voipPushRegistry") { voipPushRegistry.setAllowed(false) }
+  }
+
   /// Ends a running device transfer and backup write and waits for them to stop: a logout, a wipe
-  /// or a duress PIN erases what they work on.
+  /// or a duress PIN erases what they work on. The codes that wait for a subscription are the
+  /// account's too.
   ///
   /// A run nobody started is not built for this: the wipe of a locked phone, a duress PIN or a
   /// logout from the lock screen must not build the session's graph just to stop nothing.
   @MainActor func stopDeviceWork() async {
+    unpaidCodeStore.clear()
     if singles.isBuilt("sendTransferRun") { await sendTransferRun.stopForErase() }
     if singles.isBuilt("backupWriteRun") { await backupWriteRun.stopForErase() }
   }
@@ -208,6 +231,7 @@ extension AppContainer {
     let wakeStore = wakeTagStore
     let wakeRefresh = wakeRefreshScheduler
     let shareInbox = shareInbox
+    let diagLog = diagLog
     return DeviceWipeImpl(
       closeStores: { [unowned self] in
         // What the share extension staged is erased with the phone, and so is its notification,
@@ -227,6 +251,7 @@ extension AppContainer {
         await closeSessionStores()
       },
       directories: { [unowned self] in wipedDirectories },
+      leftovers: { [unowned self] in wipedLeftovers },
       installReset: installReset,
       eraseKeys: {
         wakeStore.clear()
@@ -240,6 +265,7 @@ extension AppContainer {
         storage.clear()
         storageWork.refresh()
         wakeRefresh.cancel()
+        diagLog.forget()
         // The attempts of the erased account stay in memory otherwise, a lockout with them, and
         // the next account's first PIN would be counted on top
         try? preferences.reloadPinAttemptInfo()
@@ -295,10 +321,14 @@ struct WelcomeRouting: ErasedPhoneRouting {
   }
 }
 
-/// `DeviceTraces` on the system: the notifications shown and waiting, the badge, and the background
-/// tasks that were asked for. Nothing here throws or logs.
+/// `DeviceTraces` on the system: the registration for pushes, the notifications shown and waiting,
+/// the badge, and the background tasks that were asked for. The pushes stop first, so none shows a
+/// notification after the shown ones went. Nothing here throws or logs.
 struct SystemDeviceTraces: DeviceTraces {
-  func clear() {
+  let stopPushes: @MainActor @Sendable () -> Void
+
+  func clear() async {
+    await stopPushes()
     let center = UNUserNotificationCenter.current()
     center.removeAllDeliveredNotifications()
     center.removeAllPendingNotificationRequests()

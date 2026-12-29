@@ -12,18 +12,24 @@
 /// lone surrogate (`\ud800`) gives U+FFFD in the string it is read into, as a Swift string holds
 /// none.
 ///
-/// One rule is the port's own: objects and arrays nest at most `maxNestingDepth` deep. The reader
+/// Two rules are the port's own. Objects and arrays nest at most `maxNestingDepth` deep. The reader
 /// recurses once per level, as Android's does, and a thread's stack here holds a few hundred
 /// levels where Android's holds thousands, so deeper text is refused rather than let overflow the
 /// stack. No genuine frame comes near it: navia-server and Navia read every JSON value they relay
-/// with serde_json, which refuses anything nested deeper than 128.
+/// with serde_json, which refuses anything nested deeper than 128. And there are at most
+/// `maxContainers` of them, which bounds the memory a text is read into.
 public struct JSONTokener {
   /// The deepest objects and arrays nest in text the reader takes.
   public static let maxNestingDepth = 256
 
+  /// The most objects and arrays in text the reader takes, as on Android. The largest frame the app
+  /// writes, a device sync of one oversized item, holds a few thousand.
+  public static let maxContainers = 50_000
+
   private let input: [UInt16]
   private var position: Int
   private var depth = 0
+  private var containers = 0
 
   /// A reader at the start of `text`.
   public init(_ text: String) {
@@ -58,7 +64,9 @@ public struct JSONTokener {
 
   private mutating func enterNesting() throws(JSONError) {
     guard depth < Self.maxNestingDepth else { throw syntaxError("Nesting too deep") }
+    guard containers < Self.maxContainers else { throw syntaxError("Too many objects and arrays") }
     depth += 1
+    containers += 1
   }
 
   /// The next character that is not whitespace or inside a comment, or nil at the end.

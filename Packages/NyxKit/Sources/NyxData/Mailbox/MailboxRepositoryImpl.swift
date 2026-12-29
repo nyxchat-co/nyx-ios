@@ -111,7 +111,7 @@ public final class MailboxRepositoryImpl: MailboxRegistry, MailboxDirectory {
           continuation.yield(
             MailboxMigrationProgress(
               moved: value.moved, total: value.total, waiting: value.waiting,
-              waitingBack: value.waitingBack))
+              waitingBack: value.waitingBack, quiet: value.quiet, quietBack: value.quietBack))
         }
       } catch {}
       continuation.finish()

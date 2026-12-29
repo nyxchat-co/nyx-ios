@@ -10,6 +10,8 @@ public enum NotificationRoute: String, Sendable, Hashable, CaseIterable {
   case chatList = "chat_list"
   /// The Whistles tab: a whistle notification.
   case whistles
+  /// The Calls tab: a missed call, or a call that ended.
+  case calls
   /// The generic "New message", which names no chat: the chat list, and past the PIN the chat that
   /// holds the one unread message.
   case newMessage = "new_message"
@@ -19,6 +21,7 @@ public enum NotificationRoute: String, Sendable, Hashable, CaseIterable {
     switch self {
     case .chatList, .newMessage: .chats
     case .whistles: .whistles
+    case .calls: .calls
     }
   }
 
@@ -27,9 +30,10 @@ public enum NotificationRoute: String, Sendable, Hashable, CaseIterable {
   ///
   /// The app's own notifications name their kind under `SystemUserNotificationCenter.kindKey`,
   /// and the wake alerts the notification service extension delivers name theirs under
-  /// `WakeContent.kindsKey`. A whistle goes to the Whistles tab, and a wake alert there only when
-  /// it shows nothing but whistles; every other kind goes to the chat list. A `userInfo` that
-  /// names no kind this app posts, or names one in a value of the wrong type, is a plain launch.
+  /// `WakeContent.kindsKey`. A whistle goes to the Whistles tab and a call to the Calls tab, and a
+  /// wake alert there only when it shows nothing but whistles or calls; every other kind goes to the
+  /// chat list, a missed group call among them. A `userInfo` that names no kind this app posts, or
+  /// names one in a value of the wrong type, is a plain launch.
   ///
   /// Android also checks a token minted in the process that posted the notification, as another
   /// app can start `MainActivity` with routing extras, and a notification an earlier process
@@ -53,6 +57,7 @@ public enum NotificationRoute: String, Sendable, Hashable, CaseIterable {
 
   private static func route(of kinds: [NotificationKind]) -> NotificationRoute {
     if kinds.allSatisfy({ $0 == .whistle }) { return .whistles }
+    if kinds.allSatisfy({ $0 == .missedCall || $0 == .callEnded }) { return .calls }
     return kinds.contains { $0 == .chat || $0 == .message } ? .newMessage : .chatList
   }
 
@@ -146,6 +151,12 @@ public final class NotificationRouteHandler {
   private func requestChat(_ chat: String?) {
     chatRequest = chat
     chatRequestedAt = chat == nil ? nil : now()
+  }
+
+  /// Asks the main screen for a chat, with the chat list under it.
+  func openChat(_ chat: String) {
+    tabRequest = .chats
+    requestChat(chat)
   }
 
   /// The internal id of the chat a wake alert names, or nil: a list route, or any other value.

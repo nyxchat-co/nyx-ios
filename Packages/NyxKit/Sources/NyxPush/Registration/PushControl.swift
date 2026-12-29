@@ -13,6 +13,9 @@ public protocol PushControl: Sendable {
   /// APNs is configured on it. Read afresh on each connection, since a server can gain it.
   func listsApns() -> Bool
 
+  /// The id of the current authenticated connection, nil while there is none.
+  func connectionID() -> Int?
+
   /// Sends a frame of `type` with the body `members` (and the connection's `session`) under `id`,
   /// only on a connection that lists `push/1`, and waits for its answer.
   ///
@@ -32,6 +35,8 @@ public struct MediatorPushControl: PushControl {
   public func listsPush() -> Bool { client.lists(.push) }
 
   public func listsApns() -> Bool { client.lists(.apns) }
+
+  public func connectionID() -> Int? { client.connection?.id }
 
   public func send(_ type: String, members: JSONObject, id: String) async throws -> ControlResult {
     try await client.request(type, requires: [.push], members: members, id: id)

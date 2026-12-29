@@ -173,6 +173,7 @@ struct OrgDirectoryContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .modalBlur(showsFilters)
     .background(theme.colorScheme.background.color.ignoresSafeArea())
     .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { safeAreaInsets = $0 }
     .overlay {

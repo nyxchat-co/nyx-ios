@@ -156,7 +156,8 @@ extension AppShell {
       authStateManager: app.authenticationStateManager,
       recoverInterruptedRestore: app.recoverInterruptedRestore,
       repairSetupFlag: RepairSetupFlagUseCase(userRepository: app.userRepository),
-      globalErrorHandler: app.errorHandler)
+      globalErrorHandler: app.errorHandler,
+      onUnlocked: { [app] in app.navigationHandler.send(ScreenNavigation.loginSucceeded) })
   }
 
   func changePinViewModel(_ entry: BackStackEntry) -> ChangePinViewModel {

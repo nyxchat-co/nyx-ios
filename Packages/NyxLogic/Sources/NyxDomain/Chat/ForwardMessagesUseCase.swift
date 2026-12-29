@@ -55,8 +55,8 @@ public struct ForwardResult: Sendable, Hashable {
 /// - **The comment** follows the forwarded messages in each chat.
 ///
 /// Everything is checked before anything is sent, and a refusal is an `AppError.validationError`
-/// whose `field` says what was refused (`fieldMessages`, `fieldTargets`, `fieldSource` or
-/// `fieldComment`): no message at all, more than `ForwardRules.maxMessages`, one that is deleted,
+/// whose `field` says what was refused (`fieldMessages`, `fieldItems`, `fieldTargets`,
+/// `fieldSource` or `fieldComment`): no message at all, more than `ForwardRules.maxMessages`, one that is deleted,
 /// view-once, a system line or an attachment message whose items are not on this device; no target
 /// or more than `ForwardRules.maxTargets`, or none that takes a forward; a source that is a whistle
 /// thread (never forwarded from, since the thread is the organisation's record); a comment over the
@@ -70,6 +70,8 @@ public struct ForwardResult: Sendable, Hashable {
 public struct ForwardMessagesUseCase: Sendable {
   /// `field` of a refusal over the messages.
   public static let fieldMessages = "messages"
+  /// `field` of a refusal over an attachment that is not on this device.
+  public static let fieldItems = "items"
   /// `field` of a refusal over the chats they go to.
   public static let fieldTargets = "targets"
   /// `field` of a refusal over the chat they come from.
@@ -157,7 +159,7 @@ public struct ForwardMessagesUseCase: Sendable {
       }
       if message.type != .text, !(try await forwardAttachments.isForwardable(messageId: id)) {
         throw AppError.validationError(
-          message: "An item of the message is not on this device", field: Self.fieldMessages)
+          message: "An item of the message is not on this device", field: Self.fieldItems)
       }
       messages.append(message)
     }

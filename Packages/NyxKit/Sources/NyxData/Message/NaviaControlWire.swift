@@ -12,9 +12,10 @@ import NyxProtocol
 /// sleep on the server's `retry_after`, which would hold every other row behind it.
 ///
 /// A frame the mediator refuses for want of a payment mark (`payment_required`) is paid for with a
-/// token of the wallet and sent again once, with a new id. With no token, or when funding could not
-/// be asked, the row is held for the next pass; a frame is never dropped for it. With no token
-/// `onNeedsSubscription` is called, so the app can open the paywall.
+/// token of the wallet and sent again once, with a new id. With no token the recipient's frames wait
+/// (`WireResult.unpaid`) and the pass goes on; when funding could not be asked, the row is held for
+/// the next pass. A frame is never dropped for either. With no token `onNeedsSubscription` is
+/// called, so the app can open the paywall.
 ///
 /// A frame from a whistle account goes on that whistle's own link (`WhistleWire`) and never on the
 /// main socket; a link that is not up is `WireResult.held`, and the pass of the next link-up sends
@@ -96,17 +97,19 @@ public final class NaviaControlWire: ControlWire {
     } catch is CancellationError {
       throw CancellationError()
     } catch let nacked as MediatorNackedError {
-      guard nacked.code == .paymentRequired, mayPay else { return Self.result(of: nacked.code) }
+      guard nacked.code == .paymentRequired else { return Self.result(of: nacked.code) }
+      // Refused although a token was just paid: the try counts, so that not every pass pays again
+      guard mayPay else { return .unconfirmed }
       // The row stays for the next pass: no token now may be a token after the next batch, and
       // a frame is never dropped for want of one
-      guard let payFunding, !frame.payRequired.isEmpty else { return .held }
+      guard let payFunding, !frame.payRequired.isEmpty else { return .unpaid }
       switch await payFunding.fund(
         required: frame.payRequired, optional: frame.payOptional, on: .main)
       {
       case .funded: return try await send(envelope: envelope, from: from, to: to, mayPay: false)
       case .noToken:
         onNeedsSubscription?()
-        return .held
+        return .unpaid
       case .unavailable: return .held
       }
     } catch is FrameTooLargeError {
@@ -132,7 +135,7 @@ public final class NaviaControlWire: ControlWire {
         followers()?.frameWent(to: to)
         return .acked
       case .nacked(let code, _): return Self.result(of: code)
-      case .timedOut: return .unconfirmed
+      case .timedOut, .unpaidAgain: return .unconfirmed
       case .notConnected, .failed: return .held
       }
     } catch is CancellationError {
@@ -154,7 +157,8 @@ public final class NaviaControlWire: ControlWire {
     case .invalid, .forbidden, .tooLarge, .gone, .notCallable: return .refused
     // The id was processed before: an earlier send of this frame did get through
     case .replayed: return .acked
-    case .staleSession, .paymentRequired: return .unconfirmed
+    case .staleSession: return .unconfirmed
+    case .paymentRequired: return .unpaid
     case .rateLimited, .updateRequired, .unavailable: return .held
     }
   }

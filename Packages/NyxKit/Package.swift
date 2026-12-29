@@ -248,7 +248,7 @@ let package = Package(
     .target(
       name: "NyxGroupCall",
       dependencies: [
-        nyxFoundation, nyxProtocol, nyxCallProtocol, nyxDomain, "NyxNetwork", "NyxTor",
+        nyxFoundation, nyxProtocol, nyxCallProtocol, nyxDomain, "NyxNavia", "NyxNetwork", "NyxTor",
         .product(name: "LiveKit", package: "client-sdk-swift"),
       ]
     ),

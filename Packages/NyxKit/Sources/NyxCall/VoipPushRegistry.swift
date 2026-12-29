@@ -37,8 +37,12 @@ public final class VoipPushRegistry: NSObject, PKPushRegistryDelegate, @unchecke
   /// registry's delegate.
   public func setAllowed(_ allowed: Bool?) {
     guard let allowed else { return }
-    registry.desiredPushTypes = allowed ? [.voIP] : []
+    let types: Set<PKPushType> = allowed ? [.voIP] : []
+    if registry.desiredPushTypes != types { registry.desiredPushTypes = types }
   }
+
+  /// What PushKit is asked for now.
+  var desiredPushTypes: Set<PKPushType>? { registry.desiredPushTypes }
 
   /// A registry that reports every push and ends it at once, for a process that has no call
   /// engine to hand a ring to.
@@ -47,7 +51,7 @@ public final class VoipPushRegistry: NSObject, PKPushRegistryDelegate, @unchecke
     VoipPushRegistry(
       handler: RingPushHandler(
         reporter: CallKitRingReporter(system: CallKitSystem()), verdict: { _ in .unreadable },
-        onRing: { _, _, _ in false }),
+        onRing: { _, _, _, _ in false }),
       onToken: { _ in })
   }
 
@@ -90,8 +94,10 @@ public struct CallKitRingReporter: RingReporter {
     self.system = system
   }
 
-  public func reportNow(uuid: UUID, completion: @escaping @Sendable (Bool) -> Void) {
-    system.reportIncomingNow(uuid: uuid, completion: completion)
+  public func reportNow(
+    uuid: UUID, opensApp: Bool, completion: @escaping @Sendable (Bool) -> Void
+  ) {
+    system.reportIncomingNow(uuid: uuid, opensApp: opensApp, completion: completion)
   }
 
   public func end(uuid: UUID) async {

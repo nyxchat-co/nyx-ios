@@ -5,6 +5,7 @@ import Foundation
 import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
+import NyxL10n
 import NyxPersistence
 import NyxPush
 import NyxShareCore
@@ -149,6 +150,15 @@ public final class AppShell {
     container.invitationPrompter.connect(globalModalManager)
     container.chatsDamagedNotice.connect { [globalModalManager] in
       globalModalManager.showChatsDamagedModal()
+    }
+    container.callMicrophone.connect {
+      [notifier, microphone = container.callMicrophone] in
+      notifier.show(
+        Notice(
+          tone: .error, title: L10n.string(.callPermissionMicrophone),
+          action: NoticeAction(label: L10n.string(.callScreenPermissionOpen)) {
+            microphone.openSettings()
+          }, showsOverCalls: true))
     }
   }
 
@@ -351,6 +361,26 @@ public final class AppShell {
   func canOpenReminderChat(_ conversationId: String) async -> Bool {
     let chat = try? await container.session().conversationStore.getConversationById(conversationId)
     return chat.map { !$0.isHidden && $0.type != ConversationType.whistle.rawValue } ?? false
+  }
+
+  /// Opens the group's chat over the chat list, unless the person is on another screen. In an app
+  /// that locked during the call the chat waits for the PIN.
+  func openChat(afterCallIn groupId: String) {
+    guard
+      container.authenticationStateManager.isLocked
+        || router.stack?.routes == [Destinations.home]
+    else { return }
+    notificationRouteHandler.openChat(groupId)
+  }
+
+  /// The same for the chat of a one-to-one call, unless its contact is gone or blocked. A locked app
+  /// cannot read that.
+  func openChat(afterCallWith conversationId: String) async {
+    if container.authenticationStateManager.isLocked {
+      return openChat(afterCallIn: conversationId)
+    }
+    let peer = try? await container.session().callStore.callPeer(conversationID: conversationId)
+    if peer != nil { openChat(afterCallIn: conversationId) }
   }
 
   /// The chat the generic "New message" is about: the one visible chat with an unread message

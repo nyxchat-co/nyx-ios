@@ -7,7 +7,8 @@ public enum CallConstants {
   /// How long the caller rings before it gives up: 60 s.
   public static let ringTimeoutMs: Int64 = 60_000
 
-  /// An offer rings only while its queue age is below this: 50 s.
+  /// An offer rings only while its queue age is below this: 50 s. One the person answered before it
+  /// was read is taken until `ringTimeoutMs`, as its caller still rings.
   public static let answerableAgeMs: Int64 = 50_000
 
   /// An offer this old or older was drained from the queue, and its `end` may be the next message
@@ -15,8 +16,10 @@ public enum CallConstants {
   public static let offerHoldMinAgeMs: Int64 = 2_000
   public static let offerHoldMs: Int64 = 1_500
 
-  /// The wait for the first offer after the AUTH of a push-woken answer: 15 s.
+  /// The wait for the AUTH of a push-woken answer, and then for its first offer: 15 s each.
   public static let fetchingWaitMs: Int64 = 15_000
+  /// The first of the two over Tor, which has to start and find the onion service: 30 s.
+  public static let fetchingWaitTorMs: Int64 = 30_000
 
   /// The wait for the grant of an `ice-servers-request`. A mailbox's link is closed while idle and
   /// is brought up first, then the mediator replies; 5 s of slack keep this timer behind both. A
@@ -48,6 +51,9 @@ public enum CallConstants {
   /// A remote `prflx` that matches no signalled relay address is re-checked after this long.
   public static let remoteStatsRecheckMs: Int64 = 2_000
 
+  /// An ICE restart whose answer is not here this long after a socket came back is made again: 2 s.
+  public static let restartAnswerWaitMs: Int64 = 2_000
+
   /// A TURN credential's lifetime: 600 s.
   public static let turnTtlSeconds: Int64 = 600
   /// The wait before a failed refresh of the TURN credentials is asked for again: 15 s.
@@ -67,6 +73,14 @@ public enum CallConstants {
 
   /// The foreground redial after a ring wake with a usable session and no offer: 5 s.
   public static let foregroundRedialMs: Int64 = 5_000
+
+  /// How long after its offer a call's push can still arrive: the mediator sends it at once, or 6 s
+  /// later when the offer is not ACKed, and APNs never keeps one for later.
+  public static let latePushMs: Int64 = 8_000
+
+  /// How much later than it did a call can seem to have been queued: its offer's own way here, which
+  /// takes seconds over Tor.
+  public static let queuedAtErrorMs: Int64 = 5_000
 
   /// The last this many `seq` values of a call are remembered for deduplication.
   public static let seqWindow = 256

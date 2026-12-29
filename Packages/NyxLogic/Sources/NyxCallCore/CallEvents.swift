@@ -15,12 +15,16 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case ringDeadline
   /// The hold of an offer drained from the queue before it rings: 1.5 s.
   case offerHold
+  /// How long a waiting call can still be answered, as the ring deadline of a ringing one.
+  case waiting
   /// The wait for the first offer after AUTH: 15 s.
   case fetching
   /// ICE `disconnected` for 3 s.
   case disconnected
   /// Reconnecting for 30 s.
   case reconnecting
+  /// The wait for the answer to an ICE restart once the socket is back: 2 s.
+  case restartAnswer
   /// The refresh of the TURN credentials at `ttl - 120` s.
   case turnRefresh
   /// The foreground redial after a ring wake: 5 s.
@@ -52,9 +56,12 @@ public enum CallEvent: Sendable {
   /// send video yet is a `media` renegotiation, and the camera starts once it is answered.
   case cameraToggled(Bool)
   case pinSucceeded
+  /// The app is in front of the person, where the PIN can be entered.
+  case appInFront
   /// A ring wake (PushKit) with the local ring deadline already worked out (`CallRingDeadline`),
   /// for the ring `id` its payload carries, nil from a server that sends none. A wake while a
-  /// generic ring waits adds its id to that ring.
+  /// generic ring waits adds its id to that ring. The push of a call that already came over the
+  /// socket does not ring.
   case ringWake(deadlineMs: Int64, id: String?)
   /// A cancel wake ended the ring `id`, `ageMs` ago, before anyone answered. It ends the generic
   /// ring that waits on the PIN once every push it answers for is cancelled; with no call in
@@ -64,6 +71,9 @@ public enum CallEvent: Sendable {
   /// The ring a push woke turned out to be a group call's, which takes its system call over
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the generic ring ends with no log and no notice.
   case ringTaken
+  /// A group call's ring, `ageMs` old, came over the socket with no generic ring for it: its push
+  /// may still come, and does not ring.
+  case groupRingRead(ageMs: Int64)
   /// The session is usable (Navia open and unlocked) or closed. A close during an engaged call
   /// is deferred by the controller; the machine only reads the fact.
   case sessionUsable(Bool)
@@ -80,8 +90,10 @@ public enum CallEvent: Sendable {
   case relayAcked(token: Int)
   case relayFailed(token: Int, failure: CallFailure, mayBeQueued: Bool)
 
-  // The wire. `offerReceived` carries the call lane's `age_ms`.
-  case offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64)
+  // The wire. `offerReceived` carries the call lane's `age_ms`. An offer during a group call is a
+  // missed one: it never rings, and nothing goes back that would tell its caller of the other call.
+  case offerReceived(
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool = false)
   case signalReceived(peer: CallPeer, signal: CallSignal)
 
   // The media
@@ -123,8 +135,9 @@ public enum CallEffect: Sendable, Equatable {
   case cancelTimer(CallTimerID)
   case file(CallRecord)
   case markSeen(callID: String, ended: Bool)
-  /// A generic "Missed call" notification: it never names the caller, like a message's.
-  case notifyMissed(media: Set<CallMedia>)
+  /// A generic "Missed call" notification: it never names the caller, like a message's. `peer` is
+  /// only for the mute of its chat, nil for a ring that never got its offer.
+  case notifyMissed(media: Set<CallMedia>, peer: CallPeer?)
   /// The ring `id` a push woke is over, however it ended: the push state records it, so a cancel
   /// for it shows "Call ended" and the same push replayed rings nothing.
   case ringFinished(id: String)

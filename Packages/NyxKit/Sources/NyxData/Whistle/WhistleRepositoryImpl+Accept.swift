@@ -134,7 +134,7 @@ extension WhistleRepositoryImpl {
         try await rebindOrganizationParticipant(conversation, threadDid)
         try await conversationStore.updateStatus(
           conversationId: conversation.id, status: ConversationStatus.active.rawValue)
-        if let autoReply = accept.autoReply,
+        if let autoReply = accept.autoReply, !MessageText.isOverChatBudget(autoReply),
           try await messageStore.findBySenderAndWireId(senderDid: threadDid, wireId: acceptId)
             == nil
         {

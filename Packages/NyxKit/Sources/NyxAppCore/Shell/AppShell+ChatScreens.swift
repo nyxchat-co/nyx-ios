@@ -420,6 +420,7 @@ extension AppShell {
       sendInviteMessageUseCase: SendInviteMessageUseCase(inviteRepository: invites),
       takeInviteCodeUseCase: TakeInviteCodeUseCase(inviteRepository: invites),
       wordCode: WordCode(words: Bip39Wordlist.english),
+      unpaidCodes: app.unpaidCodeStore,
       generatePairwiseDidUseCase: GeneratePairwiseDidUseCase(
         naviaRepository: app.naviaRepository),
       getUserProfileUseCase: GetUserProfileUseCase(userRepository: app.userRepository),
@@ -476,6 +477,8 @@ extension AppShell {
         revokeInviteCodeUseCase: RevokeInviteCodeUseCase(
           inviteRepository: session.inviteRepository),
         mailboxMode: { [anonymity = app.maximumAnonymity] in anonymity.isOn },
+        knownFree: { [subscription = app.subscription] in await subscription.status().isKnownFree },
+        knownFreeChanges: { [subscription = app.subscription] in subscription.changes() },
         globalErrorHandler: app.errorHandler)
     }
   }

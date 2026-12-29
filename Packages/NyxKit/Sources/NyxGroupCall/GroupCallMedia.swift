@@ -40,6 +40,20 @@ public enum GroupCallMediaEvent: Sendable, Equatable {
   case relayCheckFailed
 }
 
+extension GroupCallMediaEvent {
+  /// The event as it is with none of `pids` in the room; nil when it is about one of them.
+  func without(_ pids: Set<String>) -> Self? {
+    switch self {
+    case .reconnected(let present): .reconnected(present: present.filter { !pids.contains($0) })
+    case .peers(let peers): .peers(peers.filter { !pids.contains($0.pid) })
+    case .peerPresent(let pid), .peerJoined(let pid), .peerLeft(let pid), .keyFailed(let pid),
+      .data(let pid, _):
+      pids.contains(pid) ? nil : self
+    case .reconnecting, .disconnected, .relayCheckFailed: self
+    }
+  }
+}
+
 /// The room behind a group call: the SFU connection with frame encryption, sender keys and the
 /// data channel. `LiveKitGroupCallMedia` is the one implementation; the key manager's tests use a
 /// recording one.

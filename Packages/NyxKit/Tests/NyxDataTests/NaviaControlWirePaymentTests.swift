@@ -8,7 +8,7 @@ import os
 @testable import NyxData
 
 /// A control frame refused for want of a mark, with no token to pay for it, asks for the paywall
-/// and stays queued.
+/// and leaves its recipient unpaid.
 @Suite(.timeLimit(.minutes(1)))
 struct NaviaControlWirePaymentTests {
   let navia = FakeMessageNavia()
@@ -31,24 +31,26 @@ struct NaviaControlWirePaymentTests {
       envelope: "{}", from: "did:peer:2.Ez6LSme", to: "did:peer:2.Ez6LSyou")
   }
 
-  @Test("no token asks for the paywall and holds the frame")
+  @Test("no token asks for the paywall and leaves the recipient unpaid")
   func noTokenAsksForPaywall() async throws {
     funding.script(.noToken)
     let asked = AskedCounter()
 
     let result = try await send { asked.bump() }
 
-    #expect(result == .held)
+    #expect(result == .unpaid)
     #expect(asked.count == 1)
   }
 
-  @Test("a token that pays, or funding that is out of reach, does not ask for the paywall")
+  @Test(
+    "funding out of reach holds the row, and a refusal after a token was paid counts as a try; neither asks for the paywall"
+  )
   func otherFundingResultsStaySilent() async throws {
     let asked = AskedCounter()
     funding.script(.unavailable)
-    _ = try await send { asked.bump() }
+    #expect(try await send { asked.bump() } == .held)
     funding.script(.funded, .funded)
-    _ = try await send { asked.bump() }
+    #expect(try await send { asked.bump() } == .unconfirmed)
 
     #expect(asked.count == 0)
   }

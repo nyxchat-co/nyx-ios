@@ -44,6 +44,23 @@ struct NotificationIntentsTests {
     #expect(NotificationRoute.of(wakeTap([.whistle])) == .whistles)
   }
 
+  @Test("should route a tap on a missed or an ended call to the Calls tab")
+  func callsToCalls() {
+    let missed = AppCallEnvironment.missedCall(titled: "Missed call")
+    #expect(NotificationRoute.of(missed.content.userInfo) == .calls)
+    #expect(missed.identifier == SystemIncomingNotifier.identifier(for: .missedCall))
+    #expect(NotificationRoute.of(wakeTap([.missedCall])) == .calls)
+    #expect(NotificationRoute.of(wakeTap([.missedCall, .callEnded])) == .calls)
+    #expect(NotificationRoute.of(wakeTap([.chat, .missedCall])) == .newMessage)
+    #expect(NotificationRoute.of(wakeTap([.connection, .missedCall])) == .chatList)
+    #expect(NotificationRoute.calls.tab == .calls)
+  }
+
+  @Test("should route a tap on a missed group call to the chat list, which alone can lead to it")
+  func missedGroupCall() {
+    #expect(NotificationRoute.of(localTap(.missedGroupCall)) == .chatList)
+  }
+
   @Test("should treat forged routing extras as a plain launch")
   func forgedKind() {
     #expect(NotificationRoute.of([SystemUserNotificationCenter.kindKey: "whistles"]) == nil)

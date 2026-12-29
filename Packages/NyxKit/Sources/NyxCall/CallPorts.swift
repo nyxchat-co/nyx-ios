@@ -16,11 +16,24 @@ public enum CallGrantResult: Sendable, Equatable {
   case refused(CallFailure)
 }
 
+extension CallSignal {
+  /// Whether this signal belongs to a call under way, which goes on over a lost connection: it goes
+  /// out on the next one, while a call that is not set up yet fails at once.
+  var waitsForConnection: Bool {
+    switch payload {
+    case .renegotiate, .ice: true
+    case .answer(let rev, _, _): rev > 1
+    case .offer, .end, .screenShare, .ringing: false
+    }
+  }
+}
+
 /// The signalling of calls over the mediator's control plane. The one implementation is
 /// `MediatorCallSignaling`; the controller's tests use a scripted one.
 public protocol CallSignaling: Sendable {
-  /// Packs `signal` for `peer`, relays it, and resends it once with the same id after a stale
-  /// session or a lost answer.
+  /// Packs `signal` for `peer`, relays it, and resends it with the same id after a stale session or
+  /// a lost answer: once, or on every new connection for as long as the call may reconnect when the
+  /// signal is one of a call under way. A cancelled caller stops the wait.
   func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult
 
   /// A fresh `ice-servers-request` from `ourDid`, the DID of ours the call runs on (a mailbox asks
@@ -99,6 +112,11 @@ public protocol CallSystem: Sendable {
 
   /// Reports a new incoming call under `uuid`. A call already reported under it is not an error.
   func reportIncoming(uuid: UUID, hasVideo: Bool) async throws
+  /// Reports a new incoming call whose Answer brings the app forward, for the PIN: it shows as a
+  /// video call, the only kind the system unlocks the phone for, with wording that says so.
+  func reportIncomingOpeningApp(uuid: UUID) async throws
+  /// The call of a ring that opened the app is read: from now on it shows as what it is.
+  func reportIncomingRead(uuid: UUID, hasVideo: Bool) async
   func reportOutgoingStarted(uuid: UUID, hasVideo: Bool) async
   func reportConnected(uuid: UUID) async
   func reportEnded(uuid: UUID, reason: CallSystemEndReason) async
@@ -177,6 +195,9 @@ public struct ContinuousCallClock: CallClock {
 public protocol CallEnvironment: Sendable {
   /// Asks for the PIN in the call screen; true once the session is usable.
   func requestPin() async -> Bool
+  /// Whether an answered ring waits for the PIN or its call, so the route to the mediator may get
+  /// ready. No request goes out for it.
+  func wantRoute(_ wanted: Bool) async
   /// Dials the mediator when the socket is down and drains the call lane.
   func dialAndDrain() async
   /// The redial after a ring wake with a usable session and no offer.
@@ -196,6 +217,7 @@ public protocol CallEnvironment: Sendable {
 }
 
 extension CallEnvironment {
+  public func wantRoute(_ wanted: Bool) async {}
   public func showConfirmNeeded(_ shown: Bool) async {}
   public func ringFinished(id: String) async {}
 }

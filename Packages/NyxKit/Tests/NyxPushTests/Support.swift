@@ -58,6 +58,7 @@ final class FakePushControl: PushControl {
   private struct State: Sendable {
     var listsPush = true
     var listsApns = true
+    var connection = 1
     var sent: [SentFrame] = []
     var answers: [ControlResult] = []
     var pending: TestGate?
@@ -117,6 +118,11 @@ final class FakePushControl: PushControl {
   func listsPush() -> Bool { listsPushFeature }
 
   func listsApns() -> Bool { listsApnsFeature }
+
+  func connectionID() -> Int? { state.withLock { $0.connection } }
+
+  /// The socket went, and a new one authenticated.
+  func reconnect() { state.withLock { $0.connection += 1 } }
 
   func send(_ type: String, members: JSONObject, id: String) async throws -> ControlResult {
     let frame = SentFrame(type: type, members: members, id: id)
@@ -265,9 +271,12 @@ final class FakeUserNotificationCenter: UserNotificationCenter {
     /// The local notification, or nil for a wake alert.
     let local: LocalNotification?
     let wakeAlert: WakeAlert?
+    var date = Date.distantPast
+    var olderKinds: Set<NotificationKind> = []
   }
 
   private struct State: Sendable {
+    var now = Date.distantPast
     var settings = NotificationSettingsSnapshot(authorization: .authorized, alertsEnabled: true)
     var onScreen: [OnScreen] = []
     var added: [LocalNotification] = []
@@ -282,6 +291,12 @@ final class FakeUserNotificationCenter: UserNotificationCenter {
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
+
+  /// The date of what goes on screen from now on.
+  var now: Date {
+    get { state.withLock { $0.now } }
+    set { state.withLock { $0.now = newValue } }
+  }
 
   /// What `settings()` answers.
   var settings: NotificationSettingsSnapshot {
@@ -339,9 +354,14 @@ final class FakeUserNotificationCenter: UserNotificationCenter {
   var authorizationRequests: Int { state.withLock { $0.authorizationRequests } }
 
   /// Puts a wake alert of the notification service extension on screen.
-  func deliverWakeAlert(_ alert: WakeAlert, identifier: String) {
+  func deliverWakeAlert(
+    _ alert: WakeAlert, identifier: String, olderKinds: Set<NotificationKind> = []
+  ) {
     state.withLock { state in
-      state.onScreen.append(OnScreen(identifier: identifier, local: nil, wakeAlert: alert))
+      state.onScreen.append(
+        OnScreen(
+          identifier: identifier, local: nil, wakeAlert: alert, date: state.now,
+          olderKinds: olderKinds))
     }
   }
 
@@ -371,7 +391,8 @@ final class FakeUserNotificationCenter: UserNotificationCenter {
     try state.withLock { state in
       if let failure = state.addFailure { throw failure }
       state.added.append(notification)
-      let entry = OnScreen(identifier: notification.identifier, local: notification, wakeAlert: nil)
+      let entry = OnScreen(
+        identifier: notification.identifier, local: notification, wakeAlert: nil, date: state.now)
       if let index = state.onScreen.firstIndex(where: { $0.identifier == notification.identifier })
       {
         state.onScreen[index] = entry
@@ -396,7 +417,9 @@ final class FakeUserNotificationCenter: UserNotificationCenter {
   func deliveredNotifications() async -> [DeliveredNotification] {
     state.withLock { state in
       state.onScreen.map {
-        DeliveredNotification(identifier: $0.identifier, wakeAlert: $0.wakeAlert)
+        DeliveredNotification(
+          identifier: $0.identifier, wakeAlert: $0.wakeAlert, date: $0.date,
+          olderKinds: $0.olderKinds)
       }
     }
   }

@@ -21,9 +21,13 @@ public enum WireResult: Sendable, Hashable {
   /// is dropped.
   case refused
 
-  /// The frame was written and the outcome is unknown, or it could not be packed this time: the
-  /// row stays.
+  /// The frame was written and the outcome is unknown, it could not be packed this time, or it was
+  /// refused for want of payment right after a token was paid: the row stays, one try poorer.
   case unconfirmed
+
+  /// The mediator wants the recipient paid for and no token does: the row waits, and only the
+  /// frames to this recipient wait with it.
+  case unpaid
 
   /// Nothing can be sent now (no connection, a rate limit, an update owed, the app locked): the
   /// pass stops and the row stays.

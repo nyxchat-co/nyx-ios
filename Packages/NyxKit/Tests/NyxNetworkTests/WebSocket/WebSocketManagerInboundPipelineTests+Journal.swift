@@ -233,6 +233,42 @@ extension WebSocketManagerInboundPipelineTests {
   }
 
   @Test(
+    "a message a full disk could not store waits unACKed for any number of deliveries, then is handled",
+    arguments: [
+      StorageUnavailableError(), CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC),
+      AppError.databaseError(cause: StorageUnavailableError()),
+    ] as [any Error])
+  func fullDiskKeepsTheMessage(failure: any Error) async throws {
+    let full = OSAllocatedUnfairLock(initialState: true)
+    let stored = Timeline()
+    let manager = fixture.manager()
+    manager.addMessageHandler(id: Inbound.handlerID) { json in
+      if full.withLock({ $0 }) { throw failure }
+      stored.record(Self.idOf(json))
+    }
+    let wire = frame("f-1", Inbound.message("m-1"))
+
+    // The journal takes the row but not the attempt back, and then takes that too
+    for journalIsFull in [true, false] {
+      fixture.journal.failRelease(with: journalIsFull ? StorageUnavailableError() : nil)
+      for _ in 0...Self.maxAttempts {
+        manager.onInboundFrame(Inbound.delivery("delivery-1", wire))
+        try await waitForIdle(manager)
+      }
+    }
+    #expect(fixture.journal.state(of: "m-1") == .pending)
+    #expect(fixture.journal.row(of: "m-1")?.attempts == 0)
+    #expect(ackPacks == 0)
+
+    full.withLock { $0 = false }
+    manager.onInboundFrame(Inbound.delivery("delivery-1", wire))
+    try await waitForIdle(manager)
+
+    #expect(stored.events == ["m-1"])
+    #expect(ackedIDs == ["delivery-1"])
+  }
+
+  @Test(
     "a message whose handler meets a damaged page is set aside until the next start, and the others go on",
     arguments: [false, true])
   func damageSetsTheMessageAside(wrapped: Bool) async throws {
@@ -273,7 +309,7 @@ extension WebSocketManagerInboundPipelineTests {
   func otherFailuresStillEnd() async throws {
     let manager = fixture.manager()
     manager.addMessageHandler(id: Inbound.handlerID) { _ in
-      throw AppError.databaseError(cause: TestFailure("disk full"))
+      throw AppError.databaseError(cause: TestFailure("constraint"))
     }
 
     for _ in 0..<Self.maxAttempts {

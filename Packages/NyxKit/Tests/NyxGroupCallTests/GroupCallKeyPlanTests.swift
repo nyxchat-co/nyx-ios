@@ -16,10 +16,20 @@ import Testing
     return plan
   }
 
-  @Test func newcomerSendsItsKeyToThoseAlreadyThere() {
+  @Test(
+    "a pid that was here before us is asked for its key, and sent ours once for the packet that proves it",
+    arguments: [true, false])
+  func thoseAlreadyThere(provesByNeed: Bool) {
     var plan = Plan()
+    #expect(plan.handle(.peerPresent("a", member: "m", now: 0)) == [.sendNeed(to: "a")])
     #expect(
-      plan.handle(.peerPresent("a", member: "m", now: 0)) == [.sendOwn(to: ["a"], index: 0)])
+      plan.handle(.proved("a", member: "m", now: 100)) == [.sendOwn(to: ["a"], index: 0)])
+    #expect(
+      plan.handle(provesByNeed ? .needReceived(from: "a", now: 100) : .keyReceived(from: "a"))
+        .isEmpty)
+    #expect(plan.handle(.proved("a", member: "m", now: 5_099)).isEmpty)
+    #expect(plan.handle(.needReceived(from: "a", now: 5_099)).isEmpty)
+    #expect(plan.handle(.needReceived(from: "a", now: 5_100)) == [.sendOwn(to: ["a"], index: 0)])
   }
 
   @Test func joinsAreWelcomedOnlyOnceProvenAndProofsInOneWindowShareOneRatchetStep() {
@@ -84,12 +94,12 @@ import Testing
 
   @Test func aLeaverThatHeldNoKeyOfOursNeedsNoRotation() {
     var plan = Plan()
-    _ = plan.handle(.peerPresent("g1", member: "ghost", now: 0))
-    _ = plan.handle(.peerPresent("g2", member: "ghost", now: 0))
-    _ = plan.handle(.peerPresent("g3", member: "ghost", now: 0))
-    _ = plan.handle(.peerLeft("g3", now: 100))
+    _ = plan.handle(.peerPresent("g", member: "ghost", now: 0))
+    _ = plan.handle(.peerPresent("a", member: "ma", now: 0))
+    _ = plan.handle(.proved("a", member: "ma", now: 0))
+    _ = plan.handle(.peerLeft("g", now: 100))
     #expect(plan.handle(.tick(now: 4_000)).filter(Self.isRotation).isEmpty)
-    _ = plan.handle(.peerLeft("g1", now: 5_000))
+    _ = plan.handle(.peerLeft("a", now: 5_000))
     #expect(plan.handle(.tick(now: 8_000)).contains { Self.isRotation($0) })
   }
 
@@ -123,11 +133,26 @@ import Testing
     #expect(plan.handle(.tick(now: 13_000)).isEmpty)
   }
 
-  @Test func anUnprovenPidIsAskedForItsKeyUntilItsMembersBlindSendsAreSpent() {
+  @Test func anUnprovenPidIsAskedForItsKeyThreeTimesAndThenLeftAlone() {
     var plan = Plan()
-    _ = plan.handle(.peerPresent("a", member: "ma", now: 0))
+    #expect(plan.handle(.peerPresent("a", member: "ma", now: 0)) == [.sendNeed(to: "a")])
     #expect(plan.handle(.tick(now: 3_000)) == [.sendNeed(to: "a")])
-    #expect(plan.handle(.tick(now: 8_000)) == [.cover(to: ["a"])])
+    #expect(plan.handle(.tick(now: 8_000)) == [.sendNeed(to: "a")])
+    #expect(plan.handle(.tick(now: 13_000)).isEmpty)
+    #expect(plan.nextDue == 18_000)
+  }
+
+  @Test func anUnprovenPidIsAskedThreeTimesAgainAfterAReconnection() {
+    var plan = Plan()
+    let needs = { (from: Int64, to: Int64) in
+      stride(from: from, through: to, by: 1_000).filter {
+        plan.handle(.tick(now: $0)).contains(.sendNeed(to: "a"))
+      }
+    }
+    _ = plan.handle(.peerPresent("a", member: "ma", now: 0))
+    #expect(needs(1_000, 30_000) == [3_000, 8_000])
+    _ = plan.handle(.reconnected(now: 30_000))
+    #expect(needs(31_000, 60_000) == [35_000, 40_000])
   }
 
   @Test func aNewcomerIsAskedForItsKeyAtOnceAndAgainFiveSecondsLater() {
@@ -135,13 +160,6 @@ import Testing
     #expect(plan.handle(.peerJoined("n", member: "mn", now: 1_000)) == [.sendNeed(to: "n")])
     #expect(plan.handle(.tick(now: 5_999)).filter { $0 == .sendNeed(to: "n") }.isEmpty)
     #expect(plan.handle(.tick(now: 6_000)).contains(.sendNeed(to: "n")))
-  }
-
-  @Test func aNeedIsAnsweredOncePerFiveSecondsPerAsker() {
-    var plan = proven(["a"])
-    #expect(plan.handle(.needReceived(from: "a", now: 1_000)) == [.sendOwn(to: ["a"], index: 0)])
-    #expect(plan.handle(.needReceived(from: "a", now: 5_999)).isEmpty)
-    #expect(plan.handle(.needReceived(from: "a", now: 6_000)) == [.sendOwn(to: ["a"], index: 0)])
   }
 
   @Test func aNeedFromSomeoneNotInTheRoomIsIgnored() {
@@ -158,26 +176,19 @@ import Testing
     #expect(plan.provenPids == ["a"])
   }
 
-  @Test func aMemberGetsTwoBlindSendsPerConnectAndItsFurtherPidsGetACover() {
+  @Test func aMemberHasEightBlindNeedsOutAndAProofGivesBackWhatItsPidCost() {
     var plan = Plan()
-    #expect(
-      plan.handle(.peerPresent("p1", member: "m", now: 0)) == [.sendOwn(to: ["p1"], index: 0)])
-    #expect(plan.handle(.peerJoined("p2", member: "m", now: 0)) == [.sendNeed(to: "p2")])
-    #expect(plan.handle(.peerPresent("p3", member: "m", now: 0)) == [.cover(to: ["p3"])])
-    #expect(plan.handle(.peerJoined("p4", member: "m", now: 0)) == [.cover(to: ["p4"])])
-    #expect(
-      plan.handle(.peerPresent("other", member: "o", now: 0)) == [.sendOwn(to: ["other"], index: 0)]
-    )
-  }
+    for n in 1...7 {
+      #expect(plan.handle(.peerPresent("p\(n)", member: "m", now: 0)) == [.sendNeed(to: "p\(n)")])
+    }
+    #expect(plan.handle(.peerJoined("p8", member: "m", now: 0)) == [.sendNeed(to: "p8")])
+    #expect(plan.handle(.peerPresent("p9", member: "m", now: 0)) == [.cover(to: ["p9"])])
+    #expect(plan.handle(.peerPresent("other", member: "o", now: 0)) == [.sendNeed(to: "other")])
 
-  @Test func aProvenPidIsNotCountedAgainstItsMembersBlindBudget() {
-    var plan = Plan()
-    _ = plan.handle(.peerPresent("p1", member: "m", now: 0))
     _ = plan.handle(.proved("p1", member: "m", now: 1))
-    _ = plan.handle(.peerPresent("p2", member: "m", now: 2))
-    _ = plan.handle(.peerPresent("p3", member: "m", now: 2))
-    #expect(
-      plan.handle(.peerPresent("p4", member: "m", now: 2)) == [.cover(to: ["p4"])])
+    #expect(plan.handle(.peerPresent("p10", member: "m", now: 2)) == [.sendNeed(to: "p10")])
+    #expect(plan.handle(.peerPresent("p11", member: "m", now: 2)) == [.cover(to: ["p11"])])
+    // A proven pid costs nothing
     #expect(plan.handle(.keyFailed("p1", now: 100)) == [.sendNeed(to: "p1")])
   }
 
@@ -199,6 +210,15 @@ import Testing
     #expect(plan.handle(.tick(now: 20_000)).isEmpty)
   }
 
+  @Test func aKeyThatFailsSoonAfterTheLastNeedIsAskedForOnceThatIsFiveSecondsOld() {
+    var plan = proven(["a"])
+    #expect(plan.handle(.keyFailed("a", now: 1_000)) == [.sendNeed(to: "a")])
+    _ = plan.handle(.keyReceived(from: "a"))
+    #expect(plan.handle(.keyFailed("a", now: 4_000)).isEmpty)
+    #expect(plan.nextDue == 6_000)
+    #expect(plan.handle(.tick(now: 6_000)) == [.sendNeed(to: "a")])
+  }
+
   @Test func aFailingKeyOfAnUnprovenPidSendsNothingAndSpendsNoBlindSend() {
     var plan = Plan()
     _ = plan.handle(.peerPresent("p1", member: "m", now: 0))
@@ -208,13 +228,13 @@ import Testing
   }
 
   @Test(
-    "a reconnect sends our key and a need to the proven pids, a cover to everyone else",
+    "a reconnect sends our key to the proven pids and a need to every pid",
     arguments: [
       (
         ["a", "b"], ["u"],
-        [Plan.Effect.resend(to: ["a", "b"], index: 0), .needRound(to: ["a", "b"])]
+        [Plan.Effect.resend(to: ["a", "b"], index: 0), .needRound(to: ["a", "b", "u"])]
       ),
-      ([], ["u"], [Plan.Effect.resend(to: [], index: 0), .needRound(to: [])]),
+      ([], ["u"], [Plan.Effect.resend(to: [], index: 0), .needRound(to: ["u"])]),
       ([], [], []),
     ])
   func reconnect(proven provenPids: [String], unproven: [String], effects: [Plan.Effect]) {
@@ -233,6 +253,17 @@ import Testing
       plan.handle(.peerPresent("x", member: "mx", now: 10)) == [.sendOwn(to: ["x"], index: 0)])
     #expect(plan.provenPids == ["x"])
     #expect(plan.handle(.tick(now: 10_000)).isEmpty)
+  }
+
+  @Test(
+    "a joiner whose proof came first is sent a need, which proves us to it, and then the welcome",
+    arguments: [true, false])
+  func proofBeforeAJoin(broughtKey: Bool) {
+    var plan = Plan()
+    _ = plan.handle(.proved("x", member: "mx", now: 0))
+    if broughtKey { _ = plan.handle(.keyReceived(from: "x")) }
+    #expect(plan.handle(.peerJoined("x", member: "mx", now: 10)) == [.sendNeed(to: "x")])
+    #expect(plan.handle(.tick(now: 510)) == [.ratchetAndSend(to: ["x"], index: 0)])
   }
 
   @Test func aParkedProofDiesWithALeave() {

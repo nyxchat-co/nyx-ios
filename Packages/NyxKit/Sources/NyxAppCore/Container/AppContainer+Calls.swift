@@ -9,7 +9,10 @@ import NyxL10n
 import NyxNetwork
 import NyxPay
 import NyxPersistence
+import NyxPush
 import NyxPushCore
+import NyxTor
+import NyxWake
 import UIKit
 import notify
 import os
@@ -48,7 +51,15 @@ extension AppContainer {
 
   var callPathMonitor: NWPathMonitor { single { NWPathMonitor() } }
 
-  var callKitSystem: CallKitSystem { single { CallKitSystem() } }
+  var callKitSystem: CallKitSystem {
+    single { CallKitSystem(openingRingName: { L10n.string(.callIncomingCameraOff) }) }
+  }
+
+  /// Whether the Answer to a ring reported now needs the app in front: the session is locked, or
+  /// this process has not opened it yet.
+  private var ringOpensApp: @Sendable () -> Bool {
+    { [unowned self] in CallKitSystem.lockedRingOpensApp && !appLockObserver.isSessionUsable }
+  }
 
   var callSignaling: MediatorCallSignaling {
     single {
@@ -68,6 +79,16 @@ extension AppContainer {
     }
   }
 
+  /// The bridge choice is the copy the closed app starts Tor with: the saved one is not readable on
+  /// a locked phone.
+  var ringTorWarmup: RingTorWarmup {
+    single {
+      RingTorWarmup(
+        tor: torController, bridges: { [store = wakeTagStore] in try store.bridges() },
+        isTor: { [store = mediatorRouteStore] in store.isTor })
+    }
+  }
+
   var callController: CallController {
     single {
       let controller = CallController(
@@ -76,6 +97,7 @@ extension AppContainer {
         environment: AppCallEnvironment(
           authenticated: { [unowned self] in authenticationStateManager.observeIsAuthenticated() },
           connect: { [unowned self] in try? await webSocketRepository.connect() },
+          routeWanted: { [unowned self] in await ringTorWarmup.want($0) },
           missedTitle: { L10n.string(.callLogMissed) },
           incomingTitle: { L10n.string(.notificationIncomingCall) },
           confirmTitle: { L10n.string(.callConfirmNeeded) },
@@ -83,6 +105,7 @@ extension AppContainer {
           ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) }),
         clock: ContinuousCallClock(),
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
+        answerNeedsApp: ringOpensApp,
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
         holdLink: { [unowned self] did, held in
           if held {
@@ -93,20 +116,36 @@ extension AppContainer {
             mailboxLinks.releaseForCall(did)
           }
         },
-        leavesTor: { [unowned self] _ in mediatorRouteRepository.isTorForAll })
+        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
       Task { await controller.bind() }
       NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
       ) { _ in
         // The report to CallKit must finish before the process suspends.
         let task = BackgroundTask()
-        MainActor.assumeIsolated { task.begin(UIApplication.shared) }
+        MainActor.assumeIsolated { task.begin(named: "call-report") }
         Task {
           await controller.appDidEnterBackground()
           await MainActor.run { task.end() }
         }
       }
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+      ) { _ in Task { await controller.handle(.appInFront) } }
       return controller
+    }
+  }
+
+  /// The microphone of the calls, one-to-one and in groups.
+  @MainActor var callMicrophone: CallMicrophone {
+    single {
+      CallMicrophone(
+        permission: microphonePermission,
+        isAppActive: { UIApplication.shared.applicationState == .active },
+        restartCapture: { [unowned self] in
+          await callController.restartAudio()
+          await groupCallManager.restartMicrophone()
+        })
     }
   }
 
@@ -131,39 +170,66 @@ extension AppContainer {
             await mailboxScheduler.pin(nil)
           }
         },
-        rootOf: { [unowned self] in (try? await session().deviceDirectory.rootOf($0)) ?? $0 })
+        rootOf: { [unowned self] in (try? await session().deviceDirectory.rootOf($0)) ?? $0 },
+        microphone: { [unowned self] in await callMicrophone.allows() })
     }
+  }
+
+  var ringNotices: RingNotices {
+    single {
+      RingNotices(
+        center: platform.notificationCenter, notifier: incomingNotifier,
+        ports: RingNotices.Ports(
+          isRinging: { [unowned self] in
+            let state = await callController.state
+            let rings = [.pendingUnlock, .unlocking, .fetching, .ringing].contains(state.phase)
+            if state.direction == .incoming, rings { return true }
+            return await groupPushRing.isEngaged
+          },
+          isOpened: { [visibility = platform.visibility, unowned self] in
+            visibility.isVisible() && authenticationStateManager.isAuthenticated
+          },
+          queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
+          isAllRead: { [unowned self] in
+            (try? await session().conversationStore.getUnreadTotal()) == 0
+          },
+          inBackgroundTime: { await withBackgroundTime(named: "nyx-ring-notice", $0) }))
+    }
+  }
+
+  var ringPushHandler: RingPushHandler {
+    RingPushHandler(
+      reporter: CallKitRingReporter(system: callKitSystem), opensApp: ringOpensApp,
+      verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
+      onRing: { [unowned self] in await pushRang(uuid: $0, ageMs: $1, id: $2, opensApp: $3) })
   }
 
   /// The PushKit registry; it must exist from launch for a woken process to receive its push.
   var voipPushRegistry: VoipPushRegistry {
     single {
-      let controller = callController
-      let appLock = appLockObserver
       return VoipPushRegistry(
-        handler: RingPushHandler(
-          reporter: CallKitRingReporter(system: callKitSystem),
-          verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
-          onRing: { [unowned self] uuid, age, id in
-            guard await controller.adoptReportedCall(uuid) else {
-              // A ring that waits answers for this push too; this push's own call is ended.
-              await controller.ringWake(pushAgeMs: age, id: id)
-              await endCancelledRings()
-              return false
-            }
-            // A resume past the deadline locks before the ring reads the session.
-            _ = appLock.checkLockDeadline()
-            await controller.ringWake(pushAgeMs: age, id: id)
-            // A cancel may have landed between the verdict and the ring
-            await endCancelledRings()
-            watchCancelledRings()
-            return true
-          }),
+        handler: ringPushHandler,
         allowed: mediatorRouteStore.knownPushAllowed,
         onToken: { [unowned self] token in
           Task { await pushRegistrar.setVoipToken(token) }
         })
     }
+  }
+
+  /// A VoIP push `id`, `ageMs` old, whose call the system shows as `uuid`, with `opensApp` as one
+  /// that opens the app. Returns whether the call rings; one that does not is the caller's to end.
+  func pushRang(uuid: UUID, ageMs: Int64?, id: String?, opensApp: Bool = false) async -> Bool {
+    // Its Answer would end the joined call
+    if await isInGroupCall() { return false }
+    // A resume past the deadline locks before the ring reads the session.
+    _ = appLockObserver.checkLockDeadline()
+    let rings = await callController.ringWake(
+      uuid: uuid, pushAgeMs: ageMs, id: id, opensApp: opensApp)
+    if rings { Task { await ringNotices.ringStarted() } }
+    // A cancel may have landed between the verdict and the ring
+    await endCancelledRings()
+    if rings { watchCancelledRings() }
+    return rings
   }
 
   /// Hands the call engine every ring the extension recorded as cancelled, with its age.
@@ -191,12 +257,12 @@ extension AppContainer {
     _ = single("startCalls") { () -> Bool in
       WebRtcMediaEngine.prepare()
       let controller = callController
-      let groupCalls = groupCallManager
+      // It routes the system's events of a group ring, which a push can bring before any screen
+      _ = groupCallManager
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
-        inGroupCall: { await groupCalls.isInCall },
-        refuse: { peer, signal in _ = await signaling.relay(signal, to: peer) },
+        inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
         groupRing: { [ring = groupPushRing] delivery in Task { await ring.received(delivery) } })
@@ -234,16 +300,30 @@ extension AppContainer {
       Task {
         for await now in usableChanges { await controller.handle(.sessionUsable(now)) }
       }
-      Task { @MainActor [protectedData = platform.protectedData] in
+      Task {
+        @MainActor [
+          protectedData = platform.protectedData, answer = groupCallAnswer, warmup = ringTorWarmup
+        ] in
         apply(nil, nil, protectedData.isAvailable)
-        protectedData.observe { apply(nil, nil, $0) }
+        protectedData.observe { isAvailable in
+          apply(nil, nil, isAvailable)
+          Task {
+            if isAvailable { await warmup.phoneUnlocked() } else { await answer.phoneLocked() }
+          }
+        }
       }
       Task { [self] in
         for await authenticated in authenticationStateManager.observeIsAuthenticated() {
           apply(authenticated, nil, nil)
           if authenticated {
+            // An erase stops PushKit, and the next account may choose the level of the one before
+            await MainActor.run {
+              mediatorRouteStore.decidePush()
+              voip.setAllowed(mediatorRouteStore.knownPushAllowed)
+            }
             await controller.loadSeen()
             try? await session().callStore.prune()
+            await groupCallManager.expireCalls()
           }
         }
       }
@@ -317,12 +397,23 @@ struct SessionCallStoreAdapter: CallStore {
   func prune() async throws { try await store().prune() }
 }
 
+/// Runs `work` on when the app goes behind meanwhile, in the time the system gives.
+func withBackgroundTime(named name: String, _ work: () async -> Void) async {
+  let task = await MainActor.run {
+    let task = BackgroundTask()
+    task.begin(named: name)
+    return task
+  }
+  await work()
+  await task.end()
+}
+
 /// A `UIApplication` background task, ended once: by the work or by the system's expiry.
 @MainActor private final class BackgroundTask {
   private var id = UIBackgroundTaskIdentifier.invalid
 
-  func begin(_ app: UIApplication) {
-    id = app.beginBackgroundTask(withName: "call-report") { [self] in end() }
+  func begin(named name: String) {
+    id = UIApplication.shared.beginBackgroundTask(withName: name) { [self] in end() }
   }
 
   func end() {

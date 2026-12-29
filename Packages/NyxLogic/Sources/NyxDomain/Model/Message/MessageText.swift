@@ -102,6 +102,16 @@ public enum MessageText {
     return wireBytes(content, stopAbove: Int64(maxChatTextBytes)) > Int64(maxChatTextBytes)
   }
 
+  /// Whether a chat text that came from the wire is longer than any composer lets one be. U+0000
+  /// counts here, since a sender takes it out, and a text that is itself JSON may have grown by a
+  /// quarter on the way (`maxChatTextBytes`).
+  public static func isOverReceivedBudget(_ content: String) -> Bool {
+    let first = content.unicodeScalars.first { !KotlinRules.isWhitespace($0) }
+    let budget = first == "{" || first == "[" ? maxChatTextBytes / 4 * 5 : maxChatTextBytes
+    return content.utf16.count > budget
+      || wireBytes(content, stopAbove: Int64(budget)) > Int64(budget)
+  }
+
   /// `wireBytes`, returning as soon as the count passes `stopAbove`.
   private static func wireBytes(_ content: String, stopAbove: Int64) -> Int64 {
     var bytes: Int64 = 0

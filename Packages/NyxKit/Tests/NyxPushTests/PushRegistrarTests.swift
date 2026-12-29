@@ -302,6 +302,69 @@ final class PushRegistrarTests {
     #expect(keystore.keys[.a] == nil)
   }
 
+  @Test("should keep the key rings come under until they are registered under the new one")
+  func ringsKeepTheirKey() async throws {
+    // Given - rings registered under A
+    let registrar = registrar()
+    try await registrar.syncOnConnection()
+    await registrar.setVoipToken("voip-token")
+    #expect(control.sent.map { $0.member("platform") } == ["apns", "apns-voip"])
+    let ringKey = try #require(keystore.keys[.a])
+
+    // When - the refresh is ACKed and the ring registration after it is refused, and once more
+    // with another registration due
+    today = Self.day + 7
+    for _ in 0..<2 {
+      control.clearSent()
+      control.enqueue(.acked)
+      control.enqueue(.nacked(code: .rateLimited, retryAfterSeconds: 60))
+      try store.update { $0.requestingRegister() }
+      try await registrar.syncOnConnection()
+
+      // Then - both frames carry the current key, and the one rings come under is still there
+      #expect(control.sent.map { $0.member("platform") } == ["apns", "apns-voip"])
+      #expect(control.sent.map(sentKey) == [keystore.keys[.b], keystore.keys[.b]])
+      #expect(store.read().currentKey == .b)
+      #expect(keystore.keys[.a] == ringKey)
+    }
+
+    // When - the next connection
+    control.clearSent()
+    try await registrar.syncOnConnection()
+
+    // Then - only the ring registration was owed, and its ACK ends the old key
+    #expect(control.sent.map { $0.member("platform") } == ["apns-voip"])
+    #expect(control.sent.first.flatMap(sentKey) == keystore.keys[.b])
+    #expect(keystore.keys[.a] == nil)
+
+    // And nothing more is sent on this connection
+    control.clearSent()
+    try await registrar.syncOnConnection()
+    await registrar.setVoipToken("voip-token")
+    #expect(control.sent.isEmpty)
+  }
+
+  @Test("should register rings again once on each connection, under the key they have")
+  func ringsOnceAConnection() async throws {
+    // Given - both registered today
+    let registrar = registrar()
+    try await registrar.syncOnConnection()
+    await registrar.setVoipToken("voip-token")
+    let key = try #require(keystore.keys[.a])
+    control.clearSent()
+
+    // When - a new connection, where the first try is refused
+    control.reconnect()
+    control.enqueue(.nacked(code: .rateLimited, retryAfterSeconds: 60))
+    for _ in 0..<3 { try await registrar.syncOnConnection() }
+    await registrar.setVoipToken("voip-token")
+
+    // Then
+    #expect(control.sent.map { $0.member("platform") } == ["apns-voip", "apns-voip"])
+    #expect(control.sent.map(sentKey) == [key, key])
+    #expect(keystore.keys[.a] == key)
+  }
+
   @Test("should refresh when the clock went back before the registration day")
   func refreshWhenClockWentBack() async throws {
     // Given
@@ -357,6 +420,106 @@ final class PushRegistrarTests {
     // Then
     #expect(control.sentTypes == [Self.pushUnregister, Self.pushRegister])
     #expect(store.read().registeredWakes == [.message])
+  }
+
+  @Test("should unregister rings with the messages, and again while that is not acknowledged")
+  func unregisterRingsToo() async throws {
+    // Given
+    try registered()
+    let registrar = registrar()
+    await registrar.setVoipToken("voip-token")
+    control.clearSent()
+    notifier.canShow = false
+    control.enqueue(.acked)
+    control.enqueue(.timedOut)
+
+    // When
+    try await registrar.syncOnConnection()
+    try await registrar.syncOnConnection()
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(control.sentTypes == Array(repeating: Self.pushUnregister, count: 3))
+    #expect(control.sent.map { $0.member("platform") } == ["apns", "apns-voip", "apns-voip"])
+    #expect(store.read().voip == nil)
+    #expect(keystore.keys.isEmpty)
+  }
+
+  @Test("should register messages and then rings again after an unregister with no answer")
+  func registerAgainAfterAnUnansweredUnregister() async throws {
+    // Given - notifications off, the unregister unanswered, and a new PushKit token meanwhile
+    try registered()
+    let registrar = registrar()
+    await registrar.setVoipToken("voip-token")
+    control.clearSent()
+    notifier.canShow = false
+    control.enqueue(.timedOut)
+    try await registrar.syncOnConnection()
+    await registrar.setVoipToken("voip-token-2")
+    #expect(control.sentTypes == [Self.pushUnregister])
+
+    // When
+    control.clearSent()
+    notifier.canShow = true
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(control.sentTypes == [Self.pushRegister, Self.pushRegister])
+    #expect(control.sent.map { $0.member("platform") } == ["apns", "apns-voip"])
+  }
+
+  @Test("should unregister rings once when no key and no record of them is left")
+  func unregisterUnrecordedRings() async throws {
+    // Given - a token, notifications off, and a file with no record of the ring registration
+    try store.update { state in
+      var next = state
+      next.token = "token-0"
+      return next
+    }
+    let file = store.directory.appending(path: "state")
+    var json = try #require(
+      try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    json["voip"] = nil
+    try JSONSerialization.data(withJSONObject: json).write(to: file)
+    notifier.canShow = false
+    let registrar = registrar()
+
+    // When
+    try await registrar.syncOnConnection()
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(control.sentTypes == [Self.pushUnregister])
+    #expect(control.sent.first?.member("platform") == "apns-voip")
+  }
+
+  @Test("should keep the key of a ring registration made again after one with no key left")
+  func ringsKeepTheKeyOfAnUnansweredRegistration() async throws {
+    // Given - notifications off with no answer on the rings, then on, again with none
+    try registered()
+    let registrar = registrar()
+    await registrar.setVoipToken("voip-token")
+    notifier.canShow = false
+    control.enqueue(.acked)
+    control.enqueue(.timedOut)
+    try await registrar.syncOnConnection()
+    #expect(store.read().voip?.key == nil)
+    notifier.canShow = true
+    control.enqueue(.acked)
+    control.enqueue(.timedOut)
+    try await registrar.syncOnConnection()
+    let slot = try #require(store.read().currentKey)
+    let ringKey = try #require(keystore.keys[slot])
+
+    // When - the messages move to the other key and the rings do not
+    today += 7
+    control.enqueue(.acked)
+    control.enqueue(.timedOut)
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(store.read().currentKey == slot.other)
+    #expect(keystore.keys[slot] == ringKey)
   }
 
   @Test("should never register a ring")

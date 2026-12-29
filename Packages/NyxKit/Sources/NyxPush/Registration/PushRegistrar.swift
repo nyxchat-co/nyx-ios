@@ -26,8 +26,17 @@ import os
 /// can show (`WakeNotifier.canShowMessageWakes()`), never `ring`. When `wakes` would be empty it
 /// sends `push-unregister "apns"` instead, if a registration exists.
 ///
-/// **Its answer.** An ACK makes the key current, deletes the previous one, and records the day and
-/// the `wakes`; it clears pending-register unless a new request came in while the frame was out.
+/// **Rings.** The PushKit token is registered as `apns-voip` under the current key, once on each
+/// authenticated connection, as the mediator may have dropped the row meanwhile and nothing tells
+/// the app, and when the key or the token changed or the registration is 7 days old. The `apns`
+/// one is not: the mediator takes 6 of them an hour, and 60 of the other. The mediator seals rings
+/// under the key that registration carries, so the previous key is deleted only once it has moved
+/// to the current one, and until then an `apns` registration carries the current key again instead
+/// of a fresh one.
+///
+/// **Its answer.** An ACK makes the key current, deletes the previous one unless rings may still
+/// come under it, and records the day and the `wakes`; it clears pending-register unless a new
+/// request came in while the frame was out.
 /// `forbidden` (the token is registered under another account) and `invalid` unregister the
 /// install, fetch the token again and register that, once per connection. APNs hands an install
 /// the same token again more often than not: when the token it hands back is the refused one,
@@ -76,6 +85,9 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// A registration this many days old is refreshed; the mediator purges after 30.
   static let refreshDays: Int64 = 7
 
+  /// The mediator purges a registration this many days after its last frame.
+  static let purgeDays: Int64 = 30
+
   /// At most this many push frames on one connection: an unregister a withdrawn level left owed, a
   /// registration, and the registration of the token that replaced a refused one.
   static let maxFramesPerSync = 4
@@ -108,6 +120,9 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// `ring` wake beside the `apns` registration, under the same device push key
   /// (`docs/protocols/calls.md`).
   private let voipToken = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+  /// The last connection on which the mediator ACKed the `apns-voip` registration.
+  private let voipConnection = OSAllocatedUnfairLock<Int?>(initialState: nil)
 
   /// Told when the mediator ACKed a withdrawal of every registration, so a socket kept open only
   /// to carry it can close.
@@ -225,21 +240,45 @@ public final class PushRegistrar: PushRegistrationRepository {
   private func syncVoip() async {
     guard control.listsApns(), let token = voipToken.withLock({ $0 }) else { return }
     let state = store.read()
-    guard pushAllowed() == true, state.currentKey != nil else { return }
+    guard pushAllowed() == true, state.registeredDay != nil else { return }
     do {
       try await sendLock.withLock {
         // The level and the key are read again here: a withdrawal may have run while this waited.
         let state = store.read()
-        guard pushAllowed() == true, !state.pendingUnregister, let slot = state.currentKey,
+        let connection = control.connectionID()
+        guard pushAllowed() == true, !state.pendingUnregister, state.registeredDay != nil,
+          let slot = state.currentKey,
+          state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day)
+            || voipConnection.withLock({ $0 }) != connection,
           let key = keys.existing(in: slot)
         else { return }
+        // Without an answer the mediator may hold it all the same
+        try store.update { state in
+          var next = state
+          if state.voip?.key == nil { next.voip = VoipRegistration(key: slot, day: today()) }
+          return next
+        }
         var body = Self.platform(Self.platformAPNsVoip)
         body.put("token", token)
         body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
         body.put("wakes", JSONArray(["ring"]))
         let result = try await control.send(
           MediatorPlaintext.typePushRegister, members: body, id: newID())
-        if result != .acked { log.warning("VoIP push registration not acknowledged") }
+        guard result == .acked else {
+          log.warning("VoIP push registration not acknowledged")
+          return
+        }
+        voipConnection.withLock { $0 = connection }
+        let registered = try store.update { state in
+          guard state.currentKey == slot else { return state }
+          var next = state
+          next.voip = VoipRegistration(key: slot, token: token, day: today())
+          return next
+        }
+        // The other slot may hold the key of an `apns` registration that was not answered
+        if registered.currentKey == slot, !registered.pendingRegister {
+          try keys.delete(slot.other)
+        }
       }
     } catch {
       log.warning("VoIP push registration not sent: \(errorTypeName(error))")
@@ -402,13 +441,15 @@ public final class PushRegistrar: PushRegistrationRepository {
     // The maximum level has no push: a registration still held there, because the level moved
     // before the unregister was written, is taken off. An unanswered frame is sent again on the
     // next connection.
-    if state.pendingUnregister || (!allowed && state.registeredDay != nil) {
+    let isHeld = state.registeredDay != nil || !state.registeredWakes.isEmpty
+    if state.pendingUnregister || (!allowed && isHeld) {
       return .unregister(platform: Self.platformAll)
     }
     guard allowed, control.listsApns() else { return nil }
     let wakes = await computedWakes()
     if wakes.isEmpty {
-      return state.registeredWakes.isEmpty ? nil : .unregister(platform: Self.platformAPNs)
+      if !state.registeredWakes.isEmpty { return .unregister(platform: Self.platformAPNs) }
+      return state.voip == nil ? nil : .unregister(platform: Self.platformAPNsVoip)
     }
     let due =
       state.pendingRegister || state.currentKey == nil || state.registeredWakes != wakes
@@ -478,11 +519,12 @@ public final class PushRegistrar: PushRegistrationRepository {
       return next
     }
     guard !owed.pendingUnregister else { return nil }
-    let slot = owed.currentKey?.other ?? .a
+    let slot = owed.currentKey.map { holdsVoip(owed, under: $0.other) ? $0 : $0.other } ?? .a
     let members: JSONObject
     do {
       // CryptoKit wipes the key's bytes once this last copy is released.
-      let key = try keys.create(in: slot)
+      let kept = slot == owed.currentKey ? keys.existing(in: slot) : nil
+      let key = try kept ?? keys.create(in: slot)
       var body = Self.platform(Self.platformAPNs)
       body.put("token", token)
       body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
@@ -499,7 +541,7 @@ public final class PushRegistrar: PushRegistrationRepository {
       return Attempt(token: token, result: result)
     }
     var current = false
-    try store.update { state in
+    let registered = try store.update { state in
       // The account of this registration logged out while the frame was out
       guard !state.pendingLogoutCleanUp else { return state }
       guard pushAllowed() != false else {
@@ -518,9 +560,15 @@ public final class PushRegistrar: PushRegistrationRepository {
         state.pendingRegister && state.registerRequests != owed.registerRequests
       return next
     }
-    if current { try keys.delete(slot.other) }
+    if current, !holdsVoip(registered, under: slot.other) { try keys.delete(slot.other) }
     log.info("Push registration acknowledged")
     return Attempt(token: token, result: result)
+  }
+
+  /// Whether the mediator may still seal rings under the key in `slot`.
+  private func holdsVoip(_ state: PushState, under slot: DevicePushKeySlot) -> Bool {
+    guard let voip = state.voip, voip.key == slot else { return false }
+    return voip.day.map { today() - $0 < Self.purgeDays } ?? false
   }
 
   /// Records a withdrawal as owed: a register that was out when the level lost push may have been
@@ -534,9 +582,20 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
   }
 
-  /// Sends one `push-unregister` for `platform`; true when it was ACKed, which leaves the mediator
-  /// holding no registration.
+  /// Sends one `push-unregister` for `platform`; true when it was ACKed. After `apns` the
+  /// `apns-voip` one is left, with no key.
+  ///
+  /// The mediator may carry it out and its answer get lost, and it takes the rings' registration
+  /// off with the messages'. So the registration counts as due before the frame goes out: should
+  /// notifications come on again, both are registered, the rings after the messages.
   private func unregister(_ platform: String) async throws -> Bool {
+    if platform != Self.platformAPNsVoip {
+      try store.update { state in
+        var next = state
+        next.registeredDay = nil
+        return next
+      }
+    }
     let result = try await control.send(
       MediatorPlaintext.typePushUnregister, members: Self.platform(platform), id: newID())
     guard result == .acked else {
@@ -545,13 +604,19 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
     try store.update { state in
       var next = state
+      if platform == Self.platformAPNs, state.voip != nil {
+        next.voip = VoipRegistration(day: today())
+      } else {
+        next.voip = nil
+      }
+      if platform == Self.platformAPNsVoip { return next }
       if Array(platform.utf8) == Array(Self.platformAll.utf8) { next.pendingUnregister = false }
       next.registeredDay = nil
       next.registeredWakes = []
       next.currentKey = nil
       return next
     }
-    try keys.deleteAll()
+    if platform != Self.platformAPNsVoip { try keys.deleteAll() }
     log.info("Push unregister acknowledged")
     if Array(platform.utf8) == Array(Self.platformAll.utf8) {
       // Apart from this sync: the socket's closing ends the syncs that run on it.

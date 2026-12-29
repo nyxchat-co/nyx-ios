@@ -3,8 +3,213 @@ import NyxCallProtocol
 import NyxDomain
 import NyxGroupCall
 import Testing
+import os
 
 @testable import NyxAppCore
+
+/// Which call a join and a start of a group come to.
+@MainActor
+struct GroupCallRequestTests {
+  @Test("of two joins that wait for the microphone, the later one goes on")
+  func laterJoinGoesOn() async throws {
+    let harness = try ContainerHarness()
+    let (question, reply) = AsyncStream.makeStream(of: Void.self)
+    let (asked, asks) = AsyncStream.makeStream(of: Void.self)
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager, store: { StubGroupCalls() }, offered: { true },
+      nowMs: { 0 },
+      microphone: {
+        asks.yield()
+        for await _ in question { break }
+        return true
+      })
+    var questions = asked.makeAsyncIterator()
+
+    let first = Task { await service.join(callId: "a", warned: true, from: .strip) }
+    await questions.next()
+    let second = Task { await service.join(callId: "b", warned: true, from: .strip) }
+    await questions.next()
+    reply.finish()
+
+    #expect(await first.value == .replaced)
+    // The manager was asked for it, and knows no such call
+    #expect(await second.value == .failed(.gone))
+  }
+
+  @Test("a hang-up while the microphone is asked for ends the join")
+  func hangUpBeforeTheJoin() async throws {
+    let (question, reply) = AsyncStream.makeStream(of: Void.self)
+    let (asked, asks) = AsyncStream.makeStream(of: Void.self)
+    let service = GroupCallsService(
+      manager: try ContainerHarness().container.groupCallManager, store: { StubGroupCalls() },
+      offered: { true }, nowMs: { 0 },
+      microphone: {
+        asks.yield()
+        for await _ in question { break }
+        return true
+      })
+    let join = Task { await service.join(callId: "a", warned: true, from: .strip) }
+    for await _ in asked { break }
+
+    await service.hangUp()
+    reply.finish()
+
+    #expect(await join.value == .replaced)
+  }
+
+  @Test(
+    "a start joins an older call whose room does not answer only if its ring was answered here",
+    arguments: [true, false])
+  func answeredCallIsJoined(answered: Bool) async throws {
+    let harness = try ContainerHarness()
+    let now = GroupCallStrip.unansweredMs + 5_000
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager,
+      store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
+      nowMs: { now }, answeredAt: { answered && $0 == "c" ? now - 60_000 : nil })
+
+    #expect(await service.openCall(groupId: "g") == (answered ? "c" : nil))
+  }
+
+  @Test(
+    "a hidden call is joined again only if this device answered its ring after it was hidden",
+    arguments: [(Int64(3_000), true), (4_500, false), (.max, false)])
+  func answeredAfterHidden(hiddenAt: Int64, joins: Bool) async throws {
+    let harness = try ContainerHarness()
+    let hidden = GroupCallHiddenCalls()
+    hidden.hide("c", at: hiddenAt)
+    hidden.hide("c", at: 2_000)
+    let service = GroupCallsService(
+      manager: harness.container.groupCallManager,
+      store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
+      nowMs: { 5_000 }, answeredAt: { _ in 4_000 }, hidden: hidden)
+
+    #expect(await service.openCall(groupId: "g") == (joins ? "c" : nil))
+  }
+
+  struct Look: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    /// The live calls of the group by id, with their age and what a peek of their room answers.
+    let live: [(id: String, ageMs: Int64)]
+    var answer: String?
+    let finds: String?
+  }
+
+  nonisolated static let looks: [Look] = [
+    Look(testDescription: "none", live: [], finds: nil),
+    Look(
+      testDescription: "N2 from Y, 7 s old, peek unknown", live: [("c", 0), ("n2", 7_000)],
+      finds: "n2"),
+    Look(
+      testDescription: "N2 with n = 1", live: [("c", 0), ("n2", 600_000)], answer: #"{"n":1}"#,
+      finds: "n2"),
+    Look(
+      testDescription: "N2 with n = 0, 40 s old", live: [("c", 0), ("n2", 40_000)],
+      answer: #"{"n":0}"#, finds: nil),
+    Look(testDescription: "only the call just left", live: [("c", 0)], finds: nil),
+  ]
+
+  @Test(
+    "the look before a new call finds one of the group that is on, never the one just left",
+    arguments: looks)
+  func looksForACall(row: Look) async throws {
+    let now: Int64 = 1_000_000
+    let calls = row.live.map { GroupCallStripTests.call($0.id, startedAt: now - $0.ageMs) }
+    let service = GroupCallsService(
+      manager: try Self.manager(answering: row.answer), store: { StubGroupCalls(calls: calls) },
+      offered: { true }, nowMs: { now })
+
+    #expect(await service.callToJoin(groupId: "g", except: "c") == row.finds)
+  }
+
+  @Test(
+    "the strip of an empty room goes although the circuit it began with gives no answer",
+    .timeLimit(.minutes(1)))
+  func stripOnADeadCircuit() async throws {
+    let call = GroupCallStripTests.call("c")
+    let service = GroupCallsService(
+      manager: try Self.manager(answering: #"{"n":0}"#, deadCircuits: 1),
+      store: { StubGroupCalls(calls: [call]) }, offered: { true }, nowMs: { 60_000 })
+
+    var shown: [String?] = []
+    for await next in service.observeJoinable(groupId: "g") {
+      shown.append(next?.callId)
+      if next == nil { break }
+    }
+
+    #expect(shown == ["c", nil])
+  }
+
+  /// A manager that is only asked to peek, and is answered `body`, or not at all. The first
+  /// `deadCircuits` circuits answer nothing.
+  private static func manager(answering body: String?, deadCircuits: Int = 0) throws
+    -> GroupCallManager
+  {
+    let route = FixedRoute(body: body, deadCircuits: deadCircuits)
+    return GroupCallManager(
+      gate: GroupCallGate(
+        client: try ContainerHarness().container.mediatorControlClient, clearnet: route,
+        onion: route),
+      store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
+      members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
+      makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
+      leavesTor: { true })
+  }
+}
+
+private struct FixedRoute: GroupCallJoinRoute {
+  let body: String?
+  let deadCircuits: Int
+  private let circuits = OSAllocatedUnfairLock(initialState: [String]())
+
+  init(body: String?, deadCircuits: Int) {
+    self.body = body
+    self.deadCircuits = deadCircuits
+  }
+
+  func post(_ request: Data, path: String, host: Int, isolation: String) async throws
+    -> GroupCallJoinReply
+  {
+    let place = circuits.withLock { circuits in
+      if !circuits.contains(isolation) { circuits.append(isolation) }
+      return circuits.firstIndex(of: isolation) ?? 0
+    }
+    guard let body, place >= deadCircuits else { throw GroupCallJoinRouteError.badResponse }
+    return GroupCallJoinReply(status: 200, body: Data(body.utf8))
+  }
+  func release(_ isolation: String) {}
+}
+
+struct NoOutbox: GroupCallOutbox {
+  func oweGroupCallStart(_ start: GroupCallStartBody) async throws {}
+  func oweGroupCallEnd(groupId: String, callId: String) async throws {}
+  func flushGroupCalls() async {}
+}
+
+private struct NoChannel: GroupCallKeyChannel {
+  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { nil }
+  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { nil }
+}
+
+struct NoSystem: GroupCallSystem {
+  func reportStarted(uuid: UUID, hasVideo: Bool) async {}
+  func reportConnected(uuid: UUID) async {}
+  func reportEnded(uuid: UUID, failed: Bool) async {}
+  func isOn(uuid: UUID) async -> Bool { false }
+}
+
+private struct StubGroupCalls: GroupCallStore {
+  var calls: [GroupCall] = []
+
+  func insertIfAbsent(_ call: GroupCall) async throws -> Bool { false }
+  func call(callId: String) async throws -> GroupCall? { nil }
+  func live(groupId: String) async throws -> [GroupCall] { calls }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
+    AsyncStream { $0.yield(calls) }
+  }
+  func end(callId: String, at: Int64) async throws -> Bool { false }
+  func expire(startedBefore before: Int64, at: Int64) async throws {}
+}
 
 /// Whether the chat shows "Group call in progress", and when it asks again: the room says, not
 /// the start.
