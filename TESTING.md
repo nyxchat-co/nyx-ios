@@ -28,8 +28,8 @@ so no two bundles share a Keychain, a container or a defaults domain. Tests ther
 ## Pull requests
 
 Xcode Cloud runs `xcodebuild test -scheme Nyx` on every pull request to main (workflow "Tests"). Its test machine has no
-checkout, only `ci_scripts`, so `ci_post_clone.sh` packs the source tree and `ci_pre_xcodebuild.sh` unpacks it at the same
-path for the tests that read it through `#filePath`. GitHub Actions runs the hygiene checks and the formatter.
+checkout, only the committed `ci_scripts`, so `ci_pre_xcodebuild.sh` downloads the commit to the same path for the tests that
+read it through `#filePath`. GitHub Actions runs the hygiene checks and the formatter.
 
 ## What the tests look like
 
