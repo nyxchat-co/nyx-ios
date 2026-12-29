@@ -4,6 +4,6 @@
 set -euo pipefail
 
 if [ "${CI_XCODEBUILD_ACTION:-}" = test-without-building ]; then
-  mkdir -p "$CI_PRIMARY_REPOSITORY_PATH"
-  tar -xzf sources.tgz -C "$CI_PRIMARY_REPOSITORY_PATH"
+  cd "$(dirname "$0")"
+  tar -xzf sources.tgz -C ..
 fi
