@@ -5,9 +5,11 @@ import NyxOnion
 import os
 
 /// What the Tor client needs for the main account's route, beside the whistles' and the Tor
-/// screen's: the controller's start with a hold, its release, its sleep and its status.
+/// screen's: the controller's start with a hold, its release, its sleep, its status and the route
+/// that runs.
 public protocol MainTor: Sendable {
   var status: TorStatus { get }
+  var route: TorRoute { get }
   func statusUpdates() -> AsyncStream<TorStatus>
   func start(choice: @Sendable () async throws -> TorBridgeChoice, hold: TorHold?) async throws
     -> TorStatus
@@ -48,9 +50,10 @@ public final class MainOnionRoute: Sendable {
   /// How far a wait for Tor came.
   public enum Readiness: Sendable, Equatable {
     case ready
-    /// Tor was started and was not ready in time.
+    /// A client runs and was not ready in time.
     case notInTime
-    /// Tor was not started: no onion host, no bridges to read, a cancelled caller.
+    /// No client runs: no onion host, no bridges to read, a launch that failed, a cancelled
+    /// caller.
     case notStarted
   }
 
@@ -123,7 +126,9 @@ public final class MainOnionRoute: Sendable {
       log.warning("Tor was not started for the main route (\(errorTypeName(error)))")
       return .notStarted
     }
-    return await ready(within: wait) ? .ready : .notInTime
+    if await ready(within: wait) { return .ready }
+    // `start` does not throw for a launch that failed: no route is up then
+    return tor.route.via == nil ? .notStarted : .notInTime
   }
 
   /// A new session on `keySocket`, whose WebSocket tasks report to `observer`. The session of an

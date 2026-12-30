@@ -24,6 +24,7 @@ struct MainOnionRouteTests {
     var calls: [String] { state.withLock { $0.calls } }
     var holds: Set<TorHold> { state.withLock { $0.holds } }
     var status: TorStatus { state.withLock { $0.status } }
+    var route: TorRoute { TorRoute(via: TorBridgeSetting.none) }
 
     func holdStart(at gate: Gate) { state.withLock { $0.startGate = gate } }
 
