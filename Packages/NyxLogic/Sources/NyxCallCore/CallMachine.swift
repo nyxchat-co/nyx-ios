@@ -45,8 +45,9 @@ public struct CallMachine: Sendable {
     /// The frame was read first, so a wake that comes later rings nothing.
     case read
     /// The ring is over. `outcome` is what the person already knows of it, and files an offer of it
-    /// that is read later, with no notice. A `cancelled` ring was given up by its caller.
-    case settled(CallOutcome?, cancelled: Bool)
+    /// that is read later, with no notice. A `cancelled` ring was given up by its caller, an
+    /// `answered` one by nobody before the person had taken it.
+    case settled(CallOutcome?, cancelled: Bool, answered: Bool)
   }
 
   /// A push behind the ring, which answers for the call of its id.
@@ -297,6 +298,7 @@ public struct CallMachine: Sendable {
   private mutating func answerTapped(_ now: Int64, _ fx: inout [CallEffect]) {
     switch state.phase {
     case .pendingUnlock:
+      fx.append(.missGroupRings)
       fx.append(.cancelTimer(.redial))
       answerOnPin = true
       for index in wakes.indices { wakes[index].answered = true }
@@ -307,6 +309,7 @@ public struct CallMachine: Sendable {
         fx.append(.requestPin)
       }
     case .ringing where !state.isNamed:
+      fx.append(.missGroupRings)
       if sessionUsable {
         state.isNamed = true
         if held != nil { beginAnswer([.audio], &fx) }
@@ -484,8 +487,9 @@ public struct CallMachine: Sendable {
   private mutating func finishWakes(
     _ outcome: CallOutcome?, _ now: Int64, _ fx: inout [CallEffect]
   ) {
-    for id in wakes.compactMap(\.id).sorted() {
-      settleRing(id, outcome, now)
+    for wake in wakes.sorted(by: { ($0.id ?? "") < ($1.id ?? "") }) {
+      guard let id = wake.id else { continue }
+      settleRing(id, outcome, answered: wake.answered, now)
       finished(id, now, &fx)
     }
     wakes = []
@@ -511,18 +515,21 @@ public struct CallMachine: Sendable {
   private mutating func readRing(
     _ id: String, _ now: Int64
   ) -> (outcome: CallOutcome?, cancelled: Bool)? {
-    if case .settled(let outcome, let cancelled) = ringFact(id, now) { return (outcome, cancelled) }
+    if case .settled(let outcome, let cancelled, _) = ringFact(id, now) {
+      return (outcome, cancelled)
+    }
     note(id, .read, now)
     return nil
   }
 
   /// The ring `id` is over. An outcome it already has stays, and so does its caller's cancel.
   private mutating func settleRing(
-    _ id: String, _ outcome: CallOutcome?, cancelled: Bool = false, _ now: Int64
+    _ id: String, _ outcome: CallOutcome?, cancelled: Bool = false, answered: Bool = false,
+    _ now: Int64
   ) {
-    var fact = RingFact.settled(outcome, cancelled: cancelled)
-    if case .settled(let known, let gaveUp) = ringFact(id, now) {
-      fact = .settled(known ?? outcome, cancelled: gaveUp || cancelled)
+    var fact = RingFact.settled(outcome, cancelled: cancelled, answered: answered)
+    if case .settled(let known, let gaveUp, let taken) = ringFact(id, now) {
+      fact = .settled(known ?? outcome, cancelled: gaveUp || cancelled, answered: taken || answered)
     }
     note(id, fact, now)
   }
@@ -530,7 +537,7 @@ public struct CallMachine: Sendable {
   /// The ring `id` rings nothing from here on. One its caller gave up is not recorded as finished:
   /// their cancel alert, which may still be to come, would then say "Call ended".
   private func finished(_ id: String, _ now: Int64, _ fx: inout [CallEffect]) {
-    if case .settled(_, cancelled: true) = ringFact(id, now) { return }
+    if case .settled(_, cancelled: true, _) = ringFact(id, now) { return }
     fx.append(.ringFinished(id: id))
   }
 
@@ -604,9 +611,11 @@ public struct CallMachine: Sendable {
     id != nil && wakes.contains { $0.id == id && $0.answered }
   }
 
-  /// Whether the person declined the ring `id` before its call was read.
-  public func isDeclined(ringID: String, now: Int64) -> Bool {
-    if case .settled(.declined, _) = ringFact(ringID, now) { true } else { false }
+  /// How the ring `id` ended for the person before its call was read; nil when it is not known to
+  /// have.
+  public func outcome(ringID: String, now: Int64) -> RingOutcome? {
+    guard case .settled(let outcome?, _, let answered) = ringFact(ringID, now) else { return nil }
+    return RingOutcome(outcome: outcome, answered: answered)
   }
 
   private mutating func ringTaken(_ now: Int64, _ fx: inout [CallEffect]) {
@@ -1084,7 +1093,11 @@ public struct CallMachine: Sendable {
   }
 
   private func hasGivenUp(_ id: String?, _ now: Int64) -> Bool {
-    if case .settled(_, cancelled: true) = id.flatMap({ ringFact($0, now) }) { true } else { false }
+    if case .settled(_, cancelled: true, _) = id.flatMap({ ringFact($0, now) }) {
+      true
+    } else {
+      false
+    }
   }
 
   private mutating func ring(_ offer: Held, _ now: Int64, _ fx: inout [CallEffect]) {

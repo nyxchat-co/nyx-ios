@@ -198,6 +198,8 @@ public protocol CallEnvironment: Sendable {
   /// Whether an answered ring waits for the PIN or its call, so the route to the mediator may get
   /// ready. No request goes out for it.
   func wantRoute(_ wanted: Bool) async
+  /// A group ring that still sounds ends as missed: a one-to-one ring beside it was answered.
+  func missGroupRings() async
   /// Dials the mediator when the socket is down and drains the call lane.
   func dialAndDrain() async
   /// The redial after a ring wake with a usable session and no offer.

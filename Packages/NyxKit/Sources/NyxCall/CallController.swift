@@ -697,19 +697,23 @@ public actor CallController {
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the controller forgets its system call and
   /// files nothing, and the CallKit events of that call go to the other system events from now.
   ///
-  /// - Parameter ringID: the id the group call's ring names. Its push may come after it.
+  /// - Parameters:
+  ///   - ringID: the id the group call's ring names. Its push may come after it.
+  ///   - onlyAnswered: the call rang here already, so only an answered ring is taken for it.
   /// - Returns: nil when no generic ring of that id is on, a newer caller's push shares it, it
   ///   already holds a one-to-one offer, or a lock took its Answer back. The id is closed then, and
   ///   the ring goes on for the rest.
-  public func takeGenericRing(ringID: String?) async -> GenericRing? {
+  public func takeGenericRing(
+    ringID: String?, onlyAnswered: Bool = false
+  ) async -> GenericRing? {
     guard let ringID else { return nil }
     await enterGate()
     defer { leaveGate() }
     // A lock can take an Answer back at the PIN and leave the system's call answered: that ring is
     // closed, and the start of its call rings or notifies
     let isUnanswered = machine.state.phase == .pendingUnlock
-    guard machine.ringsGenerically, machine.ringIsFor(ringID), isUnanswered || machine.wantsRoute,
-      let uuid = reportedUUID
+    guard machine.ringsGenerically, machine.ringIsFor(ringID),
+      machine.wantsRoute || isUnanswered && !onlyAnswered, let uuid = reportedUUID
     else {
       await apply(.ringRead(id: ringID))
       return nil
@@ -724,9 +728,9 @@ public actor CallController {
     return ring
   }
 
-  /// Whether the person declined the generic ring of the id `ringID`.
-  public func hasDeclined(ringID: String) -> Bool {
-    machine.isDeclined(ringID: ringID, now: clock.nowMs())
+  /// How the generic ring of the id `ringID` ended for the person, if it did.
+  public func ringOutcome(ringID: String) -> RingOutcome? {
+    machine.outcome(ringID: ringID, now: clock.nowMs())
   }
 
   /// The account is signed out or erased: what is known of its rings goes with it. It does not
@@ -1096,6 +1100,8 @@ public actor CallController {
         if await isAppActive() { await self.handle(.appInFront) }
         if await environment.requestPin() { await self.handle(.pinSucceeded) }
       }
+    case .missGroupRings:
+      Task { [environment] in await environment.missGroupRings() }
     case .drain:
       Task { [environment] in await environment.dialAndDrain() }
     case .redial:

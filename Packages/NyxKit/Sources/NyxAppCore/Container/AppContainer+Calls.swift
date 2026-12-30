@@ -98,6 +98,7 @@ extension AppContainer {
           unlocked: { [unowned self] in authenticationStateManager.observeIsUnlocked() },
           connect: { [unowned self] in try? await webSocketRepository.connect() },
           routeWanted: { [unowned self] in await ringTorWarmup.want($0) },
+          groupRingsMissed: { [unowned self] in await groupRings.missRinging() },
           missedTitle: { L10n.string(.callLogMissed) },
           incomingTitle: { L10n.string(.notificationIncomingCall) },
           confirmTitle: { L10n.string(.callConfirmNeeded) },
