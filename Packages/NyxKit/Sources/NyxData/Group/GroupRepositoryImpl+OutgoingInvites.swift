@@ -466,6 +466,7 @@ extension GroupRepositoryImpl {
       invite, accepterGroupDid: accepterGroupDid, accepterPairwiseDid: accepterPairwiseDid)
 
     try await updateConversationParticipants(groupId: invite.groupId)
+    try await dropRefusal(invite, accepterGroupDid: accepterGroupDid)
 
     try await queueRoster(groupId: invite.groupId, queuedAt: acceptedAt)
     try await controlOutbox?().oweGroupInfo(
@@ -480,8 +481,8 @@ extension GroupRepositoryImpl {
   /// Queues the answer to an accept of `invite` that we refuse (`docs/protocols/groups.md`, "A
   /// refused accept"), inside `recordInviteAccept`'s transaction: for `accepterGroupDid` alone,
   /// from the group DID the invite came from, and with nothing written about the group here. The
-  /// group's creator removes the accepter, which closes the group on their side; anybody else says
-  /// that they left, the only word a member other than the creator has.
+  /// group's creator removes the accepter, which closes the group on their side; anybody else
+  /// queues a row that goes out as `group-refused` (`deliverQueuedLeave`).
   private func queueRefusal(
     _ invite: GroupInviteRecord, accepterGroupDid: String, queuedAt: Int64
   ) async throws {
@@ -499,6 +500,15 @@ extension GroupRepositoryImpl {
           ourGroupDid: invite.inviterGroupDid, queuedAt: queuedAt)
       ])
     }
+  }
+
+  /// Drops the refusal of an earlier accept that still waits to reach `accepterGroupDid`, whom
+  /// `invite` has just brought in: sent now, it would close the group on their side.
+  private func dropRefusal(_ invite: GroupInviteRecord, accepterGroupDid: String) async throws {
+    _ = try await groupLeaveOutboxStore.remove(
+      groupId: invite.groupId, ourGroupDid: invite.inviterGroupDid, recipientDid: accepterGroupDid)
+    _ = try await groupRemoveOutboxStore.remove(
+      groupId: invite.groupId, removedDid: accepterGroupDid, recipientDid: accepterGroupDid)
   }
 
   /// Sends what `queueRefusal` queued for the invite of `nonce`; what cannot go out now stays

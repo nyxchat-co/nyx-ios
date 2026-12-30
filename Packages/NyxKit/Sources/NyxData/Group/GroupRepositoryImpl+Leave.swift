@@ -17,27 +17,14 @@ extension GroupRepositoryImpl {
       // The checks share the transaction with the writes they guard, as an accept's do.
       // rosterLock keeps a delivery that is mid-flight from sending a roster built before the
       // tombstone, or to the member whose queued rows this removes.
-      let applied = try await rosterLock.withLock {
-        try await transaction { () async throws -> (outcome: GroupLeaveOutcome, closed: String?) in
-          if let ourDid = try await ourDidWhereNeverTakenIn(
-            groupId: groupId, memberGroupDid: memberGroupDid)
-          {
-            _ = try await closeGroupWeWereRemovedFrom(
-              groupId: groupId, ourGroupDid: ourDid, reason: .notTakenIn, removedAt: leftAt)
-            return (outcome: .neverTakenIn, closed: ourDid)
-          }
-          let outcome = try await applyMemberLeave(
+      let outcome = try await rosterLock.withLock {
+        try await transaction { () async throws -> GroupLeaveOutcome in
+          try await applyMemberLeave(
             groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt,
             lineAt: receivedAt ?? leftAt)
-          return (outcome: outcome, closed: nil)
         }
       }
-      // As after a removal of us: nothing receives on that DID any more
-      if let closedGroupDid = applied.closed {
-        mediatorAuthAdvertiser.advertiseLater(closedGroupDid)
-        await endGroupDid(closedGroupDid, memberDids: [])
-      }
-      return .success(applied.outcome)
+      return .success(outcome)
     } catch let cancellation as CancellationError {
       return Self.cancelled(cancellation)
     } catch {
@@ -46,24 +33,53 @@ extension GroupRepositoryImpl {
     }
   }
 
-  /// Our group DID in `groupId` when a `group-leave` from `memberGroupDid` says that the group
-  /// never took us in (`docs/protocols/groups.md`, "A refused accept"), else nil. It does when
-  /// `memberGroupDid` is who invited us, the invite named somebody else as the group's creator,
-  /// this device has never held a row for that creator, and it knows no other current member: no
-  /// roster ever came. Where the inviter is the creator, or the invite named none, a group of two
-  /// that lost its other member looks the same, and the leave is read as any other. Runs inside
-  /// `recordMemberLeft`'s transaction.
-  private func ourDidWhereNeverTakenIn(groupId: String, memberGroupDid: String) async throws
+  public func recordInviteRefused(groupId: String, senderGroupDid: String) async -> AppResult<Bool>
+  {
+    do {
+      try Task.checkCancellation()
+      let refusedAt = clock.currentTimeMillis
+      let closed = try await rosterLock.withLock {
+        try await transaction { () async throws -> String? in
+          guard
+            let ourDid = try await ourDidWhereNeverTakenIn(
+              groupId: groupId, senderGroupDid: senderGroupDid)
+          else { return nil }
+          _ = try await closeGroupWeWereRemovedFrom(
+            groupId: groupId, ourGroupDid: ourDid, reason: .notTakenIn, removedAt: refusedAt)
+          return ourDid
+        }
+      }
+      // As after a removal of us: nothing receives on that DID any more
+      if let closed {
+        mediatorAuthAdvertiser.advertiseLater(closed)
+        await endGroupDid(closed, memberDids: [])
+      }
+      return .success(closed != nil)
+    } catch let cancellation as CancellationError {
+      return Self.cancelled(cancellation)
+    } catch {
+      log.error("Recording a group-refused failed: \(errorTypeName(error))")
+      return .error(Self.appError(error))
+    }
+  }
+
+  /// Our group DID in `groupId` when a `group-refused` from `senderGroupDid` closes it
+  /// (`docs/protocols/groups.md`, "A refused accept"), else nil: `senderGroupDid` is who invited
+  /// us, this device holds no row for the group's creator, and the only other current member is the
+  /// sender, so no roster ever came. Runs inside `recordInviteRefused`'s transaction.
+  private func ourDidWhereNeverTakenIn(groupId: String, senderGroupDid: String) async throws
     -> String?
   {
     guard let us = try await groupMemberStore.getSelfMember(groupId: groupId),
-      let creator = us.adminDid, let addedBy = us.addedByDid,
-      KotlinText.equals(addedBy, memberGroupDid),
-      !KotlinText.equals(creator, memberGroupDid), !KotlinText.equals(creator, us.groupDid),
-      try await groupMemberStore.getMember(groupId: groupId, groupDid: creator) == nil
+      let addedBy = us.addedByDid, KotlinText.equals(addedBy, senderGroupDid)
     else { return nil }
+    if let creator = us.adminDid,
+      try await groupMemberStore.getMember(groupId: groupId, groupDid: creator) != nil
+    {
+      return nil
+    }
     let others = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
-    guard others.count == 1, KotlinText.equals(others[0], memberGroupDid) else { return nil }
+    guard others.count == 1, KotlinText.equals(others[0], senderGroupDid) else { return nil }
     return us.groupDid
   }
 
@@ -353,10 +369,11 @@ extension GroupRepositoryImpl {
   ///
   /// Only the members owed the leave when our membership ended share an envelope: their rows were
   /// queued at the moment recorded for it (`applyOwnLeave`, `closeGroupWeWereRemovedFrom`). Every
-  /// other row answers an accept, one we refused (`queueRefusal`) or one that came after the end
-  /// (`recordInviteAccept`), and goes in an envelope that names its recipient alone, so that
-  /// somebody who never was a member learns of none. A DID whose membership has not ended is one
-  /// we are still in the group under, and is not given up.
+  /// other row answers an accept, and goes in an envelope that names its recipient alone, so that
+  /// somebody who never was a member learns of none: a `group-leave` for one that came after the
+  /// end (`recordInviteAccept`), and `group-refused` for one we refused (`queueRefusal`), which is
+  /// sent from a DID whose membership has not ended. That DID is one we are still in the group
+  /// under, and is not given up.
   private func deliverQueuedLeave(groupId: String, from ourDid: String?) async throws
     -> GroupFanOutResult
   {
@@ -395,7 +412,8 @@ extension GroupRepositoryImpl {
     deliveries: for rows in envelopes {
       let ourGroupDid = rows[0].ourGroupDid
       let envelope = Self.envelope(
-        type: .groupLeave, from: ourGroupDid, to: rows.map(\.recipientDid),
+        type: endedAt[ourGroupDid] == nil ? .groupRefused : .groupLeave, from: ourGroupDid,
+        to: rows.map(\.recipientDid),
         body: GroupLeaveBody(groupId: groupId, erase: rows[0].erase).encoded())
       for row in rows {
         try Task.checkCancellation()

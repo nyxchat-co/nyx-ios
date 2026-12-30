@@ -334,16 +334,22 @@ public protocol GroupRepository: Sendable {
   /// `left`), rewrites the group conversation's participants from the remaining members and drops
   /// the member's rows from the roster outbox. A second leave for the same member changes nothing.
   ///
-  /// A leave of the member who invited us, into a group that never took us in (no roster ever
-  /// came, and they are not its creator), closes the group here as a removal of us does: it answers
-  /// an accept they refused (`docs/protocols/groups.md`, "A refused accept").
-  ///
-  /// - Returns: success with what happened (only `GroupLeaveOutcome.left` and `neverTakenIn` wrote
-  ///   anything); failure only when a read or write throws.
+  /// - Returns: success with what happened (only `GroupLeaveOutcome.left` wrote anything);
+  ///   failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "left" line; nil takes
   /// our clock.
   func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
     -> AppResult<GroupLeaveOutcome>
+
+  /// Records a `group-refused` (`docs/protocols/groups.md`, "A refused accept"):
+  /// `senderGroupDid`, which the caller has checked Navia authenticated, says that it did not take
+  /// us into `groupId`. The group is closed here, as a removal of us closes it, when the sender is
+  /// who invited us, we hold no row for the group's creator and the sender is the only other
+  /// current member. It bars no later invite. In any other case nothing changes.
+  ///
+  /// - Returns: success with whether the group was closed; failure only when a read or write
+  ///   throws.
+  func recordInviteRefused(groupId: String, senderGroupDid: String) async -> AppResult<Bool>
 
   /// Records a `group-remove` (`docs/protocols/groups.md`, "Leaving and removal"): `senderGroupDid`
   /// removed `removedGroupDid` from `groupId`.

@@ -12,20 +12,17 @@ public enum GroupMemberLeftReason: String, Sendable, Hashable, CaseIterable {
   /// no roster brings it back.
   case moved = "MOVED"
 
-  /// The member who invited us never took us in (`GroupLeaveOutcome.neverTakenIn`): the reason of
-  /// our own ended membership only, never of a member's row. It reads to the user as a removal, but
-  /// bars no later invite.
+  /// The member who invited us refused our accept (`group-refused`) and never took us in: the
+  /// reason of our own ended membership only, never of a member's row. It reads to the user as a
+  /// removal, but bars no later invite.
   case notTakenIn = "NOT_TAKEN_IN"
 }
 
-/// What `GroupRepository.recordMemberLeft` did with a `group-leave`. Only `left` and `neverTakenIn`
-/// wrote anything. The raw value is the Kotlin name.
+/// What `GroupRepository.recordMemberLeft` did with a `group-leave`. Only `left` wrote anything.
+/// The raw value is the Kotlin name.
 public enum GroupLeaveOutcome: String, Sendable, Hashable, CaseIterable {
   /// The sender's row is now a tombstone, the participants and the roster queue follow.
   case left = "LEFT"
-
-  /// The sender invited us and never took us in: the group is closed here.
-  case neverTakenIn = "NEVER_TAKEN_IN"
 
   /// The sender had already left; nothing changed.
   case alreadyLeft = "ALREADY_LEFT"

@@ -66,9 +66,9 @@ struct GroupRepositoryImplRefusedAcceptTests {
   }
 
   @Test(
-    "a member who did not create the group answers with its leave, which closes it for them",
+    "a member who did not create the group says refused, which closes the group for them",
     arguments: [false, true])
-  func memberSendsItsLeave(removedBefore: Bool) async throws {
+  func memberSaysRefused(removedBefore: Bool) async throws {
     // Refused because the group is full, or because the creator removed the contact
     let others = removedBefore ? [Self.carol] : Self.full(with: [Self.carol])
     try await group(inviter, own: Self.bob, creator: Self.carol, others: others)
@@ -79,13 +79,15 @@ struct GroupRepositoryImplRefusedAcceptTests {
 
     try await inviter.handle(accept(from: Self.erin))
 
-    // One leave of Bob's, to Erin alone, while Bob stays in the group under a DID he keeps
+    // One frame of its own from Bob, to Erin alone, while Bob stays in the group under a DID he
+    // keeps
     try #require(inviter.navia.packs.map(\.to) == [Self.erin])
     let pack = inviter.navia.packs[0]
     let frame = try packedJSON(pack.message)
-    #expect(frame.optString("type") == DIDCommType.groupLeave.rawValue)
+    #expect(frame.optString("type") == DIDCommType.groupRefused.rawValue)
     #expect(frame.optString("from") == Self.bob)
     #expect(texts(frame.optJSONArray("to")) == [Self.erin])
+    #expect(frame.optJSONObject("body")?.optString("group_id") == Self.g1)
     #expect(try await allRows(inviter) == rows)
     #expect(try await status(inviter) == ConversationStatus.active.rawValue)
     #expect(try await inviter.leaveOutbox.getQueued(groupId: Self.g1).isEmpty)
@@ -165,7 +167,39 @@ struct GroupRepositoryImplRefusedAcceptTests {
     try await inviter.handle(accept(from: Self.erin))
     try await inviter.sweep()
 
-    #expect(inviter.navia.packs.map(\.to) == [Self.erin])
+    try #require(inviter.navia.packs.map(\.to) == [Self.erin])
+    #expect(try type(of: inviter.navia.packs[0].message) == DIDCommType.groupRefused.rawValue)
+  }
+
+  @Test(
+    "taking the contact in drops the refusal still queued to them",
+    arguments: [false, true])
+  func takenInAfterARefusal(creator: Bool) async throws {
+    let admin = creator ? Self.bob : Self.carol
+    try await group(
+      inviter, own: Self.bob, creator: admin,
+      others: Self.full(with: creator ? [] : [Self.carol]))
+    try await invite(inviter, from: Self.bob)
+    inviter.webSocket.connected = false
+    try await inviter.handle(accept(from: Self.erin))
+
+    // A member leaves, and Erin's accept of a second invite goes through
+    try await inviter.handle(
+      groupFrame(
+        .groupLeave, id: "leave-member", from: "did:key:zMember1",
+        body: jsonObject(["group_id": Self.g1])))
+    try await invite(inviter, from: Self.bob, nonce: "nonce-again")
+    try await inviter.handle(accept(from: Self.erin, nonce: "nonce-again"))
+    inviter.webSocket.connected = true
+    try await inviter.sweep()
+
+    let toErin = try inviter.navia.packs.filter { $0.to == Self.erin }
+      .map { try type(of: $0.message) }
+    #expect(toErin.contains(DIDCommType.groupMembers.rawValue))
+    #expect(!toErin.contains(DIDCommType.groupRefused.rawValue))
+    #expect(!toErin.contains(DIDCommType.groupRemove.rawValue))
+    #expect(try await inviter.leaveOutbox.getQueued(groupId: Self.g1).isEmpty)
+    #expect(try await inviter.removeOutbox.getQueued(groupId: Self.g1).isEmpty)
   }
 
   @Test("two refused accepts are answered in a frame each, neither naming the other")
@@ -291,6 +325,9 @@ struct GroupRepositoryImplRefusedAcceptTests {
       (to: $0.to, named: texts(try packedJSON($0.message).optJSONArray("to")))
     }
     #expect(named.filter { $0.to == Self.erin }.map(\.named) == [[Self.erin]])
+    let erinType = try inviter.navia.packs.filter { $0.to == Self.erin }
+      .map { try type(of: $0.message) }
+    #expect(erinType == [DIDCommType.groupLeave.rawValue])
     let toFred = try #require(named.first { $0.to == Self.fred }).named
     #expect(toFred.contains(Self.gina))
     #expect(!toFred.contains(Self.erin))
@@ -298,32 +335,10 @@ struct GroupRepositoryImplRefusedAcceptTests {
 
   // MARK: The accepter
 
-  struct Kept: Sendable, CustomTestStringConvertible {
-    let testDescription: String
-    let creator: String?
-    var alsoKnown: String?
-    var alsoLeft = false
-  }
-
-  @Test(
-    "a leave of who invited us keeps the group where a group of two looks the same",
-    arguments: [
-      Kept(testDescription: "the inviter created the group", creator: bob),
-      Kept(testDescription: "the invite named no creator", creator: nil),
-      Kept(testDescription: "a roster named the creator", creator: carol, alsoKnown: carol),
-      Kept(
-        testDescription: "we heard of the creator, who left", creator: carol, alsoKnown: carol,
-        alsoLeft: true),
-      Kept(testDescription: "we know another member", creator: carol, alsoKnown: fred),
-    ])
-  func keepsTheGroup(known: Kept) async throws {
-    try await joined(invitee, inviter: Self.bob, creator: known.creator)
-    if let other = known.alsoKnown {
-      try await invitee.members.insertMember(
-        GroupMemberRecord(
-          groupId: Self.g1, groupDid: other, displayName: "M", addedAt: 1_000,
-          leftAt: known.alsoLeft ? 5_000 : nil, leftReason: known.alsoLeft ? "LEFT" : nil))
-    }
+  @Test("the inviter leaving keeps a group whose creator left before we joined")
+  func inviterLeaves() async throws {
+    // The invite named Carol as the creator, who had left: no roster carries her row
+    try await joined(invitee, inviter: Self.bob, creator: Self.carol)
 
     try await invitee.handle(
       groupFrame(
@@ -332,6 +347,63 @@ struct GroupRepositoryImplRefusedAcceptTests {
     #expect(try await status(invitee) == ConversationStatus.active.rawValue)
     let bob = try await invitee.members.getMember(groupId: Self.g1, groupDid: Self.bob)
     #expect(bob?.leftReason == "LEFT")
+    let messages = try #require(
+      try await first(invitee.messages.getMessagesForConversation(Self.g1)))
+    let lines = messages.compactMap { SystemLineCodec.decode($0.content) }
+    #expect(lines.count == 1)
+  }
+
+  @Test(
+    "group-refused from who invited us closes the group no roster ever came for",
+    arguments: [carol, nil])
+  func refusedCloses(creator: String?) async throws {
+    try await joined(invitee, inviter: Self.bob, creator: creator)
+
+    try await invitee.handle(refused(from: Self.bob))
+
+    #expect(try await status(invitee) == ConversationStatus.closed.rawValue)
+    #expect(invitee.advertiser.advertisedLater == [Self.erin])
+
+    // The same frame again, and one for a group we do not know, do nothing
+    try await invitee.handle(refused(from: Self.bob))
+    try await invitee.handle(refused(from: Self.bob, group: "group-uuid-unknown"))
+    #expect(invitee.advertiser.advertisedLater == [Self.erin])
+    #expect(invitee.navia.packs.isEmpty)
+  }
+
+  struct Kept: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var creator: String = carol
+    var alsoKnown: String?
+    var alsoLeft = false
+    var sender: String = bob
+  }
+
+  @Test(
+    "group-refused changes nothing from anybody else or once another is known",
+    arguments: [
+      Kept(testDescription: "from somebody else", sender: fred),
+      Kept(testDescription: "from another member", alsoKnown: fred, sender: fred),
+      Kept(testDescription: "the inviter created the group", creator: bob),
+      Kept(testDescription: "a roster named the creator", alsoKnown: carol),
+      Kept(testDescription: "we heard of the creator, who left", alsoKnown: carol, alsoLeft: true),
+      Kept(testDescription: "we know another member", alsoKnown: fred),
+    ])
+  func refusedChangesNothing(known: Kept) async throws {
+    try await joined(invitee, inviter: Self.bob, creator: known.creator)
+    if let other = known.alsoKnown {
+      try await invitee.members.insertMember(
+        GroupMemberRecord(
+          groupId: Self.g1, groupDid: other, displayName: "M", addedAt: 1_000,
+          leftAt: known.alsoLeft ? 5_000 : nil, leftReason: known.alsoLeft ? "LEFT" : nil))
+    }
+    let rows = try await allRows(invitee)
+
+    try await invitee.handle(refused(from: known.sender))
+
+    #expect(try await status(invitee) == ConversationStatus.active.rawValue)
+    #expect(try await allRows(invitee) == rows)
+    #expect(invitee.advertiser.advertisedLater.isEmpty)
   }
 
   struct Ended: Sendable, CustomTestStringConvertible {
@@ -434,6 +506,15 @@ struct GroupRepositoryImplRefusedAcceptTests {
     groupFrame(
       .groupInviteAccept, id: "accept-\(from)", from: from,
       body: jsonObject(["group_id": Self.g1, "nonce": nonce, "name": "Erin"]))
+  }
+
+  private func refused(from: String, group: String = g1) -> String {
+    groupFrame(
+      .groupRefused, id: "refused-\(from)", from: from, body: jsonObject(["group_id": group]))
+  }
+
+  private func type(of message: String) throws -> String {
+    try packedJSON(message).optString("type")
   }
 
   private func allRows(_ harness: GroupHarness) async throws -> Set<GroupMemberRecord> {
