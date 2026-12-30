@@ -113,6 +113,7 @@ extension MessageStore {
   @discardableResult
   public func deleteMessageById(_ messageId: String) async throws -> Int {
     try await database.write { db in
+      try SyncOutboxPurge.messages(where: "id = :messageId", ["messageId": messageId], db)
       try db.execute(
         sql: "DELETE FROM messages WHERE id = :messageId", arguments: ["messageId": messageId])
       return db.changesCount
@@ -142,13 +143,17 @@ extension MessageStore {
   /// - Returns: 1 when this call erased the row, 0 when it is gone or was erased before.
   @discardableResult
   public func markErased(messageId: String, deletedAt: Int64) async throws -> Int {
-    try await change(
-      """
-      UPDATE messages SET content = '', deleted_at = :deletedAt, link_preview = NULL, \
-      mentions = NULL, reply_quote = NULL, reply_to_message_id = NULL, attachment_references = NULL \
-      WHERE id = :messageId AND deleted_at IS NULL
-      """,
-      ["messageId": messageId, "deletedAt": deletedAt])
+    try await database.write { db in
+      try SyncOutboxPurge.messages(where: "id = :messageId", ["messageId": messageId], db)
+      try db.execute(
+        sql: """
+          UPDATE messages SET content = '', deleted_at = :deletedAt, link_preview = NULL, \
+          mentions = NULL, reply_quote = NULL, reply_to_message_id = NULL, \
+          attachment_references = NULL WHERE id = :messageId AND deleted_at IS NULL
+          """,
+        arguments: ["messageId": messageId, "deletedAt": deletedAt])
+      return db.changesCount
+    }
   }
 
   /// The rows of `conversationId` with one of `messageIds`, in no particular order; an id with no

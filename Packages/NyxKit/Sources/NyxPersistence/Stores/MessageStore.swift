@@ -484,9 +484,12 @@ public struct MessageStore: Sendable {
 
   /// Deletes every message of `conversationId`, when the conversation is deleted.
   public func deleteMessagesForConversation(_ conversationId: String) async throws {
-    try await execute(
-      "DELETE FROM messages WHERE conversation_id = :conversationId",
-      ["conversationId": conversationId])
+    try await database.write { db in
+      try SyncOutboxPurge.chat(conversationId, db)
+      try db.execute(
+        sql: "DELETE FROM messages WHERE conversation_id = :conversationId",
+        arguments: ["conversationId": conversationId])
+    }
   }
 
   /// Files every message of `fromConversationId` under `toConversationId`.

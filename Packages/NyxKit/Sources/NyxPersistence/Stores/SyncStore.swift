@@ -68,6 +68,14 @@ public struct SyncStore: Sendable {
     }
   }
 
+  /// Drops the copies of what was written that have waited for their device for longer than
+  /// `SyncOutboxPurge.maxAgeMs`.
+  public func dropStaleCopies(now: Int64) async throws {
+    try await database.write { db in
+      try SyncOutboxPurge.copies(queuedBefore: now - SyncOutboxPurge.maxAgeMs, db)
+    }
+  }
+
   /// The devices that have rows queued.
   public func devicesWaiting() async throws -> [String] {
     try await database.read { db in

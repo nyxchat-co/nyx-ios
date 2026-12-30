@@ -522,6 +522,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private func pass(_ scope: Scope) async {
+    do {
+      try await store.dropStaleCopies(now: clock.currentTimeMillis)
+    } catch {
+      log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
+    }
     for device in await ownDevices() where !device.linkPeerDid.isEmpty {
       guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
         continue
