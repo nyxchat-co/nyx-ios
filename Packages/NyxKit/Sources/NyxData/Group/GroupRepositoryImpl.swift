@@ -297,6 +297,12 @@ public final class GroupRepositoryImpl: GroupRepository {
       try Task.checkCancellation()
       log.info("Creating new group")
 
+      // Cleaned and cut as a rename is, so the limit holds from the first name on
+      let groupName = DisplayNameSanitizer.sanitize(groupName)
+      if AndroidText.isBlank(groupName) {
+        return .error(.generalError(message: "Group name is blank"))
+      }
+
       // Generate unique group DID for this group. The service endpoint is the mediator's own
       // origin (https://host), the one it minted its DID with, from the build's mediator URL.
       guard let mediatorEndpoint = mediatorOrigin.origin else {
