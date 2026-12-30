@@ -3140,7 +3140,8 @@ Each entry: what Android does, what iOS does instead, and why.
 
 - **Offline.** The strip's wording follows the socket, and the system's network status only
   picks the words (waiting for the network, or connecting): `ObserveConnectionIndicatorUseCase`
-  shows it after `connectionStripDelay` (3 s), hides it at once on a reconnect and shows nothing
+  shows it after `connectionStripDelay` (3 s; at once when it is worded by the notice of a wait for
+  Tor, which has waited longer), hides it at once on a reconnect and shows nothing
   while the account is superseded or the session is closed. Android's two banners are the one
   `WhistleBanner` strip on iOS. `RequireConnectionUseCase` waits `networkActionGrace` (1.5 s) for an
   authenticating socket before an action that needs it (download, create or accept a group, send a

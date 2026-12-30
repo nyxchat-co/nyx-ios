@@ -113,7 +113,8 @@ public final class AppShell {
           webSocketRepository: container.webSocketRepository,
           networkConnectivityRepository: container.networkConnectivityRepository,
           observeSessionOpen: { container.authenticationStateManager.observeIsAuthenticated() },
-          accountSupersededRepository: container.accountSupersededRepository)()
+          accountSupersededRepository: container.accountSupersededRepository,
+          observeMainTorNotice: { container.observeMainTorNotice() })()
       },
       observeMainTorNotice: { [unowned container] in container.observeMainTorNotice() },
       observeClockFault: { [unowned container] in
