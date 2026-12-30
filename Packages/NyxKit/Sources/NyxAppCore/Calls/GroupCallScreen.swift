@@ -11,7 +11,8 @@ import SwiftUI
 @Observable
 public final class GroupCallScreenModel {
   public private(set) var state = GroupCallState()
-  public private(set) var isVisible = false
+  private(set) var visibility = CallVisibility.hidden
+  public var isVisible: Bool { visibility.isShown }
   /// A group call was answered and is not joined yet: the screen says "Connecting" and nothing of
   /// the group, whose chat is not read by then.
   var isConnecting: Bool { answered && !isVisible && !isLocked }
@@ -44,9 +45,7 @@ public final class GroupCallScreenModel {
   /// The ended screen of a call in this group went, and the person came to it from outside the app.
   private let onReturn: @MainActor (_ groupId: String) -> Void
   private(set) var hideTask: Task<Void, Never>?
-  /// The ended call stays off the screen: a further update of the same ended state must
-  /// not bring it up.
-  private var endedUnseen = false
+  private var cameFromOutside = CameFromOutside()
   private var titleFor: String?
   private var connectedFor: String?
 
@@ -97,17 +96,16 @@ public final class GroupCallScreenModel {
       hideTask?.cancel()
       switch next.phase {
       case .idle:
-        endedUnseen = false
-        isVisible = false
+        visibility = .hidden
       case .joining, .active, .reconnecting:
-        endedUnseen = false
-        isVisible = true
+        visibility = .shown
       case .ended
-      where endedUnseen
+      // An ended call that left the screen stays off it
+      where (before == .ended && !isVisible)
         || (next.failure != .needsSubscription && (endedBefore || !isOnScreen())):
         endUnseen(next)
       case .ended:
-        isVisible = true
+        visibility = .endedShown
         if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
         hideTask = Task { [weak self, endedShown] in
           await endedShown()
@@ -119,18 +117,19 @@ public final class GroupCallScreenModel {
   }
 
   private func leaveEnded(_ call: GroupCallState) async {
-    endedUnseen = true
-    isVisible = false
+    visibility = .hidden
     guard connectedFor == call.callId, let answers,
-      await answers.wasJoinedFromOutside(call.callId)
+      await answers.wasJoinedFromOutside(call.callId),
+      // The next call can begin while the answer is asked
+      !Task.isCancelled
     else { return }
-    // The next call can begin while the answer is asked
-    if !Task.isCancelled, isInFront() || isLocked { onReturn(call.groupId) }
+    cameFromOutside.joined(call.groupId)
+    visibility = cameFromOutside.screenOver(isReachable: isInFront() || isLocked)
+    if case .returning(let groupId) = visibility { onReturn(groupId) }
   }
 
   private func endUnseen(_ call: GroupCallState) {
-    endedUnseen = true
-    isVisible = false
+    visibility = .hidden
     if isLocked { hideTask = Task { [weak self] in await self?.leaveEnded(call) } }
   }
 

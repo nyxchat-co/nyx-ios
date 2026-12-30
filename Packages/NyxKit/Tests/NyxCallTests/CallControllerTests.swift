@@ -39,6 +39,7 @@ private actor Recorder {
   var confirmNotices: [Bool] = []
   var connecting: [UUID] = []
   var missed = 0
+  var groupRingsMissed = 0
   /// The chats whose mute was looked up, in order.
   var muteChecks: [String] = []
   var audio: [Bool] = []
@@ -47,6 +48,7 @@ private actor Recorder {
 
   func relayed(_ signal: CallSignal) { relayed.append(signal) }
   func released(_ names: [String]) { released.append(names) }
+  func groupRingMissed() { groupRingsMissed += 1 }
   func asked(_ ourDid: String?) { grantsAsked.append(ourDid) }
   func releasedOn(_ ourDid: String?) { releasedFrom.append(ourDid) }
   func incoming(_ uuid: UUID) {
@@ -209,6 +211,7 @@ private struct FakeEnvironment: CallEnvironment {
   var takesPin = true
   func requestPin() async -> Bool { takesPin }
   func wantRoute(_ wanted: Bool) async { await recorder.route(wanted) }
+  func missGroupRings() async { await recorder.groupRingMissed() }
   func dialAndDrain() async {}
   func redial() async {}
   func notifyMissed(media: Set<CallMedia>) async { await recorder.missedPosted() }
@@ -351,6 +354,18 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 }
 
 @Suite struct CallControllerTests {
+  @Test("answering a push ring ends a group ring that sounds, and the ring alone ends none")
+  func answerMissesGroupRings() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
+    #expect(await recorder.groupRingsMissed == 0)
+
+    await controller.handle(.answerTapped)
+
+    #expect(await eventually { await recorder.groupRingsMissed == 1 })
+  }
+
   @Test("an outgoing call asks for TURN, builds the offer and relays it, and shows as outgoing")
   func outgoingCall() async {
     let recorder = Recorder()
@@ -869,6 +884,19 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     if !answeredFirst {
       #expect(await controller.takeGenericRing(ringID: otherRingID)?.uuid == uuid)
     }
+  }
+
+  @Test("for a call that rang here only an answered ring is taken", arguments: [true, false])
+  func onlyAnsweredRing(answered: Bool) async {
+    let controller = makeController(Recorder())
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: ringID)
+    if answered { await controller.handle(.answerTapped) }
+
+    let ring = await controller.takeGenericRing(ringID: ringID, onlyAnswered: true)
+
+    #expect((ring != nil) == answered)
+    let phase = await controller.state.phase
+    #expect((phase == .ended) != answered)
   }
 
   @Test("an Answer that a lock took back is not handed to a group ring as given")
@@ -1461,7 +1489,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         steps: {
           await $0.cancelQuestion()
           await $0.handle(offered)
-          #expect(await $0.hasDeclined(ringID: ringID))
+          #expect(await $0.ringOutcome(ringID: ringID)?.outcome == .declined)
         }, phase: .ended),
       AskedRing(
         testDescription: "the ring is over before it is answered",

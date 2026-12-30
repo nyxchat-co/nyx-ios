@@ -312,6 +312,8 @@ struct GroupCallScreenTests {
     await model.hideTask?.value
 
     #expect(opened == (row.opens ? ["g"] : []))
+    let ended: CallVisibility = row.opens ? .returning("g") : .hidden
+    #expect(model.visibility == ended)
   }
 
   @Test("the chat after a call opens over the chat list only", arguments: [true, false])

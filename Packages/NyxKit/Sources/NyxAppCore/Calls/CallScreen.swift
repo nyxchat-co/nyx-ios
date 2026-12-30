@@ -16,7 +16,8 @@ import SwiftUI
 @Observable
 public final class CallScreenModel {
   public private(set) var state = CallState()
-  public private(set) var isVisible = false
+  private(set) var visibility = CallVisibility.hidden
+  public var isVisible: Bool { visibility.isShown }
   /// When the call connected, on this screen's clock, for the timer.
   public private(set) var connectedAt: Date?
   private(set) var route = CallAudioRoute.earpiece
@@ -34,17 +35,9 @@ public final class CallScreenModel {
   private(set) var hideTask: Task<Void, Never>?
   /// The user declined with this screen's own button, so the ended screen is the answer to the tap.
   private var declinedHere = false
-  /// The ended call stays off the screen: a further update of the same ended state must
-  /// not bring it up.
-  private var endedUnseen = false
-  /// The incoming ring has not shown yet, as the app was off screen; `ringTask` shows it.
-  private var ringUnseen = false
+  /// Shows the ring that has not shown yet.
   private var ringTask: Task<Void, Never>?
-  /// The person answered with the app closed, locked or behind another one, this call or one that
-  /// went over into it.
-  private var cameFromOutside = false
-  /// The chat of the last call that connected since, which opens once no call is left.
-  private var returnChat: String?
+  private var cameFromOutside = CameFromOutside()
   private let calls: any CallsFacade
   /// Opens the paywall: a call ended for want of a subscription.
   private let onNeedsSubscription: @MainActor () -> Void
@@ -53,6 +46,8 @@ public final class CallScreenModel {
   /// Whether the app is in front and unlocked.
   private let isInFront: @MainActor () -> Bool
   private let isLocked: @MainActor () -> Bool
+  /// How long a ring goes on with the app on screen before it shows.
+  private let ringWait: @MainActor () async -> Void
   /// The wait before an ended call goes from the screen.
   private let endedShown: @MainActor () async -> Void
   /// The ended screen went, and the person came to the call in this chat from outside the app,
@@ -64,6 +59,9 @@ public final class CallScreenModel {
     isOnScreen: @escaping @MainActor () -> Bool = { true },
     isInFront: @escaping @MainActor () -> Bool = { true },
     isLocked: @escaping @MainActor () -> Bool = { false },
+    ringWait: @escaping @MainActor () async -> Void = {
+      try? await Task.sleep(for: .seconds(1))
+    },
     endedShown: @escaping @MainActor () async -> Void = {
       try? await Task.sleep(for: .seconds(2))
     },
@@ -75,6 +73,7 @@ public final class CallScreenModel {
     self.isOnScreen = isOnScreen
     self.isInFront = isInFront
     self.isLocked = isLocked
+    self.ringWait = ringWait
     self.endedShown = endedShown
     self.onReturn = onReturn
     self.onNeedsSubscription = onNeedsSubscription
@@ -87,7 +86,7 @@ public final class CallScreenModel {
       // The first state is a call's from before this screen watched
       let beganUnseen = isFirst || !isOnScreen()
       isFirst = false
-      followAnswer(next, after: before, isUnseen: beganUnseen)
+      cameFromOutside.follow(next, after: before, isUnseen: beganUnseen)
       // The camera of a new call is the front one and off, whatever it was in the last call. Glare
       // goes on as the call the person placed
       if next.callID != state.callID {
@@ -107,104 +106,79 @@ public final class CallScreenModel {
       hideTask?.cancel()
       switch next.phase {
       case .pendingUnlock, .ringing:
-        endedUnseen = false
         declinedHere = false
-        if next.direction == .incoming, ringUnseen || beganUnseen {
-          ringUnseen = true
-          isVisible = false
+        if next.direction == .incoming, visibility == .ringUnseen || beganUnseen {
+          visibility = .ringUnseen
           cameOnScreen()
         } else {
-          isVisible = true
+          forgetRing()
+          visibility = .shown
         }
       case .idle:
         forgetRing()
-        isVisible = false
+        visibility = .hidden
         declinedHere = false
-        endedUnseen = false
         route = .earpiece
         isCameraOn = false
         isFrontCamera = true
       case .ended
-      where endedUnseen || before == .idle
+      // An ended call that left the screen stays off it
+      where before == .idle || (before == .ended && !isVisible)
         || Self.declinedElsewhere(before: before, next, declinedHere: declinedHere)
-        || ((ringUnseen || !isOnScreen()) && next.failure != .needsSubscription):
+        || ((visibility == .ringUnseen || !isOnScreen()) && next.failure != .needsSubscription):
         // Declined from the system's own call UI or notice, or ended with the app in the
         // background: nothing opens for it
         forgetRing()
-        endedUnseen = true
-        isVisible = false
-        returnToChat(after: next)
+        leaveEnded(next)
       case .ended:
         forgetRing()
-        isVisible = true
+        visibility = .endedShown
         if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
         hideTask = Task { [weak self, endedShown] in
           await endedShown()
           if !Task.isCancelled { self?.leaveEnded(next) }
         }
       case .preparing:
-        endedUnseen = false
         declinedHere = false
         isCameraOn = next.media.contains(.video)
         isFrontCamera = true
-        isVisible = true
+        forgetRing()
+        visibility = .shown
       default:
         forgetRing()
-        endedUnseen = false
         declinedHere = false
-        isVisible = true
+        visibility = .shown
       }
     }
   }
 
-  private func followAnswer(_ next: CallState, after before: CallPhase, isUnseen: Bool) {
-    if [.idle, .ended].contains(before), next.isNonTerminal {
-      cameFromOutside = false
-      returnChat = nil
-    }
-    let rings: [CallPhase] = [.idle, .pendingUnlock, .ringing]
-    let isTaken = rings.contains(before) && !rings.contains(next.phase)
-    if next.direction == .incoming, next.phase == .unlocking || (isTaken && isUnseen) {
-      cameFromOutside = true
-    }
-    if next.phase == .active, cameFromOutside { returnChat = next.peer?.conversationID }
-  }
-
   private func leaveEnded(_ call: CallState) {
-    endedUnseen = true
-    isVisible = false
-    returnToChat(after: call)
-  }
-
-  private func returnToChat(after call: CallState) {
-    defer { returnChat = nil }
-    guard let returnChat, call.failure != .needsSubscription, isInFront() || isLocked()
-    else { return }
-    onReturn(returnChat)
+    visibility = cameFromOutside.screenOver(
+      isReachable: call.failure != .needsSubscription && (isInFront() || isLocked()))
+    if case .returning(let chat) = visibility { onReturn(chat) }
   }
 
   /// The app is on screen: a ring that has not shown does so if it goes on for a second.
   func cameOnScreen() {
-    guard ringUnseen, isOnScreen() else { return }
+    guard visibility == .ringUnseen, isOnScreen() else { return }
     // The person answered it already, and the question is on this screen
     if case .ipWarning(_, _, true) = state.question { return showRing() }
     guard ringTask == nil else { return }
-    ringTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(1))
+    ringTask = Task { [weak self, ringWait] in
+      await ringWait()
       if !Task.isCancelled { self?.showRing() }
     }
   }
 
   private func showRing() {
-    guard ringUnseen else { return }
+    guard visibility == .ringUnseen else { return }
     forgetRing()
-    isVisible = true
+    visibility = .shown
   }
 
   private func forgetRing() {
     ringTask?.cancel()
     ringTask = nil
-    ringUnseen = false
   }
 
   /// The app went to the background: an ended call does not wait there for the person's return, and
@@ -212,8 +186,7 @@ public final class CallScreenModel {
   func leftScreen() {
     if state.direction == .incoming, [.pendingUnlock, .ringing].contains(state.phase) {
       forgetRing()
-      ringUnseen = true
-      isVisible = false
+      visibility = .ringUnseen
     }
     guard state.phase == .ended, state.failure != .needsSubscription else { return }
     hideTask?.cancel()

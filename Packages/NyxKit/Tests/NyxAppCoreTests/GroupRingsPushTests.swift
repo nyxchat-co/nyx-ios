@@ -53,7 +53,7 @@ struct GroupRingsPushTests {
     call: GroupCall = start, startAt: Int64? = 0, muted: Bool = false, busy: Bool = false,
     stepMs: Int64 = 0, lane: @escaping @Sendable (Int64) -> Int? = { _ in 1 },
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
-    isDeclined: Bool = false,
+    outcome: RingOutcome? = nil,
     isLocked: @escaping @Sendable () -> Bool = { false },
     nowMs: @escaping @Sendable () -> Int64 = { 100_000 },
     answer: GroupCallAnswer? = nil, ourDid: String = "did:peer:2.EzUs", holds: Set<String>? = nil,
@@ -68,12 +68,18 @@ struct GroupRingsPushTests {
     let box = OSAllocatedUnfairLock<GroupRings?>(initialState: nil)
     let rings = GroupRings(
       ports: .fake(
-        takeRing: { id in
+        takeRing: { id, onlyAnswered in
           if let onTake, let rings = box.withLock({ $0 }) { await onTake(rings, id) }
           guard holds?.contains(id ?? "") != false else { return nil }
+          let next = generics.withLock { $0.first ?? nil }
+          // As the controller: a ring that was not answered is left, and its id is noted read
+          if onlyAnswered, let id, next?.answered == false {
+            record.read.withLock { $0.append(id) }
+            return nil
+          }
           return generics.withLock { $0.isEmpty ? nil : $0.removeFirst() }
         },
-        isDeclined: { _ in isDeclined },
+        ringOutcome: { _ in outcome },
         readRing: { id in record.read.withLock { $0.append(id) } },
         call: { id in
           if let onWait, !waited.withLock({ $0 }), let rings = box.withLock({ $0 }) {
@@ -131,12 +137,6 @@ struct GroupRingsPushTests {
     GroupRingDelivery(
       groupId: "g1", callId: callId, from: ringer, to: "did:peer:2.EzUs", ageMs: 1_000,
       ringID: ringID)
-  }
-
-  private func waitFor(_ record: Record, _ line: String) async {
-    for _ in 0..<1_000 where !record.all.contains(line) {
-      try? await Task.sleep(for: .milliseconds(5))
-    }
   }
 
   @Test("a found start rings on as the group call, and Answer hands it over unended")
@@ -393,7 +393,8 @@ struct GroupRingsPushTests {
   @Test("a declined ring read while another waits for its start still claims its call")
   func declinedBesideARing() async {
     let other = delivery(from: Self.member, callId: "other", ringID: "b0b1b2b3b4b5b6b7")
-    let push = ring(record: Record(), isDeclined: true, onWait: { await $0.received(other) })
+    let declined = RingOutcome(outcome: .declined, answered: false)
+    let push = ring(record: Record(), outcome: declined, onWait: { await $0.received(other) })
 
     await push.received(delivery)
 
@@ -503,13 +504,149 @@ struct GroupRingsPushTests {
     #expect(shown == (row.asks ? AnsweredGroupRing(callId: Self.callId, asks: true) : nil))
   }
 
-  @Test("the call of a ring the person declined before it was read never rings")
-  func declinedBeforeItWasRead() async {
-    let push = ring(generic: nil, record: Record(), isDeclined: true)
+  @Test(
+    "a ring over before its gcall-ring was read never rings its call, unless it was answered",
+    arguments: [
+      RingOutcome(outcome: .declined, answered: false),
+      RingOutcome(outcome: .declined, answered: true),
+      RingOutcome(outcome: .missed, answered: false),
+      RingOutcome(outcome: .missed, answered: true),
+    ])
+  func overBeforeItWasRead(outcome: RingOutcome) async {
+    let record = Record()
+    let push = ring(generic: nil, record: record, outcome: outcome)
+
+    await push.received(delivery)
+    await push.started(recordedStart)
+
+    let declined = outcome.outcome == .declined
+    let rings = !declined && outcome.answered
+    let left: [String] = rings ? ["in-app ring", "clear"] : declined ? [] : ["notify chat"]
+    #expect(record.all == left)
+    let offer = await push.currentOffer
+    #expect((offer != nil) == rings)
+    await push.dismiss(Self.callId)
+  }
+
+  /// What the call had before the push that comes now: a ring from its start or from another push,
+  /// or one that was over before it was read.
+  enum Before: CaseIterable { case itsStart, aPush, aRingGoneUnread }
+  /// What the person did about it.
+  enum Since: CaseIterable { case answeredThisOne, nothing, turnedItDown, joined }
+
+  struct SecondPush: Sendable {
+    let before: Before
+    let since: Since
+  }
+
+  @Test(
+    "an answered push joins a call that only rang here, none one that was turned down or joined",
+    arguments: [
+      SecondPush(before: .itsStart, since: .answeredThisOne),
+      SecondPush(before: .itsStart, since: .nothing),
+      SecondPush(before: .itsStart, since: .turnedItDown),
+      SecondPush(before: .itsStart, since: .joined),
+      SecondPush(before: .aPush, since: .answeredThisOne),
+      SecondPush(before: .aPush, since: .nothing),
+      SecondPush(before: .aPush, since: .turnedItDown),
+      SecondPush(before: .aPush, since: .joined),
+      SecondPush(before: .aRingGoneUnread, since: .answeredThisOne),
+      SecondPush(before: .aRingGoneUnread, since: .nothing),
+    ])
+  func secondPush(row: SecondPush) async {
+    let record = Record()
+    let earlier = UUID()
+    let second = "c0c1c2c3c4c5c6c7"
+    let this = CallController.GenericRing(uuid: Self.uuid, answered: row.since != .nothing)
+    let push =
+      switch row.before {
+      case .itsStart: ring(generic: this, record: record)
+      case .aPush:
+        ring(generic: .init(uuid: earlier, answered: false), second: this, record: record)
+      case .aRingGoneUnread:
+        ring(
+          generic: nil, second: this, record: record,
+          outcome: .init(outcome: .missed, answered: false))
+      }
+    if row.before == .itsStart {
+      await push.started(recordedStart)
+    } else {
+      await push.received(delivery)
+    }
+    switch row.since {
+    // The controller says so as the Answer is taken
+    case .answeredThisOne: await push.missRinging()
+    case .nothing: break
+    case .turnedItDown:
+      if row.before == .itsStart {
+        await push.dismiss(Self.callId)
+      } else {
+        await push.systemEvent(.end(earlier))
+      }
+    case .joined:
+      _ = await push.take(Self.callId)
+      await push.joined(Self.callId)
+    }
+
+    await push.received(delivery(from: Self.member, ringID: second))
+
+    let joins = row.since == .answeredThisOne
+    #expect(record.all.contains("answered true") == joins)
+    // A call that never rang here rings from a new push, answered or not
+    let isNew = row.before == .aRingGoneUnread
+    let left: [String] = joins || isNew ? [] : [second]
+    #expect(record.read.withLock { $0 } == left)
+    if isNew { #expect(record.all.contains("ring true")) }
+    await push.appLocked()
+  }
+
+  /// The ring that sounds as a one-to-one ring is answered.
+  enum Sounding: CaseIterable { case fromItsStart, waitingForItsStart, fromAPush }
+
+  @Test(
+    "an answered one-to-one ring ends the group ring that sounds, as one missed call for good",
+    arguments: Sounding.allCases)
+  func missedForAnAnswer(sounding: Sounding) async {
+    let record = Record()
+    let start = recordedStart
+    let push =
+      sounding == .waitingForItsStart
+      ? ring(startAt: nil, record: record, onWait: { await $0.missRinging() })
+      : ring(record: record)
+
+    switch sounding {
+    case .fromItsStart: await push.started(start)
+    case .waitingForItsStart, .fromAPush: await push.received(delivery)
+    }
+    if sounding != .waitingForItsStart { await push.missRinging() }
+    await push.started(start)
+
+    let rung =
+      switch sounding {
+      case .fromItsStart: ["in-app ring", "clear", "end false unanswered"]
+      case .waitingForItsStart: ["end true unanswered"]
+      case .fromAPush: ["ring true", "clear", "end true unanswered"]
+      }
+    let expected = rung + ["notify missedGroupCall"]
+    #expect(record.all == expected)
+    #expect(await !push.isEngaged)
+    #expect(await push.currentOffer == nil)
+    #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("an answered one-to-one ring leaves a group ring that was answered already")
+  func answeredRingGoesOn() async {
+    let record = Record()
+    let push = ring(
+      record: record,
+      onWait: {
+        await $0.systemEvent(.answer(Self.uuid))
+        await $0.missRinging()
+      })
 
     await push.received(delivery)
 
-    #expect(await push.handled.contains(Self.callId))
+    #expect(record.all == ["answered true", "ring true", "clear"])
   }
 
   private var recordedStart: IncomingGroupCall {
@@ -578,7 +715,7 @@ struct GroupRingsPushTests {
     let push = ring(peek: GroupCallPeek(count: 0), record: record)
 
     await push.received(delivery)
-    await waitFor(record, "notify missedGroupCall")
+    await waitUntil { record.all.contains("notify missedGroupCall") }
 
     #expect(record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
     await waitUntil { record.holds.withLock { $0 } == 0 }
