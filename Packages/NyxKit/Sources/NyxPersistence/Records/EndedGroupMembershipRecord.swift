@@ -1,8 +1,8 @@
 import GRDB
 
 /// A row of `ended_group_memberships`: nyx-android's `EndedGroupMembershipEntity`, a membership of
-/// ours in a group that has ended: we left the group, or its creator removed us
-/// (`docs/protocols/groups.md`, E4.1a and E4.1b).
+/// ours in a group that has ended: we left the group, its creator removed us, or whoever invited
+/// us never took us in (`docs/protocols/groups.md`, E4.1a, E4.1b and "A refused accept").
 ///
 /// Ending a membership deletes our member row, so this row is where the group DID we held there,
 /// `ourGroupDid`, is still recorded. It serves two things:
@@ -24,7 +24,7 @@ public struct EndedGroupMembershipRecord: Codable, Hashable, Sendable, Fetchable
   public var ourGroupDid: String
   public var groupId: String
   /// A `GroupMemberLeftReason` raw value: LEFT for our own leave, REMOVED when the creator removed
-  /// us.
+  /// us, NOT_TAKEN_IN when the member who invited us never took us in.
   public var reason: String
   /// When the membership ended, in epoch millis.
   public var endedAt: Int64

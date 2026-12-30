@@ -85,23 +85,35 @@ public struct EndedGroupMembershipStore: Sendable {
     }
   }
 
-  /// The groups whose most recent ended membership is one the group's creator ended by removing
-  /// us, now and on every change. A group we joined again keeps its row; whether the group is
-  /// still closed is the conversation's to say.
+  /// The groups that read "You were removed from this group", now and on every change: the most
+  /// recent ended membership is the creator's removal of us, or an invite that never took us in. A
+  /// group we joined again keeps its row; whether the group is still closed is the conversation's
+  /// to say.
   public func getGroupsWeWereRemovedFrom() -> AsyncThrowingStream<[String], any Error> {
     database.observe { db in
       try String.fetchAll(
         db,
         sql: """
-          SELECT ended.group_id FROM ended_group_memberships AS ended WHERE ended.reason = \
-          'REMOVED' AND NOT EXISTS (SELECT 1 FROM ended_group_memberships AS later WHERE \
-          later.group_id = ended.group_id AND later.ended_at > ended.ended_at)
+          SELECT ended.group_id FROM ended_group_memberships AS ended WHERE ended.reason IN \
+          ('REMOVED', 'NOT_TAKEN_IN') AND NOT EXISTS (SELECT 1 FROM ended_group_memberships AS \
+          later WHERE later.group_id = ended.group_id AND later.ended_at > ended.ended_at)
           """)
     }
   }
 
-  /// Whether `groupId` is one of `getGroupsWeWereRemovedFrom()`: its most recent ended membership
-  /// is one the group's creator ended by removing us.
+  /// Whether the membership under `ourGroupDid` has ended, by a leave or a removal.
+  public func isEnded(ourGroupDid: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: "SELECT COUNT(*) > 0 FROM ended_group_memberships WHERE our_group_did = :ourGroupDid",
+        arguments: ["ourGroupDid": ourGroupDid]) ?? false
+    }
+  }
+
+  /// Whether the creator's removal of us still stands for `groupId`, which is what bars an invite
+  /// from anybody else: the most recent ended membership is that removal. An invite that never took
+  /// us in is passed over, so that it neither bars one by itself nor hides an older removal.
   public func wereWeRemovedFrom(groupId: String) async throws -> Bool {
     try await database.read { db in
       try Bool.fetchOne(
@@ -110,7 +122,7 @@ public struct EndedGroupMembershipStore: Sendable {
           SELECT COUNT(*) > 0 FROM ended_group_memberships AS ended WHERE ended.group_id = \
           :groupId AND ended.reason = 'REMOVED' AND NOT EXISTS (SELECT 1 FROM \
           ended_group_memberships AS later WHERE later.group_id = ended.group_id AND \
-          later.ended_at > ended.ended_at)
+          later.ended_at > ended.ended_at AND later.reason <> 'NOT_TAKEN_IN')
           """,
         arguments: ["groupId": groupId]) ?? false
     }

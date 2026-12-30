@@ -328,9 +328,11 @@ extension GroupRepositoryImpl {
       case .removedByCreator:
         log.warning(
           "Refusing an invite accept: the group's creator removed the contact it went to")
+        try await deliverRefusal(nonce: nonce)
         return .error(GroupFailure.rejoinRefused.appError)
       case .groupFull:
         log.warning("Refusing an invite accept: the group is full")
+        try await deliverRefusal(nonce: nonce)
         return .error(GroupFailure.groupFull.appError)
       }
     } catch let cancellation as CancellationError {
@@ -343,7 +345,8 @@ extension GroupRepositoryImpl {
 
   /// How `recordInviteAccept` ended. Only `joined` wrote a member and queued a roster;
   /// `alreadyMember` settled the invite alone, `leaveOwed` queued our leave for the accepter, and
-  /// `removedByCreator` and `groupFull` marked the invite REJECTED.
+  /// `removedByCreator` and `groupFull` marked the invite REJECTED and queued the answer that says
+  /// so (`queueRefusal`).
   private enum InviteAcceptOutcome {
     case joined, alreadyMember, leaveOwed, inviteNotFound, inviteNotPending, didInUse
     case removedByCreator, groupFull
@@ -393,8 +396,8 @@ extension GroupRepositoryImpl {
   /// "Ponovni poziv"), and the removal can arrive after the invite went out. So when we did not
   /// create the group, an accept from a new DID is refused while the contact the invite went to is
   /// tied to a tombstone the creator's removal left, and to no current member (`readInviteTies`).
-  /// The invite is marked REJECTED and nothing else is written; the accepter lists us in a group
-  /// this device does not let them into.
+  /// The invite is marked REJECTED and the accepter is told (`queueRefusal`), as for an accept
+  /// into a full group.
   /// - The invite records `accepterGroupDid` as the group DID its contact answered from, when the
   ///   accept names that contact as `accepterPairwiseDid` (`linkAccepter`).
   private func recordInviteAccept(
@@ -433,11 +436,13 @@ extension GroupRepositoryImpl {
     if knownRow == nil, try await isRemovedByCreator(invite) {
       try await groupInviteStore.updateInviteStatusByNonce(
         nonce: nonce, status: GroupInviteStatus.rejected.rawValue)
+      try await queueRefusal(invite, accepterGroupDid: accepterGroupDid, queuedAt: acceptedAt)
       return .removedByCreator
     }
     if knownRow == nil, try await isFull(invite.groupId) {
       try await groupInviteStore.updateInviteStatusByNonce(
         nonce: nonce, status: GroupInviteStatus.rejected.rawValue)
+      try await queueRefusal(invite, accepterGroupDid: accepterGroupDid, queuedAt: acceptedAt)
       return .groupFull
     }
 
@@ -470,6 +475,38 @@ extension GroupRepositoryImpl {
       groupId: invite.groupId, event: .joined, memberDid: accepterGroupDid, byDid: nil, at: lineAt)
 
     return .joined
+  }
+
+  /// Queues the answer to an accept of `invite` that we refuse (`docs/protocols/groups.md`, "A
+  /// refused accept"), inside `recordInviteAccept`'s transaction: for `accepterGroupDid` alone,
+  /// from the group DID the invite came from, and with nothing written about the group here. The
+  /// group's creator removes the accepter, which closes the group on their side; anybody else says
+  /// that they left, the only word a member other than the creator has.
+  private func queueRefusal(
+    _ invite: GroupInviteRecord, accepterGroupDid: String, queuedAt: Int64
+  ) async throws {
+    guard let us = try await groupMemberStore.getSelfMember(groupId: invite.groupId) else { return }
+    if Self.isCreator(us) {
+      try await groupRemoveOutboxStore.enqueue([
+        GroupRemoveOutboxRecord(
+          groupId: invite.groupId, removedDid: accepterGroupDid, recipientDid: accepterGroupDid,
+          ourGroupDid: invite.inviterGroupDid, queuedAt: queuedAt)
+      ])
+    } else {
+      try await groupLeaveOutboxStore.enqueue([
+        GroupLeaveOutboxRecord(
+          groupId: invite.groupId, recipientDid: accepterGroupDid,
+          ourGroupDid: invite.inviterGroupDid, queuedAt: queuedAt)
+      ])
+    }
+  }
+
+  /// Sends what `queueRefusal` queued for the invite of `nonce`; what cannot go out now stays
+  /// queued for the reconnect sweep.
+  private func deliverRefusal(nonce: String) async throws {
+    guard let invite = try await groupInviteStore.findInviteByNonce(nonce) else { return }
+    _ = try await deliverRemove(groupId: invite.groupId)
+    _ = try await deliverLeave(groupId: invite.groupId)
   }
 
   /// Records on `invite` that the contact it went to answered from `accepterGroupDid`

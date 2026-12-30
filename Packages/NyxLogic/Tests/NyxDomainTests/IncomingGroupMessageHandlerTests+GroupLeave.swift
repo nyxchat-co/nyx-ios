@@ -139,7 +139,7 @@ extension IncomingGroupMessageHandlerTests {
         "Expected no identifier in \(logs)")
 
       // And a refused leave is a warning in every build.
-      let refused = outcome != .left && outcome != .alreadyLeft
+      let refused = ![.left, .neverTakenIn, .alreadyLeft].contains(outcome)
       #expect(sink.messages(at: .warning).count == (refused ? 1 : 0), "Warnings for \(outcome)")
     }
   }

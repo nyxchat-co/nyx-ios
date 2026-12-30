@@ -532,8 +532,9 @@ public final class GroupRepositoryImpl: GroupRepository {
   /// on the device that was removed.
   ///
   /// The group counts as removed from while its most recent ended membership is the creator's
-  /// removal of us (`EndedGroupMembershipStore.wereWeRemovedFrom(groupId:)`); after a later leave
-  /// of our own, anybody may invite us again. The creator's own invite names its inviter as the
+  /// removal of us, an invite that never took us in passed over
+  /// (`EndedGroupMembershipStore.wereWeRemovedFrom(groupId:)`); after a later leave of our own,
+  /// anybody may invite us again. The creator's own invite names its inviter as the
   /// creator (`IncomingGroupInvite.adminDid` equal to its group DID). Our rows of the group went
   /// with the removal, the creator's among them, so that word of the invite is all there is to go
   /// on: an honest member's invite names somebody else, or nobody, and is refused, while a client

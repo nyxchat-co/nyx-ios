@@ -380,6 +380,8 @@ public final class IncomingGroupMessageHandler: Sendable {
     if let outcome = result.value {
       switch outcome {
       case .left: log.info("Member left the group")
+      case .neverTakenIn:
+        log.info("The member who invited us never took us in; the group is closed")
       case .alreadyLeft: log.debug("group-leave from a member who already left; nothing changed")
       case .notOurGroup: log.warning("group-leave for a group we are not a member of ignored")
       case .unknownMember:

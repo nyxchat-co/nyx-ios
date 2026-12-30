@@ -17,14 +17,27 @@ extension GroupRepositoryImpl {
       // The checks share the transaction with the writes they guard, as an accept's do.
       // rosterLock keeps a delivery that is mid-flight from sending a roster built before the
       // tombstone, or to the member whose queued rows this removes.
-      let outcome = try await rosterLock.withLock {
-        try await transaction {
-          try await applyMemberLeave(
+      let applied = try await rosterLock.withLock {
+        try await transaction { () async throws -> (outcome: GroupLeaveOutcome, closed: String?) in
+          if let ourDid = try await ourDidWhereNeverTakenIn(
+            groupId: groupId, memberGroupDid: memberGroupDid)
+          {
+            _ = try await closeGroupWeWereRemovedFrom(
+              groupId: groupId, ourGroupDid: ourDid, reason: .notTakenIn, removedAt: leftAt)
+            return (outcome: .neverTakenIn, closed: ourDid)
+          }
+          let outcome = try await applyMemberLeave(
             groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt,
             lineAt: receivedAt ?? leftAt)
+          return (outcome: outcome, closed: nil)
         }
       }
-      return .success(outcome)
+      // As after a removal of us: nothing receives on that DID any more
+      if let closedGroupDid = applied.closed {
+        mediatorAuthAdvertiser.advertiseLater(closedGroupDid)
+        await endGroupDid(closedGroupDid, memberDids: [])
+      }
+      return .success(applied.outcome)
     } catch let cancellation as CancellationError {
       return Self.cancelled(cancellation)
     } catch {
@@ -33,7 +46,29 @@ extension GroupRepositoryImpl {
     }
   }
 
-  /// The body of `recordMemberLeft`'s transaction. The caller holds `rosterLock`.
+  /// Our group DID in `groupId` when a `group-leave` from `memberGroupDid` says that the group
+  /// never took us in (`docs/protocols/groups.md`, "A refused accept"), else nil. It does when
+  /// `memberGroupDid` is who invited us, the invite named somebody else as the group's creator,
+  /// this device has never held a row for that creator, and it knows no other current member: no
+  /// roster ever came. Where the inviter is the creator, or the invite named none, a group of two
+  /// that lost its other member looks the same, and the leave is read as any other. Runs inside
+  /// `recordMemberLeft`'s transaction.
+  private func ourDidWhereNeverTakenIn(groupId: String, memberGroupDid: String) async throws
+    -> String?
+  {
+    guard let us = try await groupMemberStore.getSelfMember(groupId: groupId),
+      let creator = us.adminDid, let addedBy = us.addedByDid,
+      KotlinText.equals(addedBy, memberGroupDid),
+      !KotlinText.equals(creator, memberGroupDid), !KotlinText.equals(creator, us.groupDid),
+      try await groupMemberStore.getMember(groupId: groupId, groupDid: creator) == nil
+    else { return nil }
+    let others = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
+    guard others.count == 1, KotlinText.equals(others[0], memberGroupDid) else { return nil }
+    return us.groupDid
+  }
+
+  /// The body of `recordMemberLeft`'s transaction for any other leave. The caller holds
+  /// `rosterLock`.
   ///
   /// The member's row stays as a tombstone rather than being deleted: the DID-occupancy checks
   /// keep counting it, a roster cannot add it back, and its name still signs old messages.
@@ -248,6 +283,11 @@ extension GroupRepositoryImpl {
           erase: eraseMine)
       }
     }
+    // A refusal still queued from a DID we leave from would go out in one frame with the leaves,
+    // naming the members to somebody we never let in
+    for did in Set(rows.map(\.ourGroupDid)).union([ourGroupDid]) {
+      try await groupLeaveOutboxStore.dropQueued(ourGroupDid: did, before: .max)
+    }
     if !rows.isEmpty { try await groupLeaveOutboxStore.enqueue(rows) }
     // The frames of a DID that waits behind the first one leave minutes later
     var delays: [String: Int64] = [:]
@@ -310,6 +350,10 @@ extension GroupRepositoryImpl {
   ///
   /// "Sent" means the mediator ACKed the frame, as for the roster. The receiver does not confirm a
   /// leave.
+  ///
+  /// A leave from a DID whose membership has not ended answers an accept we refused
+  /// (`queueRefusal`). It goes in an envelope that names its recipient alone, and the DID, which we
+  /// are still in the group under, is not given up.
   private func deliverQueuedLeave(groupId: String, from ourDid: String?) async throws
     -> GroupFanOutResult
   {
@@ -327,10 +371,22 @@ extension GroupRepositoryImpl {
     }
 
     let left = try await groupMemberStore.getSelfMember(groupId: groupId) == nil
+    var leaves: [GroupLeaveOutboxRecord] = []
+    var refusals: [GroupLeaveOutboxRecord] = []
+    for row in pending {
+      if try await endedGroupMembershipStore.isEnded(ourGroupDid: row.ourGroupDid) {
+        leaves.append(row)
+      } else {
+        refusals.append(row)
+      }
+    }
     var sent = 0
     // One envelope per DID of ours and per erase flag: a recipient owed both a plain leave and an
-    // erasing one gets each, and the receiver applies the leave once
-    deliveries: for rows in Self.grouped(pending, by: { [$0.ourGroupDid, "\($0.erase)"] }) {
+    // erasing one gets each, and the receiver applies the leave once. A refusal goes on its own.
+    let envelopes =
+      Self.grouped(leaves, by: { [$0.ourGroupDid, "\($0.erase)"] }).map { (rows: $0, ends: true) }
+      + refusals.map { (rows: [$0], ends: false) }
+    deliveries: for (rows, ends) in envelopes {
       let ourGroupDid = rows[0].ourGroupDid
       let envelope = Self.envelope(
         type: .groupLeave, from: ourGroupDid, to: rows.map(\.recipientDid),
@@ -382,9 +438,9 @@ extension GroupRepositoryImpl {
       log.warning("Leave reached \(sent) of \(all.count) queued frame(s)")
     }
     // A DID with nothing left queued is over: its mailbox closes now
-    for did in Set(pending.map(\.ourGroupDid)) {
+    for did in Set(leaves.map(\.ourGroupDid)) {
       await endGroupDid(
-        did, memberDids: pending.filter { $0.ourGroupDid == did }.map(\.recipientDid))
+        did, memberDids: leaves.filter { $0.ourGroupDid == did }.map(\.recipientDid))
     }
     return GroupFanOutResult(sent: sent, queued: all.count - sent)
   }

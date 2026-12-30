@@ -1,5 +1,6 @@
-/// Why a member's row in a group is a tombstone (`docs/protocols/groups.md`, "Leaving and
-/// removal"). The raw value is the Kotlin name, which nyx-android stores.
+/// Why a member's row in a group is a tombstone, or why a membership of ours ended
+/// (`docs/protocols/groups.md`, "Leaving and removal"). The raw value is the Kotlin name, which
+/// nyx-android stores.
 public enum GroupMemberLeftReason: String, Sendable, Hashable, CaseIterable {
   /// The member sent `group-leave` from their own group DID.
   case left = "LEFT"
@@ -10,13 +11,21 @@ public enum GroupMemberLeftReason: String, Sendable, Hashable, CaseIterable {
   /// The member moved to a new group DID (`did-rebind`): the row keeps the old DID spoken for, so
   /// no roster brings it back.
   case moved = "MOVED"
+
+  /// The member who invited us never took us in (`GroupLeaveOutcome.neverTakenIn`): the reason of
+  /// our own ended membership only, never of a member's row. It reads to the user as a removal, but
+  /// bars no later invite.
+  case notTakenIn = "NOT_TAKEN_IN"
 }
 
-/// What `GroupRepository.recordMemberLeft` did with a `group-leave`. Only `left` wrote anything.
-/// The raw value is the Kotlin name.
+/// What `GroupRepository.recordMemberLeft` did with a `group-leave`. Only `left` and `neverTakenIn`
+/// wrote anything. The raw value is the Kotlin name.
 public enum GroupLeaveOutcome: String, Sendable, Hashable, CaseIterable {
   /// The sender's row is now a tombstone, the participants and the roster queue follow.
   case left = "LEFT"
+
+  /// The sender invited us and never took us in: the group is closed here.
+  case neverTakenIn = "NEVER_TAKEN_IN"
 
   /// The sender had already left; nothing changed.
   case alreadyLeft = "ALREADY_LEFT"

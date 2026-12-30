@@ -205,13 +205,15 @@ struct GroupRepositoryImplReinviteTests {
       try await harness.handle(
         acceptFrame(from: Self.davidG1NewDid, nonce: nonce, invitee: Self.davidPairwiseDid)))
 
-    // Then he is not let back in: no member row, nothing linked, no roster queued or sent
+    // Then he is not let back in: no member row, nothing linked, no roster queued or sent, and
+    // the one frame tells him alone that we left
     #expect(
       try await harness.members.getMember(groupId: Self.g1, groupDid: Self.davidG1NewDid) == nil)
     #expect(try await harness.invites.findInviteByNonce(nonce)?.accepterGroupDid == nil)
     #expect(try await harness.rosterOutbox.getQueuedRecipients(groupId: Self.g1).isEmpty)
-    #expect(harness.navia.packs.isEmpty)
-    #expect(harness.sentMessages.isEmpty)
+    #expect(harness.navia.packs.map(\.to) == [Self.davidG1NewDid])
+    let type = try packedJSON(harness.navia.packs.first?.message ?? "{}").optString("type")
+    #expect(type == DIDCommType.groupLeave.rawValue)
 
     // And the invite is settled as rejected, so the picker marks him as one only the creator may
     // invite back

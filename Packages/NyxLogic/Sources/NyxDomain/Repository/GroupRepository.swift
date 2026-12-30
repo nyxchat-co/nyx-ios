@@ -52,9 +52,10 @@ public protocol GroupRepository: Sendable {
   /// until the caller stops iterating.
   func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error>
 
-  /// The groups whose creator removed us, and that we have not joined and left again since
-  /// (`docs/protocols/groups.md`, "Leaving and removal"). A group conversation that is `closed` and
-  /// listed here was closed by a removal, not by our own leave.
+  /// The groups whose creator removed us, or that never took us in after inviting us, and that we
+  /// have not joined and left again since (`docs/protocols/groups.md`, "Leaving and removal"). A
+  /// group conversation that is `closed` and listed here reads as closed by a removal, not by our
+  /// own leave.
   ///
   /// Cold: each stream reads the store when it is iterated and yields again on every change,
   /// until the caller stops iterating.
@@ -333,8 +334,12 @@ public protocol GroupRepository: Sendable {
   /// `left`), rewrites the group conversation's participants from the remaining members and drops
   /// the member's rows from the roster outbox. A second leave for the same member changes nothing.
   ///
-  /// - Returns: success with what happened (`GroupLeaveOutcome.left` is the only outcome that
-  ///   wrote anything); failure only when a read or write throws.
+  /// A leave of the member who invited us, into a group that never took us in (no roster ever
+  /// came, and they are not its creator), closes the group here as a removal of us does: it answers
+  /// an accept they refused (`docs/protocols/groups.md`, "A refused accept").
+  ///
+  /// - Returns: success with what happened (only `GroupLeaveOutcome.left` and `neverTakenIn` wrote
+  ///   anything); failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "left" line; nil takes
   /// our clock.
   func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
