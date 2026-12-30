@@ -120,7 +120,7 @@
       "ja": "通報を読み込めませんでした。",
       "ko": "신고를 불러올 수 없습니다.",
       "pt": "Não foi possível carregar suas denúncias.",
-      "ru": "Не удалось загрузить сообщения.",
+      "ru": "Не удалось загрузить обращения.",
       "sr-Latn": "Prijave nisu mogle da se učitaju.",
       "zh-Hans": "无法加载你的举报。"
     }
@@ -192,7 +192,7 @@
       "ja": "新しい連絡先は通常モードを使います。チャットは Nyx を開いている間に 1 件ずつメインアカウントへ戻り、通知とバックグラウンド通話が再び使えるようになります。Nyx のサーバーは、これらの連絡先が 1 つのアカウントに属していることを再び確認できるようになります。Whistle はそのままです。",
       "ko": "새 연락처는 일반 모드를 사용합니다. 채팅은 Nyx가 열려 있는 동안 하나씩 메인 계정으로 돌아오며, 알림과 백그라운드 통화를 다시 받습니다. Nyx 서버는 이 연락처들이 한 계정에 속한다는 것을 다시 볼 수 있게 됩니다. Whistle은 그대로 유지됩니다.",
       "pt": "Os novos contactos usarão o modo normal. As suas conversas voltam à conta principal uma de cada vez enquanto o Nyx estiver aberto, e voltam a receber notificações e chamadas em segundo plano. Os servidores do Nyx voltarão a poder ver que estes contactos pertencem a uma só conta. Os Whistles ficam como estão.",
-      "ru": "Новые контакты будут использовать обычный режим. Ваши чаты возвращаются на основной аккаунт по одному, пока Nyx открыт, и снова получают уведомления и фоновые звонки. Серверы Nyx снова смогут видеть, что эти контакты принадлежат одному аккаунту. Whistle остаются как есть.",
+      "ru": "Новые контакты будут использовать обычный режим. Ваши чаты возвращаются на основной аккаунт по одному, пока Nyx открыт, и снова получают уведомления и фоновые звонки. Серверы Nyx снова смогут видеть, что эти контакты принадлежат одному аккаунту. Обращения остаются как есть.",
       "sr-Latn": "Novi kontakti koristiće običan režim. Vaši razgovori se vraćaju na glavni nalog jedan po jedan dok je Nyx otvoren i ponovo dobijaju obaveštenja i pozive u pozadini. Nyx serveri će ponovo moći da vide da ovi kontakti pripadaju jednom nalogu. Whistle ostaju kakvi jesu.",
       "zh-Hans": "新联系人将使用普通模式。你的聊天会在 Nyx 保持打开时逐个移回主账户，并重新获得通知和后台通话。Nyx 服务器将再次能够看到这些联系人属于同一个账户。Whistle 保持不变。"
     }
@@ -822,7 +822,7 @@
       "ja": "通報を読み込めませんでした",
       "ko": "신고를 불러올 수 없습니다",
       "pt": "Não foi possível carregar as denúncias",
-      "ru": "Не удалось загрузить сообщения",
+      "ru": "Не удалось загрузить обращения",
       "sr-Latn": "Prijave nisu mogle da se učitaju",
       "zh-Hans": "无法加载举报"
     }
