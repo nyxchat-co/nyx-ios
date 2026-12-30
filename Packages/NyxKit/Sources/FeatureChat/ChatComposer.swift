@@ -132,6 +132,10 @@ struct ChatComposer: View {
 
   var body: some View {
     let enabled = state.canSendMessage
+    // A view-once message has no caption and one item, and a text already in the field can still be
+    // taken out. An edit writes a text only, whatever the composer holds to send
+    let holdsViewOnce = state.viewOnce && !state.isEditing
+    let takesText = enabled && !(holdsViewOnce && state.messageInput.isEmpty)
     // Edit mode writes a text only: what the composer holds to send waits for it to end
     let hasAttachments =
       !state.isEditing && (state.hasPendingAttachments || state.pendingVoiceNote != nil)
@@ -206,7 +210,7 @@ struct ChatComposer: View {
           onVoiceSeek: actions.onVoiceDraftSeek,
           onVoiceSpeedCycle: actions.onVoiceSpeedCycle,
           offersSendAsFile: state.offersSendAsFile,
-          viewOnceOffered: state.viewOnceOffered, viewOnce: state.viewOnce,
+          viewOnceOffered: state.showsViewOnce, viewOnce: state.viewOnce,
           onViewOnceChange: actions.onViewOnceChange,
           warning: state.showsVoiceWarning ? L10n.string(.attachmentWhistleWarningVoice) : nil,
           surface: { chip, shape in
@@ -260,7 +264,7 @@ struct ChatComposer: View {
 
           if showsAttach && !isRecording {
             AttachButton(
-              enabled: enabled && state.attachAvailability == .available,
+              enabled: enabled && !holdsViewOnce && state.attachAvailability == .available,
               onClick: actions.onAttachClick, busy: state.isAddingAttachments)
           }
 
@@ -273,12 +277,12 @@ struct ChatComposer: View {
               style: Self.fieldStyle.scaled(by: textScale),
               disablesAutocorrection: ComposerKeyboard.disablesAutocorrection(
                 asksIncognito: asksIncognito),
-              isEnabled: enabled, onPasteImage: actions.onPasteAnimatedImage
+              isEnabled: takesText, onPasteImage: actions.onPasteAnimatedImage
             )
             .blocksThirdPartyKeyboards(asksIncognito)
             .background(PasteImageHook(onPaste: actions.onImagePaste))
             .background(FormatMenuHook())
-            .disabled(!enabled)
+            .disabled(!takesText)
             .focused(isFocused)
             .padding(.vertical, .ui(12))
             .frame(maxWidth: .infinity)

@@ -167,10 +167,11 @@ extension ChatViewModel {
   }
 
   /// The chip's remove button: the item leaves the selection, its "send as file" with it, a camera
-  /// frame leaves memory, a camera recording's file is deleted, and a pick's copy goes.
+  /// frame leaves memory, a camera recording's file is deleted, and a pick's copy goes. "View once"
+  /// goes off with the last item only.
   public func onRemoveAttachment(_ item: PendingAttachment) {
     state.pendingAttachments.removeAll { KotlinText.equals($0.sourceUri, item.sourceUri) }
-    state.viewOnce = false
+    if state.pendingAttachments.isEmpty { state.viewOnce = false }
     if item.isKeptByApp {
       discardCaptured(item)
     } else {
