@@ -20,8 +20,8 @@ import Foundation
 ///   proven participants for index 0, where it replaces the old key in place (the SDK keeps the
 ///   sender cryptor at index 0; receivers apply it at once), and switches its own encryption 250 ms
 ///   later. Leaves within 3 s share one rotation, deferred at most 10 s.
-/// - A participant whose key has not arrived is sent `need` again, 3 s after it appeared when it was
-///   here before us and 5 s when it joined, then every 5 s. A `need` proves its sender, and is
+/// - A participant whose key has not arrived is sent `need` again, 3 s after it appeared when it
+///   was here before us and 5 s when it joined, then every 5 s. A `need` proves its sender, and is
 ///   answered at most once per 5 s per asker: the one that proved it, by what the proof brings.
 /// - A proof that comes before the room reported its pid waits for that report; one of a pid that
 ///   left is never taken. A joiner proven that way is sent a `need` too, also when its key came
@@ -210,8 +210,8 @@ struct GroupCallKeyPlan: Sendable {
     peer.hasKey = peer.hasKey || proof.hasKey
   }
 
-  /// True when a message may be sealed for `peer` now: it is proven, or it and its member still have
-  /// blind sends left, of which this takes one.
+  /// True when a message may be sealed for `peer` now: it is proven, or it and its member still
+  /// have blind sends left, of which this takes one.
   private mutating func mayBlindSend(_ peer: inout Peer) -> Bool {
     if peer.proven { return true }
     guard let member = peer.member, peer.blindNeeds < Self.blindPerPid else { return false }
@@ -227,7 +227,8 @@ struct GroupCallKeyPlan: Sendable {
     peer.blindNeeds = 0
   }
 
-  /// Whether `pid` may be sent a `need` on a new connection, where what it cost before is forgotten.
+  /// Whether `pid` may be sent a `need` on a new connection, where what it
+  /// cost before is forgotten.
   private mutating func mayAskAnew(_ pid: String, now: Int64) -> Bool {
     guard var peer = peers[pid] else { return false }
     if !peer.proven {

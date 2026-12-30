@@ -10,8 +10,8 @@ public struct CallPeer: Sendable, Hashable {
   public let ourDid: String
   /// The peer's DID: `next` of a relay, `from` of what we receive.
   public let peerDid: String
-  /// The name the user knows the contact by, for the screens: the nickname, else the one the contact
-  /// chose. Never on the wire.
+  /// The name the user knows the contact by, for the screens: the nickname, else the one the
+  /// contact chose. Never on the wire.
   public let displayName: String
   /// The picture the contact set, nil when there is none.
   public let picture: AttachmentImageRef?
@@ -268,7 +268,6 @@ public protocol CallsFacade: Sendable {
   func decline() async
   /// The PIN of the call's own step was accepted.
   func pinEntered() async
-  func declineBusy() async
   func hangUp() async
   /// Ends the call, ringing or live, that is with `conversationID`; nothing otherwise.
   func endCall(withConversation conversationID: String) async

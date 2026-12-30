@@ -64,8 +64,8 @@ public struct CallSignal: Sendable, Hashable {
     case renegotiate(rev: Int64, reason: RenegotiateReason, media: Set<CallMedia>, sdp: String)
     /// Either direction.
     case end(EndReason)
-    /// Either direction: the sender started or stopped sharing its screen over its video. It carries
-    /// no description, so the receiver only changes how it draws the picture.
+    /// Either direction: the sender started or stopped sharing its screen over its video. It
+    /// carries no description, so the receiver only changes how it draws the picture.
     case screenShare(sharing: Bool)
     /// Reserved: v1 never sends it and accepts it.
     case ringing

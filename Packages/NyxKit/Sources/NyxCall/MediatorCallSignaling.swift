@@ -39,10 +39,10 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private let log = NyxLog(.websocket)
 
   /// `funding` pays for the `ring` mark of a callee that has none (`payment_required`); without
-  /// it the ring fails as a call that needs a subscription. Where payments are enforced the caller's
-  /// own DID gets an `in` mark before an offer, so the callee's answers reach it. A signal from a
-  /// mailbox DID is packed by `mailboxPacker` and sent on `mailboxControl` once `bringUpMailbox` has
-  /// the link up: an idle mailbox link is closed.
+  /// it the ring fails as a call that needs a subscription. Where payments are enforced the
+  /// caller's own DID gets an `in` mark before an offer, so the callee's answers reach it. A signal
+  /// from a mailbox DID is packed by `mailboxPacker` and sent on `mailboxControl` once
+  /// `bringUpMailbox` has the link up: an idle mailbox link is closed.
   public init(
     client: MediatorControlClient, packer: any MediatorFramePacking,
     ringAuthority: any CallRingAuthority,

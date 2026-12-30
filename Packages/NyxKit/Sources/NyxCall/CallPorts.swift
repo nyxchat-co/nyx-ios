@@ -86,9 +86,9 @@ public protocol CallMediaEngine: Sendable {
   /// False when the engine refused the new servers.
   func updateTurnServers(_ grant: IceServersGrant) async -> Bool
 
-  /// The `getStats` guard of the calls protocol: the selected local candidate is `relay` with a
-  /// relay protocol, and the remote one is `relay` or a `prflx` that matches a signalled relay
-  /// address.
+  /// The `getStats` guard (`docs/protocols/calls.md`, "Media"): the selected local candidate is
+  /// `relay` with a relay protocol, and the remote one is `relay` or a `prflx` that matches a
+  /// signalled relay address.
   func relayGuardPasses() async -> Bool
 
   func setMuted(_ muted: Bool) async
@@ -207,8 +207,8 @@ public protocol CallEnvironment: Sendable {
   /// Posts or withdraws the one silent "Incoming call" notice of a muted chat's call: passive, no
   /// sound, no name.
   func showSilentIncoming(_ shown: Bool) async
-  /// Posts or withdraws the generic "Open Nyx to confirm this call" notice of an answer held for the
-  /// IP warning of a mailbox call.
+  /// Posts or withdraws the generic "Open Nyx to confirm this call" notice of an answer held for
+  /// the IP warning of a mailbox call.
   func showConfirmNeeded(_ shown: Bool) async
   /// The ring `id` a push woke is over.
   func ringFinished(id: String) async

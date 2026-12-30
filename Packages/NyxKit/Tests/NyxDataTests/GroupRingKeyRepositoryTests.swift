@@ -8,8 +8,8 @@ import Testing
 
 @testable import NyxData
 
-/// The ring keys members hand us, and the chats whose ring changes (`docs/protocols/group-calls.md`,
-/// "Ring wake").
+/// The ring keys members hand us, and the chats whose ring changes
+/// (`docs/protocols/group-calls.md`, "Ring wake").
 @Suite(.timeLimit(.minutes(1)))
 struct GroupRingKeyRepositoryTests {
   static let now: Int64 = 1_700_000_000_000

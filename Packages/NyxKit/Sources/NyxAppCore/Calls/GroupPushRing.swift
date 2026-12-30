@@ -20,12 +20,12 @@ final class GroupRingClaims: Sendable {
 /// "Ring wake"). PushKit made the phone report a generic call before the app could read anything,
 /// and the one-to-one controller rings it. A `gcall-ring` off the call lane takes that call over,
 /// waits for the call's start (`start(of:sentAt:)`), then rings it as "Group call" or ends it at
-/// once (`GroupPushRingVerdict`). An Answer before or during that wait is carried out after it, with
-/// what the person said to the IP question that `GroupCallAnswer` asks meanwhile, and they are told
-/// when the call cannot be joined; a Decline or the app's lock ends the wait. Answer hands
-/// the system call to `GroupCallAnswer`, which joins under it, and Decline only stops this phone;
-/// the ring stops on the call's end, when the room is found empty (`GroupCallRingWatch`), when the
-/// app locks, and once the ring is 45 s old. A park of the session is no lock: the ring holds the
+/// once (`GroupPushRingVerdict`). An Answer before or during that wait is carried out after it,
+/// with what the person said to the IP question that `GroupCallAnswer` asks meanwhile, and they are
+/// told when the call cannot be joined; a Decline or the app's lock ends the wait. Answer hands the
+/// system call to `GroupCallAnswer`, which joins under it, and Decline only stops this phone; the
+/// ring stops on the call's end, when the room is found empty (`GroupCallRingWatch`), when the app
+/// locks, and once the ring is 45 s old. A park of the session is no lock: the ring holds the
 /// session open and goes on. A call the person answered while the app was locked is handed over as
 /// soon as the start is read, however long the PIN took.
 actor GroupPushRing {
@@ -102,8 +102,8 @@ actor GroupPushRing {
   /// Whether what comes of the ring of `callId` is still being decided here.
   func isTaking(_ callId: String) -> Bool { taking.contains(callId) }
 
-  /// Rings `delivery`'s call on the generic ring, if one is on. One ring at a time: while another is
-  /// waited for or rings, a second generic ring stays the controller's, which ends it.
+  /// Rings `delivery`'s call on the generic ring, if one is on. One ring at a time: while another
+  /// is waited for or rings, a second generic ring stays the controller's, which ends it.
   func received(_ delivery: GroupRingDelivery) async {
     guard pending == nil, ringing == nil, !isTakingRing else { return }
     // Before the controller lets go of the generic ring, so no moment in between looks idle
@@ -200,7 +200,8 @@ actor GroupPushRing {
     }
   }
 
-  /// Gives the ring of `callId` to a join made in the chat, which ends its system call from then on.
+  /// Gives the ring of `callId` to a join made in the chat, which
+  /// ends its system call from then on.
   func take(_ callId: String) async -> UUID? {
     guard let ringing, ringing.call.callId == callId else { return nil }
     stop()

@@ -3,9 +3,9 @@ import Foundation
 /// The caller's side of a group call's ring wake (`docs/protocols/group-calls.md`, "Ring wake"):
 /// once a member's `gcall-start` was taken by the mediator, that member's DID is rung, in a group
 /// of at most `GroupCallLimits.ringMaxMembers`, for a start queued at most
-/// `GroupCallLimits.ringMaxAgeMs` ago and a call still live here, never on a device of our own, only
-/// with a ring key the member handed us, and only for what is left of the 45 s. A call that ends
-/// while its rings last cancels them, again and again while no answer comes.
+/// `GroupCallLimits.ringMaxAgeMs` ago and a call still live here, never on a device of our own,
+/// only with a ring key the member handed us, and only for what is left of the 45 s. A call that
+/// ends while its rings last cancels them, again and again while no answer comes.
 ///
 /// Each ring and each cancel leaves after a wait of its own, so the members' phones are not woken
 /// at one moment, which would show the push service that they belong together.
@@ -39,7 +39,8 @@ public actor GroupStartRinger {
     /// Whether a call of the group other than `callId`, still open, reached this phone at `sinceMs`
     /// or later.
     let laterCall: @Sendable (_ groupId: String, _ callId: String, _ sinceMs: Int64) async -> Bool
-    /// Sends the cancel of a ring, and tells whether the mediator answered it, with whatever answer.
+    /// Sends the cancel of a ring, and tells whether the mediator answered
+    /// it, with whatever answer.
     let cancel: @Sendable (Ring) async -> Bool
     let nowMs: @Sendable () -> Int64
     let spreadMs: @Sendable () -> Int64

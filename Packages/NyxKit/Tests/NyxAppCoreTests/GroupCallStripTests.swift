@@ -62,7 +62,7 @@ struct GroupCallRequestTests {
     arguments: [true, false])
   func answeredCallIsJoined(answered: Bool) async throws {
     let harness = try ContainerHarness()
-    let now = GroupCallStrip.unansweredMs + 5_000
+    let now = GroupCallLimits.stripUnansweredMs + 5_000
     let service = GroupCallsService(
       manager: harness.container.groupCallManager,
       store: { StubGroupCalls(calls: [GroupCallStripTests.call("c")]) }, offered: { true },
@@ -269,9 +269,9 @@ struct GroupCallStripTests {
     arguments: [
       (GroupCallPeek(count: 2), Int64(600_000), true),
       (GroupCallPeek(count: 0), Int64(5_000), true),
-      (GroupCallPeek(count: 0), GroupCallStrip.graceMs + 5_000, false),
+      (GroupCallPeek(count: 0), GroupCallLimits.stripGraceMs + 5_000, false),
       (GroupCallPeek(count: nil), Int64(30_000), true),
-      (GroupCallPeek(count: nil), GroupCallStrip.unansweredMs + 5_000, false),
+      (GroupCallPeek(count: nil), GroupCallLimits.stripUnansweredMs + 5_000, false),
     ])
   func joinsInstead(answer: GroupCallPeek, age: Int64, joins: Bool) {
     #expect(GroupCallStrip.joinsInstead(Self.call("c"), answer: answer, nowMs: age) == joins)
@@ -308,8 +308,8 @@ struct GroupCallStripTests {
       (Int64(60_000), GroupCallPeek(count: nil), true, true),
       (60_000, GroupCallPeek(count: 0), false, false),
       (60_000, GroupCallPeek(count: 2), true, true),
-      (GroupCallManager.rejoinWindowMs, GroupCallPeek(count: nil), false, false),
-      (GroupCallManager.rejoinWindowMs, GroupCallPeek(count: 2), true, true),
+      (GroupCallLimits.rejoinWindowMs, GroupCallPeek(count: nil), false, false),
+      (GroupCallLimits.rejoinWindowMs, GroupCallPeek(count: 2), true, true),
       (-1, GroupCallPeek(count: nil), false, false),
       (-1, GroupCallPeek(count: 0), false, false),
     ])

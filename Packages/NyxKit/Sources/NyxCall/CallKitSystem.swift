@@ -55,8 +55,8 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
       object: nil)
   }
 
-  /// What the system shows of a call: the generic handle, and `name`, which is "Nyx" or, for a group
-  /// call, the "Group call" wording; never who calls or which group, as on Android.
+  /// What the system shows of a call: the generic handle, and `name`, which is "Nyx" or, for a
+  /// group call, the "Group call" wording; never who calls or which group, as on Android.
   static func update(hasVideo: Bool, name: String = "Nyx") -> CXCallUpdate {
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: "Nyx")
@@ -74,8 +74,8 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     if hasVideo { routeToLoudspeaker(uuid) }
   }
 
-  /// The system unlocks the phone and opens the app after the Answer of a video call only. It starts
-  /// no camera, which the wording says.
+  /// The system unlocks the phone and opens the app after the Answer of a video call only. It
+  /// starts no camera, which the wording says.
   private var openingUpdate: CXCallUpdate { Self.update(hasVideo: true, name: openingRingName()) }
 
   public func reportIncomingOpeningApp(uuid: UUID) async throws {
@@ -94,8 +94,8 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   }
 
   /// A call PushKit reported before anything was known that turned out to be a group call's ring:
-  /// it goes on as `name`, on the loudspeaker, whether it still rings or was answered meanwhile. One
-  /// that is over changes nothing: the next call starts on its own route.
+  /// it goes on as `name`, on the loudspeaker, whether it still rings or was answered meanwhile.
+  /// One that is over changes nothing: the next call starts on its own route.
   public func reportGroupRing(uuid: UUID, updatedTo name: String, hasVideo: Bool) {
     guard isOn(uuid: uuid) else { return }
     routeToLoudspeaker(uuid)

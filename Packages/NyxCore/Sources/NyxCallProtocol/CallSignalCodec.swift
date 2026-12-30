@@ -23,7 +23,7 @@ public enum CallSignalCodec {
 
   /// Why a signal could not be encoded.
   public enum EncodeError: Error, Sendable, Equatable {
-    /// The signal breaks a limit of the calls protocol: `sdp`, the candidates, or the inner
+    /// The signal breaks a limit of `docs/protocols/calls.md`: `sdp`, the candidates, or the inner
     /// message's size.
     case overLimit
     /// The body is one the receiver's reading of the protocol would drop.

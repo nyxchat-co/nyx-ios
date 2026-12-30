@@ -59,6 +59,35 @@ public enum GroupCallLimits {
   /// How long after the end of a call the session stays open for what is left of it at most: the
   /// room is left, and the end is stored and sent once.
   public static let endHoldMs: Int64 = 5_000
+  /// A start or a join that has no room by then is given up.
+  public static let joinWindowMs: Int64 = 30_000
+  /// How long one request for a place in the room, or a peek nobody waits for, may take.
+  public static let joinRequestMs: Int64 = 10_000
+  /// The waits before each new try of a join, the last one for all that follow.
+  public static let joinRetryMs: [Int64] = [1_000, 2_000, 3_000]
+  /// How long a peek somebody waits for may take.
+  public static let peekRequestMs: Int64 = 3_000
+  /// A start read this long after it was received may be of a call that is over, so its room is
+  /// peeked once before it rings.
+  public static let ringPeekAfterMs: Int64 = 2_000
+  /// How long the ring waits for that one peek, which is less than the request itself may take.
+  public static let ringPeekWaitMs: Int64 = 1_500
+  /// How long after its start a call may have an empty room only because its starter has not
+  /// connected yet: the strip does not hide by such an answer.
+  public static let stripGraceMs: Int64 = 15_000
+  /// How long a strip shows with no answer about its room, since the start or since the last answer
+  /// that found somebody there.
+  public static let stripUnansweredMs: Int64 = 120_000
+  /// A call we leave with others still in it is taken as live this long after, so the strip and a
+  /// start offer to join it again although the mediator cannot be asked. Leaving counts as an
+  /// answer that found somebody there.
+  public static let rejoinWindowMs = stripUnansweredMs
+  /// A call we started this recently, with nobody else in it yet, gives way to a start of the same
+  /// group with a lower id. It is as young as one whose starter may not be in its room.
+  public static let yieldWindowMs = stripGraceMs
+  /// How long the room of such a start that was empty or gave no answer is left before
+  /// it is asked again.
+  public static let askAgainMs: Int64 = 4_000
   /// The room's size at the SFU.
   public static let maxParticipants = 50
 }

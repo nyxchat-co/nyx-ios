@@ -6,9 +6,9 @@ import NyxProtocol
 /// The ring wake of a group call (`docs/protocols/group-calls.md`, "Ring wake"): once a member's
 /// `gcall-start` is taken, the starter sends that DID a `call-relay` with `wake: ring`, whose inner
 /// message is a `gcall-ring` naming the call. A phone whose app sleeps is woken by a VoIP push, as
-/// for a one-to-one ring. A call that ends while its ring lasts sends a `gcall-end` the same way with
-/// `wake: cancel`, which the mediator turns into an ordinary message push, and only while the ring
-/// is unread.
+/// for a one-to-one ring. A call that ends while its ring lasts sends a `gcall-end` the same way
+/// with `wake: cancel`, which the mediator turns into an ordinary message push, and only while the
+/// ring is unread.
 ///
 /// The token comes from the ring key the rung DID made and handed to the current members
 /// (`GroupRingKeyBody`), so a member that left or was removed holds no key that still rings.

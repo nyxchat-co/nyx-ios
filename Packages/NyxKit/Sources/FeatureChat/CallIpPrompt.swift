@@ -2,8 +2,8 @@ import NyxCallProtocol
 import NyxDomain
 import Observation
 
-/// A call tapped whose media leaves Tor, waiting for the person to accept, for this call only, that it
-/// shows their IP address to the Nyx call server.
+/// A call tapped whose media leaves Tor, waiting for the person to accept, for this call only, that
+/// it shows their IP address to the Nyx call server.
 @MainActor
 @Observable
 public final class CallIpPrompt {

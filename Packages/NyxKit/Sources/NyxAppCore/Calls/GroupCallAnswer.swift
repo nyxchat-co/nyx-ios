@@ -24,9 +24,10 @@ struct AnsweredGroupRing: Sendable, Equatable {
 /// that ring's until then. Once the call is read, an answer without the person's word is held for
 /// `holdMs`, with the call up on the system so that its pill opens the
 /// app, and with the "Open Nyx to confirm this call" notice when the app is not in front. Nothing
-/// reaches the join route or the media node meanwhile, and the consent is for this call only. Behind
-/// another app or a locked screen iOS runs the process for less than that, some 30 s: the answer is
-/// given up when that time is over, or a suspended process would leave the system call up.
+/// reaches the join route or the media node meanwhile, and the consent is for this call only.
+/// Behind another app or a locked screen iOS runs the process for less than that, some 30 s: the
+/// answer is given up when that time is over, or a suspended process would leave
+/// the system call up.
 ///
 /// It lives in the container and not in a view, since an Answer can come with no scene connected.
 actor GroupCallAnswer {
@@ -193,13 +194,14 @@ actor GroupCallAnswer {
     await showIfConfirmNeeded()
   }
 
-  /// The person turned the IP question down, it stayed unanswered, or the app locked.
-  func cancel() async {
+  /// The person turned the IP question down, it stayed unanswered, or the app locked. With
+  /// `isSystemOver` the system call has ended already.
+  func cancel(isSystemOver: Bool = false) async {
     guard let held = current, held.stage == .held else { return }
     release()
     current = nil
     givenUp[held.callId] = ports.nowMs()
-    if let system = held.system { await ports.end(system, .unanswered) }
+    if !isSystemOver, let system = held.system { await ports.end(system, .unanswered) }
     // Not before the end is out: the process may sleep from here on
     await endBackgroundTime()
   }
@@ -227,20 +229,17 @@ actor GroupCallAnswer {
     if isWaiting {
       await waitIsOver(system: uuid)
     } else if answer.stage == .held {
-      release()
-      current = nil
-      givenUp[answer.callId] = ports.nowMs()
-      await endBackgroundTime()
+      await cancel(isSystemOver: true)
     } else {
       current?.isOver = true
     }
   }
 
   /// When this device last had an answer to `callId` that was not joined, for
-  /// `GroupCallManager.rejoinWindowMs`: like a call it left, that one is joined and never doubled.
+  /// `GroupCallLimits.rejoinWindowMs`: like a call it left, that one is joined and never doubled.
   func answeredAt(callId: String) -> Int64? {
     if current?.callId == callId { return ports.nowMs() }
-    guard let at = givenUp[callId], ports.nowMs() - at < GroupCallManager.rejoinWindowMs else {
+    guard let at = givenUp[callId], ports.nowMs() - at < GroupCallLimits.rejoinWindowMs else {
       return nil
     }
     return at

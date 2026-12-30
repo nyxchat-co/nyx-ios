@@ -117,11 +117,11 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
-  /// Takes the key of the member DID `did` in `groupId` when `n` is greater than the stored one. With
-  /// its first key the DID is owed ours again, as an app too old to have a key of its own dropped the
-  /// one it was sent. That is a `sent_n` of 0, which no key has: the row still says that the DID may
-  /// hold ours, so ours is made anew when it leaves meanwhile. A later key is answered with nothing:
-  /// the answer would tell the member that this phone is on.
+  /// Takes the key of the member DID `did` in `groupId` when `n` is greater than the stored one.
+  /// With its first key the DID is owed ours again, as an app too old to have a key of its own
+  /// dropped the one it was sent. That is a `sent_n` of 0, which no key has: the row still says
+  /// that the DID may hold ours, so ours is made anew when it leaves meanwhile. A later key is
+  /// answered with nothing: the answer would tell the member that this phone is on.
   ///
   /// - Returns: whether it was taken.
   public func acceptPeerKey(groupId: String, did: String, key: Data, n: Int64) async throws -> Bool

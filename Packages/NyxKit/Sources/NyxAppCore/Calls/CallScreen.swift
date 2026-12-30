@@ -31,7 +31,8 @@ public final class CallScreenModel {
   private(set) var hideTask: Task<Void, Never>?
   /// The user declined with this screen's own button, so the ended screen is the answer to the tap.
   private var declinedHere = false
-  /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
+  /// The ended call stays off the screen: a further update of the same ended state must
+  /// not bring it up.
   private var endedUnseen = false
   /// The incoming ring has not shown yet, as the app was off screen; `ringTask` shows it.
   private var ringUnseen = false
@@ -51,8 +52,8 @@ public final class CallScreenModel {
   private let isLocked: @MainActor () -> Bool
   /// The wait before an ended call goes from the screen.
   private let endedShown: @MainActor () async -> Void
-  /// The ended screen went, and the person came to the call in this chat from outside the app, which
-  /// is in front or locked.
+  /// The ended screen went, and the person came to the call in this chat from outside the app,
+  /// which is in front or locked.
   private let onReturn: @MainActor (_ conversationID: String) -> Void
 
   public init(

@@ -20,8 +20,8 @@ import os
 
 /// A group ring that wakes a closed app, through the app's own container: the app delegate's start
 /// with no scene, the reported call answered before the PIN, and a mediator that delivers the ring
-/// on the call lane ahead of a queue whose last message is the start. The socket, Navia's unpack and
-/// the join are the test's; the inbound pipeline, its handlers and the database are the app's.
+/// on the call lane ahead of a queue whose last message is the start. The socket, Navia's unpack
+/// and the join are the test's; the inbound pipeline, its handlers and the database are the app's.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct ClosedAppGroupRingTests {
@@ -273,7 +273,8 @@ struct ClosedAppGroupRingTests {
     try await harness.container.authenticationStateManager.onLoginSuccess()
   }
 
-  /// What the VoIP push does once CallKit shows its call, and CallKit's Answer on it, before the PIN.
+  /// What the VoIP push does once CallKit shows its call, and CallKit's Answer on
+  /// it, before the PIN.
   private func answeredRing(_ uuid: UUID, in container: AppContainer) async throws {
     let controller = container.callController
     #expect(await container.pushRang(uuid: uuid, ageMs: 1_000, id: nil))

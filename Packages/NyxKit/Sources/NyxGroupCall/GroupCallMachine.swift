@@ -28,6 +28,9 @@ struct GroupCallMachine: Sendable {
     case hangUp
     case setMuted(Bool)
     case setCamera(Bool)
+    /// The call is left for another that takes its place under the same system call: it ends as
+    /// one whose room is gone, while `shown` reads as connecting.
+    case handOver
   }
 
   enum Effect: Sendable, Equatable {
@@ -41,6 +44,10 @@ struct GroupCallMachine: Sendable {
   }
 
   private(set) var state: GroupCallState
+  /// What the screen shows between this call and the one that takes its place: connecting, with
+  /// the mute and the camera for the call to come.
+  private(set) var handover: GroupCallState?
+  var shown: GroupCallState { handover ?? state }
   private var members: [String: Member]
   private var proven: [String: String] = [:]
   private var peers: [GroupCallPeerSnapshot] = []
@@ -92,6 +99,9 @@ struct GroupCallMachine: Sendable {
     case (.joining, .setMuted(let muted)):
       state.controls.muted = muted
       return []
+    case (.joining, .setCamera(let on)):
+      state.controls.camera = on
+      return []
     case (.active, .setMuted(let muted)), (.reconnecting, .setMuted(let muted)):
       state.controls.muted = muted
       return [.setMicrophone(!muted)]
@@ -106,6 +116,17 @@ struct GroupCallMachine: Sendable {
       return finish(failure: failed ? .connectionLost : nil, disconnect: false)
     case (.joining, .hangUp), (.active, .hangUp), (.reconnecting, .hangUp):
       return finish(failure: nil)
+    case (.active, .handOver):
+      var connecting = state
+      connecting.phase = .joining
+      handover = connecting
+      return finish(failure: .gone)
+    case (.ended, .setMuted(let muted)):
+      handover?.controls.muted = muted
+      return []
+    case (.ended, .setCamera(let on)):
+      handover?.controls.camera = on
+      return []
     default:
       return []
     }

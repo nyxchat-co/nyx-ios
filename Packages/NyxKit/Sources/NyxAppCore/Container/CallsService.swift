@@ -188,7 +188,6 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   public func answer(media: Set<CallMedia>) async { await controller.handle(.accept(media: media)) }
   public func decline() async { await controller.handle(.decline) }
   public func pinEntered() async { await controller.handle(.pinSucceeded) }
-  public func declineBusy() async { await controller.handle(.declineBusy) }
   public func hangUp() async { await controller.handle(.hangUp) }
 
   public func endCall(withConversation conversationID: String) async {
@@ -293,8 +292,8 @@ struct AppCallEnvironment: CallEnvironment {
     try? await UNUserNotificationCenter.current().add(Self.missedCall(titled: missedTitle()))
   }
 
-  /// The notice of the kind a cancel wake posts too, so one takes the other's place and both lead to
-  /// the Calls tab. Generic like a message notification: no name, whoever calls and whatever the
+  /// The notice of the kind a cancel wake posts too, so one takes the other's place and both lead
+  /// to the Calls tab. Generic like a message notification: no name, whoever calls and whatever the
   /// lock state, as a hidden contact's name must not reach the lock screen.
   static func missedCall(titled title: String) -> UNNotificationRequest {
     let content = UNMutableNotificationContent()

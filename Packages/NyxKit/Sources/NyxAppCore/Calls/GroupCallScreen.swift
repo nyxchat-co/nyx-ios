@@ -44,7 +44,8 @@ public final class GroupCallScreenModel {
   /// The ended screen of a call in this group went, and the person came to it from outside the app.
   private let onReturn: @MainActor (_ groupId: String) -> Void
   private(set) var hideTask: Task<Void, Never>?
-  /// The ended call stays off the screen: a further update of the same ended state must not bring it up.
+  /// The ended call stays off the screen: a further update of the same ended state must
+  /// not bring it up.
   private var endedUnseen = false
   private var titleFor: String?
   private var connectedFor: String?

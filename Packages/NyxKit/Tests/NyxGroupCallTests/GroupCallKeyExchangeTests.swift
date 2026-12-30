@@ -3,8 +3,8 @@ import Testing
 @testable import NyxGroupCall
 
 /// The first contact of the participants of a call, each with a plan of its own, over a channel
-/// that takes `hop` for each message (`docs/protocols/group-calls.md`, "Keys"). The Android app runs
-/// the same rows. In every row each key of a plan of today goes only to those who had proved
+/// that takes `hop` for each message (`docs/protocols/group-calls.md`, "Keys"). The Android app
+/// runs the same rows. In every row each key of a plan of today goes only to those who had proved
 /// themselves to it by then.
 @Suite struct GroupCallKeyExchangeTests {
   /// One message through the SFU.
@@ -200,8 +200,8 @@ import Testing
     #expect(b.isHearing(a))
   }
 
-  /// Two people on 1.0 are left out, and with a message lost all who listen on 1.0: it forgets a key
-  /// that fails within 5 s of its last `need`, whoever sent it.
+  /// Two people on 1.0 are left out, and with a message lost all who listen on 1.0: it forgets a
+  /// key that fails within 5 s of its last `need`, whoever sent it.
   @Test(
     "in a random call of three to five people who come, leave and return nobody is without a key at the end",
     arguments: [Exchange.App.today, .iOS10, .android10], 0..<20)
@@ -423,9 +423,9 @@ final class Exchange {
   var reportsFailures = false
 
   /// `new` connects: it finds those in the room as present, in the order they came, and each of
-  /// them sees it join, at once or `seenAfter` later. One that is `crossing` with it connected at the
-  /// same moment, and each sees the other join. Our own old seat belongs to nobody on our roster, so
-  /// no plan hears of it.
+  /// them sees it join, at once or `seenAfter` later. One that is `crossing` with it connected at
+  /// the same moment, and each sees the other join. Our own old seat belongs to nobody on our
+  /// roster, so no plan hears of it.
   func enter(_ new: Party, crossing: Party? = nil, seenAfter: Int64 = 0) {
     new.enteredAt = now
     for there in parties where there.member != new.member {
@@ -580,8 +580,9 @@ struct SeededDice: RandomNumberGenerator {
   }
 }
 
-/// A call played from a seed: three to five people, some on `old`, who come at any moment, may leave
-/// and may return under a new pid, over a room with uneven delays that reports each of them late.
+/// A call played from a seed: three to five people, some on `old`, who come at any moment, may
+/// leave and may return under a new pid, over a room with uneven delays that reports
+/// each of them late.
 private final class RandomCall {
   let room = Exchange()
   private let dice: Dice

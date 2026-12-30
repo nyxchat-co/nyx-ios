@@ -1,5 +1,4 @@
 import Foundation
-import NyxCallProtocol
 import NyxData
 import NyxDomain
 import NyxGroupCall
@@ -13,7 +12,8 @@ public struct GroupCallRingSystem: Sendable {
     case ended(UUID)
   }
 
-  /// Rings `uuid` as an incoming call; false when the system refused it (Do Not Disturb among others).
+  /// Rings `uuid` as an incoming call; false when the system refused it
+  /// (Do Not Disturb among others).
   let report: @Sendable (UUID, Bool) async -> Bool
   /// Answers `uuid` on the system for a person who joined in the app.
   let answer: @Sendable (UUID) async -> Void
@@ -42,11 +42,12 @@ public struct GroupCallRingSystem: Sendable {
   }
 }
 
-/// When a ringing call asks the room whether anybody is still in it (`docs/protocols/group-calls.md`,
-/// "Who is notified"). The first peek comes 4 to 6 s after the ring starts and then one every 4 to
-/// 6 s; an empty room takes the ring down, and so does one the mediator does not know when asked
-/// twice in a row. Any other answer that is not a count keeps it, waiting at least as long as the
-/// server asked. The 45 s the ring lasts anyway is the model's, not the watch's.
+/// When a ringing call asks the room whether anybody is still in it
+/// (`docs/protocols/group-calls.md`, "Who is notified"). The first peek comes 4 to 6 s after the
+/// ring starts and then one every 4 to 6 s; an empty room takes the ring down, and so does one the
+/// mediator does not know when asked twice in a row. Any other answer that is not a count keeps it,
+/// waiting at least as long as the server asked. The 45 s the ring lasts anyway is the
+/// model's, not the watch's.
 struct GroupCallRingWatch {
   enum Step: Equatable {
     case stop
@@ -63,7 +64,7 @@ struct GroupCallRingWatch {
 
   /// Whether a start waited in the queue, so its room is peeked once before it rings.
   static func isLate(receivedAt: Int64, now: Int64) -> Bool {
-    now - receivedAt >= CallConstants.offerHoldMinAgeMs
+    now - receivedAt >= GroupCallLimits.ringPeekAfterMs
   }
 
   mutating func next(after answer: GroupCallPeek, periodMs: Int64) -> Step {
@@ -94,13 +95,13 @@ struct GroupCallRingWatch {
   }
 }
 
-/// The ring of a group call (`docs/protocols/group-calls.md`, "Who is notified"): CallKit's incoming
-/// call and the in-app offer, in front of the app or behind it, for a group of at most 8 members,
-/// a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
-/// on. Decline only silences this phone; the ring stops when the call ends, when the
-/// room is found empty (`GroupCallRingWatch`), when the app locks or when this device joins it from
-/// the chat. A park of the session is no lock: the ring holds the session open for the rest of its
-/// 45 seconds. A call that a push already rang (`GroupPushRing`) never rings here again.
+/// The ring of a group call (`docs/protocols/group-calls.md`, "Who is notified"): CallKit's
+/// incoming call and the in-app offer, in front of the app or behind it, for a group of at most 8
+/// members, a call younger than 45 seconds, a chat that is not muted or hidden, and no other call
+/// on. Decline only silences this phone; the ring stops when the call ends, when the room is found
+/// empty (`GroupCallRingWatch`), when the app locks or when this device joins it from the chat. A
+/// park of the session is no lock: the ring holds the session open for the rest of its 45 seconds.
+/// A call that a push already rang (`GroupPushRing`) never rings here again.
 ///
 /// A call rings or notifies, never both: a start that does not ring here after all posts the chat's
 /// ordinary notification it came with, and a ring nobody answered leaves "Missed call".
@@ -274,7 +275,8 @@ public final class GroupCallRingModel {
   }
 
   /// Posts it unless a push's ring took the call. A start that found a call on waits `afterMs`
-  /// first: that call can be the push's generic ring for it, whose `gcall-ring` is still on its way.
+  /// first: that call can be the push's generic ring for it, whose `gcall-ring` is
+  /// still on its way.
   private func postUnlessPushRings(_ start: IncomingGroupCall, afterMs: Int64 = 0) {
     Task { [isTakenByPush] in
       try? await Task.sleep(for: .milliseconds(afterMs))
@@ -283,10 +285,10 @@ public final class GroupCallRingModel {
   }
 
   /// Whether one peek finds the room of `call` empty or unknown to the mediator; no answer within
-  /// `offerHoldMs` says nothing.
+  /// `GroupCallLimits.ringPeekWaitMs` says nothing.
   private func roomIsEmpty(_ call: GroupCall) async -> Bool {
     let answer = try? await withTimeoutOrNil(
-      .milliseconds(CallConstants.offerHoldMs), clock: ContinuousClock()
+      .milliseconds(GroupCallLimits.ringPeekWaitMs), clock: ContinuousClock()
     ) { [peek] in await peek(call) }
     return answer?.count == 0 || answer?.notFound == true
   }
@@ -383,7 +385,8 @@ public final class GroupCallRingModel {
   /// (`ipWarningCallId`) and goes on with `confirmIpWarning(of:)`.
   public func join() async { await handOver(asksSystem: true) }
 
-  /// Gives the ring of `callId` to a join made in the chat, which ends its system call from then on.
+  /// Gives the ring of `callId` to a join made in the chat, which
+  /// ends its system call from then on.
   func take(_ callId: String) -> UUID? {
     guard offer?.callId == callId else { return nil }
     // Forgotten before the offer goes, so the ring's end is not reported with it

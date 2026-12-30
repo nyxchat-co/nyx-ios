@@ -39,6 +39,16 @@ import Testing
     #expect(m.state.phase == .active)
   }
 
+  @Test func whatIsTurnedWhileConnectingIsWhatConnects() {
+    var m = machine()
+    _ = m.handle(.join(camera: true))
+    #expect(m.handle(.setCamera(false)).isEmpty)
+    #expect(m.handle(.setMuted(true)).isEmpty)
+    _ = m.handle(.grantReceived)
+
+    #expect(m.handle(.connected) == [.setMicrophone(false), .setCamera(false)])
+  }
+
   @Test func anotherTryAsksForAPlaceAndForgetsWhoWasInTheRoomOfTheLast() {
     var m = machine()
     _ = m.handle(.join(camera: false))
@@ -132,6 +142,19 @@ import Testing
     #expect(m.handle(.setMuted(true)) == [.setMicrophone(false)])
     #expect(m.handle(.setCamera(true)) == [.setCamera(true)])
     #expect(m.state.controls == GroupCallControls(muted: true, camera: true))
+  }
+
+  @Test func aCallHandedOverHasEndedButShowsAsConnectingAndKeepsWhatThePersonTurns() {
+    var m = active()
+
+    #expect(m.handle(.handOver) == [.disconnect, .reportEnded])
+    #expect(m.handle(.setMuted(true)).isEmpty)
+    #expect(m.handle(.setCamera(true)).isEmpty)
+
+    #expect(m.state.phase == .ended)
+    #expect(m.state.failure == .gone)
+    #expect(m.shown.phase == .joining)
+    #expect(m.shown.controls == GroupCallControls(muted: true, camera: true))
   }
 
   @Test func endingTable() {

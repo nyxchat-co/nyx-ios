@@ -707,7 +707,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         try await queue(.gcallRingKey, conversationId: groupId, recipient: recipient, now: now)
         try await store.markSent(groupId: groupId, did: recipient, n: plan.n)
       }
-      return plan.advertise
+      return plan.renewed
     }
   }
 
