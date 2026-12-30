@@ -146,6 +146,8 @@ struct GroupRingsPushTests {
 
     await push.received(delivery)
     #expect(record.sessionHolds.withLock { $0 } == 1)
+    // The watch takes the circuit in a task of its own, which may not have begun yet
+    await waitUntil { record.holds.withLock { $0 } == 1 }
     await push.systemEvent(.answer(Self.uuid))
 
     #expect(record.all == ["ring true", "clear", "answered true"])
@@ -535,6 +537,7 @@ struct GroupRingsPushTests {
     let record = Record()
     let push = ring(record: record)
     await push.received(delivery)
+    await waitUntil { record.holds.withLock { $0 } == 1 }
 
     #expect(await push.take("other") == nil)
     #expect(await push.take(Self.callId) == Self.uuid)
@@ -550,6 +553,7 @@ struct GroupRingsPushTests {
     let record = Record()
     let push = ring(record: record)
     await push.received(delivery)
+    await waitUntil { record.holds.withLock { $0 } == 1 }
 
     await push.appLocked()
 
