@@ -94,7 +94,9 @@ struct QrGenerateInviteShareTests {
   @Test("a screenshot with no code on screen marks nothing")
   func screenshotWithNoCodeMarksNothing() async {
     fixture.socket.connected = false
-    let viewModel = await fixture.appearedViewModel()
+    let viewModel = fixture.makeViewModel()
+    viewModel.onAppear()
+    #expect(await fixture.connectionWait.isWaiting())
 
     viewModel.onScreenshotTaken()
     await Task.yield()

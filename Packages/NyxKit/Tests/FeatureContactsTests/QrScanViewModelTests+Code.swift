@@ -116,16 +116,47 @@ extension QrScanViewModelTests {
     #expect(fixture.invites.calls.isEmpty)
   }
 
-  @Test("with the mediator down a code is not sent")
-  func codeWithoutInternet() async {
+  @Test(
+    "with the mediator down a code is not sent, and the sheet says which it is",
+    arguments: [
+      (NetworkStatus.noConnection, CodeEntryProblem.noInternet),
+      (NetworkStatus.connected, CodeEntryProblem.noConnection),
+    ])
+  func codeWithoutConnection(status: NetworkStatus, problem: CodeEntryProblem) async {
     let viewModel = await codeViewModel(taking: taken)
     fixture.socket.connected = false
-    #expect(await waitUntil { !viewModel.state.isWebSocketConnected })
+    fixture.connectionWait.network.setStatus(status)
 
     viewModel.onCodeSubmitted(Self.codeText, note: "")
+    await fixture.giveUpWaiting()
+    await fixture.settle(viewModel)
 
-    #expect(viewModel.state.codeEntry == CodeEntryState(problem: .noInternet))
-    #expect(fixture.invites.calls.isEmpty)
+    #expect(viewModel.state.codeEntry == CodeEntryState(problem: problem))
+    #expect(fixture.sentAuths.isEmpty)
+    #expect(fixture.sentInvites.isEmpty)
+  }
+
+  @Test(
+    "a typed code waits for the socket, and closing the sheet or the screen ends the wait",
+    arguments: [true, false])
+  func closingEndsTheWait(sheet: Bool) async {
+    let viewModel = await codeViewModel(taking: taken)
+    fixture.socket.connected = false
+    viewModel.onCodeSubmitted(Self.codeText, note: "")
+    #expect(await fixture.connectionWait.isWaiting())
+    #expect(viewModel.state.codeEntry.isConnecting)
+
+    if sheet {
+      viewModel.onCodeEntryDismissed()
+    } else {
+      viewModel.onScanScreenClosed()
+    }
+    await fixture.settle(viewModel)
+    fixture.socket.connected = true
+
+    #expect(viewModel.state.codeEntry == CodeEntryState())
+    #expect(fixture.sentAuths.isEmpty)
+    #expect(fixture.sentInvites.isEmpty)
   }
 
   @Test("a retry after the mediator was unavailable takes with the same claim from the same DID")

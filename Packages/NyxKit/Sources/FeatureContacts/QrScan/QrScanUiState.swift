@@ -51,8 +51,10 @@ public enum QrScanError: String, Sendable, Hashable, CaseIterable {
   case didGenerationFailed = "DID_GENERATION_FAILED"
   /// DID generation answered with a state it never should.
   case unexpectedState = "UNEXPECTED_STATE"
-  /// The mediator connection is down, so nothing can be sent.
+  /// The phone has no network, so nothing can be sent.
   case noInternet = "NO_INTERNET"
+  /// The phone has a network and Nyx did not connect to the mediator over it.
+  case noConnection = "NO_CONNECTION"
   /// The AUTH message could not be sent.
   case authSendFailed = "AUTH_SEND_FAILED"
   /// No user profile is stored, or it could not be read.
@@ -87,6 +89,7 @@ extension QrScanError {
     case .serverDidUnavailable, .didGenerationFailed, .unexpectedState, .authSendFailed:
       .qrScanErrorSetupFailed
     case .noInternet: .errorNoInternet
+    case .noConnection: .errorNeedsConnection
     case .noProfile: .qrGenerateErrorNoProfile
     case .conversationCreateFailed: .qrScanErrorChatCreateFailed
     case .invitationSendFailed: .qrScanErrorInviteSendFailed
@@ -112,6 +115,8 @@ public enum CodeEntryProblem: Sendable, Hashable {
   /// Too many tries; `retryAfterSeconds`, when the mediator said.
   case rateLimited(retryAfterSeconds: Int64?)
   case noInternet
+  /// The phone has a network and Nyx did not connect to the mediator over it.
+  case noConnection
   /// The mediator could not be reached or something on this device failed; nothing says the code
   /// is bad.
   case failed
@@ -122,12 +127,18 @@ public enum CodeEntryProblem: Sendable, Hashable {
 /// The state of the code entry sheet.
 public struct CodeEntryState: Sendable, Hashable {
   public var isSending: Bool
+  /// The send waits for the connection: it can still be cancelled.
+  public var isConnecting: Bool
   public var problem: CodeEntryProblem?
   /// The request went out: the sheet says so and closes.
   public var sent: Bool
 
-  public init(isSending: Bool = false, problem: CodeEntryProblem? = nil, sent: Bool = false) {
+  public init(
+    isSending: Bool = false, isConnecting: Bool = false, problem: CodeEntryProblem? = nil,
+    sent: Bool = false
+  ) {
     self.isSending = isSending
+    self.isConnecting = isConnecting
     self.problem = problem
     self.sent = sent
   }
@@ -183,6 +194,8 @@ public struct QrScanUiState: Sendable, Hashable {
   public var isWebSocketConnected: Bool
   /// The sheet where a one-time word code is entered.
   public var codeEntry: CodeEntryState
+  /// True while a scan's flow waits for the connection.
+  public var isConnecting: Bool
 
   public init(
     isLoading: Bool = false,
@@ -206,7 +219,8 @@ public struct QrScanUiState: Sendable, Hashable {
     showInviteModal: Bool = false,
     scannedContactName: String = "",
     isWebSocketConnected: Bool = false,
-    codeEntry: CodeEntryState = CodeEntryState()
+    codeEntry: CodeEntryState = CodeEntryState(),
+    isConnecting: Bool = false
   ) {
     self.isLoading = isLoading
     self.hasCameraHardware = hasCameraHardware
@@ -230,6 +244,7 @@ public struct QrScanUiState: Sendable, Hashable {
     self.scannedContactName = scannedContactName
     self.isWebSocketConnected = isWebSocketConnected
     self.codeEntry = codeEntry
+    self.isConnecting = isConnecting
   }
 
   /// Whether the "Camera access needed" prompt shows: a camera, no tap on "Allow Camera" yet, and

@@ -1,5 +1,6 @@
 import CoreGraphics
 import NyxDomain
+import NyxL10n
 import NyxTestSupport
 import Testing
 
@@ -24,6 +25,7 @@ struct QrGenerateFixture {
     GetUserProfileUseCase.Result.success(QrGenerateFixture.user()))
   let generateInviteQrCode = StubUseCase<String, GenerateInviteQrCodeWithRetryUseCase.Result>(
     .success(qrCode: QrGenerateFixture.image, qrData: QrGenerateFixture.qrData(did: "test_did")))
+  let connectionWait = InviteConnectionRig()
   let renderer = FakeQrCodeRenderer()
   let qrErrors = RecordingQrErrorProvider()
   let errorHandler = RecordingErrorHandler()
@@ -39,6 +41,7 @@ struct QrGenerateFixture {
       getUserProfileUseCase: getUserProfile,
       observeWebSocketConnectionUseCase: ObserveWebSocketConnectionUseCase(
         webSocketRepository: socket),
+      awaitInviteConnection: connectionWait.useCase(over: socket),
       qrErrorProvider: qrErrors,
       markInviteExportedUseCase: MarkInviteExportedUseCase(inviteRepository: invites),
       createInviteCodeUseCase: CreateInviteCodeUseCase(inviteRepository: invites),
@@ -211,10 +214,13 @@ struct QrGenerateViewModelTests {
     #expect(fixture.generateInviteQrCode.calls.isEmpty)
   }
 
-  @Test("the code is generated the first time the connection is up, and only then")
+  @Test("a code that could not be made is made once the socket comes up, and only once")
   func generatesOnceOnFirstConnection() async {
     fixture.socket.connected = false
-    let viewModel = await fixture.appearedViewModel()
+    let viewModel = fixture.makeViewModel()
+    viewModel.onAppear()
+    await fixture.connectionWait.giveUp()
+    await fixture.settle(viewModel)
     #expect(fixture.generateInviteQrCode.calls.isEmpty)
 
     fixture.socket.connected = true
@@ -238,16 +244,48 @@ struct QrGenerateViewModelTests {
     #expect(viewModel.runningJobCount == 1)
   }
 
-  @Test("without the connection, Refresh says so and generates nothing")
-  func refreshWithoutConnection() async {
+  @Test("the screen says it is connecting until the socket is up, then makes the code")
+  func makesTheCodeOnceConnected() async {
     fixture.socket.connected = false
-    let viewModel = await fixture.appearedViewModel()
+    let viewModel = fixture.makeViewModel()
+    viewModel.onAppear()
+    #expect(await fixture.connectionWait.isWaiting())
+    #expect(viewModel.state.isConnecting)
+    #expect(viewModel.state.shouldShowLoading)
 
-    viewModel.onRefreshCode()
+    fixture.connectionWait.clock.advance(by: .seconds(3))
+    fixture.socket.connected = true
+    await fixture.settle(viewModel, connected: true)
 
-    #expect(fixture.qrErrors.messages == [.resource(.errorNoInternet)])
+    #expect(!viewModel.state.isConnecting)
+    #expect(viewModel.state.shouldShowQrCode)
+    #expect(fixture.generateInviteQrCode.calls.count == 1)
+    #expect(fixture.qrErrors.messages.isEmpty)
+  }
+
+  @Test(
+    "a socket that never comes up says which it is, and Refresh tries again",
+    arguments: [
+      (NetworkStatus.noConnection, L10nKey.errorNoInternet),
+      (NetworkStatus.connected, L10nKey.errorNeedsConnection),
+    ])
+  func refreshWithoutConnection(status: NetworkStatus, message: L10nKey) async {
+    fixture.socket.connected = false
+    fixture.connectionWait.network.setStatus(status)
+    let viewModel = fixture.makeViewModel()
+    viewModel.onAppear()
+    await fixture.connectionWait.giveUp()
+    await fixture.settle(viewModel)
+
+    #expect(fixture.qrErrors.messages == [.resource(message)])
     #expect(!viewModel.state.isLoading)
     #expect(fixture.generateInviteQrCode.calls.isEmpty)
+
+    fixture.socket.connected = true
+    viewModel.onRefreshCode()
+    await fixture.settle(viewModel, connected: true)
+
+    #expect(viewModel.state.shouldShowQrCode)
   }
 
   @Test("the loading flags are set before the job runs")
@@ -284,17 +322,6 @@ struct QrGenerateViewModelTests {
     #expect(fixture.qrErrors.messages.isEmpty)
     #expect(fixture.errorHandler.errors.isEmpty)
     #expect(!viewModel.state.shouldShowLoading)
-  }
-
-  @Test("generating while offline shows the no-internet string")
-  func generatingOfflineShowsNoInternet() async {
-    fixture.socket.connected = false
-    let viewModel = await fixture.appearedViewModel()
-
-    viewModel.generateDidAndQrCode()
-
-    #expect(fixture.qrErrors.messages == [.resource(.errorNoInternet)])
-    #expect(fixture.generateInviteQrCode.calls.isEmpty)
   }
 
   @Test("a cancelled generation clears the flags and shows no banner")

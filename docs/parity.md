@@ -6055,6 +6055,13 @@ Each entry: what Android does, what iOS does instead, and why.
   again until the camera has not read it for the scan cooldown. The shell asks the store whether a
   link waits each time the screen on top changes, and the store forgets one that lapsed after an
   hour, so a link that lapsed under the lock opens nothing.
+- **The wait for the connection.** A scan, a typed code and a new code wait for the socket as
+  Android's `AwaitInviteConnectionUseCase` does: 10 s, 60 s where the level goes through Tor, then
+  `error_no_internet` without a network and `error_needs_connection` with one, and a link goes back
+  into the store. Two differences: a link's flow and the Scan tab have a view model each here, so
+  both put up the "Connecting..." notice (`ConnectingNotice`); and a typed code waits once its
+  receive DID is known, so a DID with a link of its own is not waited for, and the DID made for a
+  wait that fails is withdrawn.
 - **Share to Nyx.** Android takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` in an exported
   `ShareReceiverActivity` and hands the intent's content URIs on, with a read grant, to the app. iOS
   has no such hand-over: a share extension is a separate process that has no supported way to open
