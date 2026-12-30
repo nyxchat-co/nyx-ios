@@ -10,8 +10,8 @@ import os
 
 /// What a send comes to when the mediator answers `payment_required` (`docs/protocols/pay.md`):
 /// the marks are funded with a wallet token and the frame goes again once, and without a token a
-/// message is parked with the notice of its chat, a control frame is held and a group frame stays
-/// owed.
+/// message is parked with the notice of its chat, a control frame is left unpaid and a group frame
+/// stays owed.
 @Suite(.timeLimit(.minutes(1)))
 struct MessagePaymentRequiredTests {
   static let directId = "direct-conversation-1"
@@ -118,7 +118,7 @@ struct MessagePaymentRequiredTests {
     #expect(await seen.next() == [])
   }
 
-  @Test("a control frame is funded and sent again once, and held when there is no token")
+  @Test("a control frame is funded and sent again once, and left unpaid when there is no token")
   func controlFrame() async throws {
     refuse(1)
     #expect(
@@ -129,7 +129,7 @@ struct MessagePaymentRequiredTests {
     harness.funding.script(.noToken)
     #expect(
       try await controlWire.send(envelope: Self.envelope, from: Self.ourDid, to: Self.bobDid)
-        == .held)
+        == .unpaid)
   }
 
   @Test("a frame refused after funding is not funded in a loop")

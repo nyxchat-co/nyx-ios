@@ -215,6 +215,7 @@ struct ClosedAppGroupRingTests {
   /// A process that ended with a group of three in the database, one file for every container here.
   private func anEarlierProcess() async throws {
     let harness = try ContainerHarness()
+    try harness.makeDatabase()
     let manager = harness.container.authenticationStateManager
     manager.setSetupCompletedState(true)
     harness.container.keyGate.load(.testKeys())
@@ -266,6 +267,7 @@ struct ClosedAppGroupRingTests {
 
   /// The app comes to the front and the PIN is entered.
   private func unlock(_ harness: ContainerHarness) async throws {
+    try harness.makeDatabase()
     harness.lifecycle.foreground()
     harness.container.keyGate.load(.testKeys())
     try await harness.container.authenticationStateManager.onLoginSuccess()

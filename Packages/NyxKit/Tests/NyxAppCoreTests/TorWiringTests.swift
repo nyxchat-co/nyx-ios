@@ -30,6 +30,14 @@ struct TorWiringTests {
     sources.filter { isContainer($0.key) }.values.joined(separator: "\n")
   }
 
+  /// The calls' half of the container, which is not among `containerFiles`: its one business with
+  /// Tor is the warmup of an answered ring, which may run on a locked phone, where the saved bridge
+  /// choice cannot be read. The warmup takes the controller, and the copy of the choice kept beside
+  /// the wake keys, which throws when there is none.
+  static let callsFile = "Container/AppContainer+Calls.swift"
+  static let warmupBridges = "bridges: { [store = wakeTagStore] in try store.bridges() },"
+  static let warmupArguments = "tor: torController, " + warmupBridges
+
   // MARK: The build
 
   @Test(
@@ -78,14 +86,23 @@ struct TorWiringTests {
   )
   func nothingStartsTor() throws {
     let sources = try AppSources.read()
-    for (path, source) in sources
+    for (path, text) in sources
     where !Self.isContainer(path) && !path.hasSuffix("AppContainer+Backup.swift") {
+      // The warmup's import and arguments are the calls' exception, and nothing else in that file
+      let source =
+        path.hasSuffix(Self.callsFile)
+        ? text.replacing("import NyxTor\n", with: "").replacing(Self.warmupArguments, with: "")
+        : text
       #expect(!source.contains("TorController"), "\(path)")
       #expect(!source.contains("torController"), "\(path)")
       // The Licences screen imports NyxTor only for TorLicenses.files, the go-pt licence texts.
       #expect(
         !source.contains("import NyxTor") || path.hasSuffix("Main/AppLicences.swift"), "\(path)")
     }
+    let calls = try #require(sources.first { $0.key.hasSuffix(Self.callsFile) }?.value)
+    #expect(calls.components(separatedBy: Self.warmupArguments).count == 2)
+    // One place asks the warmup for Tor: the call that wants a route
+    #expect(calls.components(separatedBy: "armup.want(").count == 2)
     // The device wipe reaches the controller for one call, which clears Tor's files and holds
     let backup = try #require(
       sources.first { $0.key.hasSuffix("Container/AppContainer+Backup.swift") }?.value)
@@ -112,7 +129,10 @@ struct TorWiringTests {
   @Test("every start of Tor takes its bridge choice from the container's saved one")
   func startersTakeTheContainersChoice() throws {
     let bridgeArgument = /bridges:\s*([^\s,)]+)/
-    for (path, source) in try AppSources.read() {
+    for (path, text) in try AppSources.read() {
+      // The ring's warmup reads the copy a locked phone can read (`warmupBridges`)
+      let source =
+        path.hasSuffix(Self.callsFile) ? text.replacing(Self.warmupBridges, with: "") : text
       for match in source.matches(of: bridgeArgument) where !match.1.hasPrefix("@") {
         // The wake follower reads the saved choice directly: it is no async closure
         let choices: Set<Substring> = [

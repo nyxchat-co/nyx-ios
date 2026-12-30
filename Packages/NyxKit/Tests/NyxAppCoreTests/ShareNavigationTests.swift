@@ -368,6 +368,7 @@ struct StagedShareIntakeTests {
 
   @Test("a lock whose teardown has not dropped the sign-in flag yet still keeps the share")
   func lockedSessionTakesNothing() async throws {
+    try harness.makeDatabase()
     try stage()
     let container = harness.container
     let authentication = container.authenticationStateManager
@@ -464,6 +465,7 @@ struct StagedShareIntakeTests {
   @Test("a claim that waits does not hold up the shell's view of the session")
   func claimDoesNotHoldUpTheSessionObserver() async throws {
     // Given a claim parked on the start's cleanup, once the session signs in
+    try harness.makeDatabase()
     let container = harness.container
     let (gate, release) = AsyncStream.makeStream(of: Void.self)
     container.startCleanup.set(Task { for await _ in gate { break } })

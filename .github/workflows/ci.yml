@@ -12,6 +12,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The unit tests run in Xcode Cloud, workflow "Tests" (TESTING.md): GitHub gives this organisation no macOS runner.
 jobs:
   hygiene:
     name: Hygiene
@@ -64,50 +65,3 @@ jobs:
         run: |
           swift-format --version
           swift-format lint --recursive --strict App Packages NotificationService NyxUITests ShareExtension
-
-  host-tests:
-    name: Host tests
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
-
-      - name: Test NyxCore and NyxLogic
-        run: scripts/test-host.sh
-
-  build-for-testing:
-    name: Build for testing
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
-
-      # The app links the Navia libraries, which are not in the repository. They come from the
-      # public navia release that Vendor/Navia/navia.lock pins. While that release is not
-      # reachable (for example before navia is public), the build steps are skipped.
-      - name: Find the pinned Navia release
-        id: navia
-        run: |
-          version="$(sed -n 's/^source=release://p' Vendor/Navia/navia.lock)"
-          asset="https://github.com/nyxchat-co/navia/releases/download/v${version}/navia_coreFFI.xcframework-${version}.zip"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if [ -n "$version" ] && curl --silent --fail --location --head --output /dev/null "$asset"; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Navia release v${version} is not reachable; the build is skipped."
-          fi
-
-      - name: Fetch Navia
-        if: steps.navia.outputs.available == 'true'
-        run: scripts/navia/fetch.sh --release "${{ steps.navia.outputs.version }}"
-
-      - name: Build the app and its tests
-        if: steps.navia.outputs.available == 'true'
-        run: |
-          xcodebuild build-for-testing \
-            -project Nyx.xcodeproj \
-            -scheme Nyx \
-            -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGN_IDENTITY=- \
-            -quiet

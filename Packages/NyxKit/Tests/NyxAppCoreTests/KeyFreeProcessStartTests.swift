@@ -154,6 +154,7 @@ struct KeyFreeProcessStartTests {
   func firstKeyUseAfterThePin() async throws {
     // Given - the login screen of a returning user
     let harness = try ContainerHarness()
+    try harness.makeDatabase()
     let container = harness.container
     container.authenticationStateManager.setSetupCompletedState(true)
     await settle()
