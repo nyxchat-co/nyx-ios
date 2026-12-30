@@ -48,7 +48,7 @@ public struct MainDeviceCodeRelay: CodeRelay {
 
   public func createGroup(name: String) async -> CodeRelayAnswer {
     answer(
-      await requests.ask(
+      await requests.askOnce(
         Ask.createGroup, args: JSONObject(["name": .string(name)]), timeout: RootRequests.timeout))
   }
 

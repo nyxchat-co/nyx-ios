@@ -7,6 +7,7 @@ import NyxProtocol
 /// What a linked device asks the main device through: `RootRequests`, or a stand-in for a test.
 public protocol MainDeviceAsking: Sendable {
   func ask(_ op: String, args: JSONObject, timeout: Duration) async -> RootRequests.Reply
+  func askOnce(_ op: String, args: JSONObject, timeout: Duration) async -> RootRequests.Reply
 }
 
 extension RootRequests: MainDeviceAsking {}
@@ -37,8 +38,7 @@ public actor RootRequests {
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
   private static let maxMembers = 100
-  /// An `ask` can wait hours for this device, and the person has long given up on the invite then.
-  private static let inviteMaxAgeMs: Int64 = 10 * 60 * 1_000
+  private static let askMaxAgeMs: Int64 = 10 * 60 * 1_000
 
   private let store: DeviceStore
   private let directory: DeviceDirectory
@@ -51,6 +51,8 @@ public actor RootRequests {
 
   private var waiting: [String: CheckedContinuation<Answer?, Never>] = [:]
   private var early: [String: (answer: Answer, at: ContinuousClock.Instant)] = [:]
+  /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
+  private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
@@ -77,11 +79,56 @@ public actor RootRequests {
     let id = WireLimits.newID()
     await outbox.queueFor(
       deviceId: main.id, items: [LinkItems.ask(Ask(id: id, op: op, args: args))])
+    return await reply(to: id, timeout: timeout)
+  }
+
+  /// Like `ask`, for what must not be done twice. The ask carries its time, `at`, and the main device
+  /// can still serve it after the wait here ran out: until it is too old for that, the same `op` and
+  /// `args` wait for that ask and send no other.
+  public func askOnce(
+    _ op: String, args: JSONObject, timeout: Duration = RootRequests.timeout
+  ) async -> Reply {
+    guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
+      return .noMainDevice
+    }
+    let nowMs = clock.currentTimeMillis
+    unanswered = unanswered.filter { nowMs - $0.value.atMs <= Self.askMaxAgeMs }
+    let what = "\(op) \(args.serialized() ?? "")"
+    let id: String
+    if let sent = unanswered[what] {
+      if let answer = sent.answer {
+        unanswered[what] = nil
+        return Self.reply(answer)
+      }
+      id = sent.id
+    } else {
+      id = WireLimits.newID()
+      unanswered[what] = (id, nowMs, nil)
+      var args = args
+      args.put("at", nowMs)
+      await outbox.queueFor(
+        deviceId: main.id, items: [LinkItems.ask(Ask(id: id, op: op, args: args))])
+    }
+    let reply = await reply(to: id, timeout: timeout)
+    if case .timedOut = reply { return reply }
+    if unanswered[what]?.id == id { unanswered[what] = nil }
+    return reply
+  }
+
+  private func reply(to id: String, timeout: Duration) async -> Reply {
     let answer: Answer? = await withCheckedContinuation { continuation in
+      if let what = unanswered.first(where: { $0.value.id == id })?.key,
+        let ready = unanswered[what]?.answer
+      {
+        continuation.resume(returning: ready)
+        return
+      }
       if let ready = early.removeValue(forKey: id) {
         continuation.resume(returning: ready.answer)
         return
       }
+      // The same ask can be waited for again before the first wait ended
+      expire(id)
       waiting[id] = continuation
       Task { [weak self] in
         try? await Task.sleep(for: timeout)
@@ -89,14 +136,20 @@ public actor RootRequests {
       }
     }
     guard let answer else { return .timedOut }
+    return Self.reply(answer)
+  }
+
+  private static func reply(_ answer: Answer) -> Reply {
     if answer.ok { return .done(answer.result) }
-    return .failed(answer.result.optString("error", fallback: Self.errorFailed))
+    return .failed(answer.result.optString("error", fallback: errorFailed))
   }
 
   /// The main device answered.
   public func onAnswer(_ answer: Answer) {
     if let continuation = waiting.removeValue(forKey: answer.id) {
       continuation.resume(returning: answer)
+    } else if let what = unanswered.first(where: { $0.value.id == answer.id })?.key {
+      unanswered[what]?.answer = answer
     } else {
       // An answer for an `ask` that has not registered yet; one nobody asked for ages out
       let cutoff = now() - Self.timeout
@@ -107,6 +160,9 @@ public actor RootRequests {
 
   /// How many answers wait for an `ask` that has not registered, for the tests.
   var earlyCount: Int { early.count }
+
+  /// The ids of the asks that wait for a late answer, for the tests.
+  var unansweredIds: [String] { unanswered.values.map(\.id) }
 
   private func expire(_ id: String) {
     waiting.removeValue(forKey: id)?.resume(returning: nil)
@@ -136,19 +192,20 @@ public actor RootRequests {
       case .failed: return failed(ask.id, Self.errorFailed)
       }
     case Ask.createGroup:
+      // 1.0 sends no time with this ask
+      if ask.args.has("at"), isStale(ask) { return failed(ask.id, Self.errorStale) }
+      // Nobody is invited on a request at Maximum, for the reason given at the invite below: the
+      // group is made empty
+      let invited = anonymity.isOn ? [] : members(of: ask.args)
       guard let name = ask.args.optNonEmptyString("name"),
-        let groupId = await ops.createGroup(name: name, members: members(of: ask.args))
+        let groupId = await ops.createGroup(name: name, members: invited)
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["group_id": .string(groupId)]))
     case Ask.inviteGroup:
       // The request on the link pair and the invite on the contact's mailbox would tie the two for
       // the mediator
       if anonymity.isOn { return failed(ask.id, Self.errorMainOnly) }
-      let at = ask.args.optLong("at", fallback: 0)
-      let now = clock.currentTimeMillis
-      guard max(now, at) - min(now, at) <= Self.inviteMaxAgeMs else {
-        return failed(ask.id, Self.errorStale)
-      }
+      if isStale(ask) { return failed(ask.id, Self.errorStale) }
       let invited = members(of: ask.args)
       guard let groupId = ask.args.optNonEmptyString("group_id"), !invited.isEmpty,
         await ops.inviteToGroup(groupId, members: invited)
@@ -164,6 +221,13 @@ public actor RootRequests {
     default:
       return failed(ask.id, Self.errorUnsupported)
     }
+  }
+
+  /// An `ask` can wait hours for this device, and the person has long given up on it by then.
+  private func isStale(_ ask: Ask) -> Bool {
+    let at = ask.args.optLong("at", fallback: 0)
+    let (age, overflow) = clock.currentTimeMillis.subtractingReportingOverflow(at)
+    return overflow || age.magnitude > UInt64(Self.askMaxAgeMs)
   }
 
   private func members(of args: JSONObject) -> [String] {
