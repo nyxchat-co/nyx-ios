@@ -47,6 +47,7 @@ struct GroupCallManagerTests {
   private let clock = OSAllocatedUnfairLock(initialState: now)
   /// The calls of the group that are on when one starts.
   private let before = OSAllocatedUnfairLock(initialState: [GroupCall]())
+  private let isLocked = OSAllocatedUnfairLock(initialState: false)
   /// Whether the look at the group of a new call waits, and for what.
   private let holdsContext = OSAllocatedUnfairLock(initialState: false)
   private let contextRelease = AsyncStream.makeStream(of: Void.self)
@@ -103,7 +104,7 @@ struct GroupCallManagerTests {
       },
       makeChannel: { _ in IdentityChannel() },
       system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), isLinked: { linked },
-      leavesTor: { isTor.withLock { $0 } },
+      leavesTor: { isTor.withLock { $0 } }, isLocked: { [isLocked] in isLocked.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
       hide: { [hidden] id in hidden.withLock { $0.append(id) } },
@@ -959,6 +960,33 @@ struct GroupCallManagerTests {
         testDescription: "lower start, unknown, unknown", peeks: [unknown, unknown], yields: true),
     ]
   }()
+
+  @Test("a locked app starts and joins no call, a lock that came during the wait included")
+  func nothingBeginsUnderALock() async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    isLocked.withLock { $0 = true }
+
+    let started = await manager.start(groupId: "g", video: false, warned: false)
+    let joined = await manager.join(callId: "c", warned: false)
+
+    #expect(started == .failed(.unavailable))
+    #expect(joined == .failed(.unavailable))
+    #expect(await !manager.isInCall)
+    #expect(joinHits.withLock { $0 } == 0)
+  }
+
+  @Test("a call that was joined moves to the lower one under a lock")
+  func movesUnderALock() async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    isLocked.withLock { $0 = true }
+    peeks.withLock { $0 = [Self.someoneIn] }
+
+    await tell([Self.videoCall.under(Self.lowest)])
+
+    await waitUntil { await manager.isIn(callId: Self.lowest) }
+    await manager.hangUp()
+  }
 
   @Test("our young call gives way to a lower start whose room is not empty", arguments: lowerStarts)
   func lowerStart(row: LowerStart) async {

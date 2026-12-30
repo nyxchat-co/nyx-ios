@@ -204,6 +204,9 @@ extension AppContainer {
   @MainActor func stopDeviceWork() async {
     unpaidCodeStore.clear()
     if singles.isBuilt("callController") { await callController.forgetRings() }
+    // The rings first: the one that waits for its start is shown by the answers
+    if singles.isBuilt("groupRings") { await groupRings.forget() }
+    if singles.isBuilt("groupCallAnswer") { await groupCallAnswer.forget() }
     if singles.isBuilt("sendTransferRun") { await sendTransferRun.stopForErase() }
     if singles.isBuilt("backupWriteRun") { await backupWriteRun.stopForErase() }
   }

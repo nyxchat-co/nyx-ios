@@ -56,11 +56,8 @@ public actor CallController {
   private var systemCall: SystemCall?
   /// The id of the call the system knows now.
   private var reportedUUID: UUID? { systemCall.flatMap { $0.reported ? $0.uuid : nil } }
-  /// The last peer an offer or the machine named: a call filed as missed never leaves the machine
-  /// one.
-  private var lastPeer: CallPeer?
   /// The DID of ours the running call is on. An offer that arrives during the call does not move
-  /// it: it is read from the machine's own call, never from `lastPeer`.
+  /// it: it is read from the machine's own call.
   private var activeDid: String?
   /// The DID of ours each TURN username was granted on, so a release goes on the socket of the
   /// call that asked, whatever call runs now.
@@ -74,6 +71,8 @@ public actor CallController {
     (try? await isMailboxLookup(did)) ?? true
   }
 
+  /// Whether the app is locked at this moment; a park is no lock.
+  private let isLocked: @Sendable () -> Bool
   /// Whether the device is at a level that uses Tor, which the media of every call leaves. Read
   /// fresh at each decision, never kept in the call.
   private let leavesTor: @Sendable () async -> Bool
@@ -133,10 +132,12 @@ public actor CallController {
     answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
     holdLink: @escaping @Sendable (String, Bool) async -> Void = { _, _ in },
-    leavesTor: @escaping @Sendable () async -> Bool = { false }
+    leavesTor: @escaping @Sendable () async -> Bool = { false },
+    isLocked: @escaping @Sendable () -> Bool
   ) {
     isMailboxLookup = isMailbox
     self.leavesTor = leavesTor
+    self.isLocked = isLocked
     self.holdLink = holdLink
     self.isAppActive = isAppActive
     self.answerNeedsApp = answerNeedsApp
@@ -293,8 +294,27 @@ public actor CallController {
   public func handle(_ event: CallEvent, warned: Bool = false) async {
     await enterGate()
     defer { leaveGate() }
-    guard await passesMailboxWarning(event, warned: warned) else { return }
+    guard await heedsLock(event), await passesMailboxWarning(event, warned: warned) else { return }
     await apply(event, startWarned: warned)
+  }
+
+  /// Reads the lock at the moment of the person's way into a call, as a lock can come while they
+  /// are asked about the microphone or the IP address, before its event does. A locked app places
+  /// none, and an answer asks for the PIN. It does not end a call for the one that waits: the call
+  /// that is on holds the lock's close back, which would answer the other. False when the event
+  /// goes no further.
+  private func heedsLock(_ event: CallEvent) async -> Bool {
+    switch event {
+    case .start:
+      return !isLocked()
+    case .accept, .answerTapped, .endAndAnswerWaiting:
+      guard isLocked() else { return true }
+      await apply(.sessionUsable(false))
+      if case .endAndAnswerWaiting = event { return false }
+      return true
+    default:
+      return true
+    }
   }
 
   /// The person tapped Answer on the call `callID`, the running one or the waiting one. True when
@@ -387,7 +407,7 @@ public actor CallController {
   /// `callID` is nil for an answered ring whose call was not read when they were asked.
   public func confirmMailboxWarning(callID: String?) {
     // Nothing is accepted under a lock
-    guard machine.sessionUsable, callID != nil || ringWarning == .open else { return }
+    guard machine.sessionUsable, !isLocked(), callID != nil || ringWarning == .open else { return }
     guard let callID = callID ?? machine.state.callID else {
       releaseHeld()
       ringWarning = .accepted
@@ -498,9 +518,9 @@ public actor CallController {
   /// `handle` inside the gate. An event that came from CallKit does not go back to it: CallKit
   /// performs an Answer asked of it every time, and each would bring the next one.
   private func apply(
-    _ event: CallEvent, startWarned: Bool = false, fromSystem: Bool = false
+    _ event: CallEvent, startWarned: Bool = false, fromSystem: Bool = false,
+    replacement: SystemCall? = nil
   ) async {
-    if case .offerReceived(let peer, _, _, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
     let wasFetching = machine.state.phase == .fetching
@@ -523,12 +543,11 @@ public actor CallController {
     {
       consents.insert(callID)
     }
-    if callBefore == nil, ringWarning == .accepted, let callID = machine.state.callID {
+    if callBefore == nil, !isReplaced, ringWarning == .accepted, let callID = machine.state.callID {
       consents.insert(callID)
       ringWarning = .none
     }
     if let peer = machine.state.peer {
-      lastPeer = peer
       activeDid = peer.ourDid
     }
     // Whatever ended the call, a timer included, takes the person's consent with it
@@ -550,6 +569,8 @@ public actor CallController {
     if !fromSystem { await routeThroughSystem(event) }
     if isReplaced {
       await closeSystemCall(.remoteEnded)
+      // A push's call is on the system already
+      if let replacement { systemCall = replacement }
       if answersWaiting { await startOnSystem() }
     }
     await mirrorToSystem()
@@ -632,16 +653,21 @@ public actor CallController {
     await enterGate()
     defer { leaveGate() }
     let isFree = !machine.state.isNonTerminal
-    if isFree { systemCall = SystemCall(uuid: uuid, reported: true, opensApp: opensApp) }
-    await apply(.ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id))
-    guard isFree, !machine.state.isNonTerminal else { return isFree }
+    let pushed = SystemCall(uuid: uuid, reported: true, opensApp: opensApp)
+    if isFree { systemCall = pushed }
+    // A push for a ring that is on rings for nobody, unless the machine gives that call up for it
+    await apply(
+      .ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id),
+      replacement: isFree ? nil : pushed)
+    guard isFree else { return reportedUUID == uuid }
+    if machine.state.isNonTerminal { return true }
     systemCall = nil
     return false
   }
 
-  /// Whether the ring a push woke still waits on the PIN with no offer, the one state in which a
-  /// cancel ends it.
-  public func ringWaitsOnPin() async -> Bool { machine.ringWaitsOnPin }
+  /// Whether the ring a push woke has no offer yet: a cancel ends it, or a lock can still bring
+  /// it to where one does.
+  public func ringsGenerically() async -> Bool { machine.ringsGenerically }
 
   /// The app left the foreground: a call that rang on the in-app screen only now rings on the
   /// system's surface too, so a locked or backgrounded phone still shows it.
@@ -672,17 +698,24 @@ public actor CallController {
   /// files nothing, and the CallKit events of that call go to the other system events from now.
   ///
   /// - Parameter ringID: the id the group call's ring names. Its push may come after it.
-  /// - Returns: nil when no generic ring of that id is on, or it already holds a one-to-one offer.
+  /// - Returns: nil when no generic ring of that id is on, a newer caller's push shares it, it
+  ///   already holds a one-to-one offer, or a lock took its Answer back. The id is closed then, and
+  ///   the ring goes on for the rest.
   public func takeGenericRing(ringID: String?) async -> GenericRing? {
     guard let ringID else { return nil }
     await enterGate()
     defer { leaveGate() }
-    guard machine.ringsGenerically, machine.ringHolds(ringID), let uuid = reportedUUID else {
+    // A lock can take an Answer back at the PIN and leave the system's call answered: that ring is
+    // closed, and the start of its call rings or notifies
+    let isUnanswered = machine.state.phase == .pendingUnlock
+    guard machine.ringsGenerically, machine.ringIsFor(ringID), isUnanswered || machine.wantsRoute,
+      let uuid = reportedUUID
+    else {
       await apply(.ringRead(id: ringID))
       return nil
     }
     let ring = GenericRing(
-      uuid: uuid, answered: machine.state.phase != .pendingUnlock,
+      uuid: uuid, answered: !isUnanswered,
       atPin: machine.isAnsweredAtPin, warned: ringWarning == .accepted)
     // The group call's answer goes on with the question and its notice
     dropHeld()
@@ -738,7 +771,9 @@ public actor CallController {
     if case .end = event {
       systemCall?.reported = false
       await apply(.hangUp, fromSystem: true)
-    } else if await passesMailboxWarning(.accept(media: [.audio]), warned: false) {
+    } else if await heedsLock(.accept(media: [.audio])),
+      await passesMailboxWarning(.accept(media: [.audio]), warned: false)
+    {
       await apply(.accept(media: [.audio]), fromSystem: true)
     }
     return true
@@ -1048,9 +1083,8 @@ public actor CallController {
         }
         await self.endWork()
       }
-    case .notifyMissed(let media, let named):
-      // A muted chat's missed call stays in the log only
-      let peer = named ?? lastPeer
+    case .notifyMissed(let media, let peer):
+      // A muted chat's missed call stays in the log only; a ring with no name has no chat
       Task { [environment] in
         if await self.isMuted(peer) { return }
         await environment.notifyMissed(media: media)

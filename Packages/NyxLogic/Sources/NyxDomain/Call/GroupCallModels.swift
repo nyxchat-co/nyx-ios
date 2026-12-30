@@ -131,24 +131,15 @@ public protocol GroupCallOutbox: Sendable {
   func flushGroupCalls() async
 }
 
-/// A `gcall-start` that was recorded, and what its inbound handler still has to post.
-public struct RecordedGroupCall: Sendable, Equatable {
-  /// The notification kind to post, or nil when the call is our own, its chat is muted, or it may
-  /// ring and the ring decides.
-  public let notice: NotificationKind?
-
-  public init(notice: NotificationKind?) { self.notice = notice }
-}
-
 /// What a group call frame from a member does here.
 public protocol GroupCallInbox: Sendable {
   /// A member's `gcall-start`. Stores it when the group is ours, the call id is new and the sender
-  /// is the member that `from` names. It posts nothing itself: the caller posts `notice`.
+  /// is the member that `from` names. The caller posts nothing for it: whoever rings it does.
   ///
-  /// - Returns: the recorded call, or nil when it was not recorded.
+  /// - Returns: whether the call was recorded.
   func applyStart(
     _ start: GroupCallStartBody, from: String, conversation: Conversation, receivedAt: Int64
-  ) async throws -> RecordedGroupCall?
+  ) async throws -> Bool
 
   /// A member's `gcall-end`. Ends the call at once when its starter says so, and otherwise only
   /// once nobody is found in its room, after this returns; a call already ended, or unknown,
