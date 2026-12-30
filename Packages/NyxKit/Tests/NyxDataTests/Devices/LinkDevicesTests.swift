@@ -303,6 +303,30 @@ struct LinkDevicesTests {
     #expect(await requests.ask(Ask.showCode, timeout: .milliseconds(50)) == .timedOut)
   }
 
+  @Test("the same thing asked again waits for the first ask, and a late answer ends it")
+  func askOnceSendsOneAsk() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+    let requests = requests()
+    let args = JSONObject(["name": .string("Friends")])
+    func ask() async -> RootRequests.Reply {
+      await requests.askOnce(Ask.createGroup, args: args, timeout: .milliseconds(50))
+    }
+
+    #expect(await ask() == .timedOut)
+    #expect(await ask() == .timedOut)
+    #expect(wire.sent.count == 1)
+    #expect(wire.sent[0].envelope.contains("\"at\""))
+
+    let sent = try #require(await requests.unansweredIds.first)
+    await requests.onAnswer(Answer(id: sent, ok: true, result: JSONObject()))
+    #expect(await ask() == .done(JSONObject()))
+    #expect(await ask() == .timedOut)
+    #expect(wire.sent.count == 2, "an answered ask is over, so this is a new one")
+  }
+
   @Test("the main device answers an ask from a linked device with its own use case")
   func mainAnswersAsk() async throws {
     let device = OwnDeviceRecord(
@@ -370,6 +394,27 @@ struct LinkDevicesTests {
       "the invite would follow the request onto the contact's mailbox")
   }
 
+  @Test("the main device invites with a new group, not at Maximum, and makes none for an old ask")
+  func mainCreatesAGroup() async throws {
+    let device = try await linkedDevice()
+    let now = SystemClock().currentTimeMillis
+    func answer(at: Int64?, anonymity: Bool = false) async throws -> String? {
+      var args = JSONObject([
+        "name": .string("Friends"), "members": .array(JSONArray([.string("did:peer:ana")])),
+      ])
+      if let at { args.put("at", at) }
+      await requests(anonymity: anonymity).take(
+        from: device, Ask(id: "a7", op: Ask.createGroup, args: args))
+      let envelope = try #require(wire.sent.last).envelope
+      return ["stale", "group-of-1", "group-of-0"].first(where: envelope.contains)
+    }
+
+    #expect(try await answer(at: now) == "group-of-1")
+    #expect(try await answer(at: nil) == "group-of-1", "1.0 names no time")
+    #expect(try await answer(at: now - 11 * 60 * 1_000) == "stale")
+    #expect(try await answer(at: now, anonymity: true) == "group-of-0")
+  }
+
   @Test("the main device answers a history ask with the QR text of the LAN transfer")
   func mainAnswersHistory() async throws {
     let device = try await linkedDevice()
@@ -431,7 +476,9 @@ private struct FakeRootOps: RootOps {
     default: .failed
     }
   }
-  func createGroup(name: String, members: [String]) async -> String? { nil }
+  func createGroup(name: String, members: [String]) async -> String? {
+    "group-of-\(members.count)"
+  }
   func acceptGroup(_ groupId: String) async -> Bool { false }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
     groupId == "g1" && members == ["did:peer:ana"]

@@ -500,6 +500,10 @@ public final class GlobalModalManager: BaseViewModel {
 
   // MARK: - Create group
 
+  /// Counts the times the sheet was closed: a create that outlives its sheet must not touch the
+  /// next one.
+  @ObservationIgnored private var createGroupModalsClosed = 0
+
   public func showCreateGroupModal() {
     createGroupModalState.isVisible = true
     createGroupModalState.groupName = ""
@@ -508,6 +512,7 @@ public final class GlobalModalManager: BaseViewModel {
   }
 
   public func hideCreateGroupModal() {
+    createGroupModalsClosed += 1
     createGroupModalState = CreateGroupModalState()
   }
 
@@ -532,16 +537,21 @@ public final class GlobalModalManager: BaseViewModel {
     }
     createGroupModalState.isLoading = true
     createGroupModalState.error = nil
+    let closedBefore = createGroupModalsClosed
     launchWithErrorHandling { [weak self] in
       guard let self else { return }
       if let relay = await useCases.relay(), await relay.isLinked() {
         // The main device makes the group; this one has none of it until the main device sends it
-        if await relay.createGroup(name: KotlinText.trim(current.groupName)) == .taken {
-          hideCreateGroupModal()
-        } else {
-          createGroupModalState.isLoading = false
-          createGroupModalState.error = .createGroupErrorFailed
-        }
+        let answer = await relay.createGroup(name: KotlinText.trim(current.groupName))
+        guard createGroupModalsClosed == closedBefore else { return }
+        if answer == .taken { return hideCreateGroupModal() }
+        createGroupModalState.isLoading = false
+        createGroupModalState.error =
+          switch answer {
+          case .mainAway: .wordCodeErrorMainDevice
+          case .clocksDiffer: .deviceClocksDiffer
+          default: .createGroupErrorFailed
+          }
         return
       }
       let result: AppResult<Conversation>
@@ -551,6 +561,7 @@ public final class GlobalModalManager: BaseViewModel {
       } catch {
         result = .error(error.toAppError())
       }
+      guard createGroupModalsClosed == closedBefore else { return }
       if case .success(let conversation) = result {
         hideCreateGroupModal()
         // The conversation id and the protocol group id are the same value.
