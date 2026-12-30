@@ -5,10 +5,13 @@ import Foundation
 ///
 /// The time counts only while the phone is online and the client awake. A stall code held long
 /// enough, or no progress for the route's window, makes a verdict, never while the clock is wrong.
+/// An attempt that has been `ready` showed that the route is not blocked here, so from then on each
+/// window is `afterReadyPatience` times as long.
 struct TorRouteWatch: Equatable {
   static let routeMinMs: Int64 = 15_000
   static let stallConfirmMs: Int64 = 10_000
   static let patienceMax = 8
+  static let afterReadyPatience: Int64 = 4
 
   /// The codes that say Tor cannot be reached. `clock_skewed` is not one: no route works with a
   /// wrong clock.
@@ -25,6 +28,8 @@ struct TorRouteWatch: Equatable {
   private var stalledMs: Int64 = 0
   private var best = -1
   private var status: TorStatus = .off
+  /// Whether this attempt has been `ready`: its verdicts say nothing of a blocked network.
+  private(set) var hasBeenReady = false
 
   init(route: TorBridgeSetting, patience: Int = 1) {
     switch route {
@@ -55,6 +60,7 @@ struct TorRouteWatch: Equatable {
       if wasReady { resetWindow() }
       if !Self.stallCodes.contains(code) { stalledMs = 0 }
     case .ready:
+      hasBeenReady = true
       resetWindow()
       best = -1
     case .off:
@@ -83,7 +89,7 @@ struct TorRouteWatch: Equatable {
   /// judged blocked.
   var trigger: String? {
     if status == .ready || status == .failed(code: "clock_skewed") { return nil }
-    let scale = Int64(patience)
+    let scale = Int64(patience) * (hasBeenReady ? Self.afterReadyPatience : 1)
     guard activeMs >= Self.routeMinMs * scale else { return nil }
     if stalledMs >= Self.stallConfirmMs * scale { return "code" }
     if sinceProgressMs >= noProgressMs * scale { return "no_progress" }

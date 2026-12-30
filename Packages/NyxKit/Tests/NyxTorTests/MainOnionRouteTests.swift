@@ -24,6 +24,7 @@ struct MainOnionRouteTests {
     var calls: [String] { state.withLock { $0.calls } }
     var holds: Set<TorHold> { state.withLock { $0.holds } }
     var status: TorStatus { state.withLock { $0.status } }
+    var route: TorRoute { TorRoute(via: TorBridgeSetting.none) }
 
     func holdStart(at gate: Gate) { state.withLock { $0.startGate = gate } }
 
@@ -163,6 +164,31 @@ struct MainOnionRouteTests {
 
     #expect(
       ports.opened == [MainOnionRoute.keySocket, MainOnionRoute.keySocket, MainOnionRoute.keyBlob])
+  }
+
+  @Test("after two dials that did not authenticate, the next one gets a new port")
+  func newPortAfterTwoFailures() async throws {
+    let route = await readyRoute()
+
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+    #expect(ports.closed.isEmpty)
+    _ = try await route.socketSession(observer: NoObserver())
+
+    #expect(ports.closed == [MainOnionRoute.keySocket])
+  }
+
+  @Test("a dial that authenticated starts the count of failures again")
+  func authenticationKeepsThePort() async throws {
+    let route = await readyRoute()
+
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+    route.socketAuthenticated()
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+
+    #expect(ports.closed.isEmpty)
   }
 
   @Test("a caller's own key opens its own port and gives only that port back")

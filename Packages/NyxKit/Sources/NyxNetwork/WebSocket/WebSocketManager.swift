@@ -55,7 +55,9 @@ import os
 /// ## Dialling and liveness
 /// One dial loop owns every attempt: it plans the AUTH (`MediatorAuthenticator.prepare()`), opens
 /// a socket, whose AUTH is built once its hello has named the challenge, and retries after `ReconnectBackoff` (1 s doubling to 30 s, each wait spread 25 % either way) until a
-/// socket is opened or the connection is no longer wanted. `connect()`, `disconnect()`, the socket's
+/// socket is opened or the connection is no longer wanted. A dialer that throws
+/// `MediatorRouteNotReady` dialled nothing: it is asked again after
+/// `AppConstants.Mediator.onionTorRetry`, and the backoff does not grow. `connect()`, `disconnect()`, the socket's
 /// events and the liveness paths change the connection state under one lock, never across a
 /// suspension point.
 ///

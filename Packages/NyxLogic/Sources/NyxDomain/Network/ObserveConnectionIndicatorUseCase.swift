@@ -15,27 +15,33 @@ import os
 ///
 /// A strip that appears waits `showAfter` of an unbroken outage first, so a redial or a short drop
 /// does not flash it; it goes the moment the socket is back, and a change of its wording while it
-/// shows is not delayed. The route (clearnet or Tor) is no input: a Tor circuit that is still
-/// building leaves the socket down, which the strip says as "Connecting…".
+/// shows is not delayed. The route (clearnet or Tor) does not change the wording here: the words of
+/// a wait for Tor are joined to "Connecting…" by the banner, from `MainTorNotice`. They are not
+/// held back by `showAfter`: while the notice has words (it is not `.quiet`) a "Connecting…" strip
+/// appears at once, since the notice has waited longer already.
 public struct ObserveConnectionIndicatorUseCase: Sendable {
   private let webSocketRepository: any WebSocketRepository
   private let networkConnectivityRepository: any NetworkConnectivityRepository
   private let observeSessionOpen: @Sendable () -> AsyncStream<Bool>
   private let accountSupersededRepository: any AccountSupersededRepository
+  private let observeMainTorNotice: @Sendable () -> AsyncStream<MainTorNotice?>
   private let clock: any Clock<Duration>
 
-  /// `observeSessionOpen` is `AuthenticationStateManager.observeIsAuthenticated()`.
+  /// `observeSessionOpen` is `AuthenticationStateManager.observeIsAuthenticated()`, and
+  /// `observeMainTorNotice` is `ObserveMainTorNoticeUseCase`.
   public init(
     webSocketRepository: any WebSocketRepository,
     networkConnectivityRepository: any NetworkConnectivityRepository,
     observeSessionOpen: @escaping @Sendable () -> AsyncStream<Bool>,
     accountSupersededRepository: any AccountSupersededRepository,
+    observeMainTorNotice: @escaping @Sendable () -> AsyncStream<MainTorNotice?>,
     clock: any Clock<Duration> = ContinuousClock()
   ) {
     self.webSocketRepository = webSocketRepository
     self.networkConnectivityRepository = networkConnectivityRepository
     self.observeSessionOpen = observeSessionOpen
     self.accountSupersededRepository = accountSupersededRepository
+    self.observeMainTorNotice = observeMainTorNotice
     self.clock = clock
   }
 
@@ -59,10 +65,10 @@ public struct ObserveConnectionIndicatorUseCase: Sendable {
       continuation.yield(.hidden)
       let lock = OSAllocatedUnfairLock(initialState: Strip())
       let task = Task {
-        for await reading in readings {
+        for await (reading, timedByNotice) in readings {
           lock.withLock { strip in
             strip.latest = reading
-            if reading == .hidden || strip.shown != .hidden {
+            if reading == .hidden || strip.shown != .hidden || timedByNotice {
               strip.pending?.cancel()
               strip.pending = nil
               if strip.shown != reading {
@@ -100,21 +106,26 @@ public struct ObserveConnectionIndicatorUseCase: Sendable {
     var pending: Task<Void, Never>?
   }
 
-  /// The five states combined, once each has a value, and again at each change of the wording.
-  private func readings() -> AsyncStream<ConnectionIndicator> {
+  /// The six states combined, once each has a value, and again at each change of what they say:
+  /// the wording, and whether a wait for Tor has already timed it.
+  private func readings() -> AsyncStream<(ConnectionIndicator, timedByNotice: Bool)> {
     let sockets = webSocketRepository.observeIsConnected()
     let dialling = webSocketRepository.observeIsDialling()
     let networks = networkConnectivityRepository.observeNetworkStatus()
     let sessions = observeSessionOpen()
     let superseded = accountSupersededRepository.observeIsSuperseded()
+    let notices = observeMainTorNotice()
     return AsyncStream { continuation in
       let latest = OSAllocatedUnfairLock(initialState: Latest())
       let update: @Sendable (@Sendable (inout Latest) -> Void) -> Void = { change in
         latest.withLock { latest in
           change(&latest)
-          guard let reading = latest.reading, reading != latest.yielded else { return }
-          latest.yielded = reading
-          continuation.yield(reading)
+          guard let reading = latest.reading, let torWords = latest.torWords else { return }
+          // Only "Connecting…" is worded by the notice; "Waiting for network" keeps its delay
+          let timed = torWords && reading == .connecting
+          guard reading != latest.yielded?.0 || timed != latest.yielded?.1 else { return }
+          latest.yielded = (reading, timed)
+          continuation.yield((reading, timedByNotice: timed))
         }
       }
       let task = Task {
@@ -124,6 +135,11 @@ public struct ObserveConnectionIndicatorUseCase: Sendable {
           group.addTask { for await value in networks { update { $0.network = value } } }
           group.addTask { for await value in sessions { update { $0.session = value } } }
           group.addTask { for await value in superseded { update { $0.superseded = value } } }
+          group.addTask {
+            for await notice in notices {
+              update { $0.torWords = notice != nil && notice != .quiet }
+            }
+          }
         }
         continuation.finish()
       }
@@ -131,14 +147,16 @@ public struct ObserveConnectionIndicatorUseCase: Sendable {
     }
   }
 
-  /// The last value of each state, and the wording last yielded.
+  /// The last value of each state, and what was last yielded.
   private struct Latest: Sendable {
     var socket: Bool?
     var dialling: Bool?
     var network: NetworkStatus?
     var session: Bool?
     var superseded: Bool?
-    var yielded: ConnectionIndicator?
+    /// Whether the notice of a wait for Tor has words to say.
+    var torWords: Bool?
+    var yielded: (ConnectionIndicator, Bool)?
 
     var reading: ConnectionIndicator? {
       guard let socket, let dialling, let network, let session, let superseded else { return nil }

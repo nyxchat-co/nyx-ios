@@ -308,7 +308,9 @@ public actor TorController: TorPorts {
       log.warning("A bridge transport failed while the app was away; the session restarts")
       return false
     }
-    for port in openPorts.withLock({ Array($0.values) }) where !(await portProbe.accepts(port)) {
+    for (key, port) in openPorts.withLock({ Array($0) }) where !(await portProbe.accepts(port)) {
+      // A port given back while it was asked refuses, and says nothing about the session
+      guard openPorts.withLock({ $0[key] }) == port else { continue }
       log.warning("A SOCKS port stopped answering while the app was away; the session restarts")
       return false
     }
@@ -658,7 +660,8 @@ public actor TorController: TorPorts {
       log.warning(
         "Route blocked: \(blocked.route), \(blocked.watch.trigger ?? "?"), \(blocked.watch.activeSeconds) s"
       )
-      if blocked.route == .none {
+      // A route that had been ready was lost, not blocked: nothing is learned from it
+      if blocked.route == .none && !blocked.watch.hasBeenReady {
         blocked.directFailed = true
         let stored = memory.read()
         let next = TorRoutePolicy.memoryAfterDirectBlocked(memory: stored, nowMs: now())

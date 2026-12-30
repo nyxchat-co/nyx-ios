@@ -232,6 +232,7 @@ final class FakePortProbe: PortProbe, @unchecked Sendable {
   private struct State {
     var refused: Set<UInt16> = []
     var probed: [UInt16] = []
+    var onProbe: @Sendable () -> Void = {}
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -241,8 +242,14 @@ final class FakePortProbe: PortProbe, @unchecked Sendable {
   /// Nothing answers on `port` any more.
   func refuse(_ port: UInt16) { state.withLock { _ = $0.refused.insert(port) } }
 
+  /// Runs `action` while a port is being asked.
+  func whileProbing(_ action: @escaping @Sendable () -> Void) {
+    state.withLock { $0.onProbe = action }
+  }
+
   func accepts(_ port: UInt16) async -> Bool {
-    state.withLock { state in
+    state.withLock { $0.onProbe }()
+    return state.withLock { state in
       state.probed.append(port)
       return !state.refused.contains(port)
     }

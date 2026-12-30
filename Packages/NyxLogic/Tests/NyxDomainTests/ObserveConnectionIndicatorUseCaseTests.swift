@@ -15,6 +15,7 @@ struct ObserveConnectionIndicatorUseCaseTests {
   private let network = FakeNetworkConnectivityRepository()
   private let session = StateCell(true)
   private let superseded = FakeSuperseded()
+  private let torNotice = StateCell<MainTorNotice?>(nil)
   private let clock = TestClock()
   private let seen = OSAllocatedUnfairLock<[ConnectionIndicator]>(initialState: [])
 
@@ -24,7 +25,8 @@ struct ObserveConnectionIndicatorUseCaseTests {
     let useCase = ObserveConnectionIndicatorUseCase(
       webSocketRepository: socket, networkConnectivityRepository: network,
       observeSessionOpen: { [session] in session.observe() },
-      accountSupersededRepository: superseded, clock: clock)
+      accountSupersededRepository: superseded,
+      observeMainTorNotice: { [torNotice] in torNotice.observe() }, clock: clock)
     let seen = seen
     let reading = Task {
       for await indicator in useCase(showAfter: Self.delay) {
@@ -37,7 +39,7 @@ struct ObserveConnectionIndicatorUseCaseTests {
 
   private var words: [ConnectionIndicator] { seen.withLock { $0 } }
 
-  /// Lets the readers of the four states take what they were handed. The yields are not enough on a
+  /// Lets the readers of the states take what they were handed. The yields are not enough on a
   /// busy machine, where a reader waits for a thread: the short sleep gives it one.
   private func settle() async {
     for _ in 0..<20 { await Task.yield() }
@@ -161,6 +163,32 @@ struct ObserveConnectionIndicatorUseCaseTests {
     clock.advance(by: .seconds(1))
 
     #expect(await waitUntil { words == [.hidden, .waitingForNetwork] })
+    reading.cancel()
+  }
+
+  @Test("should not hold back the words of a wait for Tor, which was waited for already")
+  func torWordsAtOnce() async {
+    torNotice.value = .quiet
+    let reading = await collect()
+    socket.connected = false
+    #expect(await clock.waitForSleepers(1))
+    await settle()
+    #expect(words == [.hidden])
+
+    // The debt has passed the quiet: nothing more is waited for
+    torNotice.value = .connecting
+    #expect(await waitUntil { words == [.hidden, .connecting] })
+
+    socket.connected = true
+    #expect(await waitUntil { words.last == .hidden })
+    torNotice.value = .stalled
+    network.setStatus(.noConnection)
+    socket.connected = false
+    #expect(await clock.waitForSleepers(1))
+    await settle()
+    #expect(words.last == .hidden)
+    clock.advance(by: Self.delay)
+    #expect(await waitUntil { words.last == .waitingForNetwork })
     reading.cancel()
   }
 

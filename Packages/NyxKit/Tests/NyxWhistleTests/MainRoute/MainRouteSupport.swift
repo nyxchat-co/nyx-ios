@@ -12,8 +12,13 @@ import os
 final class StillTor: MainTor {
   private let released = OSAllocatedUnfairLock(initialState: 0)
   let status: TorStatus
+  let route: TorRoute
 
-  init(_ status: TorStatus) { self.status = status }
+  /// A client runs unless `route` says none does.
+  init(_ status: TorStatus, route: TorRoute = TorRoute(via: TorBridgeSetting.none)) {
+    self.status = status
+    self.route = route
+  }
 
   var releases: Int { released.withLock { $0 } }
 

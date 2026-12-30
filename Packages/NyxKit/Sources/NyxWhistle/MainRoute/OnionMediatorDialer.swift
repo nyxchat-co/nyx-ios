@@ -22,8 +22,8 @@ private struct ReporterObserver: TorWebSocketObserver {
 /// The onion route of "Use Tor for all chats": `ws://<onion host>/ws` on the session of
 /// `MainOnionRoute.socketSession(observer:)`, once Tor is ready. The host is the build's
 /// `attempt % n`-th, so a host that does not answer is followed by the next. Tor that is not ready
-/// within `AppConstants.Mediator.onionTorWait` gives no dial, and the loop asks again after its
-/// backoff; the clearnet is never tried, and its session would refuse anyway (`ClearnetGate`).
+/// within `AppConstants.Mediator.onionTorWait` gives no dial and counts as no failed try; the
+/// clearnet is never tried, and its session would refuse anyway (`ClearnetGate`).
 ///
 /// The socket is the app's own transport (`URLSessionWebSocketTransport`), over the task of a
 /// session whose isolation key is the main socket's.
@@ -52,11 +52,14 @@ public struct OnionMediatorDialer: MediatorSocketDialer {
     self.log = log
   }
 
-  public func prepare(attempt: Int) async -> (any MediatorDial)? {
+  public func prepare(attempt: Int) async throws(MediatorRouteNotReady) -> (any MediatorDial)? {
     guard !hosts.isEmpty else { return nil }
-    guard await onion.awaitReady(wait: AppConstants.Mediator.onionTorWait) else {
+    switch await onion.readiness(wait: AppConstants.Mediator.onionTorWait) {
+    case .ready: break
+    case .notInTime:
       log.info("Tor is not ready - the dial waits")
-      return nil
+      throw MediatorRouteNotReady()
+    case .notStarted: return nil
     }
     let reporter = WebSocketTaskReporter()
     let session: TorSession
@@ -73,6 +76,8 @@ public struct OnionMediatorDialer: MediatorSocketDialer {
     guard let url = URL(string: "ws://\(host)/ws") else { return nil }
     return Dial(session: session, reporter: reporter, url: url)
   }
+
+  public func onAuthenticated() { onion.socketAuthenticated() }
 
   public func endSession() { onion.endSession() }
 

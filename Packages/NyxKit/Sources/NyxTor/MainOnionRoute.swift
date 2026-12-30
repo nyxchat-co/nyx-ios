@@ -5,9 +5,11 @@ import NyxOnion
 import os
 
 /// What the Tor client needs for the main account's route, beside the whistles' and the Tor
-/// screen's: the controller's start with a hold, its release, its sleep and its status.
+/// screen's: the controller's start with a hold, its release, its sleep, its status and the route
+/// that runs.
 public protocol MainTor: Sendable {
   var status: TorStatus { get }
+  var route: TorRoute { get }
   func statusUpdates() -> AsyncStream<TorStatus>
   func start(choice: @Sendable () async throws -> TorBridgeChoice, hold: TorHold?) async throws
     -> TorStatus
@@ -31,6 +33,9 @@ extension TorController: MainTor {}
 ///   two circuits, so a transfer cannot starve the socket's pings or hit the onion service's
 ///   stream limit. Neither is a DID and neither is a whistle's or the directory's key, so the
 ///   circuits of the main account are shared with nothing else (`TorHttp`).
+/// - **A new circuit.** After `AppConstants.Mediator.onionDialsPerPort` socket sessions none of
+///   which authenticated, the port of `keySocket` is given back before the next one, which opens
+///   another and so builds a new circuit.
 ///
 /// `endSession` and `release` are the ends of that state: the session (a lock, a logout, a device
 /// wipe, which stops Tor itself) and the person turning the route off. A dial that began after
@@ -42,12 +47,24 @@ public final class MainOnionRoute: Sendable {
   /// The isolation key of the main account's blob transfers.
   public static let keyBlob = "nyx-main-blob"
 
+  /// How far a wait for Tor came.
+  public enum Readiness: Sendable, Equatable {
+    case ready
+    /// A client runs and was not ready in time.
+    case notInTime
+    /// No client runs: no onion host, no bridges to read, a launch that failed, a cancelled
+    /// caller.
+    case notStarted
+  }
+
   private struct State {
     /// Moved by every start of a dial and every `endSession`, so an ending queued earlier can tell
     /// that a newer dial took the hold up.
     var sessions: UInt64 = 0
     var holding = false
     var socket: TorSession?
+    /// The socket sessions made on the port of `keySocket` since one authenticated.
+    var unanswered = 0
   }
 
   private let tor: any MainTor
@@ -81,7 +98,12 @@ public final class MainOnionRoute: Sendable {
   ///
   /// A cancelled caller takes no hold, and gives back the one it took while it was cancelled.
   public func awaitReady(wait: Duration) async -> Bool {
-    guard !onionHosts.isEmpty else { return false }
+    await readiness(wait: wait) == .ready
+  }
+
+  /// `awaitReady(wait:)`, telling a wait that ran out from a Tor that was not started.
+  public func readiness(wait: Duration) async -> Readiness {
+    guard !onionHosts.isEmpty else { return .notStarted }
     do {
       try await lifecycle.withLock {
         try Task.checkCancellation()
@@ -99,12 +121,14 @@ public final class MainOnionRoute: Sendable {
         await tor.setDormant(false)
       }
     } catch is CancellationError {
-      return false
+      return .notStarted
     } catch {
       log.warning("Tor was not started for the main route (\(errorTypeName(error)))")
-      return false
+      return .notStarted
     }
-    return await ready(within: wait)
+    if await ready(within: wait) { return .ready }
+    // `start` does not throw for a launch that failed: no route is up then
+    return tor.route.via == nil ? .notStarted : .notInTime
   }
 
   /// A new session on `keySocket`, whose WebSocket tasks report to `observer`. The session of an
@@ -113,13 +137,25 @@ public final class MainOnionRoute: Sendable {
   /// - Throws: `TorNotRunningError` when Tor does not run, `TorEngineError` when the native client
   ///   refuses the port.
   public func socketSession(observer: any TorWebSocketObserver) async throws -> TorSession {
+    let spent = state.withLock { state in
+      guard state.unanswered >= AppConstants.Mediator.onionDialsPerPort else { return false }
+      state.unanswered = 0
+      return true
+    }
+    if spent { torHttp.release(Self.keySocket) }
     let session = try await torHttp.session(for: Self.keySocket, webSocketObserver: observer)
     let previous = state.withLock { state in
+      state.unanswered += 1
       defer { state.socket = session }
       return state.socket
     }
     previous?.end()
     return session
+  }
+
+  /// A socket made by `socketSession(observer:)` authenticated: its port is good.
+  public func socketAuthenticated() {
+    state.withLock { $0.unanswered = 0 }
   }
 
   /// A session for one blob call, on `keyBlob`.
@@ -172,6 +208,7 @@ public final class MainOnionRoute: Sendable {
   private func drop() async {
     let wasHolding = state.withLock { state in
       state.socket = nil
+      state.unanswered = 0
       defer { state.holding = false }
       return state.holding
     }

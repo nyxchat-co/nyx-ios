@@ -209,6 +209,8 @@ struct AppBannerTests {
       (.hidden, .connecting, nil),
       (.waitingForNetwork, .stalled, .waitingForNetwork),
       (.connecting, nil, .connecting),
+      (.connecting, .quiet, nil),
+      (.waitingForNetwork, .quiet, .waitingForNetwork),
       (.connecting, .connecting, .mainTorConnecting),
       (.connecting, .bridging, .mainTorBridging),
       (.connecting, .stalled, .mainTorStalled),

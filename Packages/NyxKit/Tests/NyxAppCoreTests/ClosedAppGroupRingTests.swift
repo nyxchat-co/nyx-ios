@@ -566,6 +566,8 @@ private final class ScriptedMediator: MediatorSocketDialer {
   }
 
   func prepare(attempt: Int) async -> (any MediatorDial)? { Dial(mediator: self) }
+  func onAuthenticated() {}
+
   func endSession() {}
   func release() async {}
 

@@ -38,6 +38,26 @@ extension TorControllerTests {
     #expect(engine.calls.last == "stop", "the hold survived the move")
   }
 
+  @Test("a route lost after it was ready moves on without remembering that a bridge is needed")
+  func lostAfterReadyTeachesNothing() async throws {
+    memory.memory = nil
+    let controller = controller()
+    try await controller.start(hold: .whistles)
+    engine.emit(.ready)
+    _ = await controller.tick(.seconds(1))
+    engine.emit(.failed(code: "offline"))
+
+    _ = await controller.tick(.seconds(20))
+    #expect(engine.started.count == 1)
+    _ = await controller.tick(.seconds(40))
+
+    #expect(engine.started.count == 2)
+    #expect(controller.route.via == .snowflake)
+    engine.emit(.ready)
+    _ = await controller.tick(.seconds(1))
+    #expect(memory.memory == nil)
+  }
+
   @Test("with webtunnel lines the bridge is the only route: no direct, no Snowflake")
   func webtunnelReplacesSnowflake() async throws {
     let controller = controller()

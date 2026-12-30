@@ -85,6 +85,7 @@ struct WebSocketManagerOnionRouteTests {
     fixture.deliverAuthAck(socketA, authID: try fixture.latestAuthID())
     try #require(await waitUntil { manager.isConnected })
     #expect(fixture.routeStore.onionEstablished)
+    #expect(fixture.dialer.authentications == 1)
 
     manager.onRouteChanged()
     try await fixture.waitForDials(2)
@@ -187,27 +188,42 @@ struct WebSocketManagerOnionRouteTests {
     manager.disconnect()
   }
 
-  @Test("with Tor not ready there is no socket and the attempts go on, each on the next host")
+  @Test("with Tor not ready no try is counted as failed: it is asked again after a second")
   func torNotReady() async throws {
     fixture.dialer.torReady(false)
     fixture.mediatorDIDs.did = ManagerFixture.socketDID
     fixture.routeStore.setLevel(.tor)
     let manager = fixture.manager()
     manager.connect()
-    try #require(await waitUntil { fixture.dialer.attempts.count == 1 })
 
-    try await fixture.waitForSleepers(1)
-    fixture.clock.advance(by: .milliseconds(1_001))
-    try #require(await waitUntil { fixture.dialer.attempts.count == 2 })
-    #expect(fixture.dialer.attempts == [0, 1])
-    #expect(fixture.connecting.dials == 0)
+    // The backoff would be 2 s and then 4 s by the third try
+    for tries in 1...3 {
+      try #require(await waitUntil { fixture.dialer.attempts.count == tries })
+      try await fixture.waitForSleepers(1)
+      #expect(fixture.clock.deadlines == [fixture.clock.now.advanced(by: .seconds(1))])
+      fixture.dialer.torReady(tries == 3)
+      fixture.clock.advance(by: .seconds(1))
+    }
 
-    fixture.dialer.torReady(true)
-    try await fixture.waitForSleepers(1)
-    fixture.clock.advance(by: .seconds(2))
     try await fixture.waitForDials(1)
+    #expect(fixture.dialer.attempts == [0, 0, 0, 0])
     #expect(fixture.dialer.opened == [.onion])
     manager.disconnect()
+  }
+
+  @Test("a lock ends the wait for Tor")
+  func lockEndsTheWaitForTor() async throws {
+    fixture.dialer.torReady(false)
+    fixture.mediatorDIDs.did = ManagerFixture.socketDID
+    fixture.routeStore.setLevel(.tor)
+    let manager = fixture.manager()
+    manager.connect()
+    try await fixture.waitForSleepers(1)
+
+    manager.disconnect()
+
+    #expect(await waitUntil { fixture.clock.sleeperCount == 0 })
+    #expect(fixture.dialer.attempts == [0])
   }
 
   @Test("turning Tor on cancels the clearnet socket before the onion dial starts")

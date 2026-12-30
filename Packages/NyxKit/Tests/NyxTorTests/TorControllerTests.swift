@@ -237,6 +237,7 @@ final class TorControllerTests: @unchecked Sendable {
 
     #expect(status == .failed(code: "client_init"))
     #expect(controller.status == .failed(code: "client_init"))
+    #expect(controller.route.via == nil)
     #expect(engine.listener == nil)
     await #expect(throws: TorNotRunningError.self) {
       try await controller.openPort(isolationKey: "k")
@@ -480,6 +481,22 @@ final class TorControllerTests: @unchecked Sendable {
     #expect(probe.probed.count == 2, "a key opened twice is one port")
     #expect(engine.calls.isEmpty)
     #expect(controller.isCurrent(first))
+  }
+
+  @Test("a port given back while it was asked does not restart the session")
+  func portReleasedDuringTheProbe() async throws {
+    let controller = controller()
+    try await controller.start()
+    let port = try await controller.openPort(isolationKey: "whistle-1")
+    probe.refuse(port.number)
+    probe.whileProbing { controller.closePort(isolationKey: "whistle-1") }
+    engine.clearCalls()
+
+    try await controller.start()
+
+    #expect(probe.probed == [port.number])
+    #expect(!engine.calls.contains("start"))
+    #expect(controller.isCurrent(port))
   }
 
   @Test("a closed port is not asked, so one that is gone cannot restart the session")
