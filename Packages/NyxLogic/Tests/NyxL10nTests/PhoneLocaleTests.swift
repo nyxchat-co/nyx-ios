@@ -52,13 +52,16 @@ struct PhoneLocaleTests {
 
   @Test(
     "the short time follows the phone's clock",
-    arguments: [("en_US", "h:mm"), ("sr_RS", "HH:mm")])
-  func shortTime(phone: String, pattern: String) throws {
+    arguments: [("en_US", "h"), ("sr_RS", "H")])
+  func shortTime(phone: String, hour: Character) throws {
     let formatter = DateFormatter()
     formatter.locale = try localizer(in: .serbian, phone: phone).locale
     formatter.timeStyle = .short
 
-    #expect(formatter.dateFormat.hasPrefix(pattern), "\(formatter.dateFormat ?? "")")
+    // iOS 26 writes Serbian's 12 hours as "hh:mm B", iOS 27 as "h:mm a": only the clock is ours
+    let pattern = try #require(formatter.dateFormat)
+    #expect(pattern.filter { "hH".contains($0) }.allSatisfy { $0 == hour }, "\(pattern)")
+    #expect(pattern.contains(hour), "\(pattern)")
   }
 
   private func localizer(in language: AppLanguage, phone: String) throws -> Localizer {
