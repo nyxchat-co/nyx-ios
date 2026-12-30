@@ -8,6 +8,7 @@ import NyxPay
 import NyxPersistence
 import NyxProtocol
 import NyxPush
+import NyxPushCore
 import NyxTestSupport
 import Testing
 import os
@@ -83,6 +84,28 @@ struct ClosedAppGroupRingTests {
         joined.withLock { $0 } == ["\(firstCall) \(first)", "\(secondCall) \(second)"]
       })
     #expect(await waitUntil { mediator.acked.contains("start-\(secondCall)") })
+    try await end(harness)
+  }
+
+  @Test("a start the session reads rings with no scene")
+  func startRingsWithNoScene() async throws {
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
+    let container = harness.container
+    mediator.serve(container)
+    let provider = QuietProvider(configuration: CallKitSystem.configuration())
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(provider: provider, controller: QuietCallController())
+    }
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    container.startCalls()
+
+    try await unlock(harness)
+    let socket = try await mediator.authenticate(0)
+    deliverStart(UUID().uuidString.lowercased(), on: socket)
+
+    #expect(await waitUntil { !provider.rings.withLock { $0 }.isEmpty })
     try await end(harness)
   }
 
@@ -205,11 +228,84 @@ struct ClosedAppGroupRingTests {
     await container.callController.handle(.ringCancelled(id: ring))
     #expect(await !container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
 
+    #expect(await container.groupRings.claim("group-call"))
+
     await container.stopDeviceWork()
 
+    #expect(await container.groupRings.claim("group-call"))
     #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
     // Its deadline would post a notice, which a test host cannot
     await container.callController.handle(.ringCancelled(id: ring))
+  }
+
+  @Test(
+    "an answered ring its caller gave up gives way to the next push, which rings as its own call")
+  func calledAgain() async throws {
+    let harness = try ContainerHarness()
+    let container = harness.container
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    let (first, second) = ("4444444444444444", "5555555555555555")
+    await container.callController.handle(.sessionUsable(true))
+    #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: first))
+    await container.callController.handle(.answerTapped)
+    #expect(await container.callController.state.phase == .fetching)
+    // As the extension records it, with no notification of it
+    _ = try container.platform.pushStateStore.update { state in
+      var next = state
+      next.cancelledRings.append(
+        RingMark(id: first, atMs: Int64(Date().timeIntervalSince1970 * 1000)))
+      return next
+    }
+
+    #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: second))
+
+    // Its deadline would post a notice, which a test host cannot
+    await container.callController.handle(.ringCancelled(id: second))
+  }
+
+  @Test("a ring a lock took back from the fetch still hears of its cancel with no notification")
+  func cancelledAfterALockInTheFetch() async throws {
+    let harness = try ContainerHarness()
+    let container = harness.container
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    let reads = OSAllocatedUnfairLock(initialState: 0)
+    _ = container.singles.value("cancelledRingPause") { () -> @Sendable () async -> Void in
+      {
+        reads.withLock { $0 += 1 }
+        try? await Task.sleep(for: .milliseconds(10))
+      }
+    }
+    let ring = "6666666666666666"
+    await container.callController.handle(.sessionUsable(true))
+    let phase = OSAllocatedUnfairLock(initialState: CallPhase.idle)
+    let states = await container.callController.observeState()
+    let watch = Task {
+      for await state in states { phase.withLock { $0 = state.phase } }
+    }
+    defer { watch.cancel() }
+    #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
+    await container.callController.handle(.answerTapped)
+    #expect(await waitUntil { reads.withLock { $0 } > 2 })
+
+    await container.callController.handle(.sessionUsable(false))
+    #expect(await container.callController.state.phase == .pendingUnlock)
+    _ = try container.platform.pushStateStore.update { state in
+      var next = state
+      next.cancelledRings.append(
+        RingMark(id: ring, atMs: Int64(Date().timeIntervalSince1970 * 1000)))
+      return next
+    }
+
+    // Well inside the ring's own deadline, which would post a notice a test host cannot
+    #expect(await waitUntil(timeout: .seconds(10)) { phase.withLock { $0 } == .ended })
   }
 
   @Test("a push during a group call does not ring over it")
@@ -221,7 +317,7 @@ struct ClosedAppGroupRingTests {
           join: { callId, _, _ in
             try? await Task.sleep(for: .seconds(3_600))
             return .started(callId: callId)
-          }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in },
+          }, isLive: { _ in true }, isLocked: { false }, end: { _, _ in }, hangUp: { _ in },
           leavesTor: { false }, isAppActive: { true },
           showConfirmNeeded: { _ in }, nowMs: { 0 }))
     }
@@ -279,7 +375,7 @@ struct ClosedAppGroupRingTests {
             let line = "\(callId) \(ring.system?.uuidString ?? "")"
             joined.withLock { $0.append(line) }
             return .started(callId: callId)
-          }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in },
+          }, isLive: { _ in true }, isLocked: { false }, end: { _, _ in }, hangUp: { _ in },
           leavesTor: { false }, isAppActive: { true },
           showConfirmNeeded: { _ in }, nowMs: { 0 }))
     }
@@ -317,13 +413,17 @@ struct ClosedAppGroupRingTests {
       "older-\(callId)", type: "https://didcomm.org/navia/1.0/unknown", body: JSONObject(),
       from: Self.member, to: Self.ourDid, on: socket)
     try await Task.sleep(for: .milliseconds(300))
+    deliverStart(callId, on: socket)
+    return callId
+  }
+
+  private func deliverStart(_ callId: String, on socket: ScriptedSocket) {
     mediator.deliver(
       "start-\(callId)", type: DIDCommType.gcallStart.rawValue,
       body: GroupCallStartBody(
         groupId: Self.groupId, callId: callId, secret: .random(), video: false
       ).encoded(),
       from: Self.member, to: Self.ourDid, on: socket)
-    return callId
   }
 }
 

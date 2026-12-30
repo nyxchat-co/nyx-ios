@@ -19,7 +19,7 @@ struct AnsweredGroupRing: Sendable, Equatable {
 /// ends it.
 ///
 /// At Medium and Maximum the join first needs the IP question, which only the open app can ask. An
-/// answer whose start `GroupPushRing` still waits for is shown here already (`waits`), so the
+/// answer whose start `GroupRings` still waits for is shown here already (`waits`), so the
 /// question comes at once and the join goes out as soon as the start is read; the system call is
 /// that ring's until then. Once the call is read, an answer without the person's word is held for
 /// `holdMs`, with the call up on the system so that its pill opens the
@@ -36,6 +36,9 @@ actor GroupCallAnswer {
       @Sendable (_ callId: String, _ warned: Bool, _ ring: GroupCallRingAnswer) async
         -> GroupCallEntry
     let isLive: @Sendable (_ callId: String) async -> Bool
+    /// Whether the app is locked at this moment, whether or not the lock's event has come. A park
+    /// is no lock.
+    let isLocked: @Sendable () -> Bool
     let end: @Sendable (UUID, CallSystemEndReason) async -> Void
     /// Ends an answered system call as the person's own hang-up, which every owner of it hears.
     let hangUp: @Sendable (UUID) async -> Void
@@ -235,6 +238,14 @@ actor GroupCallAnswer {
     }
   }
 
+  /// The account is signed out or erased: an answer that is here is given up, and what was
+  /// remembered of the others goes.
+  func forget() async {
+    await decline()
+    givenUp = [:]
+    joinedFromOutside = nil
+  }
+
   /// When this device last had an answer to `callId` that was not joined, for
   /// `GroupCallLimits.rejoinWindowMs`: like a call it left, that one is joined and never doubled.
   func answeredAt(callId: String) -> Int64? {
@@ -266,6 +277,12 @@ actor GroupCallAnswer {
 
   private func join(warned: Bool) async {
     guard let answer = current else { return }
+    // The microphone opens for nobody at a locked app, whether or not the lock's event has come
+    if ports.isLocked() {
+      current = nil
+      if let system = answer.system { await ports.end(system, .failed) }
+      return
+    }
     let entry = await ports.join(
       answer.callId, warned, GroupCallRingAnswer(system: answer.system))
     var asks = false

@@ -73,19 +73,8 @@ struct IncomingGroupCallFrameTests {
 
     #expect(inbox.starts == [Self.callId])
     #expect(inbox.startSenders == [Self.memberDid])
-  }
-
-  @Test(
-    "the notice the inbox names is posted by the handler, and none is posted when it names none")
-  func startPostsItsNotice() async throws {
-    try await handler.handleMessage(
-      frame(.gcallStart, from: Self.memberDid, body: start(groupId: "g1")))
-    #expect(notifier.kinds == [.chat])
-
-    inbox.notice = nil
-    try await handler.handleMessage(
-      frame(.gcallStart, from: Self.memberDid, body: start(groupId: "g1")))
-    #expect(notifier.kinds == [.chat])
+    // Whoever rings the call posts its notice, or none
+    #expect(notifier.kinds.isEmpty)
   }
 
   @Test("a start from a stranger, or for another group, is dropped")
@@ -114,22 +103,17 @@ struct IncomingGroupCallFrameTests {
 private final class RecordingGroupCallInbox: GroupCallInbox, @unchecked Sendable {
   private let lock = NSLock()
   private var started: [(String, String)] = []
-  private var named: NotificationKind? = .chat
   private var ended: [String] = []
 
-  var notice: NotificationKind? {
-    get { lock.withLock { named } }
-    set { lock.withLock { named = newValue } }
-  }
   var starts: [String] { lock.withLock { started.map(\.0) } }
   var startSenders: [String] { lock.withLock { started.map(\.1) } }
   var ends: [String] { lock.withLock { ended } }
 
   func applyStart(
     _ start: GroupCallStartBody, from: String, conversation: Conversation, receivedAt: Int64
-  ) async throws -> RecordedGroupCall? {
+  ) async throws -> Bool {
     lock.withLock { started.append((start.callId, from)) }
-    return RecordedGroupCall(notice: named)
+    return true
   }
 
   func applyEnd(_ end: GroupCallEndBody, from: String, at: Int64) async throws -> Bool {

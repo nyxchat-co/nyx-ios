@@ -1,0 +1,66 @@
+import Foundation
+import NyxCall
+import NyxData
+import NyxDomain
+import NyxGroupCall
+
+@testable import NyxAppCore
+
+extension GroupRings.Ports {
+  /// A phone with nothing behind the rings: no generic ring, no call in the session, an unmuted
+  /// group of three, and a system that takes every report. A test gives what it looks at.
+  static func fake(
+    takeRing: @escaping @Sendable (String?) async -> CallController.GenericRing? = { _ in nil },
+    isDeclined: @escaping @Sendable (String) async -> Bool = { _ in false },
+    readRing: @escaping @Sendable (String) async -> Void = { _ in },
+    call: @escaping @Sendable (String) async -> GroupCall? = { _ in nil },
+    queueSteps: @escaping @Sendable () -> Int? = { 1 },
+    muted: Bool = false,
+    ourDid: String = "did:peer:2.EzUs",
+    rootOf: @escaping @Sendable (String) async -> String = { $0 },
+    inOneToOneCall: @escaping @Sendable () async -> Bool = { false },
+    inGroupCall: @escaping @Sendable () async -> Bool = { false },
+    isLocked: @escaping @Sendable () -> Bool = { false },
+    report: @escaping @Sendable (UUID, Bool) async -> Bool = { _, _ in true },
+    show: @escaping @Sendable (UUID, Bool) async -> Void = { _, _ in },
+    answerSystem: @escaping @Sendable (UUID) async -> Void = { _ in },
+    end: @escaping @Sendable (UUID, CallSystemEndReason) async -> Void = { _, _ in },
+    waits: @escaping @Sendable (String, UUID, Bool, Bool) async -> Void = { _, _, _, _ in },
+    waitIsOver: @escaping @Sendable (UUID) async -> Void = { _ in },
+    answered: @escaping @Sendable (String, UUID?) async -> Void = { _, _ in },
+    failed: @escaping @Sendable (GroupCallFailure) -> Void = { _ in },
+    notify: @escaping @Sendable (NotificationKind) -> Void = { _ in },
+    clearStray: @escaping @Sendable () async -> Void = {},
+    peek: @escaping @Sendable (GroupCall) async -> GroupCallPeek = { _ in GroupCallPeek(count: nil)
+    },
+    holdRoute: @escaping @Sendable (GroupCall) async -> Void = { _ in },
+    releaseRoute: @escaping @Sendable (GroupCall) async -> Void = { _ in },
+    holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
+    monotonicMs: @escaping @Sendable () -> Int64 = { 0 },
+    nowMs: @escaping @Sendable () -> Int64 = { 100_000 },
+    watchPeriodMs: @escaping @Sendable () -> Int64 = { 60_000 }
+  ) -> GroupRings.Ports {
+    GroupRings.Ports(
+      takeRing: takeRing, isDeclined: isDeclined, readRing: readRing, call: call,
+      queueSteps: queueSteps, chat: { _ in (muted, 3) }, ourDid: { _ in ourDid }, rootOf: rootOf,
+      groupName: { _ in "Family" }, inOneToOneCall: inOneToOneCall, inGroupCall: inGroupCall,
+      isLocked: isLocked, report: report, show: show, answerSystem: answerSystem, end: end,
+      waits: waits,
+      waitIsOver: waitIsOver, answered: answered, failed: failed, callEnded: { _ in },
+      notify: notify, clearStray: clearStray, peek: peek, holdRoute: holdRoute,
+      releaseRoute: releaseRoute, holdSession: holdSession, monotonicMs: monotonicMs,
+      nowMs: nowMs, watchPeriodMs: watchPeriodMs, busyWaitMs: 5)
+  }
+}
+
+extension GroupRings {
+  /// The in-app offer as it is now.
+  var currentOffer: GroupCallRingModel.Offer? {
+    get async { await offers().first { _ in true } ?? nil }
+  }
+
+  /// Returns once the in-app offer is up, or gone.
+  func untilOffer(isUp: Bool) async {
+    for await offer in offers() where (offer != nil) == isUp { return }
+  }
+}

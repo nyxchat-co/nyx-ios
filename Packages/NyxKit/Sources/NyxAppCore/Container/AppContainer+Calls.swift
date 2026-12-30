@@ -116,7 +116,8 @@ extension AppContainer {
             mailboxLinks.releaseForCall(did)
           }
         },
-        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll })
+        leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
+        isLocked: isAppLocked)
       Task { await controller.bind() }
       NotificationCenter.default.addObserver(
         forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -184,7 +185,7 @@ extension AppContainer {
             let state = await callController.state
             let rings = [.pendingUnlock, .unlocking, .fetching, .ringing].contains(state.phase)
             if state.direction == .incoming, rings { return true }
-            return await groupPushRing.isEngaged
+            return await groupRings.isEngaged
           },
           isOpened: { [visibility = platform.visibility, unowned self] in
             visibility.isVisible() && authenticationStateManager.isAuthenticated
@@ -223,6 +224,9 @@ extension AppContainer {
     if await isInGroupCall() { return false }
     // A resume past the deadline locks before the ring reads the session.
     _ = appLockObserver.checkLockDeadline()
+    // A cancel the extension recorded for a ring that is on comes before this push, which would
+    // otherwise join a ring whose caller gave up
+    await endCancelledRings()
     let rings = await callController.ringWake(
       uuid: uuid, pushAgeMs: ageMs, id: id, opensApp: opensApp)
     if rings { Task { await ringNotices.ringStarted() } }
@@ -240,14 +244,23 @@ extension AppContainer {
     }
   }
 
-  /// Reads the cancelled rings once a second while the ring waits on the PIN, in case the
-  /// Darwin notification of the extension did not reach this process.
+  /// The wait between two reads of the cancelled rings.
+  var cancelledRingPause: @Sendable () async -> Void {
+    single { () -> @Sendable () async -> Void in
+      { try? await Task.sleep(for: .seconds(1)) }
+    }
+  }
+
+  /// Reads the cancelled rings once a second until the pushed ring has its offer or is over, in
+  /// case the Darwin notification of the extension did not reach this process. The fetch is part
+  /// of that: a lock can take the ring from it back to the PIN.
   private func watchCancelledRings() {
+    let pause = cancelledRingPause
     Task { [self] in
       repeat {
-        try? await Task.sleep(for: .seconds(1))
+        await pause()
         await endCancelledRings()
-      } while await callController.ringWaitsOnPin()
+      } while await callController.ringsGenerically()
     }
   }
 
@@ -265,7 +278,7 @@ extension AppContainer {
         inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
-        groupRing: { [ring = groupPushRing] delivery in Task { await ring.received(delivery) } })
+        groupRing: { [rings = groupRings] delivery in Task { await rings.received(delivery) } })
       webSocketManager.setCallHandler(
         { await inbox.receive($0) }, dropped: { await inbox.dropped($0) })
       let voip = voipPushRegistry
@@ -317,6 +330,7 @@ extension AppContainer {
         for await authenticated in authenticationStateManager.observeIsAuthenticated() {
           apply(authenticated, nil, nil)
           if authenticated {
+            followGroupCalls()
             // An erase stops PushKit, and the next account may choose the level of the one before
             await MainActor.run {
               mediatorRouteStore.decidePush()

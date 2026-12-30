@@ -290,11 +290,11 @@ public final class IncomingControlFrameHandler: Sendable {
           log.debug("A gcall-start for a group the sender is not a member of ignored")
           return
         }
-        let recorded = try await groupCalls?.applyStart(
-          start, from: from, conversation: resolved.conversation,
-          receivedAt: InboundReceivedAt.timestampOf(json, now: clock.currentTimeMillis))
-        if let notice = recorded?.notice { incomingNotifier?.notifyIncoming(notice) }
-        outcome = recorded != nil ? "recorded a call" : "recorded nothing"
+        let recorded =
+          try await groupCalls?.applyStart(
+            start, from: from, conversation: resolved.conversation,
+            receivedAt: InboundReceivedAt.timestampOf(json, now: clock.currentTimeMillis)) ?? false
+        outcome = recorded ? "recorded a call" : "recorded nothing"
       case .gcallEnd(let end):
         guard resolved.conversation.type == .group,
           KotlinText.equals(resolved.conversation.id, end.groupId)

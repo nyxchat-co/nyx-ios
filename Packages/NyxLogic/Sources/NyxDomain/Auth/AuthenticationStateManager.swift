@@ -193,15 +193,22 @@ public final class AuthenticationStateManager: Sendable {
   /// PIN.
   public func observeIsParked() -> AsyncStream<Bool> { parked.observe() }
 
+  /// The lock and the park as one state, as they are now.
+  public var lockState: SessionLock { Self.lockState(locked: locked, parked: parked) }
+
+  private static func lockState(locked: StateCell<Bool>, parked: StateCell<Bool>) -> SessionLock {
+    let wasLocked = locked.value
+    let isParked = parked.value
+    // Locked on both sides of the park's read, as a resume clears one after the other
+    let isLocked = wasLocked && locked.value
+    return !isLocked ? .open : isParked ? .parked : .locked
+  }
+
   /// The lock and the park as one state: as it is, then each change. A ring outlives a park and
   /// not a lock.
   public func observeSessionLock() -> AsyncStream<SessionLock> {
     observeBoth(locked, parked) { [locked, parked] in
-      let wasLocked = locked.value
-      let isParked = parked.value
-      // Locked on both sides of the park's read, as a resume clears one after the other
-      let isLocked = wasLocked && locked.value
-      return !isLocked ? .open : isParked ? .parked : .locked
+      Self.lockState(locked: locked, parked: parked)
     }
   }
 

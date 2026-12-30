@@ -179,6 +179,8 @@ public actor GroupCallManager {
   /// Whether this is a linked device, which can be in no group call: the members send the call's
   /// keys to the root alone.
   public nonisolated let isLinked: @Sendable () async -> Bool
+  /// Whether the app is locked at this moment; a park is no lock.
+  private let isLocked: @Sendable () -> Bool
   private let leavesTor: @Sendable () -> Bool
   /// Keeps the app lock's close of the session back, true from the join until the end has been
   /// stored and sent, or `GroupCallLimits.endHoldMs` after it: the call's keys go through the
@@ -223,6 +225,7 @@ public actor GroupCallManager {
     makeChannel: @escaping @Sendable (_ ourDid: String) -> any GroupCallKeyChannel,
     system: any GroupCallSystem, isLinked: @escaping @Sendable () async -> Bool,
     leavesTor: @escaping @Sendable () -> Bool,
+    isLocked: @escaping @Sendable () -> Bool,
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
     takeRing: @escaping @Sendable (String) async -> UUID? = { _ in nil },
     isBusy: @escaping @Sendable (_ callId: String?) async -> Bool = { _ in false },
@@ -245,6 +248,7 @@ public actor GroupCallManager {
     self.system = system
     self.isLinked = isLinked
     self.leavesTor = leavesTor
+    self.isLocked = isLocked
     self.holdSession = holdSession
     self.takeRing = takeRing
     self.isBusy = isBusy
@@ -347,6 +351,9 @@ public actor GroupCallManager {
     let before = (try? await store.live(groupId: groupId)) ?? []
     guard isWanted() else { return .replaced }
     if let system, endedEarly.contains(system) { return .replaced }
+    // Every way in passes here, after whatever the person was asked. A call that takes the place
+    // of one that was joined is no way in, and a lock does not stop it
+    if system == nil, isLocked() { return .failed(.unavailable) }
     let secret = GroupCallSecret.random()
     let call = GroupCall(
       callId: GroupCallId.make(), groupId: groupId, starterDid: context.ourDid, secret: secret,
@@ -367,17 +374,28 @@ public actor GroupCallManager {
     callId: String, warned: Bool, from origin: GroupCallOrigin = .strip, muted: Bool = false,
     isWanted: @escaping @Sendable () -> Bool = { true }
   ) async -> GroupCallEntry {
+    await join(
+      callId: callId, warned: warned, from: origin, muted: muted, goesOn: false,
+      isWanted: isWanted)
+  }
+
+  /// `goesOn` when a call that was joined moves to this one.
+  private func join(
+    callId: String, warned: Bool, from origin: GroupCallOrigin, muted: Bool, goesOn: Bool,
+    isWanted: @escaping @Sendable () -> Bool
+  ) async -> GroupCallEntry {
     await entering(isWanted: isWanted) {
       if await isLinked() { return .failed(.mainDeviceOnly) }
       return await enter(
-        callId: callId, warned: warned, from: origin, muted: muted, isWanted: isWanted)
+        callId: callId, warned: warned, from: origin, muted: muted, goesOn: goesOn,
+        isWanted: isWanted)
     }
   }
 
   /// `replacing` is the call whose place, and system call, this one takes.
   private func enter(
     callId: String, warned: Bool, from origin: GroupCallOrigin, muted: Bool = false,
-    replacing: Run? = nil, isWanted: () -> Bool = { true }
+    replacing: Run? = nil, goesOn: Bool = false, isWanted: () -> Bool = { true }
   ) async -> GroupCallEntry {
     if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
@@ -393,6 +411,13 @@ public actor GroupCallManager {
       return .replaced
     }
     if let system, endedEarly.contains(system) { return .replaced }
+    if replacing == nil, !goesOn, isLocked() {
+      // The system call of a ring is its caller's to end
+      if origin.ring == nil, let system {
+        await self.system.reportEnded(uuid: system, failed: true)
+      }
+      return .failed(.unavailable)
+    }
     let run = Run(
       call: call, secret: secret, context: context, origin: origin, warned: warned,
       adopting: system, isReplacement: replacing != nil)
@@ -737,7 +762,8 @@ public actor GroupCallManager {
     let muted = run.machine.state.controls.muted
     await handle(.hangUp, of: run)
     // The IP warning was accepted for our call only: where it is needed, the strip joins this one
-    _ = await join(callId: lower, warned: false, muted: muted)
+    _ = await join(
+      callId: lower, warned: false, from: .strip, muted: muted, goesOn: true, isWanted: { true })
   }
 
   /// Counts the wait of a joiner for somebody else in the room, from our own connection, so the

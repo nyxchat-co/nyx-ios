@@ -85,7 +85,7 @@ struct GroupCallAnswerTests {
           log.add("join \(warned)")
           return warned ? .started(callId: "c") : row.entry
         },
-        isLive: { _ in row.isLive },
+        isLive: { _ in row.isLive }, isLocked: { false },
         end: { uuid, reason in
           #expect(uuid == Self.uuid)
           log.add("end \(reason)")
@@ -155,7 +155,7 @@ struct GroupCallAnswerTests {
           for await _ in joined { break }
           return entry
         },
-        isLive: { _ in true }, end: { _, reason in log.add("end \(reason)") },
+        isLive: { _ in true }, isLocked: { false }, end: { _, reason in log.add("end \(reason)") },
         hangUp: { _ in log.add("hang up") }, leavesTor: { true }, isAppActive: { true },
         showConfirmNeeded: { _ in }, backgroundTime: StubBackgroundTime(log: log), nowMs: { 0 },
         sleep: { _ in try? await Task.sleep(for: .seconds(60)) }))
@@ -176,13 +176,59 @@ struct GroupCallAnswerTests {
     #expect(failure.withLock { $0 } == nil)
   }
 
+  @Test(
+    "a locked app joins nothing, on an Answer or on the IP question accepted",
+    arguments: [true, false])
+  func lockedJoinsNothing(atTheAnswer: Bool) async {
+    let log = Lines()
+    let locked = OSAllocatedUnfairLock(initialState: atTheAnswer)
+    let answer = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { _, warned, _ in
+          log.add("join \(warned)")
+          return warned ? .started(callId: "c") : .needsIpWarning
+        },
+        isLive: { _ in true }, isLocked: { locked.withLock { $0 } },
+        end: { _, reason in log.add("end \(reason)") }, hangUp: { _ in }, leavesTor: { true },
+        isAppActive: { true }, showConfirmNeeded: { _ in }, nowMs: { 0 },
+        sleep: { _ in try? await Task.sleep(for: .seconds(60)) }))
+
+    await answer.answered(callId: "c", system: Self.uuid)
+    if !atTheAnswer {
+      await waitUntil { log.all == ["join false"] }
+      locked.withLock { $0 = true }
+      await answer.confirm(callId: "c")
+    }
+    await waitUntil { log.all.last == "end failed" }
+
+    #expect(log.all == (atTheAnswer ? ["end failed"] : ["join false", "end failed"]))
+    #expect(await !answer.isHolding)
+  }
+
+  @Test("an erase gives up the held answer and forgets the ones before it")
+  func forgetsAnswers() async {
+    let answer = GroupCallAnswer(
+      ports: GroupCallAnswer.Ports(
+        join: { _, _, _ in .needsIpWarning }, isLive: { _ in true }, isLocked: { false },
+        end: { _, _ in }, hangUp: { _ in }, leavesTor: { true }, isAppActive: { true },
+        showConfirmNeeded: { _ in }, nowMs: { 0 },
+        sleep: { _ in try? await Task.sleep(for: .seconds(60)) }))
+    await answer.answered(callId: "c", system: Self.uuid)
+    for await held in await answer.observe() where held?.asks == true { break }
+
+    await answer.forget()
+
+    #expect(await !answer.isHolding)
+    #expect(await answer.answeredAt(callId: "c") == nil)
+  }
+
   @MainActor
   @Test("the answers and the push's ring are made without the session, as in a locked launch")
   func madeWhileLocked() throws {
     let container = try ContainerHarness().container
 
     _ = container.groupCallAnswer
-    _ = container.groupPushRing
+    _ = container.groupRings
 
     #expect(!container.isSessionOpened)
   }
@@ -196,6 +242,7 @@ extension GroupCallAnswer {
     GroupCallAnswer(
       ports: Ports(
         join: { await facade.join(callId: $0, warned: $1, from: .ring($2)) }, isLive: { _ in true },
+        isLocked: { false },
         end: { uuid, _ in end(uuid) }, hangUp: { _ in }, leavesTor: { true }, isAppActive: { true },
         showConfirmNeeded: { _ in },
         nowMs: { 0 }))
