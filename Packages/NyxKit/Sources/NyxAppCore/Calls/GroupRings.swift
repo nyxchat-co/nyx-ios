@@ -17,8 +17,8 @@ actor GroupRings {
   struct Ports: Sendable {
     /// The controller's generic ring, handed over to a `gcall-ring` that names its id.
     let takeRing: @Sendable (_ ringID: String?) async -> CallController.GenericRing?
-    /// Whether the person declined the generic ring of this id.
-    let isDeclined: @Sendable (_ ringID: String) async -> Bool
+    /// How the generic ring of this id ended for the person, if it did.
+    let ringOutcome: @Sendable (_ ringID: String) async -> CallOutcome?
     /// A `gcall-ring` of this id takes no ring over.
     let readRing: @Sendable (_ ringID: String) async -> Void
     let call: @Sendable (String) async -> GroupCall?
@@ -120,6 +120,9 @@ actor GroupRings {
   private var account = 0
   /// The calls that rang on this phone or were declined here, the newest last.
   private(set) var handled: [String] = []
+  /// The calls whose ring was over before its `gcall-ring` was read, not declined, the newest
+  /// last: their start notifies and does not ring.
+  private var unrung: [String] = []
   /// The calls of the deliveries being worked on, whose starts are left to them.
   private(set) var taking: [String] = []
   private var takenWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -203,7 +206,9 @@ actor GroupRings {
     }
     // Nothing rings on a locked app: the notice is left, and the call is joined from its chat
     if ports.isLocked() { return postUnlessPushRings(start, of: account) }
-    guard account == self.account, claim(callId) else { return }
+    guard account == self.account else { return }
+    if unrung.contains(callId) { return post(start, of: account) }
+    guard claim(callId) else { return }
     checking = callId
     defer { checking = nil }
     if GroupCallRingWatch.isLate(receivedAt: start.receivedAt, now: ports.nowMs()) {
@@ -296,8 +301,16 @@ actor GroupRings {
     let sentAt = ports.monotonicMs() - delivery.ageMs
     let account = account
     guard let generic = await takeOver(delivery) else {
-      // A declined ring's start would ring anew
-      if let ringID = delivery.ringID, await ports.isDeclined(ringID) { claim(delivery.callId) }
+      // The start of a ring that is over would ring anew
+      guard let ringID = delivery.ringID, let outcome = await ports.ringOutcome(ringID) else {
+        return
+      }
+      if outcome == .declined {
+        claim(delivery.callId)
+      } else {
+        unrung.append(delivery.callId)
+        if unrung.count > Self.handledCapacity { unrung.removeFirst() }
+      }
       return
     }
     if generic.answered {
@@ -364,7 +377,8 @@ actor GroupRings {
     // rang or was declined here
     let silenced = await ports.chat(delivery.groupId)?.silenced == true
     let isOurs = await ports.ourDid(delivery.groupId) == delivery.to
-    guard isOurs, !silenced, !handled.contains(delivery.callId), !pushRings else {
+    let isDone = handled.contains(delivery.callId) || unrung.contains(delivery.callId)
+    guard isOurs, !silenced, !isDone, !pushRings else {
       // Its own id is closed, and a generic ring goes on for the other ids it holds
       if let ringID = delivery.ringID { await ports.readRing(ringID) }
       return nil
@@ -534,12 +548,24 @@ actor GroupRings {
     account += 1
     checking = nil
     handled = []
+    unrung = []
     joined = nil
     if let waited = stopWaiting() {
       await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, .failed)
     }
     await end(stop(), .unanswered)
+  }
+
+  /// The person answered a one-to-one ring that had to wait for the PIN or its offer: a group ring
+  /// that still sounds is over, as missed. One they answered goes on.
+  func missRinging() async {
+    if awaited?.answered == false, let waited = stopWaiting() {
+      claim(waited.callId)
+      await ports.end(waited.uuid, .unanswered)
+      ports.notify(.missedGroupCall)
+    }
+    await miss(.unanswered)
   }
 
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.

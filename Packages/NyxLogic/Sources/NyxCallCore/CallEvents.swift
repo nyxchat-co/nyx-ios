@@ -152,6 +152,9 @@ public enum CallEffect: Sendable, Equatable {
   /// for it shows "Call ended" and the same push replayed rings nothing.
   case ringFinished(id: String)
   case requestPin
+  /// The Answer of a ring that had to wait for the PIN or its offer was taken: a group ring that
+  /// still sounds beside it ends as missed.
+  case missGroupRings
   /// Dial if the socket is down and drain the call lane.
   case drain
   case runStatsGuard

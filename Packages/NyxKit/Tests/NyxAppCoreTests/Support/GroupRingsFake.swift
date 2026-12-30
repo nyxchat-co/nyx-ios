@@ -11,7 +11,7 @@ extension GroupRings.Ports {
   /// group of three, and a system that takes every report. A test gives what it looks at.
   static func fake(
     takeRing: @escaping @Sendable (String?) async -> CallController.GenericRing? = { _ in nil },
-    isDeclined: @escaping @Sendable (String) async -> Bool = { _ in false },
+    ringOutcome: @escaping @Sendable (String) async -> CallOutcome? = { _ in nil },
     readRing: @escaping @Sendable (String) async -> Void = { _ in },
     call: @escaping @Sendable (String) async -> GroupCall? = { _ in nil },
     queueSteps: @escaping @Sendable () -> Int? = { 1 },
@@ -41,7 +41,7 @@ extension GroupRings.Ports {
     watchPeriodMs: @escaping @Sendable () -> Int64 = { 60_000 }
   ) -> GroupRings.Ports {
     GroupRings.Ports(
-      takeRing: takeRing, isDeclined: isDeclined, readRing: readRing, call: call,
+      takeRing: takeRing, ringOutcome: ringOutcome, readRing: readRing, call: call,
       queueSteps: queueSteps, chat: { _ in (muted, 3) }, ourDid: { _ in ourDid }, rootOf: rootOf,
       groupName: { _ in "Family" }, inOneToOneCall: inOneToOneCall, inGroupCall: inGroupCall,
       isLocked: isLocked, report: report, show: show, answerSystem: answerSystem, end: end,

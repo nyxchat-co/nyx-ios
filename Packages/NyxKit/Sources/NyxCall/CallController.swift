@@ -724,9 +724,9 @@ public actor CallController {
     return ring
   }
 
-  /// Whether the person declined the generic ring of the id `ringID`.
-  public func hasDeclined(ringID: String) -> Bool {
-    machine.isDeclined(ringID: ringID, now: clock.nowMs())
+  /// How the generic ring of the id `ringID` ended for the person, if it did.
+  public func ringOutcome(ringID: String) -> CallOutcome? {
+    machine.outcome(ringID: ringID, now: clock.nowMs())
   }
 
   /// The account is signed out or erased: what is known of its rings goes with it. It does not
@@ -1096,6 +1096,8 @@ public actor CallController {
         if await isAppActive() { await self.handle(.appInFront) }
         if await environment.requestPin() { await self.handle(.pinSucceeded) }
       }
+    case .missGroupRings:
+      Task { [environment] in await environment.missGroupRings() }
     case .drain:
       Task { [environment] in await environment.dialAndDrain() }
     case .redial:

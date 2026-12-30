@@ -297,6 +297,7 @@ public struct CallMachine: Sendable {
   private mutating func answerTapped(_ now: Int64, _ fx: inout [CallEffect]) {
     switch state.phase {
     case .pendingUnlock:
+      fx.append(.missGroupRings)
       fx.append(.cancelTimer(.redial))
       answerOnPin = true
       for index in wakes.indices { wakes[index].answered = true }
@@ -307,6 +308,7 @@ public struct CallMachine: Sendable {
         fx.append(.requestPin)
       }
     case .ringing where !state.isNamed:
+      fx.append(.missGroupRings)
       if sessionUsable {
         state.isNamed = true
         if held != nil { beginAnswer([.audio], &fx) }
@@ -604,9 +606,10 @@ public struct CallMachine: Sendable {
     id != nil && wakes.contains { $0.id == id && $0.answered }
   }
 
-  /// Whether the person declined the ring `id` before its call was read.
-  public func isDeclined(ringID: String, now: Int64) -> Bool {
-    if case .settled(.declined, _) = ringFact(ringID, now) { true } else { false }
+  /// How the ring `id` ended for the person before its call was read; nil when it is not known to
+  /// have.
+  public func outcome(ringID: String, now: Int64) -> CallOutcome? {
+    if case .settled(let outcome, _) = ringFact(ringID, now) { outcome } else { nil }
   }
 
   private mutating func ringTaken(_ now: Int64, _ fx: inout [CallEffect]) {
