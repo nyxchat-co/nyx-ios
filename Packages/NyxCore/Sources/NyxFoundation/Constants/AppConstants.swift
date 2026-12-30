@@ -144,9 +144,17 @@ public enum AppConstants {
     public static let readvertiseJitter: Duration = .seconds(60 * 60)
 
     /// How long one dial of the main socket over Tor waits for the client to be ready before it
-    /// gives the attempt up and tries again after its backoff, with Tor asked to start again.
+    /// gives the attempt up and asks again after `onionTorRetry`, with Tor asked to start again.
     /// Nothing falls back to the clearnet meanwhile.
     public static let onionTorWait: Duration = .seconds(30)
+
+    /// The pause after a dial that only waited for Tor: nothing was dialled, so no try failed and
+    /// the backoff does not grow.
+    public static let onionTorRetry: Duration = .seconds(1)
+
+    /// How many dials of the main socket with Tor ready, none of which authenticated, one Tor port
+    /// serves: the next one gets a new port, and with it a new circuit.
+    public static let onionDialsPerPort = 2
 
     /// How much waiting for Tor the app says nothing about: a dropped connection usually comes
     /// back within it.

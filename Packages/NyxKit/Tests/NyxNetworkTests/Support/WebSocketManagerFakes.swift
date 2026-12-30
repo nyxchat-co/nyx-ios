@@ -54,7 +54,7 @@ final class FakeDialer: MediatorSocketDialer {
   private let state = OSAllocatedUnfairLock(
     initialState: (
       ready: true, hold: AsyncOneShot<Void>?.none, attempts: [Int](), opened: [MediatorRoute](),
-      sessionsEnded: 0
+      sessionsEnded: 0, authentications: 0
     ))
 
   init(routeStore: MediatorRouteStore? = nil) {
@@ -66,6 +66,9 @@ final class FakeDialer: MediatorSocketDialer {
 
   /// The route of each socket opened, oldest first.
   var opened: [MediatorRoute] { state.withLock { $0.opened } }
+
+  /// How many onion authentications the manager reported.
+  var authentications: Int { state.withLock { $0.authentications } }
 
   /// How many times the manager ended the session.
   var sessionsEnded: Int { state.withLock { $0.sessionsEnded } }
@@ -80,16 +83,18 @@ final class FakeDialer: MediatorSocketDialer {
     return hold
   }
 
-  func prepare(attempt: Int) async -> (any MediatorDial)? {
+  func prepare(attempt: Int) async throws(MediatorRouteNotReady) -> (any MediatorDial)? {
     let route = routeStore?.route ?? .clearnet
     let (ready, hold) = state.withLock { state in
       state.attempts.append(attempt)
       return (state.ready, state.hold)
     }
     _ = try? await hold?.value()
-    if route == .onion && !ready { return nil }
+    if route == .onion && !ready { throw MediatorRouteNotReady() }
     return Dial(route: route, owner: self)
   }
+
+  func onAuthenticated() { state.withLock { $0.authentications += 1 } }
 
   func endSession() { state.withLock { $0.sessionsEnded += 1 } }
 

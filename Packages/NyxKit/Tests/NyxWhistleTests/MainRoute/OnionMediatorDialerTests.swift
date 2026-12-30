@@ -32,7 +32,7 @@ struct OnionMediatorDialerTests {
     let ports = RecordingPorts()
 
     let dial = try #require(
-      await dialer(tor: StillTor(.ready), ports: ports).prepare(attempt: attempt)
+      try await dialer(tor: StillTor(.ready), ports: ports).prepare(attempt: attempt)
         as? OnionMediatorDialer.Dial)
 
     #expect(dial.url.absoluteString == "ws://\(host)/ws")
@@ -41,16 +41,18 @@ struct OnionMediatorDialerTests {
   }
 
   @Test(
-    "Tor that is not ready in time gives no dial, and a build with no onion address none at all")
+    "Tor that is not ready in time is said apart from a build with no onion address, which dials nothing"
+  )
   func noDial() async throws {
     let clock = TestClock()
     let waiting = Task {
-      await dialer(tor: StillTor(.off), clock: clock).prepare(attempt: 0)
+      try await dialer(tor: StillTor(.off), clock: clock).prepare(attempt: 0)
     }
     try #require(await clock.waitForSleepers(1))
     clock.advance(by: AppConstants.Mediator.onionTorWait)
 
-    #expect(await waiting.value == nil)
-    #expect(await dialer(tor: StillTor(.ready), hosts: .none).prepare(attempt: 0) == nil)
+    await #expect(throws: MediatorRouteNotReady.self) { _ = try await waiting.value }
+    let unbaked = try await dialer(tor: StillTor(.ready), hosts: .none).prepare(attempt: 0)
+    #expect(unbaked == nil)
   }
 }

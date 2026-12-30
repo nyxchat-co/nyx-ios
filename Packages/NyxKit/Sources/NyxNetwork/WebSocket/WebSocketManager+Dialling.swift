@@ -53,33 +53,50 @@ extension WebSocketManager {
         return true
       }
       guard proceed else { return }
-      if await performConnection(jobID: jobID) { return }
+      let attempt = await performConnection(jobID: jobID)
+      if attempt == .done { return }
       let next: Duration? = stateLock.withLock { state in
         // A newer dial can cancel this one between its failed attempt and this lock. It reset the
         // backoff, and stepping it here would lengthen its first wait.
         guard state.activeJobs.contains(jobID) else { return nil }
         state.dialWaitingInBackoff = true
-        return state.backoff.nextDelay(random: reconnectRandom())
+        // A dial that only waited for the route dialled nothing, so it is no failed try
+        return attempt == .routeNotReady
+          ? AppConstants.Mediator.onionTorRetry
+          : state.backoff.nextDelay(random: reconnectRandom())
       }
       guard let next else { return }
-      log.debug("Dial failed - retrying in \(Self.milliseconds(next))ms")
+      log.debug("No socket - retrying in \(Self.milliseconds(next))ms")
       wait = next
     }
   }
 
+  /// What one dial attempt came to.
+  private enum DialAttempt {
+    /// The dial loop should stop: a socket was opened, the connection is no longer wanted, or the
+    /// session is closing after a lock.
+    case done
+    /// The attempt failed and is retried after the backoff.
+    case failed
+    /// The route was not up in time; it is asked again without a step of the backoff.
+    case routeNotReady
+  }
+
   /// Makes one dial attempt: plans a fresh AUTH and opens a socket, on which the AUTH is built once
   /// the mediator's hello has named the challenge it holds (`authenticate(_:generation:plan:hello:)`).
-  ///
-  /// - Returns: true when the dial loop should stop, because a socket was opened, the connection
-  ///   is no longer wanted, or the session is closing after a lock; false when the attempt failed
-  ///   and should be retried.
-  private func performConnection(jobID: UInt64) async -> Bool {
+  private func performConnection(jobID: UInt64) async -> DialAttempt {
     // The dialer makes the dial ready before anything else: the clearnet one refuses a host no pin
     // names, the onion one waits for Tor. The app lock's deadline is read after that wait, in
     // `prepare()`, so a lock that came due while Tor started still wins. An attempt the dialer
-    // cannot make is retried like any other failed dial, on the same route.
+    // cannot make is retried on the same route.
     let attempt = stateLock.withLock { Int($0.backoff.attempts) }
-    guard let dial = await dialer.prepare(attempt: attempt) else { return false }
+    let dial: any MediatorDial
+    do {
+      guard let prepared = try await dialer.prepare(attempt: attempt) else { return .failed }
+      dial = prepared
+    } catch {
+      return .routeNotReady
+    }
     let authenticator = MediatorAuthenticator(
       packer: packer, lockDeadlineCheck: lockDeadlineCheck,
       socketDID: { [weak self] in await self?.getOrGenerateMediatorDID() },
@@ -90,12 +107,12 @@ extension WebSocketManager {
     do {
       switch try await authenticator.prepare() {
       case .ready(let prepared): plan = prepared
-      case .abandoned: return true
-      case .retry: return false
+      case .abandoned: return .done
+      case .retry: return .failed
       }
     } catch {
       // Cancelled: a newer dial or disconnect() owns the connection now.
-      return true
+      return .done
     }
 
     log.info("ATTEMPTING WEBSOCKET CONNECTION")
@@ -104,13 +121,13 @@ extension WebSocketManager {
       // dial that replaced this one owns the connection now.
       if state.intentionalDisconnect || !state.activeJobs.contains(jobID) {
         log.info("Connection no longer wanted - dial abandoned")
-        return true
+        return .done
       }
       // The person changed the route while the dial was made ready: the dial is not made on the
       // old one, and the route's change starts its own
       if dial.route != currentRoute {
         log.info("The route changed - dial abandoned")
-        return true
+        return .done
       }
       log.info("Making WebSocket request (\(dial.route) route)")
       Diag.event(.wsDial, (.route, dial.route == .onion ? DiagRoute.onion : DiagRoute.clearnet))
@@ -135,7 +152,7 @@ extension WebSocketManager {
       // A socket that fails at once can reach scheduleReconnectLocked in that gap, and must not
       // mistake this job for a dial still pending.
       if state.reconnectJob?.id == jobID { state.reconnectJob = nil }
-      return true
+      return .done
     }
   }
 
@@ -442,6 +459,7 @@ extension WebSocketManager {
           // cheaper proof, until it asks for the dearer one again
           persistEstablished = routeStore?.markOnionEstablished(true) ?? false
           state.powRedialed = false
+          dialer.onAuthenticated()
         }
         isConnectedState.set(true)
         state.backoff.reset()

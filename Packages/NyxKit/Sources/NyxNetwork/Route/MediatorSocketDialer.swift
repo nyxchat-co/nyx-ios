@@ -11,6 +11,11 @@ public protocol MediatorDial: Sendable {
   func open() -> any WebSocketTransport
 }
 
+/// The route was not up in time, so nothing was dialled and no try failed.
+public struct MediatorRouteNotReady: Error, Sendable, Equatable {
+  public init() {}
+}
+
 /// How `WebSocketManager` gets its socket: the one place the main account's WebSocket is dialled,
 /// and by the route the person chose (`MediatorRouteStore`). A test hands in a scripted one.
 public protocol MediatorSocketDialer: Sendable {
@@ -18,9 +23,14 @@ public protocol MediatorSocketDialer: Sendable {
   /// onion route waits for Tor to be ready) is done here. `attempt` counts the failed tries since
   /// the last good one, so a dead onion host is followed by the next.
   ///
-  /// - Returns: the dial, or nil when this attempt cannot go (a refused URL, Tor not ready in
-  ///   time), which the dial loop retries after its backoff; no other route is tried.
-  func prepare(attempt: Int) async -> (any MediatorDial)?
+  /// - Returns: the dial, or nil when this attempt cannot go (a refused URL, a socket that cannot
+  ///   be made), which the dial loop retries after its backoff; no other route is tried.
+  /// - Throws: `MediatorRouteNotReady` when Tor was not ready in time: the loop asks again shortly
+  ///   and its backoff does not grow.
+  func prepare(attempt: Int) async throws(MediatorRouteNotReady) -> (any MediatorDial)?
+
+  /// A socket of an onion dial authenticated, so the circuit it took works.
+  func onAuthenticated()
 
   /// The session ended (a lock, a logout): what the onion route held is given back, unless a
   /// newer dial took it up. Returns at once.
@@ -55,6 +65,8 @@ public struct ClearnetMediatorDialer: MediatorSocketDialer {
     Dial(connecting: connecting, url: url)
   }
 
+  public func onAuthenticated() {}
+
   public func endSession() {}
 
   public func release() async {}
@@ -78,11 +90,13 @@ public struct RoutedMediatorDialer: MediatorSocketDialer {
     self.onion = onion
   }
 
-  public func prepare(attempt: Int) async -> (any MediatorDial)? {
-    if route.isTor { return await onion.prepare(attempt: attempt) }
+  public func prepare(attempt: Int) async throws(MediatorRouteNotReady) -> (any MediatorDial)? {
+    if route.isTor { return try await onion.prepare(attempt: attempt) }
     await onion.release()
-    return await clearnet.prepare(attempt: attempt)
+    return try await clearnet.prepare(attempt: attempt)
   }
+
+  public func onAuthenticated() { onion.onAuthenticated() }
 
   public func endSession() { onion.endSession() }
 

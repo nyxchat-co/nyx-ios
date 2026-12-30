@@ -165,6 +165,31 @@ struct MainOnionRouteTests {
       ports.opened == [MainOnionRoute.keySocket, MainOnionRoute.keySocket, MainOnionRoute.keyBlob])
   }
 
+  @Test("after two dials that did not authenticate, the next one gets a new port")
+  func newPortAfterTwoFailures() async throws {
+    let route = await readyRoute()
+
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+    #expect(ports.closed.isEmpty)
+    _ = try await route.socketSession(observer: NoObserver())
+
+    #expect(ports.closed == [MainOnionRoute.keySocket])
+  }
+
+  @Test("a dial that authenticated starts the count of failures again")
+  func authenticationKeepsThePort() async throws {
+    let route = await readyRoute()
+
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+    route.socketAuthenticated()
+    _ = try await route.socketSession(observer: NoObserver())
+    _ = try await route.socketSession(observer: NoObserver())
+
+    #expect(ports.closed.isEmpty)
+  }
+
   @Test("a caller's own key opens its own port and gives only that port back")
   func isolatedKey() async throws {
     let route = await readyRoute()
