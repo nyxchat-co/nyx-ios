@@ -17,6 +17,7 @@ public struct CallMachine: Sendable {
     var media: Set<CallMedia>
     var receivedAtMs: Int64
     var ageMs: Int64
+    var ringID: String?
 
     /// How long it can still be answered.
     func answerableMs(_ now: Int64) -> Int64 {
@@ -35,30 +36,25 @@ public struct CallMachine: Sendable {
     }
   }
 
-  private struct Remembered {
-    var outcome: CallOutcome
-    var atMs: Int64
-    /// The cancelled ring this entry stands for, so a cancel read twice makes one.
-    var ringId: String?
+  /// What is known of a ring id, the mediator's name for one ring, which its wake and its
+  /// call-lane frame both carry. A wake whose frame is unread is in `wakes`.
+  private enum RingFact {
+    /// The frame was read first, so a wake that comes later rings nothing.
+    case read
+    /// The ring is over. `outcome` is what the person already knows of it, and files an offer of it
+    /// that is read later, with no notice. A `cancelled` ring was given up by its caller.
+    case settled(CallOutcome?, cancelled: Bool)
   }
 
-  /// The push of a call that came over the socket first, which may still come until `until`. It
-  /// carries nothing that names the call, so the next push is taken for it.
-  private struct LatePush {
-    let until: Int64
-    /// The id of the push taken for it, which the provider can deliver twice.
-    var id: String?
-    var hasCome = false
-  }
-
-  /// A push behind the ring. It answers for one call, which it names only by when it came.
+  /// A push behind the ring, which answers for the call of its id.
   private struct Wake {
     let id: String?
     let atMs: Int64
     let deadlineMs: Int64
   }
 
-  private static let rememberedCapacity = 64
+  private static let ringFactCapacity = 64
+  private static let endedUnreadCapacity = 64
 
   private var seen: [String: Bool]
   private var sessionUsable = false
@@ -98,14 +94,13 @@ public struct CallMachine: Sendable {
   private var videoSending = false
   private var cameraAfterAnswer = false
   private var offerMayBeQueued = false
-  /// The outcomes given to rings no offer was matched to yet. An offer queued before one belongs
-  /// to it, and an entry is kept for the offers' lifetime rather than used up by a match: every
-  /// offer queued before it was covered by that ring.
-  private var remembered: [Remembered] = []
+  /// Memory only, oldest first.
+  private var ringFacts: [(id: String, fact: RingFact, atMs: Int64)] = []
+  /// The calls whose `end` was read before their offer, which is then a missed call. Oldest first.
+  private var endedUnread: [String] = []
   /// The pushes this ring answers for, until it ends or their call is known not to ring. A ring
   /// that holds no offer lasts to the latest deadline among them.
   private var wakes: [Wake] = []
-  private var latePushes: [LatePush] = []
   private var ringTimes: [String: [Int64]] = [:]
   /// The relay of our `renegotiate` that is still on its way.
   private var renegotiationToken: Int?
@@ -156,9 +151,11 @@ public struct CallMachine: Sendable {
     case .pinSucceeded: pinSucceeded(&effects)
     case .appInFront: appInFront(now, &effects)
     case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
-    case .ringCancelled(let id, let ageMs): ringCancelled(id, ageMs, now, &effects)
-    case .ringTaken: ringTaken(&effects)
-    case .groupRingRead(let age): expectPush(ageMs: age, now)
+    case .ringCancelled(let id): ringCancelled(id, now, &effects)
+    case .ringTaken: ringTaken(now, &effects)
+    case .ringRead(let id):
+      _ = readRing(id, now)
+      closeWake(id, now, &effects)
     case .sessionUsable(let usable): sessionChanged(usable, &effects)
     case .socketAuthenticated: socketAuthenticated(&effects)
     case .timerFired(let timer): timerFired(timer, now, &effects)
@@ -169,8 +166,8 @@ public struct CallMachine: Sendable {
     case .relayAcked(let token): relayAcked(token, &effects)
     case .relayFailed(let token, let failure, let queued):
       relayFailed(token, failure, queued, now, &effects)
-    case .offerReceived(let peer, let signal, let age, let inGroupCall):
-      offerReceived(peer, signal, age, inGroupCall: inGroupCall, now, &effects)
+    case .offerReceived(let peer, let signal, let age, let ringID, let inGroupCall):
+      offerReceived(peer, signal, age, ringID, inGroupCall: inGroupCall, now, &effects)
     case .signalReceived(let peer, let signal): signalReceived(peer, signal, now, &effects)
     case .iceState(let ice): iceState(ice, now, &effects)
     case .networkChanged: networkChanged(now, &effects)
@@ -386,18 +383,15 @@ public struct CallMachine: Sendable {
   private mutating func ringWake(
     _ deadlineMs: Int64, _ id: String?, _ now: Int64, _ fx: inout [CallEffect]
   ) {
-    let isLate = takeLatePush(id, now)
     let wake = Wake(id: id, atMs: now, deadlineMs: now + deadlineMs)
     if holding != nil {
       releaseHold(now, &fx)
       wakes.append(wake)
       return
     }
-    // With the session closed another caller's offer could not be read, so the push rings
-    if isLate, sessionUsable {
-      if let id { fx.append(.ringFinished(id: id)) }
-      // It may be another caller's after all, whose offer then rings off the socket
-      fx.append(.redial)
+    // Its frame or its cancel came first, or the push came twice: it rings nothing
+    if let id, ringFact(id, now) != nil {
+      if !wakes.contains(where: { $0.id == id }) { finished(id, now, &fx) }
       return
     }
     guard state.phase == .idle || state.phase == .ended else {
@@ -426,56 +420,85 @@ public struct CallMachine: Sendable {
     fx.append(.startTimer(.ringDeadline, afterMs: max(0, last - now)))
   }
 
-  private mutating func finishWakes(_ fx: inout [CallEffect]) {
-    for id in wakes.compactMap(\.id).sorted() { fx.append(.ringFinished(id: id)) }
+  /// The wakes of a ring that is over are done, and their offers, read later, take `outcome`.
+  private mutating func finishWakes(
+    _ outcome: CallOutcome?, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    for id in wakes.compactMap(\.id).sorted() {
+      settleRing(id, outcome, now)
+      finished(id, now, &fx)
+    }
     wakes = []
   }
 
-  /// The push of a call `ageMs` old, read off the socket, may still be on its way.
-  private mutating func expectPush(ageMs: Int64, _ now: Int64) {
-    latePushes.append(LatePush(until: now - ageMs + CallConstants.latePushMs))
-  }
-
-  /// Whether the push `id` is the one of a call that came over the socket.
-  private mutating func takeLatePush(_ id: String?, _ now: Int64) -> Bool {
-    latePushes.removeAll { $0.until <= now }
-    if let id, latePushes.contains(where: { $0.id == id }) { return true }
-    guard let index = latePushes.firstIndex(where: { !$0.hasCome }) else { return false }
-    latePushes[index].hasCome = true
-    latePushes[index].id = id
-    return true
-  }
-
-  /// A cancel wake for the ring `id`, `ageMs` old. The ring that waits on the PIN, and holds no
-  /// offer, ends as the deadline would end it once every push it answers for is cancelled, but the
-  /// alert the wake showed is the notice. While the offer is fetched or rings, its own `end`
-  /// decides. With no call in progress, the cancelled call's offer is still queued for the next
-  /// connection: it is filed missed, with no second notice.
-  private mutating func ringCancelled(
-    _ id: String, _ ageMs: Int64, _ now: Int64, _ fx: inout [CallEffect]
-  ) {
-    switch state.phase {
-    case .idle, .ended:
-      guard !remembered.contains(where: { $0.ringId == id }) else { return }
-      remember(.missed, atMs: now - ageMs, ringId: id)
-      if let offer = holding, offer.receivedAtMs - offer.ageMs <= now - ageMs {
-        finishHold(.missed, notify: false, &fx)
+  private func ringFact(_ id: String, _ now: Int64) -> RingFact? {
+    guard let entry = ringFacts.first(where: { $0.id == id }) else { return nil }
+    let keptMs =
+      switch entry.fact {
+      case .read: CallConstants.readRingKeptMs
+      case .settled: CallConstants.longTtlSeconds * 1_000
       }
-    case .pendingUnlock, .unlocking:
-      guard held == nil, let index = wakes.firstIndex(where: { $0.id == id }) else { return }
-      wakes.remove(at: index)
-      guard wakes.isEmpty else { return ringForWakes(now, &fx) }
-      fx.append(.ringFinished(id: id))
-      end(.missed, reason: nil, send: nil, now, &fx, notify: false)
-      remembered[remembered.count - 1].ringId = id
-    default:
-      break
-    }
+    return now - entry.atMs <= keptMs ? entry.fact : nil
   }
 
-  private mutating func remember(_ outcome: CallOutcome, atMs: Int64, ringId: String? = nil) {
-    remembered.append(Remembered(outcome: outcome, atMs: atMs, ringId: ringId))
-    if remembered.count > Self.rememberedCapacity { remembered.removeFirst() }
+  private mutating func note(_ id: String, _ fact: RingFact, _ now: Int64) {
+    ringFacts.removeAll { $0.id == id }
+    ringFacts.append((id, fact, now))
+    if ringFacts.count > Self.ringFactCapacity { ringFacts.removeFirst() }
+  }
+
+  /// The frame of the ring `id` is read. Returns what is known of its end, when it is over.
+  private mutating func readRing(
+    _ id: String, _ now: Int64
+  ) -> (outcome: CallOutcome?, cancelled: Bool)? {
+    if case .settled(let outcome, let cancelled) = ringFact(id, now) { return (outcome, cancelled) }
+    note(id, .read, now)
+    return nil
+  }
+
+  /// The ring `id` is over. An outcome it already has stays, and so does its caller's cancel.
+  private mutating func settleRing(
+    _ id: String, _ outcome: CallOutcome?, cancelled: Bool = false, _ now: Int64
+  ) {
+    var fact = RingFact.settled(outcome, cancelled: cancelled)
+    if case .settled(let known, let gaveUp) = ringFact(id, now) {
+      fact = .settled(known ?? outcome, cancelled: gaveUp || cancelled)
+    }
+    note(id, fact, now)
+  }
+
+  /// The ring `id` rings nothing from here on. One its caller gave up is not recorded as finished:
+  /// their cancel alert, which may still be to come, would then say "Call ended".
+  private func finished(_ id: String, _ now: Int64, _ fx: inout [CallEffect]) {
+    if case .settled(_, cancelled: true) = ringFact(id, now) { return }
+    fx.append(.ringFinished(id: id))
+  }
+
+  /// The account is signed out or erased: what is known of its rings goes with it.
+  public mutating func forgetRings() {
+    ringFacts = []
+    endedUnread = []
+  }
+
+  /// A cancel wake for the ring `id`: its caller gave it up. The ring that waits on the PIN, and
+  /// holds no offer, ends as the deadline would end it once every push it answers for is cancelled,
+  /// but the alert the wake showed is the notice. While the offer of its only ring is fetched, the
+  /// screen is left as it is. A caller who gives up is taken out of a ring that holds others, and
+  /// their offer, read later, is filed missed and never rings or takes the ring.
+  private mutating func ringCancelled(_ id: String, _ now: Int64, _ fx: inout [CallEffect]) {
+    if holding?.ringID == id {
+      finishHold(.missed, notify: false, &fx)
+    } else if ringsGenerically, let index = wakes.firstIndex(where: { $0.id == id }) {
+      if wakes.count > 1 {
+        wakes.remove(at: index)
+        ringForWakes(now, &fx)
+      } else if ringWaitsOnPin {
+        wakes = []
+        fx.append(.ringFinished(id: id))
+        end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+      }
+    }
+    settleRing(id, .missed, cancelled: true, now)
   }
 
   /// Whether the ring a push woke waits on the PIN with no offer: the one state a cancel ends.
@@ -502,14 +525,17 @@ public struct CallMachine: Sendable {
   /// Whether the dial of an answered ring goes over Tor; the owner says so with the answer.
   public var dialsOverTor = false
 
-  /// Whether the person declined the ring that a call `ageMs` old rang with, before it was read.
-  public func isDeclined(ageMs: Int64, now: Int64) -> Bool {
-    remembered.contains { $0.outcome == .declined && now - ageMs <= $0.atMs }
+  /// Whether a push of the ring `id` is behind the ring that is on.
+  public func ringHolds(_ id: String) -> Bool { wakes.contains { $0.id == id } }
+
+  /// Whether the person declined the ring `id` before its call was read.
+  public func isDeclined(ringID: String, now: Int64) -> Bool {
+    if case .settled(.declined, _) = ringFact(ringID, now) { true } else { false }
   }
 
-  private mutating func ringTaken(_ fx: inout [CallEffect]) {
+  private mutating func ringTaken(_ now: Int64, _ fx: inout [CallEffect]) {
     guard ringsGenerically else { return }
-    finishWakes(&fx)
+    finishWakes(nil, now, &fx)
     fx.append(contentsOf: [
       .cancelTimer(.ringDeadline), .cancelTimer(.redial), .cancelTimer(.fetching),
     ])
@@ -756,38 +782,49 @@ public struct CallMachine: Sendable {
   // MARK: - The wire
 
   private mutating func offerReceived(
-    _ peer: CallPeer, _ signal: CallSignal, _ ageMs: Int64, inGroupCall: Bool, _ now: Int64,
-    _ fx: inout [CallEffect]
+    _ peer: CallPeer, _ signal: CallSignal, _ ageMs: Int64, _ ringID: String?, inGroupCall: Bool,
+    _ now: Int64, _ fx: inout [CallEffect]
   ) {
     guard case .offer(_, let media, let sdp) = signal.payload else { return }
     let callID = signal.callId
-    guard seen[callID] == nil else { return }
+    // Noted before the call is told apart: a second entry of one call has a wake of its own, which
+    // rings nothing
+    let gone = ringID.flatMap { readRing($0, now) }
+    let endedFirst = endedUnread.contains(callID)
+    endedUnread.removeAll { $0 == callID }
+    guard seen[callID] == nil || endedFirst else { return closeWake(ringID, now, &fx) }
     releaseHold(now, &fx)
     let heldOffer = Held(
       peer: peer, signal: signal, sdp: sdp, media: media.union([.audio]), receivedAtMs: now,
-      ageMs: ageMs)
-
-    // An offer queued before the user's outcome on a generic ring, drained after the PIN: filed
-    // with that outcome and never rung. Both sides of the comparison are durations.
-    remembered.removeAll { now - $0.atMs > CallConstants.longTtlSeconds * 1_000 }
-    if let match = remembered.first(where: { now - ageMs <= $0.atMs }),
-      state.phase == .fetching || state.phase == .idle || state.phase == .ended
-    {
-      // Filed, not rung; a ring that waits for its live offer keeps waiting.
-      seen[callID] = true
-      store(.markSeen(callID: callID, ended: true), &fx)
-      store(file(heldOffer, match.outcome), &fx)
-      return
-    }
-
-    // A generic ring is the offer's own push
-    if !ringsGenerically { expectPush(ageMs: ageMs, now) }
+      ageMs: ageMs, ringID: ringID)
 
     // The PIN of an answered ring can take as long as the caller rings
     let answerableMs = wantsRoute ? CallConstants.ringTimeoutMs : CallConstants.answerableAgeMs
+
+    // Its ring ended before it was read: filed with that outcome and never rung. A caller we are
+    // calling back may still be ringing, though we declined or missed them: that is glare
+    let callingBack =
+      [.preparing, .offered].contains(state.phase) && peer.peerDid == state.peer?.peerDid
+    if let gone, let outcome = gone.outcome,
+      !callingBack || gone.cancelled || endedFirst || inGroupCall || ageMs >= answerableMs
+    {
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+      store(file(heldOffer, outcome), &fx)
+      closeWake(ringID, now, &fx)
+      return
+    }
+    // Its caller gave it up before it was read
+    if endedFirst {
+      missed(heldOffer, now, &fx)
+      if let ringID { settleRing(ringID, nil, cancelled: true, now) }
+      closeWake(ringID, now, &fx)
+      return
+    }
+
     guard !inGroupCall, ageMs < answerableMs else {
       missed(heldOffer, now, &fx)
-      closeWake(queuedAtMs: now - ageMs, now, &fx)
+      closeWake(ringID, now, &fx)
       return
     }
 
@@ -798,7 +835,7 @@ public struct CallMachine: Sendable {
       seen[callID] = true
       store(.markSeen(callID: callID, ended: true), &fx)
       store(file(heldOffer, .missed), &fx)
-      closeWake(queuedAtMs: now - ageMs, now, &fx)
+      closeWake(ringID, now, &fx)
       return
     }
     times.append(now)
@@ -852,20 +889,16 @@ public struct CallMachine: Sendable {
     }
   }
 
-  /// An offer queued at `queuedAtMs` was filed and will not ring, so the push that came for it
-  /// rings for nobody. The generic ring goes on for the pushes of other calls, and ends with the
-  /// last one. It is not remembered: a newer call can be queued by now, with its push
-  /// still on its way.
-  private mutating func closeWake(
-    queuedAtMs: Int64, _ now: Int64, _ fx: inout [CallEffect]
-  ) {
-    let itsPush =
-      (queuedAtMs - CallConstants.queuedAtErrorMs)...(queuedAtMs + CallConstants.latePushMs)
-    guard ringsGenerically, let index = wakes.firstIndex(where: { itsPush.contains($0.atMs) })
-    else { return }
-    if let id = wakes.remove(at: index).id { fx.append(.ringFinished(id: id)) }
+  /// The frame of the ring `id` does not ring, so its own push rings for nobody. The generic ring
+  /// goes on for the pushes of other calls, and ends with the last one.
+  private mutating func closeWake(_ id: String?, _ now: Int64, _ fx: inout [CallEffect]) {
+    guard ringsGenerically, let id, let index = wakes.firstIndex(where: { $0.id == id }) else {
+      return
+    }
+    wakes.remove(at: index)
+    finished(id, now, &fx)
     if wakes.isEmpty {
-      end(.missed, reason: nil, send: nil, now, &fx, remembers: false)
+      end(.missed, reason: nil, send: nil, now, &fx)
     } else {
       ringForWakes(now, &fx)
     }
@@ -1014,6 +1047,11 @@ public struct CallMachine: Sendable {
         if let held = waitingHeld, callID == held.signal.callId {
           guard peer.peerDid == held.peer.peerDid, let waiting = takeWaiting(&fx) else { return }
           if reason != .elsewhere { missed(waiting, now, &fx) }
+        }
+        // Its offer is still to be read. Another device of ours, or glare, leaves no missed call
+        if seen[callID] == nil, reason != .elsewhere, reason != .glare {
+          endedUnread.append(callID)
+          if endedUnread.count > Self.endedUnreadCapacity { endedUnread.removeFirst() }
         }
         if seen[callID] != true {
           seen[callID] = true
@@ -1246,7 +1284,7 @@ public struct CallMachine: Sendable {
   private mutating func end(
     _ outcome: CallOutcome, reason: EndReason?, send: EndReason?, _ now: Int64,
     _ fx: inout [CallEffect], notify: Bool = false,
-    fileRecord: Bool = true, remembers: Bool = true
+    fileRecord: Bool = true
   ) {
     let callID = state.callID
     let peer = state.peer
@@ -1260,7 +1298,9 @@ public struct CallMachine: Sendable {
     fx.append(contentsOf: teardownMedia(release: minted))
     for timer in CallTimerID.allCases { fx.append(.cancelTimer(timer)) }
 
-    finishWakes(&fx)
+    // A ring with no offer was all the person saw of its calls, so their offers take its outcome
+    let keeps = held == nil && (outcome == .declined || outcome == .missed)
+    finishWakes(keeps ? outcome : nil, now, &fx)
     if let callID {
       seen[callID] = true
       store(.markSeen(callID: callID, ended: true), &fx)
@@ -1272,11 +1312,6 @@ public struct CallMachine: Sendable {
             callID: callID, peer: peer, direction: direction, media: media, outcome: outcome,
             connectedDurationMs: connected.map { max(0, now - $0) }, startedAtMs: startedAtMs)),
         &fx)
-    }
-    if remembers, !sessionUsable || callID == nil,
-      outcome == .declined || outcome == .missed
-    {
-      remember(outcome, atMs: now)
     }
     if outcome == .missed, notify { fx.append(.notifyMissed(media: media, peer: peer)) }
 

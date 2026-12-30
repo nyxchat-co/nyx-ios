@@ -427,7 +427,7 @@ public actor CallController {
   private func apply(
     _ event: CallEvent, startWarned: Bool = false, fromSystem: Bool = false
   ) async {
-    if case .offerReceived(let peer, _, _, _) = event { lastPeer = peer }
+    if case .offerReceived(let peer, _, _, _, _) = event { lastPeer = peer }
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
     let wasFetching = machine.state.phase == .fetching
@@ -590,13 +590,16 @@ public actor CallController {
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the controller forgets its system call and
   /// files nothing, and the CallKit events of that call go to the other system events from now.
   ///
-  /// - Parameter ageMs: how old the group call's ring is. Its push may come after it.
-  /// - Returns: nil when no generic ring is on, or it already holds a one-to-one offer.
-  public func takeGenericRing(ageMs: Int64) async -> GenericRing? {
+  /// - Parameter ringID: the id the group call's ring names. Its push may come after it.
+  /// - Returns: nil when no generic ring of that id is on, or it already holds a one-to-one offer.
+  public func takeGenericRing(ringID: String?) async -> GenericRing? {
+    guard let ringID else { return nil }
     await enterGate()
     defer { leaveGate() }
-    guard machine.ringsGenerically, let uuid = systemUUID, systemReported else {
-      await apply(.groupRingRead(ageMs: ageMs))
+    guard machine.ringsGenerically, machine.ringHolds(ringID), let uuid = systemUUID,
+      systemReported
+    else {
+      await apply(.ringRead(id: ringID))
       return nil
     }
     let ring = GenericRing(
@@ -612,10 +615,15 @@ public actor CallController {
     return ring
   }
 
-  /// Whether the person declined the generic ring that a group call's ring,
-  /// `ageMs` old, belongs to.
-  public func hasDeclined(ageMs: Int64) -> Bool {
-    machine.isDeclined(ageMs: ageMs, now: clock.nowMs())
+  /// Whether the person declined the generic ring of the id `ringID`.
+  public func hasDeclined(ringID: String) -> Bool {
+    machine.isDeclined(ringID: ringID, now: clock.nowMs())
+  }
+
+  /// The account is signed out or erased: what is known of its rings goes with it. It does not
+  /// wait behind a call's events, so that an erase is never held by one.
+  public func forgetRings() {
+    machine.forgetRings()
   }
 
   // MARK: - The system call surface

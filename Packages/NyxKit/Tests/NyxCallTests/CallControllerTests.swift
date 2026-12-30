@@ -296,6 +296,9 @@ private let callID = "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"
 private let ringingOffer = CallSignal(
   callId: callID, seq: 1, payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
 
+private let ringID = "a0a1a2a3a4a5a6a7"
+private let otherRingID = "b0b1b2b3b4b5b6b7"
+
 private struct ReportRefused: Error {}
 
 private func makeController(
@@ -535,7 +538,8 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     let recorder = Recorder()
     let controller = makeController(recorder, foreground: Foreground(true), muted: muted)
     await controller.handle(.sessionUsable(true))
-    await controller.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100, inGroupCall: true)
+    await controller.offerReceived(
+      peer: peer, signal: ringingOffer, ageMs: 100, ringID: nil, inGroupCall: true)
 
     #expect(await eventually { await recorder.filed.map(\.outcome) == [.missed] })
     try? await Task.sleep(for: .milliseconds(100))
@@ -795,15 +799,28 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await controller.state.phase == .pendingUnlock)
   }
 
+  @Test("a group ring takes over the ring of its own id alone")
+  func takesOnlyItsOwnRing() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder)
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: ringID)
+
+    #expect(await controller.takeGenericRing(ringID: otherRingID) == nil)
+
+    #expect(await controller.state.phase == .pendingUnlock)
+    #expect(await controller.takeGenericRing(ringID: ringID) != nil)
+  }
+
   @Test("the push of a call that was declined over the socket is not the controller's to end")
-  func latePush() async {
+  func pushOfAReadRing() async {
     let recorder = Recorder()
     let controller = makeController(recorder)
     await controller.handle(.sessionUsable(true))
-    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(
+      .offerReceived(peer: peer, signal: ringingOffer, ageMs: 100, ringID: ringID))
     await controller.handle(.decline)
 
-    #expect(await !controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: "a0a1a2a3a4a5a6a7"))
+    #expect(await !controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: ringID))
 
     #expect(await controller.state.phase == .ended)
     #expect(await recorder.endRequests == recorder.incoming)
@@ -1231,7 +1248,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   }
 
   private static let offered = CallEvent.offerReceived(
-    peer: peer, signal: ringingOffer, ageMs: 100)
+    peer: peer, signal: ringingOffer, ageMs: 100, ringID: ringID)
 
   @Test(
     "an answered push ring asks before its call is read, once, and what is said goes to that call",
@@ -1261,7 +1278,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         steps: {
           await $0.declineHeldAnswer()
           await $0.handle(offered)
-          #expect(await $0.hasDeclined(ageMs: 100))
+          #expect(await $0.hasDeclined(ringID: ringID))
         }, phase: .ended),
       AskedRing(
         testDescription: "the ring is over before it is answered",
@@ -1284,12 +1301,13 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         testDescription: "accepted for a ring a group call takes, and an offer rings after it",
         steps: {
           await $0.confirmMailboxWarning(callID: nil)
-          #expect(await $0.takeGenericRing(ageMs: 100)?.warned == true)
+          #expect(await $0.takeGenericRing(ringID: ringID)?.warned == true)
           await $0.handle(offered)
         }, phase: .ringing, needsWarning: true),
       AskedRing(
         testDescription: "a group call takes the ring while it is asked",
-        steps: { #expect(await $0.takeGenericRing(ageMs: 100)?.warned == false) }, phase: .idle),
+        steps: { #expect(await $0.takeGenericRing(ringID: ringID)?.warned == false) },
+        phase: .idle),
       AskedRing(
         testDescription: "a level that needs no question", leavesTor: false,
         steps: { await $0.handle(offered) }, phase: .connecting),
@@ -1325,7 +1343,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
       RouteRow(testDescription: "it only rings", steps: { _ in }, wanted: []),
       RouteRow(
         testDescription: "cancelled before an Answer",
-        steps: { await $0.handle(.ringCancelled(id: "a0a1a2a3a4a5a6a7", ageMs: 0)) }, wanted: []),
+        steps: { await $0.handle(.ringCancelled(id: ringID)) }, wanted: []),
       RouteRow(
         testDescription: "answered, before the PIN", takesPin: false,
         steps: { await $0.handle(.answerTapped) }, wanted: [true]),
@@ -1339,7 +1357,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         testDescription: "cancelled before the PIN", takesPin: false,
         steps: {
           await $0.handle(.answerTapped)
-          await $0.handle(.ringCancelled(id: "a0a1a2a3a4a5a6a7", ageMs: 0))
+          await $0.handle(.ringCancelled(id: ringID))
         }, wanted: [true, false]),
       RouteRow(
         testDescription: "the deadline before the PIN", takesPin: false,
@@ -1359,7 +1377,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         steps: { controller in
           await controller.handle(.answerTapped)
           #expect(await eventually { await controller.state.phase == .fetching })
-          _ = await controller.takeGenericRing(ageMs: 100)
+          _ = await controller.takeGenericRing(ringID: ringID)
         }, wanted: [true, false]),
       RouteRow(
         testDescription: "nothing is read",

@@ -232,11 +232,11 @@ extension AppContainer {
     return rings
   }
 
-  /// Hands the call engine every ring the extension recorded as cancelled, with its age.
+  /// Hands the call engine every ring the extension recorded as cancelled.
   private func endCancelledRings() async {
     let controller = callController
-    for ring in pushWakeHandler.cancelledRings(withinMs: Self.cancelledRingLookbackMs) {
-      await controller.handle(.ringCancelled(id: ring.id, ageMs: ring.ageMs))
+    for id in pushWakeHandler.cancelledRings(withinMs: Self.cancelledRingLookbackMs) {
+      await controller.handle(.ringCancelled(id: id))
     }
   }
 

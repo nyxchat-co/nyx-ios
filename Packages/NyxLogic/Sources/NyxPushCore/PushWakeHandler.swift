@@ -223,12 +223,10 @@ public struct PushWakeHandler: Sendable {
     }
   }
 
-  /// The rings a cancel wake ended in the last `withinMs`, with how long ago, oldest first.
-  public func cancelledRings(withinMs: Int64, now: Date = Date()) -> [(id: String, ageMs: Int64)] {
+  /// The rings a cancel wake ended in the last `withinMs`, oldest first.
+  public func cancelledRings(withinMs: Int64, now: Date = Date()) -> [String] {
     let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-    return store.read().cancelledRings.filter { nowMs - $0.atMs < withinMs }.map {
-      ($0.id, nowMs - $0.atMs)
-    }
+    return store.read().cancelledRings.filter { nowMs - $0.atMs < withinMs }.map(\.id)
   }
 
   /// APNs handed this install a new device `token`, as hex: recorded with a registration owed,

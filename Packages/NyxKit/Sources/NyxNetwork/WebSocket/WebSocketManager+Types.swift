@@ -103,8 +103,11 @@ extension WebSocketManager {
     /// The whistle link that offered the frame, or nil for a frame of the main socket. A frame with
     /// an origin lives and dies with that origin, never with the main socket's connection.
     var origin: (any InboundOrigin)? = nil
-    /// The queue age of a call-lane delivery (`MediatorEnvelope.callLaneAge(_:)`), nil elsewhere.
+    /// The queue age of a call-lane delivery (`MediatorEnvelope.callLane(_:missingAgeMs:)`), nil
+    /// elsewhere.
     var callAgeMs: Int64? = nil
+    /// The ring id of a call-lane delivery of the main socket; a link's wake log is its ring.
+    var callRingID: String? = nil
     /// True for the mark `endConnection(_:)` queues behind the last control frame of the
     /// connection of `generation`; it has no text.
     var endsConnection = false

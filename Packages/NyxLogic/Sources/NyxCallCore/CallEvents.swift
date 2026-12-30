@@ -60,21 +60,20 @@ public enum CallEvent: Sendable {
   case appInFront
   /// A ring wake (PushKit) with the local ring deadline already worked out (`CallRingDeadline`),
   /// for the ring `id` its payload carries, nil from a server that sends none. A wake while a
-  /// generic ring waits adds its id to that ring. The push of a call that already came over the
-  /// socket does not ring.
+  /// generic ring waits adds its id to that ring. A wake of a ring whose frame was read, or that is
+  /// over, does not ring.
   case ringWake(deadlineMs: Int64, id: String?)
-  /// A cancel wake ended the ring `id`, `ageMs` ago, before anyone answered. It ends the generic
-  /// ring that waits on the PIN once every push it answers for is cancelled; with no call in
-  /// progress it makes the offers drained later, if queued before it, missed calls filed without a
-  /// second notice.
-  case ringCancelled(id: String, ageMs: Int64)
+  /// A cancel wake: the caller of the ring `id` gave it up. It ends the generic ring that waits on
+  /// the PIN once every push it answers for is cancelled, takes them out of one that holds others,
+  /// and makes their offer read later a missed call filed without a second notice.
+  case ringCancelled(id: String)
   /// The ring a push woke turned out to be a group call's, which takes its system call over
   /// (`docs/protocols/group-calls.md`, "Ring wake"): the generic ring ends with no
   /// log and no notice.
   case ringTaken
-  /// A group call's ring, `ageMs` old, came over the socket with no generic ring for it: its push
-  /// may still come, and does not ring.
-  case groupRingRead(ageMs: Int64)
+  /// A `gcall-ring` naming the ring `id` came over the socket and takes no generic ring over: a
+  /// wake of it does not ring, and a generic ring stops waiting on it.
+  case ringRead(id: String)
   /// The session is usable (Navia open and unlocked) or closed. A close during an engaged call
   /// is deferred by the controller; the machine only reads the fact.
   case sessionUsable(Bool)
@@ -91,10 +90,12 @@ public enum CallEvent: Sendable {
   case relayAcked(token: Int)
   case relayFailed(token: Int, failure: CallFailure, mayBeQueued: Bool)
 
-  // The wire. `offerReceived` carries the call lane's `age_ms`. An offer during a group call is a
-  // missed one: it never rings, and nothing goes back that would tell its caller of the other call.
+  // The wire. `offerReceived` carries the call lane's `age_ms` and `ring_id`. An offer during a
+  // group call is a missed one: it never rings, and nothing goes back that would tell its caller of
+  // the other call.
   case offerReceived(
-    peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool = false)
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, ringID: String? = nil,
+    inGroupCall: Bool = false)
   case signalReceived(peer: CallPeer, signal: CallSignal)
 
   // The media

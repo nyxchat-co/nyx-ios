@@ -17,8 +17,10 @@ extension WebSocketManager {
     let generation = generation ?? stateLock.withLock { $0.connectionGeneration }
     let lane = MediatorEnvelope.lane(frame)
     let charge = inboundBudget.charge(chars: frame.utf16.count)
-    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
-      let call = InboundFrame(text: frame, generation: generation, charge: charge, callAgeMs: age)
+    if let lane = MediatorEnvelope.callLane(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
+      let call = InboundFrame(
+        text: frame, generation: generation, charge: charge, callAgeMs: lane.ageMs,
+        callRingID: lane.ringID)
       if !enqueue(call, on: callFrames) {
         log.error("Inbound queue closed - call frame dropped")
         charge.release()
@@ -46,10 +48,10 @@ extension WebSocketManager {
     let generation = stateLock.withLock { $0.connectionGeneration }
     let charge = inboundBudget.charge(chars: frame.utf16.count)
     if origin.isMailbox,
-      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs)
+      let lane = MediatorEnvelope.callLane(frame, missingAgeMs: CallConstants.ringTimeoutMs)
     {
       let call = InboundFrame(
-        text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: age)
+        text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: lane.ageMs)
       if enqueue(call, on: callFrames) { return true }
       log.error("Inbound queue closed - a mailbox call frame was dropped")
       charge.release()
@@ -694,7 +696,7 @@ extension WebSocketManager {
       await handler(
         CallLaneDelivery(
           deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.ringTimeoutMs,
-          message: unpacked,
+          ringID: frame.callRingID, message: unpacked,
           originDid: frame.origin?.whistleDid))
     case .naviaClosed:
       log.debug("Navia closed - call frame left for redelivery")
@@ -744,15 +746,19 @@ extension WebSocketManager {
 public struct CallLaneDelivery: Sendable {
   public let deliveryID: String
   public let ageMs: Int64
+  /// The id the wake of this ring names, on a delivery of the main socket that has one.
+  public let ringID: String?
   public let message: UnpackedMessage
   /// The mailbox DID of the link the frame came on; nil for the main socket.
   public let originDid: String?
 
   public init(
-    deliveryID: String, ageMs: Int64, message: UnpackedMessage, originDid: String? = nil
+    deliveryID: String, ageMs: Int64, ringID: String? = nil, message: UnpackedMessage,
+    originDid: String? = nil
   ) {
     self.deliveryID = deliveryID
     self.ageMs = ageMs
+    self.ringID = ringID
     self.message = message
     self.originDid = originDid
   }

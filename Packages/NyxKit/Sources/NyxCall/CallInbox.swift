@@ -6,38 +6,52 @@ import NyxProtocol
 
 /// What `CallInbox` hands a delivery to: the controller.
 public protocol CallInboxTarget: Sendable {
-  func offerReceived(peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool) async
+  func offerReceived(
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, ringID: String?, inGroupCall: Bool
+  ) async
   func signalReceived(peer: CallPeer, signal: CallSignal) async
+  /// The frame of the ring `id` is read and brings no offer.
+  func ringRead(id: String) async
 }
 
 extension CallController: CallInboxTarget {
   public func offerReceived(
-    peer: CallPeer, signal: CallSignal, ageMs: Int64, inGroupCall: Bool
+    peer: CallPeer, signal: CallSignal, ageMs: Int64, ringID: String?, inGroupCall: Bool
   ) async {
     await handle(
-      .offerReceived(peer: peer, signal: signal, ageMs: ageMs, inGroupCall: inGroupCall))
+      .offerReceived(
+        peer: peer, signal: signal, ageMs: ageMs, ringID: ringID, inGroupCall: inGroupCall))
   }
 
   public func signalReceived(peer: CallPeer, signal: CallSignal) async {
     await handle(.signalReceived(peer: peer, signal: signal))
   }
+
+  public func ringRead(id: String) async {
+    await handle(.ringRead(id: id))
+  }
 }
 
 /// A `gcall-ring` off the call lane (`docs/protocols/group-calls.md`, "Ring wake"): the call it
-/// names, the member DID that sent it and our DID it went to, and how long it waited in the queue.
+/// names, the member DID that sent it and our DID it went to, how long it waited in the queue, and
+/// the id its wake names.
 public struct GroupRingDelivery: Sendable, Equatable {
   public let groupId: String
   public let callId: String
   public let from: String
   public let to: String
   public let ageMs: Int64
+  public let ringID: String?
 
-  public init(groupId: String, callId: String, from: String, to: String, ageMs: Int64) {
+  public init(
+    groupId: String, callId: String, from: String, to: String, ageMs: Int64, ringID: String? = nil
+  ) {
     self.groupId = groupId
     self.callId = callId
     self.from = from
     self.to = to
     self.ageMs = ageMs
+    self.ringID = ringID
   }
 }
 
@@ -79,21 +93,34 @@ public struct CallInbox: Sendable {
       await groupRing(
         GroupRingDelivery(
           groupId: body.groupId, callId: body.callId, from: message.from, to: to,
-          ageMs: delivery.ageMs))
+          ageMs: delivery.ageMs, ringID: delivery.ringID))
       return
     }
-    guard message.msgType.hasPrefix(CallConstants.typePrefix),
-      let ourDid = message.to.first,
-      let peer = await resolver.peer(from: message.from, to: ourDid),
-      let signal = CallSignalCodec.decode(type: message.msgType, body: message.body)
-    else { return }
-    if let routing, await !routing.admit(signal, from: message.from, peer: peer) { return }
+    guard message.msgType.hasPrefix(CallConstants.typePrefix) else { return }
+    guard let (peer, signal) = await admitted(message) else {
+      // A dropped offer never reaches the call, so its ring would run to the deadline
+      if message.msgType == CallSignal.Kind.offer.type, let ringID = delivery.ringID {
+        await target.ringRead(id: ringID)
+      }
+      return
+    }
     switch signal.payload {
     case .offer:
       await target.offerReceived(
-        peer: peer, signal: signal, ageMs: delivery.ageMs, inGroupCall: await inGroupCall())
+        peer: peer, signal: signal, ageMs: delivery.ageMs, ringID: delivery.ringID,
+        inGroupCall: await inGroupCall())
     default:
       await target.signalReceived(peer: peer, signal: signal)
     }
+  }
+
+  /// The chat and the signal of a call message, nil when it is dropped.
+  private func admitted(_ message: UnpackedMessage) async -> (CallPeer, CallSignal)? {
+    guard let ourDid = message.to.first,
+      let peer = await resolver.peer(from: message.from, to: ourDid),
+      let signal = CallSignalCodec.decode(type: message.msgType, body: message.body)
+    else { return nil }
+    if let routing, await !routing.admit(signal, from: message.from, peer: peer) { return nil }
+    return (peer, signal)
   }
 }

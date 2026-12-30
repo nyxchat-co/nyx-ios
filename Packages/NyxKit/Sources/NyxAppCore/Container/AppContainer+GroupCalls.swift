@@ -117,16 +117,22 @@ extension AppContainer {
     single {
       let ring = GroupPushRing(
         ports: GroupPushRing.Ports(
-          takeRing: { [controller = callController] ageMs in
-            await controller.takeGenericRing(ageMs: ageMs)
+          takeRing: { [controller = callController] in
+            await controller.takeGenericRing(ringID: $0)
           },
-          isDeclined: { [controller = callController] in await controller.hasDeclined(ageMs: $0) },
+          isDeclined: { [controller = callController] in
+            await controller.hasDeclined(ringID: $0)
+          },
+          readRing: { [controller = callController] in await controller.handle(.ringRead(id: $0)) },
           call: { [unowned self] in try? await session().groupCallStore.call(callId: $0) },
           queueSteps: { [socket = webSocketManager] in socket.idleQueueSteps },
           chat: { [unowned self] id in
             guard let chat = try? await session().messageRepository.getConversationById(id)
             else { return nil }
             return (chat.isMuted || chat.isHidden, chat.participants.count)
+          },
+          ourDid: { [unowned self] id in
+            try? await session().groupMemberStore.getOurGroupDid(groupId: id)
           },
           rootOf: { [unowned self] did in
             (try? await session().ratchetService.rootOf(did)) ?? did

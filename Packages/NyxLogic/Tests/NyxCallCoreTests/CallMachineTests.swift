@@ -17,6 +17,7 @@ struct CallMachineTests {
     servers: [TurnServer(urls: ["turns:t.example:5349"], username: "u1", credential: "c")],
     ttlSeconds: 600)
   static let ringId = "a0a1a2a3a4a5a6a7"
+  static let otherRingId = "b0b1b2b3b4b5b6b7"
   static let sdp = "v=0\r\na=ice-ufrag:Xy7q\r\n"
   static let ids = [
     "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
@@ -420,11 +421,11 @@ struct CallMachineTests {
     #expect(rig.send(.decline).contains(.ringFinished(id: Self.ringId)))
   }
 
-  @Test("a cancel wake after the held offer was queued files it missed with no notice")
+  @Test("a cancel wake of the held offer's ring files it missed with no notice")
   func cancelWakeDuringTheHold() {
     var rig = Rig()
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 4_000))
-    let fx = rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 200)
+    rig.send(Self.ringOffer(Self.ringId, ageMs: 4_000))
+    let fx = rig.send(.ringCancelled(id: Self.ringId), advance: 200)
     #expect(rig.phase == .idle)
     #expect(fx.contains(where: Self.isFile(.missed)))
     #expect(!fx.contains(where: Self.isNotice))
@@ -456,19 +457,6 @@ struct CallMachineTests {
       .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 10))
     #expect(rig.phase == .idle)
     #expect(fx.isEmpty)
-  }
-
-  @Test("an end for an unknown call is remembered, so its late offer is dropped")
-  func endBeforeOffer() {
-    var rig = Rig()
-    rig.send(
-      .signalReceived(
-        peer: Self.alice,
-        signal: CallSignal(callId: Self.ids[1], seq: 4, payload: .end(.cancelled))))
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 10))
-    #expect(fx.isEmpty)
-    #expect(rig.phase == .idle)
   }
 
   @Test("the fourth ring from one peer within two minutes is a silent missed call")
@@ -571,117 +559,286 @@ struct CallMachineTests {
     #expect(rig.phase == .ringing)
   }
 
-  /// What came of a call that rang over the socket, half a second after its offer.
-  enum SocketCall: Sendable, CaseIterable {
-    case rings, declined, missed, answered
+  private static func wake(_ ringID: String?) -> CallEvent {
+    .ringWake(deadlineMs: 40_000, id: ringID)
+  }
 
-    func play(_ rig: inout Rig) {
-      rig.send(
-        .offerReceived(
-          peer: CallMachineTests.alice, signal: CallMachineTests.offer(CallMachineTests.ids[0]),
-          ageMs: 0))
-      switch self {
-      case .rings: break
-      case .declined: rig.send(.decline, advance: 500)
-      case .missed:
-        rig.send(
-          .signalReceived(
-            peer: CallMachineTests.alice,
-            signal: CallSignal(
-              callId: CallMachineTests.ids[0], seq: 2, payload: .end(.cancelled))), advance: 500)
-      case .answered:
-        rig.send(.accept(media: [.audio]), advance: 500)
-        rig.send(.hangUp)
-      }
-    }
+  /// The offer of the call `ids[call]`, `ageMs` old, of the ring `ringID`.
+  private static func ringOffer(
+    _ ringID: String?, call: Int = 0, peer: CallPeer = alice, ageMs: Int64 = 100
+  ) -> CallEvent {
+    .offerReceived(peer: peer, signal: offer(ids[call]), ageMs: ageMs, ringID: ringID)
+  }
+
+  /// One way a wake, its frame and its cancel meet, on a machine with a usable session.
+  struct Meeting: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let steps: @Sendable (inout Rig) -> Void
   }
 
   @Test(
-    "the push of a call that rang over the socket does not ring, and the next push does",
-    arguments: SocketCall.allCases, [1_000, 4_000, 7_000] as [Int64])
-  func latePush(call: SocketCall, afterMs: Int64) {
+    "a wake and its frame are tied by the ring id, in whatever order they come",
+    arguments: [
+      Meeting(testDescription: "the wake first") { rig in
+        rig.send(wake(ringId))
+        #expect(rig.phase == .pendingUnlock)
+        rig.send(ringOffer(ringId))
+        #expect(rig.phase == .ringing)
+        #expect(rig.send(wake(ringId)).isEmpty)
+        rig.send(.decline)
+        #expect(rig.send(wake(ringId)) == [.ringFinished(id: ringId)])
+        #expect(rig.phase == .ended)
+      },
+      Meeting(testDescription: "the frame first, and the session closes before the wake") { rig in
+        rig.send(ringOffer(ringId))
+        rig.send(.decline)
+        rig.send(.sessionUsable(false))
+        #expect(rig.send(wake(ringId)) == [.ringFinished(id: ringId)])
+        #expect(rig.phase == .ended)
+        rig.send(wake(otherRingId))
+        #expect(rig.phase == .pendingUnlock)
+      },
+      Meeting(testDescription: "a read id is kept for 60 s") { rig in
+        rig.send(ringOffer(ringId))
+        rig.send(.decline)
+        rig.send(wake(ringId), advance: 60_001)
+        #expect(rig.phase == .pendingUnlock)
+      },
+      Meeting(testDescription: "the cancel first") { rig in
+        rig.send(.ringCancelled(id: ringId))
+        // Not "finished": the cancel's own alert says what became of it
+        #expect(rig.send(wake(ringId)).isEmpty)
+        let fx = rig.send(ringOffer(ringId), advance: 40_000)
+        #expect(rig.phase == .idle)
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "declined, then read") { rig in
+        rig.send(.sessionUsable(false))
+        rig.send(wake(ringId))
+        #expect(sentSignals(rig.send(.decline, advance: 5_000)).isEmpty)
+        // A cancel after it does not make it a missed call
+        rig.send(.ringCancelled(id: ringId))
+        #expect(rig.machine.isDeclined(ringID: ringId, now: rig.now))
+        #expect(!rig.machine.isDeclined(ringID: otherRingId, now: rig.now))
+        rig.send(.sessionUsable(true))
+        #expect(rig.send(ringOffer(ringId)).contains { isFile($0, .declined) })
+        #expect(rig.phase == .ended)
+        rig.send(ringOffer(otherRingId, call: 1))
+        #expect(rig.phase == .ringing)
+      },
+      Meeting(testDescription: "ran out, then read") { rig in
+        rig.send(wake(ringId))
+        rig.send(.timerFired(.ringDeadline), advance: 40_000)
+        let fx = rig.send(ringOffer(ringId))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "an ended id is kept as long as a queued offer") { rig in
+        rig.send(.ringCancelled(id: ringId))
+        rig.send(wake(ringId), advance: CallConstants.longTtlSeconds * 1_000 + 1)
+        #expect(rig.phase == .pendingUnlock)
+      },
+      Meeting(testDescription: "taken by a group call") { rig in
+        rig.send(wake(ringId))
+        rig.send(.ringTaken)
+        #expect(rig.send(wake(ringId)) == [.ringFinished(id: ringId)])
+        rig.send(ringOffer(ringId))
+        #expect(rig.phase == .ringing)
+      },
+      Meeting(testDescription: "a stale offer closes only the id it names") { rig in
+        rig.send(.sessionUsable(false))
+        rig.send(wake(ringId))
+        rig.send(wake(otherRingId))
+        rig.send(.answerTapped)
+        rig.send(.sessionUsable(true))
+        rig.send(.pinSucceeded)
+        var fx = rig.send(ringOffer(ringId, ageMs: 61_000))
+        #expect(rig.phase == .fetching)
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(fx.contains(.ringFinished(id: ringId)))
+        #expect(!fx.contains(.ringFinished(id: otherRingId)))
+        fx = rig.send(ringOffer(otherRingId, call: 1, peer: bob, ageMs: 61_000))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains(.ringFinished(id: otherRingId)))
+      },
+      Meeting(testDescription: "a second entry of one call, its frame first") { rig in
+        rig.send(ringOffer(ringId))
+        #expect(rig.send(ringOffer(otherRingId)).isEmpty)
+        rig.send(.decline)
+        #expect(rig.send(wake(otherRingId)) == [.ringFinished(id: otherRingId)])
+        #expect(rig.phase == .ended)
+      },
+      Meeting(testDescription: "a second entry of one call, its wake first") { rig in
+        rig.send(ringOffer(ringId))
+        rig.send(.decline)
+        rig.send(wake(otherRingId))
+        #expect(rig.phase == .pendingUnlock)
+        let fx = rig.send(ringOffer(otherRingId))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains(.ringFinished(id: otherRingId)))
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "an offer that takes the ring leaves the other caller's to ring") {
+        rig in
+        rig.send(wake(ringId))
+        rig.send(wake(otherRingId))
+        rig.send(ringOffer(ringId))
+        rig.send(.decline)
+        rig.send(ringOffer(otherRingId, call: 1, peer: bob))
+        #expect(rig.phase == .ringing)
+      },
+      Meeting(testDescription: "a cancel of the only ring while its offer is fetched") { rig in
+        rig.send(wake(ringId))
+        rig.send(.answerTapped)
+        rig.send(.pinSucceeded)
+        rig.send(.ringCancelled(id: ringId))
+        #expect(rig.phase == .fetching)
+        let fx = rig.send(ringOffer(ringId))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "a caller who gives up leaves the answered ring to the other") {
+        rig in
+        rig.send(wake(ringId))
+        rig.send(wake(otherRingId))
+        rig.send(.answerTapped)
+        rig.send(.pinSucceeded)
+        rig.send(.ringCancelled(id: ringId))
+        #expect(rig.phase == .fetching)
+        #expect(!rig.machine.ringHolds(ringId))
+        #expect(rig.send(ringOffer(ringId)).contains { isFile($0, .missed) })
+        #expect(rig.phase == .fetching)
+        rig.send(ringOffer(otherRingId, call: 1, peer: bob))
+        #expect(rig.phase == .accepting)
+      },
+      Meeting(testDescription: "a cancel of another ring leaves the held offer to ring") { rig in
+        rig.send(ringOffer(ringId, ageMs: 4_000))
+        rig.send(.ringCancelled(id: otherRingId))
+        rig.send(.timerFired(.offerHold), advance: 1_500)
+        #expect(rig.phase == .ringing)
+      },
+      Meeting(testDescription: "an end read before its offer") { rig in
+        rig.send(wake(ringId))
+        rig.send(.signalReceived(peer: alice, signal: endSignal(ids[0], .cancelled)))
+        let fx = rig.send(ringOffer(ringId))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(fx.contains(where: isNotice))
+        // The caller's cancel alert, if it is still to come, must not say "Call ended"
+        #expect(!fx.contains(.ringFinished(id: ringId)))
+        #expect(rig.send(wake(ringId)).isEmpty)
+      },
+      Meeting(testDescription: "an end read before its offer, after the cancel") { rig in
+        rig.send(.ringCancelled(id: ringId))
+        rig.send(.signalReceived(peer: alice, signal: endSignal(ids[0], .cancelled)))
+        let fx = rig.send(ringOffer(ringId))
+        #expect(fx.contains { isFile($0, .missed) })
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "a frame with no id silences no wake") { rig in
+        rig.send(ringOffer(nil))
+        rig.send(.decline)
+        rig.send(wake(ringId))
+        #expect(rig.phase == .pendingUnlock)
+      },
+      Meeting(testDescription: "a stale offer with no id closes nothing") { rig in
+        rig.send(wake(nil))
+        rig.send(.answerTapped)
+        rig.send(ringOffer(nil, ageMs: 61_000))
+        #expect(rig.phase == .fetching)
+      },
+      Meeting(testDescription: "a group ring: read first, or closing its own id") { rig in
+        rig.send(.ringRead(id: ringId))
+        #expect(rig.send(wake(ringId)) == [.ringFinished(id: ringId)])
+        rig.send(wake(otherRingId))
+        rig.send(wake("c0c1c2c3c4c5c6c7"))
+        rig.send(.ringRead(id: "c0c1c2c3c4c5c6c7"))
+        #expect(rig.phase == .pendingUnlock)
+        let fx = rig.send(.ringRead(id: otherRingId))
+        #expect(rig.phase == .ended)
+        #expect(fx.contains(.ringFinished(id: otherRingId)))
+        #expect(!fx.contains(where: isNotice))
+      },
+      Meeting(testDescription: "the last 64 ids are kept") { rig in
+        let ids = (0...64).map { "a0a1a2a3a4a5\(1_000 + $0)" }
+        for id in ids { rig.send(.ringRead(id: id)) }
+        #expect(rig.send(wake(ids[1])) == [.ringFinished(id: ids[1])])
+        rig.send(wake(ids[0]))
+        #expect(rig.phase == .pendingUnlock)
+      },
+      Meeting(testDescription: "signed out") { rig in
+        rig.send(.ringCancelled(id: ringId))
+        rig.machine.forgetRings()
+        rig.send(wake(ringId))
+        #expect(rig.phase == .pendingUnlock)
+      },
+    ])
+  func wakeMeetsFrame(_ row: Meeting) {
     var rig = Rig()
-    let offeredAt = rig.now
-    call.play(&rig)
-    let phase = rig.phase
-    rig.now = offeredAt + afterMs
-
-    // The same push twice
-    for _ in 0..<2 {
-      let fx = rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 100)
-      #expect(fx == [.ringFinished(id: Self.ringId), .redial])
-      #expect(rig.phase == phase)
-    }
-
-    if call != .rings {
-      rig.send(.ringWake(deadlineMs: 40_000, id: "b0b1b2b3b4b5b6b7"))
-      #expect(rig.phase == .pendingUnlock)
-    }
+    row.steps(&rig)
   }
 
   @Test(
-    "another caller's push in the place of that one asks for the socket, over which it rings",
-    arguments: [1_000, 4_000, 7_000] as [Int64])
-  func anotherCallersPush(afterMs: Int64) {
+    "an end read before its offer leaves a missed call, unless it was glare or another device's",
+    arguments: [
+      (EndReason.cancelled, true), (.timeout, true), (.glare, false), (.elsewhere, false),
+    ])
+  func endBeforeItsOffer(reason: EndReason, isMissed: Bool) {
     var rig = Rig()
-    let offeredAt = rig.now
-    SocketCall.declined.play(&rig)
-    rig.now = offeredAt + afterMs
+    rig.send(.signalReceived(peer: Self.alice, signal: Self.endSignal(Self.ids[0], reason)))
 
-    let fx = rig.send(.ringWake(deadlineMs: 40_000, id: "b0b1b2b3b4b5b6b7"))
-    #expect(fx.contains(.redial))
-    rig.send(
-      .offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000), advance: 500)
+    let fx = rig.send(Self.ringOffer(nil))
 
-    #expect(rig.phase == .ringing)
-    #expect(rig.machine.state.peer == Self.bob)
-  }
-
-  @Test("the push of a group call whose ring was read first does not ring")
-  func latePushOfAGroupCall() {
-    var rig = Rig()
-    rig.send(.groupRingRead(ageMs: 2_000))
-
-    #expect(
-      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 5_000).contains(.redial))
     #expect(rig.phase == .idle)
+    #expect(fx.contains(where: Self.isFile(.missed)) == isMissed)
+    #expect(fx.contains(where: Self.isNotice) == isMissed)
+    // Once, however often the offer comes
+    #expect(rig.send(Self.ringOffer(nil)).isEmpty)
   }
 
-  @Test("a push rings when the session is closed, or 8 s after the offer was sent")
-  func pushThatRings() {
-    for (ageMs, isUsable) in [(Int64(0), false), (4_500, true)] {
-      var rig = Rig()
-      rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: ageMs))
-      rig.send(.timerFired(.offerHold), advance: 1_500)
-      rig.send(.decline, advance: 500)
-      rig.send(.sessionUsable(isUsable))
-      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 1_600)
-      #expect(rig.phase == .pendingUnlock)
-    }
-  }
+  static let lowerId = "00000000-0000-4000-8000-000000000000"
+  static let higherId = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 
-  @Test("a decline on the generic ring sends nothing and files the offer after the PIN")
-  func genericDeclineThenDrain() {
+  @Test(
+    "a ring declined before it was read still meets our call back to that peer in glare",
+    arguments: [(lowerId, CallPhase.accepting), (higherId, .preparing)])
+  func declinedThenCalledBack(theirs: String, phase: CallPhase) {
     var rig = Rig(usable: false)
-    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
-    let declineFx = rig.send(.decline, advance: 5_000)
-    #expect(Self.sentSignals(declineFx).isEmpty)
-    #expect(rig.machine.state.outcome == .declined)
+    rig.send(Self.wake(Self.ringId))
+    rig.send(.decline)
+    rig.send(.sessionUsable(true))
+    rig.send(.start(peer: Self.alice, media: [.audio]))
 
-    // The PIN, the drain: an offer that was queued before the decline is filed and does not ring.
-    rig.send(.sessionUsable(true), advance: 10_000)
-    var fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 12_000),
-      advance: 1_000)
-    #expect(rig.phase == .ended)
-    #expect(
-      fx.contains { if case .file(let r) = $0 { r.outcome == .declined } else { false } })
+    let fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(theirs), ageMs: 5_000, ringID: Self.ringId))
 
-    // An offer queued after the decline rings normally, after its hold.
-    fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 2_000))
-    rig.send(.timerFired(.offerHold), advance: 1_500)
-    #expect(rig.phase == .ringing)
+    #expect(rig.phase == phase)
+    #expect(!fx.contains(where: Self.isFile(.declined)))
+  }
+
+  @Test(
+    "our call back is left alone by a declined ring whose caller gave up, and by another peer's",
+    arguments: [true, false])
+  func declinedOfferBesideOurCall(gaveUp: Bool) {
+    var rig = Rig(usable: false)
+    rig.send(Self.wake(Self.ringId))
+    rig.send(.decline)
+    if gaveUp { rig.send(.ringCancelled(id: Self.ringId)) }
+    rig.send(.sessionUsable(true))
+    rig.send(.start(peer: Self.alice, media: [.audio]))
+
+    let fx = rig.send(
+      .offerReceived(
+        peer: gaveUp ? Self.alice : Self.bob, signal: Self.offer(Self.lowerId), ageMs: 5_000,
+        ringID: Self.ringId))
+
+    #expect(rig.phase == .preparing)
+    #expect(rig.machine.state.waiting == nil)
+    #expect(fx.contains(where: Self.isFile(.declined)))
   }
 
   @Test(
@@ -693,26 +850,26 @@ struct CallMachineTests {
     if phase == .unlocking { rig.send(.answerTapped) }
     #expect(rig.phase == phase)
 
-    var fx = rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 2_000)
+    var fx = rig.send(.ringCancelled(id: Self.ringId), advance: 2_000)
     #expect(rig.phase == .ended)
     #expect(rig.machine.state.outcome == .missed)
     #expect(fx.contains(.ringFinished(id: Self.ringId)))
     #expect(!fx.contains(where: Self.isNotice))
 
     rig.send(.sessionUsable(true), advance: 5_000)
-    fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 8_000),
-      advance: 1_000)
+    fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 8_000), advance: 1_000)
     #expect(rig.phase == .ended)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
     #expect(!fx.contains(where: Self.isNotice))
   }
 
-  @Test("a cancel of another ring, or one while an offer is fetched or rings, changes nothing")
+  @Test(
+    "a cancel of another ring, or one while an offer is fetched or rings, changes nothing on screen"
+  )
   func cancelIsIgnoredOutsideItsRing() {
     var rig = Rig(usable: false)
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
-    rig.send(.ringCancelled(id: "b0b1b2b3b4b5b6b7", ageMs: 0))
+    rig.send(.ringCancelled(id: "b0b1b2b3b4b5b6b7"))
     #expect(rig.phase == .pendingUnlock)
 
     var fetching = Rig(usable: true)
@@ -720,25 +877,13 @@ struct CallMachineTests {
     fetching.send(.answerTapped)
     fetching.send(.pinSucceeded)
     #expect(fetching.phase == .fetching)
-    fetching.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    fetching.send(.ringCancelled(id: Self.ringId))
     #expect(fetching.phase == .fetching)
 
     var ringing = Rig(usable: true)
     ringing.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
-    ringing.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    ringing.send(.ringCancelled(id: Self.ringId))
     #expect(ringing.phase == .ringing)
-  }
-
-  @Test("a cancel with no call in progress files the offer drained later missed, with no notice")
-  func cancelWhileAway() {
-    var rig = Rig(usable: true)
-    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 1_000)
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000),
-      advance: 1_000)
-    #expect(rig.phase == .idle)
-    #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
-    #expect(!fx.contains(where: Self.isNotice))
   }
 
   @Test("a second push for a waiting ring keeps it until both are cancelled")
@@ -748,10 +893,10 @@ struct CallMachineTests {
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
     rig.send(.ringWake(deadlineMs: 40_000, id: other))
 
-    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0))
+    rig.send(.ringCancelled(id: Self.ringId))
     #expect(rig.phase == .pendingUnlock)
 
-    let fx = rig.send(.ringCancelled(id: other, ageMs: 0))
+    let fx = rig.send(.ringCancelled(id: other))
     #expect(rig.phase == .ended)
     #expect(fx.contains(.ringFinished(id: other)))
   }
@@ -764,7 +909,7 @@ struct CallMachineTests {
     let ids = [Self.ringId, "b0b1b2b3b4b5b6b7"]
     rig.send(.ringWake(deadlineMs: 40_000, id: ids[0]))
     var fx = rig.send(.ringWake(deadlineMs: 40_000, id: ids[1]), advance: 30_000)
-    if let cancelled { fx += rig.send(.ringCancelled(id: ids[cancelled], ageMs: 0)) }
+    if let cancelled { fx += rig.send(.ringCancelled(id: ids[cancelled])) }
 
     let deadlines = fx.compactMap { effect -> Int64? in
       if case .startTimer(.ringDeadline, let ms) = effect { ms } else { nil }
@@ -785,14 +930,12 @@ struct CallMachineTests {
     rig.send(.sessionUsable(true), advance: 24_500)
     rig.send(.pinSucceeded)
 
-    let old = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_500),
-      advance: 500)
+    let old = rig.send(Self.ringOffer(Self.ringId, ageMs: 60_500), advance: 500)
     #expect(rig.phase == .fetching)
     #expect(old.contains { Self.isFile($0, .missed) })
     #expect(old.contains(.ringFinished(id: Self.ringId)) == oldCallRang)
 
-    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 25_500))
+    rig.send(Self.ringOffer(second, call: 1, peer: Self.bob, ageMs: 25_500))
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
   }
@@ -804,17 +947,17 @@ struct CallMachineTests {
     rig.send(.answerTapped)
     rig.send(.sessionUsable(true), advance: 60_000)
     rig.send(.pinSucceeded)
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 61_000))
+    rig.send(Self.ringOffer(Self.ringId, ageMs: 61_000))
     #expect(rig.phase == .ended)
 
     rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
     #expect(rig.phase == .ringing)
   }
 
-  @Test("an offer of a cancelled call is filed missed while the redial's live offer still rings")
+  @Test("an offer of a cancelled ring is filed missed while the redial's live offer still rings")
   func redialAfterCancel() {
     var rig = Rig(usable: false)
-    rig.send(.ringCancelled(id: Self.ringId, ageMs: 0), advance: 1_000)
+    rig.send(.ringCancelled(id: Self.ringId), advance: 1_000)
     let second = "b0b1b2b3b4b5b6b7"
     rig.send(.ringWake(deadlineMs: 40_000, id: second), advance: 4_000)
     rig.send(.answerTapped)
@@ -822,27 +965,12 @@ struct CallMachineTests {
     rig.send(.pinSucceeded)
     #expect(rig.phase == .fetching)
 
-    // The first call's offer was queued before the cancel, the redial's after it.
-    var fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 6_000),
-      advance: 1_000)
+    var fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 6_000), advance: 1_000)
     #expect(rig.phase == .fetching)
     #expect(fx.contains { if case .file(let r) = $0 { r.outcome == .missed } else { false } })
 
-    fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
+    fx = rig.send(Self.ringOffer(second, call: 1, ageMs: 1_000))
     #expect(rig.phase == .accepting)
-  }
-
-  @Test("a cancel read late dates its mark from when it happened, so a newer offer rings")
-  func cancelKeepsItsAge() {
-    var rig = Rig(usable: true)
-    rig.send(.ringCancelled(id: Self.ringId, ageMs: 30_000), advance: 40_000)
-
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
-    #expect(rig.phase == .ringing)
-    #expect(!fx.contains { if case .file = $0 { true } else { false } })
   }
 
   @Test("every way a push ring ends records its id once")
@@ -945,9 +1073,7 @@ struct CallMachineTests {
     rig.send(.pinSucceeded, advance: readAfterMs)
 
     // The push came 3 s after its offer
-    rig.send(
-      .offerReceived(
-        peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: readAfterMs + 3_000))
+    rig.send(Self.ringOffer(Self.ringId, ageMs: readAfterMs + 3_000))
 
     #expect(rig.phase == phase)
   }
@@ -1259,8 +1385,6 @@ struct CallMachineTests {
     #expect(Self.sentSignals(fx).isEmpty)
     #expect(fx.filter { Self.isFile($0, .missed) }.count == 1)
     #expect(fx.filter(Self.isNotice) == [.notifyMissed(media: [.audio], peer: Self.alice)])
-    #expect(
-      rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId), advance: 500).contains(.redial))
   }
 
   private static func endFromBob(_ reason: EndReason) -> CallEvent {
@@ -1739,8 +1863,7 @@ struct CallMachineTests {
     rig.send(.answerTapped)
     #expect(rig.phase == .fetching)
 
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 60_000))
+    let fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 60_000))
     #expect(rig.phase == .ended)
     #expect(fx.filter(Self.isNotice).count == 1)
     #expect(fx.filter { Self.isFile($0, .missed) }.count == 1)
@@ -1757,7 +1880,8 @@ struct CallMachineTests {
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
     let fx = rig.send(
       .offerReceived(
-        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000200"), ageMs: 0))
+        peer: Self.alice, signal: Self.offer("00000000-0000-4000-8000-000000000200"), ageMs: 0,
+        ringID: Self.ringId))
     #expect(rig.phase == .ended)
     #expect(!fx.contains(where: Self.isNotice))
   }
