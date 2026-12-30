@@ -403,7 +403,7 @@ public final class BlobHttpClient: BlobUploads, BlobDownloads, Sendable {
   }
 
   /// `text` as a number when it is 1 to `maxCount` ASCII digits and nothing else: Android's
-  /// `\d{1,n}` and `toLongOrNull()`, on ASCII digits only (`docs/parity.md`).
+  /// `[0-9]{1,n}` and `toLongOrNull()` (`docs/parity.md`).
   static func digits(_ text: String, maxCount: Int) -> Int64? {
     let units = text.utf8
     guard (1...maxCount).contains(units.count),
