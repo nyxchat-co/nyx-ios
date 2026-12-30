@@ -788,11 +788,8 @@ public actor GroupCallManager {
     defer { holdSession(false) }
     // The end can take a while to go out, and the new call does not wait for it
     Task { await conclude(run) }
-    // The room is left first, and no other call begins meanwhile
-    let entry = await entering { [id = run.id] in
-      await teardown(run)
-      return await replace(id)
-    }
+    // No other call begins meanwhile
+    let entry = await entering { [id = run.id] in await replace(id) }
     if case .started = entry { return }
     let hungUp = endedEarly.contains(run.uuid)
     var last = run.machine.state
@@ -802,10 +799,11 @@ public actor GroupCallManager {
     await system.reportEnded(uuid: run.uuid, failed: !hungUp)
   }
 
-  /// The call that takes the place of the run `id`: one of the group that is on, which nobody is
-  /// rung for again, or a new one.
+  /// Leaves the room of the run `id` and opens the call that takes its place: one of the group that
+  /// is on, which nobody is rung for again, or a new one.
   private func replace(_ id: UUID) async -> GroupCallEntry {
     guard let run = latest(id) else { return .failed(.gone) }
+    await teardown(run)
     if await isBusy(nil) { return .failed(.busy) }
     let look = Task { [callToJoin, call = run.call] in await callToJoin(call.groupId, call.callId) }
     run.look = look
