@@ -62,12 +62,7 @@ private actor RecordingCalls: CallsFacade {
     log.append("start \(conversationID) warned \(warned)")
   }
   func isMailboxChat(conversationID: String) async -> Bool { true }
-  func incomingNeedsMailboxWarning() async -> Bool { false }
-  func waitingNeedsMailboxWarning() async -> Bool { false }
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
-  func heldMailboxAnswer() async -> Set<CallMedia>? { nil }
-  func declineHeldMailboxAnswer() async {}
-  func confirmMailboxWarning(callID: String) async {}
 
   nonisolated func observeState() -> AsyncStream<CallState> { AsyncStream { $0.finish() } }
   nonisolated func observeCallable(conversationID: String) -> AsyncStream<CallAvailability> {
@@ -85,7 +80,11 @@ private actor RecordingCalls: CallsFacade {
   func pinEntered() async {}
   func hangUp() async {}
   func endCall(withConversation conversationID: String) async {}
-  func endAndAnswerWaiting() async {}
+  func endAndAnswerWaiting(callID: String) async {}
+  func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool { false }
+  func answerPending(callID: String) async {}
+  func confirmMailboxWarning(callID: String?) async {}
+  func cancelQuestion() async {}
   func declineWaiting() async {}
   func setMuted(_ muted: Bool) async {}
   func setCameraEnabled(_ enabled: Bool) async {}

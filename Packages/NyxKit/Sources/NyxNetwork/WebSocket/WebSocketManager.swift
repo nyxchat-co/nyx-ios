@@ -269,6 +269,8 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   let callFrames: AsyncStream<InboundFrame>.Continuation
   let callHandler = OSAllocatedUnfairLock<(@Sendable (CallLaneDelivery) async -> Void)?>(
     initialState: nil)
+  let callDropHandler = OSAllocatedUnfairLock<(@Sendable (CallLaneDrop) async -> Void)?>(
+    initialState: nil)
   let decodedMessages: AsyncStream<DecodedMessage>.Continuation
   let pendingAcks: AsyncStream<PendingAck>.Continuation
   let stages = OSAllocatedUnfairLock(initialState: [Task<Void, Never>]())

@@ -95,7 +95,7 @@ extension AppContainer {
         signaling: callSignaling, engines: WebRtcMediaEngineFactory(), system: callKitSystem,
         store: SessionCallStoreAdapter(store: { [unowned self] in session().callStore }),
         environment: AppCallEnvironment(
-          authenticated: { [unowned self] in authenticationStateManager.observeIsAuthenticated() },
+          unlocked: { [unowned self] in authenticationStateManager.observeIsUnlocked() },
           connect: { [unowned self] in try? await webSocketRepository.connect() },
           routeWanted: { [unowned self] in await ringTorWarmup.want($0) },
           missedTitle: { L10n.string(.callLogMissed) },
@@ -266,7 +266,8 @@ extension AppContainer {
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
         groupRing: { [ring = groupPushRing] delivery in Task { await ring.received(delivery) } })
-      webSocketManager.setCallHandler { await inbox.receive($0) }
+      webSocketManager.setCallHandler(
+        { await inbox.receive($0) }, dropped: { await inbox.dropped($0) })
       let voip = voipPushRegistry
       // The extension cannot reach the call engine: it records a cancelled ring and posts a Darwin
       // notification, and a cancel that came while the process was away is read now.

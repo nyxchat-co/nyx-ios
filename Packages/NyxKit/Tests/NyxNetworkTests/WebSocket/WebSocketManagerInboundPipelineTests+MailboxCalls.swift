@@ -15,8 +15,12 @@ extension WebSocketManagerInboundPipelineTests {
   static let callType = "https://didcomm.org/navia-call/1.0/offer"
 
   /// A call-lane delivery frame around `payload`, as the mediator writes it.
-  static func callDelivery(_ deliveryID: String, _ payload: String) -> String {
-    #"{"delivery_id":"\#(deliveryID)","lane":"call","age_ms":42,"json":"\#(payload)"}"#
+  static func callDelivery(_ deliveryID: String, _ payload: String, ringID: String? = nil)
+    -> String
+  {
+    let ring = ringID.map { #","ring_id":"\#($0)""# } ?? ""
+    return
+      #"{"delivery_id":"\#(deliveryID)","lane":"call","age_ms":42\#(ring),"json":"\#(payload)"}"#
   }
 
   /// A manager whose call handler records what it is handed as `deliveryID@originDid|age`.
@@ -102,5 +106,33 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(ackedIDs.last == "d-main")
     #expect(handed.events.isEmpty)
     #expect(flowWarnings.contains("A call signal for a mailbox came on the main socket - settled"))
+  }
+
+  @Test(
+    "a ring's frame settled unread, or as a mailbox's on the main socket, tells its ring id")
+  func settledRingFramesAreTold() async throws {
+    fixture.packer.answer { call in
+      .packed(call.openNavia ? ManagerFixture.packedAuth : Inbound.packedAck)
+    }
+    fixture.navia.registerWhistleDids([Self.mailboxDID])
+    let manager = try await fixture.authenticatedManager()
+    let told = Timeline()
+    manager.setCallHandler(
+      { delivery in told.record(delivery.deliveryID) },
+      dropped: { told.record("\($0.ringID) \($0.from ?? "-") \($0.to ?? "-")") })
+    failUnpack("call-broken", Inbound.unpackingError)
+    let mailbox = frame("call-main", callMessage("c-main", to: [Self.mailboxDID]))
+
+    manager.onInboundFrame(Self.callDelivery("d-1", "call-broken", ringID: "a0a1a2a3a4a5a6a7"))
+    manager.onInboundFrame(Self.callDelivery("d-2", mailbox, ringID: "b0b1b2b3b4b5b6b7"))
+    // With no ring id there is no ring to tell
+    manager.onInboundFrame(Self.callDelivery("d-3", "call-broken"))
+    try await waitForIdle(manager)
+
+    #expect(
+      told.events == [
+        "a0a1a2a3a4a5a6a7 - -",
+        "b0b1b2b3b4b5b6b7 \(Inbound.peerDID) \(Self.mailboxDID)",
+      ])
   }
 }

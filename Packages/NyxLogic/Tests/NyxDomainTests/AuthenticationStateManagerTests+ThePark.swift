@@ -146,6 +146,23 @@ extension AuthenticationStateManagerTests {
     #expect(!naviaRepository.calls.contains(.close))
   }
 
+  @Test("should not read as unlocked under a lock whose close still waits for work")
+  func lockedUnderAHold() async throws {
+    try await signIn()
+    let hold = BackupWorkHold()
+    hold.acquire()
+    var unlocked = manager.observeIsUnlocked().makeAsyncIterator()
+    #expect(await unlocked.next() == true)
+
+    manager.onLocked(closeAfter: hold)
+    await letQueuedWorkRun()
+
+    #expect(manager.isAuthenticated)
+    #expect(await unlocked.next() == false)
+    hold.release()
+    await settle()
+  }
+
   // MARK: - What gives the ticket up
 
   @Test(

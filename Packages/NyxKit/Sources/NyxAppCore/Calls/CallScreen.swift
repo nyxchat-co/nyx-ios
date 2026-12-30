@@ -27,7 +27,10 @@ public final class CallScreenModel {
   /// Whether frames of the remote video are arriving: not while the other side's camera is off.
   public private(set) var remoteVideoLive = false
   /// True while the PIN is asked for to answer the waiting call.
-  public private(set) var isWaitingPinPending = false
+  /// The waiting call the person tapped Answer on while its caller could not be named: the PIN
+  /// answers that call and no other.
+  private var answeredWaiting: String?
+  public var isWaitingPinPending: Bool { answeredWaiting != nil }
   private(set) var hideTask: Task<Void, Never>?
   /// The user declined with this screen's own button, so the ended screen is the answer to the tap.
   private var declinedHere = false
@@ -84,10 +87,6 @@ public final class CallScreenModel {
       // The first state is a call's from before this screen watched
       let beganUnseen = isFirst || !isOnScreen()
       isFirst = false
-      // The question about an answered ring stays open as its call is read
-      if pendingMailboxAnswer != nil, pendingAnswerCallID == nil, next.isNonTerminal {
-        pendingAnswerCallID = next.callID
-      }
       followAnswer(next, after: before, isUnseen: beganUnseen)
       // The camera of a new call is the front one and off, whatever it was in the last call. Glare
       // goes on as the call the person placed
@@ -98,14 +97,12 @@ public final class CallScreenModel {
       // The call that waited rings or is answered as a voice call
       if let waiting = state.waiting, next.callID == waiting.callID { isCameraOn = false }
       state = next
-      // A call that ended, or whose waiting call went, takes its open IP warning with it: the
-      // warning never asks to answer a call that is no longer there
-      if next.phase == .ended || next.phase == .idle || next.callID != pendingAnswerCallID {
-        pendingMailboxAnswer = nil
-        pendingAnswerCallID = nil
+      // The pad is for the tapped caller: it stays while they wait or ring, and goes with them
+      if let tapped = answeredWaiting, next.waiting?.callID != tapped,
+        next.callID != tapped || !next.isNonTerminal
+      {
+        answeredWaiting = nil
       }
-      if next.waiting?.callID != pendingWaitingWarning { pendingWaitingWarning = nil }
-      showHeldAnswer()
       connectedAt = next.connectedAtMs == nil ? nil : (connectedAt ?? .now)
       hideTask?.cancel()
       switch next.phase {
@@ -127,7 +124,6 @@ public final class CallScreenModel {
         route = .earpiece
         isCameraOn = false
         isFrontCamera = true
-        isWaitingPinPending = false
       case .ended
       where endedUnseen || before == .idle
         || Self.declinedElsewhere(before: before, next, declinedHere: declinedHere)
@@ -136,12 +132,10 @@ public final class CallScreenModel {
         // background: nothing opens for it
         forgetRing()
         endedUnseen = true
-        isWaitingPinPending = false
         isVisible = false
         returnToChat(after: next)
       case .ended:
         forgetRing()
-        isWaitingPinPending = false
         isVisible = true
         if next.failure == .needsSubscription, before != .ended { onNeedsSubscription() }
         hideTask = Task { [weak self, endedShown] in
@@ -191,8 +185,10 @@ public final class CallScreenModel {
 
   /// The app is on screen: a ring that has not shown does so if it goes on for a second.
   func cameOnScreen() {
-    guard ringUnseen, ringTask == nil, isOnScreen() else { return }
-    showHeldAnswer()
+    guard ringUnseen, isOnScreen() else { return }
+    // The person answered it already, and the question is on this screen
+    if case .ipWarning(_, _, true) = state.question { return showRing() }
+    guard ringTask == nil else { return }
     ringTask = Task { [weak self] in
       try? await Task.sleep(for: .seconds(1))
       if !Task.isCancelled { self?.showRing() }
@@ -224,97 +220,56 @@ public final class CallScreenModel {
     leaveEnded(state)
   }
 
-  /// The media of an answer that waits for the person to accept the IP warning of a mailbox call.
-  private(set) var pendingMailboxAnswer: Set<CallMedia>?
-  /// The call the open IP warning was shown for: the person's answer counts for that call only. Nil
-  /// for a ring they answered whose call is not read yet.
-  private var pendingAnswerCallID: String?
-
   /// Another call may ring by the time the system's questions are answered: the tap was not for it.
   func answer(_ media: Set<CallMedia>) {
     let callID = state.callID
     Task {
-      if await calls.incomingNeedsMailboxWarning() {
-        pendingAnswerCallID = state.callID
-        pendingMailboxAnswer = media
-      } else if await microphone() {
-        let media = await CallCameraAccess.allowing(media)
-        guard state.callID == callID else { return }
-        isCameraOn = media.contains(.video)
-        await calls.answer(media: media)
-      }
-    }
-  }
-
-  /// Whether the IP warning of the ringing or the waiting call is open.
-  var showsIpWarning: Bool { pendingMailboxAnswer != nil || pendingWaitingWarning != nil }
-
-  func confirmMailboxAnswer() {
-    guard let media = pendingMailboxAnswer else { return }
-    let callID = pendingAnswerCallID
-    pendingMailboxAnswer = nil
-    pendingAnswerCallID = nil
-    Task {
-      guard let callID else { return await calls.confirmMailboxWarning(callID: nil) }
-      // An answer the system took goes on without the microphone
-      let isHeld = await calls.heldMailboxAnswer() != nil
-      guard await microphone() || isHeld else { return }
+      if await calls.askBeforeAnswer(callID: callID, media: media) { return }
+      guard await microphone() else { return }
       let media = await CallCameraAccess.allowing(media)
       guard state.callID == callID else { return }
       isCameraOn = media.contains(.video)
-      await calls.confirmMailboxWarning(callID: callID)
       await calls.answer(media: media)
     }
   }
 
-  /// The ID of the waiting call whose IP warning the person is asked about.
-  private(set) var pendingWaitingWarning: String?
-
-  func confirmWaitingWarning() {
-    guard let callID = pendingWaitingWarning else { return }
-    pendingWaitingWarning = nil
-    Task {
-      await calls.confirmMailboxWarning(callID: callID)
-      await calls.endAndAnswerWaiting()
+  /// The person accepted the IP warning that is open.
+  func confirmWarning() {
+    switch state.question {
+    case .ipWarning(let callID, let media, let isHeld):
+      Task {
+        guard let callID else { return await calls.confirmMailboxWarning(callID: nil) }
+        // An answer the system took goes on without the microphone
+        guard await microphone() || isHeld else {
+          // The system may have taken an answer while it asked: that one is not declined here
+          if case .ipWarning(_, _, false) = state.question { await calls.cancelQuestion() }
+          return
+        }
+        let media = await CallCameraAccess.allowing(media)
+        guard state.callID == callID else { return }
+        isCameraOn = media.contains(.video)
+        await calls.confirmMailboxWarning(callID: callID)
+        await calls.answer(media: media)
+      }
+    case .waitingIpWarning(let callID):
+      Task {
+        await calls.confirmMailboxWarning(callID: callID)
+        await calls.endAndAnswerWaiting(callID: callID)
+      }
+    case nil: break
     }
   }
 
-  func cancelWaitingWarning() { pendingWaitingWarning = nil }
+  func cancelWarning() { Task { await calls.cancelQuestion() } }
 
   /// Ends the running call and answers the waiting one, once a mailbox's IP warning is accepted.
-  private func answerWaiting() async {
-    let callID = state.waiting?.callID
-    guard await microphone(), state.waiting?.callID == callID else { return }
-    if await calls.waitingNeedsMailboxWarning(), let callID {
-      pendingWaitingWarning = callID
-    } else {
-      await calls.endAndAnswerWaiting()
-    }
-  }
-
-  func cancelMailboxAnswer() {
-    pendingMailboxAnswer = nil
-    pendingAnswerCallID = nil
-    // An answer the system took and the controller holds is declined with the cancel
-    Task { await calls.declineHeldMailboxAnswer() }
-  }
-
-  /// The app is on screen: an answer held for the IP warning asks for it now.
-  func showHeldAnswer() {
-    let callID = state.callID
-    Task {
-      let media = await calls.heldMailboxAnswer()
-      guard state.callID == callID, state.isNonTerminal else { return }
-      if let media {
-        pendingAnswerCallID = callID
-        pendingMailboxAnswer = media
-        // The person answered it already, and the question is on this screen
-        if isOnScreen() { showRing() }
-      } else if state.phase == .fetching {
-        // A lock took the answer back
-        pendingMailboxAnswer = nil
-      }
-    }
+  private func answerWaiting(_ callID: String) async {
+    guard await microphone() else { return }
+    // The first call may have ended meanwhile, and this one rings as the current one
+    if state.callID == callID { return answer([.audio]) }
+    guard state.waiting?.callID == callID else { return }
+    if await calls.askBeforeAnswer(callID: callID, media: [.audio]) { return }
+    await calls.endAndAnswerWaiting(callID: callID)
   }
 
   func decline() {
@@ -330,11 +285,16 @@ public final class CallScreenModel {
     return rang && ended.outcome == .declined && !declinedHere
   }
   func pinSucceeded() {
-    let answersWaiting = isWaitingPinPending
-    isWaitingPinPending = false
+    let tapped = answeredWaiting
+    answeredWaiting = nil
     Task {
       await calls.pinEntered()
-      if answersWaiting { await answerWaiting() }
+      guard let tapped else { return }
+      if state.callID == tapped {
+        answer([.audio])
+      } else {
+        await answerWaiting(tapped)
+      }
     }
   }
   func hangUp() { Task { await calls.hangUp() } }
@@ -398,10 +358,12 @@ public final class CallScreenModel {
   }
   /// Answering the waiting call names its caller, so a locked session asks for the PIN first.
   func endAndAnswerWaiting() {
-    if state.isNamed {
-      Task { await answerWaiting() }
-    } else {
-      isWaitingPinPending = true
+    guard let callID = state.waiting?.callID else { return }
+    let isNamed = state.isNamed
+    if !isNamed { answeredWaiting = callID }
+    Task {
+      await calls.answerPending(callID: callID)
+      if isNamed { await answerWaiting(callID) }
     }
   }
   func declineWaiting() { Task { await calls.declineWaiting() } }
@@ -420,7 +382,6 @@ struct CallScreen: View {
   let model: CallScreenModel
   /// The PIN step, shown over the call while it waits to be unlocked.
   let pin: () -> AnyView
-  @Environment(\.scenePhase) private var scenePhase
 
   private static let theme = NyxTheme.dark
   private var colors: NyxPalette { Self.theme.colors }
@@ -446,22 +407,12 @@ struct CallScreen: View {
         }
         if state.phase == .unlocking || model.isWaitingPinPending { pin() }
       }
-      .modalBlur(model.showsIpWarning)
-      if model.pendingMailboxAnswer != nil {
+      .modalBlur(state.question != nil)
+      if state.question != nil {
         GroupConfirmationModal(
-          texts: .callIpAnswer, onConfirm: model.confirmMailboxAnswer,
-          onDismiss: model.cancelMailboxAnswer)
-      }
-      if model.pendingWaitingWarning != nil {
-        GroupConfirmationModal(
-          texts: .callIpAnswer, onConfirm: model.confirmWaitingWarning,
-          onDismiss: model.cancelWaitingWarning)
+          texts: .callIpAnswer, onConfirm: model.confirmWarning, onDismiss: model.cancelWarning)
       }
     }
-    .onChange(of: scenePhase, initial: true) { _, phase in
-      if phase == .active { model.showHeldAnswer() }
-    }
-    .onChange(of: state.phase) { _, _ in model.showHeldAnswer() }
     .task { await model.watchAudioRoute() }
     .cameraRefusedAlert(
       isPresented: Binding(get: { model.cameraRefused }, set: { model.cameraRefused = $0 })

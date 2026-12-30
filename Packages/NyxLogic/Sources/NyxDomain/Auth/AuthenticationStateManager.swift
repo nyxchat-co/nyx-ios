@@ -171,6 +171,14 @@ public final class AuthenticationStateManager: Sendable {
   /// The authentication state first, then each change: Android's `isAuthenticated` flow.
   public func observeIsAuthenticated() -> AsyncStream<Bool> { authenticated.observe() }
 
+  /// Whether a PIN holds the session open and nothing has locked it since, as it is, then each
+  /// change. `observeIsAuthenticated()` stays true after a lock whose close waits for a backup.
+  public func observeIsUnlocked() -> AsyncStream<Bool> {
+    observeBoth(authenticated, locked) { [authenticated, locked] in
+      authenticated.value && !locked.value
+    }
+  }
+
   /// Whether the session is locked: Android's `isLocked` value.
   public var isLocked: Bool { locked.value }
 
@@ -188,19 +196,32 @@ public final class AuthenticationStateManager: Sendable {
   /// The lock and the park as one state: as it is, then each change. A ring outlives a park and
   /// not a lock.
   public func observeSessionLock() -> AsyncStream<SessionLock> {
-    let (stream, continuation) = AsyncStream.makeStream(of: SessionLock.self)
+    observeBoth(locked, parked) { [locked, parked] in
+      let wasLocked = locked.value
+      let isParked = parked.value
+      // Locked on both sides of the park's read, as a resume clears one after the other
+      let isLocked = wasLocked && locked.value
+      return !isLocked ? .open : isParked ? .parked : .locked
+    }
+  }
+
+  /// `combined` as it is, then each time a change of either cell changes it.
+  private func observeBoth<Value: Sendable & Equatable>(
+    _ first: StateCell<Bool>, _ second: StateCell<Bool>,
+    _ combined: @escaping @Sendable () -> Value
+  ) -> AsyncStream<Value> {
+    let (stream, continuation) = AsyncStream.makeStream(of: Value.self)
     let (changes, changed) = AsyncStream.makeStream(of: Void.self)
-    let task = Task { [locked, parked] in
+    let task = Task {
       await withTaskGroup(of: Void.self) { group in
-        for values in [locked.observe(), parked.observe()] {
+        for values in [first.observe(), second.observe()] {
           group.addTask { for await _ in values { changed.yield() } }
         }
+        var last: Value?
         for await _ in changes {
-          let wasLocked = locked.value
-          let isParked = parked.value
-          // Locked on both sides of the park's read, as a resume clears one after the other
-          let isLocked = wasLocked && locked.value
-          continuation.yield(!isLocked ? .open : isParked ? .parked : .locked)
+          let value = combined()
+          if value != last { continuation.yield(value) }
+          last = value
         }
         group.cancelAll()
       }

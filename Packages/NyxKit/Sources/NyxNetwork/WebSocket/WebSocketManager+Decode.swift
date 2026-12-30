@@ -661,9 +661,19 @@ extension WebSocketManager {
   static let callTypePrefix = "https://didcomm.org/navia-call/"
 
   /// Sets what receives the call lane's deliveries: the call inbox. A delivery that arrives while
-  /// none is set is ACKed and dropped, as a signal for a device that cannot take calls.
-  public func setCallHandler(_ handler: (@Sendable (CallLaneDelivery) async -> Void)?) {
+  /// none is set is ACKed and dropped, as a signal for a device that cannot take calls. `dropped`
+  /// hears of the ring whose frame is settled without reaching the handler.
+  public func setCallHandler(
+    _ handler: (@Sendable (CallLaneDelivery) async -> Void)?,
+    dropped: (@Sendable (CallLaneDrop) async -> Void)? = nil
+  ) {
     callHandler.withLock { $0 = handler }
+    callDropHandler.withLock { $0 = dropped }
+  }
+
+  private func tellDropped(_ ringID: String?, from: String? = nil, to: String? = nil) async {
+    guard let ringID, let handler = callDropHandler.withLock({ $0 }) else { return }
+    await handler(CallLaneDrop(ringID: ringID, from: from, to: to))
   }
 
   /// Decodes one call-lane frame: unpacks it on the open Navia, ACKs its delivery id at once, and
@@ -685,6 +695,8 @@ extension WebSocketManager {
       case .some(let drop):
         inboundLog.warning(drop.logLine)
         launchAck(ackTarget, generation: frame.generation, origin: frame.origin)
+        // A ring id comes on the main socket only, where this is a mailbox's signal
+        await tellDropped(frame.callRingID, from: unpacked.from, to: unpacked.to.first)
         return
       case nil:
         log.debug("Navia closed - call frame left for redelivery")
@@ -703,6 +715,7 @@ extension WebSocketManager {
     case .failed:
       inboundLog.warning("A call frame did not unpack - settled")
       launchAck(ackTarget, generation: frame.generation, origin: frame.origin)
+      await tellDropped(frame.callRingID)
     }
   }
 
@@ -737,6 +750,20 @@ extension WebSocketManager {
       }
     }
     return .ok
+  }
+}
+
+/// A ring's frame of the main socket that is settled without reaching the call handler. It carries
+/// the id the ring's wake names, and the parties when the frame could be read.
+public struct CallLaneDrop: Sendable, Equatable {
+  public let ringID: String
+  public let from: String?
+  public let to: String?
+
+  public init(ringID: String, from: String? = nil, to: String? = nil) {
+    self.ringID = ringID
+    self.from = from
+    self.to = to
   }
 }
 

@@ -820,6 +820,86 @@ struct CallMachineTests {
     #expect(!fx.contains(where: Self.isFile(.declined)))
   }
 
+  enum FiledOffer: CaseIterable {
+    case wins, loses, gaveUp, stale, locked, forgotten
+
+    var theirs: String {
+      self == .loses ? CallMachineTests.higherId : CallMachineTests.lowerId
+    }
+  }
+
+  @Test(
+    "a declined offer read before our call back is answered in its place while it still may be",
+    arguments: FiledOffer.allCases)
+  func calledBackAfterTheOfferWasRead(_ row: FiledOffer) {
+    var rig = Rig(usable: false)
+    rig.send(Self.wake(Self.ringId))
+    rig.send(.decline)
+    rig.send(.sessionUsable(true))
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(row.theirs), ageMs: 5_000, ringID: Self.ringId))
+    switch row {
+    case .wins, .loses: break
+    case .gaveUp:
+      let gaveUp = Self.endSignal(row.theirs, .cancelled)
+      rig.send(.signalReceived(peer: Self.alice, signal: gaveUp))
+    case .stale: rig.now += 45_000
+    case .locked:
+      rig.send(.sessionUsable(false))
+      rig.send(.sessionUsable(true))
+    case .forgotten: rig.machine.forgetRings()
+    }
+
+    let fx = rig.send(.start(peer: Self.alice, media: [.audio]))
+
+    #expect(rig.phase == (row == .wins ? .accepting : .preparing))
+    #expect(rig.machine.state.callID == (row == .wins ? row.theirs : Self.ids[0]))
+    // The two that cross are one row: ours is neither filed nor sent when theirs is answered
+    let ours = fx.contains {
+      if case .file(let record) = $0 { record.callID == Self.ids[0] } else { false }
+    }
+    #expect(ours == (row != .wins))
+    #expect(Self.sentSignals(fx).isEmpty)
+  }
+
+  @Test("an Answer tapped before its offer arrived gives the caller's ring its whole minute")
+  func answeredBeforeItsOfferRunsAsLongAsTheRing() {
+    var rig = Rig(usable: false)
+    rig.send(Self.wake(Self.ringId))
+    rig.send(.answerTapped)
+    #expect(rig.phase == .unlocking)
+
+    let fx = rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 5_000, ringID: Self.ringId))
+
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 55_000)))
+  }
+
+  @Test(
+    "a dropped offer ends the ring it woke with the missed-call notice, a blocked one quietly",
+    arguments: [true, false])
+  func droppedOfferEndsItsRing(missed: Bool) {
+    var rig = Rig(usable: false)
+    rig.send(Self.wake(Self.ringId))
+
+    let fx = rig.send(.ringRead(id: Self.ringId, missed: missed))
+
+    #expect(rig.phase == .ended)
+    #expect(fx.contains(where: Self.isNotice) == missed)
+  }
+
+  @Test("a dropped offer that ends no ring leaves its wake, still to come, to ring")
+  func droppedBeforeItsWake() {
+    var rig = Rig(usable: false)
+    rig.send(.ringRead(id: Self.ringId, missed: true))
+
+    rig.send(Self.wake(Self.ringId))
+
+    #expect(rig.phase == .pendingUnlock)
+  }
+
   @Test(
     "our call back is left alone by a declined ring whose caller gave up, and by another peer's",
     arguments: [true, false])
@@ -1281,7 +1361,9 @@ struct CallMachineTests {
     #expect(rig.machine.state.waiting?.peer == Self.bob)
     #expect(rig.phase == phase)
 
-    let fx = rig.send(.endAndAnswerWaiting)
+    // A caller who took the tapped one's place is not answered
+    #expect(rig.send(.endAndAnswerWaiting(callID: Self.ids[1])).isEmpty)
+    let fx = rig.send(.endAndAnswerWaiting(callID: "00000000-0000-4000-8000-000000000555"))
     #expect(Self.sentSignals(fx).map(\.payload) == [.end(reason)])
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
@@ -1294,7 +1376,7 @@ struct CallMachineTests {
     var rig = Rig(usable: false)
     FirstCall.ringing.play(&rig)
     rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 10))
-    #expect(rig.send(.endAndAnswerWaiting).isEmpty)
+    #expect(rig.send(.endAndAnswerWaiting(callID: Self.ids[1])).isEmpty)
     #expect(rig.machine.state.waiting?.peer == Self.bob)
   }
 
@@ -1373,6 +1455,72 @@ struct CallMachineTests {
     #expect(
       fx.last { if case .startTimer(.waiting, _) = $0 { true } else { false } }
         == .startTimer(.waiting, afterMs: 40_000))
+  }
+
+  @Test("a ring answered at the PIN pad can be answered for as long as its caller rings")
+  func answeredRingLastsAsLongAsItsCaller() {
+    var rig = Rig(usable: false)
+    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+
+    let fx = rig.send(.answerTapped, advance: 5_000)
+
+    #expect(rig.phase == .unlocking)
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 54_000)))
+  }
+
+  @Test("a second caller answered at the PIN pad lasts as long as that caller rings")
+  func answeredWaitingCallLastsAsLongAsItsCaller() {
+    var rig = Rig()
+    FirstCall.active.play(&rig)
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
+
+    #expect(
+      rig.send(.answerPending(callID: Self.ids[1]), advance: 5_000)
+        == [.startTimer(.waiting, afterMs: 54_000)])
+
+    // The first call ends after the 50 s an unanswered one would have had
+    let fx = rig.send(.hangUp, advance: 46_000)
+    #expect(rig.phase == .ringing)
+    #expect(rig.machine.state.peer == Self.bob)
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 8_000)))
+  }
+
+  @Test(
+    "a call that takes the place of one still on says so, and glare does not",
+    arguments: Replacement.allCases)
+  func replacedCall(_ row: Replacement) {
+    var rig = Rig()
+    if row == .glare {
+      rig.send(.start(peer: Self.alice, media: [.audio]))
+    } else {
+      FirstCall.active.play(&rig)
+    }
+    rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
+
+    let fx = rig.send(row.event)
+
+    #expect(fx.filter { $0 == .systemCallReplaced }.count == (row == .glare ? 0 : 1))
+    #expect(rig.machine.state.peer == (row == .answered || row == .rang ? Self.bob : Self.alice))
+  }
+
+  /// The ways a call takes the place of the one that is on, with Bob waiting behind Alice.
+  enum Replacement: CaseIterable {
+    case answered, rang, lostState, glare
+
+    var event: CallEvent {
+      switch self {
+      case .answered: .endAndAnswerWaiting(callID: CallMachineTests.ids[1])
+      case .rang: .hangUp
+      case .lostState:
+        .offerReceived(
+          peer: CallMachineTests.alice,
+          signal: CallMachineTests.offer("00000000-0000-4000-8000-000000000777"), ageMs: 0)
+      case .glare:
+        .offerReceived(
+          peer: CallMachineTests.alice,
+          signal: CallMachineTests.offer(CallMachineTests.lowerId), ageMs: 0)
+      }
+    }
   }
 
   @Test("an offer during a group call is a missed one: no ring, and nothing goes back")

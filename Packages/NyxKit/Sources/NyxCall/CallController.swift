@@ -35,17 +35,27 @@ public actor CallController {
   private var timers: [CallTimerID: Task<Void, Never>] = [:]
   private var timerGenerations: [CallTimerID: Int] = [:]
   private var timerGeneration = 0
-  private var systemUUID: UUID?
-  private var systemReported = false
-  /// Whether the system knows the incoming call as a video call.
-  private var systemShowsVideo = false
-  /// The system shows a ring that opens the app, whose call is not read yet.
-  private var systemOpensApp = false
-  /// The system filtered the call (Focus, Do Not Disturb, block list): it stays silent, on the
-  /// in-app screen only.
-  private var filteredBySystem = false
-  /// The silent notice of a muted chat's call is up.
-  private var silentNoticeShown = false
+  /// What the system and the person have of the call beside the machine's state: one value, so it
+  /// goes whole.
+  private struct SystemCall {
+    /// What the system knows it by. A muted chat's call that only has its notice never uses it.
+    let uuid: UUID
+    var reported = false
+    /// Whether the system knows the incoming call as a video call.
+    var showsVideo = false
+    /// The system shows a ring that opens the app, whose call is not read yet.
+    var opensApp = false
+    /// The system filtered the call (Focus, Do Not Disturb, block list): it stays silent, on the
+    /// in-app screen only.
+    var filtered = false
+    /// The silent notice of a muted chat's call is up.
+    var silentNotice = false
+    /// The person ended it in the app, which the system was asked for.
+    var endedLocally = false
+  }
+  private var systemCall: SystemCall?
+  /// The id of the call the system knows now.
+  private var reportedUUID: UUID? { systemCall.flatMap { $0.reported ? $0.uuid : nil } }
   /// The last peer an offer or the machine named: a call filed as missed never leaves the machine
   /// one.
   private var lastPeer: CallPeer?
@@ -87,9 +97,12 @@ public actor CallController {
   /// The grant request of an incoming call that waits for the warning to be accepted: nothing
   /// reaches the call server before.
   private var parkedGrant: (token: Int, ourDid: String, callID: String)?
-  /// The answer of a mailbox call the system took before its IP warning was accepted: nothing is
-  /// requested or sent until the person confirms, and it is declined after `heldAnswerMs`.
-  private var heldAnswer: Set<CallMedia>?
+  /// The open question. While the system holds the answer it is about, nothing is requested or
+  /// sent for the call, and it is declined after `heldAnswerMs`.
+  private var question: CallQuestion?
+  private var holdsAnswer: Bool {
+    if case .ipWarning(_, _, true) = question { true } else { false }
+  }
   private var heldTimeout: Task<Void, Never>?
   /// The relay of a signal that waits for a connection, given up as its call ends.
   private var waitingRelay: Task<CallRelayResult, Never>?
@@ -101,7 +114,6 @@ public actor CallController {
   /// The person's microphone switch: an engine made later, or made again by glare or a waiting
   /// call's answer, starts with it. A new call starts unmuted.
   private var microphoneMuted = false
-  private var endedLocally = false
   private var recovering = false
 
   private var stateContinuations: [UUID: AsyncStream<CallState>.Continuation] = [:]
@@ -249,6 +261,8 @@ public actor CallController {
   public var state: CallState {
     var state = machine.state
     state.isMuted = microphoneMuted
+    // Hidden under a lock, where it can be neither seen nor answered
+    state.question = machine.sessionUsable ? question : nil
     return state
   }
 
@@ -283,26 +297,64 @@ public actor CallController {
     await apply(event, startWarned: warned)
   }
 
-  /// The media of the answer held for the IP warning, or nil when none is.
-  public func heldAnswerMedia() -> Set<CallMedia>? { heldAnswer }
+  /// The person tapped Answer on the call `callID`, the running one or the waiting one. True when
+  /// nothing is to be answered: the call asks first, and the question is in the state, or it is
+  /// over or another has taken its place.
+  public func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool {
+    await enterGate()
+    defer { leaveGate() }
+    let state = machine.state
+    let waits = callID != nil && state.waiting?.callID == callID
+    let runs = state.isNonTerminal && (callID == nil || callID == state.callID)
+    guard waits || runs else { return true }
+    // Only a ring whose call is still to come has no ID
+    guard let asked = callID ?? state.callID else { return false }
+    answerPending(asked)
+    // Under a lock nothing is asked: the PIN comes first, and the grant request asks
+    guard machine.sessionUsable, await needsMailboxWarning(asked) else { return false }
+    ask(
+      waits
+        ? .waitingIpWarning(callID: asked)
+        : .ipWarning(callID: asked, media: media, heldBySystem: false))
+    return true
+  }
 
-  /// The person cancelled the warning of the held answer: the call is declined.
-  public func declineHeldAnswer() async {
-    guard heldAnswer != nil else { return }
+  /// Publishes the question a tap opened. An answer the system holds keeps its own.
+  private func ask(_ new: CallQuestion) {
+    guard !holdsAnswer else { return }
+    question = new
+    publish()
+  }
+
+  /// The person said no to the open question. An answer the system holds is declined with it;
+  /// otherwise the call goes on ringing.
+  public func cancelQuestion() async {
+    if holdsAnswer { return await declineHeldAnswer() }
+    question = nil
+    publish()
+  }
+
+  /// The person answered the call `callID`, and something still stands before the answer.
+  private func answerPending(_ callID: String) {
+    for effect in machine.handle(.answerPending(callID: callID), now: clock.nowMs()) { run(effect) }
+  }
+
+  private func declineHeldAnswer() async {
+    guard holdsAnswer else { return }
     releaseHeld()
     await handle(.decline)
   }
 
   private func holdAnswer(_ media: Set<CallMedia>) async {
-    guard heldAnswer == nil else { return }
-    heldAnswer = media
+    guard !holdsAnswer, machine.state.isNonTerminal else { return }
+    question = .ipWarning(callID: machine.state.callID, media: media, heldBySystem: true)
+    if let callID = machine.state.callID { answerPending(callID) }
     heldTimeout = Task { [clock] in
       try? await clock.sleep(ms: Self.heldAnswerMs)
       if !Task.isCancelled { await self.declineHeldAnswer() }
     }
     if await !isAppActive() { await environment.showConfirmNeeded(true) }
-    if let uuid = systemUUID, systemReported { await system.reportConnecting(uuid: uuid) }
-    // The screen reads the held answer on every update
+    if let uuid = reportedUUID { await system.reportConnecting(uuid: uuid) }
     publish()
   }
 
@@ -312,7 +364,7 @@ public actor CallController {
   }
 
   private func dropHeld() {
-    heldAnswer = nil
+    question = nil
     heldTimeout?.cancel()
     heldTimeout = nil
     ringWarning = .none
@@ -331,10 +383,11 @@ public actor CallController {
   }
 
   /// The person accepted that the incoming call `callID` shows their IP address to the call
-  /// server. It counts for that call only; an answer held for it goes on. `callID` is nil for an
-  /// answered ring whose call was not read when they were asked.
+  /// server. It counts for that call only and closes its question; an answer held for it goes on.
+  /// `callID` is nil for an answered ring whose call was not read when they were asked.
   public func confirmMailboxWarning(callID: String?) {
-    if callID == nil, ringWarning != .open { return }
+    // Nothing is accepted under a lock
+    guard machine.sessionUsable, callID != nil || ringWarning == .open else { return }
     guard let callID = callID ?? machine.state.callID else {
       releaseHeld()
       ringWarning = .accepted
@@ -343,25 +396,29 @@ public actor CallController {
     }
     guard callID == machine.state.callID || callID == machine.state.waiting?.callID else { return }
     consents.insert(callID)
-    if ringWarning == .open { releaseHeld() }
+    switch question {
+    case .ipWarning(callID, _, let held):
+      if held { releaseHeld() } else { question = nil }
+    case .waitingIpWarning(callID): question = nil
+    default: break
+    }
+    publish()
     guard let parked = parkedGrant, parked.callID == callID else { return }
     parkedGrant = nil
-    releaseHeld()
     askForGrant(token: parked.token, ourDid: parked.ourDid)
   }
 
-  /// Whether the call that rings now shows the IP address and its warning is not accepted yet.
-  /// A ring whose offer has not arrived has no peer yet: its answer is held when the offer comes.
-  public func incomingNeedsMailboxWarning() async -> Bool {
-    guard let peer = machine.state.peer, let callID = machine.state.callID else { return false }
+  /// Whether the call `callID`, running or waiting, shows the IP address and its warning is not
+  /// accepted yet. A ring whose offer has not arrived has no peer yet: its answer is held when the
+  /// offer comes.
+  func needsMailboxWarning(_ callID: String?) async -> Bool {
+    let state = machine.state
+    guard let callID else { return false }
+    let peer =
+      callID == state.callID
+      ? state.peer : state.waiting?.callID == callID ? state.waiting?.peer : nil
+    guard let peer else { return false }
     return await needsWarning(peer.ourDid) && !consents.contains(callID)
-  }
-
-  /// Whether the call that waits behind the running one shows the IP address and its warning is
-  /// not accepted yet.
-  public func waitingNeedsMailboxWarning() async -> Bool {
-    guard let waiting = machine.state.waiting else { return false }
-    return await needsWarning(waiting.peer.ourDid) && !consents.contains(waiting.callID)
   }
 
   /// A call whose media leaves Tor starts or is answered only once its warning is accepted, and
@@ -375,25 +432,32 @@ public actor CallController {
       guard await needsWarning(started.ourDid) else { return true }
       return warned
     case .accept, .answerTapped:
+      // A call that is over is answered by nothing, so nothing of it is held
+      guard machine.state.isNonTerminal else { return true }
       peer = machine.state.peer
       callID = machine.state.callID
-    case .endAndAnswerWaiting:
-      peer = machine.state.waiting?.peer
-      callID = machine.state.waiting?.callID
+    case .endAndAnswerWaiting(let waiting):
+      peer = machine.state.waiting?.callID == waiting ? machine.state.waiting?.peer : nil
+      callID = waiting
     default: return true
     }
     guard let peer, await needsWarning(peer.ourDid) else { return true }
     guard let callID, consents.contains(callID) else {
       // The system's own Answer, from a notification or a headset, is held the same way as the
       // button: it answers with audio once the person has seen the warning
+      let media: Set<CallMedia>
       switch event {
-      case .accept(let media): await holdAnswer(media)
-      case .answerTapped: await holdAnswer([.audio])
-      default: break
+      case .accept(let chosen): media = chosen
+      case .answerTapped: media = [.audio]
+      default: return false
       }
+      // Under a lock nothing is asked: the button's Answer goes on to the PIN, and the grant
+      // request asks
+      if !machine.sessionUsable, await isAppActive() { return true }
+      await holdAnswer(media)
       return false
     }
-    if heldAnswer != nil { releaseHeld() }
+    if holdsAnswer { releaseHeld() }
     return true
   }
 
@@ -415,11 +479,20 @@ public actor CallController {
     return true
   }
 
-  /// Drops the consent and the parked request of any call that is not the running or waiting one.
+  /// Drops the consent, the parked request and a tap's question of any call that is not the
+  /// running or waiting one.
   private func dropStaleConsent() {
     let live = Set([machine.state.callID, machine.state.waiting?.callID].compactMap { $0 })
     consents.formIntersection(live)
     if let parked = parkedGrant, parked.callID != machine.state.callID { parkedGrant = nil }
+    switch question {
+    case .ipWarning(let asked, _, false)
+    where !machine.state.isNonTerminal || asked != machine.state.callID:
+      question = nil
+    case .waitingIpWarning(let asked) where asked != machine.state.waiting?.callID:
+      question = nil
+    default: break
+    }
   }
 
   /// `handle` inside the gate. An event that came from CallKit does not go back to it: CallKit
@@ -431,17 +504,15 @@ public actor CallController {
     let callBefore = machine.state.callID
     let wasOver = machine.state.phase == .idle || machine.state.phase == .ended
     let wasFetching = machine.state.phase == .fetching
+    let wasUsable = machine.sessionUsable
     switch event {
     case .accept, .answerTapped, .pinSucceeded: machine.dialsOverTor = await leavesTor()
     default: break
     }
     let effects = machine.handle(event, now: clock.nowMs())
     if wasFetching { reportWait(event) }
-    // The call that was on ended, and the one that waited rings or is answered, in one step
-    let answersWaiting = if case .endAndAnswerWaiting = event { true } else { false }
-    let isReplaced =
-      !wasOver && callBefore != nil && machine.state.callID != callBefore
-      && (answersWaiting || machine.state.phase == .ringing)
+    let isReplaced = effects.contains(.systemCallReplaced)
+    let answersWaiting = if case .endAndAnswerWaiting = event { isReplaced } else { false }
     // Glare goes on as the call the person placed, so it keeps the switch
     if wasOver || isReplaced, machine.state.phase != .idle, machine.state.phase != .ended {
       microphoneMuted = false
@@ -466,9 +537,14 @@ public actor CallController {
       grantRequest = nil
       if !isReplaced { consents.removeAll() }
       parkedGrant = nil
-      if heldAnswer != nil { releaseHeld() }
+      if holdsAnswer { releaseHeld() }
       ringWarning = .none
     }
+    // A ring answered before its call was read learns which call it asked about
+    if case .ipWarning(nil, let media, let held) = question, let callID = machine.state.callID {
+      question = .ipWarning(callID: callID, media: media, heldBySystem: held)
+    }
+    if wasUsable, !machine.sessionUsable { takeBackWarnings() }
     dropStaleConsent()
     await holdMailboxLinks()
     if !fromSystem { await routeThroughSystem(event) }
@@ -485,6 +561,17 @@ public actor CallController {
     }
     for effect in effects { run(effect) }
     releaseMailboxLinks()
+  }
+
+  /// A lock takes back what was asked and accepted for a call that is not under way: placed or
+  /// being answered. An answer held for the grant request of one that is stays, to be seen once
+  /// the session is open.
+  private func takeBackWarnings() {
+    let underWay = machine.state.holdsLockClose ? machine.state.callID : nil
+    consents.formIntersection([underWay].compactMap { $0 })
+    ringWarning = .none
+    if underWay == nil, holdsAnswer { releaseHeld() }
+    if !holdsAnswer { question = nil }
   }
 
   /// Marks in the diagnostic log how far the fetch of an answered ring has come.
@@ -545,16 +632,10 @@ public actor CallController {
     await enterGate()
     defer { leaveGate() }
     let isFree = !machine.state.isNonTerminal
-    if isFree {
-      systemUUID = uuid
-      systemReported = true
-      systemShowsVideo = false
-      systemOpensApp = opensApp
-    }
+    if isFree { systemCall = SystemCall(uuid: uuid, reported: true, opensApp: opensApp) }
     await apply(.ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id))
     guard isFree, !machine.state.isNonTerminal else { return isFree }
-    systemUUID = nil
-    systemReported = false
+    systemCall = nil
     return false
   }
 
@@ -596,9 +677,7 @@ public actor CallController {
     guard let ringID else { return nil }
     await enterGate()
     defer { leaveGate() }
-    guard machine.ringsGenerically, machine.ringHolds(ringID), let uuid = systemUUID,
-      systemReported
-    else {
+    guard machine.ringsGenerically, machine.ringHolds(ringID), let uuid = reportedUUID else {
       await apply(.ringRead(id: ringID))
       return nil
     }
@@ -607,10 +686,7 @@ public actor CallController {
       atPin: machine.isAnsweredAtPin, warned: ringWarning == .accepted)
     // The group call's answer goes on with the question and its notice
     dropHeld()
-    systemUUID = nil
-    systemReported = false
-    systemShowsVideo = false
-    systemOpensApp = false
+    systemCall = nil
     await apply(.ringTaken)
     return ring
   }
@@ -624,15 +700,19 @@ public actor CallController {
   /// wait behind a call's events, so that an erase is never held by one.
   public func forgetRings() {
     machine.forgetRings()
+    // The confirm notice is up only for an answer that is held
+    if holdsAnswer { releaseHeld() } else { dropHeld() }
+    publish()
   }
 
   // MARK: - The system call surface
 
   private func systemEvent(_ event: CallSystemEvent) async {
     switch event {
-    case .answer(let uuid) where uuid == systemUUID, .end(let uuid) where uuid == systemUUID:
+    case .answer(let uuid) where uuid == systemCall?.uuid,
+      .end(let uuid) where uuid == systemCall?.uuid:
       if await !takeSystemEvent(event, of: uuid) { await otherSystemEvents(event) }
-    case .mute(let uuid, let muted) where uuid == systemUUID:
+    case .mute(let uuid, let muted) where uuid == systemCall?.uuid:
       setMicrophone(muted: muted)
     case .audioSession(let active):
       audioActive = active
@@ -641,8 +721,7 @@ public actor CallController {
     case .reset:
       audioActive = false
       setAudio(false)
-      systemUUID = nil
-      systemReported = false
+      systemCall?.reported = false
       await handle(.hangUp)
       await otherSystemEvents(event)
     default:
@@ -655,9 +734,9 @@ public actor CallController {
   private func takeSystemEvent(_ event: CallSystemEvent, of uuid: UUID) async -> Bool {
     await enterGate()
     defer { leaveGate() }
-    guard uuid == systemUUID else { return false }
+    guard uuid == systemCall?.uuid else { return false }
     if case .end = event {
-      systemReported = false
+      systemCall?.reported = false
       await apply(.hangUp, fromSystem: true)
     } else if await passesMailboxWarning(.accept(media: [.audio]), warned: false) {
       await apply(.accept(media: [.audio]), fromSystem: true)
@@ -678,63 +757,62 @@ public actor CallController {
   private func mirrorToSystem(appIsBackground: Bool = false) async {
     let state = machine.state
     defer { lastPhase = state.phase }
-    if systemOpensApp, systemReported, state.callID != nil, state.isNamed, let uuid = systemUUID {
-      systemOpensApp = false
-      systemShowsVideo = state.media.contains(.video)
-      await system.reportIncomingRead(uuid: uuid, hasVideo: systemShowsVideo)
+    if let call = systemCall, call.opensApp, call.reported, state.callID != nil, state.isNamed {
+      let video = state.media.contains(.video)
+      systemCall?.opensApp = false
+      systemCall?.showsVideo = video
+      await system.reportIncomingRead(uuid: call.uuid, hasVideo: video)
     }
     switch state.phase {
     case .pendingUnlock, .ringing, .unlocking, .fetching:
       let inactive = await appIsInactive(knownBackground: appIsBackground)
-      if await isMuted(state.peer) {
+      let muted = await isMuted(state.peer)
+      let call = systemCall ?? SystemCall(uuid: UUID())
+      if muted {
         // A muted chat's call never reaches CallKit: it stays on the in-app screen, and a call
         // the app cannot show is one silent notice
-        if inactive, !silentNoticeShown {
-          silentNoticeShown = true
+        if inactive, !call.silentNotice {
+          systemCall = call
+          systemCall?.silentNotice = true
           await environment.showSilentIncoming(true)
         }
         break
       }
-      if systemUUID == nil || !systemReported, !filteredBySystem {
-        let uuid = systemUUID ?? UUID()
-        systemUUID = uuid
+      let video = state.media.contains(.video)
+      if reportedUUID == nil, !call.filtered {
+        systemCall = call
         do {
           if answerNeedsApp() {
-            try await system.reportIncomingOpeningApp(uuid: uuid)
-            systemOpensApp = true
+            try await system.reportIncomingOpeningApp(uuid: call.uuid)
+            systemCall?.opensApp = true
           } else {
-            try await system.reportIncoming(uuid: uuid, hasVideo: state.media.contains(.video))
-            systemShowsVideo = state.media.contains(.video)
+            try await system.reportIncoming(uuid: call.uuid, hasVideo: video)
+            systemCall?.showsVideo = video
           }
-          systemReported = true
+          systemCall?.reported = true
         } catch CallSystemReportError.filtered {
           // Focus is absolute: the call stays silent, on the in-app screen only
-          filteredBySystem = true
+          systemCall?.filtered = true
         } catch CallSystemReportError.alreadyReported {
-          systemReported = true
+          systemCall?.reported = true
         } catch {
           log.warning("Incoming call not reported to the system: \(errorTypeName(error))")
         }
-      } else if let uuid = systemUUID, systemReported, !systemShowsVideo, !systemOpensApp,
-        state.media.contains(.video)
-      {
+      } else if call.reported, !call.showsVideo, !call.opensApp, video {
         // A push-woken call rang as voice, before its offer was known
-        systemShowsVideo = true
-        await system.reportIncomingVideo(uuid: uuid)
+        systemCall?.showsVideo = true
+        await system.reportIncomingVideo(uuid: call.uuid)
       }
     case .preparing:
-      if systemUUID == nil || !systemReported {
-        let uuid = UUID()
-        systemUUID = uuid
-        systemReported = true
-        await system.reportOutgoingStarted(uuid: uuid, hasVideo: state.media.contains(.video))
-      }
+      if reportedUUID == nil { await startOnSystem() }
     case .active:
-      if silentNoticeShown {
-        silentNoticeShown = false
+      if systemCall?.silentNotice == true {
+        systemCall?.silentNotice = false
         await environment.showSilentIncoming(false)
       }
-      if lastPhase != .active, let uuid = systemUUID { await system.reportConnected(uuid: uuid) }
+      if lastPhase != .active, let uuid = reportedUUID {
+        await system.reportConnected(uuid: uuid)
+      }
     case .ended:
       // A report that came after the end is ended by the push that made it
       await closeSystemCall(lastPhase == .ended ? nil : Self.systemReason(state))
@@ -746,48 +824,46 @@ public actor CallController {
   /// Lets go of the system call of a call that is over, and ends it there for `reason` unless the
   /// person's own end did.
   private func closeSystemCall(_ reason: CallSystemEndReason?) async {
-    if let reason, let uuid = systemUUID, systemReported, !endedLocally {
-      await system.reportEnded(uuid: uuid, reason: reason)
+    if let reason, let call = systemCall, call.reported, !call.endedLocally {
+      await system.reportEnded(uuid: call.uuid, reason: reason)
     }
-    systemUUID = nil
-    systemReported = false
-    systemShowsVideo = false
-    systemOpensApp = false
-    filteredBySystem = false
-    endedLocally = false
-    if silentNoticeShown {
-      silentNoticeShown = false
-      await environment.showSilentIncoming(false)
-    }
+    let notice = systemCall?.silentNotice == true
+    systemCall = nil
+    if notice { await environment.showSilentIncoming(false) }
   }
 
   /// An answer, decline or hang-up made in the app goes through CallKit too (a call that never
   /// rang there is first registered with it when answered), so the system call
   /// answers or ends, the audio session activates, and the lock screen stops ringing.
   private func routeThroughSystem(_ event: CallEvent) async {
-    if case .accept = event, !systemReported, machine.state.phase == .accepting {
-      await startOnSystem()
-      return
+    if reportedUUID == nil, machine.state.phase == .accepting {
+      // A start goes on as an answer when theirs was here already and won
+      switch event {
+      case .accept, .start: return await startOnSystem()
+      default: break
+      }
     }
-    guard let uuid = systemUUID, systemReported else { return }
+    guard let uuid = reportedUUID else { return }
     switch event {
     case .accept:
       await system.requestAnswer(uuid: uuid)
     case .decline, .declineBusy, .hangUp:
-      endedLocally = true
+      systemCall?.endedLocally = true
       await system.requestEnd(uuid: uuid)
     default:
       break
     }
   }
 
-  /// Answered on the in-app screen, which never rang on the system: the system gets the call as one
-  /// this device started, so it hands the app the audio session without any ring UI.
+  /// The system gets the call as one this device started: one placed here, or answered on the
+  /// in-app screen without having rung there, so that it hands the app the audio session without any
+  /// ring UI.
   private func startOnSystem() async {
-    let uuid = UUID()
-    systemUUID = uuid
-    systemReported = true
-    await system.reportOutgoingStarted(uuid: uuid, hasVideo: machine.state.media.contains(.video))
+    let call = SystemCall(
+      uuid: UUID(), reported: true, silentNotice: systemCall?.silentNotice == true)
+    systemCall = call
+    await system.reportOutgoingStarted(
+      uuid: call.uuid, hasVideo: machine.state.media.contains(.video))
   }
 
   private static func systemReason(_ state: CallState) -> CallSystemEndReason {
@@ -905,6 +981,9 @@ public actor CallController {
       mediaLane.run { [self] in
         if await !engine.updateTurnServers(grant) { await handle(.turnServersRejected) }
       }
+    case .systemCallReplaced:
+      // `apply` moved the system call before the effects run
+      break
     case .closeMedia:
       waitingRelay?.cancel()
       let closing = engine
@@ -1084,7 +1163,7 @@ public actor CallController {
 
   public func setMuted(_ muted: Bool) async {
     setMicrophone(muted: muted)
-    if let uuid = systemUUID { await system.reportMuted(uuid: uuid, muted: muted) }
+    if let uuid = reportedUUID { await system.reportMuted(uuid: uuid, muted: muted) }
   }
 
   public func setCameraEnabled(_ enabled: Bool) async { await handle(.cameraToggled(enabled)) }

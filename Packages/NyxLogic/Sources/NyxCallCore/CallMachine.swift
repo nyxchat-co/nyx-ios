@@ -18,10 +18,13 @@ public struct CallMachine: Sendable {
     var receivedAtMs: Int64
     var ageMs: Int64
     var ringID: String?
+    /// The person answered, and something still stands before the call is.
+    var answered = false
 
-    /// How long it can still be answered.
+    /// How long it can still be answered: once the person has, as long as its caller rings.
     func answerableMs(_ now: Int64) -> Int64 {
-      max(0, CallConstants.answerableAgeMs - ageMs - (now - receivedAtMs))
+      let limit = answered ? CallConstants.ringTimeoutMs : CallConstants.answerableAgeMs
+      return max(0, limit - ageMs - (now - receivedAtMs))
     }
   }
 
@@ -55,9 +58,10 @@ public struct CallMachine: Sendable {
 
   private static let ringFactCapacity = 64
   private static let endedUnreadCapacity = 64
+  private static let filedSignalCapacity = 32
 
   private var seen: [String: Bool]
-  private var sessionUsable = false
+  public private(set) var sessionUsable = false
   private var sentSeq: Int64 = 0
   private var localRev: Int64 = 1
   private var remoteRev: Int64 = 0
@@ -67,6 +71,11 @@ public struct CallMachine: Sendable {
   private var minted: [String] = []
   private var mediaCreated = false
   private var held: Held?
+  /// The offer of a ring the person declined or missed before its call was read. A call back to
+  /// that peer may cross it, so it is kept while its caller can still be answered.
+  private var filedOffer: Held?
+  /// What came for `filedOffer` since, played if it is answered after all.
+  private var filedSignals: [CallSignal] = []
   /// The PIN step began with a tap on Answer, so a correct PIN answers the call
   /// (`docs/protocols/calls.md`, "On the device").
   private var answerOnPin = false
@@ -141,11 +150,12 @@ public struct CallMachine: Sendable {
     switch event {
     case .start(let peer, let media): start(peer, media, now, &effects)
     case .accept(let media): accept(media, now, &effects)
-    case .answerTapped: answerTapped(&effects)
+    case .answerTapped: answerTapped(now, &effects)
+    case .answerPending(let callID): answerPending(callID, now, &effects)
     case .decline: decline(busy: false, now, &effects)
     case .declineBusy: decline(busy: true, now, &effects)
     case .hangUp: hangUp(now, &effects)
-    case .endAndAnswerWaiting: endAndAnswerWaiting(now, &effects)
+    case .endAndAnswerWaiting(let callID): endAndAnswerWaiting(callID, now, &effects)
     case .declineWaiting: declineWaiting(&effects)
     case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
     case .pinSucceeded: pinSucceeded(&effects)
@@ -153,9 +163,11 @@ public struct CallMachine: Sendable {
     case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
     case .ringCancelled(let id): ringCancelled(id, now, &effects)
     case .ringTaken: ringTaken(now, &effects)
-    case .ringRead(let id):
+    case .ringRead(let id, let missed):
+      // A drop that ends no ring is not remembered: its wake may be still to come
+      if missed, !(ringsGenerically && ringHolds(id)) { break }
       _ = readRing(id, now)
-      closeWake(id, now, &effects)
+      closeWake(id, now, &effects, notify: missed)
     case .sessionUsable(let usable): sessionChanged(usable, &effects)
     case .socketAuthenticated: socketAuthenticated(&effects)
     case .timerFired(let timer): timerFired(timer, now, &effects)
@@ -200,10 +212,27 @@ public struct CallMachine: Sendable {
     cameraEnabled = media.contains(.video)
     videoSending = cameraEnabled
     isPolite = false
+    // The two calls cross as two offers would: where theirs wins it is answered, and ours never
+    // goes out
+    if let theirs = filedOffer, theirs.peer.peerDid == peer.peerDid, theirs.answerableMs(now) > 0,
+      CallId.loses(callID, against: theirs.signal.callId)
+    {
+      let signals = filedSignals
+      forgetFiledOffer()
+      glare(theirs, now, &fx)
+      for signal in signals { signalReceived(theirs.peer, signal, now, &fx) }
+      return
+    }
+    if filedOffer?.peer.conversationID == peer.conversationID { forgetFiledOffer() }
     seen[callID] = false
     store(.markSeen(callID: callID, ended: false), &fx)
     fileInProgress(&fx)
     requestGrant(&fx)
+  }
+
+  private mutating func forgetFiledOffer() {
+    filedOffer = nil
+    filedSignals = []
   }
 
   /// The row of a call that has begun: it stays `IN_PROGRESS` until the call ends and files its
@@ -244,7 +273,7 @@ public struct CallMachine: Sendable {
 
   private mutating func accept(_ media: Set<CallMedia>, _ now: Int64, _ fx: inout [CallEffect]) {
     if !state.isNamed {
-      answerTapped(&fx)
+      answerTapped(now, &fx)
       return
     }
     guard state.phase == .ringing, held != nil else { return }
@@ -263,7 +292,7 @@ public struct CallMachine: Sendable {
 
   /// Answer on the call screen or CallKit's own Answer: both answer the call with audio, through
   /// the PIN and the fetch when the ring needs them. The camera never turns on by itself.
-  private mutating func answerTapped(_ fx: inout [CallEffect]) {
+  private mutating func answerTapped(_ now: Int64, _ fx: inout [CallEffect]) {
     switch state.phase {
     case .pendingUnlock:
       fx.append(.cancelTimer(.redial))
@@ -285,6 +314,21 @@ public struct CallMachine: Sendable {
       }
     default:
       break
+    }
+    if state.phase == .unlocking, let callID = state.callID { answerPending(callID, now, &fx) }
+  }
+
+  /// The ringing or the waiting call `callID` lasts to its caller's deadline from here on.
+  private mutating func answerPending(_ callID: String, _ now: Int64, _ fx: inout [CallEffect]) {
+    let rings = [.pendingUnlock, .ringing, .unlocking].contains(state.phase)
+    if rings, var offer = held, offer.signal.callId == callID {
+      offer.answered = true
+      held = offer
+      fx.append(.startTimer(.ringDeadline, afterMs: offer.answerableMs(now)))
+    } else if var offer = waitingHeld, offer.signal.callId == callID {
+      offer.answered = true
+      waitingHeld = offer
+      fx.append(.startTimer(.waiting, afterMs: offer.answerableMs(now)))
     }
   }
 
@@ -358,12 +402,18 @@ public struct CallMachine: Sendable {
     }
   }
 
-  private mutating func endAndAnswerWaiting(_ now: Int64, _ fx: inout [CallEffect]) {
+  private mutating func endAndAnswerWaiting(
+    _ callID: String, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
     // On a locked phone the PIN belongs to the first ring
-    guard state.isNamed || state.holdsLockClose, let waiting = takeWaiting(&fx) else { return }
+    // A caller who took the tapped one's place is not answered
+    guard state.isNamed || state.holdsLockClose, state.waiting?.callID == callID,
+      let waiting = takeWaiting(&fx)
+    else { return }
     hangUp(now, &fx)
     reset()
     ring(waiting, now, &fx)
+    fx.append(.systemCallReplaced)
     beginAnswer([.audio], &fx)
   }
 
@@ -478,6 +528,7 @@ public struct CallMachine: Sendable {
   public mutating func forgetRings() {
     ringFacts = []
     endedUnread = []
+    forgetFiledOffer()
   }
 
   /// A cancel wake for the ring `id`: its caller gave it up. The ring that waits on the PIN, and
@@ -558,6 +609,7 @@ public struct CallMachine: Sendable {
     }
     // The session closes: a ringing call drops to the generic ring and keeps its offer in memory;
     // any other call goes on, or shows its end, as generic.
+    forgetFiledOffer()
     answerOnPin = false
     state.isNamed = false
     if state.phase == .ringing { state.phase = .pendingUnlock }
@@ -811,6 +863,10 @@ public struct CallMachine: Sendable {
       seen[callID] = true
       store(.markSeen(callID: callID, ended: true), &fx)
       store(file(heldOffer, outcome), &fx)
+      if !gone.cancelled, !endedFirst, heldOffer.answerableMs(now) > 0 {
+        forgetFiledOffer()
+        filedOffer = heldOffer
+      }
       closeWake(ringID, now, &fx)
       return
     }
@@ -866,7 +922,12 @@ public struct CallMachine: Sendable {
         .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
       answerAfterPin(&fx)
     case .unlocking:
-      if held == nil { adopt(heldOffer) } else { waitOn(heldOffer, now, &fx) }
+      guard held == nil else { return waitOn(heldOffer, now, &fx) }
+      // An Answer tapped before there was a call to name lasts as long as this caller rings
+      var offer = heldOffer
+      offer.answered = answerOnPin
+      adopt(offer)
+      fx.append(.startTimer(.ringDeadline, afterMs: offer.answerableMs(now)))
     case .preparing, .offered:
       if peer.peerDid == state.peer?.peerDid {
         glare(heldOffer, now, &fx)
@@ -880,6 +941,7 @@ public struct CallMachine: Sendable {
         end(.failed, reason: .failed, send: .failed, now, &fx)
         reset()
         ring(heldOffer, now, &fx)
+        fx.append(.systemCallReplaced)
         if let waiting { waitOn(waiting, now, &fx) }
       } else {
         waitOn(heldOffer, now, &fx)
@@ -891,14 +953,17 @@ public struct CallMachine: Sendable {
 
   /// The frame of the ring `id` does not ring, so its own push rings for nobody. The generic ring
   /// goes on for the pushes of other calls, and ends with the last one.
-  private mutating func closeWake(_ id: String?, _ now: Int64, _ fx: inout [CallEffect]) {
+  private mutating func closeWake(
+    _ id: String?, _ now: Int64, _ fx: inout [CallEffect], notify: Bool = false
+  ) {
     guard ringsGenerically, let id, let index = wakes.firstIndex(where: { $0.id == id }) else {
       return
     }
     wakes.remove(at: index)
     finished(id, now, &fx)
     if wakes.isEmpty {
-      end(.missed, reason: nil, send: nil, now, &fx)
+      // While the call is fetched the screen says that it ended, as at its deadline
+      end(.missed, reason: nil, send: nil, now, &fx, notify: notify && state.phase != .fetching)
     } else {
       ringForWakes(now, &fx)
     }
@@ -917,6 +982,7 @@ public struct CallMachine: Sendable {
     guard waiting.answerableMs(now) > 0 else { return missed(waiting, now, &fx) }
     reset()
     ring(waiting, now, &fx)
+    fx.append(.systemCallReplaced)
   }
 
   /// A drained offer's `end` may be the next message in the queue: the ring waits for it. The row
@@ -954,6 +1020,8 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func adopt(_ offer: Held) {
+    // A newer call of that chat: the filed offer is not the one its caller rings with
+    if filedOffer?.peer.conversationID == offer.peer.conversationID { forgetFiledOffer() }
     held = offer
     startedAtMs = offer.receivedAtMs
     state.callID = offer.signal.callId
@@ -1026,6 +1094,13 @@ public struct CallMachine: Sendable {
     _ peer: CallPeer, _ signal: CallSignal, _ now: Int64, _ fx: inout [CallEffect]
   ) {
     let callID = signal.callId
+    if let filedOffer, callID == filedOffer.signal.callId, peer.peerDid == filedOffer.peer.peerDid {
+      if case .end = signal.payload {
+        forgetFiledOffer()
+      } else if filedSignals.count < Self.filedSignalCapacity {
+        filedSignals.append(signal)
+      }
+    }
     if let offer = holding, callID == offer.signal.callId {
       guard peer.peerDid == offer.peer.peerDid else { return }
       if case .end(let reason) = signal.payload {

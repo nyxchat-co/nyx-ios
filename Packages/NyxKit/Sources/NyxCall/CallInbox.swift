@@ -11,7 +11,7 @@ public protocol CallInboxTarget: Sendable {
   ) async
   func signalReceived(peer: CallPeer, signal: CallSignal) async
   /// The frame of the ring `id` is read and brings no offer.
-  func ringRead(id: String) async
+  func ringRead(id: String, missed: Bool) async
 }
 
 extension CallController: CallInboxTarget {
@@ -27,8 +27,8 @@ extension CallController: CallInboxTarget {
     await handle(.signalReceived(peer: peer, signal: signal))
   }
 
-  public func ringRead(id: String) async {
-    await handle(.ringRead(id: id))
+  public func ringRead(id: String, missed: Bool) async {
+    await handle(.ringRead(id: id, missed: missed))
   }
 }
 
@@ -83,6 +83,19 @@ public struct CallInbox: Sendable {
     self.inGroupCall = inGroupCall
   }
 
+  /// A ring's frame that was settled before it reached here.
+  public func dropped(_ drop: CallLaneDrop) async {
+    await unrung(drop.ringID, from: drop.from, to: drop.to)
+  }
+
+  /// A dropped offer never reaches the call, so its ring would run to the deadline: it ends now,
+  /// with the missed-call notice, except a blocked contact's, which stays quiet.
+  private func unrung(_ ringID: String, from: String?, to: String?) async {
+    var isBlocked = false
+    if let from, let to { isBlocked = await resolver.isBlocked(from: from, to: to) }
+    await target.ringRead(id: ringID, missed: !isBlocked)
+  }
+
   public func receive(_ delivery: CallLaneDelivery) async {
     let message = delivery.message
     if message.msgType == GroupCallRing.type {
@@ -98,9 +111,8 @@ public struct CallInbox: Sendable {
     }
     guard message.msgType.hasPrefix(CallConstants.typePrefix) else { return }
     guard let (peer, signal) = await admitted(message) else {
-      // A dropped offer never reaches the call, so its ring would run to the deadline
       if message.msgType == CallSignal.Kind.offer.type, let ringID = delivery.ringID {
-        await target.ringRead(id: ringID)
+        await unrung(ringID, from: message.from, to: message.to.first)
       }
       return
     }

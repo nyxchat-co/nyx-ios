@@ -26,12 +26,16 @@ private struct Target: CallInboxTarget {
     lines.add("offer \(ringID ?? "-")")
   }
   func signalReceived(peer: CallPeer, signal: CallSignal) async { lines.add("signal") }
-  func ringRead(id: String) async { lines.add("read \(id)") }
+  func ringRead(id: String, missed: Bool) async {
+    lines.add(missed ? "missed \(id)" : "read \(id)")
+  }
 }
 
 private struct Resolver: CallPeerResolver {
   let known: Bool
+  var blocked = false
   func peer(from peerDid: String, to ourDid: String) async -> CallPeer? { known ? chat : nil }
+  func isBlocked(from peerDid: String, to ourDid: String) async -> Bool { blocked }
 }
 
 private struct Routing: CallDeviceRouting {
@@ -44,6 +48,7 @@ struct CallInboxTests {
     let testDescription: String
     var payload = CallSignal.Payload.offer(rev: 1, media: [.audio], sdp: "v=0 offer")
     var known = true
+    var blocked = false
     var admitted = true
     var ringID: String? = wakeID
     let lines: [String]
@@ -56,12 +61,17 @@ struct CallInboxTests {
       Arrival(
         testDescription: "no chat with its sender", known: false,
         lines: [
+          "missed a0a1a2a3a4a5a6a7"
+        ]),
+      Arrival(
+        testDescription: "a blocked sender", known: false, blocked: true,
+        lines: [
           "read a0a1a2a3a4a5a6a7"
         ]),
       Arrival(
         testDescription: "a refused device", admitted: false,
         lines: [
-          "read a0a1a2a3a4a5a6a7"
+          "missed a0a1a2a3a4a5a6a7"
         ]),
       Arrival(testDescription: "dropped, with no id", known: false, ringID: nil, lines: []),
       Arrival(
@@ -70,7 +80,8 @@ struct CallInboxTests {
   func offers(_ arrival: Arrival) async throws {
     let lines = Lines()
     let inbox = CallInbox(
-      resolver: Resolver(known: arrival.known), target: Target(lines: lines),
+      resolver: Resolver(known: arrival.known, blocked: arrival.blocked),
+      target: Target(lines: lines),
       routing: Routing(admits: arrival.admitted))
     let signal = CallSignal(
       callId: "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e", seq: 1, payload: arrival.payload)
@@ -84,5 +95,19 @@ struct CallInboxTests {
           to: [chat.ourDid], createdTime: 0, expiresTime: 0)))
 
     #expect(lines.all == arrival.lines)
+  }
+
+  @Test(
+    "a ring's frame settled on the way ends its ring as missed, except a blocked contact's",
+    arguments: [(nil, false), ("did:peer:2.theirs", false), ("did:peer:2.theirs", true)])
+  func settledOnTheWay(from: String?, blocked: Bool) async {
+    let lines = Lines()
+    let inbox = CallInbox(
+      resolver: Resolver(known: false, blocked: blocked), target: Target(lines: lines),
+      routing: Routing(admits: true))
+
+    await inbox.dropped(CallLaneDrop(ringID: wakeID, from: from, to: from.map { _ in chat.ourDid }))
+
+    #expect(lines.all == [blocked ? "read \(wakeID)" : "missed \(wakeID)"])
   }
 }

@@ -46,11 +46,15 @@ public enum CallEvent: Sendable {
   case accept(media: Set<CallMedia>)
   /// Answer on a generic ring, which needs the PIN unless the session is usable.
   case answerTapped
+  /// The person answered the ringing or the waiting call `callID`, and the PIN, the IP warning or
+  /// the microphone still stands before the answer. It can be answered as long as its caller rings.
+  case answerPending(callID: String)
   case decline
   /// The "Busy" action while another call is going on.
   case declineBusy
   case hangUp
-  case endAndAnswerWaiting
+  /// Ends the running call and answers the waiting call `callID`, no other.
+  case endAndAnswerWaiting(callID: String)
   case declineWaiting
   /// The user turned the camera on or off during the call. Turning it on in a call that does not
   /// send video yet is a `media` renegotiation, and the camera starts once it is answered.
@@ -73,7 +77,7 @@ public enum CallEvent: Sendable {
   case ringTaken
   /// A `gcall-ring` naming the ring `id` came over the socket and takes no generic ring over: a
   /// wake of it does not ring, and a generic ring stops waiting on it.
-  case ringRead(id: String)
+  case ringRead(id: String, missed: Bool = false)
   /// The session is usable (Navia open and unlocked) or closed. A close during an engaged call
   /// is deferred by the controller; the machine only reads the fact.
   case sessionUsable(Bool)
@@ -132,6 +136,10 @@ public enum CallEffect: Sendable, Equatable {
   case addRemoteCandidates(ufrag: String, candidates: [CallCandidate], complete: Bool)
   case updateTurnServers(IceServersGrant)
   case closeMedia
+  /// The call that was on is over and the one in the state takes its place in the same step, so the
+  /// system call of the first ends and the second starts one of its own. `answered` when the person
+  /// answered the waiting call by ending the running one. Glare goes on as one call.
+  case systemCallReplaced
   case send(token: Int, peer: CallPeer, signal: CallSignal)
   case startTimer(CallTimerID, afterMs: Int64)
   case cancelTimer(CallTimerID)

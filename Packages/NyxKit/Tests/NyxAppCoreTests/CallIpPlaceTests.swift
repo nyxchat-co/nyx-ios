@@ -49,7 +49,13 @@ private final class WarningCalls: CallsFacade {
   func pinEntered() async {}
   func hangUp() async {}
   func endCall(withConversation conversationID: String) async {}
-  func endAndAnswerWaiting() async {}
+  func endAndAnswerWaiting(callID: String) async {}
+  func isMailboxChat(conversationID: String) async -> Bool { false }
+  func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool { false }
+  func answerPending(callID: String) async {}
+  func confirmMailboxWarning(callID: String?) async {}
+  func setMailboxChatOpen(conversationID: String, open: Bool) async {}
+  func cancelQuestion() async {}
   func declineWaiting() async {}
   func setMuted(_ muted: Bool) async {}
   func setCameraEnabled(_ enabled: Bool) async {}

@@ -3,6 +3,7 @@ import NyxDomain
 import NyxTestSupport
 import SwiftUI
 import Testing
+import os
 
 @testable import NyxAppCore
 
@@ -111,23 +112,159 @@ struct CallScreenObserveTests {
     }
   }
 
-  @Test("the IP warning of an answer held for a mailbox call goes when the call ends")
-  func hangUpTakesTheWarningDown() async {
+  struct ConfirmRow: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let question: CallQuestion
+    var microphone = true
+    let asked: [String]
+  }
+
+  @Test(
+    "what the person agrees to goes to the call of the question",
+    arguments: [
+      ConfirmRow(
+        testDescription: "tapped here",
+        question: .ipWarning(callID: "c1", media: [.audio], heldBySystem: false),
+        asked: ["confirm c1", "answer"]),
+      ConfirmRow(
+        testDescription: "tapped here, the microphone refused",
+        question: .ipWarning(callID: "c1", media: [.audio], heldBySystem: false),
+        microphone: false, asked: ["cancel"]),
+      ConfirmRow(
+        testDescription: "held by the system, the microphone refused",
+        question: .ipWarning(callID: "c1", media: [.audio], heldBySystem: true),
+        microphone: false, asked: ["confirm c1", "answer"]),
+      ConfirmRow(
+        testDescription: "a ring not read yet",
+        question: .ipWarning(callID: nil, media: [.audio], heldBySystem: true),
+        asked: ["confirm nil"]),
+      ConfirmRow(
+        testDescription: "the waiting call", question: .waitingIpWarning(callID: "c2"),
+        asked: ["confirm c2", "end and answer c2"]),
+    ])
+  func confirmingTheQuestion(row: ConfirmRow) async {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
-    let model = CallScreenModel(calls: FakeCalls(stream: stream, held: [.audio]))
+    let log = OSAllocatedUnfairLock(initialState: [String]())
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, asked: { line in log.withLock { $0.append(line) } }),
+      microphone: { row.microphone })
     let task = Task { await model.observe() }
+    defer { task.cancel() }
+    var ringing = Self.state(.ringing)
+    if case .ipWarning(let callID, _, _) = row.question { ringing.callID = callID }
+    ringing.question = row.question
+    continuation.yield(ringing)
+    while model.state.question == nil { await Task.yield() }
+
+    model.confirmWarning()
+    for _ in 0..<200 where log.withLock({ $0.count }) < row.asked.count { await Task.yield() }
+
+    #expect(log.withLock { $0 } == row.asked)
+    continuation.finish()
+  }
+
+  @Test("a refused microphone does not decline an answer the system took while it was asked")
+  func refusalAfterTheSystemAnswered() async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let (prompted, prompt) = AsyncStream<Void>.makeStream()
+    let (refused, refusal) = AsyncStream<Void>.makeStream()
+    let log = OSAllocatedUnfairLock(initialState: [String]())
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, asked: { line in log.withLock { $0.append(line) } }),
+      microphone: {
+        prompt.yield()
+        for await _ in refused { break }
+        return false
+      })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
     var ringing = Self.state(.ringing)
     ringing.callID = "c1"
+    ringing.question = .ipWarning(callID: "c1", media: [.audio], heldBySystem: false)
     continuation.yield(ringing)
-    while model.pendingMailboxAnswer == nil { await Task.yield() }
-    var ended = Self.state(.ended, .declined)
-    ended.callID = "c1"
-    continuation.yield(ended)
-    while model.state.phase != .ended { await Task.yield() }
-    for _ in 0..<20 { await Task.yield() }
-    #expect(model.pendingMailboxAnswer == nil)
+    while model.state.question == nil { await Task.yield() }
+
+    model.confirmWarning()
+    for await _ in prompted { break }
+    ringing.question = .ipWarning(callID: "c1", media: [.audio], heldBySystem: true)
+    continuation.yield(ringing)
+    while model.state.question != ringing.question { await Task.yield() }
+    refusal.yield()
+    for _ in 0..<200 { await Task.yield() }
+
+    #expect(log.withLock { $0 }.isEmpty)
     continuation.finish()
-    task.cancel()
+  }
+
+  @Test("a tap on the second caller says at once that it was answered", arguments: [true, false])
+  func waitingAnswerIsSaidAtTheTap(isNamed: Bool) async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let log = OSAllocatedUnfairLock(initialState: [String]())
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, asked: { line in log.withLock { $0.append(line) } }),
+      microphone: { false })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    var active = Self.state(.active)
+    active.isNamed = isNamed
+    active.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
+    continuation.yield(active)
+    while model.state.waiting == nil { await Task.yield() }
+
+    model.endAndAnswerWaiting()
+    for _ in 0..<200 where log.withLock({ $0.isEmpty }) { await Task.yield() }
+
+    #expect(log.withLock { $0 } == ["pending c2"])
+    #expect(model.isWaitingPinPending == !isNamed)
+    continuation.finish()
+  }
+
+  /// Where the tapped second caller is by the time the PIN is entered.
+  enum AfterTheTap: CaseIterable { case stillWaits, ringsNext, replaced }
+
+  @Test(
+    "the PIN answers the second caller the person tapped, wherever it is by then, and no other",
+    arguments: AfterTheTap.allCases)
+  func pinAnswersTheTappedCall(_ row: AfterTheTap) async {
+    let (stream, continuation) = AsyncStream<CallState>.makeStream()
+    let log = OSAllocatedUnfairLock(initialState: [String]())
+    let model = CallScreenModel(
+      calls: FakeCalls(stream: stream, asked: { line in log.withLock { $0.append(line) } }),
+      microphone: { true })
+    let task = Task { await model.observe() }
+    defer { task.cancel() }
+    var active = Self.state(.active)
+    active.callID = "c1"
+    active.isNamed = false
+    active.waiting = WaitingCall(callID: "c2", peer: Self.peer, media: [.audio])
+    continuation.yield(active)
+    while model.state.waiting == nil { await Task.yield() }
+    model.endAndAnswerWaiting()
+    for _ in 0..<200 where log.withLock({ $0.isEmpty }) { await Task.yield() }
+
+    var next = active
+    switch row {
+    case .stillWaits: break
+    case .ringsNext:
+      next = Self.state(.pendingUnlock)
+      next.callID = "c2"
+      next.direction = .incoming
+      next.isNamed = false
+    case .replaced: next.waiting = WaitingCall(callID: "c3", peer: Self.peer, media: [.audio])
+    }
+    continuation.yield(next)
+    while model.state != next { await Task.yield() }
+    #expect(model.isWaitingPinPending == (row != .replaced))
+
+    model.pinSucceeded()
+    for _ in 0..<200 { await Task.yield() }
+
+    let answers: [AfterTheTap: [String]] = [
+      .stillWaits: ["end and answer c2"], .ringsNext: ["answer"], .replaced: [],
+    ]
+    #expect(log.withLock { $0 } == ["pending c2"] + (answers[row] ?? []))
+    #expect(!model.isWaitingPinPending)
+    continuation.finish()
   }
 
   @Test(
@@ -306,45 +443,22 @@ struct CallScreenObserveTests {
   func heldAnswerShowsAtOnce() async {
     let (stream, continuation) = AsyncStream<CallState>.makeStream()
     var onScreen = false
-    let model = CallScreenModel(
-      calls: FakeCalls(stream: stream, held: [.audio]), isOnScreen: { onScreen })
+    let model = CallScreenModel(calls: FakeCalls(stream: stream), isOnScreen: { onScreen })
     let task = Task { await model.observe() }
+    defer { task.cancel() }
     var ringing = Self.state(.ringing)
     ringing.direction = .incoming
     ringing.callID = "c1"
+    ringing.question = .ipWarning(callID: "c1", media: [.audio], heldBySystem: true)
     continuation.yield(ringing)
-    while model.pendingMailboxAnswer == nil { await Task.yield() }
+    while model.state.question == nil { await Task.yield() }
     #expect(!model.isVisible)
 
     onScreen = true
     model.cameOnScreen()
-    for _ in 0..<50 where !model.isVisible { await Task.yield() }
 
     #expect(model.isVisible)
     continuation.finish()
-    task.cancel()
-  }
-
-  @Test("the question about an answered ring stays the one question as its call is read")
-  func ringQuestionFollowsItsCall() async {
-    let (stream, continuation) = AsyncStream<CallState>.makeStream()
-    let model = CallScreenModel(calls: FakeCalls(stream: stream, held: [.audio]))
-    let task = Task { await model.observe() }
-    defer { task.cancel() }
-    continuation.yield(Self.state(.fetching))
-    while model.pendingMailboxAnswer == nil { await Task.yield() }
-
-    var questions: [Set<CallMedia>?] = []
-    var read = Self.state(.accepting)
-    read.callID = "c1"
-    continuation.yield(read)
-    while model.state.callID == nil { await Task.yield() }
-    questions.append(model.pendingMailboxAnswer)
-    continuation.yield(Self.state(.idle))
-    while model.state.phase != .idle { await Task.yield() }
-    questions.append(model.pendingMailboxAnswer)
-
-    #expect(questions == [[.audio], nil])
   }
 
   struct ReturnRow: Sendable, CustomTestStringConvertible {
@@ -499,8 +613,9 @@ struct CallScreenObserveTests {
 
 private struct FakeCalls: CallsFacade {
   let stream: AsyncStream<CallState>
-  var held: Set<CallMedia>? = nil
   var answered: @Sendable () async -> Void = {}
+  /// What the screen asked of the calls, in order.
+  var asked: @Sendable (String) -> Void = { _ in }
 
   func deleteCalls(callIDs: [String]) async throws {}
   func deleteLog(conversationID: String) async throws {}
@@ -515,18 +630,20 @@ private struct FakeCalls: CallsFacade {
   }
   func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {}
   func isMailboxChat(conversationID: String) async -> Bool { false }
-  func incomingNeedsMailboxWarning() async -> Bool { false }
-  func waitingNeedsMailboxWarning() async -> Bool { false }
-  func confirmMailboxWarning(callID: String?) async {}
+  func answerPending(callID: String) async { asked("pending \(callID)") }
+  func confirmMailboxWarning(callID: String?) async { asked("confirm \(callID ?? "nil")") }
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
-  func heldMailboxAnswer() async -> Set<CallMedia>? { held }
-  func declineHeldMailboxAnswer() async {}
-  func answer(media: Set<CallMedia>) async { await answered() }
+  func cancelQuestion() async { asked("cancel") }
+  func answer(media: Set<CallMedia>) async {
+    asked("answer")
+    await answered()
+  }
   func decline() async {}
   func pinEntered() async {}
   func hangUp() async {}
   func endCall(withConversation conversationID: String) async {}
-  func endAndAnswerWaiting() async {}
+  func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool { false }
+  func endAndAnswerWaiting(callID: String) async { asked("end and answer \(callID)") }
   func declineWaiting() async {}
   func setMuted(_ muted: Bool) async {}
   func setCameraEnabled(_ enabled: Bool) async {}
