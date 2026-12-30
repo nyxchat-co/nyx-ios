@@ -23,7 +23,8 @@ import SwiftUI
 /// the "Send as file" row, so the button is a control of its own.
 ///
 /// "View once" (`viewOnceOffered`) is a row of its own under the strip, with a switch (`viewOnce`,
-/// flipped through `onViewOnceChange`): one photo or video with no text goes as a one-look item.
+/// flipped through `onViewOnceChange`): one photo or video with no text goes as a one-look item. It
+/// shows while the switch is on, whatever else is held.
 ///
 /// A recorded voice note (`voiceNote` "Voice") goes alone, so it comes with no other item:
 /// its chip says "Voice message" and its length, and its remove button discards it

@@ -157,8 +157,8 @@ public struct ChatUiState: Sendable {
   public var showTimerSheet = false
   /// The sheet that asks how long to mute the chat for is up.
   public var showMuteSheet = false
-  /// The composer's "View once" switch. Only counted while `viewOnceOffered` holds, so a switch
-  /// left on does not carry over to a selection that cannot be view-once.
+  /// The composer's "View once" switch. While it is on the composer takes neither a caption nor
+  /// another item, and only the user turns it off: see `viewOnceHoldsSend`.
   public var viewOnce = false
   public var showDeleteConfirmation = false
   /// The question "Block <name>?" is up.
@@ -416,7 +416,7 @@ public struct ChatUiState: Sendable {
         && !KotlinText.equals(KotlinText.trim(messageInput), KotlinText.trim(editing.original))
     }
     return (messageCharacterCount > 0 || hasPendingAttachments || pendingVoiceNote != nil)
-      && !isMessageOverLimit && !isRecordingVoice
+      && !isMessageOverLimit && !isRecordingVoice && !viewOnceHoldsSend
   }
 
   public var hasPendingAttachments: Bool { !pendingAttachments.isEmpty }
@@ -498,7 +498,8 @@ public struct ChatUiState: Sendable {
 
   /// Whether a picked photo's chip offers "Send as file". Never in a whistle thread, where
   /// every photo is re-encoded and the original goes only as a document, with its warning.
-  public var offersSendAsFile: Bool { !isWhistle }
+  /// Nor while "View once" is on, which a file cannot be.
+  public var offersSendAsFile: Bool { !isWhistle && !viewOnce }
 
   /// The warning on screen of those Send is waiting on in a whistle thread, if any.
   public var whistleConfirmation: WhistleConfirmation? { whistleConfirmations.first }
@@ -547,6 +548,15 @@ public struct ChatUiState: Sendable {
       && pendingVoiceNote == nil && !MessageText.hasText(messageInput)
       && (conversation?.type == .direct || conversation?.type == .group)
   }
+
+  /// Whether the "View once" row shows: while it is offered, and while it is on, so it is never on
+  /// unseen.
+  public var showsViewOnce: Bool { viewOnceOffered || viewOnce }
+
+  /// "View once" is on for a selection that cannot go view-once, as when a share or a slow pick
+  /// lands after it was turned on. Send waits until the user turns it off or removes what is in the
+  /// way, so the photo never leaves as one that stays.
+  public var viewOnceHoldsSend: Bool { viewOnce && !viewOnceOffered }
 
   /// The contact of this one-to-one chat is blocked: the composer gives way to a bar that offers
   /// to unblock.

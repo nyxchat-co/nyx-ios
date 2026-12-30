@@ -152,6 +152,36 @@ struct ChatViewModelLifetimeTests {
     #expect(!vm.state.viewOnce)
   }
 
+  @Test("should hold the send while a caption or a second item stands in the way of view once")
+  func viewOnceIsNeverLost() async throws {
+    let vm = await fixture.directViewModel()
+    await fixture.hold(
+      vm, OutgoingAttachment(sourceUri: TestSources.photo, kind: .image), fromPhotoPicker: true)
+    vm.onViewOnceChanged(true)
+    #expect(!vm.state.offersSendAsFile)
+
+    // A share can still bring a text, and a slow pick a second photo
+    vm.updateMessageInput("a caption")
+    vm.sendMessage()
+    #expect(await settle(vm))
+    #expect(!vm.state.canSendDraft)
+    #expect(vm.state.showsViewOnce)
+
+    vm.updateMessageInput("")
+    await fixture.hold(
+      vm, OutgoingAttachment(sourceUri: TestSources.photo2, kind: .image), fromPhotoPicker: true)
+    vm.sendMessage()
+    #expect(await settle(vm))
+    #expect(!vm.state.canSendDraft)
+    #expect(fixture.sendAttachments.calls.isEmpty)
+
+    vm.onRemoveAttachment(try #require(vm.state.pendingAttachments.last))
+    #expect(vm.state.viewOnce)
+    vm.sendMessage()
+    #expect(await settle(vm))
+    #expect(fixture.sendAttachments.calls.map(\.viewOnce) == [true])
+  }
+
   @Test("should send a photo as an ordinary message when the switch is off")
   func sendsOrdinary() async throws {
     let vm = await fixture.directViewModel()

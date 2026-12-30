@@ -1,5 +1,6 @@
 import CallKit
 import Foundation
+import NyxData
 import NyxDomain
 import NyxFoundation
 import NyxL10n
@@ -57,7 +58,8 @@ struct ClosedAppGroupRingTests {
     try await answeredRing(first, ringID: "1111111111111111", in: container)
     #expect(await waitUntil { harness.notificationCenter.delivered.isEmpty })
     try await unlock(harness)
-    let firstCall = try await deliverRingAndStart(on: 0, ringID: "1111111111111111")
+    let firstCall = try await deliverRingAndStart(
+      on: 0, ringID: "1111111111111111", in: container)
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
     // The group's chat follows the call, though the app is on screen since the PIN
     for _ in 0..<100 where await !container.groupCallAnswer.wasJoinedFromOutside(firstCall) {
@@ -77,7 +79,8 @@ struct ClosedAppGroupRingTests {
     try await answeredRing(second, ringID: "2222222222222222", in: container)
     harness.protectedData.change(available: true)
     try await unlock(harness)
-    let secondCall = try await deliverRingAndStart(on: 1, ringID: "2222222222222222")
+    let secondCall = try await deliverRingAndStart(
+      on: 1, ringID: "2222222222222222", in: container)
 
     #expect(
       await waitUntil {
@@ -107,6 +110,38 @@ struct ClosedAppGroupRingTests {
 
     #expect(await waitUntil { !provider.rings.withLock { $0 }.isEmpty })
     try await end(harness)
+  }
+
+  @Test("an answered one-to-one push ring ends the group ring that sounds")
+  func answeredPushRingMissesTheGroupRing() async throws {
+    let container = try ContainerHarness().container
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    await container.groupRings.started(
+      IncomingGroupCall(
+        call: GroupCall(
+          callId: "c", groupId: Self.groupId, starterDid: Self.member, secret: nil, video: false,
+          startedAt: now, endedAt: nil, own: false),
+        memberCount: 3, silenced: false, receivedAt: now))
+    let offered = await container.groupRings.currentOffer
+    #expect(offered?.callId == "c")
+
+    let ring = "7777777777777777"
+    #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
+    await container.callController.handle(.answerTapped)
+
+    // Under the room's first peek, which would end the ring of an empty room by itself
+    let deadline = ContinuousClock.now + .seconds(3)
+    while await container.groupRings.currentOffer != nil, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let left = await container.groupRings.currentOffer
+    #expect(left == nil)
+    await container.callController.handle(.ringCancelled(id: ring))
   }
 
   @Test("a connected session owes the group its ring key while the pay pass is not over")
@@ -402,7 +437,9 @@ struct ClosedAppGroupRingTests {
 
   /// Authenticates the socket of dial `index` and delivers the ring, a message of the queue and the
   /// start behind it. Returns the call's id.
-  private func deliverRingAndStart(on index: Int, ringID: String) async throws -> String {
+  private func deliverRingAndStart(
+    on index: Int, ringID: String, in container: AppContainer
+  ) async throws -> String {
     let callId = UUID().uuidString.lowercased()
     let socket = try await mediator.authenticate(index)
     mediator.deliver(
@@ -412,7 +449,11 @@ struct ClosedAppGroupRingTests {
     mediator.deliver(
       "older-\(callId)", type: "https://didcomm.org/navia/1.0/unknown", body: JSONObject(),
       from: Self.member, to: Self.ourDid, on: socket)
-    try await Task.sleep(for: .milliseconds(300))
+    // The ring is taken before the start is there
+    for _ in 0..<500 where await !container.groupRings.taking.contains(callId) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await container.groupRings.taking.contains(callId))
     deliverStart(callId, on: socket)
     return callId
   }
