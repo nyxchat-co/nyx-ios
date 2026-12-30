@@ -302,7 +302,7 @@ final class PushWakeHandlerTests {
       try wake(key: Self.key, kinds: 0x10, ringId: Self.ringId), onScreen: nil, now: at)
 
     #expect(
-      handler.cancelledRings(withinMs: 60_000, now: at.addingTimeInterval(59)).map(\.id)
+      handler.cancelledRings(withinMs: 60_000, now: at.addingTimeInterval(59))
         == [Self.ringIdHex])
     #expect(handler.cancelledRings(withinMs: 60_000, now: at.addingTimeInterval(61)).isEmpty)
   }

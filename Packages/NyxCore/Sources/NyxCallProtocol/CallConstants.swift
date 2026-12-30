@@ -75,13 +75,8 @@ public enum CallConstants {
   /// The foreground redial after a ring wake with a usable session and no offer: 5 s.
   public static let foregroundRedialMs: Int64 = 5_000
 
-  /// How long after its offer a call's push can still arrive: the mediator sends it at once, or 6 s
-  /// later when the offer is not ACKed, and APNs never keeps one for later.
-  public static let latePushMs: Int64 = 8_000
-
-  /// How much later than it did a call can seem to have been queued: its offer's own way here,
-  /// which takes seconds over Tor.
-  public static let queuedAtErrorMs: Int64 = 5_000
+  /// A wake of a ring whose frame was read rings nothing for this long.
+  public static let readRingKeptMs: Int64 = 60_000
 
   /// The last this many `seq` values of a call are remembered for deduplication.
   public static let seqWindow = 256

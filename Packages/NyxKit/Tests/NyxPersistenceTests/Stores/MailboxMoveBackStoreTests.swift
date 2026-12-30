@@ -219,4 +219,20 @@ struct CallPeerOfAMoveTests {
     #expect(try await storage.calls.peer(from: "did:peer:2.EzStranger", to: Self.newDid) == nil)
     #expect(try await storage.calls.peer(from: Self.peer, to: "did:peer:2.EzOther") == nil)
   }
+
+  @Test("a blocked chat is told from a stranger, also at the new DID of a move back that waits")
+  func blockedChatIsTold() async throws {
+    try await mailboxes.insert(
+      MailboxRecord(
+        did: Self.ours, conversation: "chat-1", wakeKey: Data(repeating: 2, count: 32),
+        state: .active))
+    try await mailboxes.bindMoveBack(did: Self.ours, newDid: Self.newDid)
+    #expect(try await !storage.calls.isBlocked(from: Self.peer, to: Self.newDid))
+
+    try await storage.conversations.setBlocked(conversationId: "chat-1", blocked: true)
+
+    #expect(try await storage.calls.isBlocked(from: Self.peer, to: Self.newDid))
+    #expect(try await storage.calls.isBlocked(from: Self.peer, to: Self.ours))
+    #expect(try await !storage.calls.isBlocked(from: "did:peer:2.EzStranger", to: Self.ours))
+  }
 }

@@ -127,6 +127,8 @@ public struct CallState: Sendable, Hashable {
   public var remoteScreenSharing = false
   /// Whether our microphone is off. Every call starts with it on.
   public var isMuted = false
+  /// The question that is open before a call is answered, nil when none is.
+  public var question: CallQuestion?
 
   public init() {}
 
@@ -157,6 +159,17 @@ public struct CallState: Sendable, Hashable {
     default: false
     }
   }
+}
+
+/// What a call asks the person before it is answered: that answering it shows their IP address to
+/// the call server. It lives no longer than its call.
+public enum CallQuestion: Sendable, Hashable {
+  /// About the incoming call `callID`, nil for a ring answered before its call is read. `media` is
+  /// what the answer sends. `heldBySystem`: the system took the answer already, so it goes on
+  /// without the microphone, and a no declines the call.
+  case ipWarning(callID: String?, media: Set<CallMedia>, heldBySystem: Bool)
+  /// About the waiting call `callID`, asked before the running one ends for it.
+  case waitingIpWarning(callID: String)
 }
 
 /// One row of the visible call log (`docs/protocols/calls.md`, "On the device").
@@ -251,27 +264,29 @@ public protocol CallsFacade: Sendable {
   func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async
 
   func answer(media: Set<CallMedia>) async
-  /// Whether the call that rings leaves Tor and its IP warning is not accepted yet.
-  func incomingNeedsMailboxWarning() async -> Bool
-  /// Whether the waiting call leaves Tor and its IP warning is not accepted yet.
-  func waitingNeedsMailboxWarning() async -> Bool
+  /// The person tapped Answer on the call `callID`, the running one or the waiting one. True when
+  /// nothing is to be answered: the call asks first (`CallState.question`), or it is over or
+  /// another has taken its place.
+  func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool
+  /// The person answered the call `callID`, and the PIN, the microphone or the warning may still
+  /// stand before the answer: it lasts as long as its caller rings.
+  func answerPending(callID: String) async
   /// The person accepted the IP warning of the incoming call `callID`, for that call only. `callID`
   /// is nil for a ring they answered before its call was read.
   func confirmMailboxWarning(callID: String?) async
   /// A chat on a mailbox is on screen or not: its link stays open, and is the one never closed to
   /// make room, while it is.
   func setMailboxChatOpen(conversationID: String, open: Bool) async
-  /// The media of an answer the system took for a call whose IP warning waits, or nil.
-  func heldMailboxAnswer() async -> Set<CallMedia>?
-  /// The person cancelled the warning of the held answer: the call is declined.
-  func declineHeldMailboxAnswer() async
+  /// The person said no to the open question. An answer the system holds is declined with it;
+  /// otherwise the call goes on ringing.
+  func cancelQuestion() async
   func decline() async
   /// The PIN of the call's own step was accepted.
   func pinEntered() async
   func hangUp() async
   /// Ends the call, ringing or live, that is with `conversationID`; nothing otherwise.
   func endCall(withConversation conversationID: String) async
-  func endAndAnswerWaiting() async
+  func endAndAnswerWaiting(callID: String) async
   func declineWaiting() async
 
   func setMuted(_ muted: Bool) async
@@ -321,14 +336,7 @@ public struct CallLogRow: Sendable, Hashable, Identifiable {
 }
 
 extension CallsFacade {
-  public func isMailboxChat(conversationID: String) async -> Bool { false }
-  public func incomingNeedsMailboxWarning() async -> Bool { false }
-  public func waitingNeedsMailboxWarning() async -> Bool { false }
-  public func confirmMailboxWarning(callID: String?) async {}
   public func start(conversationID: String, media: Set<CallMedia>) async {
     await start(conversationID: conversationID, media: media, warned: false)
   }
-  public func setMailboxChatOpen(conversationID: String, open: Bool) async {}
-  public func heldMailboxAnswer() async -> Set<CallMedia>? { nil }
-  public func declineHeldMailboxAnswer() async {}
 }

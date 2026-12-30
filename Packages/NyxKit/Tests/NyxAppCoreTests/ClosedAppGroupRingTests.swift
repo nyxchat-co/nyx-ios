@@ -53,10 +53,10 @@ struct ClosedAppGroupRingTests {
     harness.notificationCenter.delivered = [
       DeliveredNotification(identifier: "m", wakeAlert: .kinds([.chat]), date: Date())
     ]
-    try await answeredRing(first, in: container)
+    try await answeredRing(first, ringID: "1111111111111111", in: container)
     #expect(await waitUntil { harness.notificationCenter.delivered.isEmpty })
     try await unlock(harness)
-    let firstCall = try await deliverRingAndStart(on: 0)
+    let firstCall = try await deliverRingAndStart(on: 0, ringID: "1111111111111111")
     #expect(await waitUntil { joined.withLock { $0 } == ["\(firstCall) \(first)"] })
     // The group's chat follows the call, though the app is on screen since the PIN
     for _ in 0..<100 where await !container.groupCallAnswer.wasJoinedFromOutside(firstCall) {
@@ -73,10 +73,10 @@ struct ClosedAppGroupRingTests {
     harness.protectedData.change(available: false)
     try #require(await waitUntil { !container.authenticationStateManager.isAuthenticated })
     let second = UUID()
-    try await answeredRing(second, in: container)
+    try await answeredRing(second, ringID: "2222222222222222", in: container)
     harness.protectedData.change(available: true)
     try await unlock(harness)
-    let secondCall = try await deliverRingAndStart(on: 1)
+    let secondCall = try await deliverRingAndStart(on: 1, ringID: "2222222222222222")
 
     #expect(
       await waitUntil {
@@ -192,6 +192,26 @@ struct ClosedAppGroupRingTests {
     try await end(harness)
   }
 
+  @Test("a logout or a wipe forgets what the call engine knows of its rings")
+  func stoppingDeviceWorkForgetsRings() async throws {
+    let harness = try ContainerHarness()
+    let container = harness.container
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    let ring = "3333333333333333"
+    await container.callController.handle(.ringCancelled(id: ring))
+    #expect(await !container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
+
+    await container.stopDeviceWork()
+
+    #expect(await container.pushRang(uuid: UUID(), ageMs: nil, id: ring))
+    // Its deadline would post a notice, which a test host cannot
+    await container.callController.handle(.ringCancelled(id: ring))
+  }
+
   @Test("a push during a group call does not ring over it")
   func pushDuringAGroupCall() async throws {
     let container = try ContainerHarness().container
@@ -275,9 +295,9 @@ struct ClosedAppGroupRingTests {
 
   /// What the VoIP push does once CallKit shows its call, and CallKit's Answer on
   /// it, before the PIN.
-  private func answeredRing(_ uuid: UUID, in container: AppContainer) async throws {
+  private func answeredRing(_ uuid: UUID, ringID: String, in container: AppContainer) async throws {
     let controller = container.callController
-    #expect(await container.pushRang(uuid: uuid, ageMs: 1_000, id: nil))
+    #expect(await container.pushRang(uuid: uuid, ageMs: 1_000, id: ringID))
     container.callKitSystem.provider(
       CXProvider(configuration: CallKitSystem.configuration()),
       perform: CXAnswerCallAction(call: uuid))
@@ -286,13 +306,13 @@ struct ClosedAppGroupRingTests {
 
   /// Authenticates the socket of dial `index` and delivers the ring, a message of the queue and the
   /// start behind it. Returns the call's id.
-  private func deliverRingAndStart(on index: Int) async throws -> String {
+  private func deliverRingAndStart(on index: Int, ringID: String) async throws -> String {
     let callId = UUID().uuidString.lowercased()
     let socket = try await mediator.authenticate(index)
     mediator.deliver(
       "ring-\(callId)", type: GroupCallRing.type,
       body: GroupCallEndBody(groupId: Self.groupId, callId: callId).encoded(),
-      from: Self.member, to: Self.ourDid, on: socket, isCallLane: true)
+      from: Self.member, to: Self.ourDid, on: socket, ringID: ringID)
     mediator.deliver(
       "older-\(callId)", type: "https://didcomm.org/navia/1.0/unknown", body: JSONObject(),
       from: Self.member, to: Self.ourDid, on: socket)
@@ -433,12 +453,13 @@ private final class ScriptedMediator: MediatorSocketDialer {
 
   func deliver(
     _ id: String, type: String, body: JSONObject, from: String, to: String,
-    on socket: ScriptedSocket, isCallLane: Bool = false
+    on socket: ScriptedSocket, ringID: String? = nil
   ) {
     navia.stubUnpack(
       "jwe-\(id)",
       to: message(id, type: type, body: body.serialized() ?? "", from: from, to: to))
-    let lane = isCallLane ? #","lane":"call","age_ms":1000"# : ""
+    // A ring id is a frame of the call lane
+    let lane = ringID.map { #","lane":"call","age_ms":1000,"ring_id":"\#($0)""# } ?? ""
     socket.emit(.text(#"{"delivery_id":"\#(id)","json":"jwe-\#(id)"\#(lane)}"#))
   }
 

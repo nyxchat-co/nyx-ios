@@ -98,22 +98,43 @@ public enum MediatorEnvelope {
     case control
   }
 
-  /// The queue age of a call-lane delivery (`docs/protocols/calls.md`, "Mediator control plane"):
-  /// `age_ms` of a frame that is a JSON object with a top-level `lane` of `"call"` and a
-  /// `delivery_id`, `missingAgeMs` when it names no integer age (a frame without one is not fresh),
-  /// and nil for any other frame. Only the mediator sets these members, and only on the call lane:
-  /// a forward that carries them in its payload arrives as a main-lane delivery without them.
+  /// What the mediator says of a call-lane delivery.
+  public struct CallLane: Sendable, Equatable {
+    /// `age_ms`, or the stand-in for a frame that names no integer age (a frame without one is not
+    /// fresh).
+    public let ageMs: Int64
+    /// `ring_id`, the mediator's name for one ring, which its wake carries too: 16 lowercase hex
+    /// digits, not all zero. Nil for anything else.
+    public let ringID: String?
+  }
+
+  /// The call lane's members (`docs/protocols/calls.md`, "Mediator control plane") of a frame that
+  /// is a JSON object with a top-level `lane` of `"call"` and a `delivery_id`, and nil for any other
+  /// frame. Only the mediator sets these members, and only on the call lane: a forward that carries
+  /// them in its payload arrives as a main-lane delivery without them.
   ///
   /// A call-lane frame is small (a relay body is at most 64 KiB), so a larger text, or one that
   /// does not hold `"lane"`, is not parsed.
-  public static func callLaneAge(_ frame: String, missingAgeMs: Int64) -> Int64? {
+  public static func callLane(_ frame: String, missingAgeMs: Int64) -> CallLane? {
     guard frame.utf8.count <= 96 * 1_024, frame.contains("\"lane\""),
       let wrapper = try? JSONObject(parsing: frame),
       case .string(let lane) = wrapper.opt("lane"), lane == "call",
       case .string = wrapper.opt(fieldDeliveryID)
     else { return nil }
-    if case .integer(let age) = wrapper.opt("age_ms") { return max(0, age) }
-    return missingAgeMs
+    let age: Int64? = if case .integer(let age) = wrapper.opt("age_ms") { max(0, age) } else { nil }
+    let ringID: String? =
+      if case .string(let id) = wrapper.opt("ring_id"), isRingID(id) { id } else { nil }
+    return CallLane(ageMs: age ?? missingAgeMs, ringID: ringID)
+  }
+
+  private static func isRingID(_ id: String) -> Bool {
+    let digits = id.utf8
+    return digits.count == 16
+      && digits.allSatisfy {
+        (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0)
+          || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0)
+      }
+      && digits.contains { $0 != UInt8(ascii: "0") }
   }
 
   /// The stage `frame` goes to: `.control` for a JSON object that closes and has no top-level key

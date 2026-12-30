@@ -197,12 +197,13 @@ extension AppContainer {
 
   /// Ends a running device transfer and backup write and waits for them to stop: a logout, a wipe
   /// or a duress PIN erases what they work on. The codes that wait for a subscription are the
-  /// account's too.
+  /// account's too, and so is what the call engine knows of its rings.
   ///
   /// A run nobody started is not built for this: the wipe of a locked phone, a duress PIN or a
   /// logout from the lock screen must not build the session's graph just to stop nothing.
   @MainActor func stopDeviceWork() async {
     unpaidCodeStore.clear()
+    if singles.isBuilt("callController") { await callController.forgetRings() }
     if singles.isBuilt("sendTransferRun") { await sendTransferRun.stopForErase() }
     if singles.isBuilt("backupWriteRun") { await backupWriteRun.stopForErase() }
   }

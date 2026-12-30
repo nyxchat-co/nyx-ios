@@ -30,16 +30,20 @@ final class GroupRingClaims: Sendable {
 /// soon as the start is read, however long the PIN took.
 actor GroupPushRing {
   struct Ports: Sendable {
-    /// The controller's generic ring, handed over to a `gcall-ring` that is this old.
-    let takeRing: @Sendable (_ ageMs: Int64) async -> CallController.GenericRing?
-    /// Whether the person declined the generic ring a `gcall-ring` this old belongs to.
-    let isDeclined: @Sendable (_ ageMs: Int64) async -> Bool
+    /// The controller's generic ring, handed over to a `gcall-ring` that names its id.
+    let takeRing: @Sendable (_ ringID: String?) async -> CallController.GenericRing?
+    /// Whether the person declined the generic ring of this id.
+    let isDeclined: @Sendable (_ ringID: String) async -> Bool
+    /// A `gcall-ring` of this id takes no ring over.
+    let readRing: @Sendable (_ ringID: String) async -> Void
     let call: @Sendable (String) async -> GroupCall?
     /// The steps of the mediator's queue while nothing of it is being worked on, nil while
     /// something is or with no authenticated connection (`WebSocketManager.idleQueueSteps`).
     let queueSteps: @Sendable () -> Int?
     /// Whether the group's chat is muted or hidden, and how many members it has, us included.
     let chat: @Sendable (String) async -> (silenced: Bool, members: Int)?
+    /// Our DID in the group, which a `gcall-ring` for us is addressed to.
+    let ourDid: @Sendable (String) async -> String?
     /// The root group DID of a member's DID, which a linked device rings or starts from.
     let rootOf: @Sendable (String) async -> String
     /// Whether another call is on.
@@ -87,6 +91,7 @@ actor GroupPushRing {
   /// The calls of the deliveries being worked on, whose starts the in-app ring leaves alone.
   private var taking: [String] = []
   private var isTakingRing = false
+  private var takeQueue: [CheckedContinuation<Void, Never>] = []
   private var pending: Pending? { didSet { updateHold() } }
   private var ringing: (uuid: UUID, call: GroupCall)? { didSet { updateHold() } }
   private var watch: Task<Void, Never>?
@@ -99,13 +104,14 @@ actor GroupPushRing {
   /// Whether a push's ring is on, or being taken over from the generic one.
   var isEngaged: Bool { !taking.isEmpty || pending != nil || ringing != nil }
 
+  /// Whether a delivery waits for the one before it to be done with the generic ring.
+  var isTakeQueued: Bool { !takeQueue.isEmpty }
+
   /// Whether what comes of the ring of `callId` is still being decided here.
   func isTaking(_ callId: String) -> Bool { taking.contains(callId) }
 
-  /// Rings `delivery`'s call on the generic ring, if one is on. One ring at a time: while another
-  /// is waited for or rings, a second generic ring stays the controller's, which ends it.
+  /// Rings `delivery`'s call on the generic ring of its id, if that one is on. One ring at a time.
   func received(_ delivery: GroupRingDelivery) async {
-    guard pending == nil, ringing == nil, !isTakingRing else { return }
     // Before the controller lets go of the generic ring, so no moment in between looks idle
     taking.append(delivery.callId)
     defer {
@@ -113,21 +119,15 @@ actor GroupPushRing {
       if let index = taking.firstIndex(of: delivery.callId) { taking.remove(at: index) }
     }
     let sentAt = ports.monotonicMs() - delivery.ageMs
-    isTakingRing = true
-    let generic = await ports.takeRing(delivery.ageMs)
-    isTakingRing = false
-    guard let generic else {
-      // Its start would ring anew
-      if await ports.isDeclined(delivery.ageMs) { _ = ports.claims.claim(delivery.callId) }
+    guard let generic = await take(delivery) else {
+      // A declined ring's start would ring anew
+      if let ringID = delivery.ringID, await ports.isDeclined(ringID) {
+        _ = ports.claims.claim(delivery.callId)
+      }
       return
     }
-    pending = Pending(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)
     if generic.answered {
       await showWait(generic.uuid, isWarned: generic.warned, atPin: generic.atPin)
-    }
-    if await ports.chat(delivery.groupId)?.silenced == true {
-      await refuse(generic.uuid, GroupPushRingVerdict.end(.silenced))
-      return
     }
     let call = await start(of: delivery.callId, for: generic.uuid, sentAt: sentAt)
     let chat = await ports.chat(delivery.groupId)
@@ -175,6 +175,46 @@ actor GroupPushRing {
       await ports.holdRoute(call)
       await self?.watchRing(call, until: sentAt + GroupCallLimits.ringMaxAgeMs)
       await ports.releaseRoute(call)
+    }
+  }
+
+  /// Takes the generic ring of `delivery`'s id over, nil when it takes none. One delivery at a
+  /// time, in the order they came: an older ring of the group, still asking for the generic ring,
+  /// must not turn a newer one away.
+  private func take(_ delivery: GroupRingDelivery) async -> CallController.GenericRing? {
+    await enterTake()
+    defer { leaveTake() }
+    // A muted or hidden chat rings nothing, and neither does a ring for another DID, or a call that
+    // rang or was declined here
+    let silenced = await ports.chat(delivery.groupId)?.silenced == true
+    let isOurs = await ports.ourDid(delivery.groupId) == delivery.to
+    guard isOurs, !silenced, !ports.claims.isClaimed(delivery.callId), pending == nil,
+      ringing == nil
+    else {
+      // Its own id is closed, and a generic ring goes on for the other ids it holds
+      if let ringID = delivery.ringID { await ports.readRing(ringID) }
+      return nil
+    }
+    let generic = await ports.takeRing(delivery.ringID)
+    if let generic {
+      pending = Pending(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)
+    }
+    return generic
+  }
+
+  private func enterTake() async {
+    if isTakingRing {
+      await withCheckedContinuation { takeQueue.append($0) }
+    } else {
+      isTakingRing = true
+    }
+  }
+
+  private func leaveTake() {
+    if takeQueue.isEmpty {
+      isTakingRing = false
+    } else {
+      takeQueue.removeFirst().resume()
     }
   }
 

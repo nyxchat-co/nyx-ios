@@ -24,6 +24,8 @@ struct GroupPushRingTests {
     let lines = OSAllocatedUnfairLock<[String]>(initialState: [])
     let holds = OSAllocatedUnfairLock(initialState: 0)
     let sessionHolds = OSAllocatedUnfairLock(initialState: 0)
+    /// The ring ids a `gcall-ring` was noted read by.
+    let read = OSAllocatedUnfairLock<[String]>(initialState: [])
     func add(_ line: String) { lines.withLock { $0.append(line) } }
     var all: [String] { lines.withLock { $0 } }
   }
@@ -40,7 +42,9 @@ struct GroupPushRingTests {
   /// The start is there from `startAt` on the clock of the ring, never when nil. `stepMs` is how
   /// far each reading moves that clock, and `lane` what the mediator's queue says at a time on it.
   /// `onWait` runs once, at the first look for the start, as a person acting on the call while the
-  /// app waits for it. `second` is the generic ring of a push that comes after the first.
+  /// app waits for it. `second` is the generic ring of a push that comes after the first, and
+  /// `holds` the only ids a generic ring is handed over for, every one when nil. `onTake` runs while
+  /// the ring is asked for.
   private func ring(
     generic: CallController.GenericRing? = .init(uuid: uuid, answered: false),
     second: CallController.GenericRing? = nil,
@@ -48,7 +52,8 @@ struct GroupPushRingTests {
     stepMs: Int64 = 0, lane: @escaping @Sendable (Int64) -> Int? = { _ in 1 },
     peek: GroupCallPeek = GroupCallPeek(count: 2), record: Record,
     claims: GroupRingClaims = GroupRingClaims(), isDeclined: Bool = false,
-    answer: GroupCallAnswer? = nil,
+    answer: GroupCallAnswer? = nil, ourDid: String = "did:peer:2.EzUs", holds: Set<String>? = nil,
+    onTake: (@Sendable (GroupPushRing, String?) async -> Void)? = nil,
     onWait: (@Sendable (GroupPushRing) async -> Void)? = nil,
     onRing: (@Sendable (GroupPushRing) async -> Void)? = nil
   ) -> GroupPushRing {
@@ -59,10 +64,13 @@ struct GroupPushRingTests {
     let box = OSAllocatedUnfairLock<GroupPushRing?>(initialState: nil)
     let push = GroupPushRing(
       ports: GroupPushRing.Ports(
-        takeRing: { _ in
-          generics.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+        takeRing: { id in
+          if let onTake, let push = box.withLock({ $0 }) { await onTake(push, id) }
+          guard holds?.contains(id ?? "") != false else { return nil }
+          return generics.withLock { $0.isEmpty ? nil : $0.removeFirst() }
         },
         isDeclined: { _ in isDeclined },
+        readRing: { id in record.read.withLock { $0.append(id) } },
         call: { id in
           if let onWait, !waited.withLock({ $0 }), let push = box.withLock({ $0 }) {
             waited.withLock { $0 = true }
@@ -73,6 +81,7 @@ struct GroupPushRingTests {
         },
         queueSteps: { lane(clock.withLock { $0 }) },
         chat: { _ in (muted, 3) },
+        ourDid: { _ in ourDid },
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
         busy: { busy }, claims: claims,
         ring: { uuid, _ in
@@ -105,9 +114,12 @@ struct GroupPushRingTests {
 
   private var delivery: GroupRingDelivery { delivery(from: Self.member) }
 
-  private func delivery(from ringer: String, callId: String = callId) -> GroupRingDelivery {
+  private func delivery(
+    from ringer: String, callId: String = callId, ringID: String = "a0a1a2a3a4a5a6a7"
+  ) -> GroupRingDelivery {
     GroupRingDelivery(
-      groupId: "g1", callId: callId, from: ringer, to: "did:peer:2.EzUs", ageMs: 1_000)
+      groupId: "g1", callId: callId, from: ringer, to: "did:peer:2.EzUs", ageMs: 1_000,
+      ringID: ringID)
   }
 
   private func waitFor(_ record: Record, _ line: String) async {
@@ -163,12 +175,12 @@ struct GroupPushRingTests {
   }
 
   @Test(
-    "a second push's ring is left to its own deadline while the first waits or rings",
+    "while the first waits or rings, another ring takes nothing over and its id is noted read",
     arguments: [true, false])
   func secondRing(duringTheWait: Bool) async {
     let record = Record()
     let second = CallController.GenericRing(uuid: UUID(), answered: false)
-    let other = delivery(from: Self.member, callId: "other")
+    let other = delivery(from: Self.member, callId: "other", ringID: "b0b1b2b3b4b5b6b7")
     let push = ring(
       second: second, record: record,
       onWait: { if duringTheWait { await $0.received(other) } })
@@ -177,6 +189,7 @@ struct GroupPushRingTests {
     if !duringTheWait { await push.received(other) }
 
     #expect(record.all == ["ring true", "clear"])
+    #expect(record.read.withLock { $0 } == ["b0b1b2b3b4b5b6b7"])
     await push.appLocked()
     #expect(
       record.all == ["ring true", "clear", "end true remoteEnded", "notify missedGroupCall"])
@@ -246,7 +259,6 @@ struct GroupPushRingTests {
   @Test(
     "a refused ring ends unrung, and says that the call ended only when its end was read",
     arguments: [
-      Refusal(testDescription: "a muted chat", muted: true, lines: ["end true remoteEnded"]),
       Refusal(testDescription: "no start", startAt: nil, lines: ["end true remoteEnded"]),
       Refusal(
         testDescription: "answered, no start", answered: true, startAt: nil,
@@ -319,15 +331,65 @@ struct GroupPushRingTests {
     #expect(declined.all.isEmpty)
   }
 
-  @Test("a muted chat is refused before the start is waited for")
-  func mutedIsRefusedFirst() async {
+  /// Why a ring is not for this phone to take.
+  enum NotTaken: CaseIterable { case muted, claimed, notOurs }
+
+  @Test(
+    "a ring of a muted chat, of a claimed call or to another DID takes nothing over, closes its id",
+    arguments: NotTaken.allCases)
+  func closesItsOwnID(why: NotTaken) async {
     let record = Record()
+    let claims = GroupRingClaims()
+    if why == .claimed { _ = claims.claim(Self.callId) }
     let push = ring(
-      muted: true, record: record, onWait: { _ in record.add("waited") })
+      muted: why == .muted, record: record, claims: claims,
+      ourDid: why == .notOurs ? "did:peer:2.EzOther" : "did:peer:2.EzUs")
 
     await push.received(delivery)
 
-    #expect(record.all == ["end true remoteEnded"])
+    #expect(record.all.isEmpty)
+    #expect(record.read.withLock { $0 } == ["a0a1a2a3a4a5a6a7"])
+    #expect(claims.isClaimed(Self.callId) == (why == .claimed))
+  }
+
+  @Test("a ring read while an older one of the group is taken waits its turn, and rings")
+  func takenInTurn() async {
+    let record = Record()
+    let older = delivery(from: Self.member, callId: "other")
+    let newerID = "b0b1b2b3b4b5b6b7"
+    let newer = delivery(from: Self.member, ringID: newerID)
+    let second = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    // The answered ring is the newer one's: the older call is over
+    let push = ring(
+      record: record, holds: [newerID],
+      onTake: { push, id in
+        guard id != newerID else { return }
+        second.withLock { $0 = Task { await push.received(newer) } }
+        // Until the newer ring waits behind this one, or was turned away
+        while await !push.isTakeQueued, !record.read.withLock({ $0.contains(newerID) }) {
+          await Task.yield()
+        }
+      })
+
+    await push.received(older)
+    await second.withLock { $0 }?.value
+
+    #expect(record.all == ["ring true", "clear"])
+    #expect(record.read.withLock { $0 }.isEmpty)
+    await push.systemEvent(.end(Self.uuid))
+  }
+
+  @Test("a declined ring read while another waits for its start still claims its call")
+  func declinedBesideARing() async {
+    let claims = GroupRingClaims()
+    let other = delivery(from: Self.member, callId: "other", ringID: "b0b1b2b3b4b5b6b7")
+    let push = ring(
+      record: Record(), claims: claims, isDeclined: true, onWait: { await $0.received(other) })
+
+    await push.received(delivery)
+
+    #expect(claims.isClaimed("other"))
+    await push.systemEvent(.end(Self.uuid))
   }
 
   @Test("a ring answered behind the PIN is handed over as the group call once the start is read")

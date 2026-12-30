@@ -17,8 +17,10 @@ extension WebSocketManager {
     let generation = generation ?? stateLock.withLock { $0.connectionGeneration }
     let lane = MediatorEnvelope.lane(frame)
     let charge = inboundBudget.charge(chars: frame.utf16.count)
-    if let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
-      let call = InboundFrame(text: frame, generation: generation, charge: charge, callAgeMs: age)
+    if let lane = MediatorEnvelope.callLane(frame, missingAgeMs: CallConstants.ringTimeoutMs) {
+      let call = InboundFrame(
+        text: frame, generation: generation, charge: charge, callAgeMs: lane.ageMs,
+        callRingID: lane.ringID)
       if !enqueue(call, on: callFrames) {
         log.error("Inbound queue closed - call frame dropped")
         charge.release()
@@ -46,10 +48,10 @@ extension WebSocketManager {
     let generation = stateLock.withLock { $0.connectionGeneration }
     let charge = inboundBudget.charge(chars: frame.utf16.count)
     if origin.isMailbox,
-      let age = MediatorEnvelope.callLaneAge(frame, missingAgeMs: CallConstants.ringTimeoutMs)
+      let lane = MediatorEnvelope.callLane(frame, missingAgeMs: CallConstants.ringTimeoutMs)
     {
       let call = InboundFrame(
-        text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: age)
+        text: frame, generation: generation, charge: charge, origin: origin, callAgeMs: lane.ageMs)
       if enqueue(call, on: callFrames) { return true }
       log.error("Inbound queue closed - a mailbox call frame was dropped")
       charge.release()
@@ -659,9 +661,19 @@ extension WebSocketManager {
   static let callTypePrefix = "https://didcomm.org/navia-call/"
 
   /// Sets what receives the call lane's deliveries: the call inbox. A delivery that arrives while
-  /// none is set is ACKed and dropped, as a signal for a device that cannot take calls.
-  public func setCallHandler(_ handler: (@Sendable (CallLaneDelivery) async -> Void)?) {
+  /// none is set is ACKed and dropped, as a signal for a device that cannot take calls. `dropped`
+  /// hears of the ring whose frame is settled without reaching the handler.
+  public func setCallHandler(
+    _ handler: (@Sendable (CallLaneDelivery) async -> Void)?,
+    dropped: (@Sendable (CallLaneDrop) async -> Void)? = nil
+  ) {
     callHandler.withLock { $0 = handler }
+    callDropHandler.withLock { $0 = dropped }
+  }
+
+  private func tellDropped(_ ringID: String?, from: String? = nil, to: String? = nil) async {
+    guard let ringID, let handler = callDropHandler.withLock({ $0 }) else { return }
+    await handler(CallLaneDrop(ringID: ringID, from: from, to: to))
   }
 
   /// Decodes one call-lane frame: unpacks it on the open Navia, ACKs its delivery id at once, and
@@ -683,6 +695,8 @@ extension WebSocketManager {
       case .some(let drop):
         inboundLog.warning(drop.logLine)
         launchAck(ackTarget, generation: frame.generation, origin: frame.origin)
+        // A ring id comes on the main socket only, where this is a mailbox's signal
+        await tellDropped(frame.callRingID, from: unpacked.from, to: unpacked.to.first)
         return
       case nil:
         log.debug("Navia closed - call frame left for redelivery")
@@ -694,13 +708,14 @@ extension WebSocketManager {
       await handler(
         CallLaneDelivery(
           deliveryID: ackTarget, ageMs: frame.callAgeMs ?? CallConstants.ringTimeoutMs,
-          message: unpacked,
+          ringID: frame.callRingID, message: unpacked,
           originDid: frame.origin?.whistleDid))
     case .naviaClosed:
       log.debug("Navia closed - call frame left for redelivery")
     case .failed:
       inboundLog.warning("A call frame did not unpack - settled")
       launchAck(ackTarget, generation: frame.generation, origin: frame.origin)
+      await tellDropped(frame.callRingID)
     }
   }
 
@@ -738,21 +753,39 @@ extension WebSocketManager {
   }
 }
 
+/// A ring's frame of the main socket that is settled without reaching the call handler. It carries
+/// the id the ring's wake names, and the parties when the frame could be read.
+public struct CallLaneDrop: Sendable, Equatable {
+  public let ringID: String
+  public let from: String?
+  public let to: String?
+
+  public init(ringID: String, from: String? = nil, to: String? = nil) {
+    self.ringID = ringID
+    self.from = from
+    self.to = to
+  }
+}
+
 /// One delivery of the call lane (`docs/protocols/calls.md`, "Mediator control plane"): the message
 /// Navia unpacked, with its proven sender, and the time it sat in the mediator's queue, which the
 /// mediator measured on its own clock.
 public struct CallLaneDelivery: Sendable {
   public let deliveryID: String
   public let ageMs: Int64
+  /// The id the wake of this ring names, on a delivery of the main socket that has one.
+  public let ringID: String?
   public let message: UnpackedMessage
   /// The mailbox DID of the link the frame came on; nil for the main socket.
   public let originDid: String?
 
   public init(
-    deliveryID: String, ageMs: Int64, message: UnpackedMessage, originDid: String? = nil
+    deliveryID: String, ageMs: Int64, ringID: String? = nil, message: UnpackedMessage,
+    originDid: String? = nil
   ) {
     self.deliveryID = deliveryID
     self.ageMs = ageMs
+    self.ringID = ringID
     self.message = message
     self.originDid = originDid
   }

@@ -48,6 +48,13 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
 
   // MARK: - CallPeerResolver
 
+  /// A read that fails counts as blocked: a blocked contact's ring must stay quiet.
+  public func isBlocked(from peerDid: String, to ourDid: String) async -> Bool {
+    let peerRoot = await rootOf(peerDid)
+    let ourRoot = await rootOf(ourDid)
+    return (try? await store().isBlocked(from: peerRoot, to: ourRoot)) ?? true
+  }
+
   /// A signal arrives between two devices; the call is the conversation's, between the two roots.
   /// A call that is live goes on after either end moved the chat to a new DID: its signals keep the
   /// DIDs it started with, which no chat names any more.
@@ -107,10 +114,6 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     continuation.onTermination = { _ in task.cancel() }
     return stream
   }
-
-  public func heldMailboxAnswer() async -> Set<CallMedia>? { await controller.heldAnswerMedia() }
-
-  public func declineHeldMailboxAnswer() async { await controller.declineHeldAnswer() }
 
   public func setMailboxChatOpen(conversationID: String, open: Bool) async {
     await pinMailbox(conversationID, open)
@@ -173,13 +176,15 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     await controller.handle(.start(peer: peer, media: media), warned: warned)
   }
 
-  public func incomingNeedsMailboxWarning() async -> Bool {
-    await controller.incomingNeedsMailboxWarning()
+  public func askBeforeAnswer(callID: String?, media: Set<CallMedia>) async -> Bool {
+    await controller.askBeforeAnswer(callID: callID, media: media)
   }
 
-  public func waitingNeedsMailboxWarning() async -> Bool {
-    await controller.waitingNeedsMailboxWarning()
+  public func answerPending(callID: String) async {
+    await controller.handle(.answerPending(callID: callID))
   }
+
+  public func cancelQuestion() async { await controller.cancelQuestion() }
 
   public func confirmMailboxWarning(callID: String?) async {
     await controller.confirmMailboxWarning(callID: callID)
@@ -195,7 +200,9 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     guard state.isNonTerminal, state.peer?.conversationID == conversationID else { return }
     await controller.handle(state.phase == .ringing ? .decline : .hangUp)
   }
-  public func endAndAnswerWaiting() async { await controller.handle(.endAndAnswerWaiting) }
+  public func endAndAnswerWaiting(callID: String) async {
+    await controller.handle(.endAndAnswerWaiting(callID: callID))
+  }
   public func declineWaiting() async { await controller.handle(.declineWaiting) }
 
   public func setMuted(_ muted: Bool) async { await controller.setMuted(muted) }
@@ -257,7 +264,9 @@ enum CallAudioRoute: Equatable {
 /// What the controller needs of the app that is not a call: the PIN, the socket and the
 /// notifications.
 struct AppCallEnvironment: CallEnvironment {
-  let authenticated: @Sendable () -> AsyncStream<Bool>
+  /// `AuthenticationStateManager.observeIsUnlocked()`: a lock that still holds its close back for
+  /// a backup is a lock.
+  let unlocked: @Sendable () -> AsyncStream<Bool>
   let connect: @Sendable () async -> Void
   let routeWanted: @Sendable (Bool) async -> Void
   let missedTitle: @Sendable () -> String
@@ -271,7 +280,7 @@ struct AppCallEnvironment: CallEnvironment {
     // unlocks it as always. Waits for that, up to the ring's own timeout.
     await withTaskGroup(of: Bool.self) { group in
       group.addTask {
-        for await value in authenticated() where value { return true }
+        for await value in unlocked() where value { return true }
         return false
       }
       group.addTask {

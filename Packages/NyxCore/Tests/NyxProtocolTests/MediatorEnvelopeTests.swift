@@ -38,7 +38,28 @@ struct MediatorEnvelopeTests {
       (#"{"delivery_id":"d","json":{}}"#, nil),
     ])
   func callLaneAge(_ frame: String, _ age: Int64?) {
-    #expect(MediatorEnvelope.callLaneAge(frame, missingAgeMs: 50_000) == age)
+    #expect(MediatorEnvelope.callLane(frame, missingAgeMs: 50_000)?.ageMs == age)
+  }
+
+  @Test(
+    "a call-lane frame's ring_id is 16 lowercase hex digits, not all zero, and else absent",
+    arguments: [
+      (#""a0a1a2a3a4a5a6a7""#, String?.some("a0a1a2a3a4a5a6a7")),
+      (#""0000000000000000""#, nil),
+      (#""A0A1A2A3A4A5A6A7""#, nil),
+      (#""a0a1a2a3a4a5a6a""#, nil),
+      (#""a0a1a2a3a4a5a6a7a""#, nil),
+      (#""a0a1a2a3a4a5a6g7""#, nil),
+      ("1234567812345678", nil),
+      ("null", nil),
+    ])
+  func callLaneRingID(_ member: String, _ ringID: String?) {
+    let frame = #"{"delivery_id":"d","lane":"call","ring_id":\#(member),"json":{}}"#
+
+    let lane = MediatorEnvelope.callLane(frame, missingAgeMs: 50_000)
+
+    #expect(lane != nil)
+    #expect(lane?.ringID == ringID)
   }
 
   @Test("should read received_at from a delivery frame")

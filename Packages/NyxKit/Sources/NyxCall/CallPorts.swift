@@ -227,4 +227,6 @@ extension CallEnvironment {
 /// `to[0]` our DID in it.
 public protocol CallPeerResolver: Sendable {
   func peer(from peerDid: String, to ourDid: String) async -> CallPeer?
+  /// Whether the chat of the pair is one the person blocked.
+  func isBlocked(from peerDid: String, to ourDid: String) async -> Bool
 }

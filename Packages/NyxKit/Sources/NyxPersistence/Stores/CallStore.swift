@@ -239,6 +239,13 @@ public struct GRDBCallStore: CallStore {
 
   // MARK: - Who a call belongs to
 
+  /// Whether the `ACTIVE` `DIRECT` conversation of the pair is one the person blocked.
+  public func isBlocked(from peerDid: String, to ourDid: String) async throws -> Bool {
+    try await database.read { db in
+      try Self.chat(from: peerDid, to: ourDid, blocked: true, in: db) != nil
+    }
+  }
+
   /// The peer of an `ACTIVE` `DIRECT` conversation that is not blocked, where `peerDid` is
   /// the other participant and `ourDid` is the participant marked as ours; nil for anything else.
   /// A ring to the new DID of our own move that the contact has not been answered yet is for the
@@ -246,32 +253,38 @@ public struct GRDBCallStore: CallStore {
   /// names the new DID. The peer then carries the new DID as ours.
   public func peer(from peerDid: String, to ourDid: String) async throws -> CallPeer? {
     try await database.read { db in
-      let own = try MailboxStore.ownDidOfMove(to: ourDid, in: db) ?? ourDid
-      let rows = try ConversationRecord.fetchAll(
-        db,
-        sql: """
-          SELECT * FROM conversations \
-          WHERE type = 'DIRECT' AND status = 'ACTIVE' AND blocked = 0 \
-          AND participants LIKE '%' || ? || '%'
-          """,
-        arguments: [peerDid])
-      for row in rows where ConversationMapper.hasParticipant(row, peerDid) {
-        guard
-          ConversationMapper.currentUserIds(row.participants).contains(where: {
-            $0.utf8.elementsEqual(own.utf8)
-          })
-        else { continue }
-        let conversation = ConversationMapper.toDomainModel(
-          row, lastMessage: nil, log: NyxLog(.persistence))
-        let name =
-          try Self.nickname(row.id, in: db)
-          ?? conversation.participants.first { $0.userId == peerDid }?.displayName
-          ?? conversation.displayName
-        return CallPeer(
-          conversationID: row.id, ourDid: ourDid, peerDid: peerDid, displayName: name,
-          picture: conversation.pictureRef, isHidden: conversation.isHidden)
+      guard let row = try Self.chat(from: peerDid, to: ourDid, blocked: false, in: db) else {
+        return nil
       }
-      return nil
+      let conversation = ConversationMapper.toDomainModel(
+        row, lastMessage: nil, log: NyxLog(.persistence))
+      let name =
+        try Self.nickname(row.id, in: db)
+        ?? conversation.participants.first { $0.userId == peerDid }?.displayName
+        ?? conversation.displayName
+      return CallPeer(
+        conversationID: row.id, ourDid: ourDid, peerDid: peerDid, displayName: name,
+        picture: conversation.pictureRef, isHidden: conversation.isHidden)
+    }
+  }
+
+  private static func chat(
+    from peerDid: String, to ourDid: String, blocked: Bool, in db: Database
+  ) throws -> ConversationRecord? {
+    let own = try MailboxStore.ownDidOfMove(to: ourDid, in: db) ?? ourDid
+    let rows = try ConversationRecord.fetchAll(
+      db,
+      sql: """
+        SELECT * FROM conversations \
+        WHERE type = 'DIRECT' AND status = 'ACTIVE' AND blocked = ? \
+        AND participants LIKE '%' || ? || '%'
+        """,
+      arguments: [blocked, peerDid])
+    return rows.first { row in
+      ConversationMapper.hasParticipant(row, peerDid)
+        && ConversationMapper.currentUserIds(row.participants).contains {
+          $0.utf8.elementsEqual(own.utf8)
+        }
     }
   }
 

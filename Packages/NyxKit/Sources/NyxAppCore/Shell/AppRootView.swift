@@ -152,7 +152,7 @@ private struct AppRootContent: View {
   /// The call that is up while the app is on screen: its microphone is checked, once the IP question
   /// about it is answered.
   private var checkedCall: String? {
-    guard scenePhase == .active, !call.showsIpWarning else { return nil }
+    guard scenePhase == .active, call.state.question == nil else { return nil }
     switch call.state.phase {
     case .accepting, .connecting, .active, .reconnecting: return call.state.callID
     default: break
