@@ -22,7 +22,8 @@ public enum AppBanner: Hashable, Sendable {
 }
 
 /// What the connection strip says. While all chats go through Tor and the socket is being dialled,
-/// the strip says so itself, and offers the Tor settings once the wait has gone on for long.
+/// the strip says nothing for a short wait, then says so itself, and offers the Tor settings once
+/// the wait has gone on for long.
 public enum ConnectionStrip: Hashable, Sendable {
   case waitingForNetwork
   case connecting
@@ -33,7 +34,7 @@ public enum ConnectionStrip: Hashable, Sendable {
   /// The strip for `indicator`, or nil while it is hidden.
   init?(_ indicator: ConnectionIndicator, mainTorNotice: MainTorNotice?) {
     switch (indicator, mainTorNotice) {
-    case (.hidden, _): return nil
+    case (.hidden, _), (.connecting, .quiet?): return nil
     case (.waitingForNetwork, _): self = .waitingForNetwork
     case (.connecting, .connecting?): self = .mainTorConnecting
     case (.connecting, .bridging?): self = .mainTorBridging

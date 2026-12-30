@@ -148,9 +148,16 @@ public enum AppConstants {
     /// Nothing falls back to the clearnet meanwhile.
     public static let onionTorWait: Duration = .seconds(30)
 
-    /// How long the main account's connection may stay down over Tor before the chats say that Tor
-    /// is taking longer than usual and offer the Tor settings.
-    public static let onionStalledAfter: Duration = .seconds(60)
+    /// How much waiting for Tor the app says nothing about: a dropped connection usually comes
+    /// back within it.
+    public static let onionQuiet: Duration = .seconds(20)
+
+    /// `onionQuiet` for the first connect of a session, which includes the start of Tor.
+    public static let onionFirstQuiet: Duration = .seconds(30)
+
+    /// How much waiting for Tor, uptime paid back, before the chats say that Tor is taking longer
+    /// than usual and offer the Tor settings.
+    public static let onionStalledAfter: Duration = .seconds(90)
   }
 
   /// Where the app is updated from, for the screens that offer an update.

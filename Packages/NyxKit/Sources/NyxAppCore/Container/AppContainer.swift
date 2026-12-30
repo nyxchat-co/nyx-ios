@@ -375,9 +375,14 @@ public final class AppContainer: Sendable {
   public var observeMainTorNotice: ObserveMainTorNoticeUseCase {
     single {
       let tor = torRepository
+      let authentication = authenticationStateManager
       return ObserveMainTorNoticeUseCase(
         routes: mediatorRouteRepository, connection: webSocketRepository,
-        torRoute: { tor.route() }, clock: ContinuousClock())
+        torRoute: { tor.route() },
+        observeSessionOpen: { authentication.observeIsAuthenticated() },
+        visibility: platform.visibility, network: networkConnectivityRepository,
+        // It does not run while the phone sleeps
+        clock: SuspendingClock())
     }
   }
 

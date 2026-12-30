@@ -1,49 +1,61 @@
 import NyxFoundation
 import os
 
-/// Why the chats are not connected while all chats go through Tor: `MainTorNotice.connecting` from
-/// the moment a connection is being attempted with the route on Tor, and `.stalled` once that has
-/// lasted `AppConstants.Mediator.onionStalledAfter`. Nil on the clearnet route, once the
-/// connection is up (which ends the wait whatever its length), and while no connection is being
-/// attempted: a locked session, an app in the background and a phone with no network wait for
-/// nothing.
+/// Why the chats are not connected while all chats go through Tor: `MainTorNotice.quiet` while the
+/// wait is short, then `.connecting` or `.bridging`, and `.stalled` once it has gone on long
+/// (`MainTorWait`). Nil on the clearnet route, once the connection is up, and while no connection
+/// is being attempted: a locked session waits for nothing.
 ///
-/// One state for the whole app, kept from the first chat that asks, so the wait is timed from when
-/// the attempt began and a chat opened late is stalled at once. An attempt that is paused and
-/// starts again begins a new wait, so every unlock reads connecting first.
+/// One state for the whole app, kept from the first chat that asks, so the wait is counted from
+/// when the attempt began and a chat opened late is stalled at once. A lock forgets it, so every
+/// unlock starts quiet.
 public final class ObserveMainTorNoticeUseCase: Sendable {
   private struct State: Sendable {
     var started = false
-    var tor = false
-    var connected = false
-    var dialling = false
-    var bridging = false
-    /// Moved with every change of waiting, so a timer of an earlier wait cannot say stalled.
-    var wait: UInt64 = 0
+    var wait: MainTorWait
+    /// The clock's reading up to which `wait` has been told of the time.
+    var readAt: Duration = .zero
+    /// Moved with every change, so a timer set before it cannot speak.
+    var generation: UInt64 = 0
     var timer: Task<Void, Never>?
-
-    var waiting: Bool { tor && dialling && !connected }
-    var waitingNotice: MainTorNotice { bridging ? .bridging : .connecting }
   }
 
   private let routes: any MediatorRouteRepository
   private let connection: any WebSocketRepository
   private let torRoute: @Sendable () -> AsyncStream<TorRouteState>
+  private let observeSessionOpen: @Sendable () -> AsyncStream<Bool>
+  private let visibility: any AppVisibility
+  private let network: any NetworkConnectivityRepository
   private let clock: any Clock<Duration>
-  private let stalledAfter: Duration
-  private let state = OSAllocatedUnfairLock(initialState: State())
+  /// The time since this was made, on `clock`.
+  private let elapsed: @Sendable () -> Duration
+  private let state: OSAllocatedUnfairLock<State>
   private let notice = StateCell<MainTorNotice?>(nil)
 
+  /// `observeSessionOpen` is `AuthenticationStateManager.observeIsAuthenticated()`.
   public init(
     routes: any MediatorRouteRepository, connection: any WebSocketRepository,
     torRoute: @escaping @Sendable () -> AsyncStream<TorRouteState>,
+    observeSessionOpen: @escaping @Sendable () -> AsyncStream<Bool>,
+    visibility: any AppVisibility, network: any NetworkConnectivityRepository,
     clock: any Clock<Duration>, stalledAfter: Duration = AppConstants.Mediator.onionStalledAfter
   ) {
     self.routes = routes
     self.connection = connection
     self.torRoute = torRoute
+    self.observeSessionOpen = observeSessionOpen
+    self.visibility = visibility
+    self.network = network
     self.clock = clock
-    self.stalledAfter = stalledAfter
+    elapsed = Self.stopwatch(clock)
+    state = OSAllocatedUnfairLock(
+      initialState: State(wait: MainTorWait(stalledAfter: stalledAfter)))
+  }
+
+  private static func stopwatch<C: Clock>(_ clock: C) -> @Sendable () -> Duration
+  where C.Duration == Duration {
+    let origin = clock.now
+    return { origin.duration(to: clock.now) }
   }
 
   /// The notice now and on every change.
@@ -58,54 +70,60 @@ public final class ObserveMainTorNoticeUseCase: Sendable {
       return !state.started
     }
     guard first else { return }
-    follow(routes.torForAll()) { $0.tor = $1 }
-    follow(connection.observeIsConnected()) { $0.connected = $1 }
-    follow(connection.observeIsDialling()) { $0.dialling = $1 }
-    let route = torRoute()
-    Task { [weak self] in
-      for await value in route {
-        guard let self else { return }
-        update { $0.bridging = value.via != .direct }
-      }
-    }
+    // Taken before the current value is read, so no change between the two is missed
+    let starts = visibility.starts
+    let stops = visibility.stops
+    take(.foreground(visibility.isVisible()))
+    follow(starts) { [visibility] _ in .foreground(visibility.isVisible()) }
+    follow(stops) { [visibility] _ in .foreground(visibility.isVisible()) }
+    follow(network.observeNetworkStatus()) { .online($0 != .noConnection) }
+    follow(observeSessionOpen()) { .session(open: $0) }
+    follow(routes.torForAll()) { .tor($0) }
+    follow(connection.observeIsConnected()) { .connected($0) }
+    follow(connection.observeIsDialling()) { .dialling($0) }
+    follow(torRoute()) { .bridging($0.via != .direct) }
   }
 
-  private func follow(
-    _ values: AsyncStream<Bool>, _ apply: @escaping @Sendable (inout State, Bool) -> Void
+  private func follow<Value: Sendable>(
+    _ values: AsyncStream<Value>, _ input: @escaping @Sendable (Value) -> MainTorWait.Input
   ) {
     Task { [weak self] in
       for await value in values {
         guard let self else { return }
-        update { apply(&$0, value) }
+        take(input(value))
       }
     }
   }
 
-  /// Applies `change`, and when it moves waiting, sets the notice and restarts the stalled timer.
-  /// A change of the route alone swaps connecting and bridging without touching the timer.
-  /// The notice is set under the lock, so two changes reach it in the order they were made.
-  private func update(_ change: @Sendable (inout State) -> Void) {
+  private func take(_ input: MainTorWait.Input) {
     state.withLock { current in
-      let before = current.waiting
-      change(&current)
-      guard current.waiting != before else {
-        if current.waiting, notice.value != .stalled { notice.value = current.waitingNotice }
-        return
-      }
-      current.wait += 1
-      current.timer?.cancel()
-      guard current.waiting else {
-        current.timer = nil
-        notice.value = nil
-        return
-      }
-      notice.value = current.waitingNotice
-      let wait = current.wait
-      current.timer = Task { [weak self, clock, stalledAfter] in
-        guard (try? await clock.sleep(for: stalledAfter)) != nil, let self else { return }
-        state.withLock { current in
-          if current.wait == wait { notice.value = .stalled }
-        }
+      count(&current)
+      current.wait.take(input)
+      publish(&current)
+    }
+  }
+
+  private func count(_ current: inout State) {
+    let now = elapsed()
+    current.wait.pass(now - current.readAt)
+    current.readAt = now
+  }
+
+  /// Sets the notice, and a timer for when the waiting alone changes it. The notice is set under
+  /// the lock, so two changes reach it in the order they were made.
+  private func publish(_ current: inout State) {
+    notice.value = current.wait.notice
+    current.generation += 1
+    current.timer?.cancel()
+    current.timer = nil
+    guard let until = current.wait.untilChange else { return }
+    let generation = current.generation
+    current.timer = Task { [weak self, clock] in
+      guard (try? await clock.sleep(for: until)) != nil, let self else { return }
+      state.withLock { current in
+        guard current.generation == generation else { return }
+        count(&current)
+        publish(&current)
       }
     }
   }
