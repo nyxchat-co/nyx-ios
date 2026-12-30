@@ -658,7 +658,8 @@ public actor TorController: TorPorts {
       log.warning(
         "Route blocked: \(blocked.route), \(blocked.watch.trigger ?? "?"), \(blocked.watch.activeSeconds) s"
       )
-      if blocked.route == .none {
+      // A route that had been ready was lost, not blocked: nothing is learned from it
+      if blocked.route == .none && !blocked.watch.hasBeenReady {
         blocked.directFailed = true
         let stored = memory.read()
         let next = TorRoutePolicy.memoryAfterDirectBlocked(memory: stored, nowMs: now())

@@ -109,6 +109,31 @@ struct TorRouteWatchTests {
 
     attempt.watch.onStatus(.bootstrapping(percent: 0))
 
+    #expect(!attempt.blocked(afterSeconds: 159))
+    #expect(attempt.blocked(afterSeconds: 1))
+  }
+
+  @Test("after ready, offline for 20 s gives no verdict and for 60 s does")
+  func offlineAfterReady() {
+    let attempt = Attempt(.none)
+    attempt.watch.onStatus(.ready)
+
+    attempt.watch.onStatus(.failed(code: "offline"))
+
+    #expect(!attempt.blocked(afterSeconds: 20))
+    #expect(!attempt.blocked(afterSeconds: 39))
+    #expect(attempt.blocked(afterSeconds: 1))
+  }
+
+  @Test("after ready, a named stall takes 40 s")
+  func stallAfterReady() {
+    let attempt = Attempt(.none)
+    attempt.watch.onStatus(.ready)
+    attempt.watch.onStatus(.bootstrapping(percent: 0))
+    _ = attempt.blocked(afterSeconds: 100)
+
+    attempt.watch.onStatus(.failed(code: "offline"))
+
     #expect(!attempt.blocked(afterSeconds: 39))
     #expect(attempt.blocked(afterSeconds: 1))
   }
