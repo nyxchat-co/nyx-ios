@@ -159,6 +159,7 @@ struct StagedShareIntakeTests {
 
   init() throws {
     harness = try ContainerHarness()
+    try harness.makeDatabase()
     inbox = try #require(harness.platform.shareInbox)
     picks = harness.container.pickedFiles
     try FileManager.default.createDirectory(at: scratch.url, withIntermediateDirectories: true)

@@ -106,6 +106,7 @@ struct ScreenLockTests {
   @Test("should draw the camera locked, as the shell reads it, until a PIN and from the lock on")
   func followsTheSession() async throws {
     let harness = try ContainerHarness()
+    try harness.makeDatabase()
     let container = harness.container
     let authentication = container.authenticationStateManager
     authentication.setSetupCompletedState(true)

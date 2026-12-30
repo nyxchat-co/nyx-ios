@@ -268,6 +268,7 @@ import os
     @MainActor
     func seedsAfterThePin() async throws {
       let harness = try ContainerHarness()
+      try harness.makeDatabase()
       let container = harness.container
       container.authenticationStateManager.setSetupCompletedState(true)
       container.keyGate.load(.testKeys())
@@ -300,6 +301,7 @@ import os
     @MainActor
     func directoryDoesNotWaitForTheSession() async throws {
       let harness = try ContainerHarness()
+      try harness.makeDatabase()
       let container = harness.container
       container.authenticationStateManager.setSetupCompletedState(true)
       container.keyGate.load(.testKeys())

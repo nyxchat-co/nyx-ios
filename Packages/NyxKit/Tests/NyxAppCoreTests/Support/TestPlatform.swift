@@ -1,8 +1,10 @@
 import FeatureLock
 import Foundation
 import NyxData
+import NyxDomain
 import NyxNetwork
 import NyxOnion
+import NyxPersistence
 import NyxPush
 import NyxPushCore
 import NyxShareCore
@@ -59,6 +61,17 @@ struct ContainerHarness {
     // read is Tor, which no dial of a test may take
     _ = container.singles.value("mediatorRouteStore") { routeStore }
     Self.kept.append(container)
+  }
+
+  /// The database a finished setup left behind. A PIN opens it and never makes one, so a test that
+  /// logs in makes it first. It is the test host's one file, not one under `directory`: it may be
+  /// there from an earlier test, or not at all on a new simulator.
+  func makeDatabase() throws {
+    let gate = KeyGate()
+    defer { gate.close() }
+    gate.load(.testKeys())
+    try gate.open()
+    try NyxDatabase.open(passphraseProvider: gate).close()
   }
 }
 

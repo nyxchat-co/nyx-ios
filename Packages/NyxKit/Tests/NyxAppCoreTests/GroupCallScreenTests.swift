@@ -331,6 +331,7 @@ struct GroupCallScreenTests {
   @Test("the chat after a call waits for the PIN of an app that locked during it")
   func chatAfterTheCallWaits() async throws {
     let harness = try ContainerHarness()
+    try harness.makeDatabase()
     let manager = harness.container.authenticationStateManager
     let shell = AppShell(container: harness.container)
     shell.router.setStartDestination(Destinations.login)
@@ -395,6 +396,7 @@ struct GroupCallScreenTests {
       harness.container.authenticationStateManager.setSetupCompletedState(true)
       harness.lifecycle.foreground()
       harness.container.keyGate.load(.testKeys())
+      try harness.makeDatabase()
       try await harness.container.authenticationStateManager.onLoginSuccess()
     }
 
