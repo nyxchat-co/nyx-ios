@@ -1,4 +1,5 @@
 import NyxDomain
+import os
 
 /// An in-memory `TorRepository`. Each call is recorded in `calls`; `state()` follows `set(_:)`.
 ///
@@ -23,6 +24,8 @@ public final class FakeTorRepository: TorRepository {
 
   private let tor: StateCell<TorState>
   private let routeCell = StateCell(TorRouteState())
+  private let changes = OSAllocatedUnfairLock(
+    initialState: [AsyncStream<Void>.Continuation]())
   private let recorded = FakeState<Call, Stubs>(Stubs())
 
   public init(state: TorState = .off) {
@@ -42,6 +45,20 @@ public final class FakeTorRepository: TorRepository {
   public func state() -> AsyncStream<TorState> { tor.observe() }
 
   public func route() -> AsyncStream<TorRouteState> { routeCell.observe() }
+
+  public func networkChanges() -> AsyncStream<Void> {
+    let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+    changes.withLock { $0.append(continuation) }
+    return stream
+  }
+
+  /// How many read `networkChanges()`.
+  public var networkReaders: Int { changes.withLock { $0.count } }
+
+  /// The default network is another one now.
+  public func changeNetwork() {
+    for reader in changes.withLock({ $0 }) { reader.yield() }
+  }
 
   public func bridges() throws -> TorBridgeConfig {
     try recorded.read(\.bridges)()

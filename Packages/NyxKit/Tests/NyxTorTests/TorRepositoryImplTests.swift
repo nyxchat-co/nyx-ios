@@ -3,6 +3,7 @@ import NyxDomain
 import NyxFixtures
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxTor
 
@@ -63,6 +64,25 @@ final class TorRepositoryImplTests: @unchecked Sendable {
   func offlineWithTheNetworkUpIsBlocked() {
     #expect(
       TorRepositoryImpl.state(of: .failed(code: "offline"), offline: false) == .failed(.blocked))
+  }
+
+  @Test("another network is told to whoever asks, and the network going away is not")
+  func networkChanges() async {
+    let network = FakeTorNetwork()
+    let controller = TorController(
+      engine: engine, transports: transports, directories: .under(folder.url),
+      onionHosts: OnionFixtures.hosts, portProbe: FakePortProbe(), network: network)
+    let repository = TorRepositoryImpl(
+      controller: controller, store: TorBridgeStore(preferences: preferences))
+    let seen = OSAllocatedUnfairLock(initialState: 0)
+    let stream = repository.networkChanges()
+    let reading = Task { for await _ in stream { seen.withLock { $0 += 1 } } }
+    defer { reading.cancel() }
+
+    network.set(online: false)
+    network.change()
+
+    #expect(await waitUntil { seen.withLock { $0 } == 1 })
   }
 
   @Test("the stream follows the client from off through bootstrapping to ready and a failure")

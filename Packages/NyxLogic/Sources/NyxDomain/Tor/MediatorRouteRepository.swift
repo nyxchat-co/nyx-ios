@@ -35,4 +35,12 @@ public protocol MediatorRouteRepository: Sendable {
   ///   build (it cannot go up) and for a lowering that could not be written; a raise that could
   ///   not be written holds for this run of the app all the same, and a restart would not keep it.
   func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool
+
+  /// The level the person left through the offer of Standard, while the level is still Standard,
+  /// or nil. Reads the encrypted preferences: ask only past the PIN.
+  func returnLevel() -> PrivacyLevel?
+
+  /// Remembers that the person came to Standard from `level` through the offer. Any later change
+  /// of the level forgets it.
+  func rememberReturnLevel(_ level: PrivacyLevel)
 }

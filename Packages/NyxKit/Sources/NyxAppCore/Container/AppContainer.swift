@@ -386,6 +386,45 @@ public final class AppContainer: Sendable {
     }
   }
 
+  /// The offer of Standard after a long wait for Tor, one state for the whole app.
+  public var observeStandardOffer: ObserveStandardOfferUseCase {
+    single {
+      let authentication = authenticationStateManager
+      return ObserveStandardOfferUseCase(
+        routes: mediatorRouteRepository, connection: webSocketRepository, tor: torRepository,
+        observeSessionOpen: { authentication.observeIsUnlocked() },
+        visibility: platform.visibility, network: networkConnectivityRepository,
+        // Asked only as an offer is made, so past the PIN
+        isMainDevice: { [unowned self] in
+          (try? await session().deviceDirectory.isMain()) ?? false
+        },
+        // As the strip's: it does not run while the phone sleeps
+        clock: SuspendingClock())
+    }
+  }
+
+  /// Whether the chat list shows the way back from Standard.
+  public var observeStandardReturn: ObserveStandardReturnUseCase {
+    single {
+      let authentication = authenticationStateManager
+      return ObserveStandardReturnUseCase(
+        routes: mediatorRouteRepository, tor: torRepository,
+        observeSessionOpen: { authentication.observeIsUnlocked() },
+        visibility: platform.visibility)
+    }
+  }
+
+  public var switchToStandard: SwitchToStandardUseCase {
+    SwitchToStandardUseCase(
+      routes: mediatorRouteRepository, setPrivacyLevel: setPrivacyLevel, session: appLockObserver,
+      observeStandardReturn: observeStandardReturn)
+  }
+
+  public var returnFromStandard: ReturnFromStandardUseCase {
+    ReturnFromStandardUseCase(
+      routes: mediatorRouteRepository, setPrivacyLevel: setPrivacyLevel, session: appLockObserver)
+  }
+
   // MARK: - App-wide services
 
   /// The `delivered` receipts the handlers owe, sent in batches behind the next frame to their

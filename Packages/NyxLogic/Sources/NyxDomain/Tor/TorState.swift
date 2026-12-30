@@ -50,7 +50,8 @@ public enum TorVia: Sendable, Hashable {
 
 /// The route of the Tor client: nyx-android's `TorRouteState`. `via` is the transport that runs, or
 /// `direct` while nothing runs; `offline` is true while the phone has no network; `unreachable` is
-/// true while every route has failed and Nyx keeps trying.
+/// true after a full round of routes has failed, the network there throughout, while
+/// Nyx keeps trying.
 public struct TorRouteState: Sendable, Hashable {
   public let via: TorVia
   public let offline: Bool

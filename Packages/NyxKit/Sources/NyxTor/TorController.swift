@@ -157,6 +157,19 @@ public actor TorController: TorPorts {
 
   public nonisolated func routeUpdates() -> AsyncStream<TorRoute> { routeHub.updates() }
 
+  /// Yields each time the default network is now another one, while it is read. It starts
+  /// watching the network, and no client.
+  public nonisolated func networkChanges() -> AsyncStream<Void> {
+    let events = network.events()
+    return AsyncStream { continuation in
+      let forwarding = Task {
+        for await event in events where event == .changed { continuation.yield() }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in forwarding.cancel() }
+    }
+  }
+
   /// Starts the client for the choice `choice` reads, or does nothing when it already runs and its
   /// transports and open ports still answer: the route of a running client is never touched by a
   /// start. A running client whose transport has failed or whose open port refuses a connection is
@@ -326,10 +339,11 @@ public actor TorController: TorPorts {
     var patience: Int
     var directFailed: Bool
     var unreachable: Bool
+    var interrupted: Bool
 
     init(
       choice: TorBridgeChoice, ladder: [TorBridgeSetting], rung: Int = 0, patience: Int = 1,
-      directFailed: Bool = false, unreachable: Bool = false
+      directFailed: Bool = false, unreachable: Bool = false, interrupted: Bool = false
     ) {
       self.choice = choice
       self.ladder = ladder
@@ -337,6 +351,7 @@ public actor TorController: TorPorts {
       self.patience = patience
       self.directFailed = directFailed
       self.unreachable = unreachable
+      self.interrupted = interrupted
     }
 
     /// The session as it runs, to start it again on the same route.
@@ -344,7 +359,7 @@ public actor TorController: TorPorts {
       self.init(
         choice: session.choice, ladder: session.ladder, rung: session.rung,
         patience: session.watch.patience, directFailed: session.directFailed,
-        unreachable: session.unreachable)
+        unreachable: session.unreachable, interrupted: session.interrupted)
     }
 
     var route: TorBridgeSetting { ladder[rung] }
@@ -385,6 +400,7 @@ public actor TorController: TorPorts {
     var kept = running
     kept.choice = choice
     kept.unreachable = false
+    kept.interrupted = false
     kept.watch.patience = 1
     kept.ladder = [running.route] + ladder(choice, .start).filter { $0 != running.route }
     kept.rung = 0
@@ -597,6 +613,9 @@ public actor TorController: TorPorts {
     if isOnline && !online {
       current.watch.onOnline()
       session = current
+    } else if !isOnline && current.rung > 0 {
+      current.interrupted = true
+      session = current
     }
     online = isOnline
     publishRoute()
@@ -675,7 +694,10 @@ public actor TorController: TorPorts {
         plan.ladder = ladder(blocked.choice, .round)
         plan.rung = 0
         plan.patience = min(2 * blocked.watch.patience, TorRouteWatch.patienceMax)
-        plan.unreachable = true
+        // A round that lost the network after a route had been judged says nothing of them all
+        // together
+        plan.unreachable = blocked.unreachable || !blocked.interrupted
+        plan.interrupted = false
         plan.directFailed = false
       }
       try await relaunch(plan, needsHold: true)
@@ -818,6 +840,8 @@ public actor TorController: TorPorts {
     var watch: TorRouteWatch
     var directFailed: Bool
     var unreachable: Bool
+    /// The phone lost its network after a route of this round had been judged.
+    var interrupted: Bool
     /// The transports the session started, by name.
     let transports: [String]
     let transportsRun: Bool
@@ -838,6 +862,7 @@ public actor TorController: TorPorts {
       watch = TorRouteWatch(route: plan.route, patience: plan.patience)
       directFailed = plan.directFailed
       unreachable = plan.unreachable
+      interrupted = plan.interrupted
       self.transports = transports
       self.transportsRun = transportsRun
     }
@@ -853,7 +878,7 @@ public struct TorRoute: Sendable, Equatable {
   /// The phone has no default network.
   public let offline: Bool
 
-  /// Every route has failed, and Nyx keeps trying.
+  /// A full round of routes has failed, the network there throughout, and Nyx keeps trying.
   public let unreachable: Bool
 
   public init(

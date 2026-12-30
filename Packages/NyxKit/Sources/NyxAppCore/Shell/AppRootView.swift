@@ -185,6 +185,15 @@ private struct AppRootContent: View {
     return showsGroupCall ? CallDisplay(groupCall.state) : CallDisplay()
   }
 
+  /// The offer of Standard to show: past onboarding and the PIN, so the sheet goes with the lock,
+  /// and never over a gate that blocks the app.
+  private var standardOffer: StandardOffer? {
+    guard shell.router.isPastOnboarding, shell.isAuthenticated, !shell.superseded.isSuperseded,
+      !shell.updateRequired.showsFullScreen
+    else { return nil }
+    return shell.standardOffer.offer
+  }
+
   var body: some View {
     let blurred = AppRootView.blurred(
       warning: shell.securityWarning.warningToShow, askingAbout: groupRing.ipWarningCallId)
@@ -221,7 +230,15 @@ private struct AppRootContent: View {
     }
     // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
     // dims it.
-    .modalBlur(blurred == .app)
+    .modalBlur(blurred == .app || standardOffer != nil)
+    .overlay {
+      if let offer = standardOffer {
+        StandardOfferSheet(
+          offer: offer, onKeepWaiting: shell.standardOffer.onKeepWaiting,
+          onSwitch: shell.standardOffer.onSwitchToStandard,
+          onOpenSettings: shell.standardOffer.onOpenSettings)
+      }
+    }
     .overlay {
       if let warning = shell.securityWarning.warningToShow,
         let finding = shell.securityWarning.pendingFindings.first
@@ -305,6 +322,8 @@ private struct AppRootContent: View {
       }
     }
     .task { await shell.banner.collectStatus() }
+    .task { await shell.standardOffer.observe() }
+    .task { await shell.standardReturn.observe() }
     .task { await shell.superseded.observe() }
     .task { await shell.updateRequired.observe() }
     .onAppear {

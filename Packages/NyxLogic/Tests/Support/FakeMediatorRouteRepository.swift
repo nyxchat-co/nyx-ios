@@ -44,6 +44,25 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
   /// Makes a raise take effect but answer that it was not stored.
   public func raiseUnstored(_ unstored: Bool) { state.withLock { $0.raiseUnstored = unstored } }
 
+  private let left = OSAllocatedUnfairLock(
+    initialState: (level: PrivacyLevel?.none, reads: 0))
+
+  /// The level stored as left through the offer of Standard, whatever the level is now.
+  public var storedReturnLevel: PrivacyLevel? { left.withLock { $0.level } }
+
+  /// How often the stored level was asked for.
+  public var returnReads: Int { left.withLock { $0.reads } }
+
+  public func returnLevel() -> PrivacyLevel? {
+    let stored = left.withLock { state in
+      state.reads += 1
+      return state.level
+    }
+    return choice.value == .standard ? stored : nil
+  }
+
+  public func rememberReturnLevel(_ level: PrivacyLevel) { left.withLock { $0.level = level } }
+
   public var privacyLevel: PrivacyLevel { choice.value }
 
   public var isTorForAll: Bool { choice.value.torForAll }
@@ -69,6 +88,8 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     let raising = level > choice.value
     if !raising, lowerFails { return false }
     if raising, raiseFails { return false }
+    // As the real store: a level that moves forgets the way back
+    if level != choice.value { left.withLock { $0.level = nil } }
     choice.value = level
     return !(raising && raiseUnstored)
   }

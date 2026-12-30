@@ -166,6 +166,16 @@ public enum AppConstants {
     /// How much waiting for Tor, uptime paid back, before the chats say that Tor is taking longer
     /// than usual and offer the Tor settings.
     public static let onionStalledAfter: Duration = .seconds(90)
+
+    /// How long the main socket over Tor may be waited for, since it last authenticated, before the
+    /// Standard level is offered: `onionOfferAfterFailedRound` once a full round of routes has
+    /// failed, `onionOfferAfter` otherwise. Counted apart from the waiting above, which stops at
+    /// `onionStalledAfter`.
+    public static let onionOfferAfterFailedRound: Duration = .seconds(180)
+    public static let onionOfferAfter: Duration = .seconds(300)
+
+    /// How long after the chat list last showed the way back from Standard it shows it again.
+    public static let standardReturnAgain: Duration = .seconds(24 * 60 * 60)
   }
 
   /// Where the app is updated from, for the screens that offer an update.

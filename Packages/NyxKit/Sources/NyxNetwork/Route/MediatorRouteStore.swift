@@ -39,6 +39,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// The preferences key of the level.
   public static let keyPrivacyLevel = "privacy_level"
 
+  /// The preferences key of the level left through the offer of Standard and when, as
+  /// `tor:1700000000000`; empty once a change of the level forgot it.
+  public static let keyReturnLevel = "privacy_level_return"
+
   /// The preferences key of the mark that the onion route accepted this account.
   public static let keyOnionEstablished = "main_onion_established"
 
@@ -173,6 +177,8 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   @discardableResult
   public func setLevel(_ new: PrivacyLevel) -> Bool {
     let raising = new > level.value
+    // A level that moves ends the way back an offer of Standard left
+    if new != level.value { forgetReturnLevel() }
     if raising {
       state.withLock {
         $0.resolved = true
@@ -201,6 +207,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   @discardableResult
   public func chooseInitialLevel(_ new: PrivacyLevel) -> Bool {
     guard write(Self.keyPrivacyLevel, new.rawValue) else { return false }
+    forgetReturnLevel()
     state.withLock {
       $0.resolved = true
       $0.chosen = true
@@ -208,6 +215,31 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     }
     publish(new)
     return true
+  }
+
+  /// The level the person left through the offer of Standard, while the level is still Standard;
+  /// nil when there is none or it cannot be read. Read from the preferences at every call and never
+  /// when the store is made, so only what runs past the PIN reads it.
+  public func returnLevel() -> PrivacyLevel? {
+    guard level.value == .standard else { return nil }
+    do {
+      guard let stored = try preferences.getString(Self.keyReturnLevel),
+        let name = stored.split(separator: ":").first,
+        let left = PrivacyLevel(rawValue: String(name)), left.torForAll
+      else { return nil }
+      return left
+    } catch {
+      log.warning("The level to go back to cannot be read (\(errorTypeName(error)))")
+      return nil
+    }
+  }
+
+  /// Stores, under one key, the level the person left through the offer of Standard and when
+  /// (`atMs`). The next change of the level forgets it.
+  public func rememberReturnLevel(
+    _ left: PrivacyLevel, atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+  ) {
+    write(Self.keyReturnLevel, "\(left.rawValue):\(atMs)")
   }
 
   /// Records that the mediator accepted (or, with `false`, asked again for the dearer proof of) an
@@ -246,6 +278,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
         established: false, stored: false, resolved: true, chosen: false)
     }
     publish(.maximum)
+  }
+
+  private func forgetReturnLevel() {
+    write(Self.keyReturnLevel, "")
   }
 
   /// Reads the choice again while it is not known.
