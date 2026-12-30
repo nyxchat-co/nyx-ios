@@ -102,25 +102,35 @@ public struct SyncStore: Sendable {
     }
   }
 
-  /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was.
-  public func raiseRev(_ key: String, to rev: Int64) async throws -> Bool {
-    try await database.write { db in
+  /// How far past this device's clock a revision may be, 366 days. A revision is its writer's
+  /// clock, or one above the one it held, so a device with a badly set clock still syncs, and a
+  /// value beyond this is no clock's.
+  public static let maxRevAhead: Int64 = 366 * 24 * 60 * 60 * 1_000
+
+  /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was. One
+  /// more than `maxRevAhead` past `now` is not taken, and a stored one that far is written over.
+  public func raiseRev(_ key: String, to rev: Int64, now: Int64) async throws -> Bool {
+    let ceiling = now + Self.maxRevAhead
+    if rev > ceiling { return false }
+    return try await database.write { db in
       let stored = try Int64.fetchOne(
         db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
-      if let stored, stored >= rev { return false }
+      if let stored, stored >= rev, stored <= ceiling { return false }
       try SyncRevRecord(key: key, rev: rev).insert(db, onConflict: .replace)
       return true
     }
   }
 
   /// The next revision to write under `key` at `now`: above the stored one and never behind the
-  /// clock, so a later change on any device outranks an earlier one made elsewhere.
+  /// clock, so a later change on any device outranks an earlier one made elsewhere. A stored one
+  /// more than `maxRevAhead` past `now` counts for nothing.
   public func nextRev(_ key: String, now: Int64) async throws -> Int64 {
-    try await database.write { db in
+    let ceiling = now + Self.maxRevAhead
+    return try await database.write { db in
       let stored =
         try Int64.fetchOne(
           db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key]) ?? 0
-      let next = max(stored + 1, now)
+      let next = stored > ceiling ? now : max(stored + 1, now)
       try SyncRevRecord(key: key, rev: next).insert(db, onConflict: .replace)
       return next
     }

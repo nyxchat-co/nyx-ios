@@ -99,7 +99,7 @@ public struct SyncEffects: Sendable {
 ///   through the handlers as if it had arrived, and they dedupe it on (root, id).
 /// - `read` marks the chat read up to `until`; a lifetime that starts at read starts there.
 /// - `conv` and `settings` carry the state with a `rev`; the highest `rev` seen wins, and one that
-///   is not higher changes nothing.
+///   is not higher changes nothing, nor does one `SyncStore.maxRevAhead` past this device's clock.
 /// - `local-delete` removes the messages here only.
 /// - what linking owns goes to `SyncEffects.linking`.
 ///
@@ -457,7 +457,7 @@ public final class SyncApplier: SyncFramesRepository {
   private func applyConv(_ state: SyncConversationState) async throws {
     let conv = try await localChat(state.conv)
     guard let before = try await conversations.getConversationById(conv),
-      try await store.raiseRev("conv:\(conv)", to: state.rev)
+      try await store.raiseRev("conv:\(conv)", to: state.rev, now: clock.currentTimeMillis)
     else { return }
     let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
     let ids = [conv]
@@ -482,7 +482,8 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   private func applySettings(_ state: SyncSettingsState) async throws {
-    guard try await store.raiseRev("settings", to: state.rev) else { return }
+    let now = clock.currentTimeMillis
+    guard try await store.raiseRev("settings", to: state.rev, now: now) else { return }
     var raised: PrivacyLevel?
     if let named = state.level.flatMap(PrivacyLevel.init(backupName:)),
       named > (await effects.currentLevel())
