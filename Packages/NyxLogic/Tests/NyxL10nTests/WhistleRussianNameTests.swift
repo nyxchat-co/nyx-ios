@@ -6,7 +6,7 @@ import Testing
 /// title with that word cannot be told apart from it, and the English «Whistle» is not left in a
 /// sentence. nyx-android's `WhistleRussianNameTest`, with the iOS-only texts beside its own.
 struct WhistleRussianNameTests {
-  @Test("the Whistles tab, its title and its empty and failed states have their own word")
+  @Test("the Whistles tab, its title and states, and the keyboard note, have their own word")
   func ownWord() throws {
     let catalog = try Catalog.localizable()
 
@@ -18,6 +18,8 @@ struct WhistleRussianNameTests {
     #expect(russian("content_desc_no_whistles") == "Нет обращений")
     #expect(russian("whistles_load_failed_title") == "Не удалось загрузить обращения")
     #expect(russian("error_whistles_load_failed") == "Не удалось загрузить обращения.")
+    let keyboard = try #require(russian("settings_privacy_incognito_keyboard_description"))
+    #expect(keyboard.hasSuffix("В обращениях так всегда."))
   }
 
   @Test("no Russian text leaves the English name in")
