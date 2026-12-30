@@ -100,6 +100,7 @@ Run before every pull request, with Navia fetched:
 
 ```sh
 xcrun swift-format lint --recursive --strict App Packages NotificationService NyxUITests ShareExtension
+ast-grep test --skip-snapshot-tests && ast-grep scan --error=unused-suppression
 scripts/test-host.sh
 xcodebuild build -project Nyx.xcodeproj -scheme Nyx -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGN_IDENTITY=- -quiet
 # plus the two Release builds above
@@ -114,6 +115,9 @@ scripts/fixtures/backup/generate.sh --check --android ../nyx-android
 python3 scripts/parity/audit.py --check --android ../nyx-android
 python3 -m unittest discover -s scripts/parity
 ```
+
+The rules `ast-grep` checks are in `scripts/ast-grep/rules`, each with its test in `scripts/ast-grep/tests`. A file that may break
+one is in the `ignores` of that rule, a single line has `// ast-grep-ignore: <rule>` above it.
 
 To format in place: `xcrun swift-format format --in-place --recursive App Packages NotificationService NyxUITests ShareExtension`.
 The root `.swift-format` forbids force unwraps and force tries; the `.swift-format` in each test directory

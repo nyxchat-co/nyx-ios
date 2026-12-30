@@ -1,0 +1,22 @@
+id: connection-owner
+valid:
+  - "let session: URLSession"
+  - "let session = PinnedSession(host: host)"
+  - "let configuration = URLSessionConfiguration.ephemeral"
+  - "let center: AudioCenter = .shared"
+  - "func load(center: AudioCenter = .shared) {}"
+  - "func load(session: URLSession, center: AudioCenter = .shared) {}"
+invalid:
+  - "let session = URLSession(configuration: .default)"
+  - "let (data, _) = try await URLSession.shared.data(from: url)"
+  - "let session = URLSession.init(configuration: .default)"
+  - "let session = Foundation.URLSession(configuration: .default)"
+  - "let session = Foundation.URLSession.shared"
+  - "let session: URLSession = .shared"
+  - "let session: URLSession = .init(configuration: .default)"
+  - "let route = PayRoute(session: .shared, host: host)"
+  - "struct Route { init(session: URLSession = .shared) {} }"
+  - "func load(host: String, session: URLSession = .shared) {}"
+  - "let connection = NWConnection(host: host, port: port, using: .tcp)"
+  - "let connection = NWConnection.init(host: host, port: port, using: .tcp)"
+  - "let connection = Network.NWConnection(host: host, port: port, using: .tcp)"

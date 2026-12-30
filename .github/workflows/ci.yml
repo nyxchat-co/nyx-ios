@@ -34,6 +34,23 @@ jobs:
         if: github.event_name == 'pull_request'
         run: scripts/ci-hygiene.sh messages "origin/${{ github.base_ref }}" "${{ github.event.pull_request.head.sha }}"
 
+      - name: Code rules
+        env:
+          AST_GREP_VERSION: 0.51.4
+        run: |
+          case "$(uname -m)" in
+            aarch64) sha256=f69f77886e2facaf1ef953566f2dc50cbdc8a6ee0f491d77bbb213443fc7113b ;;
+            x86_64) sha256=d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1 ;;
+          esac
+          mkdir "$RUNNER_TEMP/ast-grep" && cd "$RUNNER_TEMP/ast-grep"
+          curl -fsSL --retry 3 -o ast-grep.zip \
+            "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-$(uname -m)-unknown-linux-gnu.zip"
+          echo "${sha256}  ast-grep.zip" | sha256sum -c -
+          unzip -q ast-grep.zip ast-grep
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/ast-grep/ast-grep" test --skip-snapshot-tests
+          "$RUNNER_TEMP/ast-grep/ast-grep" scan --format github --error=unused-suppression
+
       - name: Secret scan
         env:
           GITLEAKS_VERSION: 8.30.1

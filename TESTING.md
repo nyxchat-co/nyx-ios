@@ -29,8 +29,8 @@ so no two bundles share a Keychain, a container or a defaults domain. Tests ther
 
 Xcode Cloud runs `xcodebuild test -scheme Nyx` on every pull request to main (workflow "Tests"). Its test machine has no
 checkout, only the committed `ci_scripts`, so `ci_pre_xcodebuild.sh` downloads the commit to the same path for the tests that
-read it through `#filePath`; for a pull request that is its merge into main. GitHub Actions runs the hygiene checks and the
-formatter. No pull request runs the macOS build of NyxCore and NyxLogic or their `#if os(macOS)` tests, such as the one that
+read it through `#filePath`; for a pull request that is its merge into main. GitHub Actions runs the hygiene checks, the
+code rules and the formatter. No pull request runs the macOS build of NyxCore and NyxLogic or their `#if os(macOS)` tests, such as the one that
 keeps log lines private: run `scripts/test-host.sh` after a change there.
 
 ## What the tests look like

@@ -1,0 +1,44 @@
+id: connection-owner
+language: swift
+severity: error
+message: A URLSession or NWConnection is made only in the files that pin its host, gate it or keep it on the local network
+note: |
+  A default session follows redirects and goes around the pinned host and Tor. Take one of the clients that exist. A new
+  owner is added to `ignores` here once its route and redirects have been reviewed.
+rule:
+  any:
+    - pattern: URLSession($$$)
+    - pattern: URLSession.shared
+    - pattern: URLSession.init($$$)
+    - pattern: $MODULE.URLSession($$$)
+    - pattern: $MODULE.URLSession.shared
+    - pattern: NWConnection($$$)
+    - pattern: NWConnection.init($$$)
+    - pattern: $MODULE.NWConnection($$$)
+    # `session: .shared` as an argument
+    - kind: value_argument
+      regex: '^\w*[sS]ession\s*:\s*\.shared$'
+    # `let session: URLSession = .shared`, or `.init(…)`
+    - kind: property_declaration
+      regex: ':\s*URLSession\??\s*=\s*\.(shared|init)\b'
+    # `init(session: URLSession = .shared)`
+    - kind: prefix_expression
+      regex: '^\.(shared|init)\b'
+      follows:
+        stopBy: neighbor
+        pattern: "="
+        follows:
+          stopBy: neighbor
+          kind: parameter
+          regex: 'URLSession\??$'
+ignores:
+  - Packages/*/Tests/**
+  - NyxAppTests/**
+  - NyxUITests/**
+  - Packages/Vendor/**
+  - Packages/NyxKit/Sources/NyxAttachments/HTTP/BlobHttpClientFactory.swift
+  - Packages/NyxKit/Sources/NyxData/LinkPreview/NetworkLinkTransport.swift
+  - Packages/NyxKit/Sources/NyxDeviceTransfer/LocalNetworkAccess.swift
+  - Packages/NyxKit/Sources/NyxDeviceTransfer/TransferConnection.swift
+  - Packages/NyxKit/Sources/NyxNetwork/Transport/PinnedSession.swift
+  - Packages/NyxKit/Sources/NyxTor/TorHttp.swift
