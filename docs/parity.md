@@ -4636,9 +4636,10 @@ Each entry: what Android does, what iOS does instead, and why.
   long as APNs is out of reach, so a fetch waits at most 10 s (`APNsTokenClient.tokenWait`, the
   control client's reply wait) and then fails as `APNsTokenError.timedOut`, which leaves the
   registration owed as any failed attempt does. A fetch holds `PushTokens`' lock, which the
-  switch's clean-up and the logout's token deletion wait for. The logout also waits at most 20 s
-  for the token's deletion (`PushRegistrar.logoutTokenWait`) and leaves it owed past that, where
-  Android waits for Firebase without a limit of its own.
+  switch's clean-up and the logout's token deletion wait for. The logout waits at most 20 s for
+  the network in all (`PushRegistrar.logoutUnregisterWait`, Android's unregister wait): the
+  token's deletion gets what the unregister left of it and is left owed past that, where Android
+  waits for Firebase without a limit of its own.
 - **Availability.** Android needs a Firebase configuration and a usable Google Play services and
   shows the switch as unavailable without them. APNs is part of iOS and the app is signed with
   `aps-environment`, so `BackgroundDeliveryAvailability()` is always available; a device that
