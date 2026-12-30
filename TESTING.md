@@ -16,7 +16,7 @@ the host. A test that changes the shared localizer or the language default wraps
 ## Simulator
 
 `xcodebuild test -scheme Nyx` runs every test target of NyxCore, NyxLogic, NyxKit and NaviaBindings, including what
-the host loop runs. These modules stay iOS-only: `NyxDesignSystem` and the features, `NyxSecurity`,
+the host loop runs, except the few tests under `#if os(macOS)`. These modules stay iOS-only: `NyxDesignSystem` and the features, `NyxSecurity`,
 `NyxPersistence`, `NyxNavia` and everything built on it, and `NyxAppCore`.
 
 `scripts/test-affected.sh` runs the bundles that depend on what changed since `origin/main` (plus the host tests
@@ -29,7 +29,9 @@ so no two bundles share a Keychain, a container or a defaults domain. Tests ther
 
 Xcode Cloud runs `xcodebuild test -scheme Nyx` on every pull request to main (workflow "Tests"). Its test machine has no
 checkout, only the committed `ci_scripts`, so `ci_pre_xcodebuild.sh` downloads the commit to the same path for the tests that
-read it through `#filePath`. GitHub Actions runs the hygiene checks and the formatter.
+read it through `#filePath`; for a pull request that is its merge into main. GitHub Actions runs the hygiene checks and the
+formatter. No pull request runs the macOS build of NyxCore and NyxLogic or their `#if os(macOS)` tests, such as the one that
+keeps log lines private: run `scripts/test-host.sh` after a change there.
 
 ## What the tests look like
 

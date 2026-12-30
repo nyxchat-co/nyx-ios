@@ -65,8 +65,13 @@ struct ContainerHarness {
 
   /// The database a finished setup left behind. A PIN opens it and never makes one, so a test that
   /// logs in makes it first. It is the test host's one file, not one under `directory`: it may be
-  /// there from an earlier test, or not at all on a new simulator.
+  /// there from an earlier run, or not at all on a new simulator. Made once in a process: a second
+  /// open could meet a login of another suite on the same file.
   func makeDatabase() throws {
+    try Self.database.get()
+  }
+
+  private static let database = Result {
     let gate = KeyGate()
     defer { gate.close() }
     gate.load(.testKeys())

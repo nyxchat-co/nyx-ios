@@ -7,6 +7,10 @@ set -euo pipefail
 
 CI_PRIMARY_REPOSITORY_PATH=$(cd "$(dirname "$0")/.." && pwd)
 export CI_PRIMARY_REPOSITORY_PATH
-curl -fsSL --retry 3 "https://codeload.github.com/nyxchat-co/nyx-ios/tar.gz/${CI_PULL_REQUEST_SOURCE_COMMIT:-$CI_COMMIT}" |
+# The tests of a pull request are built from its merge into the target branch, so the sources are that merge too
+ref=${CI_PULL_REQUEST_NUMBER:+refs/pull/$CI_PULL_REQUEST_NUMBER/merge}
+ref=${ref:-$CI_COMMIT}
+echo "Sources: $ref (CI_COMMIT $CI_COMMIT, source ${CI_PULL_REQUEST_SOURCE_COMMIT:-none}, target ${CI_PULL_REQUEST_TARGET_COMMIT:-none})"
+curl -fsSL --retry 3 "https://codeload.github.com/nyxchat-co/nyx-ios/tar.gz/$ref" |
   tar -xz --strip-components 1 --exclude '*/ci_scripts' -C "$CI_PRIMARY_REPOSITORY_PATH"
 "$CI_PRIMARY_REPOSITORY_PATH/ci_scripts/ci_post_clone.sh"

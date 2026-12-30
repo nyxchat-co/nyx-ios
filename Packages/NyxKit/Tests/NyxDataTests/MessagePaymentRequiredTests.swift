@@ -10,8 +10,8 @@ import os
 
 /// What a send comes to when the mediator answers `payment_required` (`docs/protocols/pay.md`):
 /// the marks are funded with a wallet token and the frame goes again once, and without a token a
-/// message is parked with the notice of its chat, a control frame is held and a group frame stays
-/// owed.
+/// message is parked with the notice of its chat, a control frame is left unpaid and a group frame
+/// stays owed.
 @Suite(.timeLimit(.minutes(1)))
 struct MessagePaymentRequiredTests {
   static let directId = "direct-conversation-1"

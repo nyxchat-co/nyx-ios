@@ -101,6 +101,8 @@ struct TorWiringTests {
     }
     let calls = try #require(sources.first { $0.key.hasSuffix(Self.callsFile) }?.value)
     #expect(calls.components(separatedBy: Self.warmupArguments).count == 2)
+    // One place asks the warmup for Tor: the call that wants a route
+    #expect(calls.components(separatedBy: "armup.want(").count == 2)
     // The device wipe reaches the controller for one call, which clears Tor's files and holds
     let backup = try #require(
       sources.first { $0.key.hasSuffix("Container/AppContainer+Backup.swift") }?.value)
