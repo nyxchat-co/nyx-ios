@@ -132,7 +132,7 @@ private actor DeletedCalls {
   func add(_ new: [String]) { ids += new }
 }
 
-private struct RecordingCalls: CallsFacade {
+struct RecordingCalls: CallsFacade {
   var log: [CallLogRow] = []
   private let recorder = DeletedCalls()
   var deleted: [String] { get async { await recorder.ids.sorted() } }

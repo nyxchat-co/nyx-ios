@@ -1,34 +1,19 @@
 import SwiftUI
 
-/// The two ends of a tab's header: the title's size and tracking, large at the top of the list and
-/// small once it has been scrolled. Every header is padded alike.
-public struct TabHeaderMetrics: Hashable, Sendable {
-  public var largeSize: CGFloat
-  public var smallSize: CGFloat
-  public var largeTracking: CGFloat
-  public var smallTracking: CGFloat
-
-  public init(
-    largeSize: CGFloat = .ui(36), smallSize: CGFloat = .ui(24),
-    largeTracking: CGFloat = .ui(-1.8), smallTracking: CGFloat = .ui(-1.2)
-  ) {
-    self.largeSize = largeSize
-    self.smallSize = smallSize
-    self.largeTracking = largeTracking
-    self.smallTracking = smallTracking
-  }
-
-  /// The title: Bricolage Grotesque in the line of `bodyLarge`.
-  public func titleStyle(progress: CGFloat) -> NyxTextStyle {
+/// What every tab's header draws at its two ends: large at the top of the list, small once it has
+/// been scrolled.
+private enum TabHeaderEnds {
+  /// The title: Bricolage Grotesque, 36 and 24 sp, tracked -1.8 and -1.2, in the line of
+  /// `bodyLarge`.
+  static func titleStyle(progress: CGFloat) -> NyxTextStyle {
     NyxTypography.ambient.merging(
       fontFamily: .bricolageGrotesque, fontWeight: .normal,
-      fontSize: TabHeaderSize.value(from: largeSize, to: smallSize, progress: progress),
-      letterSpacing: TabHeaderSize.value(
-        from: largeTracking, to: smallTracking, progress: progress))
+      fontSize: TabHeaderSize.value(from: .ui(36), to: .ui(24), progress: progress),
+      letterSpacing: TabHeaderSize.value(from: .ui(-1.8), to: .ui(-1.2), progress: progress))
   }
 
   /// The air above and below the title's row.
-  public func padding(progress: CGFloat) -> CGFloat {
+  static func padding(progress: CGFloat) -> CGFloat {
     TabHeaderSize.value(
       from: NyxDimensions.tabHeaderVerticalPadding,
       to: NyxDimensions.tabHeaderVerticalPaddingCompact, progress: progress)
@@ -147,7 +132,6 @@ public struct TabHeaderScaffold<
   let title: String
   let titleColor: NyxColor
   let background: NyxColor
-  let metrics: TabHeaderMetrics
   let showsHeader: Bool
   let isSelecting: Bool
   let trailing: Trailing
@@ -165,7 +149,6 @@ public struct TabHeaderScaffold<
 
   public init(
     title: String, titleColor: NyxColor, background: NyxColor,
-    metrics: TabHeaderMetrics = TabHeaderMetrics(),
     showsHeader: Bool = true, isSelecting: Bool = false,
     @ViewBuilder trailing: () -> Trailing,
     @ViewBuilder selection: () -> Selection = { EmptyView() },
@@ -176,7 +159,6 @@ public struct TabHeaderScaffold<
     self.title = title
     self.titleColor = titleColor
     self.background = background
-    self.metrics = metrics
     self.showsHeader = showsHeader
     self.isSelecting = isSelecting
     self.trailing = trailing()
@@ -232,10 +214,10 @@ public struct TabHeaderScaffold<
   }
 
   private func row(progress: CGFloat, trailing: some View) -> some View {
-    let padding = metrics.padding(progress: progress)
+    let padding = TabHeaderEnds.padding(progress: progress)
     return HStack(spacing: 0) {
       Text(title)
-        .nyxTextStyleInLineBox(metrics.titleStyle(progress: progress))
+        .nyxTextStyleInLineBox(TabHeaderEnds.titleStyle(progress: progress))
         .foregroundStyle(titleColor)
         // One line at any text size: a title too wide for its place is drawn smaller
         .lineLimit(1)

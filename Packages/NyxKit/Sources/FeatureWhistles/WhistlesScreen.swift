@@ -146,13 +146,6 @@ enum WhistlesRenderPath: Hashable {
   }
 }
 
-/// The two ends of the tab's header: 36 and 24 points as they are, without `.ui`, which this
-/// title has never taken, over the other tabs' paddings.
-enum WhistlesLayout {
-  static let headerMetrics = TabHeaderMetrics(
-    largeSize: 36, smallSize: 24, largeTracking: -1.8, smallTracking: -1.2)
-}
-
 /// `WhistlesScreen` drawn from a state, so a preview can show any: the header, the body, the new
 /// whistle button, and the selection's bars over them.
 struct WhistlesContent: View {
@@ -171,7 +164,6 @@ struct WhistlesContent: View {
           title: L10n.string(.whistlesTitle),
           titleColor: theme.colorScheme.onBackground,
           background: theme.colorScheme.background,
-          metrics: WhistlesLayout.headerMetrics,
           showsHeader: !state.isSearchActive,
           isSelecting: selection.isSelecting
         ) {
