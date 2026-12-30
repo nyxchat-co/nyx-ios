@@ -344,8 +344,9 @@ public protocol GroupRepository: Sendable {
   /// Records a `group-refused` (`docs/protocols/groups.md`, "A refused accept"):
   /// `senderGroupDid`, which the caller has checked Navia authenticated, says that it did not take
   /// us into `groupId`. The group is closed here, as a removal of us closes it, when the sender is
-  /// who invited us, we hold no row for the group's creator and the sender is the only other
-  /// current member. It bars no later invite. In any other case nothing changes.
+  /// who invited us, the invite named somebody else as the creator, we hold no row for that creator
+  /// and the sender is the only other current member. It bars no later invite. In any other case
+  /// nothing changes.
   ///
   /// - Returns: success with whether the group was closed; failure only when a read or write
   ///   throws.

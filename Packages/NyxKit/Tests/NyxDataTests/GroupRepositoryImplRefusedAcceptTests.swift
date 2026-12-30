@@ -353,11 +353,9 @@ struct GroupRepositoryImplRefusedAcceptTests {
     #expect(lines.count == 1)
   }
 
-  @Test(
-    "group-refused from who invited us closes the group no roster ever came for",
-    arguments: [carol, nil])
-  func refusedCloses(creator: String?) async throws {
-    try await joined(invitee, inviter: Self.bob, creator: creator)
+  @Test("group-refused from who invited us closes the group no roster ever came for")
+  func refusedCloses() async throws {
+    try await joined(invitee, inviter: Self.bob, creator: Self.carol)
 
     try await invitee.handle(refused(from: Self.bob))
 
@@ -373,7 +371,7 @@ struct GroupRepositoryImplRefusedAcceptTests {
 
   struct Kept: Sendable, CustomTestStringConvertible {
     let testDescription: String
-    var creator: String = carol
+    var creator: String? = carol
     var alsoKnown: String?
     var alsoLeft = false
     var sender: String = bob
@@ -385,6 +383,7 @@ struct GroupRepositoryImplRefusedAcceptTests {
       Kept(testDescription: "from somebody else", sender: fred),
       Kept(testDescription: "from another member", alsoKnown: fred, sender: fred),
       Kept(testDescription: "the inviter created the group", creator: bob),
+      Kept(testDescription: "the invite named no creator", creator: nil),
       Kept(testDescription: "a roster named the creator", alsoKnown: carol),
       Kept(testDescription: "we heard of the creator, who left", alsoKnown: carol, alsoLeft: true),
       Kept(testDescription: "we know another member", alsoKnown: fred),

@@ -65,19 +65,17 @@ extension GroupRepositoryImpl {
 
   /// Our group DID in `groupId` when a `group-refused` from `senderGroupDid` closes it
   /// (`docs/protocols/groups.md`, "A refused accept"), else nil: `senderGroupDid` is who invited
-  /// us, this device holds no row for the group's creator, and the only other current member is the
-  /// sender, so no roster ever came. Runs inside `recordInviteRefused`'s transaction.
+  /// us, the invite named somebody else as the group's creator, this device holds no row for that
+  /// creator, and the only other current member is the sender, so no roster ever came. Runs inside
+  /// `recordInviteRefused`'s transaction.
   private func ourDidWhereNeverTakenIn(groupId: String, senderGroupDid: String) async throws
     -> String?
   {
     guard let us = try await groupMemberStore.getSelfMember(groupId: groupId),
-      let addedBy = us.addedByDid, KotlinText.equals(addedBy, senderGroupDid)
+      let creator = us.adminDid, let addedBy = us.addedByDid,
+      KotlinText.equals(addedBy, senderGroupDid),
+      try await groupMemberStore.getMember(groupId: groupId, groupDid: creator) == nil
     else { return nil }
-    if let creator = us.adminDid,
-      try await groupMemberStore.getMember(groupId: groupId, groupDid: creator) != nil
-    {
-      return nil
-    }
     let others = try await groupMemberStore.getOtherMemberDids(groupId: groupId)
     guard others.count == 1, KotlinText.equals(others[0], senderGroupDid) else { return nil }
     return us.groupDid
