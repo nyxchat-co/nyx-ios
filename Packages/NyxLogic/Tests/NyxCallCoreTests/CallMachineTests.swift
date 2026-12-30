@@ -619,8 +619,8 @@ struct CallMachineTests {
         #expect(sentSignals(rig.send(.decline, advance: 5_000)).isEmpty)
         // A cancel after it does not make it a missed call
         rig.send(.ringCancelled(id: ringId))
-        #expect(rig.machine.outcome(ringID: ringId, now: rig.now) == .declined)
-        #expect(rig.machine.outcome(ringID: otherRingId, now: rig.now) != .declined)
+        #expect(rig.machine.outcome(ringID: ringId, now: rig.now)?.outcome == .declined)
+        #expect(rig.machine.outcome(ringID: otherRingId, now: rig.now)?.outcome != .declined)
         rig.send(.sessionUsable(true))
         #expect(rig.send(ringOffer(ringId)).contains { isFile($0, .declined) })
         #expect(rig.phase == .ended)
@@ -1072,12 +1072,12 @@ struct CallMachineTests {
     #expect(fx.contains(.systemCallReplaced))
     #expect(fx.contains(.ringFinished(id: Self.ringId)))
     #expect(!fx.contains(.ringFinished(id: Self.otherRingId)))
-    #expect(rig.machine.outcome(ringID: Self.ringId, now: rig.now) == .declined)
-    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now) != .declined)
+    #expect(rig.machine.outcome(ringID: Self.ringId, now: rig.now)?.outcome == .declined)
+    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now)?.outcome != .declined)
     // Unanswered, so the next decline takes all of it
     rig.send(.decline)
     #expect(rig.phase == .ended)
-    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now) == .declined)
+    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now)?.outcome == .declined)
   }
 
   @Test(
@@ -1090,8 +1090,8 @@ struct CallMachineTests {
 
     rig.send(then, advance: 40_000)
 
-    #expect(rig.machine.outcome(ringID: Self.ringId, now: rig.now) == .declined)
-    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now) != .declined)
+    #expect(rig.machine.outcome(ringID: Self.ringId, now: rig.now)?.outcome == .declined)
+    #expect(rig.machine.outcome(ringID: Self.otherRingId, now: rig.now)?.outcome != .declined)
     // Its group call takes nothing of a ring that goes on for another
     #expect(!rig.machine.ringIsFor(Self.ringId))
   }
@@ -1268,6 +1268,23 @@ struct CallMachineTests {
     let accepted = named.send(.accept(media: [.audio]))
     let endsGroupRing = accepted.contains(.missGroupRings)
     #expect(endsGroupRing != usable)
+  }
+
+  @Test("a ring that ran out says whether the person had answered it", arguments: [true, false])
+  func ranOutAnswered(answered: Bool) {
+    var rig = Rig(usable: false)
+    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
+    if answered {
+      rig.send(.answerTapped)
+      rig.send(.sessionUsable(true))
+      rig.send(.pinSucceeded)
+      rig.send(.timerFired(.fetching), advance: 30_000)
+    } else {
+      rig.send(.timerFired(.ringDeadline), advance: 40_000)
+    }
+
+    let over = rig.machine.outcome(ringID: Self.ringId, now: rig.now)
+    #expect(over == RingOutcome(outcome: .missed, answered: answered))
   }
 
   @Test("a PIN that Answer asked for answers the call with audio, from a held offer")

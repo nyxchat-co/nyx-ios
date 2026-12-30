@@ -121,7 +121,7 @@ extension AppContainer {
       let rings = GroupRings(
         ports: GroupRings.Ports(
           takeRing: { [controller = callController] in
-            await controller.takeGenericRing(ringID: $0)
+            await controller.takeGenericRing(ringID: $0, onlyAnswered: $1)
           },
           ringOutcome: { [controller = callController] in
             await controller.ringOutcome(ringID: $0)

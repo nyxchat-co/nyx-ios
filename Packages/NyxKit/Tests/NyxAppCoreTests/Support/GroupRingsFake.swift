@@ -10,8 +10,9 @@ extension GroupRings.Ports {
   /// A phone with nothing behind the rings: no generic ring, no call in the session, an unmuted
   /// group of three, and a system that takes every report. A test gives what it looks at.
   static func fake(
-    takeRing: @escaping @Sendable (String?) async -> CallController.GenericRing? = { _ in nil },
-    ringOutcome: @escaping @Sendable (String) async -> CallOutcome? = { _ in nil },
+    takeRing:
+      @escaping @Sendable (String?, Bool) async -> CallController.GenericRing? = { _, _ in nil },
+    ringOutcome: @escaping @Sendable (String) async -> RingOutcome? = { _ in nil },
     readRing: @escaping @Sendable (String) async -> Void = { _ in },
     call: @escaping @Sendable (String) async -> GroupCall? = { _ in nil },
     queueSteps: @escaping @Sendable () -> Int? = { 1 },

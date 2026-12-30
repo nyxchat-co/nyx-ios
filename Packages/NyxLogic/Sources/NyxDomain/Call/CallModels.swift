@@ -102,6 +102,18 @@ public struct WaitingCall: Sendable, Hashable {
   }
 }
 
+/// How the generic ring of a push ended for the person before its call was read.
+public struct RingOutcome: Sendable, Hashable {
+  public let outcome: CallOutcome
+  /// The person had answered it.
+  public let answered: Bool
+
+  public init(outcome: CallOutcome, answered: Bool) {
+    self.outcome = outcome
+    self.answered = answered
+  }
+}
+
 /// What the call screens and the system call surface read: the one call of the device.
 public struct CallState: Sendable, Hashable {
   public var phase: CallPhase = .idle

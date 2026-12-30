@@ -886,6 +886,19 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     }
   }
 
+  @Test("for a call that rang here only an answered ring is taken", arguments: [true, false])
+  func onlyAnsweredRing(answered: Bool) async {
+    let controller = makeController(Recorder())
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: ringID)
+    if answered { await controller.handle(.answerTapped) }
+
+    let ring = await controller.takeGenericRing(ringID: ringID, onlyAnswered: true)
+
+    #expect((ring != nil) == answered)
+    let phase = await controller.state.phase
+    #expect((phase == .ended) != answered)
+  }
+
   @Test("an Answer that a lock took back is not handed to a group ring as given")
   func answerTakenBackByALock() async {
     let controller = makeController(Recorder())
@@ -1476,7 +1489,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         steps: {
           await $0.cancelQuestion()
           await $0.handle(offered)
-          #expect(await $0.ringOutcome(ringID: ringID) == .declined)
+          #expect(await $0.ringOutcome(ringID: ringID)?.outcome == .declined)
         }, phase: .ended),
       AskedRing(
         testDescription: "the ring is over before it is answered",
