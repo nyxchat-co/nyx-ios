@@ -8,10 +8,9 @@ values/, plus ar, de, es, fa, fr, it, ja, ko, pt, ru, sr and zh) and writes:
   by its Android resource name, in the 13 languages.
 - Packages/NyxLogic/Sources/NyxL10n/L10nKey.swift: the enums L10nKey (one case per string) and
   L10nPluralKey (one case per plural).
-- App/InfoPlist.xcstrings: the usage descriptions of App/Info.plist. The ones with an Android
-  equivalent (USAGE_DESCRIPTIONS) take its text in every language; the others keep the English of
-  App/Info.plist and wait for a translation. A usage description is the system's only text for its
-  permission, so an equivalent names every use of the permission, not one screen's use of it.
+- App/InfoPlist.xcstrings: the usage descriptions of App/Info.plist, which Android has no text for.
+  The English is that of App/Info.plist; scripts/l10n/ios_permissions.json holds the other languages.
+  A usage description is the system's only text for its permission, so it names every use of it.
 
 The conversion:
 
@@ -70,6 +69,7 @@ INFO_PLIST = REPO / "App/Info.plist"
 INFO_PLIST_CATALOG = REPO / "App/InfoPlist.xcstrings"
 IOS_OVERRIDES = REPO / "scripts/l10n/ios_overrides.json"
 IOS_ADDITIONS = REPO / "scripts/l10n/ios_additions.json"
+IOS_PERMISSIONS = REPO / "scripts/l10n/ios_permissions.json"
 
 SOURCE_LANGUAGE = "en"
 
@@ -165,12 +165,6 @@ PLURAL_CATEGORIES = {
     "sr-Latn": ("one", "few", "other"),
     "zh-Hans": ("other",),
 }
-
-# Usage descriptions of App/Info.plist -> the Android string that says the same. None yet: the
-# Android rationale texts each name one use of their permission (camera_permission_message the
-# photo, attachment_voice_permission_message the voice message), where NSCameraUsageDescription
-# also names videos and QR codes and NSMicrophoneUsageDescription the sound of videos.
-USAGE_DESCRIPTIONS: dict[str, str] = {}
 
 ASCII_WHITESPACE = " \t\n\r\f\v"
 
@@ -475,34 +469,24 @@ def localizable_catalog(languages, comments: dict[str, str]) -> str:
 def info_plist_catalog(languages) -> str:
     with INFO_PLIST.open("rb") as file:
         info = plistlib.load(file)
-    english_strings = languages[SOURCE_LANGUAGE][0]
+    keys = sorted(key for key in info if key.endswith("UsageDescription"))
+    translations = read_ios_overrides(IOS_PERMISSIONS)
+    if sorted(translations) != keys:
+        raise ConversionError(f"{IOS_PERMISSIONS.name}: takes the keys {keys}")
+    others = sorted(set(languages) - {SOURCE_LANGUAGE})
     entries = {}
-    for key in sorted(k for k in info if k.endswith("UsageDescription")):
-        android_key = USAGE_DESCRIPTIONS.get(key)
-        if android_key is None:
-            entries[key] = {
-                "comment": "No Android equivalent yet: needs a translation.",
-                "extractionState": "manual",
-                "localizations": {SOURCE_LANGUAGE: string_unit(info[key])},
-            }
-            continue
-        if info[key] != english_strings[android_key]:
-            raise ConversionError(
-                f"App/Info.plist {key} must read as Android {android_key}: "
-                f"{english_strings[android_key]!r}"
-            )
+    for key in keys:
+        texts = translations[key]
+        if sorted(texts) != others or not all(text.strip() for text in texts.values()):
+            raise ConversionError(f"{IOS_PERMISSIONS.name}: {key}: needs a text in each of {others}")
         entries[key] = {
-            "comment": f"The Android string {android_key}.",
+            "comment": "Shown by the system as it asks for the permission.",
             "extractionState": "manual",
             "localizations": {
-                language: string_unit(strings[android_key])
-                for language, (strings, _, _) in languages.items()
-                if android_key in strings
+                language: string_unit(text)
+                for language, text in sorted({SOURCE_LANGUAGE: info[key], **texts}.items())
             },
         }
-    missing = set(USAGE_DESCRIPTIONS) - set(entries)
-    if missing:
-        raise ConversionError(f"App/Info.plist lacks {sorted(missing)}")
     return catalog_json(entries)
 
 

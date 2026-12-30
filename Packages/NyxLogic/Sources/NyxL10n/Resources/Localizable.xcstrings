@@ -32230,7 +32230,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додирните да покушате поново"
+            "value" : "Dodirnite da pokušate ponovo"
           }
         },
         "zh-Hans" : {
@@ -32313,7 +32313,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пошаљи ову поруку поново"
+            "value" : "Pošalji ovu poruku ponovo"
           }
         },
         "zh-Hans" : {
@@ -32562,7 +32562,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Није послато"
+            "value" : "Nije poslato"
           }
         },
         "zh-Hans" : {
@@ -105203,85 +105203,252 @@
         }
       }
     },
-    "security_msg_app_watched" : {
+    "security_msg_debugger" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "قد يكون برنامج آخر يراقب Nyx ويستطيع قراءة رسائلك."
+            "value" : "يمكنه قراءة رسائلك ما دام متصلًا. افصل الهاتف عن الحاسوب، ثم أغلق Nyx وافتحه من جديد."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein anderes Programm beobachtet Nyx möglicherweise und könnte deine Nachrichten lesen."
+            "value" : "Er kann deine Nachrichten lesen, solange er verbunden ist. Trenne das Handy vom Computer, schließe dann Nyx und öffne es erneut."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Another program may be watching Nyx and could read your messages."
+            "value" : "It can read your messages while it is connected. Unplug the phone from the computer, then close Nyx and open it again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puede que otro programa esté vigilando Nyx y pueda leer tus mensajes."
+            "value" : "Puede leer tus mensajes mientras está conectado. Desconecta el teléfono del ordenador y, después, cierra Nyx y vuelve a abrirlo."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ممکن است برنامه‌ای دیگر Nyx را زیر نظر داشته باشد و بتواند پیام‌های شما را بخواند."
+            "value" : "تا وقتی وصل است می‌تواند پیام‌های شما را بخواند. گوشی را از رایانه جدا کنید، سپس Nyx را ببندید و دوباره باز کنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un autre programme surveille peut-être Nyx et pourrait lire vos messages."
+            "value" : "Il peut lire vos messages tant qu'il est connecté. Débranchez le téléphone de l'ordinateur, puis fermez Nyx et rouvrez-le."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un altro programma potrebbe stare osservando Nyx e leggere i tuoi messaggi."
+            "value" : "Può leggere i tuoi messaggi finché è collegato. Scollega il telefono dal computer, poi chiudi Nyx e riaprilo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のプログラムがNyxを監視していて、メッセージを読める可能性があります。"
+            "value" : "接続されている間、メッセージを読むことができます。スマートフォンをコンピューターから外してから、Nyxを閉じてもう一度開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 프로그램이 Nyx를 감시하고 있어 메시지를 읽을 수 있습니다."
+            "value" : "연결되어 있는 동안 메시지를 읽을 수 있습니다. 휴대폰을 컴퓨터에서 분리한 다음 Nyx를 닫고 다시 여세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outro programa pode estar a vigiar o Nyx e conseguir ler as suas mensagens."
+            "value" : "Pode ler as suas mensagens enquanto estiver ligado. Desligue o telemóvel do computador, depois feche o Nyx e volte a abri-lo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Другая программа может следить за Nyx и читать ваши сообщения."
+            "value" : "Пока он подключён, он может читать ваши сообщения. Отсоедините телефон от компьютера, затем закройте Nyx и откройте снова."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neki drugi program možda posmatra Nyx i mogao bi da čita poruke."
+            "value" : "Može da čita poruke dok je povezan. Isključite telefon iz računara, pa zatvorite Nyx i ponovo ga otvorite."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他程序可能正在监视 Nyx，并可能读取您的消息。"
+            "value" : "连接期间，它可以读取您的消息。请将手机与电脑断开，然后关闭 Nyx 并重新打开。"
+          }
+        }
+      }
+    },
+    "security_msg_emulator" : {
+      "comment" : "iOS wording: what an iPhone app runs on off a device is a simulator, not an emulator.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن للحاسوب الذي يشغّله قراءة رسائلك. استخدم Nyx على هاتف حقيقي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Computer, auf dem er läuft, kann deine Nachrichten lesen. Benutze Nyx auf einem echten Handy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The computer that runs it can read your messages. Use Nyx on a real phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El ordenador que lo ejecuta puede leer tus mensajes. Usa Nyx en un teléfono real."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رایانه‌ای که آن را اجرا می‌کند می‌تواند پیام‌های شما را بخواند. از Nyx روی گوشی واقعی استفاده کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'ordinateur qui l'exécute peut lire vos messages. Utilisez Nyx sur un vrai téléphone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il computer che lo esegue può leggere i tuoi messaggi. Usa Nyx su un telefono vero."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "それを実行しているコンピューターは、メッセージを読むことができます。Nyxは実際のスマートフォンで使ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터를 실행하는 컴퓨터가 메시지를 읽을 수 있습니다. 실제 휴대폰에서 Nyx를 사용하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O computador que o executa pode ler as suas mensagens. Use o Nyx num telemóvel verdadeiro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компьютер, на котором он запущен, может читать ваши сообщения. Используйте Nyx на настоящем телефоне."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Računar na kome radi može da čita poruke. Koristite Nyx na pravom telefonu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行它的电脑可以读取您的消息。请在真实的手机上使用 Nyx。"
+          }
+        }
+      }
+    },
+    "security_msg_injected_tool" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكنها قراءة رسائلك وتغيير ما يفعله Nyx. لا تستخدم Nyx على هذا الهاتف حتى تُزال."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es kann deine Nachrichten lesen und ändern, was Nyx tut. Benutze Nyx nicht auf diesem Handy, bis es entfernt ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It can read your messages and change what Nyx does. Don't use Nyx on this phone until it is removed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede leer tus mensajes y cambiar lo que hace Nyx. No uses Nyx en este teléfono hasta que se elimine."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "می‌تواند پیام‌های شما را بخواند و کار Nyx را تغییر دهد. تا وقتی حذف نشده است، از Nyx روی این گوشی استفاده نکنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il peut lire vos messages et modifier ce que fait Nyx. N'utilisez pas Nyx sur ce téléphone tant qu'il n'est pas supprimé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Può leggere i tuoi messaggi e cambiare ciò che fa Nyx. Non usare Nyx su questo telefono finché non viene rimosso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのツールはメッセージを読み、Nyxの動作を変えることができます。削除されるまで、このスマートフォンでNyxを使わないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 도구는 메시지를 읽고 Nyx의 동작을 바꿀 수 있습니다. 제거하기 전까지는 이 휴대폰에서 Nyx를 사용하지 마세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pode ler as suas mensagens e alterar o que o Nyx faz. Não use o Nyx neste telemóvel até ela ser removida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Он может читать ваши сообщения и менять то, что делает Nyx. Не пользуйтесь Nyx на этом телефоне, пока он не будет удалён."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Može da čita poruke i menja šta Nyx radi. Nemojte koristiti Nyx na ovom telefonu dok ga ne uklonite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它可以读取您的消息，并改变 Nyx 的行为。在移除它之前，请不要在这部手机上使用 Nyx。"
           }
         }
       }
@@ -105377,79 +105544,247 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يبدو أن الهاتف مكسور الحماية (جيلبريك)، لذا قد تقرأ تطبيقات أخرى رسائلك في Nyx."
+            "value" : "على هاتف مكسور الحماية (جيلبريك)، قد تقرأ تطبيقات أخرى رسائلك في Nyx."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es sieht gejailbreakt aus, daher könnten andere Apps deine Nachrichten in Nyx lesen."
+            "value" : "Auf einem gejailbreakten Handy könnten andere Apps deine Nachrichten in Nyx lesen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It looks jailbroken, so other apps could read your messages in Nyx."
+            "value" : "On a jailbroken phone, other apps could read your messages in Nyx."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Parece tener jailbreak, así que otras apps podrían leer tus mensajes en Nyx."
+            "value" : "En un teléfono con jailbreak, otras apps podrían leer tus mensajes en Nyx."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "به نظر می‌رسد جیلبریک شده است، پس برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند."
+            "value" : "روی گوشی جیلبریک‌شده، برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il semble jailbreaké, donc d'autres applis pourraient lire vos messages dans Nyx."
+            "value" : "Sur un téléphone jailbreaké, d'autres applis pourraient lire vos messages dans Nyx."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sembra avere il jailbreak, quindi altre app potrebbero leggere i tuoi messaggi in Nyx."
+            "value" : "Su un telefono con il jailbreak, altre app potrebbero leggere i tuoi messaggi in Nyx."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "脱獄されているようです。他のアプリがNyx内のメッセージを読める可能性があります。"
+            "value" : "脱獄されたスマートフォンでは、他のアプリがNyx内のメッセージを読める可能性があります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "탈옥된 것으로 보여서, 다른 앱이 Nyx의 메시지를 읽을 수 있습니다."
+            "value" : "탈옥된 휴대폰에서는 다른 앱이 Nyx의 메시지를 읽을 수 있습니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Parece ter jailbreak, por isso outras apps podem ler as suas mensagens no Nyx."
+            "value" : "Num telemóvel com jailbreak, outras apps podem ler as suas mensagens no Nyx."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Похоже, на нём сделан джейлбрейк, поэтому другие приложения могут читать ваши сообщения в Nyx."
+            "value" : "На телефоне с джейлбрейком другие приложения могут читать ваши сообщения в Nyx."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Izgleda da je jailbreak-ovan, pa druge aplikacije mogu da čitaju poruke u aplikaciji Nyx."
+            "value" : "Na jailbreak-ovanom telefonu druge aplikacije mogu da čitaju poruke u aplikaciji Nyx."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它似乎已越狱，其他应用可能会读取您在 Nyx 中的消息。"
+            "value" : "在已越狱的手机上，其他应用可能会读取您在 Nyx 中的消息。"
+          }
+        }
+      }
+    },
+    "security_msg_test_build" : {
+      "comment" : "iOS wording: Nyx is installed from the App Store, not from nyxchat.co.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لبرامج أخرى الاطلاع على ما بداخلها وقراءة رسائلك. إذا لم تكن قد بنيتها بنفسك، فاحذفها وثبّت Nyx من App Store."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andere Programme können in sie hineinschauen und deine Nachrichten lesen. Wenn du sie nicht selbst gebaut hast, lösche sie und installiere Nyx aus dem App Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other programs can look inside it and read your messages. If you didn't build it yourself, delete it and install Nyx from the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otros programas pueden mirar en su interior y leer tus mensajes. Si no la compilaste tú, bórrala e instala Nyx desde la App Store."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامه‌های دیگر می‌توانند درون آن را ببینند و پیام‌های شما را بخوانند. اگر خودتان آن را نساخته‌اید، آن را پاک کنید و Nyx را از App Store نصب کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "D'autres programmes peuvent regarder à l'intérieur et lire vos messages. Si vous ne l'avez pas compilée vous-même, supprimez-la et installez Nyx depuis l'App Store."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altri programmi possono guardarci dentro e leggere i tuoi messaggi. Se non l'hai compilata tu, eliminala e installa Nyx dall'App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "他のプログラムがその内部をのぞき、メッセージを読むことができます。ご自身でビルドしたものでない場合は、削除して、App StoreからNyxをインストールしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 프로그램이 그 내부를 들여다보고 메시지를 읽을 수 있습니다. 직접 빌드한 것이 아니라면 삭제하고 App Store에서 Nyx를 설치하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outros programas podem ver o seu interior e ler as suas mensagens. Se não foi você que a compilou, apague-a e instale o Nyx a partir da App Store."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другие программы могут заглядывать внутрь неё и читать ваши сообщения. Если вы не собирали её сами, удалите её и установите Nyx из App Store."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drugi programi mogu da gledaju unutar nje i čitaju poruke. Ako je niste sami napravili, obrišite je i instalirajte Nyx iz App Store-a."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他程序可以查看它的内部并读取您的消息。如果它不是您自己构建的，请将其删除，并从 App Store 安装 Nyx。"
+          }
+        }
+      }
+    },
+    "security_msg_unknown_source" : {
+      "comment" : "iOS only: the security warning's text for a copy with neither a store receipt nor a provisioning profile.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يستطيع Nyx معرفة مصدر هذه النسخة، لذا ربما غيّرها شخصٌ ما. احذفها وثبّت Nyx من App Store."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx kann nicht erkennen, woher diese Kopie stammt, daher hat sie vielleicht jemand verändert. Lösche sie und installiere Nyx aus dem App Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx can't tell where this copy came from, so someone may have changed it. Delete it and install Nyx from the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx no puede saber de dónde viene esta copia, así que puede que alguien la haya modificado. Bórrala e instala Nyx desde la App Store."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx نمی‌تواند بفهمد این نسخه از کجا آمده است، پس شاید کسی آن را تغییر داده باشد. آن را پاک کنید و Nyx را از App Store نصب کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx ne peut pas savoir d'où vient cette copie, quelqu'un l'a donc peut-être modifiée. Supprimez-la et installez Nyx depuis l'App Store."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx non riesce a capire da dove viene questa copia, quindi qualcuno potrebbe averla modificata. Eliminala e installa Nyx dall'App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコピーの入手元がNyxにはわからないため、誰かが改変した可能性があります。削除して、App StoreからNyxをインストールしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx가 이 사본의 출처를 알 수 없어, 누군가 변경했을 수 있습니다. 삭제하고 App Store에서 Nyx를 설치하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Nyx não consegue saber de onde veio esta cópia, por isso alguém pode tê-la alterado. Apague-a e instale o Nyx a partir da App Store."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx не может определить, откуда взята эта копия, поэтому её мог кто-то изменить. Удалите её и установите Nyx из App Store."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx ne može da utvrdi odakle je ova kopija, pa ju je neko možda izmenio. Obrišite je i instalirajte Nyx iz App Store-a."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 无法得知这个副本的来源，因此可能有人修改过它。请将其删除，并从 App Store 安装 Nyx。"
           }
         }
       }
@@ -105537,6 +105872,256 @@
         }
       }
     },
+    "security_title_debugger" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مصحّح أخطاء متصل بـ Nyx"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Debugger ist mit Nyx verbunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A debugger is connected to Nyx"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay un depurador conectado a Nyx"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "یک اشکال‌زدا به Nyx وصل است"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un débogueur est connecté à Nyx"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un debugger è collegato a Nyx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバッガーがNyxに接続されています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디버거가 Nyx에 연결되어 있습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há um depurador ligado ao Nyx"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "К Nyx подключён отладчик"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debager je povezan sa aplikacijom Nyx"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有调试器连接到了 Nyx"
+          }
+        }
+      }
+    },
+    "security_title_emulator" : {
+      "comment" : "iOS wording: what an iPhone app runs on off a device is a simulator, not an emulator.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx يعمل على محاكٍ"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx läuft auf einem Simulator"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx is running on a simulator"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx se está ejecutando en un simulador"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx روی شبیه‌ساز اجرا می‌شود"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx fonctionne sur un simulateur"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx è in esecuzione su un simulatore"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyxはシミュレーター上で動いています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx가 시뮬레이터에서 실행 중입니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Nyx está a correr num simulador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx запущен на симуляторе"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx radi na simulatoru"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 正在模拟器上运行"
+          }
+        }
+      }
+    },
+    "security_title_injected_tool" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أداة أخرى تعمل داخل Nyx"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Nyx läuft ein fremdes Tool"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another tool is running inside Nyx"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra herramienta está funcionando dentro de Nyx"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابزار دیگری درون Nyx در حال اجراست"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre outil fonctionne à l'intérieur de Nyx"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un altro strumento è in funzione dentro Nyx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyxの内部で別のツールが動いています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 안에서 다른 도구가 실행 중입니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há outra ferramenta a funcionar dentro do Nyx"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Внутри Nyx работает посторонний инструмент"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drugi alat radi unutar aplikacije Nyx"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有其他工具正在 Nyx 内部运行"
+          }
+        }
+      }
+    },
     "security_title_phone_blocked" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -105620,85 +106205,253 @@
         }
       }
     },
-    "security_title_phone_unsafe" : {
+    "security_title_phone_rooted" : {
+      "comment" : "iOS wording: an iPhone is jailbroken, not rooted.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "هذا الهاتف قد لا يكون آمنًا"
+            "value" : "يبدو أن هذا الهاتف مكسور الحماية (جيلبريك)"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieses Handy ist möglicherweise nicht sicher"
+            "value" : "Dieses Handy sieht gejailbreakt aus"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This phone may not be safe"
+            "value" : "This phone looks jailbroken"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es posible que este teléfono no sea seguro"
+            "value" : "Este teléfono parece tener jailbreak"
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ممکن است این گوشی امن نباشد"
+            "value" : "به نظر می‌رسد این گوشی جیلبریک شده است"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce téléphone n'est peut-être pas sûr"
+            "value" : "Ce téléphone semble jailbreaké"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questo telefono potrebbe non essere sicuro"
+            "value" : "Questo telefono sembra avere il jailbreak"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このスマートフォンは安全でない可能性があります"
+            "value" : "このスマートフォンは脱獄されているようです"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 휴대폰은 안전하지 않을 수 있습니다"
+            "value" : "이 휴대폰은 탈옥된 것으로 보입니다"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este telemóvel pode não ser seguro"
+            "value" : "Este telemóvel parece ter jailbreak"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Этот телефон может быть небезопасен"
+            "value" : "Похоже, на этом телефоне сделан джейлбрейк"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ovaj telefon možda nije bezbedan"
+            "value" : "Izgleda da je ovaj telefon jailbreak-ovan"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这部手机可能不安全"
+            "value" : "这部手机似乎已越狱"
+          }
+        }
+      }
+    },
+    "security_title_test_build" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه نسخة للمطوّرين من Nyx"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das ist eine Entwicklerversion von Nyx"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is a developer version of Nyx"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta es una versión de desarrollo de Nyx"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این نسخهٔ توسعه‌دهندگان Nyx است"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ceci est une version de développement de Nyx"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa è una versione di sviluppo di Nyx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これはNyxの開発者向けバージョンです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx의 개발자용 버전입니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta é uma versão de desenvolvimento do Nyx"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это версия Nyx для разработчиков"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovo je razvojna verzija aplikacije Nyx"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是 Nyx 的开发者版本"
+          }
+        }
+      }
+    },
+    "security_title_unknown_source" : {
+      "comment" : "iOS only: the security warning's title for a copy with neither a store receipt nor a provisioning profile.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يأتِ Nyx من App Store"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx stammt nicht aus dem App Store"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx didn't come from the App Store"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx no viene de la App Store"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx از App Store نیامده است"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx ne vient pas de l'App Store"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx non viene dall'App Store"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このNyxはApp Storeから入手したものではありません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Nyx는 App Store에서 받은 것이 아닙니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Nyx não veio da App Store"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx установлен не из App Store"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx nije instaliran iz App Store-a"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个 Nyx 并非来自 App Store"
           }
         }
       }

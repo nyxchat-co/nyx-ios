@@ -18,7 +18,7 @@ struct LanguageOverrideTests {
 
     #expect(localizer.preferredLanguage == .german)
     #expect(localizer.language == .german)
-    #expect(localizer.locale.identifier == "de")
+    #expect(localizer.locale.language.languageCode == .german)
     #expect(localizer.string(.notificationNewMessage) == "Neue Nachricht")
     #expect(localizer.plural(.lockoutMinutes, count: 2) == "2 Minuten")
   }
@@ -47,6 +47,8 @@ struct LanguageOverrideTests {
     "the system's language matches the app's localization",
     arguments: [
       ("sr-Latn-RS", AppLanguage.serbian),
+      ("sr-Cyrl-RS", .serbian),
+      ("sr-RS", .serbian),
       ("zh-Hans-CN", .chinese),
       ("pt-BR", .portuguese),
       ("pt-PT", .portuguese),

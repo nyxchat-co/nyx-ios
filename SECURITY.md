@@ -163,6 +163,7 @@ would close it; it is not built.
 
 `JailbreakDetector` and `AppIntegrityChecker` warn; they do not block. They are best effort and a determined
 attacker on a jailbroken device defeats them. There is no signing-team check yet because there is no team.
+Acceptance is per finding, and a tool inside the app or a debugger is asked about again at every start.
 
 ## Not protected
 

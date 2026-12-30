@@ -300,10 +300,10 @@ struct ViewerHeaderModel: Equatable {
   }
 }
 
-/// A moment as the user's locale writes a date and a time.
-func formatMoment(_ millis: Int64) -> String {
+/// A moment as `locale` writes a date and a time.
+func formatMoment(_ millis: Int64, locale: Locale = L10n.locale) -> String {
   Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
-    .formatted(date: .abbreviated, time: .shortened)
+    .formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
 }
 
 /// The items of the message side by side, swiped through (`docs/protocols/attachments.md`, "On the
@@ -919,7 +919,7 @@ private struct ViewerSheets: View {
               infoRow(L10n.string(.attachmentInfoType), details.mediaType)
               infoRow(
                 L10n.string(.attachmentInfoSize),
-                ByteCountFormatter.string(fromByteCount: details.size, countStyle: .file))
+                formatShortFileSize(details.size))
               if let width = details.width, let height = details.height {
                 infoRow(L10n.string(.attachmentInfoDimensions), "\(width) × \(height)")
               }

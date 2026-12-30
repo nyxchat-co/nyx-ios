@@ -3617,10 +3617,12 @@ Each entry: what Android does, what iOS does instead, and why.
 - **Finding names.** The names of the jailbreak methods and the integrity checks (`Jailbreak
   Files`, `App Signature` and the others) are English, as Android's are, accepted literals
   outside the string catalog, like Android's.
-- **Security check interval.** Android skips a check within five minutes of the last one by the
-  wall clock; `SecurityManager` measures the five minutes on the monotonic clock, so setting the
-  device's time back cannot hold the checks off. It runs one check at a time and stores the
-  outcome after publishing it, throwing when the Keychain refuses it.
+- **Security check interval.** Both platforms skip a check within five minutes of the last one only
+  when that one found nothing. Android measures the five minutes by the wall clock; `SecurityManager`
+  on the monotonic clock, so setting the device's time back cannot hold the checks off. It runs one
+  check at a time. iOS also checks again, forced, at the first unlock or return to the foreground
+  after the lock refused the read of the accepted findings (a launch by a push on a locked phone),
+  and after an erase, which the process outlives.
 - **Integrity checks off the main thread.** Android's `DeviceIntegrityRepositoryImpl` runs the
   checks on its injected IO dispatcher. On iOS `checkDeviceIntegrity()` is a nonisolated `async`
   function, which runs on the global executor whatever actor calls it.
@@ -5152,8 +5154,13 @@ Each entry: what Android does, what iOS does instead, and why.
   "Exit App" only; Android finishes the activity, while an iOS app cannot quit itself, so the
   composition root passes no exit action and `InfoModal` draws no button. Any other finding
   offers "I Understand", and a tap on the scrim or VoiceOver's escape gesture dismisses it. The
-  texts for a jailbroken phone and for a changed app are worded for iOS (`ios_overrides.json`).
-  `AppRootView` blurs the app behind it (`AppRootView.isBlurredBehind`).
+  window tells the most serious finding not accepted yet, and "I Understand" accepts that one. The
+  texts for a jailbroken phone, a changed app, a developer version and a simulator are worded for
+  iOS (`ios_overrides.json`). The finding of an app that did not come from the App Store, with its
+  texts (`ios_additions.json`), is iOS only. A tool inside the app or a debugger is accepted for the
+  run alone, the other findings are stored. A write that fails keeps the warning up, where Android
+  holds the acceptance for the run. An erase clears what the run accepted, as Android's restart
+  does. `AppRootView` blurs the app behind it (`AppRootView.isBlurredBehind`).
 - **Download conditions.** Android's `PlatformDownloadConditions` reads the default network's
   capabilities from a default-network callback: unmetered with `NET_CAPABILITY_NOT_METERED`,
   metered otherwise, and none once the network is lost or, from API 29 on, while the system
@@ -5381,9 +5388,9 @@ Each entry: what Android does, what iOS does instead, and why.
   (the icon at the bottom starts Face ID or Touch ID, where Android names its fingerprint sensor;
   the button above it is Use PIN instead, so the text names no button, `LogInStringsTests`),
   `modal_account_locked_message` (no "The app will close now.", as an iOS app cannot quit itself;
-  see Exit app) and the integrity warning's `security_msg_rooted_and_compromised`,
-  `security_msg_rooted_high_confidence`, `security_msg_rooted_warning` and `security_root_detection`,
-  which say a device is jailbroken where Android says rooted.
+  see Exit app) and the integrity warning's `security_msg_phone_rooted`,
+  `security_title_phone_rooted` and `security_msg_phone_blocked`, which say a phone is jailbroken
+  where Android says rooted.
 - **Settings load.** Android's `load()` ends at a read that throws: the error is kept without a
   banner and the spinner stays up, with no retry. iOS does the same, pinned by `should keep the
   spinner up when a read throws, as Android does`; only a missing profile takes the error path

@@ -70,7 +70,8 @@ python3 scripts/l10n/android_to_xcstrings.py --android ../nyx-android
 ```
 
 `scripts/l10n/ios_overrides.json` rewords the few Android texts that are untrue on iOS, in all 13 languages, and
-`ios_additions.json` holds the keys only iOS has. Read strings with `L10n.string(.key)` and
+`ios_additions.json` holds the keys only iOS has. `ios_permissions.json` holds the translations of the permission
+texts; their English is in `App/Info.plist`. Read strings with `L10n.string(.key)` and
 `L10n.plural(.key, count:)`; the language is the one picked in the app, kept in the app group's defaults so the
 extension uses it too, else the system's.
 

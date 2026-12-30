@@ -1,4 +1,5 @@
 import NyxDomain
+import NyxFoundation
 import Observation
 
 /// When the security warning shows and how it closes: the device integrity half of nyx-android's
@@ -7,9 +8,13 @@ import Observation
 ///
 /// - Each check the device integrity repository reports arrives as `securityState`, and raises the
 ///   warning when the device is insecure and the security policy withholds use of the app for the
-///   findings.
-/// - "I Understand" records the acknowledgement and hides the warning; when it cannot be
-///   recorded the warning stays up and the failure is kept as `error`.
+///   findings, or takes it down when it no longer does.
+/// - The warning tells one finding at a time, the most serious first. "I Understand" records that
+///   one and the next follows; the warning hides after the last. When it cannot be recorded the
+///   warning stays up and the failure is kept as `error`.
+/// - "I Understand" is ignored for `acknowledgeDebounce` after the finding on screen changes: a
+///   warning that comes up or comes back, the next one after an acknowledgement, another one a
+///   check brings. The tap was meant for what stood there a moment ago.
 /// - "Cancel", a tap outside or the escape gesture hides a warning of a medium threat or less
 ///   until the next check; a high or critical one stays up.
 ///
@@ -21,12 +26,20 @@ public final class SecurityWarningViewModel: BaseViewModel {
   /// What the last check found, or nil before the first one arrives.
   public private(set) var securityState: DeviceIntegrity?
   public private(set) var showSecurityWarning = false
+  /// What the warning has still to tell, the first one on screen.
+  public private(set) var pendingFindings: [DeviceIntegrity.Finding] = []
+
+  static let acknowledgeDebounce: Duration = .milliseconds(500)
 
   private let observeDeviceIntegrityUseCase: ObserveDeviceIntegrityUseCase
   private let checkDeviceIntegrityUseCase: CheckDeviceIntegrityUseCase
   private let acknowledgeDeviceIntegrityRiskUseCase: AcknowledgeDeviceIntegrityRiskUseCase
 
+  private let clock: any NyxClock
+
   @ObservationIgnored private var isObserving = false
+  /// When the finding on screen last changed.
+  @ObservationIgnored private var findingShownAt: ContinuousClock.Instant?
   /// How many checks have arrived: a test seam, for the tests that wait for a check that changes
   /// nothing.
   @ObservationIgnored private(set) var checksReceived = 0
@@ -35,18 +48,23 @@ public final class SecurityWarningViewModel: BaseViewModel {
     observeDeviceIntegrityUseCase: ObserveDeviceIntegrityUseCase,
     checkDeviceIntegrityUseCase: CheckDeviceIntegrityUseCase,
     acknowledgeDeviceIntegrityRiskUseCase: AcknowledgeDeviceIntegrityRiskUseCase,
+    clock: any NyxClock = SystemClock(),
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.observeDeviceIntegrityUseCase = observeDeviceIntegrityUseCase
     self.checkDeviceIntegrityUseCase = checkDeviceIntegrityUseCase
     self.acknowledgeDeviceIntegrityRiskUseCase = acknowledgeDeviceIntegrityRiskUseCase
+    self.clock = clock
     super.init(logCategory: .app, globalErrorHandler: globalErrorHandler)
   }
 
-  /// The finding the warning shows: `securityState` while the warning is raised and the device is
-  /// insecure, else nil. Android's `AppContent` shows `SecurityWarningDialog` on the same rule.
+  /// The check the warning is about: `securityState` while the warning is raised, the device is
+  /// insecure and a finding is left to tell, else nil. The finding shown is the first of
+  /// `pendingFindings`. Android's `AppContent` shows `SecurityWarningDialog` on the same rule.
   public var warningToShow: DeviceIntegrity? {
-    guard showSecurityWarning, let securityState, !securityState.isSecure else { return nil }
+    guard showSecurityWarning, let securityState, !securityState.isSecure,
+      !pendingFindings.isEmpty
+    else { return nil }
     return securityState
   }
 
@@ -57,11 +75,11 @@ public final class SecurityWarningViewModel: BaseViewModel {
     launchWithErrorHandling { [self] in
       for await status in observeDeviceIntegrityUseCase() {
         checksReceived += 1
-        securityState = status.integrity
-
-        // Raised when insecure and not allowed; a dismissal lasts until the next such check.
-        if status.requiresWarning {
-          showSecurityWarning = true
+        updateWarning {
+          securityState = status.integrity
+          pendingFindings = status.pendingFindings
+          // Up only while the latest check needs it; a dismissal lasts until the next that does.
+          showSecurityWarning = status.requiresWarning
         }
       }
     }
@@ -75,11 +93,18 @@ public final class SecurityWarningViewModel: BaseViewModel {
     }
   }
 
-  /// "I Understand": the acknowledgement is recorded, then the warning goes.
-  public func acknowledgeSecurityRisk() {
+  /// "I Understand": the acknowledgement of `finding` is recorded, then the next one shows, or the
+  /// warning goes.
+  public func acknowledgeSecurityRisk(_ finding: DeviceIntegrity.Finding) {
+    if let findingShownAt, clock.monotonicNow - findingShownAt < Self.acknowledgeDebounce {
+      return
+    }
     do {
-      try acknowledgeDeviceIntegrityRiskUseCase()
-      showSecurityWarning = false
+      try acknowledgeDeviceIntegrityRiskUseCase(finding)
+      updateWarning {
+        pendingFindings.removeAll { $0 == finding }
+        if pendingFindings.isEmpty { showSecurityWarning = false }
+      }
     } catch {
       // Not recorded: the warning stays, so the risk is never taken as accepted.
       handleError(error, showGlobalBanner: false)
@@ -91,5 +116,15 @@ public final class SecurityWarningViewModel: BaseViewModel {
     if let securityState, securityState.threatLevel <= .medium {
       showSecurityWarning = false
     }
+  }
+
+  private var findingOnScreen: DeviceIntegrity.Finding? {
+    showSecurityWarning ? pendingFindings.first : nil
+  }
+
+  private func updateWarning(_ update: () -> Void) {
+    let before = findingOnScreen
+    update()
+    if findingOnScreen != before { findingShownAt = clock.monotonicNow }
   }
 }

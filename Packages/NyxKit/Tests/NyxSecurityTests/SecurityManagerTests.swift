@@ -74,7 +74,7 @@ struct SecurityManagerTests {
         == SecurityManager.SecurityState(
           isSecure: false, isRooted: true, isCompromised: true, threatLevel: .low,
           lastCheckTime: clock.currentTimeMillis, rootDetails: ["Jailbreak Files"],
-          integrityDetails: ["Simulator Detection"]))
+          integrityDetails: ["Simulator Detection"], findings: [.rooted, .emulator]))
     #expect(
       sink.entries.contains {
         $0.message == "Jailbreak detected: Jailbreak Files" && $0.level == .warning
@@ -142,6 +142,19 @@ struct SecurityManagerTests {
     #expect(results.map(\.skipped).sorted { !$0 && $1 } == [false, true])
   }
 
+  @Test("checks again soon after an insecure result, and not soon after a secure one")
+  func insecureIsCheckedAgain() async throws {
+    let probe = FakeJailbreakProbe(files: ["/var/jb"])
+    let manager = manager(jailbreak: probe)
+    try await manager.performSecurityChecks()
+
+    probe.setFiles([])
+    #expect(try await !manager.performSecurityChecks().skipped)
+    probe.setFiles(["/var/jb"])
+    #expect(try await manager.performSecurityChecks().skipped)
+    #expect(manager.securityState.isSecure)
+  }
+
   @Test("starts each stream with the latest outcome, then yields each new one")
   func observe() async throws {
     // Given
@@ -202,14 +215,52 @@ struct SecurityManagerTests {
     threat: DeviceIntegrity.ThreatLevel, allowed: Bool, allowedOnceAcknowledged: Bool
   ) async throws {
     // Given
-    let manager = manager(jailbreak: jailbreak, integrity: integrity)
+    let preferences = SecurityPreferences(keychain: keychain)
+    let manager = manager(jailbreak: jailbreak, integrity: integrity, preferences: preferences)
     try await manager.performSecurityChecks()
     #expect(manager.securityState.threatLevel == threat)
 
     // When / Then
     #expect(manager.shouldAllowAppUsage() == allowed)
-    try SecurityPreferences(keychain: keychain).setUserAcknowledgedRisk(true)
+    for finding in manager.securityState.findings {
+      try preferences.acknowledge(finding)
+    }
     #expect(manager.shouldAllowAppUsage() == allowedOnceAcknowledged)
+  }
+
+  @Test("lets a medium result through only once each of its findings is accepted")
+  func eachFindingAccepted() async throws {
+    let preferences = SecurityPreferences(keychain: keychain)
+    let manager = manager(
+      integrity: FakeAppIntegrityProbe(
+        images: ["/usr/lib/frida.dylib"], debuggerAttached: true),
+      preferences: preferences)
+    try await manager.performSecurityChecks()
+    #expect(manager.securityState.findings == [.injectedTool, .debugger])
+
+    try preferences.acknowledge(.injectedTool)
+    #expect(!manager.shouldAllowAppUsage())
+
+    try preferences.acknowledge(.debugger)
+    #expect(manager.shouldAllowAppUsage())
+  }
+
+  @Test("withholds a high result with everything accepted")
+  func highStaysWithheld() async throws {
+    let preferences = SecurityPreferences(keychain: keychain)
+    let manager = manager(
+      jailbreak: FakeJailbreakProbe(
+        files: ["/Applications/Cydia.app", "/var/jb"],
+        images: ["/usr/lib/TweakInject.dylib"], schemes: ["cydia"]),
+      preferences: preferences)
+    for finding in DeviceIntegrity.Finding.allCases {
+      try preferences.acknowledge(finding)
+    }
+
+    try await manager.performSecurityChecks()
+
+    #expect(manager.securityState.threatLevel == .high)
+    #expect(!manager.shouldAllowAppUsage())
   }
 
   @Test("lets a debug build be used at any threat, with a warning")
@@ -245,6 +296,7 @@ struct SecurityManagerTests {
   private func manager(
     jailbreak: FakeJailbreakProbe = FakeJailbreakProbe(),
     integrity: FakeAppIntegrityProbe = FakeAppIntegrityProbe(),
+    preferences: SecurityPreferences? = nil,
     isDebugBuild: Bool = false
   ) -> SecurityManager {
     let log = NyxLog(.lock, sink: sink, debugLevelsEnabled: true)
@@ -253,7 +305,7 @@ struct SecurityManagerTests {
       appIntegrityChecker: AppIntegrityChecker(
         probe: integrity,
         isDebugBuild: isDebugBuild),
-      securityPreferences: SecurityPreferences(keychain: keychain),
+      securityPreferences: preferences ?? SecurityPreferences(keychain: keychain),
       clock: clock,
       isDebugBuild: isDebugBuild,
       log: log

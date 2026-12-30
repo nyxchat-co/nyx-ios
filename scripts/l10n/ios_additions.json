@@ -1060,5 +1060,41 @@
       "sr-Latn": "Vaš paket je promenjen. Novi počinje kad istekne period koji ste platili.",
       "zh-Hans": "套餐已更改。新套餐将在你已付费的周期结束后开始。"
     }
+  },
+  "security_title_unknown_source": {
+    "comment": "iOS only: the security warning's title for a copy with neither a store receipt nor a provisioning profile.",
+    "text": {
+      "ar": "لم يأتِ Nyx من App Store",
+      "de": "Nyx stammt nicht aus dem App Store",
+      "en": "Nyx didn't come from the App Store",
+      "es": "Nyx no viene de la App Store",
+      "fa": "Nyx از App Store نیامده است",
+      "fr": "Nyx ne vient pas de l'App Store",
+      "it": "Nyx non viene dall'App Store",
+      "ja": "このNyxはApp Storeから入手したものではありません",
+      "ko": "이 Nyx는 App Store에서 받은 것이 아닙니다",
+      "pt": "O Nyx não veio da App Store",
+      "ru": "Nyx установлен не из App Store",
+      "sr-Latn": "Nyx nije instaliran iz App Store-a",
+      "zh-Hans": "这个 Nyx 并非来自 App Store"
+    }
+  },
+  "security_msg_unknown_source": {
+    "comment": "iOS only: the security warning's text for a copy with neither a store receipt nor a provisioning profile.",
+    "text": {
+      "ar": "لا يستطيع Nyx معرفة مصدر هذه النسخة، لذا ربما غيّرها شخصٌ ما. احذفها وثبّت Nyx من App Store.",
+      "de": "Nyx kann nicht erkennen, woher diese Kopie stammt, daher hat sie vielleicht jemand verändert. Lösche sie und installiere Nyx aus dem App Store.",
+      "en": "Nyx can't tell where this copy came from, so someone may have changed it. Delete it and install Nyx from the App Store.",
+      "es": "Nyx no puede saber de dónde viene esta copia, así que puede que alguien la haya modificado. Bórrala e instala Nyx desde la App Store.",
+      "fa": "Nyx نمی‌تواند بفهمد این نسخه از کجا آمده است، پس شاید کسی آن را تغییر داده باشد. آن را پاک کنید و Nyx را از App Store نصب کنید.",
+      "fr": "Nyx ne peut pas savoir d'où vient cette copie, quelqu'un l'a donc peut-être modifiée. Supprimez-la et installez Nyx depuis l'App Store.",
+      "it": "Nyx non riesce a capire da dove viene questa copia, quindi qualcuno potrebbe averla modificata. Eliminala e installa Nyx dall'App Store.",
+      "ja": "このコピーの入手元がNyxにはわからないため、誰かが改変した可能性があります。削除して、App StoreからNyxをインストールしてください。",
+      "ko": "Nyx가 이 사본의 출처를 알 수 없어, 누군가 변경했을 수 있습니다. 삭제하고 App Store에서 Nyx를 설치하세요.",
+      "pt": "O Nyx não consegue saber de onde veio esta cópia, por isso alguém pode tê-la alterado. Apague-a e instale o Nyx a partir da App Store.",
+      "ru": "Nyx не может определить, откуда взята эта копия, поэтому её мог кто-то изменить. Удалите её и установите Nyx из App Store.",
+      "sr-Latn": "Nyx ne može da utvrdi odakle je ova kopija, pa ju je neko možda izmenio. Obrišite je i instalirajte Nyx iz App Store-a.",
+      "zh-Hans": "Nyx 无法得知这个副本的来源，因此可能有人修改过它。请将其删除，并从 App Store 安装 Nyx。"
+    }
   }
 }

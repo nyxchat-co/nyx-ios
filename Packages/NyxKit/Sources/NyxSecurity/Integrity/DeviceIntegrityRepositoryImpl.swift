@@ -2,7 +2,7 @@ import NyxDomain
 import NyxFoundation
 
 /// `DeviceIntegrityRepository` over `SecurityManager`, which runs the checks and applies the
-/// security policy, and `SecurityPreferences`, which holds the user's risk acknowledgement.
+/// security policy, and `SecurityPreferences`, which holds the findings the user accepted.
 public final class DeviceIntegrityRepositoryImpl: DeviceIntegrityRepository {
   private let securityManager: SecurityManager
   private let securityPreferences: SecurityPreferences
@@ -39,8 +39,12 @@ public final class DeviceIntegrityRepositoryImpl: DeviceIntegrityRepository {
     securityManager.shouldAllowAppUsage()
   }
 
-  public func acknowledgeRisk() throws {
-    try securityPreferences.setUserAcknowledgedRisk(true)
+  public func acknowledgedFindings() -> Set<DeviceIntegrity.Finding> {
+    securityPreferences.acknowledgedFindings()
+  }
+
+  public func acknowledgeRisk(_ finding: DeviceIntegrity.Finding) throws {
+    try securityPreferences.acknowledge(finding)
   }
 
   /// `state` field for field, without its check time.
@@ -51,7 +55,8 @@ public final class DeviceIntegrityRepositoryImpl: DeviceIntegrityRepository {
       isCompromised: state.isCompromised,
       threatLevel: state.threatLevel,
       rootDetails: state.rootDetails,
-      integrityDetails: state.integrityDetails
+      integrityDetails: state.integrityDetails,
+      findings: state.findings
     )
   }
 }
