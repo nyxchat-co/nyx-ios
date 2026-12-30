@@ -18,7 +18,8 @@ extension AppContainer {
   ///
   /// - The saved language is picked, so the first screen speaks it; a start that could not read it
   ///   tries again at the first return to the foreground.
-  /// - The choices a start on a locked phone could not read are read again (`rereadAfterUnlock()`).
+  /// - The choices a start on a locked phone could not read are read again (`rereadAfterUnlock()`),
+  ///   and the integrity check runs once more if the accepted findings were among them.
   /// - The app lock starts following the lifecycle, then the socket's liveness monitor: both
   ///   observe the same lifecycle, whose observers run in the order they were added, so the app
   ///   lock decides first whether a return to the foreground locks the session.
@@ -74,12 +75,24 @@ extension AppContainer {
   /// stored value once it can, tells the screens that follow it, and does nothing after that. The
   /// wake refresh is asked for again, since a launch before the first unlock knew of no mailbox. A
   /// suspended process hears of an unlock only as it runs again, so the foreground asks too.
+  ///
+  /// A warning that could not read what was accepted shows everything found, and only a new check
+  /// takes it back. It runs for a refused read alone: at every return it would bring a dismissed
+  /// warning back.
   func rereadAfterUnlock() {
     _ = themeModeStore.mode
     _ = screenSecurityStore.isEnabled
     _ = mediatorRouteStore.privacyLevel
     _ = accountSupersededRepository.isSuperseded
+    if securityPreferences.takeRefusedRead() { recheckIntegrity() }
     scheduleWakeRefresh()
+  }
+
+  /// One more integrity check, forced, on a task of its own that nothing waits for. A failure is
+  /// not logged: the erase runs this too, and leaves no sign of itself.
+  func recheckIntegrity() {
+    let manager = securityManager
+    Task.detached { _ = try? await manager.performSecurityChecks(force: true) }
   }
 
   @MainActor

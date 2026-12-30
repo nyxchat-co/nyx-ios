@@ -1,9 +1,9 @@
 import Foundation
 import NyxFoundation
 
-/// Records that the user accepted the risk the security warning described: nyx-android's
-/// `AcknowledgeDeviceIntegrityRiskUseCase`. Release builds then let a medium-level finding through
-/// without raising the warning again; high and critical findings keep raising it.
+/// Records that the user accepted the finding the security warning described: nyx-android's
+/// `AcknowledgeDeviceIntegrityRiskUseCase`. Release builds then let a medium-level result through
+/// once each of its findings has been accepted; high and critical results keep raising the warning.
 ///
 /// Synchronous, so the acknowledgement is recorded before the caller hides the warning.
 public struct AcknowledgeDeviceIntegrityRiskUseCase: Sendable {
@@ -14,8 +14,8 @@ public struct AcknowledgeDeviceIntegrityRiskUseCase: Sendable {
   }
 
   /// - Throws: when the acknowledgement cannot be stored; the caller keeps the warning up then.
-  public func callAsFunction() throws {
-    try deviceIntegrityRepository.acknowledgeRisk()
+  public func callAsFunction(_ finding: DeviceIntegrity.Finding) throws {
+    try deviceIntegrityRepository.acknowledgeRisk(finding)
   }
 }
 
@@ -213,8 +213,8 @@ public struct GetDuressPinStatusUseCase: NoParamsUseCase {
   }
 }
 
-/// Runs jailbreak detection and the app integrity checks, unless they ran within the check
-/// interval: nyx-android's `CheckDeviceIntegrityUseCase`. The checks run off the caller's actor, so
+/// Runs jailbreak detection and the app integrity checks, unless they found nothing within the
+/// check interval: nyx-android's `CheckDeviceIntegrityUseCase`. The checks run off the caller's actor, so
 /// this is safe to call from the main actor; the outcome arrives through
 /// `ObserveDeviceIntegrityUseCase`.
 public struct CheckDeviceIntegrityUseCase: Sendable {
@@ -309,7 +309,8 @@ public struct ObserveDeviceIntegrityUseCase: Sendable {
           continuation.yield(
             DeviceIntegrityStatus(
               integrity: integrity,
-              requiresWarning: !integrity.isSecure && !repository.isAppUsageAllowed()
+              requiresWarning: !integrity.isSecure && !repository.isAppUsageAllowed(),
+              pendingFindings: Self.pendingFindings(of: integrity, in: repository)
             )
           )
         }
@@ -317,6 +318,16 @@ public struct ObserveDeviceIntegrityUseCase: Sendable {
       }
       continuation.onTermination = { _ in task.cancel() }
     }
+  }
+
+  private static func pendingFindings(
+    of integrity: DeviceIntegrity, in repository: any DeviceIntegrityRepository
+  ) -> [DeviceIntegrity.Finding] {
+    if integrity.findings.isEmpty { return [] }
+    // An acknowledgement counts for nothing at high and critical
+    let acknowledged =
+      integrity.threatLevel >= .high ? [] : repository.acknowledgedFindings()
+    return integrity.findings.subtracting(acknowledged).sorted()
   }
 }
 

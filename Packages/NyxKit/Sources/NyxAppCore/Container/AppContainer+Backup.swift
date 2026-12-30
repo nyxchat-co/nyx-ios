@@ -223,6 +223,7 @@ extension AppContainer {
     let storage = storageSettings
     let storageWork = storageWorkScheduler
     let preferences = securePreferences
+    let security = securityPreferences
     let route = mediatorRouteStore
     let themeMode = themeModeStore
     let doubleTap = doubleTapStore
@@ -258,7 +259,7 @@ extension AppContainer {
         wakeStore.clear()
         try platform.erasePushKeysAndState()
       },
-      resetState: {
+      resetState: { [unowned self] in
         // The next account starts with auto-delete off and no backup reminder counting, as
         // Android's wipe deletes the preferences file; with the period off, refresh() takes the
         // pending task back, and the plan it asks for finds no count and takes the reminder
@@ -270,6 +271,10 @@ extension AppContainer {
         // The attempts of the erased account stay in memory otherwise, a lockout with them, and
         // the next account's first PIN would be counted on top
         try? preferences.reloadPinAttemptInfo()
+        // What the erased account accepted is announced to the next one, as a new install does.
+        // The Keychain item is gone by now, and nothing waits for the check
+        security.forgetAccepted()
+        self.recheckIntegrity()
       },
       // The flag, the route and the palette stay through a failed erase: the screen that offers the
       // retry reads the flag, and the Keychain still holds the choice of Tor and of the palette. The

@@ -63,6 +63,8 @@ public struct DeviceIntegrity: Sendable, Hashable {
   public var rootDetails: [String]
   /// Names of the app integrity checks that failed.
   public var integrityDetails: [String]
+  /// What the two found, as the warning tells it apart.
+  public var findings: Set<Finding>
 
   public init(
     isSecure: Bool = true,
@@ -70,7 +72,8 @@ public struct DeviceIntegrity: Sendable, Hashable {
     isCompromised: Bool = false,
     threatLevel: ThreatLevel = .none,
     rootDetails: [String] = [],
-    integrityDetails: [String] = []
+    integrityDetails: [String] = [],
+    findings: Set<Finding> = []
   ) {
     self.isSecure = isSecure
     self.isRooted = isRooted
@@ -78,6 +81,19 @@ public struct DeviceIntegrity: Sendable, Hashable {
     self.threatLevel = threatLevel
     self.rootDetails = rootDetails
     self.integrityDetails = integrityDetails
+    self.findings = findings
+  }
+
+  /// One thing a check can find. Declared from the most serious, which is the order they are
+  /// warned about. `unknownSource` is iOS only.
+  public enum Finding: Sendable, Hashable, CaseIterable, Comparable {
+    case rooted
+    case appChanged
+    case unknownSource
+    case testBuild
+    case injectedTool
+    case debugger
+    case emulator
   }
 
   /// Severity of the findings, in ascending order, so levels compare with `<` and `>`. What the
@@ -114,9 +130,15 @@ public struct DeviceIntegrityStatus: Sendable, Hashable {
   /// True when the device is insecure and the security policy withholds use of the app for these
   /// findings, so the warning has to be raised.
   public var requiresWarning: Bool
+  /// The findings a warning has still to tell, the most serious first.
+  public var pendingFindings: [DeviceIntegrity.Finding]
 
-  public init(integrity: DeviceIntegrity, requiresWarning: Bool) {
+  public init(
+    integrity: DeviceIntegrity, requiresWarning: Bool,
+    pendingFindings: [DeviceIntegrity.Finding]
+  ) {
     self.integrity = integrity
     self.requiresWarning = requiresWarning
+    self.pendingFindings = pendingFindings
   }
 }

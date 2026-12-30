@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import NyxDomain
 import NyxFoundation
 
 /// What the app integrity checks read about the app, behind a protocol so the tests can describe
@@ -109,11 +110,14 @@ public final class AppIntegrityChecker: Sendable {
     public var passed: Bool
     /// What it found.
     public var details: String
+    /// What the warning is told when the check fails.
+    public var finding: DeviceIntegrity.Finding
 
-    public init(name: String, passed: Bool, details: String) {
+    public init(name: String, passed: Bool, details: String, finding: DeviceIntegrity.Finding) {
       self.name = name
       self.passed = passed
       self.details = details
+      self.finding = finding
     }
   }
 
@@ -184,7 +188,8 @@ public final class AppIntegrityChecker: Sendable {
     return IntegrityCheck(
       name: CheckName.bundleIdentifier,
       passed: current == Self.expectedBundleIdentifier,
-      details: "Current: \(current ?? "none")"
+      details: "Current: \(current ?? "none")",
+      finding: .appChanged
     )
   }
 
@@ -204,7 +209,8 @@ public final class AppIntegrityChecker: Sendable {
     return IntegrityCheck(
       name: CheckName.appInstaller,
       passed: installer != nil || isDebugBuild,
-      details: "Installer: \(installer ?? "Unknown")"
+      details: "Installer: \(installer ?? "Unknown")",
+      finding: .unknownSource
     )
   }
 
@@ -213,7 +219,8 @@ public final class AppIntegrityChecker: Sendable {
     return IntegrityCheck(
       name: CheckName.debuggableFlag,
       passed: !isDebuggable || isDebugBuild,
-      details: isDebuggable ? "App is debuggable" : "App is not debuggable"
+      details: isDebuggable ? "App is debuggable" : "App is not debuggable",
+      finding: .testBuild
     )
   }
 
@@ -227,7 +234,8 @@ public final class AppIntegrityChecker: Sendable {
       name: CheckName.hookingFrameworks,
       passed: detected.isEmpty,
       details: detected.isEmpty
-        ? "No hooks detected" : "Detected: \(detected.joined(separator: ", "))"
+        ? "No hooks detected" : "Detected: \(detected.joined(separator: ", "))",
+      finding: .injectedTool
     )
   }
 
@@ -235,7 +243,8 @@ public final class AppIntegrityChecker: Sendable {
     IntegrityCheck(
       name: CheckName.simulatorDetection,
       passed: !probe.isSimulator || isDebugBuild,
-      details: probe.isSimulator ? "Running on the simulator" : "Not running on the simulator"
+      details: probe.isSimulator ? "Running on the simulator" : "Not running on the simulator",
+      finding: .emulator
     )
   }
 
@@ -244,7 +253,8 @@ public final class AppIntegrityChecker: Sendable {
     return IntegrityCheck(
       name: CheckName.debuggerDetection,
       passed: !attached || isDebugBuild,
-      details: attached ? "Debugger is attached" : "No debugger detected"
+      details: attached ? "Debugger is attached" : "No debugger detected",
+      finding: .debugger
     )
   }
 

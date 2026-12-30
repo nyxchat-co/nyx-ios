@@ -76,7 +76,7 @@ struct InstallResetTests {
     #expect(try preferences.getString("voice_playback_speed") == nil)
     var attempts = preferences.getPinAttemptInfo().makeAsyncIterator()
     #expect(try await attempts.next() == .some(nil))
-    #expect(try !SecurityPreferences(keychain: security).hasUserAcknowledgedRisk())
+    #expect(SecurityPreferences(keychain: security).acknowledgedFindings().isEmpty)
   }
 
   @Test("the erase of a phone takes the history a restore recorded, and the device epoch")
@@ -505,7 +505,7 @@ struct InstallResetTests {
       PinAttemptRecord(
         failedAttempts: 5, totalFailedAttempts: 5, lockoutEndElapsedMs: 99,
         lockoutDurationMs: 60_000, bootId: "boot-1"))
-    try SecurityPreferences(keychain: security).setUserAcknowledgedRisk(true)
+    try SecurityPreferences(keychain: security).acknowledge(.rooted)
     for store in stores {
       #expect(!store.items.isEmpty)
     }

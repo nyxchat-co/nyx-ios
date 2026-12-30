@@ -43,7 +43,7 @@ struct PlatformWordingTests {
         + "%@.")
     #expect(
       english(.securityMsgPhoneRooted)
-        == "It looks jailbroken, so other apps could read your messages in Nyx.")
+        == "On a jailbroken phone, other apps could read your messages in Nyx.")
     #expect(
       english(.securityMsgAppChanged)
         == "Someone has changed this app. Delete it and install Nyx again from the App Store.")

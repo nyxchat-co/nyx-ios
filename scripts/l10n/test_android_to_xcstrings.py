@@ -232,8 +232,12 @@ class IosWordingTests(unittest.TestCase):
         "login_touch_fingerprint_instruction",
         "modal_account_locked_message",
         "security_msg_app_changed",
+        "security_msg_emulator",
         "security_msg_phone_blocked",
         "security_msg_phone_rooted",
+        "security_msg_test_build",
+        "security_title_emulator",
+        "security_title_phone_rooted",
         "settings_privacy_allow_full_screen_description",
         "settings_privacy_allow_notifications_description",
         "storage_auto_delete_description",
@@ -261,12 +265,27 @@ class IosWordingTests(unittest.TestCase):
     ROOT_WORDS = ("root", "Root", "рут", "ルート", "루트", "루팅", "روت")
 
     def test_says_a_device_is_jailbroken_not_rooted(self) -> None:
-        for key in ("security_msg_phone_blocked", "security_msg_phone_rooted"):
+        for key in (
+            "security_msg_phone_blocked",
+            "security_msg_phone_rooted",
+            "security_title_phone_rooted",
+        ):
             for language, text in self.overrides[key]["text"].items():
                 with self.subTest(key=key, language=language):
                     self.assertIn(self.JAILBREAK.get(language, "jailbr"), text.casefold())
                     for word in self.ROOT_WORDS:
                         self.assertNotIn(word, text)
+
+    def test_security_warnings_name_the_app_store_and_the_simulator(self) -> None:
+        for key in ("security_msg_app_changed", "security_msg_test_build"):
+            for language, text in self.overrides[key]["text"].items():
+                with self.subTest(key=key, language=language):
+                    self.assertIn("App Store", text)
+                    self.assertNotIn("nyxchat.co", text)
+        self.assertEqual(
+            self.overrides["security_title_emulator"]["text"]["en"], "Nyx is running on a simulator"
+        )
+        self.assertNotIn("에뮬레이터", self.overrides["security_msg_emulator"]["text"]["ko"])
 
     def test_lockout_message_does_not_say_the_app_closes(self) -> None:
         for language, text in self.overrides["modal_account_locked_message"]["text"].items():
@@ -338,7 +357,7 @@ class IosWordingTests(unittest.TestCase):
         )
         self.assertEqual(
             english("security_msg_phone_rooted"),
-            "It looks jailbroken, so other apps could read your messages in Nyx.",
+            "On a jailbroken phone, other apps could read your messages in Nyx.",
         )
         self.assertEqual(
             english("security_msg_app_changed"),

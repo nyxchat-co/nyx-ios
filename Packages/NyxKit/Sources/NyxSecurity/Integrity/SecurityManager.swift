@@ -6,9 +6,9 @@ import os
 /// Runs jailbreak detection and the app integrity checks, keeps their latest outcome and applies
 /// the security policy to it.
 ///
-/// A check within `checkInterval` of the previous one is skipped unless forced. The interval is
-/// measured on the monotonic clock, where Android reads the wall clock, so winding the clock back
-/// cannot hold the checks off. Each check's outcome is published to `observeSecurityState()`; the
+/// A check within `checkInterval` of one that found nothing is skipped unless forced. The interval
+/// is measured on the monotonic clock, where Android reads the wall clock, so winding the clock
+/// back cannot hold the checks off. Each check's outcome is published to `observeSecurityState()`; the
 /// user's acknowledgement of a risk is in `SecurityPreferences`. Checks run one at a time.
 public final class SecurityManager: Sendable {
   /// The outcome of the latest check: a secure device before the first one.
@@ -27,6 +27,8 @@ public final class SecurityManager: Sendable {
     public var rootDetails: [String]
     /// The names of the app integrity checks that failed.
     public var integrityDetails: [String]
+    /// What the two found, as the warning tells it apart.
+    public var findings: Set<DeviceIntegrity.Finding>
 
     public init(
       isSecure: Bool = true,
@@ -35,7 +37,8 @@ public final class SecurityManager: Sendable {
       threatLevel: DeviceIntegrity.ThreatLevel = .none,
       lastCheckTime: Int64 = 0,
       rootDetails: [String] = [],
-      integrityDetails: [String] = []
+      integrityDetails: [String] = [],
+      findings: Set<DeviceIntegrity.Finding> = []
     ) {
       self.isSecure = isSecure
       self.isRooted = isRooted
@@ -44,6 +47,7 @@ public final class SecurityManager: Sendable {
       self.lastCheckTime = lastCheckTime
       self.rootDetails = rootDetails
       self.integrityDetails = integrityDetails
+      self.findings = findings
     }
   }
 
@@ -89,8 +93,8 @@ public final class SecurityManager: Sendable {
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let checking = AsyncLock()
 
-  /// A manager over `jailbreakDetector` and `appIntegrityChecker` that stores its outcomes in
-  /// `securityPreferences`, with the policy of this build.
+  /// A manager over `jailbreakDetector` and `appIntegrityChecker` whose policy asks
+  /// `securityPreferences` what was accepted, with the policy of this build.
   public convenience init(
     jailbreakDetector: JailbreakDetector,
     appIntegrityChecker: AppIntegrityChecker,
@@ -155,7 +159,7 @@ public final class SecurityManager: Sendable {
   }
 
   /// Runs jailbreak detection and the app integrity checks, unless the previous check ran within
-  /// `checkInterval` and `force` is false. The outcome is published and logged.
+  /// `checkInterval`, found nothing and `force` is false. The outcome is published and logged.
   ///
   /// - Throws: `CancellationError` when the task is cancelled while another check runs.
   @discardableResult
@@ -163,7 +167,8 @@ public final class SecurityManager: Sendable {
     try await checking.withLock {
       let now = clock.monotonicNow
       let skip = state.withLock { state -> SecurityState? in
-        guard !force, let lastCheck = state.lastCheck, now - lastCheck < Self.checkInterval
+        guard !force, state.current.isSecure, let lastCheck = state.lastCheck,
+          now - lastCheck < Self.checkInterval
         else { return nil }
         return state.current
       }
@@ -177,6 +182,9 @@ public final class SecurityManager: Sendable {
       let integrityResult = appIntegrityChecker.checkIntegrity()
       let isSecure = !rootResult.isJailbroken && !integrityResult.isCompromised
       let threatLevel = Self.threatLevel(rootResult, integrityResult)
+      let failed = integrityResult.checks.filter { !$0.passed }
+      var findings = Set(failed.map(\.finding))
+      if rootResult.isJailbroken { findings.insert(.rooted) }
       let newState = SecurityState(
         isSecure: isSecure,
         isRooted: rootResult.isJailbroken,
@@ -184,7 +192,8 @@ public final class SecurityManager: Sendable {
         threatLevel: threatLevel,
         lastCheckTime: currentTime,
         rootDetails: rootResult.detectionMethods.filter(\.detected).map(\.name),
-        integrityDetails: integrityResult.checks.filter { !$0.passed }.map(\.name)
+        integrityDetails: failed.map(\.name),
+        findings: findings
       )
       publish(newState, checkedAt: now)
       logSecurityEvent(newState)
@@ -198,9 +207,9 @@ public final class SecurityManager: Sendable {
   /// Whether the security policy lets the user keep using the app with the latest outcome.
   ///
   /// A debug build always does, and only warns. A release build does at `ThreatLevel.none` and
-  /// `ThreatLevel.low`, at `ThreatLevel.medium` once the user has acknowledged the risk, and never
-  /// at `ThreatLevel.high` or `ThreatLevel.critical`. An acknowledgement that cannot be read counts
-  /// as none.
+  /// `ThreatLevel.low`, at `ThreatLevel.medium` once the user has acknowledged every finding, and
+  /// never at `ThreatLevel.high` or `ThreatLevel.critical`. An acknowledgement that cannot be read
+  /// counts as none.
   public func shouldAllowAppUsage() -> Bool {
     let current = securityState
     if isDebugBuild {
@@ -213,12 +222,7 @@ public final class SecurityManager: Sendable {
     case .none, .low:
       return true
     case .medium:
-      do {
-        return try securityPreferences.hasUserAcknowledgedRisk()
-      } catch {
-        log.warning("Risk acknowledgement unreadable; treated as none: \(errorTypeName(error))")
-        return false
-      }
+      return securityPreferences.acknowledgedFindings().isSuperset(of: current.findings)
     case .high, .critical:
       return false
     }

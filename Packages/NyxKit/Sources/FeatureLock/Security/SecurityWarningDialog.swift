@@ -11,49 +11,51 @@ struct SecurityWarningContent: Hashable {
   /// the app is offered.
   let exitOnly: Bool
 
-  init(_ integrity: DeviceIntegrity) {
-    exitOnly = integrity.threatLevel >= .high
-    switch (exitOnly, integrity.isRooted) {
-    case (true, true):
-      titleKey = .securityTitlePhoneBlocked
-      messageKey = .securityMsgPhoneBlocked
-    case (true, false):
-      titleKey = .securityTitleAppChanged
-      messageKey = .securityMsgAppChanged
-    case (false, true):
-      titleKey = .securityTitlePhoneUnsafe
-      messageKey = .securityMsgPhoneRooted
-    case (false, false):
-      titleKey = .securityTitlePhoneUnsafe
-      messageKey = .securityMsgAppWatched
-    }
+  init(_ finding: DeviceIntegrity.Finding, exitOnly: Bool) {
+    self.exitOnly = exitOnly
+    (titleKey, messageKey) =
+      switch finding {
+      case .rooted:
+        exitOnly
+          ? (.securityTitlePhoneBlocked, .securityMsgPhoneBlocked)
+          : (.securityTitlePhoneRooted, .securityMsgPhoneRooted)
+      case .appChanged: (.securityTitleAppChanged, .securityMsgAppChanged)
+      case .injectedTool: (.securityTitleInjectedTool, .securityMsgInjectedTool)
+      case .debugger: (.securityTitleDebugger, .securityMsgDebugger)
+      case .unknownSource: (.securityTitleUnknownSource, .securityMsgUnknownSource)
+      case .testBuild: (.securityTitleTestBuild, .securityMsgTestBuild)
+      case .emulator: (.securityTitleEmulator, .securityMsgEmulator)
+      }
   }
 }
 
-/// Tells the user that the phone or this copy of the app is not safe, in the app's bottom window.
-/// A high or critical finding stays up and offers only "Exit App" (`onExitApp`); an iOS app cannot
-/// quit itself, so the composition root passes nil and that warning has no button. Any other
-/// finding can be accepted or dismissed.
+/// Tells the user what is not safe about the phone or this copy of the app, in the app's bottom
+/// window. A high or critical warning stays up and offers only "Exit App" (`onExitApp`); an iOS app
+/// cannot quit itself, so the composition root passes nil and that warning has no button. Any other
+/// one can be accepted or dismissed.
 public struct SecurityWarningDialog: View {
   let securityState: DeviceIntegrity
+  let finding: DeviceIntegrity.Finding
   let onAcknowledge: () -> Void
   let onDismiss: () -> Void
   let onExitApp: (() -> Void)?
 
   public init(
     securityState: DeviceIntegrity,
+    finding: DeviceIntegrity.Finding,
     onAcknowledge: @escaping () -> Void,
     onDismiss: @escaping () -> Void,
     onExitApp: (() -> Void)?
   ) {
     self.securityState = securityState
+    self.finding = finding
     self.onAcknowledge = onAcknowledge
     self.onDismiss = onDismiss
     self.onExitApp = onExitApp
   }
 
   public var body: some View {
-    let content = SecurityWarningContent(securityState)
+    let content = SecurityWarningContent(finding, exitOnly: securityState.threatLevel >= .high)
     InfoModal(
       isVisible: true,
       title: L10n.string(content.titleKey),
@@ -76,6 +78,7 @@ public struct SecurityWarningDialog: View {
     NyxPalette.dark.background.color.ignoresSafeArea()
     SecurityWarningDialog(
       securityState: DeviceIntegrity(isSecure: false, isRooted: true, threatLevel: .medium),
+      finding: .rooted,
       onAcknowledge: {}, onDismiss: {}, onExitApp: {})
   }
   .nyxTheme()
@@ -87,6 +90,7 @@ public struct SecurityWarningDialog: View {
     SecurityWarningDialog(
       securityState: DeviceIntegrity(
         isSecure: false, isCompromised: true, threatLevel: .critical),
+      finding: .appChanged,
       onAcknowledge: {}, onDismiss: {}, onExitApp: {})
   }
   .nyxTheme()

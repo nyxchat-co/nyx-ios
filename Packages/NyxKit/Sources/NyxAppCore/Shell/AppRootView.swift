@@ -223,16 +223,21 @@ private struct AppRootContent: View {
     // dims it.
     .modalBlur(blurred == .app)
     .overlay {
-      if let warning = shell.securityWarning.warningToShow {
+      if let warning = shell.securityWarning.warningToShow,
+        let finding = shell.securityWarning.pendingFindings.first
+      {
         SecurityWarningDialog(
           securityState: warning,
-          onAcknowledge: { shell.securityWarning.acknowledgeSecurityRisk() },
+          finding: finding,
+          onAcknowledge: { shell.securityWarning.acknowledgeSecurityRisk(finding) },
           onDismiss: { shell.securityWarning.dismissSecurityWarning() },
           // Android finishes the activity; an iOS app cannot close itself, so a high-risk
           // warning has no button and stays until the user leaves the app (see parity.md,
           // Platform differences).
           onExitApp: nil
         )
+        // A new window for the next finding, scrolled to its top
+        .id(finding)
       }
     }
     .overlay {

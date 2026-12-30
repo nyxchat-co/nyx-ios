@@ -16,12 +16,12 @@ struct SecurityUseCaseTests {
 
   // MARK: AcknowledgeDeviceIntegrityRiskUseCase
 
-  @Test("records the risk acknowledgement")
+  @Test("records the acknowledgement of the finding it is given")
   func acknowledges() throws {
     try AcknowledgeDeviceIntegrityRiskUseCase(
-      deviceIntegrityRepository: deviceIntegrityRepository)()
+      deviceIntegrityRepository: deviceIntegrityRepository)(.debugger)
 
-    #expect(deviceIntegrityRepository.calls == [.acknowledgeRisk])
+    #expect(deviceIntegrityRepository.calls == [.acknowledgeRisk(.debugger)])
   }
 
   @Test("hands a failed acknowledgement to the caller")
@@ -30,7 +30,7 @@ struct SecurityUseCaseTests {
 
     #expect(throws: StubError.self) {
       try AcknowledgeDeviceIntegrityRiskUseCase(
-        deviceIntegrityRepository: deviceIntegrityRepository)()
+        deviceIntegrityRepository: deviceIntegrityRepository)(.debugger)
     }
   }
 
@@ -129,7 +129,11 @@ struct SecurityUseCaseTests {
 
     let statuses = await observe([rooted])
 
-    #expect(statuses == [DeviceIntegrityStatus(integrity: rooted, requiresWarning: true)])
+    #expect(
+      statuses == [
+        DeviceIntegrityStatus(
+          integrity: rooted, requiresWarning: true, pendingFindings: [.rooted])
+      ])
   }
 
   @Test("stays quiet when the policy allows use despite the findings")
@@ -138,7 +142,11 @@ struct SecurityUseCaseTests {
 
     let statuses = await observe([rooted])
 
-    #expect(statuses == [DeviceIntegrityStatus(integrity: rooted, requiresWarning: false)])
+    #expect(
+      statuses == [
+        DeviceIntegrityStatus(
+          integrity: rooted, requiresWarning: false, pendingFindings: [.rooted])
+      ])
   }
 
   @Test("stays quiet on a secure device without consulting the policy")
@@ -148,7 +156,10 @@ struct SecurityUseCaseTests {
     let statuses = await observe([DeviceIntegrity()])
 
     #expect(
-      statuses == [DeviceIntegrityStatus(integrity: DeviceIntegrity(), requiresWarning: false)])
+      statuses == [
+        DeviceIntegrityStatus(
+          integrity: DeviceIntegrity(), requiresWarning: false, pendingFindings: [])
+      ])
     #expect(!deviceIntegrityRepository.calls.contains(.isAppUsageAllowed))
   }
 
@@ -261,7 +272,8 @@ struct SecurityUseCaseTests {
   private let new = "222222"
 
   private let rooted = DeviceIntegrity(
-    isSecure: false, isRooted: true, threatLevel: .medium, rootDetails: ["Jailbreak Files"])
+    isSecure: false, isRooted: true, threatLevel: .medium, rootDetails: ["Jailbreak Files"],
+    findings: [.rooted])
 
   private func changePin(current: String, new: String) async throws -> ChangePinUseCase.Result {
     try await ChangePinUseCase(securityRepository: securityRepository)(

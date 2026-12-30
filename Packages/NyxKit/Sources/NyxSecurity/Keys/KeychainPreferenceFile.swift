@@ -128,6 +128,11 @@ final class KeychainPreferenceFile: @unchecked Sendable {
     }
   }
 
+  /// Drops the values in memory, for an item that was removed by another way than `clear()`.
+  func forgetCached() {
+    Self.lock.withLock { cached = nil }
+  }
+
   /// The values `data` holds: none when there is no item.
   private static func decode(_ data: Data?) throws -> [String: PreferenceValue] {
     guard let data else { return [:] }

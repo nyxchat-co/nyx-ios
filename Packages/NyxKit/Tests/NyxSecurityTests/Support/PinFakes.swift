@@ -192,6 +192,11 @@ final class FakeJailbreakProbe: JailbreakProbing {
     }
   }
 
+  /// What is on the file system from now on.
+  func setFiles(_ files: Set<String>) {
+    state.withLock { $0.files = files }
+  }
+
   /// How many file checks ran, a count of the detection runs times the paths each checks.
   var calls: Int { state.withLock { $0.calls } }
 
