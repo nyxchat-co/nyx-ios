@@ -351,9 +351,12 @@ extension GroupRepositoryImpl {
   /// "Sent" means the mediator ACKed the frame, as for the roster. The receiver does not confirm a
   /// leave.
   ///
-  /// A leave from a DID whose membership has not ended answers an accept we refused
-  /// (`queueRefusal`). It goes in an envelope that names its recipient alone, and the DID, which we
-  /// are still in the group under, is not given up.
+  /// Only the members owed the leave when our membership ended share an envelope: their rows were
+  /// queued at the moment recorded for it (`applyOwnLeave`, `closeGroupWeWereRemovedFrom`). Every
+  /// other row answers an accept, one we refused (`queueRefusal`) or one that came after the end
+  /// (`recordInviteAccept`), and goes in an envelope that names its recipient alone, so that
+  /// somebody who never was a member learns of none. A DID whose membership has not ended is one
+  /// we are still in the group under, and is not given up.
   private func deliverQueuedLeave(groupId: String, from ourDid: String?) async throws
     -> GroupFanOutResult
   {
@@ -371,22 +374,25 @@ extension GroupRepositoryImpl {
     }
 
     let left = try await groupMemberStore.getSelfMember(groupId: groupId) == nil
-    var leaves: [GroupLeaveOutboxRecord] = []
-    var refusals: [GroupLeaveOutboxRecord] = []
+    var endedAt: [String: Int64] = [:]
+    for did in Set(pending.map(\.ourGroupDid)) {
+      endedAt[did] = try await endedGroupMembershipStore.endedAt(ourGroupDid: did)
+    }
+    var members: [GroupLeaveOutboxRecord] = []
+    var others: [GroupLeaveOutboxRecord] = []
     for row in pending {
-      if try await endedGroupMembershipStore.isEnded(ourGroupDid: row.ourGroupDid) {
-        leaves.append(row)
+      if row.queuedAt == endedAt[row.ourGroupDid] {
+        members.append(row)
       } else {
-        refusals.append(row)
+        others.append(row)
       }
     }
     var sent = 0
     // One envelope per DID of ours and per erase flag: a recipient owed both a plain leave and an
-    // erasing one gets each, and the receiver applies the leave once. A refusal goes on its own.
+    // erasing one gets each, and the receiver applies the leave once
     let envelopes =
-      Self.grouped(leaves, by: { [$0.ourGroupDid, "\($0.erase)"] }).map { (rows: $0, ends: true) }
-      + refusals.map { (rows: [$0], ends: false) }
-    deliveries: for (rows, ends) in envelopes {
+      Self.grouped(members, by: { [$0.ourGroupDid, "\($0.erase)"] }) + others.map { [$0] }
+    deliveries: for rows in envelopes {
       let ourGroupDid = rows[0].ourGroupDid
       let envelope = Self.envelope(
         type: .groupLeave, from: ourGroupDid, to: rows.map(\.recipientDid),
@@ -438,9 +444,9 @@ extension GroupRepositoryImpl {
       log.warning("Leave reached \(sent) of \(all.count) queued frame(s)")
     }
     // A DID with nothing left queued is over: its mailbox closes now
-    for did in Set(leaves.map(\.ourGroupDid)) {
+    for did in endedAt.keys {
       await endGroupDid(
-        did, memberDids: leaves.filter { $0.ourGroupDid == did }.map(\.recipientDid))
+        did, memberDids: pending.filter { $0.ourGroupDid == did }.map(\.recipientDid))
     }
     return GroupFanOutResult(sent: sent, queued: all.count - sent)
   }

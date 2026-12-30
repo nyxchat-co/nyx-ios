@@ -101,13 +101,13 @@ public struct EndedGroupMembershipStore: Sendable {
     }
   }
 
-  /// Whether the membership under `ourGroupDid` has ended, by a leave or a removal.
-  public func isEnded(ourGroupDid: String) async throws -> Bool {
+  /// When the membership under `ourGroupDid` ended, by a leave or a removal; nil while it has not.
+  public func endedAt(ourGroupDid: String) async throws -> Int64? {
     try await database.read { db in
-      try Bool.fetchOne(
+      try Int64.fetchOne(
         db,
-        sql: "SELECT COUNT(*) > 0 FROM ended_group_memberships WHERE our_group_did = :ourGroupDid",
-        arguments: ["ourGroupDid": ourGroupDid]) ?? false
+        sql: "SELECT ended_at FROM ended_group_memberships WHERE our_group_did = :ourGroupDid",
+        arguments: ["ourGroupDid": ourGroupDid])
     }
   }
 

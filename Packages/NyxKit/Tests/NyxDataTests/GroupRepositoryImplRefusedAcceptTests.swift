@@ -24,6 +24,7 @@ struct GroupRepositoryImplRefusedAcceptTests {
   static let erinBefore = "did:key:zErinOldGroupDid0000000"
   static let erinPairwise = "did:key:zErinPairwise00000000"
   static let fred = "did:key:zFredGroupDid000000000"
+  static let gina = "did:key:zGinaGroupDid000000000"
   static let erinAgain = "did:key:zErinNewGroupDid0000000"
   static let bobPairwise = "did:key:zBobPairwise000000000"
   static let nonce = "nonce-erin"
@@ -254,6 +255,45 @@ struct GroupRepositoryImplRefusedAcceptTests {
     }
     #expect(named.contains(Self.carol))
     #expect(!named.contains(Self.erin))
+  }
+
+  @Test(
+    "an accept that arrives after our membership ended gets a leave that names nobody else",
+    arguments: [false, true])
+  func lateAcceptNamesNobody(removed: Bool) async throws {
+    // An invite still out, and two members who joined through us, whose leaves wait for the
+    // connection
+    try await group(inviter, own: Self.bob, creator: Self.carol, others: [Self.carol])
+    for did in [Self.fred, Self.gina] {
+      try await inviter.members.insertMember(
+        GroupMemberRecord(
+          groupId: Self.g1, groupDid: did, displayName: "M", addedAt: 2_000, addedByDid: Self.bob))
+    }
+    try await invite(inviter, from: Self.bob)
+    inviter.webSocket.connected = false
+    if removed {
+      try await inviter.handle(
+        groupFrame(
+          .groupRemove, id: "remove-bob", from: Self.carol, to: [Self.bob],
+          body: jsonObject(["group_id": Self.g1, "did": Self.bob])))
+    } else {
+      _ = try groupSuccess(
+        await inviter.repository.leaveGroup(groupId: Self.g1, eraseMine: false, heard: nil))
+    }
+    // The accept comes later than the end: by the clock too
+    inviter.clock.advance(by: .seconds(1))
+
+    try await inviter.handle(accept(from: Self.erin))
+    inviter.webSocket.connected = true
+    try await inviter.sweep()
+
+    let named = try inviter.navia.packs.map {
+      (to: $0.to, named: texts(try packedJSON($0.message).optJSONArray("to")))
+    }
+    #expect(named.filter { $0.to == Self.erin }.map(\.named) == [[Self.erin]])
+    let toFred = try #require(named.first { $0.to == Self.fred }).named
+    #expect(toFred.contains(Self.gina))
+    #expect(!toFred.contains(Self.erin))
   }
 
   // MARK: The accepter
