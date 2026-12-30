@@ -33,7 +33,7 @@ struct GroupCallScreenTests {
     ] as [(Int, Bool, Int64, Bool)])
   func ringEntry(members: Int, silenced: Bool, age: Int64, rings: Bool) {
     let call = incoming(members: members, silenced: silenced, receivedAt: 100_000)
-    #expect(GroupCallRingModel.rings(call, now: 100_000 + age) == rings)
+    #expect(GroupRings.rings(call, now: 100_000 + age) == rings)
   }
 
   @Test("tiles go six to a page")
@@ -181,14 +181,14 @@ struct GroupCallScreenTests {
   @Test("an answered ring asks the IP question once the session is back, and a refusal drops it")
   func ringAsksTheIpQuestion() async {
     let facade = RecordingFacade(entry: .needsIpWarning)
-    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
     let (locks, lock) = AsyncStream.makeStream(of: SessionLock.self)
-    let model = GroupCallRingModel(
-      incoming: { stream }, facade: facade, answers: .over(facade), groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 }, locks: { locks })
+    let answers = GroupCallAnswer.over(facade)
+    let rings = GroupRings(
+      ports: .fake(answered: { await answers.answered(callId: $0, system: $1) }))
+    let model = GroupCallRingModel(rings: rings, answers: answers, locks: { locks })
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
-    continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
+    await rings.started(incoming(members: 3, silenced: false, receivedAt: 100_000))
     await waitUntil { model.offer != nil }
 
     await model.join()
@@ -211,6 +211,7 @@ struct GroupCallScreenTests {
     let answers = GroupCallAnswer(
       ports: GroupCallAnswer.Ports(
         join: { callId, _, _ in .started(callId: callId) }, isLive: { _ in true },
+        isLocked: { false },
         end: { _, _ in }, hangUp: { uuid in hungUp.withLock { $0 = uuid } }, leavesTor: { true },
         isAppActive: { true }, showConfirmNeeded: { _ in }, nowMs: { 0 }))
     let model = GroupCallScreenModel(
@@ -272,7 +273,8 @@ struct GroupCallScreenTests {
         join: { callId, _, _ in
           joins.withLock { $0 += 1 }
           return .started(callId: callId)
-        }, isLive: { _ in true }, end: { _, _ in }, hangUp: { _ in }, leavesTor: { false },
+        }, isLive: { _ in true }, isLocked: { false }, end: { _, _ in }, hangUp: { _ in },
+        leavesTor: { false },
         isAppActive: { !row.isOutside }, isOnScreen: { !row.isOutside },
         showConfirmNeeded: { _ in },
         nowMs: { 0 }))
@@ -414,92 +416,86 @@ struct GroupCallScreenTests {
     arguments: [Pick.answerOnTheSystem, .joinInTheApp, .joinInTheChat, .decline])
   func ringHandsItsCallOver(pick: Pick) async throws {
     let facade = RecordingFacade(entry: .started(callId: "c"))
-    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
-    let (events, system) = AsyncStream.makeStream(of: GroupCallRingSystem.Event.self)
     let rung = RingRecord()
     let answered = RingRecord()
     let ended = RingRecord()
-    let model = GroupCallRingModel(
-      incoming: { stream }, facade: facade, answers: .over(facade, end: ended.add),
-      groupName: { _ in "Family" }, inCall: { false }, nowMs: { 100_000 },
-      ringSystem: GroupCallRingSystem(
+    let answers = GroupCallAnswer.over(facade, end: ended.add)
+    let box = OSAllocatedUnfairLock<GroupRings?>(initialState: nil)
+    let rings = GroupRings(
+      ports: .fake(
         report: { uuid, _ in
           rung.add(uuid)
           return true
         },
-        answer: { uuid in
+        answerSystem: { uuid in
           answered.add(uuid)
-          system.yield(.answered(uuid))
-        }, end: { ended.add($0) }, events: { events }))
-    let observing = Task { await model.observe() }
-    defer { observing.cancel() }
-    continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    await waitUntil { rung.all.count == 1 }
+          // The system tells of the Answer it was asked for
+          await box.withLock { $0 }?.systemEvent(.answer(uuid))
+        },
+        end: { uuid, _ in ended.add(uuid) },
+        answered: { await answers.answered(callId: $0, system: $1) }))
+    box.withLock { $0 = rings }
+    rings.follow(
+      starts: AsyncStream { $0.finish() }, ends: AsyncStream { $0.finish() },
+      joins: facade.observeState())
+    await rings.started(incoming(members: 3, silenced: false, receivedAt: 100_000))
     let uuid = try #require(rung.all.first)
 
     switch pick {
-    case .answerOnTheSystem: system.yield(.answered(uuid))
-    case .joinInTheApp: await model.join()
-    case .joinInTheChat: #expect(model.take("other") == nil && model.take("c") == uuid)
-    case .decline: system.yield(.ended(uuid))
+    case .answerOnTheSystem: await rings.systemEvent(.answer(uuid))
+    case .joinInTheApp: await rings.join("c")
+    case .joinInTheChat:
+      let other = await rings.take("other")
+      let taken = await rings.take("c")
+      #expect(other == nil && taken == uuid)
+    case .decline: await rings.systemEvent(.end(uuid))
     }
     let joinsHere = pick == .answerOnTheSystem || pick == .joinInTheApp
-    await waitUntil { model.offer == nil && (!joinsHere || !facade.joins.isEmpty) }
+    await waitUntil { !joinsHere || !facade.joins.isEmpty }
     // The state the join published, which takes down a ring of the same call, goes by meanwhile
     try await Task.sleep(for: .milliseconds(50))
 
+    #expect(await rings.currentOffer == nil)
     #expect(facade.joins == (joinsHere ? [uuid] : []))
     #expect(answered.all == (pick == .joinInTheApp ? [uuid] : []))
     #expect(ended.all.isEmpty)
   }
 
-  @Test("the root view made again follows the starts on, one that came in between included")
-  func ringsAfterTheRootIsMadeAgain() async {
+  @Test("a start rings with no view, and a view made later shows it")
+  func ringsWithNoView() async throws {
     let starts = EventQueue<IncomingGroupCall>(limit: 8)
-    let facade = RecordingFacade(entry: .failed(.gone))
-    func model() -> GroupCallRingModel {
-      GroupCallRingModel(
-        incoming: { starts.read() }, facade: facade, answers: .over(facade),
-        groupName: { _ in "Family" }, inCall: { false }, nowMs: { 100_000 })
-    }
-    let first = model()
-    let before = Task { await first.observe() }
+    let rings = GroupRings(ports: .fake())
+    rings.follow(
+      starts: starts.read(), ends: AsyncStream { $0.finish() },
+      joins: AsyncStream { $0.finish() })
     starts.send(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    await waitUntil { first.offer != nil }
-    before.cancel()
-    await before.value
-    #expect(first.offer == nil)
+    await rings.untilOffer(isUp: true)
 
-    starts.send(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    let second = model()
-    let after = Task { await second.observe() }
-    defer { after.cancel() }
-    await waitUntil { second.offer != nil }
+    let model = GroupCallRingModel(
+      rings: rings, answers: .over(RecordingFacade(entry: .failed(.gone))))
+    let observing = Task { await model.observe() }
+    defer { observing.cancel() }
+    await waitUntil { model.offer != nil }
 
-    #expect(second.offer?.callId == "c")
+    #expect(model.offer?.callId == "c")
+    await rings.dismiss("c")
   }
 
-  @Test("a gcall-end takes the ring of its call down")
+  @Test("a gcall-end that comes while the ring is reported ends it once the system has it")
   func endStopsTheRing() async {
-    let (stream, continuation) = AsyncStream.makeStream(of: IncomingGroupCall.self)
-    let (ended, ends) = AsyncStream.makeStream(of: String.self)
     let stopped = RingRecord()
-    let model = GroupCallRingModel(
-      incoming: { stream }, facade: RecordingFacade(entry: .failed(.gone)),
-      answers: .over(RecordingFacade(entry: .failed(.gone))), groupName: { _ in "Family" },
-      inCall: { false }, nowMs: { 100_000 },
-      ringSystem: GroupCallRingSystem(
+    let box = OSAllocatedUnfairLock<GroupRings?>(initialState: nil)
+    let rings = GroupRings(
+      ports: .fake(
         report: { _, _ in
-          ends.yield("c")
-          ends.finish()
+          await box.withLock { $0 }?.callEnded("c")
           return true
-        }, answer: { _ in }, end: { stopped.add($0) }, events: { AsyncStream { $0.finish() } }),
-      ended: { ended })
-    continuation.yield(incoming(members: 3, silenced: false, receivedAt: 100_000))
-    continuation.finish()
-    await model.observe()
+        }, end: { uuid, _ in stopped.add(uuid) }))
+    box.withLock { $0 = rings }
 
-    #expect(model.offer == nil)
+    await rings.started(incoming(members: 3, silenced: false, receivedAt: 100_000))
+
+    #expect(await rings.currentOffer == nil)
     #expect(stopped.all.count == 1)
   }
 }

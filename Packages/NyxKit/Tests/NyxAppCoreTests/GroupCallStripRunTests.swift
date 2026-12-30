@@ -121,7 +121,7 @@ struct GroupCallStripRunTests {
         return room
       },
       makeChannel: { _ in OpenChannel() }, system: NoSystem(), isLinked: { false },
-      leavesTor: { true }, nowMs: nowMs)
+      leavesTor: { true }, isLocked: { false }, nowMs: nowMs)
   }
 }
 

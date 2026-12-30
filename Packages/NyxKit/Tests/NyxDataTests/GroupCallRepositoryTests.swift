@@ -61,54 +61,47 @@ struct GroupCallRepositoryTests {
     let again = try await repository.applyStart(
       start(), from: "did:1", conversation: group(), receivedAt: Self.now)
 
-    #expect(first != nil)
-    #expect(again == nil)
+    #expect(first)
+    #expect(!again)
     #expect(await store.rows.count == 1)
   }
 
   @Test("a start our own device sent is recorded as our call: no notice and no ring")
   func ownStartNeverRings() async throws {
+    let rung = repository.incoming.read()
+
     let recorded = try await repository.applyStart(
       start(), from: "did:0", conversation: group(), receivedAt: Self.now)
+    // The next start off the stream is another member's: ours never went in
+    _ = try await repository.applyStart(
+      start("0e5a7c19-52bd-4f4e-9d0c-2b6a1f3c8e47"), from: "did:1", conversation: group(),
+      receivedAt: Self.now)
 
-    #expect(recorded != nil)
-    #expect(recorded?.notice == nil)
+    var incoming = rung.makeAsyncIterator()
+    #expect(recorded)
+    #expect(await incoming.next()?.call.own == false)
     #expect(await store.rows.first?.own == true)
   }
 
-  @Test("a muted chat records the call and posts nothing")
-  func mutedStaysSilent() async throws {
-    let recorded = try await repository.applyStart(
-      start(), from: "did:1", conversation: group(muted: true), receivedAt: Self.now)
-
-    #expect(recorded != nil)
-    #expect(recorded?.notice == nil)
-  }
-
   @Test(
-    "a start that may ring leaves its notice to the ring, and one in a larger group posts it",
-    arguments: [(8, nil, .chat), (9, .chat, nil)]
-      as [(Int, NotificationKind?, NotificationKind?)])
-  func noticeOfAStart(members: Int, posted: NotificationKind?, left: NotificationKind?) async throws
+    "a start goes to the rings with its chat's notice: none when muted, the plain one when hidden",
+    arguments: [
+      (false, false, 8, .chat), (false, false, 9, .chat), (true, false, 2, nil),
+      (false, true, 2, .chat),
+    ] as [(Bool, Bool, Int, NotificationKind?)])
+  func noticeOfAStart(muted: Bool, hidden: Bool, members: Int, notice: NotificationKind?)
+    async throws
   {
     var incoming = repository.incoming.read().makeAsyncIterator()
 
     let recorded = try await repository.applyStart(
-      start(), from: "did:1", conversation: group(members: members), receivedAt: Self.now)
+      start(), from: "did:1",
+      conversation: group(muted: muted, hidden: hidden, members: members), receivedAt: Self.now)
 
-    #expect(recorded == RecordedGroupCall(notice: posted))
-    #expect(await incoming.next()?.notice == left)
-  }
-
-  @Test("a hidden chat posts the plain chat kind, as a chat message does, and does not ring")
-  func hiddenPostsTheChatKind() async throws {
-    var incoming = repository.incoming.read().makeAsyncIterator()
-
-    let recorded = try await repository.applyStart(
-      start(), from: "did:1", conversation: group(hidden: true), receivedAt: Self.now)
-
-    #expect(recorded?.notice == .chat)
-    #expect(await incoming.next()?.silenced == true)
+    let start = await incoming.next()
+    #expect(recorded)
+    #expect(start?.notice == notice)
+    #expect(start?.silenced == (muted || hidden))
   }
 
   @Test("a start older than its room is a replay of a finished call and is dropped")
@@ -117,7 +110,7 @@ struct GroupCallRepositoryTests {
       start(), from: "did:1", conversation: group(),
       receivedAt: Self.now - GroupCallLimits.roomLifetimeMs - 1)
 
-    #expect(recorded == nil)
+    #expect(!recorded)
     #expect(await store.rows.isEmpty)
   }
 

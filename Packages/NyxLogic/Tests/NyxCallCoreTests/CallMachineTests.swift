@@ -966,6 +966,172 @@ struct CallMachineTests {
     #expect(ringing.phase == .ringing)
   }
 
+  /// A ring answered without keys, or with them and waiting for its offer.
+  private static func answered(usable: Bool) -> Rig {
+    var rig = Rig(usable: usable)
+    rig.send(wake(ringId))
+    rig.send(.answerTapped)
+    return rig
+  }
+
+  @Test(
+    "an Answer is taken by the offer of a ring it was given to, and any other rings and asks",
+    arguments: [
+      (ringId, false, true), (otherRingId, true, false), (otherRingId, false, false),
+      (nil, false, false),
+    ] as [(String?, Bool, Bool)], [true, false])
+  func whoseAnswer(offer: (ring: String?, pushedSince: Bool, takes: Bool), fetching: Bool) {
+    var rig = Self.answered(usable: fetching)
+    #expect(rig.phase == (fetching ? .fetching : .unlocking))
+    if offer.pushedSince { rig.send(Self.wake(Self.otherRingId)) }
+
+    var fx = rig.send(Self.ringOffer(offer.ring))
+    fx += rig.send(.pinSucceeded)
+
+    #expect(rig.phase == (offer.takes ? .accepting : .ringing))
+    #expect(fx.contains(.systemCallReplaced) == !offer.takes)
+    #expect((Self.token(of: fx) != nil) == offer.takes)
+    if !offer.takes {
+      // Its own Answer, which asks for the PIN where the app has no keys
+      rig.send(.accept(media: [.audio]))
+      if !fetching { rig.send(.pinSucceeded) }
+      #expect(rig.phase == .accepting)
+    }
+  }
+
+  @Test(
+    "once no caller the Answer was given to still calls, it is withdrawn and the ring goes on",
+    arguments: [
+      CallEvent.ringCancelled(id: ringId), .ringRead(id: ringId),
+    ], [true, false])
+  func answerWithdrawn(givenUp: CallEvent, fetching: Bool) {
+    var rig = Self.answered(usable: fetching)
+    rig.send(Self.wake(Self.otherRingId))
+
+    let fx = rig.send(givenUp)
+
+    #expect(rig.phase == .pendingUnlock)
+    #expect(!rig.machine.wantsRoute)
+    #expect(fx.contains(.systemCallReplaced))
+    #expect(rig.machine.ringIsFor(Self.otherRingId))
+    rig.send(.answerTapped)
+    #expect(rig.machine.wantsRoute)
+    if !fetching { rig.send(.pinSucceeded) }
+    rig.send(Self.ringOffer(Self.otherRingId))
+    #expect(rig.phase == .accepting)
+  }
+
+  @Test("a call placed again after the answered one was given up rings on its own deadline")
+  func calledAgainWhileFetching() {
+    var rig = Self.answered(usable: true)
+    rig.send(.ringCancelled(id: Self.ringId), advance: 2_000)
+
+    let fx = rig.send(Self.wake(Self.otherRingId), advance: 3_000)
+
+    #expect(rig.phase == .pendingUnlock)
+    #expect(fx.contains(.systemCallReplaced))
+    #expect(fx.contains(.cancelTimer(.fetching)))
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 40_000)))
+    let over = rig.send(.timerFired(.ringDeadline), advance: 40_000)
+    #expect(rig.machine.state.outcome == .missed)
+    #expect(over.contains(where: Self.isNotice))
+  }
+
+  @Test("when the answered fetch ends with nothing, who called since rings on for an Answer")
+  func fetchRunsOutBesideAnother() {
+    var rig = Self.answered(usable: true)
+    rig.send(Self.wake(Self.otherRingId), advance: 5_000)
+
+    let fx = rig.send(.timerFired(.fetching), advance: 10_000)
+
+    #expect(rig.phase == .pendingUnlock)
+    #expect(fx.contains(.systemCallReplaced))
+    #expect(fx.contains(.ringFinished(id: Self.ringId)))
+    #expect(!fx.contains(.ringFinished(id: Self.otherRingId)))
+    #expect(fx.filter(Self.isNotice).count == 1)
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 30_000)))
+    #expect(rig.machine.ringIsFor(Self.otherRingId))
+    #expect(!rig.machine.ringIsFor(Self.ringId))
+    // The offer of the call given up, read late, is not told a second time
+    #expect(!rig.send(Self.ringOffer(Self.ringId, ageMs: 16_000)).contains(where: Self.isNotice))
+    #expect(rig.phase == .pendingUnlock)
+    rig.send(.answerTapped)
+    #expect(rig.phase == .fetching)
+  }
+
+  @Test(
+    "hanging up an answered ring declines who was answered, and who called since rings on",
+    arguments: [true, false])
+  func declineBesideAnother(fetching: Bool) {
+    var rig = Self.answered(usable: fetching)
+    rig.send(Self.wake(Self.otherRingId), advance: 5_000)
+
+    let fx = rig.send(.hangUp)
+
+    #expect(rig.phase == .pendingUnlock)
+    #expect(fx.contains(.systemCallReplaced))
+    #expect(fx.contains(.ringFinished(id: Self.ringId)))
+    #expect(!fx.contains(.ringFinished(id: Self.otherRingId)))
+    #expect(rig.machine.isDeclined(ringID: Self.ringId, now: rig.now))
+    #expect(!rig.machine.isDeclined(ringID: Self.otherRingId, now: rig.now))
+    // Unanswered, so the next decline takes all of it
+    rig.send(.decline)
+    #expect(rig.phase == .ended)
+    #expect(rig.machine.isDeclined(ringID: Self.otherRingId, now: rig.now))
+  }
+
+  @Test(
+    "a declined caller keeps that outcome however the ring that goes on ends",
+    arguments: [CallEvent.timerFired(.ringDeadline), .ringTaken, .ringCancelled(id: ringId)])
+  func declinedKeepsItsOutcome(then: CallEvent) {
+    var rig = Self.answered(usable: true)
+    rig.send(Self.wake(Self.otherRingId))
+    rig.send(.hangUp)
+
+    rig.send(then, advance: 40_000)
+
+    #expect(rig.machine.isDeclined(ringID: Self.ringId, now: rig.now))
+    #expect(!rig.machine.isDeclined(ringID: Self.otherRingId, now: rig.now))
+    // Its group call takes nothing of a ring that goes on for another
+    #expect(!rig.machine.ringIsFor(Self.ringId))
+  }
+
+  @Test("a group call still takes the answered ring its caller gave up while it is fetched")
+  func cancelledRingIsStillTaken() {
+    var rig = Self.answered(usable: true)
+    rig.send(.ringCancelled(id: Self.ringId))
+
+    #expect(rig.machine.ringIsFor(Self.ringId))
+    #expect(rig.machine.wantsRoute)
+  }
+
+  @Test("a lock before the answered call is read puts the ring back to waiting for its Answer")
+  func lockWhileFetching() {
+    var rig = Self.answered(usable: true)
+
+    let fx = rig.send(.sessionUsable(false), advance: 5_000)
+
+    #expect(rig.phase == .pendingUnlock)
+    #expect(!rig.machine.wantsRoute)
+    #expect(fx.contains(.systemCallReplaced))
+    #expect(fx.contains(.cancelTimer(.fetching)))
+    #expect(fx.contains(.startTimer(.ringDeadline, afterMs: 35_000)))
+    rig.send(.answerTapped)
+    #expect(rig.phase == .unlocking)
+  }
+
+  @Test("a lock does not ring again for a caller who gave up while the call was fetched")
+  func lockAfterTheCallerGaveUp() {
+    var rig = Self.answered(usable: true)
+    rig.send(.ringCancelled(id: Self.ringId))
+
+    let fx = rig.send(.sessionUsable(false))
+
+    #expect(rig.phase == .ended)
+    // The alert of the cancel is the notice
+    #expect(!fx.contains(where: Self.isNotice))
+  }
+
   @Test("a second push for a waiting ring keeps it until both are cancelled")
   func twoPushesOneRing() {
     var rig = Rig(usable: false)
@@ -1075,7 +1241,7 @@ struct CallMachineTests {
     #expect(fx.contains(.drain))
     #expect(fx.contains(.startTimer(.fetching, afterMs: 15_000)))
 
-    fx = rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000))
+    fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 3_000))
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.isNamed)
 
@@ -1113,8 +1279,7 @@ struct CallMachineTests {
     rig.send(.sessionUsable(true))
     rig.send(.pinSucceeded)
     #expect(rig.phase == .fetching)
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    let fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 1_000))
     #expect(rig.phase == .accepting)
     #expect(Self.token(of: fx) != nil)
   }
@@ -1183,7 +1348,8 @@ struct CallMachineTests {
     rig.send(.pinSucceeded)
     let asked = rig.send(
       .offerReceived(
-        peer: Self.alice, signal: Self.offer(Self.ids[0], media: [.audio, .video]), ageMs: 3_000))
+        peer: Self.alice, signal: Self.offer(Self.ids[0], media: [.audio, .video]), ageMs: 3_000,
+        ringID: Self.ringId))
     let fx = rig.send(.grantReceived(token: Self.token(of: asked) ?? 0, grant: Self.grant))
     let cameras = fx.compactMap {
       if case .createAnswer(_, _, _, _, let cameraEnabled, _) = $0 { cameraEnabled } else { nil }
@@ -1199,7 +1365,7 @@ struct CallMachineTests {
     rig.send(.sessionUsable(false))
     rig.send(.sessionUsable(true))
     rig.send(.pinSucceeded)
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    rig.send(Self.ringOffer(Self.ringId, ageMs: 1_000))
     #expect(rig.phase == .accepting)
   }
 
@@ -1246,8 +1412,7 @@ struct CallMachineTests {
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
     rig.send(.accept(media: [.audio]))
     #expect(rig.phase == .fetching)
-    let fx = rig.send(
-      .offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 1_000))
+    let fx = rig.send(Self.ringOffer(Self.ringId, ageMs: 1_000))
     #expect(rig.phase == .accepting)
     #expect(Self.token(of: fx) != nil)
   }
@@ -1273,14 +1438,15 @@ struct CallMachineTests {
     #expect(fx.contains(.drain))
   }
 
-  @Test("nothing arriving within 15 seconds of the drain ends the call as missed")
+  @Test("nothing arriving within 15 seconds of the drain ends the call as missed, with a notice")
   func fetchingTimeout() {
     var rig = Rig(usable: true)
     rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringId))
     rig.send(.answerTapped)
-    rig.send(.timerFired(.fetching), advance: 15_000)
+    let fx = rig.send(.timerFired(.fetching), advance: 15_000)
     #expect(rig.phase == .ended)
     #expect(rig.machine.state.outcome == .missed)
+    #expect(fx.filter(Self.isNotice).count == 1)
   }
 
   @Test("a fresh offer over a live socket continues a generic ring as a named one")
@@ -2103,7 +2269,7 @@ struct CallMachineTests {
     rig.send(.answerTapped)
     rig.send(.sessionUsable(true))
     rig.send(.pinSucceeded)
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 3_000))
+    rig.send(Self.ringOffer(Self.ringId, ageMs: 3_000))
     #expect(rig.phase == .accepting)
 
     rig.send(.hangUp)

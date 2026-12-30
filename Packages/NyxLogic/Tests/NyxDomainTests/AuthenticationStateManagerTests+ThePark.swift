@@ -61,7 +61,9 @@ extension AuthenticationStateManagerTests {
 
     manager.park(closeAfter: nil)
     while let lock = await locks.next(), lock != .parked { #expect(lock == .open) }
+    #expect(manager.lockState == .parked)
     manager.onLocked(closeAfter: nil)
+    #expect(manager.lockState == .locked)
     while let lock = await locks.next(), lock != .locked { #expect(lock == .parked) }
 
     #expect(manager.isLocked && !manager.isParked)

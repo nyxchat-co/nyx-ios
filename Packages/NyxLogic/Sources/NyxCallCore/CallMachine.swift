@@ -54,6 +54,8 @@ public struct CallMachine: Sendable {
     let id: String?
     let atMs: Int64
     let deadlineMs: Int64
+    /// The person's Answer was given to it: it rang as Answer was tapped.
+    var answered = false
   }
 
   private static let ringFactCapacity = 64
@@ -168,7 +170,7 @@ public struct CallMachine: Sendable {
       if missed, !(ringsGenerically && ringHolds(id)) { break }
       _ = readRing(id, now)
       closeWake(id, now, &effects, notify: missed)
-    case .sessionUsable(let usable): sessionChanged(usable, &effects)
+    case .sessionUsable(let usable): sessionChanged(usable, now, &effects)
     case .socketAuthenticated: socketAuthenticated(&effects)
     case .timerFired(let timer): timerFired(timer, now, &effects)
     case .grantReceived(let token, let grant): grantReceived(token, grant, &effects)
@@ -297,6 +299,7 @@ public struct CallMachine: Sendable {
     case .pendingUnlock:
       fx.append(.cancelTimer(.redial))
       answerOnPin = true
+      for index in wakes.indices { wakes[index].answered = true }
       if sessionUsable {
         answerRing(&fx)
       } else {
@@ -369,6 +372,8 @@ public struct CallMachine: Sendable {
   }
 
   private mutating func decline(busy: Bool, _ now: Int64, _ fx: inout [CallEffect]) {
+    // Who rang since an Answer is not turned down with it
+    if ringOnAfterAnswer(.declined, now, &fx) { return }
     switch state.phase {
     case .pendingUnlock, .unlocking:
       end(.declined, reason: nil, send: nil, now, &fx)
@@ -448,6 +453,11 @@ public struct CallMachine: Sendable {
       // A second push for a ring that still waits: its caller may still call when the first
       // one's cancel or deadline comes.
       if ringsGenerically, id == nil || !wakes.contains(where: { $0.id == id }) {
+        // Everybody behind the answered call has given up, so this one is a call of its own
+        if state.phase == .fetching, wakes.allSatisfy({ hasGivenUp($0.id, now) }) {
+          wakes = []
+          ringUnanswered(&fx)
+        }
         wakes.append(wake)
         ringForWakes(now, &fx)
       }
@@ -542,6 +552,7 @@ public struct CallMachine: Sendable {
     } else if ringsGenerically, let index = wakes.firstIndex(where: { $0.id == id }) {
       if wakes.count > 1 {
         wakes.remove(at: index)
+        withdrawOrphanedAnswer(now, &fx)
         ringForWakes(now, &fx)
       } else if ringWaitsOnPin {
         wakes = []
@@ -579,6 +590,20 @@ public struct CallMachine: Sendable {
   /// Whether a push of the ring `id` is behind the ring that is on.
   public func ringHolds(_ id: String) -> Bool { wakes.contains { $0.id == id } }
 
+  /// Whether a group call's ring of `id` may take the generic ring over. The pushes that share it
+  /// ring under one system call, which is the newest caller's: an older one may have ended with no
+  /// cancel, and would close the newer. An answer stays with the callers that rang as it was given.
+  public func ringIsFor(_ id: String) -> Bool {
+    let owner = wantsRoute ? wakes.last { $0.answered } : wakes.last
+    return owner?.id == id
+  }
+
+  /// Whether the Answer given on the generic ring is one for the ring `id`; a frame with no id is
+  /// tied to no push.
+  private func isAnswer(for id: String?) -> Bool {
+    id != nil && wakes.contains { $0.id == id && $0.answered }
+  }
+
   /// Whether the person declined the ring `id` before its call was read.
   public func isDeclined(ringID: String, now: Int64) -> Bool {
     if case .settled(.declined, _) = ringFact(ringID, now) { true } else { false }
@@ -593,7 +618,9 @@ public struct CallMachine: Sendable {
     reset()
   }
 
-  private mutating func sessionChanged(_ usable: Bool, _ fx: inout [CallEffect]) {
+  private mutating func sessionChanged(
+    _ usable: Bool, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
     // Unlocking the phone reports a session that waits for its PIN as closed once more, which
     // takes no answer back
     if !usable, !sessionUsable { return }
@@ -610,9 +637,23 @@ public struct CallMachine: Sendable {
     // The session closes: a ringing call drops to the generic ring and keeps its offer in memory;
     // any other call goes on, or shows its end, as generic.
     forgetFiledOffer()
-    answerOnPin = false
     state.isNamed = false
+    if state.phase == .fetching { return fetchLocked(now, &fx) }
+    answerOnPin = false
     if state.phase == .ringing { state.phase = .pendingUnlock }
+  }
+
+  /// Without keys the call cannot be read, so the generic ring waits for its Answer again, for
+  /// those who still call. A caller's cancel showed its own alert.
+  private mutating func fetchLocked(_ now: Int64, _ fx: inout [CallEffect]) {
+    let calling = wakes.filter { !hasGivenUp($0.id, now) }
+    guard !calling.isEmpty else {
+      return end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+    }
+    wakes = calling
+    if answerOnPin { withdrawAnswer(&fx) }
+    stopFetching(&fx)
+    ringForWakes(now, &fx)
   }
 
   private mutating func socketAuthenticated(_ fx: inout [CallEffect]) {
@@ -670,7 +711,7 @@ public struct CallMachine: Sendable {
     case (.waiting, _):
       if let waiting = takeWaiting(&fx) { missed(waiting, now, &fx) }
     case (.fetching, .fetching):
-      end(.missed, reason: nil, send: nil, now, &fx, notify: false)
+      fetchRanOut(now, &fx)
     case (.disconnected, .active):
       beginReconnect(now, &fx)
     case (.reconnecting, .reconnecting):
@@ -850,8 +891,11 @@ public struct CallMachine: Sendable {
       peer: peer, signal: signal, sdp: sdp, media: media.union([.audio]), receivedAtMs: now,
       ageMs: ageMs, ringID: ringID)
 
+    // An Answer given on the generic ring says nothing of the call of another ring
+    let isOthers = ringsGenerically && answerOnPin && !isAnswer(for: ringID)
     // The PIN of an answered ring can take as long as the caller rings
-    let answerableMs = wantsRoute ? CallConstants.ringTimeoutMs : CallConstants.answerableAgeMs
+    let answerableMs =
+      wantsRoute && !isOthers ? CallConstants.ringTimeoutMs : CallConstants.answerableAgeMs
 
     // Its ring ended before it was read: filed with that outcome and never rung. A caller we are
     // calling back may still be ringing, though we declined or missed them: that is glare
@@ -914,6 +958,7 @@ public struct CallMachine: Sendable {
       fx.append(
         .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
     case .fetching:
+      if isOthers { withdrawAnswer(&fx) }
       adopt(heldOffer)
       state.phase = .ringing
       state.isNamed = sessionUsable
@@ -923,6 +968,11 @@ public struct CallMachine: Sendable {
       answerAfterPin(&fx)
     case .unlocking:
       guard held == nil else { return waitOn(heldOffer, now, &fx) }
+      if isOthers {
+        withdrawAnswer(&fx)
+        state.phase = .ringing
+        state.isNamed = sessionUsable
+      }
       // An Answer tapped before there was a call to name lasts as long as this caller rings
       var offer = heldOffer
       offer.answered = answerOnPin
@@ -962,11 +1012,79 @@ public struct CallMachine: Sendable {
     wakes.remove(at: index)
     finished(id, now, &fx)
     if wakes.isEmpty {
-      // While the call is fetched the screen says that it ended, as at its deadline
+      // While the call is fetched the screen says that it ended
       end(.missed, reason: nil, send: nil, now, &fx, notify: notify && state.phase != .fetching)
     } else {
+      withdrawOrphanedAnswer(now, &fx)
       ringForWakes(now, &fx)
     }
+  }
+
+  /// Takes the Answer of the generic ring back, which the person gave to another caller. The
+  /// system's call is answered and cannot ring again, so the ring goes on under a new one.
+  private mutating func withdrawAnswer(_ fx: inout [CallEffect]) {
+    answerOnPin = false
+    isAnsweredAtPin = false
+    fx.append(.systemCallReplaced)
+  }
+
+  /// Nothing was read in time. Whoever waits for the call is told, as the system's screen only goes
+  /// away, and who called since the Answer rings on.
+  private mutating func fetchRanOut(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard ringOnAfterAnswer(.missed, now, &fx) else {
+      return end(.missed, reason: nil, send: nil, now, &fx, notify: true)
+    }
+    fx.append(.notifyMissed(media: state.media, peer: nil))
+  }
+
+  /// Settles the callers the Answer was given to with `outcome`, and lets who rang since ring on
+  /// for an Answer of their own. False leaves the ring as it is: nobody did, or nobody answered it.
+  private mutating func ringOnAfterAnswer(
+    _ outcome: CallOutcome, _ now: Int64, _ fx: inout [CallEffect]
+  ) -> Bool {
+    guard ringsGenerically, answerOnPin else { return false }
+    var over: [Wake] = []
+    var ringsOn: [Wake] = []
+    for wake in wakes {
+      if !wake.answered, wake.deadlineMs > now, !hasGivenUp(wake.id, now) {
+        ringsOn.append(wake)
+      } else {
+        over.append(wake)
+      }
+    }
+    guard !ringsOn.isEmpty else { return false }
+    wakes = over
+    finishWakes(outcome, now, &fx)
+    wakes = ringsOn
+    ringUnanswered(&fx)
+    ringForWakes(now, &fx)
+    return true
+  }
+
+  /// Once none of the callers the Answer was given to still calls, the ring goes on unanswered for
+  /// the others.
+  private mutating func withdrawOrphanedAnswer(_ now: Int64, _ fx: inout [CallEffect]) {
+    guard answerOnPin, !wakes.contains(where: \.answered) else { return }
+    ringUnanswered(&fx)
+  }
+
+  /// The answered generic ring as one that waits for its Answer, under a new system call.
+  private mutating func ringUnanswered(_ fx: inout [CallEffect]) {
+    withdrawAnswer(&fx)
+    stopFetching(&fx)
+    if sessionUsable {
+      fx.append(.startTimer(.redial, afterMs: CallConstants.foregroundRedialMs))
+    }
+  }
+
+  private mutating func stopFetching(_ fx: inout [CallEffect]) {
+    fx.append(.cancelTimer(.fetching))
+    state.phase = .pendingUnlock
+    wasInFrontForPin = false
+  }
+
+  private func hasGivenUp(_ id: String?, _ now: Int64) -> Bool {
+    if case .settled(_, cancelled: true) = id.flatMap({ ringFact($0, now) }) { true } else { false }
   }
 
   private mutating func ring(_ offer: Held, _ now: Int64, _ fx: inout [CallEffect]) {

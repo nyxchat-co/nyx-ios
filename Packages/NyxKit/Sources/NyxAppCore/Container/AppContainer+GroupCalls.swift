@@ -47,13 +47,6 @@ extension AppContainer {
     }
   }
 
-  /// CallKit's answer and end of a group ring, which arrive among the provider's events the
-  /// one-to-one call does not own.
-  var groupRingEvents: GroupRingEvents { single { GroupRingEvents() } }
-
-  /// The calls that rang on this phone, so the in-app ring and a push's ring never both ring one.
-  var groupRingClaims: GroupRingClaims { single { GroupRingClaims() } }
-
   /// The answered ring of a group call on its way into the call. Making it reads no session: it is
   /// made at launch, when the app may be locked.
   var groupCallAnswer: GroupCallAnswer {
@@ -66,13 +59,14 @@ extension AppContainer {
           isLive: { [unowned self] callId in
             (try? await session().groupCallStore.call(callId: callId))?.isLive == true
           },
+          isLocked: isAppLocked,
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
           hangUp: { [unowned self] uuid in
             await callKitSystem.requestEnd(uuid: uuid)
             // The system tells it too, unless it has let go of the call already
-            await groupPushRing.systemEvent(.end(uuid))
+            await groupRings.systemEvent(.end(uuid))
           },
           leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
           isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
@@ -94,6 +88,16 @@ extension AppContainer {
     }
   }
 
+  /// Locked and not parked, read from the session itself: a lock whose close is held back leaves
+  /// it authenticated, and its event can still be on its way. A lock deadline that passed with no
+  /// lock run yet locks here.
+  var isAppLocked: @Sendable () -> Bool {
+    { [state = authenticationStateManager, observer = appLockObserver] in
+      observer.checkLockDeadline()
+      return state.lockState == .locked
+    }
+  }
+
   /// Holds the close of the session back, as a backup does, or gives that hold back.
   var holdSession: @Sendable (Bool) -> Void {
     { [work = backupWorkHold] in $0 ? work.acquire() : work.release() }
@@ -111,12 +115,11 @@ extension AppContainer {
     return await groupCallManager.isInCall
   }
 
-  /// The ring of a group call that a VoIP push woke the phone for (`docs/protocols/group-calls.md`,
-  /// "Ring wake").
-  var groupPushRing: GroupPushRing {
+  /// The rings of group calls, a start's and a VoIP push's.
+  var groupRings: GroupRings {
     single {
-      let ring = GroupPushRing(
-        ports: GroupPushRing.Ports(
+      let rings = GroupRings(
+        ports: GroupRings.Ports(
           takeRing: { [controller = callController] in
             await controller.takeGenericRing(ringID: $0)
           },
@@ -137,12 +140,19 @@ extension AppContainer {
           rootOf: { [unowned self] did in
             (try? await session().ratchetService.rootOf(did)) ?? did
           },
-          busy: { [unowned self] in await isInGroupCall() },
-          claims: groupRingClaims,
-          ring: { [system = callKitSystem] uuid, video in
+          groupName: { [unowned self] in await groupName($0) },
+          inOneToOneCall: { [unowned self] in await isInOneToOneCall() },
+          inGroupCall: { [unowned self] in await isInGroupCall() },
+          isLocked: isAppLocked,
+          report: { [system = callKitSystem] uuid, video in
+            (try? await system.reportGroupRing(
+              uuid: uuid, hasVideo: video, name: L10n.string(.groupCallTitle))) != nil
+          },
+          show: { [system = callKitSystem] uuid, video in
             system.reportGroupRing(
               uuid: uuid, updatedTo: L10n.string(.groupCallTitle), hasVideo: video)
           },
+          answerSystem: { [system = callKitSystem] in await system.requestAnswer(uuid: $0) },
           end: { [system = callKitSystem] uuid, reason in
             await system.reportEnded(uuid: uuid, reason: reason)
           },
@@ -154,6 +164,7 @@ extension AppContainer {
             await answer.answered(callId: callId, system: uuid)
           },
           failed: { [answer = groupCallAnswer] in answer.failures.send($0) },
+          callEnded: { [answer = groupCallAnswer] in await answer.callEnded($0) },
           notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
           clearStray: { [unowned self] in await clearReadChatNotice() },
           peek: { [unowned self] in await groupCallManager.peek($0) },
@@ -164,17 +175,28 @@ extension AppContainer {
             (ContinuousClock.now - start).wholeMilliseconds
           }))
       Task { [locks = authenticationStateManager.observeSessionLock()] in
-        for await lock in locks where lock == .locked { await ring.appLocked() }
+        for await lock in locks where lock == .locked { await rings.appLocked() }
       }
-      return ring
+      return rings
+    }
+  }
+
+  /// From the first login on, what the session records rings or notifies, with a scene or without
+  /// one. The session is made once in a process, and so is this.
+  func followGroupCalls() {
+    _ = single("followGroupCalls") { () -> Bool in
+      let repository = session().groupCallRepository
+      groupRings.follow(
+        starts: repository.incoming.read(), ends: repository.ended.read(),
+        joins: groupCallsService.observeState())
+      return true
     }
   }
 
   /// The system call that rings for `callId`, answered now, or the one whose answer waits.
   private func takeGroupRing(of callId: String) async -> UUID? {
     if let answered = await groupCallAnswer.take(callId) { return answered }
-    var ringing = await groupPushRing.take(callId)
-    if ringing == nil { ringing = await groupRingEvents.model?.take(callId) }
+    let ringing = await groupRings.take(callId)
     if let ringing { await callKitSystem.requestAnswer(uuid: ringing) }
     return ringing
   }
@@ -201,46 +223,11 @@ extension AppContainer {
     session().accountStore.observePicture()
   }
 
-  /// The ring over the starts the session records: CallKit's incoming call and the in-app offer.
+  /// What the app shows of a group ring: the offer and the IP question.
   @MainActor public func makeGroupCallRingModel() -> GroupCallRingModel {
     GroupCallRingModel(
-      incoming: { [unowned self] in session().groupCallRepository.incoming.read() },
-      facade: groupCallsService,
-      answers: groupCallAnswer,
-      groupName: { [unowned self] in await groupName($0) },
-      claim: { [claims = groupRingClaims] in claims.claim($0) },
-      inCall: { [unowned self] in
-        // In the order a push's call moves, from the controller to the push ring to the answer, so
-        // it is never between two looks
-        if await isInOneToOneCall() { return true }
-        if await groupPushRing.isEngaged { return true }
-        return await isInGroupCall()
-      },
-      ringSystem: GroupCallRingSystem(
-        report: { [system = callKitSystem] uuid, video in
-          (try? await system.reportGroupRing(
-            uuid: uuid, hasVideo: video, name: L10n.string(.groupCallTitle))) != nil
-        },
-        answer: { [system = callKitSystem] in await system.requestAnswer(uuid: $0) },
-        end: { [system = callKitSystem] uuid in
-          await system.reportEnded(uuid: uuid, reason: .unanswered)
-        },
-        events: { [events = groupRingEvents.queue] in events.read() }),
-      ended: { [unowned self] in session().groupCallRepository.ended.read() },
-      peek: { [manager = groupCallManager] in await manager.peek($0) },
-      holdPeek: { [manager = groupCallManager] in await manager.holdRoute(of: $0) },
-      releasePeek: { [manager = groupCallManager] in await manager.releaseRoute(of: $0) },
-      locks: { [state = authenticationStateManager] in state.observeSessionLock() },
-      holdSession: holdSession,
-      notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
-      clearStray: { [unowned self] in await clearReadChatNotice() },
-      isTakenByPush: { [unowned self] callId in
-        while await groupPushRing.isTaking(callId) {
-          try? await Task.sleep(for: .milliseconds(500))
-        }
-        return groupRingClaims.isClaimed(callId)
-      },
-      observed: { [events = groupRingEvents] in events.model = $0 })
+      rings: groupRings, answers: groupCallAnswer,
+      locks: { [state = authenticationStateManager] in state.observeSessionLock() })
   }
 
   /// The group call in progress and everything the screens ask of it.
@@ -284,6 +271,7 @@ extension AppContainer {
         system: CallKitGroupCallSystem(system: callKitSystem),
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
+        isLocked: isAppLocked,
         holdSession: holdSession, takeRing: { [unowned self] in await takeGroupRing(of: $0) },
         isBusy: { [unowned self] callId in
           if await isInOneToOneCall() { return true }
@@ -295,15 +283,12 @@ extension AppContainer {
         for await _ in routes.torForAll() { await manager.routeChanged() }
       }
       let controller = callController
-      let ring = groupRingEvents
       let answer = groupCallAnswer
       Task {
         await controller.setOtherSystemEvents { [unowned self] event in
-          await groupPushRing.systemEvent(event)
+          await groupRings.systemEvent(event)
           switch event {
-          case .answer(let uuid): ring.queue.send(.answered(uuid))
           case .end(let uuid):
-            ring.queue.send(.ended(uuid))
             await answer.systemEnded(uuid)
             // The end goes out to the group, and the events of the next call do not wait for it
             Task { await manager.systemEnded(uuid) }
@@ -386,11 +371,4 @@ struct SessionGroupCallOutbox: GroupCallOutbox {
     try await outbox().oweGroupCallEnd(groupId: groupId, callId: callId)
   }
   func flushGroupCalls() async { await outbox().flushGroupCalls() }
-}
-
-/// CallKit's answers and ends of group rings, from the provider to the ring.
-final class GroupRingEvents: Sendable {
-  let queue = EventQueue<GroupCallRingSystem.Event>(limit: 8)
-  /// The in-app ring that reads them.
-  @MainActor weak var model: GroupCallRingModel?
 }

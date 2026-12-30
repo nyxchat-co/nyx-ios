@@ -153,7 +153,7 @@ struct GroupCallRequestTests {
       store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
       makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
-      leavesTor: { true })
+      leavesTor: { true }, isLocked: { false })
   }
 }
 
