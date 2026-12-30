@@ -89,9 +89,9 @@ struct AppLocaleTests {
     defer { host.hide() }
 
     let picker = try #require(datePicker(in: host.rootWindow))
-    let wheel = try #require(wheel(in: picker))
+    let columnsView = try #require(wheel(in: picker))
 
-    #expect(wheel.numberOfComponents == columns)
+    #expect(columnsView.numberOfComponents == columns)
   }
 
   private func wheel(in view: UIView) -> UIPickerView? {
