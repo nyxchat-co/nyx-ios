@@ -318,13 +318,14 @@ struct ChatViewModelVoiceNotesTests {
     let vm = await fixture.directViewModel()
     let toasts = StreamLog(vm.transientMessages)
 
-    for start in [VoiceRecordingStart.noMicrophone, .busy, .noEncoder] {
+    // A reader that has not taken one message when the next arrives keeps only the newer.
+    for (told, start) in [VoiceRecordingStart.noMicrophone, .busy, .noEncoder].enumerated() {
       fixture.startVoiceRecording.stub(start)
       vm.onVoiceRecordPressed()
       #expect(await settle(vm))
+      #expect(await toasts.waitFor(count: told + 1))
     }
 
-    #expect(await toasts.waitFor(count: 3))
     #expect(
       toasts.elements == [
         .attachmentErrorMicrophone, .attachmentErrorMicrophone, .attachmentErrorPrepare,

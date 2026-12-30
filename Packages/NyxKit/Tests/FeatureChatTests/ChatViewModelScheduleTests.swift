@@ -182,7 +182,9 @@ struct ChatViewModelScheduleTests {
     let toasts = StreamLog(vm.transientMessages)
     fixture.scheduledMessages.rows = []
 
+    // A reader that has not taken one message when the next arrives keeps only the newer.
     vm.deleteScheduled("later")
+    #expect(await toasts.waitFor(count: 1))
     vm.saveScheduledText("missing", text: "late")
     #expect(await settle(vm))
 
