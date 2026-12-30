@@ -63,10 +63,14 @@ extension AppContainer {
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
         replayOutbox: { [unowned self] did in
+          // Read first: what is queued by now was queued as the link authenticated
+          let authenticatedAt = systemClock.currentTimeMillis
           let session = session()
           try? await session.resumeUnconfirmedInviteAcceptsUseCase(from: did)
           try? await session.retryPendingGroupFramesUseCase.fromMailbox(did)
-          _ = try? await session.flushControlOutboxUseCase.fromMailbox(did)
+          try? await session.retryFailedMessagesUseCase.fromMailbox(did)
+          _ = try? await session.flushControlOutboxUseCase.fromMailbox(
+            did, authenticatedAt: authenticatedAt)
         },
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {

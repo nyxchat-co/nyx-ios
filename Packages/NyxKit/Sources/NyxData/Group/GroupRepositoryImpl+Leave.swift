@@ -329,20 +329,22 @@ extension GroupRepositoryImpl {
   public func resendPendingLeave(groupId: String, from ourDid: String?) async
     -> AppResult<GroupFanOutResult>
   {
-    await reportingCancellation { try await self.deliverLeave(groupId: groupId, from: ourDid) }
+    await reportingCancellation {
+      try await self.deliverLeave(groupId: groupId, from: ourDid, sweeping: ourDid == nil)
+    }
   }
 
   /// Works through `groupId`'s leave outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  func deliverLeave(groupId: String, from ourDid: String? = nil) async throws
-    -> AppResult<GroupFanOutResult>
+  func deliverLeave(groupId: String, from ourDid: String? = nil, sweeping: Bool = false)
+    async throws -> AppResult<GroupFanOutResult>
   {
     do {
       try Task.checkCancellation()
       return .success(
         try await rosterLock.withLock {
-          try await deliverQueuedLeave(groupId: groupId, from: ourDid)
+          try await deliverQueuedLeave(groupId: groupId, from: ourDid, sweeping: sweeping)
         })
     } catch let cancellation as CancellationError {
       throw cancellation
@@ -372,15 +374,18 @@ extension GroupRepositoryImpl {
   /// end (`recordInviteAccept`), and `group-refused` for one we refused (`queueRefusal`), which is
   /// sent from a DID whose membership has not ended. That DID is one we are still in the group
   /// under, and is not given up.
-  private func deliverQueuedLeave(groupId: String, from ourDid: String?) async throws
-    -> GroupFanOutResult
+  private func deliverQueuedLeave(groupId: String, from ourDid: String?, sweeping: Bool)
+    async throws -> GroupFanOutResult
   {
     let all = try await groupLeaveOutboxStore.getQueued(groupId: groupId)
       .filter { ourDid == nil || $0.ourGroupDid == ourDid }
     // A leave from the second DID of a moving group waits minutes behind the first's
-    let pending = try await groupLeaveOutboxStore.getDue(
-      groupId: groupId, now: clock.currentTimeMillis
-    ).filter { ourDid == nil || $0.ourGroupDid == ourDid }
+    var pending: [GroupLeaveOutboxRecord] = []
+    for row in try await groupLeaveOutboxStore.getDue(
+      groupId: groupId, now: clock.currentTimeMillis)
+    where ourDid == nil || row.ourGroupDid == ourDid {
+      if await !leftToItsMailbox(row.ourGroupDid, sweeping: sweeping) { pending.append(row) }
+    }
     if pending.isEmpty { return GroupFanOutResult(sent: 0, queued: all.count) }
 
     if !webSocketRepository.isConnected, try await anyUsesMainSocket(pending.map(\.ourGroupDid)) {

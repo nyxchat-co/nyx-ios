@@ -26,6 +26,12 @@ struct MailboxSyncTests {
 
     func perConversation() async -> Bool { true }
 
+    func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+      pairs[conversationId]?.our
+    }
+
     func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
       our: String, peer: String
     )? { pairs[conversationId] }
@@ -94,7 +100,7 @@ struct MailboxSyncTests {
     await outbox.sent(conversationId: "c1", inner: Self.inner)
     await settled { wire.sent.count == 1 }
     await outbox.read(conversationId: "c2", until: 5)
-    await outbox.flush()
+    await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
     await settled { wire.sent.count == 2 }
 
     let frames = wire.sent
@@ -103,7 +109,7 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").isEmpty)
   }
 
-  @Test("a frame to a peer releases the items of its chat only, and the pass at connect all")
+  @Test("a frame to a peer releases the items of its chat only, and a link-up its own")
   func aFrameReleasesItsOwnChat() async throws {
     try await pairWith(main: false)
     try await chat("c1")
@@ -127,6 +133,8 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").map(\.conversationId) == ["c2", "c2"])
 
     await outbox.flush()
+    #expect(wire.sent.count == 1, "the pass at connect writes to no chat mailbox")
+    await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
     #expect(wire.sent.map(\.from) == ["did:mb:ours1", "did:mb:ours2"])
     #expect(try await store.pending(deviceId: "d1").isEmpty)
   }
@@ -240,7 +248,9 @@ struct MailboxSyncTests {
         try? await release.wait()
       }
     }
-    let running = Task { await outbox.flush() }
+    let running = Task {
+      await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
+    }
     try await sending.wait()
 
     let leaving = Task { await outbox.leaving(groupId: "c1", erase: true, heard: nil) }
@@ -412,7 +422,8 @@ struct MailboxSyncTests {
         ownerDeviceId: "d1"))
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -432,7 +443,8 @@ struct MailboxSyncTests {
         thisDevice: true))
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -444,7 +456,8 @@ struct MailboxSyncTests {
   func modeOff() async throws {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: false), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
 
     #expect(await !routes.perConversation())
     #expect(try await routes.conversation(from: "a", to: "a") == nil)

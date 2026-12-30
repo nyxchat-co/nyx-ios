@@ -65,13 +65,16 @@ struct RetryFailedMessagesUseCaseTests {
     messageRepository.stub { stubs in stubs.heldOfflineMessages = { held } }
   }
 
-  private func useCase() -> RetryFailedMessagesUseCase {
+  private func useCase(isolated: any IsolatedMailboxes = NoIsolatedMailboxes())
+    -> RetryFailedMessagesUseCase
+  {
     RetryFailedMessagesUseCase(
       messageRepository: messageRepository,
       resendMessageUseCase: ResendMessageUseCase(messageRepository: messageRepository),
       webSocketRepository: webSocketRepository,
       transfers: transfers,
-      visibility: visibility)
+      visibility: visibility,
+      isolated: isolated)
   }
 
   private func givenFailed(_ failed: [Message]) {
@@ -279,6 +282,37 @@ struct RetryFailedMessagesUseCaseTests {
     #expect(warnings.contains("Could not reconcile rows stranded in SENDING: TestFailure"))
     #expect(warnings.contains("Outbox sweep failed: TestFailure"))
     #expect(sink.messages.allSatisfy { !$0.contains("did:") && !$0.contains("is busy") })
+  }
+
+  /// The second chat speaks from a mailbox.
+  private struct SecondChatIsolated: IsolatedMailboxes {
+    func isIsolated(_ ourDid: String) async -> Bool { ourDid == "did:mb:2" }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+      conversationId == "conversation-uuid-2" ? "did:mb:2" : nil
+    }
+  }
+
+  @Test("a chat with a mailbox of its own is replayed by its link-up and by no sweep")
+  func mailboxChatWaitsForItsLink() async throws {
+    let plain = message(Self.oldestId, 1_000)
+    var boxed = message(Self.newestId, 2_000)
+    boxed.conversationId = "conversation-uuid-2"
+    givenFailed([plain, boxed])
+    for row in [plain, boxed] {
+      messages.set(row.id, row)
+      resent.set(row.id, sent(row))
+    }
+    webSocketRepository.connected = true
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    _ = try await useCase()
+    #expect(resendIds == [Self.oldestId])
+
+    givenFailed([plain, boxed])
+    try await useCase.fromMailbox("did:mb:other")
+    #expect(resendIds == [Self.oldestId])
+    try await useCase.fromMailbox("did:mb:2")
+    #expect(resendIds == [Self.oldestId, Self.newestId])
   }
 
   @Test("should settle rows stranded in SENDING before reading the outbox")

@@ -226,7 +226,7 @@ public final class SessionContainer: Sendable {
         webSocketRepository: app.webSocketRepository, userRepository: app.userRepository,
         mediatorAuthAdvertiser: app.mediatorAuthAdvertiser,
         mediatorDID: app.mediatorDID, mediatorOrigin: app.mediatorOrigin,
-        controlOutbox: { [unowned self] in controlOutboxRepository },
+        controlOutbox: { [unowned self] in controlOutboxRepository }, isolated: syncRoutes,
         receiveDids: receiveDidFactory, mailboxWire: app.accountLinks, payFunding: pay.funder,
         mailboxCloser: mailboxCloser,
         groupMoves: { [unowned self] in mailboxMigrator }, devices: deviceDirectory,
@@ -292,7 +292,9 @@ public final class SessionContainer: Sendable {
   }
   var syncRoutes: MailboxSyncRoutes {
     single {
-      MailboxSyncRoutes(anonymity: app.maximumAnonymity, store: deviceStore, roots: ownRoots)
+      MailboxSyncRoutes(
+        anonymity: app.maximumAnonymity, store: deviceStore, roots: ownRoots,
+        wire: app.accountLinks)
     }
   }
   var staleListRelay: StaleListRelay {
@@ -769,7 +771,7 @@ public final class SessionContainer: Sendable {
         outboxStore: messageControlOutboxStore, groupMemberStore: groupMemberStore,
         accountStore: accountStore, chatDeletes: ChatDeleteOutboxStore(database: database),
         transaction: transaction, wire: controlWire, devices: deviceDirectory,
-        navia: { [unowned app] in app.naviaManager }, clock: app.systemClock)
+        isolated: syncRoutes, navia: { [unowned app] in app.naviaManager }, clock: app.systemClock)
       repository.setSyncRecorder(syncOutbox)
       repository.setGroupRingKeys(groupRingKeyStore)
       repository.setGroupStartRings(groupStartRings)
@@ -859,7 +861,7 @@ public final class SessionContainer: Sendable {
         messageRepository: messageRepository,
         resendMessageUseCase: ResendMessageUseCase(messageRepository: messageRepository),
         webSocketRepository: app.webSocketRepository, transfers: app.transferManager,
-        visibility: app.platform.visibility)
+        visibility: app.platform.visibility, isolated: syncRoutes)
     }
   }
   var retryPendingGroupFramesUseCase: RetryPendingGroupFramesUseCase {

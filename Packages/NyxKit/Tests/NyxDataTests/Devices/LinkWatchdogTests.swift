@@ -53,6 +53,8 @@ struct LinkWatchdogTests {
   /// At Maximum a chat's item leaves only on a mailbox of that chat, which a new device has not made
   /// yet.
   private struct NoMailboxYet: SyncRoutes {
+    func isIsolated(_ ourDid: String) async -> Bool { false }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
     func perConversation() async -> Bool { true }
     func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
       our: String, peer: String

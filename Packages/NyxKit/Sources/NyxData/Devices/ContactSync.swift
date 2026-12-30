@@ -33,7 +33,7 @@ public struct ContactSync: NewContactRings {
       guard let row = await source.contactRow(of: conversationId) else { return }
       for device in linked {
         await outbox.queueFor(
-          deviceId: device.id, items: [LinkItems.contact([row])], flushNow: false)
+          deviceId: device.id, items: [LinkItems.contact([row])], send: .later)
       }
     } catch {
       log.warning("A new chat was not told to the linked devices (\(errorTypeName(error)))")

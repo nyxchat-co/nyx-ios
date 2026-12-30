@@ -71,6 +71,8 @@ final class RecordingSync: SyncRecording {
 
   func flushChat(_ conversationId: String) async { add("flush \(conversationId)") }
 
+  func flush(mailbox did: String, authenticatedAt: Int64) async { add("flush mailbox") }
+
   func settingsChanged(name: String?, level: String?) async {
     add("settings \(name ?? "-") \(level ?? "-")")
   }

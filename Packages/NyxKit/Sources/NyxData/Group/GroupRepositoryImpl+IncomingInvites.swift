@@ -204,21 +204,23 @@ extension GroupRepositoryImpl {
     -> AppResult<GroupFanOutResult>
   {
     await reportingCancellation {
-      try await self.deliverInviteAnswers(groupId: groupId, from: ourDid)
+      try await self.deliverInviteAnswers(
+        groupId: groupId, from: ourDid, sweeping: ourDid == nil)
     }
   }
 
   /// Works through `groupId`'s invite answer outbox under `rosterLock`.
   ///
   /// - Throws: `CancellationError` only.
-  private func deliverInviteAnswers(groupId: String, from ourDid: String? = nil) async throws
-    -> AppResult<GroupFanOutResult>
-  {
+  private func deliverInviteAnswers(
+    groupId: String, from ourDid: String? = nil, sweeping: Bool = false
+  ) async throws -> AppResult<GroupFanOutResult> {
     do {
       try Task.checkCancellation()
       return .success(
         try await rosterLock.withLock {
-          try await deliverQueuedInviteAnswers(groupId: groupId, from: ourDid)
+          try await deliverQueuedInviteAnswers(
+            groupId: groupId, from: ourDid, sweeping: sweeping)
         })
     } catch let cancellation as CancellationError {
       throw cancellation
@@ -238,11 +240,14 @@ extension GroupRepositoryImpl {
   ///   PENDING on the inviter's side and changes nothing there.
   /// - A row is removed only after its frame has been ACKed by the mediator. A failed pack or a
   ///   refused frame keeps it queued; a connection lost mid-pass keeps the rest.
-  private func deliverQueuedInviteAnswers(groupId: String, from ourDid: String?) async throws
-    -> GroupFanOutResult
-  {
-    let queued = try await groupInviteAnswerOutboxStore.getQueued(groupId: groupId)
-      .filter { ourDid == nil || $0.ourGroupDid == ourDid }
+  private func deliverQueuedInviteAnswers(
+    groupId: String, from ourDid: String?, sweeping: Bool
+  ) async throws -> GroupFanOutResult {
+    var queued: [GroupInviteAnswerOutboxRecord] = []
+    for row in try await groupInviteAnswerOutboxStore.getQueued(groupId: groupId)
+    where ourDid == nil || row.ourGroupDid == ourDid {
+      if await !leftToItsMailbox(row.ourGroupDid, sweeping: sweeping) { queued.append(row) }
+    }
     if queued.isEmpty { return GroupFanOutResult(sent: 0, queued: 0) }
 
     let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId)

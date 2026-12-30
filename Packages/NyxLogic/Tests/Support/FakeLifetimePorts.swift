@@ -142,7 +142,9 @@ public final class FakeControlOutboxRepository: ControlOutboxRepository {
     try await record(.flush, \.flush)()
   }
 
-  public func flush(from ourDid: String) async throws -> ControlFlushSummary {
+  public func flush(from ourDid: String, authenticatedAt: Int64) async throws
+    -> ControlFlushSummary
+  {
     try await record(.flush, \.flush)()
   }
 }

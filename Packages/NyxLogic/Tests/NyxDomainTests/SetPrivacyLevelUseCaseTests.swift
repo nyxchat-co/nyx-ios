@@ -167,4 +167,5 @@ private final class LevelSyncLog: SyncRecording {
   func rosterSent(groupId: String, envelope: String) async {}
   func flushChat(_ conversationId: String) async {}
   func flush() async {}
+  func flush(mailbox did: String, authenticatedAt: Int64) async {}
 }

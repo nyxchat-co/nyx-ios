@@ -138,7 +138,7 @@ struct ControlOutboxRepositoryImplTests {
     try await db.chatDeleteOutbox.enqueue(
       ChatDeleteOutboxRecord(ourDid: other, peerDid: "did:peer:2.EzGone", queuedAt: Self.now))
 
-    _ = try await repository.flush(from: Self.ours)
+    _ = try await repository.flush(from: Self.ours, authenticatedAt: Self.now)
 
     #expect(wire.sent.map(\.from) == [Self.ours])
     #expect(try await rows.map(\.conversationId) == ["chat-2"])

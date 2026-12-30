@@ -100,7 +100,7 @@ extension SessionContainer {
   }
 
   var owedUnlinks: OwedUnlinks {
-    single { OwedUnlinks(store: deviceStore, transport: linkTransport) }
+    single { OwedUnlinks(store: deviceStore, transport: linkTransport, isolated: syncRoutes) }
   }
 
   var linkedDevices: LinkedDevicesServiceImpl {

@@ -32,7 +32,7 @@ struct GroupRepositoryImplRosterOutboxTests {
   static let formerMemberDID = "did:key:zFormerMemberDid000000"
   static let nonce = "nonce-roster-1"
 
-  let harness: GroupHarness
+  var harness: GroupHarness
 
   init() throws {
     harness = try GroupHarness()
@@ -175,6 +175,27 @@ struct GroupRepositoryImplRosterOutboxTests {
     _ = try groupSuccess(
       await harness.repository.resendPendingRoster(
         groupId: Self.groupID, from: "did:key:zOtherMailbox0000000"))
+    #expect(harness.sentMessages.isEmpty)
+    #expect(try await queued() == [Self.bobGroupDID])
+
+    _ = try groupSuccess(
+      await harness.repository.resendPendingRoster(groupId: Self.groupID, from: Self.ourGroupDID))
+    #expect(try await queued().isEmpty)
+  }
+
+  /// Every mailbox is isolated, as at Maximum.
+  private struct Isolated: IsolatedMailboxes {
+    func isIsolated(_ ourDid: String) async -> Bool { true }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+  }
+
+  @Test("the sweep of a connection leaves the rosters of a mailbox to its own link-up")
+  mutating func sweepLeavesAMailbox() async throws {
+    harness = try GroupHarness(isolated: Isolated())
+    try await givenGroupWith(("Bob", Self.bobGroupDID))
+    try await givenQueued(Self.bobGroupDID)
+
+    _ = try groupSuccess(await harness.repository.resendPendingRoster(groupId: Self.groupID))
     #expect(harness.sentMessages.isEmpty)
     #expect(try await queued() == [Self.bobGroupDID])
 

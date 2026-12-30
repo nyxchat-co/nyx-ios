@@ -56,9 +56,29 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
   /// the scope does not narrow it.
   enum Scope: Sendable, Hashable {
+    /// The pass at connect: nothing that goes on an isolated mailbox (`IsolatedMailboxes`).
     case all
+    /// Behind a frame of the chat.
     case conversation(String)
+    /// The leave of a group, right before its mailbox closes.
+    case leaving(String)
+    /// The items of no chat, for something the person just did in linking or in the account.
     case linking
+    /// The items of no chat that nobody asked for just now: none on an isolated link pair.
+    case unaskedLinking
+    /// What was queued for one mailbox when its link authenticated.
+    case mailbox(String, authenticatedAt: Int64)
+  }
+
+  /// When what is queued for the one device goes out.
+  public enum Send: Sendable {
+    /// Now, bringing the link pair up if need be: the person asked for it.
+    case now
+    /// Now below Maximum. On an isolated link pair only once its link is up: a send that answers a
+    /// frame would time the two together.
+    case unasked
+    /// With the next pass: the caller is inside a transaction or a receive.
+    case later
   }
 
   private struct State: Sendable {
@@ -167,7 +187,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       try await dropLeaves(of: groupId)
       try await queueLeave(groupId: groupId, erase: erase, heard: heard)
       _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
-        await flush(.conversation(groupId))
+        await flush(.leaving(groupId))
         // A pass that was running took the request over
         while state.withLock({ $0.running }) { try await Task.sleep(for: Self.passPoll) }
       }
@@ -279,21 +299,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   // MARK: - Linking items
 
   /// An item of linking, calls or payments, owed to every device that may take it, and sent now.
-  public func queueLinking(_ item: SyncItem) async {
+  public func queueLinking(_ item: SyncItem, send: Send = .now) async {
     let own = await ownDevices()
     let main = !own.contains { $0.main }
     for device in own
     where SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: !device.main) {
-      await queueFor(deviceId: device.id, items: [item])
+      await queueFor(deviceId: device.id, items: [item], send: send)
     }
   }
 
-  /// `items`, in order, owed to the one device `deviceId` only, and sent now: the snapshot of a new
-  /// device is for it alone. An item the device may not take, and one already queued for it, is
-  /// left out. `flushNow` is false inside a transaction: the rows wait for the next pass. True
-  /// when every item is queued or was before.
+  /// `items`, in order, owed to the one device `deviceId` only: the snapshot of a new device is
+  /// for it alone. An item the device may not take, and one already queued for it, is left out.
+  /// `send` says when they go. True when every item is queued or was before.
   @discardableResult
-  public func queueFor(deviceId: String, items: [SyncItem], flushNow: Bool = true) async -> Bool {
+  public func queueFor(deviceId: String, items: [SyncItem], send: Send = .now) async -> Bool {
     let own = await ownDevices()
     guard let device = own.first(where: { $0.id == deviceId }) else { return false }
     let main = !own.contains { $0.main }
@@ -312,7 +331,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
       return false
     }
-    if flushNow { await flush(.linking) }
+    switch send {
+    case .now: await flush(.linking)
+    case .unasked: await flush(.unaskedLinking)
+    case .later: break
+    }
     return true
   }
 
@@ -457,9 +480,17 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  /// Sends everything that is queued, oldest first: the pass at connect.
+  /// Sends what is queued, oldest first, except what goes on an isolated mailbox: the pass at
+  /// connect.
   public func flush() async {
     await flush(.all)
+  }
+
+  public func flush(mailbox did: String, authenticatedAt: Int64) async {
+    // Below Maximum a pass sends everything whatever its scope, and a mailbox left over from it
+    // is no trigger of the link pair
+    guard await routes.perConversation() else { return }
+    await flush(.mailbox(did, authenticatedAt: authenticatedAt))
   }
 
   /// Sends what is queued to each device within `scope`. A pass that finds another running leaves
@@ -520,7 +551,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       grouped[key, default: []].append(row)
     }
     for key in scopes where Self.admits(allowed, key: key) {
-      let group = grouped[key] ?? []
+      var group = grouped[key] ?? []
       var route = (our: device.linkOurDid, peer: device.linkPeerDid)
       // The note is no chat's mailbox: its items go on the link pair, behind a frame of their own
       if let conversation = group.first?.conversationId,
@@ -535,18 +566,35 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         }
         route = pair
       }
-      if await send(group, from: route.our, to: route.peer) == .held { return .held }
+      let isolated = await routes.isIsolated(route.our)
+      var dial = false
+      switch allowed {
+      // The note is the person's own message, on the link pair
+      case .conversation(let id): dial = id == Conversation.noteToSelfSyncId
+      case .leaving, .linking: dial = true
+      case .all, .unaskedLinking:
+        if isolated { continue }
+      case .mailbox(let did, let authenticatedAt):
+        if !isolated || !route.our.utf8.elementsEqual(did.utf8) { continue }
+        group = group.filter { $0.queuedAt <= authenticatedAt }
+        if group.isEmpty { continue }
+      }
+      let outcome = await NoMailboxDial.$active.withValue(!dial) {
+        await send(group, from: route.our, to: route.peer)
+      }
+      // A link that is down holds back what goes on it, and no other
+      if outcome == .held && !isolated { return .held }
     }
     return .moveOn
   }
 
-  /// Whether a pass of `scope` sends the rows under `key`: all of them, those of the one chat, or
-  /// those of linking.
+  /// Whether a pass of `scope` may send the rows under `key`: any of them, those of the one chat,
+  /// or those of linking. `deliver` narrows it further by the mailbox they would go on.
   private static func admits(_ scope: Scope, key: String) -> Bool {
     switch scope {
-    case .all: true
-    case .conversation(let id): key == "conv:\(id)"
-    case .linking: !key.hasPrefix("conv:")
+    case .all, .mailbox: true
+    case .conversation(let id), .leaving(let id): key == "conv:\(id)"
+    case .linking, .unaskedLinking: !key.hasPrefix("conv:")
     }
   }
 

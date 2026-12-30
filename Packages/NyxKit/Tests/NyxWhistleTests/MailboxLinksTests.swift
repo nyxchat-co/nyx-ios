@@ -380,6 +380,24 @@ struct MailboxLinksTests {
     #expect(rig.sockets.sockets.isEmpty)
   }
 
+  @Test("a send that must not dial leaves a link that is down as it is")
+  func noDialSend() async throws {
+    let rig = Self()
+    let seen = Recorded<String>()
+    rig.links.observe(RecordingActivity(seen))
+    rig.links.onSessionOpen()
+
+    let result = try await NoMailboxDial.$active.withValue(true) {
+      try await rig.links.send(
+        mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    }
+
+    #expect(result == .notConnected)
+    #expect(!seen.values.contains("send:\(Self.did)"))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+  }
+
   @Test("going to the background suspends each link after a jitter of its own, up to 3 seconds")
   func backgroundIsJittered() async throws {
     let rig = Self()

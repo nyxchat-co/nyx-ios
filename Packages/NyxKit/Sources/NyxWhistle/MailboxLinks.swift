@@ -458,9 +458,12 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   private func send(
     mailboxDid: String, to: String, envelope: String, openNavia: Bool, mayPay: Bool
   ) async throws -> AckResult {
-    activity()?.sending(mailboxDid)
-    guard let link = authenticatedLink(mailboxDid) else {
-      if await hasRow(mailboxDid) { wake(mailboxDid) }
+    // A send nobody asked for brings no link up, and tells the scheduler of none that is down
+    let mayDial = !NoMailboxDial.active
+    let link = authenticatedLink(mailboxDid)
+    if mayDial || link != nil { activity()?.sending(mailboxDid) }
+    guard let link else {
+      if mayDial, await hasRow(mailboxDid) { wake(mailboxDid) }
       return .notConnected
     }
     let packed =
