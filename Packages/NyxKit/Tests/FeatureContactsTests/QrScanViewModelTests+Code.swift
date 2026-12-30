@@ -351,7 +351,7 @@ extension QrScanViewModelTests {
   }
 }
 
-private final class ScriptedCodeRelay: CodeRelay {
+final class ScriptedCodeRelay: CodeRelay {
   private let linked: Bool
   private let answer: CodeRelayAnswer
   private let taken = OSAllocatedUnfairLock(initialState: [String]())

@@ -409,7 +409,7 @@ public final class QrScanViewModel: BaseViewModel {
   }
 
   private func scanThroughMainDevice(_ code: String, relay: any CodeRelay) async throws {
-    if let problem = try await waitForConnection().scanError {
+    if let problem = try await waitForFlowConnection().scanError {
       keepLink()
       state.isProcessingCode = false
       state.error = problem
@@ -797,6 +797,23 @@ public final class QrScanViewModel: BaseViewModel {
     if state.codeEntry.isConnecting { codeJob?.cancel() }
   }
 
+  /// `waitForConnection(from:)` of a scan's or a link's flow. A wait the lock ends puts the link
+  /// back, so that Nyx asks about it again after the PIN.
+  private func waitForFlowConnection(from did: String? = nil) async throws
+    -> AwaitInviteConnectionUseCase.Outcome
+  {
+    do {
+      return try await waitForConnection(from: did)
+    } catch let cancellation as CancellationError {
+      // The lock ends the wait and leaves the job running; a cancelled job is a teardown
+      if !Task.isCancelled {
+        state.isProcessingCode = false
+        keepLink()
+      }
+      throw cancellation
+    }
+  }
+
   /// Waits for the connection before anything leaves from `did`. Throws when the wait ends because
   /// the screen closed or the app locked.
   private func waitForConnection(
@@ -820,7 +837,7 @@ public final class QrScanViewModel: BaseViewModel {
 
   /// Recognises the code, then sends the AUTH with my pairwise DID and asks for the invite modal.
   private func sendAuthMessage(myDid: String, scannedData: ScannedQrData) async throws {
-    if let problem = try await waitForConnection(from: myDid).scanError {
+    if let problem = try await waitForFlowConnection(from: myDid).scanError {
       keepLink()
       state.error = problem
       await discardDid?(myDid)
@@ -889,7 +906,7 @@ public final class QrScanViewModel: BaseViewModel {
   /// After the AUTH, asks for the invite modal, which lets the user name the contact, filled in
   /// with the scanned name. The INVITE goes out from `onInviteCompleted(_:)`.
   private func sendInviteMessage(myDid: String, scannedData: ScannedQrData) async throws {
-    if let problem = try await waitForConnection(from: myDid).scanError {
+    if let problem = try await waitForFlowConnection(from: myDid).scanError {
       keepLink()
       state.error = problem
       return

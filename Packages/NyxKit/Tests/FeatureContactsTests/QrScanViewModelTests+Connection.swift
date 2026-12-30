@@ -10,12 +10,14 @@ extension QrScanViewModelTests {
   // MARK: The wait for the connection
 
   /// A link confirmed before the socket is up, its flow waiting for it.
-  private func addedLinkWhileConnecting() async -> QrScanViewModel {
+  private func addedLinkWhileConnecting(codeRelay: (any CodeRelay)? = nil) async
+    -> QrScanViewModel
+  {
     fixture.stubScanReady()
     fixture.socket.connected = false
     fixture.navia.stub { $0.generateDID = { _, _ in .success(QrScanFixture.myPairwiseDid) } }
     fixture.invites.stub { $0.sendAuthMessage = { _, _ in .success("auth-id") } }
-    let viewModel = await fixture.appearedViewModel()
+    let viewModel = await fixture.appearedViewModel(codeRelay: codeRelay)
     await fixture.offerLink(shows: "Bojana", in: viewModel)
     fixture.wallClock.advance(by: .milliseconds(InviteLinkConfirmation.addDebounceMs))
     viewModel.onLinkConfirmed("Bojana")
@@ -108,16 +110,32 @@ extension QrScanViewModelTests {
     #expect(fixture.sentAuths.count == 1)
   }
 
-  @Test("the app locking ends the wait and sends nothing")
-  func lockEndsTheWait() async {
-    let viewModel = await addedLinkWhileConnecting()
+  @Test(
+    "a lock that ends a link's wait puts the link back, and only a new Add goes on",
+    arguments: [false, true])
+  func lockPutsTheLinkBack(linked: Bool) async {
+    let relay = ScriptedCodeRelay(isLinked: linked, answer: .taken)
+    let viewModel = await addedLinkWhileConnecting(codeRelay: relay)
 
     fixture.connectionWait.locked.value = true
     await fixture.settle(viewModel)
-    fixture.socket.connected = true
 
     #expect(!viewModel.state.isConnecting)
     #expect(viewModel.state.error == nil)
+    #expect(await waitUntil { fixture.linkConfirmation.link == LinkConfirm(name: "Bojana") })
+
+    // Unlocked and connected again, nothing goes on by itself
+    fixture.connectionWait.locked.value = false
+    fixture.socket.connected = true
+    await fixture.settle(viewModel)
     #expect(fixture.sentAuths.isEmpty)
+    #expect(relay.scanned.isEmpty)
+
+    fixture.wallClock.advance(by: .milliseconds(InviteLinkConfirmation.addDebounceMs))
+    viewModel.onLinkConfirmed("Bojana")
+    await fixture.settle(viewModel)
+
+    #expect(fixture.sentAuths.count == (linked ? 0 : 1))
+    #expect(relay.scanned == (linked ? [QrScanFixture.scannedQr] : []))
   }
 }

@@ -6059,7 +6059,8 @@ Each entry: what Android does, what iOS does instead, and why.
 - **The wait for the connection.** A scan, a typed code and a new code wait for the socket as
   Android's `AwaitInviteConnectionUseCase` does: 10 s, 60 s where the level goes through Tor, then
   `error_no_internet` without a network and `error_needs_connection` with one, and a link goes back
-  into the store. Two differences: a link's flow and the Scan tab have a view model each here, so
+  into the store. It goes back too when the app locks while the flow still waits, so that Nyx asks
+  about it again after the PIN and nothing is sent without a new tap on Add. Two differences: a link's flow and the Scan tab have a view model each here, so
   both put up the "Connecting..." notice (`ConnectingNotice`); and a typed code waits once its
   receive DID is known, so a DID with a link of its own is not waited for, and the DID made for a
   wait that fails is withdrawn.
