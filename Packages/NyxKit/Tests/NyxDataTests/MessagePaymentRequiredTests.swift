@@ -118,7 +118,7 @@ struct MessagePaymentRequiredTests {
     #expect(await seen.next() == [])
   }
 
-  @Test("a control frame is funded and sent again once, and held when there is no token")
+  @Test("a control frame is funded and sent again once, and left unpaid when there is no token")
   func controlFrame() async throws {
     refuse(1)
     #expect(
@@ -129,7 +129,7 @@ struct MessagePaymentRequiredTests {
     harness.funding.script(.noToken)
     #expect(
       try await controlWire.send(envelope: Self.envelope, from: Self.ourDid, to: Self.bobDid)
-        == .held)
+        == .unpaid)
   }
 
   @Test("a frame refused after funding is not funded in a loop")
