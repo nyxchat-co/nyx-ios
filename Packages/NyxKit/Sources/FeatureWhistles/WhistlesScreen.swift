@@ -146,6 +146,13 @@ enum WhistlesRenderPath: Hashable {
   }
 }
 
+/// The two ends of the tab's header: 36 and 24 points as they are, without `.ui`, which this
+/// title has never taken, over the other tabs' paddings.
+enum WhistlesLayout {
+  static let headerMetrics = TabHeaderMetrics(
+    largeSize: 36, smallSize: 24, largeTracking: -1.8, smallTracking: -1.2)
+}
+
 /// `WhistlesScreen` drawn from a state, so a preview can show any: the header, the body, the new
 /// whistle button, and the selection's bars over them.
 struct WhistlesContent: View {
@@ -160,27 +167,37 @@ struct WhistlesContent: View {
   var body: some View {
     ZStack {
       ZStack(alignment: .bottomTrailing) {
-        VStack(spacing: 0) {
-          if selection.isSelecting {
-            SelectionTopBar(
-              count: selection.count,
-              onExit: actions.onSelectionExit,
-              onSelectAll: actions.onSelectAll
+        TabHeaderScaffold(
+          title: L10n.string(.whistlesTitle),
+          titleColor: theme.colorScheme.onBackground,
+          background: theme.colorScheme.background,
+          metrics: WhistlesLayout.headerMetrics,
+          showsHeader: !state.isSearchActive,
+          isSelecting: selection.isSelecting
+        ) {
+          // Always there, as on Chats: the header looks the same with or without whistles.
+          NyxIconButton(action: actions.onSearchActivated) {
+            NyxIconView(
+              icon: .search,
+              size: NyxDimensions.iconSizeMedium,
+              label: L10n.string(.searchWhistles)
             )
-          } else if state.isSearchActive {
+            .foregroundStyle(theme.colorScheme.onBackground)
+          }
+        } selection: {
+          selectionBar
+        } bar: {
+          if selection.isSelecting {
+            selectionBar
+          } else {
             SearchHeader(
               query: state.searchQuery,
               onQueryChange: actions.onSearchQueryChange,
               onBack: actions.onSearchDeactivated,
               placeholder: L10n.string(.searchWhistles)
             )
-          } else {
-            WhistlesHeader(
-              isCompactMode: state.shouldShowCompactHeader,
-              onSearchClick: actions.onSearchActivated
-            )
           }
-
+        } content: {
           content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -210,15 +227,26 @@ struct WhistlesContent: View {
     }
   }
 
+  private var selectionBar: some View {
+    SelectionTopBar(
+      count: selection.count,
+      onExit: actions.onSelectionExit,
+      onSelectAll: actions.onSelectAll
+    )
+  }
+
   @ViewBuilder
   private var content: some View {
     switch WhistlesRenderPath(state) {
     case .searchEmpty:
       SearchEmptyState(query: state.searchQuery)
+        .belowTabHeader()
     case .loadFailed:
       WhistlesLoadFailedState(onRetry: actions.onRetryLoadWhistles)
+        .belowTabHeader()
     case .empty:
       WhistlesEmptyState(onBrowseClick: actions.onNewWhistleSelected)
+        .belowTabHeader()
     case .list:
       WhistlesList(
         whistles: state.filteredWhistles,
@@ -234,6 +262,7 @@ struct WhistlesContent: View {
     case .loading:
       WhistleSpinner(alpha: WhistleDefaults.progressAlpha)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .belowTabHeader()
     }
   }
 
@@ -255,54 +284,6 @@ struct WhistlesContent: View {
   }
 }
 
-/// The tab's title and its search button: Android's `HeaderSection`. The title shrinks from 36 to
-/// 24 points once there is a list under it.
-struct WhistlesHeader: View {
-  let isCompactMode: Bool
-  let onSearchClick: () -> Void
-
-  @Environment(\.nyxTheme) private var theme
-
-  /// The title: Bricolage Grotesque at 36 points, or 24 compact, tracked -1.8 or -1.2, in the
-  /// line of `bodyLarge`, the text style Compose's `Text` falls back to.
-  static func titleStyle(isCompactMode: Bool) -> NyxTextStyle {
-    NyxTypography.ambient.merging(
-      fontFamily: .bricolageGrotesque,
-      fontWeight: .normal,
-      fontSize: isCompactMode ? 24 : 36,
-      letterSpacing: isCompactMode ? -1.2 : -1.8
-    )
-  }
-
-  static func verticalPadding(isCompactMode: Bool) -> CGFloat {
-    isCompactMode
-      ? NyxDimensions.tabHeaderVerticalPaddingCompact : NyxDimensions.tabHeaderVerticalPadding
-  }
-
-  var body: some View {
-    HStack {
-      Text(L10n.string(.whistlesTitle))
-        .nyxTextStyleInLineBox(Self.titleStyle(isCompactMode: isCompactMode))
-        .foregroundStyle(theme.colorScheme.onBackground)
-        .accessibilityAddTraits(.isHeader)
-
-      Spacer(minLength: 0)
-
-      // Always there, as on Chats: the header looks the same with or without whistles.
-      NyxIconButton(action: onSearchClick) {
-        NyxIconView(
-          icon: .search,
-          size: NyxDimensions.iconSizeMedium,
-          label: L10n.string(.searchWhistles)
-        )
-        .foregroundStyle(theme.colorScheme.onBackground)
-      }
-    }
-    .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-    .padding(.vertical, Self.verticalPadding(isCompactMode: isCompactMode))
-  }
-}
-
 /// The whistles, or a spinner while they load.
 struct WhistlesList: View {
   let whistles: [Conversation]
@@ -321,6 +302,7 @@ struct WhistlesList: View {
       WhistleSpinner(alpha: WhistleDefaults.progressAlpha)
         .padding(NyxDimensions.emptyStatePadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .belowTabHeader()
     } else {
       ScrollView(.vertical) {
         LazyVStack(spacing: 0) {
@@ -340,7 +322,9 @@ struct WhistlesList: View {
         .padding(.top, NyxDimensions.tabListTopPadding)
         // Clears the translucent bar the list scrolls behind.
         .padding(.bottom, bottomContentPadding + NyxDimensions.bottomBarContentSpacing)
+        .reportsTabScroll()
       }
+      .underTabHeader()
     }
   }
 }

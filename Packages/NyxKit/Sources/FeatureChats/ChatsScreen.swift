@@ -168,11 +168,11 @@ enum ChatsContentPath: Hashable {
 /// to `typography.bodyLarge` (Inter 16/24), and merges its own attributes into it, so each keeps
 /// the 24 point line.
 enum ChatsTextStyles {
-  /// The title over a list of conversations, smaller and higher: 24 sp, -1.2 sp.
+  /// The title once the list is scrolled, smaller and higher: 24 sp, -1.2 sp.
   static let compactTitle = NyxTypography.ambient.merging(
     fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(24),
     letterSpacing: .ui(-1.2))
-  /// The title otherwise: 36 sp, -1.8 sp.
+  /// The title at the top of the list: 36 sp, -1.8 sp.
   static let title = NyxTypography.ambient.merging(
     fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(36),
     letterSpacing: .ui(-1.8))
@@ -195,8 +195,15 @@ enum ChatsTextStyles {
 
 /// The tab's sizes and alphas, Android's literals.
 enum ChatsLayout {
-  /// The header's vertical padding over a list of conversations, 10 dp, and otherwise, 20 dp.
+  /// The header's vertical padding once the list is scrolled, 10 dp, and at its top, 20 dp.
   static func headerVerticalPadding(isCompact: Bool) -> CGFloat { isCompact ? 10 : 20 }
+  /// The two ends of the tab's header.
+  static let headerMetrics = TabHeaderMetrics(
+    largeSize: ChatsTextStyles.title.fontSize, smallSize: ChatsTextStyles.compactTitle.fontSize,
+    largeTracking: ChatsTextStyles.title.letterSpacing,
+    smallTracking: ChatsTextStyles.compactTitle.letterSpacing,
+    largePadding: headerVerticalPadding(isCompact: false),
+    smallPadding: headerVerticalPadding(isCompact: true))
   /// The filter rows' vertical padding, 10 dp.
   static let filtersVerticalPadding: CGFloat = .ui(10)
   /// Between two filters, 12 dp.
@@ -305,35 +312,42 @@ struct ChatsStateView: View {
   var body: some View {
     ZStack {
       ZStack(alignment: .bottomTrailing) {
-        VStack(spacing: 0) {
-          if selection.isSelecting {
-            SelectionTopBar(
-              count: selection.count,
-              onExit: actions.onSelectionExit,
-              onSelectAll: actions.onSelectAll
+        TabHeaderScaffold(
+          title: L10n.string(.chatsScreenTitle),
+          titleColor: theme.colors.content,
+          background: theme.colors.background,
+          metrics: ChatsLayout.headerMetrics,
+          safeAreaTop: safeAreaInsets.top,
+          showsHeader: !state.isSearchActive,
+          isSelecting: selection.isSelecting
+        ) {
+          // Always there: the secret code is typed in this search, so the header looks the same
+          // whether or not a conversation is visible.
+          NyxIconButton(action: actions.onSearchActivated) {
+            NyxIconView(
+              icon: .search,
+              size: NyxDimensions.iconSizeMedium,
+              label: L10n.string(.searchConversations)
             )
-          } else if state.isSearchActive {
+            .foregroundStyle(theme.colors.content)
+          }
+        } selection: {
+          selectionBar
+        } bar: {
+          if selection.isSelecting {
+            selectionBar
+          } else {
             SearchHeader(
               query: state.searchQuery,
               onQueryChange: actions.onSearchQueryChanged,
               onBack: actions.onSearchDeactivated
             )
-          } else {
-            ChatsHeader(
-              isCompact: state.shouldShowCompactHeader,
-              safeAreaTop: safeAreaInsets.top,
-              onSearchClick: actions.onSearchActivated
-            )
           }
-
-          // The right secret code is typed: the one row that opens the hidden list
-          if state.isSearchActive && state.showHiddenChatsRow && !selection.isSelecting {
-            HiddenChatsRow(onClick: actions.onHiddenChatsRowClicked)
-          }
-
+        } accessory: {
+          headerStrips
+        } content: {
           content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // A drag of the search's list lowers the keyboard: the list must not change its height then
         .ignoresSafeArea(.keyboard)
 
@@ -392,6 +406,26 @@ struct ChatsStateView: View {
     .padding(.bottom, bottomContentPadding + NyxDimensions.bottomBarFabSpacing)
   }
 
+  private var selectionBar: some View {
+    SelectionTopBar(
+      count: selection.count,
+      onExit: actions.onSelectionExit,
+      onSelectAll: actions.onSelectAll
+    )
+  }
+
+  /// What stands between the header and the list.
+  @ViewBuilder
+  private var headerStrips: some View {
+    // The right secret code is typed: the one row that opens the hidden list
+    if state.isSearchActive && state.showHiddenChatsRow && !selection.isSelecting {
+      HiddenChatsRow(onClick: actions.onHiddenChatsRowClicked)
+    }
+    if case .conversations = ChatsContentPath(state), let move = state.moveProgress {
+      WhistleBanner(message: L10n.string(Self.bannerKey(move), move.moved, move.total))
+    }
+  }
+
   /// The column's rest, Android's `weight(1f)`.
   private var content: some View {
     Group {
@@ -401,6 +435,7 @@ struct ChatsStateView: View {
           searchFilters
           LoadFailedSection(title: .chatsSearchFailedTitle, onRetry: actions.onRetrySearch)
         }
+        .belowTabHeader()
       case .searchEmpty, .recentContacts, .peopleResults, .messageResults, .searchConversations:
         FilterRevealList(isPinned: searchFiltersPinned) {
           searchFilters
@@ -409,30 +444,27 @@ struct ChatsStateView: View {
         }
       case .loadFailed:
         LoadFailedSection(title: .errorStateChatsTitle, onRetry: actions.onRetryLoadConversations)
+          .belowTabHeader()
       case .fullEmptyState, .emptyState:
         ChatsEmptyState()
+          .belowTabHeader()
       case .conversations(let showsFilters):
-        VStack(spacing: 0) {
-          if let move = state.moveProgress {
-            WhistleBanner(
-              message: L10n.string(Self.bannerKey(move), move.moved, move.total))
+        FilterRevealList(isPinned: filtersPinned) {
+          if showsFilters {
+            FiltersSection(
+              currentFilter: state.currentFilter, onFilterSelected: actions.onFilterSelected)
           }
-          FilterRevealList(isPinned: filtersPinned) {
-            if showsFilters {
-              FiltersSection(
-                currentFilter: state.currentFilter, onFilterSelected: actions.onFilterSelected)
-            }
-          } content: {
-            if state.showUnreadEmptyState {
-              FilterEmptyState(title: L10n.string(.filterUnreadEmpty))
-            } else {
-              conversationsSection
-            }
+        } content: {
+          if state.showUnreadEmptyState {
+            FilterEmptyState(title: L10n.string(.filterUnreadEmpty))
+          } else {
+            conversationsSection
           }
         }
       case .loading:
         ChatsSpinner()
           .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .belowTabHeader()
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

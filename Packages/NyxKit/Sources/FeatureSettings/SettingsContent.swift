@@ -3,8 +3,8 @@ import NyxDomain
 import NyxL10n
 import SwiftUI
 
-/// The loaded screen: the title and the sections, scrolling behind the translucent bottom
-/// bar.
+/// The loaded screen: the title over the sections, which scroll behind it and behind the
+/// translucent bottom bar.
 struct SettingsContent: View {
   let state: SettingsUiState
   let reminderInterval: BackupReminderInterval?
@@ -17,8 +17,14 @@ struct SettingsContent: View {
   @Environment(\.nyxTheme) private var theme
 
   var body: some View {
-    VStack(spacing: 0) {
-      header
+    TabHeaderScaffold(
+      title: L10n.string(.settingsTitle),
+      titleColor: theme.colorScheme.onBackground,
+      background: theme.colorScheme.background
+    ) {
+      // The room the Whistles header's search button takes, so every title sits alike.
+      NyxIconButtonSpace()
+    } content: {
       ScrollView(.vertical) {
         VStack(alignment: .leading, spacing: NyxDimensions.sectionGap) {
           profileSection
@@ -39,28 +45,10 @@ struct SettingsContent: View {
         .padding(.bottom, bottomContentPadding + NyxDimensions.bottomBarContentSpacing)
         .frame(maxWidth: NyxDimensions.contentMaxWidth)
         .frame(maxWidth: .infinity)
+        .reportsTabScroll()
       }
+      .underTabHeader()
     }
-  }
-
-  /// The title: Bricolage Grotesque 36 points, tracked -1.8, as every tab's header.
-  static let titleStyle = NyxTypography.ambient.merging(
-    fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(36),
-    letterSpacing: .ui(-1.8))
-
-  /// The same header as the other tabs: fixed above the scrolling sections.
-  private var header: some View {
-    HStack {
-      Text(L10n.string(.settingsTitle))
-        .nyxTextStyleInLineBox(Self.titleStyle)
-        .foregroundStyle(theme.colorScheme.onBackground)
-        .accessibilityAddTraits(.isHeader)
-      Spacer(minLength: 0)
-      // The room the Whistles header's search button takes, so every title sits alike.
-      NyxIconButtonSpace()
-    }
-    .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-    .padding(.vertical, NyxDimensions.tabHeaderVerticalPadding)
   }
 
   private var profileSection: some View {
