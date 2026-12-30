@@ -165,6 +165,7 @@ final class AttachmentExportLauncherTests {
   // MARK: - Waiting for the app's presentations to settle
 
   /// A settle that holds each presentation until the test lets it go.
+  @MainActor
   private final class HeldSettle {
     private(set) var waiting = 0
     private var held: [CheckedContinuation<Void, Never>] = []
