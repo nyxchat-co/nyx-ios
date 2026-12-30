@@ -11,13 +11,17 @@ public final class TabScreenHost {
   private let window = UIWindow(frame: CGRect(origin: .zero, size: size))
   private let controller: UIHostingController<AnyView>
 
-  public init(_ content: some View) {
+  /// With `statusBar` the window keeps a phone's inset at the top, as the running app has it; else
+  /// the header starts at the top of the picture.
+  public init(_ content: some View, statusBar: Bool = false) {
     window.overrideUserInterfaceStyle = .dark
     controller = UIHostingController(rootView: AnyView(content.nyxTheme()))
-    // No status bar, so the header starts at the top of the picture
-    controller.safeAreaRegions = []
+    if !statusBar { controller.safeAreaRegions = [] }
     window.rootViewController = controller
     window.makeKeyAndVisible()
+    if statusBar {
+      controller.additionalSafeAreaInsets.top = max(0, 59 - window.safeAreaInsets.top)
+    }
     settle()
   }
 
@@ -59,6 +63,18 @@ public final class TabScreenHost {
       last = row
     }
     return last - first + 1
+  }
+
+  /// The first unbroken run of rows below `below` that holds ink between `leading` and `trailing`.
+  public func inkRun(leading: Int, trailing: Int, below: Int = 0) -> ClosedRange<Int>? {
+    let rows = inkRows(leading: leading, trailing: trailing).filter { $0 >= below }
+    guard let first = rows.first else { return nil }
+    var last = first
+    for row in rows.dropFirst() {
+      guard row == last + 1 else { break }
+      last = row
+    }
+    return first...last
   }
 
   /// The first row from the top that holds ink between `leading` and `trailing`.

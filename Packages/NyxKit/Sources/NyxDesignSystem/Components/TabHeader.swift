@@ -1,27 +1,21 @@
 import SwiftUI
 
-/// The two ends of a tab's header: the title's size and tracking and the padding above and below
-/// it, large at the top of the list and small once it has been scrolled.
+/// The two ends of a tab's header: the title's size and tracking, large at the top of the list and
+/// small once it has been scrolled. Every header is padded alike.
 public struct TabHeaderMetrics: Hashable, Sendable {
   public var largeSize: CGFloat
   public var smallSize: CGFloat
   public var largeTracking: CGFloat
   public var smallTracking: CGFloat
-  public var largePadding: CGFloat
-  public var smallPadding: CGFloat
 
   public init(
     largeSize: CGFloat = .ui(36), smallSize: CGFloat = .ui(24),
-    largeTracking: CGFloat = .ui(-1.8), smallTracking: CGFloat = .ui(-1.2),
-    largePadding: CGFloat = NyxDimensions.tabHeaderVerticalPadding,
-    smallPadding: CGFloat = NyxDimensions.tabHeaderVerticalPaddingCompact
+    largeTracking: CGFloat = .ui(-1.8), smallTracking: CGFloat = .ui(-1.2)
   ) {
     self.largeSize = largeSize
     self.smallSize = smallSize
     self.largeTracking = largeTracking
     self.smallTracking = smallTracking
-    self.largePadding = largePadding
-    self.smallPadding = smallPadding
   }
 
   /// The title: Bricolage Grotesque in the line of `bodyLarge`.
@@ -33,8 +27,11 @@ public struct TabHeaderMetrics: Hashable, Sendable {
         from: largeTracking, to: smallTracking, progress: progress))
   }
 
+  /// The air above and below the title's row.
   public func padding(progress: CGFloat) -> CGFloat {
-    TabHeaderSize.value(from: largePadding, to: smallPadding, progress: progress)
+    TabHeaderSize.value(
+      from: NyxDimensions.tabHeaderVerticalPadding,
+      to: NyxDimensions.tabHeaderVerticalPaddingCompact, progress: progress)
   }
 }
 
@@ -47,7 +44,8 @@ public enum TabHeaderSize {
     offset: CGFloat, scrollable: CGFloat, difference: CGFloat
   ) -> CGFloat {
     guard difference > 0 else { return 0 }
-    return min(max(min(offset, scrollable) / difference, 0), 1)
+    // Whole points: a list sized to its screen can come out a fraction of a point longer
+    return min(max(min(offset, scrollable.rounded(.down)) / difference, 0), 1)
   }
 
   /// The value at `progress` between the two ends, each end given exactly.
@@ -101,7 +99,7 @@ final class TabHeaderScroll {
 /// What the header gives the views under it.
 struct TabHeaderSpace: Sendable {
   var scroll: TabHeaderScroll?
-  /// The room above the first row: the large header and the strips under it.
+  /// The room above the first row: the large header's.
   var top: CGFloat = 0
   /// What the header loses in height as it shrinks.
   var collapse: CGFloat = 0
@@ -137,6 +135,9 @@ public struct TabHeaderTopSpace: DynamicProperty {
 /// `underTabHeader()` and reports where it stands with `reportsTabScroll()`; what does not scroll
 /// stands `belowTabHeader()`.
 ///
+/// The strips under the header take their height from the content instead, so one that comes or
+/// goes moves the rows with it and leaves the list where it stands.
+///
 /// While rows are picked, `selection` takes the place of the title and the button at the height the
 /// header stands at, so no row moves under the finger. With `showsHeader` off, as in search, `bar`
 /// stands above the content instead.
@@ -147,8 +148,6 @@ public struct TabHeaderScaffold<
   let titleColor: NyxColor
   let background: NyxColor
   let metrics: TabHeaderMetrics
-  /// The inset of a header whose top padding is measured from the screen's edge.
-  let safeAreaTop: CGFloat
   let showsHeader: Bool
   let isSelecting: Bool
   let trailing: Trailing
@@ -162,10 +161,11 @@ public struct TabHeaderScaffold<
   @State private var largeHeight: CGFloat = 0
   @State private var smallHeight: CGFloat = 0
   @State private var accessoryHeight: CGFloat = 0
+  @State private var selectionHeight: CGFloat = 0
 
   public init(
     title: String, titleColor: NyxColor, background: NyxColor,
-    metrics: TabHeaderMetrics = TabHeaderMetrics(), safeAreaTop: CGFloat = 0,
+    metrics: TabHeaderMetrics = TabHeaderMetrics(),
     showsHeader: Bool = true, isSelecting: Bool = false,
     @ViewBuilder trailing: () -> Trailing,
     @ViewBuilder selection: () -> Selection = { EmptyView() },
@@ -177,7 +177,6 @@ public struct TabHeaderScaffold<
     self.titleColor = titleColor
     self.background = background
     self.metrics = metrics
-    self.safeAreaTop = safeAreaTop
     self.showsHeader = showsHeader
     self.isSelecting = isSelecting
     self.trailing = trailing()
@@ -188,11 +187,12 @@ public struct TabHeaderScaffold<
   }
 
   public var body: some View {
+    // A selection bar taller than the small header stops the shrinking at its own height
+    let shortest = max(smallHeight, isSelecting ? selectionHeight : 0)
     let space =
       showsHeader
       ? TabHeaderSpace(
-        scroll: scroll, top: largeHeight + accessoryHeight,
-        collapse: max(0, largeHeight - smallHeight))
+        scroll: scroll, top: largeHeight, collapse: max(0, largeHeight - shortest))
       : TabHeaderSpace()
     VStack(spacing: 0) {
       if !showsHeader {
@@ -201,6 +201,7 @@ public struct TabHeaderScaffold<
       }
       content
         .environment(\.tabHeaderSpace, space)
+        .padding(.top, showsHeader ? accessoryHeight : 0)
     }
     .overlay(alignment: .top) {
       if showsHeader {
@@ -210,6 +211,7 @@ public struct TabHeaderScaffold<
           ) { progress in
             if isSelecting {
               selection
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { selectionHeight = $0 }
             } else {
               row(progress: progress, trailing: trailing)
             }
@@ -243,8 +245,7 @@ public struct TabHeaderScaffold<
       trailing
     }
     .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-    .padding(.top, EdgeToEdge.spacing(fromScreenEdge: padding, safeAreaInset: safeAreaTop))
-    .padding(.bottom, padding)
+    .padding(.vertical, padding)
     .frame(maxWidth: .infinity)
   }
 

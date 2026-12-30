@@ -168,14 +168,10 @@ enum ChatsContentPath: Hashable {
 /// to `typography.bodyLarge` (Inter 16/24), and merges its own attributes into it, so each keeps
 /// the 24 point line.
 enum ChatsTextStyles {
-  /// The title once the list is scrolled, smaller and higher: 24 sp, -1.2 sp.
+  /// The small title of the tab's header, which the share picker's takes too: 24 sp, -1.2 sp.
   static let compactTitle = NyxTypography.ambient.merging(
     fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(24),
     letterSpacing: .ui(-1.2))
-  /// The title at the top of the list: 36 sp, -1.8 sp.
-  static let title = NyxTypography.ambient.merging(
-    fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(36),
-    letterSpacing: .ui(-1.8))
   /// The empty state's title, `chats_empty_title`: 24 sp, -1.2 sp.
   static let emptyTitle = NyxTypography.ambient.merging(
     fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(24),
@@ -187,7 +183,6 @@ enum ChatsTextStyles {
   /// Every style with its name, for the tests.
   static let all: [(name: String, style: NyxTextStyle)] = [
     ("compactTitle", compactTitle),
-    ("title", title),
     ("emptyTitle", emptyTitle),
     ("emptySubtitle", emptySubtitle),
   ]
@@ -195,15 +190,6 @@ enum ChatsTextStyles {
 
 /// The tab's sizes and alphas, Android's literals.
 enum ChatsLayout {
-  /// The header's vertical padding once the list is scrolled, 10 dp, and at its top, 20 dp.
-  static func headerVerticalPadding(isCompact: Bool) -> CGFloat { isCompact ? 10 : 20 }
-  /// The two ends of the tab's header.
-  static let headerMetrics = TabHeaderMetrics(
-    largeSize: ChatsTextStyles.title.fontSize, smallSize: ChatsTextStyles.compactTitle.fontSize,
-    largeTracking: ChatsTextStyles.title.letterSpacing,
-    smallTracking: ChatsTextStyles.compactTitle.letterSpacing,
-    largePadding: headerVerticalPadding(isCompact: false),
-    smallPadding: headerVerticalPadding(isCompact: true))
   /// The filter rows' vertical padding, 10 dp.
   static let filtersVerticalPadding: CGFloat = .ui(10)
   /// Between two filters, 12 dp.
@@ -299,9 +285,6 @@ struct ChatsStateView: View {
   let bottomContentPadding: CGFloat
   let actions: ChatsActions
 
-  /// The safe area's insets, which the header's spacing is measured against.
-  @State private var safeAreaInsets = EdgeInsets()
-
   /// A chosen filter keeps its row in sight, and so does VoiceOver, where the pull that brings the
   /// row in cannot be found.
   private var filtersPinned: Bool { state.currentFilter != .all || voiceOver }
@@ -316,8 +299,6 @@ struct ChatsStateView: View {
           title: L10n.string(.chatsScreenTitle),
           titleColor: theme.colors.content,
           background: theme.colors.background,
-          metrics: ChatsLayout.headerMetrics,
-          safeAreaTop: safeAreaInsets.top,
           showsHeader: !state.isSearchActive,
           isSelecting: selection.isSelecting
         ) {
@@ -360,7 +341,6 @@ struct ChatsStateView: View {
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .onGeometryChange(for: EdgeInsets.self, of: \.safeAreaInsets) { safeAreaInsets = $0 }
       .background(theme.colors.background.color.ignoresSafeArea())
       // Android blurs the tab behind each of its sheets, which it hands its Haze state.
       .modalBlur(state.isAnyModalShowing || selection.hasDialog)

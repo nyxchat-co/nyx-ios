@@ -9,7 +9,7 @@ struct TabHeaderTests {
     "a header is large at the top, small once its difference is scrolled, and large where the list cannot scroll",
     arguments: [
       (0, 500, 0), (-40, 500, 0), (10, 500, 0.5), (20, 500, 1), (900, 500, 1), (60, 0, 0),
-      (60, -200, 0), (60, 5, 0.25),
+      (60, -200, 0), (60, 5, 0.25), (60, 0.4, 0),
     ] as [(CGFloat, CGFloat, CGFloat)])
   func size(offset: CGFloat, scrollable: CGFloat, expected: CGFloat) {
     let progress = TabHeaderSize.progress(offset: offset, scrollable: scrollable, difference: 20)

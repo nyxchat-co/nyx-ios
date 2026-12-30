@@ -36,10 +36,12 @@ struct FilterRevealList<Filters: View, Content: View>: View {
               }
               .zIndex(1)
               .id(Part.row)
-            // As tall as the screen at least, or a short list could not scroll the row away
+            // As tall as the screen at least, or a short list could not scroll the row away; with
+            // the row pinned there is nothing to scroll away, and the row takes its share
             content
               .frame(
-                maxWidth: .infinity, minHeight: max(0, container.size.height - header.top),
+                maxWidth: .infinity,
+                minHeight: max(0, container.size.height - header.top - (isPinned ? rowHeight : 0)),
                 alignment: .top
               )
               .id(Part.list)
