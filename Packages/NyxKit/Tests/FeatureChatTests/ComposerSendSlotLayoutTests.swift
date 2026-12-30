@@ -6,7 +6,8 @@ import UIKit
 
 @testable import FeatureChat
 
-/// The send button stays level with the field's last line when a long draft grows the field.
+/// The send button stays level with the field's last line as it grows, and the field takes no caption
+/// for a view-once photo.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerSendSlotLayoutTests {
@@ -44,9 +45,19 @@ struct ComposerSendSlotLayoutTests {
     state.conversation = ChatFixture.testConversation()
     state.messageInput = draft
     var slot = CGRect.zero
+    let field = shown(
+      state, onSendSlotFrame: { slot = $0 }, read: { $0.convert($0.bounds, to: nil) })
+    return Frames(field: field, send: slot)
+  }
+
+  /// What `read` finds in the field of a composer on screen with `state`.
+  private static func shown<Value>(
+    _ state: ChatUiState, onSendSlotFrame: @escaping (CGRect) -> Void = { _ in },
+    read: (UITextView) -> Value
+  ) -> Value {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let controller = UIHostingController(
-      rootView: Probe(state: state, onSendSlotFrame: { slot = $0 }))
+      rootView: Probe(state: state, onSendSlotFrame: onSendSlotFrame))
     window.rootViewController = controller
     window.makeKeyAndVisible()
     for _ in 0..<8 {
@@ -55,10 +66,7 @@ struct ComposerSendSlotLayoutTests {
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     }
     defer { window.isHidden = true }
-    let field = textView(in: controller.view)!
-    return Frames(
-      field: field.convert(field.bounds, to: nil),
-      send: slot)
+    return read(textView(in: controller.view)!)
   }
 
   private static func textView(in view: UIView) -> UITextView? {
@@ -78,5 +86,22 @@ struct ComposerSendSlotLayoutTests {
     #expect(many.send.minY > many.field.midY)
     // One line looks as it did: the button is centred on the field
     #expect(abs(one.send.midY - one.field.midY) < 1)
+  }
+
+  @Test("the field takes no caption while view once is on, but lets go of a text and of an edit")
+  func viewOnceTakesNoCaption() {
+    var state = ChatUiState()
+    state.conversation = ChatFixture.testConversation()
+    #expect(Self.shown(state) { $0.isEditable })
+
+    state.viewOnce = true
+    #expect(!Self.shown(state) { $0.isEditable })
+
+    state.messageInput = "shared"
+    #expect(Self.shown(state) { $0.isEditable }, "a text in the way can be taken out")
+
+    state.messageInput = ""
+    state.editing = EditingMessage(messageId: "message", original: "old")
+    #expect(Self.shown(state) { $0.isEditable }, "an edit is a text of its own")
   }
 }

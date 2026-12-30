@@ -174,6 +174,10 @@ extension ChatViewModel {
       messageSource.send(.attachmentErrorNotAvailable)
       return
     }
+    guard !state.viewOnceHoldsSend else {
+      log.warning("Attachments not sent: view once is on for a selection that cannot be")
+      return
+    }
     let typed = state.messageInput
     let caption = Self.caption(of: typed)
     if let caption, Self.isCaptionTooLong(caption) {
@@ -206,7 +210,7 @@ extension ChatViewModel {
     let pending = send.items
     let items = pending.map { $0.toOutgoing() }
     let sent = Set(pending.map { CodeUnitKey($0.sourceUri) })
-    let viewOnce = state.viewOnce && state.viewOnceOffered
+    let viewOnce = state.viewOnce
     state.messageInput = ""
     state.pendingAttachments.removeAll { sent.contains(CodeUnitKey($0.sourceUri)) }
     state.viewOnce = false
@@ -243,8 +247,8 @@ extension ChatViewModel {
         // so does the draft unless the user has typed on meanwhile
         state.pendingAttachments =
           pending + state.pendingAttachments.filter { !sent.contains(CodeUnitKey($0.sourceUri)) }
-        // The switch comes back with its selection, as far as the selection still offers it
-        state.viewOnce = viewOnce && state.viewOnceOffered
+        // The switch comes back with its selection
+        state.viewOnce = viewOnce || state.viewOnce
         if state.messageInput.isEmpty { state.messageInput = send.typed }
         if !Self.isValidationError(error) {
           handleError(error, showGlobalBanner: false)
