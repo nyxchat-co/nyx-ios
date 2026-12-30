@@ -172,7 +172,7 @@ private struct OverflowChip: View {
   @Environment(\.nyxTheme) private var theme
 
   var body: some View {
-    Text("+\(hidden)")
+    Text(verbatim: "+\(hidden)")
       .nyxTextStyle(NyxTypography.bodySmall)
       .foregroundStyle(theme.colors.content)
       .lineLimit(1)

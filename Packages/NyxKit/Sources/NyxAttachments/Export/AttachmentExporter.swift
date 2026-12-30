@@ -327,7 +327,7 @@ public final class AttachmentExporter: Sendable {
   /// without one `Nyx photo 2026-12-16 19.58.jpg`, the kind's localised phrase and the time of the share in
   /// the user's locale format. Never a contact, a conversation or an id.
   static func shareName(
-    _ row: AttachmentRecord, kind: AttachmentKind, now: Date = Date(), locale: Locale = .current
+    _ row: AttachmentRecord, kind: AttachmentKind, now: Date = Date(), locale: Locale = L10n.locale
   ) -> String {
     var name: String
     var named = true

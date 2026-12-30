@@ -49,9 +49,6 @@ public func imageFailure(_ error: any Error) -> AttachmentStatus {
 
 /// A byte count as a short size, such as "1.2 MB", in decimal units: Android's
 /// `Formatter.formatShortFileSize`.
-public func formatShortFileSize(_ bytes: Int64) -> String {
-  let formatter = ByteCountFormatter()
-  formatter.countStyle = .file
-  formatter.allowsNonnumericFormatting = false
-  return formatter.string(fromByteCount: bytes)
+public func formatShortFileSize(_ bytes: Int64, locale: Locale = L10n.locale) -> String {
+  bytes.formatted(.byteCount(style: .file, spellsOutZero: false).locale(locale))
 }

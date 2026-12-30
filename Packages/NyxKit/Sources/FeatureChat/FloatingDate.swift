@@ -58,10 +58,14 @@ public func floatingDateLabel(
 /// `locale` with the script the app's own strings are in: Serbian is Latin there, where the
 /// locale's default script is Cyrillic, so a Serbian locale names its weekdays and months in Latin
 /// too: nyx-android's `inAppScript`. Foundation reads `sr-Cyrl` as the bare `sr`, so unlike Android
-/// a Cyrillic Serbian cannot be asked for, and the app has none.
+/// a Cyrillic Serbian cannot be asked for, and the app has none. The region and the clock stay.
 func inAppScript(_ locale: Locale) -> Locale {
-  guard locale.language.languageCode == .serbian else { return locale }
-  return Locale(identifier: "sr-Latn")
+  guard locale.language.languageCode == .serbian, locale.language.script != .latin else {
+    return locale
+  }
+  var components = Locale.Components(locale: locale)
+  components.languageComponents.script = .latin
+  return Locale(components: components)
 }
 
 /// `text` with its first character in title case, as Kotlin's `titlecase(locale)` makes it.

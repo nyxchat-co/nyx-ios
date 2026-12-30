@@ -48,9 +48,9 @@ private struct PhraseCell: View {
     let shape = RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusLarge)
     HStack(spacing: NyxDimensions.spacingXSmall) {
       // As wide as the last number, so the cell's width does not depend on its own number
-      Text("\(count)")
+      Text(verbatim: "\(count)")
         .hidden()
-        .overlay(alignment: .leading) { Text("\(number)") }
+        .overlay(alignment: .leading) { Text(verbatim: "\(number)") }
         .nyxTextStyleInLineBox(Self.numberStyle)
         .foregroundStyle(
           theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.supportingAlpha))

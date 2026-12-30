@@ -32,6 +32,6 @@ public enum L10n {
   /// The language the app shows its text in.
   public static var language: AppLanguage { Localizer.shared.language }
 
-  /// The locale of `language`, for formatting dates and numbers.
+  /// The locale dates and numbers are formatted in (`Localizer.locale`).
   public static var locale: Locale { Localizer.shared.locale }
 }

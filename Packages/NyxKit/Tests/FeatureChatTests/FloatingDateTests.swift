@@ -92,6 +92,15 @@ struct FloatingDateTests {
     #expect(date.unicodeScalars.allSatisfy { !(0x0400...0x04FF).contains($0.value) }, "\(date)")
   }
 
+  @Test("making a Serbian locale Latin keeps the phone's region and clock")
+  func serbianKeepsTheClock() {
+    let locale = inAppScript(Locale(identifier: "sr_RS@hours=h12"))
+
+    #expect(locale.language.script == .latin)
+    #expect(locale.region == .serbia)
+    #expect(locale.hourCycle == .oneToTwelve)
+  }
+
   @Test("weekdays start with a capital in languages whose names are lowercase in a sentence")
   func capitalised() {
     #expect(Self.label(Self.at(23), locale: Locale(identifier: "es")) == .text("Lunes"))

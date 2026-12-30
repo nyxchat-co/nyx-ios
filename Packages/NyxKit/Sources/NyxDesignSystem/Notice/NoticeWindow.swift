@@ -38,7 +38,7 @@ private struct InAppNoticesModifier: ViewModifier {
 /// The window that carries the banner, above the app and the system's sheets and below the privacy
 /// cover. It is always up and empty while no notice shows, and lets every touch through but
 /// those on the banner. It does not take the key window from the app. A window of its own sits
-/// outside the app's view hierarchy, so the theme is handed to it.
+/// outside the app's view hierarchy, so the theme and the locale are handed to it.
 @MainActor
 final class NoticeWindowHost {
   private var window: UIWindow?
@@ -70,6 +70,7 @@ private struct ThemedNoticeLayer: View {
   var body: some View {
     NoticeLayer(notifier: notifier)
       .environment(\.nyxTheme, theme)
+      .appLocale()
   }
 }
 

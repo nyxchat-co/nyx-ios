@@ -34,7 +34,7 @@ struct PinnedBanner: View {
         }
         Spacer(minLength: 0)
         if count > 1 {
-          Text("\(position)/\(count)")
+          Text(verbatim: "\(position)/\(count)")
             .nyxTextStyle(NyxTypography.bodySmall)
             .foregroundStyle(content.copy(alpha: MessageItemDefaults.metaAlpha))
         }

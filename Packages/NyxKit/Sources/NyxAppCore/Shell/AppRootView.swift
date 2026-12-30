@@ -58,6 +58,7 @@ public struct AppRootView: View {
       .environment(\.layoutDirection, direction.swiftUI)
       .id(direction)
       .onChange(of: direction, initial: true) { _, direction in direction.applyToUIKit() }
+      .appLocale()
       .nyxTheme(appearance.mode)
       .task { await appearance.observe() }
   }

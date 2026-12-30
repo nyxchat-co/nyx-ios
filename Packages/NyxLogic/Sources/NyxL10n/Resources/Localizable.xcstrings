@@ -32230,7 +32230,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додирните да покушате поново"
+            "value" : "Dodirnite da pokušate ponovo"
           }
         },
         "zh-Hans" : {
@@ -32313,7 +32313,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пошаљи ову поруку поново"
+            "value" : "Pošalji ovu poruku ponovo"
           }
         },
         "zh-Hans" : {
@@ -32562,7 +32562,7 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Није послато"
+            "value" : "Nije poslato"
           }
         },
         "zh-Hans" : {

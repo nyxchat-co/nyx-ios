@@ -230,7 +230,7 @@ struct SelectionStripModel {
           iconDescription: item.sendAsFile
             ? L10n.string(.attachmentStripFile) : (label != kindLabel ? kindLabel : nil),
           label: label,
-          sizeText: item.size.map(formatShortFileSize),
+          sizeText: item.size.map { formatShortFileSize($0) },
           isOpen: item.sourceUri == open?.sourceUri,
           isTappable: offersSendAsFile && item.offersSendAsFile,
           isEditable: offersEdit && item.kind == .image && !item.sendAsFile,
