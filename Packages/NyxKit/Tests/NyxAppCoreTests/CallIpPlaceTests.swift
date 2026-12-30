@@ -47,7 +47,6 @@ private final class WarningCalls: CallsFacade {
   func answer(media: Set<CallMedia>) async {}
   func decline() async {}
   func pinEntered() async {}
-  func declineBusy() async {}
   func hangUp() async {}
   func endCall(withConversation conversationID: String) async {}
   func endAndAnswerWaiting() async {}

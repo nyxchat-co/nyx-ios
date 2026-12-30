@@ -69,7 +69,8 @@ public enum CallEvent: Sendable {
   /// second notice.
   case ringCancelled(id: String, ageMs: Int64)
   /// The ring a push woke turned out to be a group call's, which takes its system call over
-  /// (`docs/protocols/group-calls.md`, "Ring wake"): the generic ring ends with no log and no notice.
+  /// (`docs/protocols/group-calls.md`, "Ring wake"): the generic ring ends with no
+  /// log and no notice.
   case ringTaken
   /// A group call's ring, `ageMs` old, came over the socket with no generic ring for it: its push
   /// may still come, and does not ring.

@@ -216,7 +216,8 @@ private struct FrozenClock: CallClock {
   func sleep(ms: Int64) async throws { try await Task.sleep(for: .seconds(3_600)) }
 }
 
-/// Only the wait for the IP warning's confirmation ends at once; the ring's own deadline never comes.
+/// Only the wait for the IP warning's confirmation ends at once; the ring's
+/// own deadline never comes.
 private struct HastyClock: CallClock {
   func nowMs() -> Int64 { 0 }
   func sleep(ms: Int64) async throws {
@@ -1089,6 +1090,12 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await controller.heldAnswerMedia() == nil)
     #expect(await controller.state.outcome == .declined)
     #expect(await recorder.grantsAsked.isEmpty)
+  }
+
+  /// The machine already times a grant request that is parked for the warning.
+  @Test("an answer held for the IP warning is given up before the wait for its grant is")
+  func heldAnswerEndsBeforeTheGrantWait() {
+    #expect(CallController.heldAnswerMs < CallConstants.grantWaitMs)
   }
 
   @Test("a held answer nobody confirms is declined after the wait")

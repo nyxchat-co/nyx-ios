@@ -20,8 +20,8 @@ import os
 /// Calls (`docs/protocols/calls.md`): the controller over the mediator's control plane and the call
 /// lane, the CallKit surface, PushKit rings, and the facade the screens use.
 extension AppContainer {
-  /// How far back the cancelled rings in the push state still count, for a cancel that arrived while
-  /// the app was not running.
+  /// How far back the cancelled rings in the push state still count, for a cancel that arrived
+  /// while the app was not running.
   private static let cancelledRingLookbackMs: Int64 = 60_000
 
   /// The one use case that changes the privacy level: its lock serializes every change, so it is

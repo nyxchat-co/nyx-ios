@@ -144,7 +144,7 @@ struct GroupCallsService: GroupCallsFacade {
   }
 
   /// When this device left `callId` with someone still in it, or gave up an answer to its ring:
-  /// either way the call is joined and not doubled for `GroupCallManager.rejoinWindowMs`.
+  /// either way the call is joined and not doubled for `GroupCallLimits.rejoinWindowMs`.
   private func leftAt(_ callId: String) async -> Int64? {
     [await manager.leftAt(callId: callId), await answeredAt(callId)].compactMap { $0 }.max()
   }
@@ -307,10 +307,11 @@ struct GroupCallsService: GroupCallsFacade {
 /// first 15 s after the start, when the starter may not have connected yet. An unknown answer
 /// (offline, 404, refused, busy) keeps the strip and waits at least as long as the server asked,
 /// but only for 2 minutes past the start or the last answer that found someone; then the strip
-/// hides with no further peek. For `GroupCallManager.rejoinWindowMs` after this device left the call
+/// hides with no further peek. For `GroupCallLimits.rejoinWindowMs` after this device left the call
 /// with someone still in it, that leave counts as an answer that found someone, and an unknown
 /// answer keeps the strip; the room is peeked once 3 to 5 s after the leave, and an empty answer
-/// hides the strip even within the first 15 s. The end of the call takes the strip down whenever it comes, as the call stops being live.
+/// hides the strip even within the first 15 s. The end of the call takes the strip down whenever it
+/// comes, as the call stops being live.
 struct GroupCallStrip {
   enum Step: Equatable {
     case hide
@@ -320,9 +321,6 @@ struct GroupCallStrip {
 
   static let peekMinMs: Int64 = 4_000
   static let peekMaxMs: Int64 = 5_000
-  static let unansweredMs: Int64 = 120_000
-  static let graceMs: Int64 = 15_000
-
   static let afterLeavingMinMs: Int64 = 3_000
   static let afterLeavingMaxMs: Int64 = 5_000
   static let inCallPollMs: Int64 = 1_000
@@ -353,12 +351,12 @@ struct GroupCallStrip {
   static func joinsInstead(
     _ call: GroupCall, answer: GroupCallPeek, nowMs: Int64, leftAt: Int64? = nil
   ) -> Bool {
-    if let leftAt, nowMs - leftAt < GroupCallManager.rejoinWindowMs, answer.count == nil {
+    if let leftAt, nowMs - leftAt < GroupCallLimits.rejoinWindowMs, answer.count == nil {
       return true
     }
     let age = nowMs - call.startedAt
-    guard let count = answer.count else { return age < unansweredMs }
-    return count > 0 || age < graceMs
+    guard let count = answer.count else { return age < GroupCallLimits.stripUnansweredMs }
+    return count > 0 || age < GroupCallLimits.stripGraceMs
   }
 
   /// What the strip does after `answer`; it shows unless the step is `.hide`. `leftAt` is when this
@@ -366,14 +364,14 @@ struct GroupCallStrip {
   mutating func next(_ answer: GroupCallPeek, nowMs: Int64, periodMs: Int64, leftAt: Int64? = nil)
     -> Step
   {
-    let rejoinable = leftAt.map { nowMs - $0 < GroupCallManager.rejoinWindowMs } ?? false
+    let rejoinable = leftAt.map { nowMs - $0 < GroupCallLimits.rejoinWindowMs } ?? false
     if let leftAt, rejoinable { answeredAt = max(answeredAt, leftAt) }
     if let count = answer.count, count > 0 {
       answeredAt = nowMs
-    } else if answer.count == 0, rejoinable || nowMs - startedAt >= Self.graceMs {
+    } else if answer.count == 0, rejoinable || nowMs - startedAt >= GroupCallLimits.stripGraceMs {
       return .hide
     }
-    let left = Self.unansweredMs - (nowMs - answeredAt)
+    let left = GroupCallLimits.stripUnansweredMs - (nowMs - answeredAt)
     if left <= 0 { return .hide }
     let wait = max(periodMs, answer.retryAfterMs ?? 0)
     return wait >= left ? .hideAfter(ms: left) : .peekAgain(afterMs: wait)

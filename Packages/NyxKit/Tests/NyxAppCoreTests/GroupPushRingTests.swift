@@ -37,8 +37,8 @@ struct GroupPushRingTests {
       startedAt: now - 2_000, endedAt: endedAt, own: false)
   }
 
-  /// The start is there from `startAt` on the clock of the ring, never when nil. `stepMs` is how far
-  /// each reading moves that clock, and `lane` what the mediator's queue says at a time on it.
+  /// The start is there from `startAt` on the clock of the ring, never when nil. `stepMs` is how
+  /// far each reading moves that clock, and `lane` what the mediator's queue says at a time on it.
   /// `onWait` runs once, at the first look for the start, as a person acting on the call while the
   /// app waits for it. `second` is the generic ring of a push that comes after the first.
   private func ring(

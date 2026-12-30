@@ -68,7 +68,6 @@ public struct CallMachine: Sendable {
   /// The newest screen message of the peer: the mediator may deliver them out of order.
   private var remoteScreenSeq: Int64 = -1
   private var pendingLocalRev: Int64?
-  private var grant: IceServersGrant?
   private var minted: [String] = []
   private var mediaCreated = false
   private var held: Held?
@@ -77,7 +76,8 @@ public struct CallMachine: Sendable {
   private var answerOnPin = false
   /// The person answered and then entered the PIN.
   public private(set) var isAnsweredAtPin = false
-  /// The app was in front for the PIN of an answered ring, so the ring lasts as long as its caller's.
+  /// The app was in front for the PIN of an answered ring, so the ring lasts as
+  /// long as its caller's.
   private var wasInFrontForPin = false
   private var remoteSeqs: [Int64] = []
   private var remoteUfrag: String?
@@ -582,7 +582,7 @@ public struct CallMachine: Sendable {
       state.failure = .noGrant
       end(.failed, reason: .failed, send: nil, now, &fx)
     case (.ring, .offered):
-      end(.missed, reason: .timeout, send: .timeout, now, &fx, outcomeOverride: .missed)
+      end(.missed, reason: .timeout, send: .timeout, now, &fx)
     case (.connect, .connecting):
       end(.failed, reason: .failed, send: .failed, now, &fx)
     case (.ringDeadline, .pendingUnlock), (.ringDeadline, .unlocking), (.ringDeadline, .ringing):
@@ -618,7 +618,6 @@ public struct CallMachine: Sendable {
       refreshToken = nil
       refreshPending = false
       let old = minted
-      self.grant = grant
       minted.append(contentsOf: grant.usernames)
       fx.append(.updateTurnServers(grant))
       restartIce(&fx)
@@ -635,7 +634,6 @@ public struct CallMachine: Sendable {
     }
     grantToken = nil
     fx.append(.cancelTimer(.grant))
-    self.grant = grant
     minted.append(contentsOf: grant.usernames)
     fx.append(.startTimer(.turnRefresh, afterMs: grant.refreshAfterSeconds * 1_000))
     let op = mintOp()
@@ -854,9 +852,10 @@ public struct CallMachine: Sendable {
     }
   }
 
-  /// An offer queued at `queuedAtMs` was filed and will not ring, so the push that came for it rings
-  /// for nobody. The generic ring goes on for the pushes of other calls, and ends with the last one.
-  /// It is not remembered: a newer call can be queued by now, with its push still on its way.
+  /// An offer queued at `queuedAtMs` was filed and will not ring, so the push that came for it
+  /// rings for nobody. The generic ring goes on for the pushes of other calls, and ends with the
+  /// last one. It is not remembered: a newer call can be queued by now, with its push
+  /// still on its way.
   private mutating func closeWake(
     queuedAtMs: Int64, _ now: Int64, _ fx: inout [CallEffect]
   ) {
@@ -1247,14 +1246,13 @@ public struct CallMachine: Sendable {
   private mutating func end(
     _ outcome: CallOutcome, reason: EndReason?, send: EndReason?, _ now: Int64,
     _ fx: inout [CallEffect], notify: Bool = false,
-    fileRecord: Bool = true, remembers: Bool = true, outcomeOverride: CallOutcome? = nil
+    fileRecord: Bool = true, remembers: Bool = true
   ) {
     let callID = state.callID
     let peer = state.peer
     let connected = state.connectedAtMs
     let direction = state.direction
     let media = state.media
-    let finalOutcome = outcomeOverride ?? outcome
 
     if let send, let callID, let peer {
       fx.append(.send(token: mintToken(), peer: peer, signal: signal(callID, .end(send))))
@@ -1271,19 +1269,19 @@ public struct CallMachine: Sendable {
       store(
         .file(
           CallRecord(
-            callID: callID, peer: peer, direction: direction, media: media, outcome: finalOutcome,
+            callID: callID, peer: peer, direction: direction, media: media, outcome: outcome,
             connectedDurationMs: connected.map { max(0, now - $0) }, startedAtMs: startedAtMs)),
         &fx)
     }
     if remembers, !sessionUsable || callID == nil,
-      finalOutcome == .declined || finalOutcome == .missed
+      outcome == .declined || outcome == .missed
     {
-      remember(finalOutcome, atMs: now)
+      remember(outcome, atMs: now)
     }
-    if finalOutcome == .missed, notify { fx.append(.notifyMissed(media: media, peer: peer)) }
+    if outcome == .missed, notify { fx.append(.notifyMissed(media: media, peer: peer)) }
 
     state.phase = .ended
-    state.outcome = finalOutcome
+    state.outcome = outcome
     state.endReason = reason
     clearCallContext()
   }
@@ -1368,7 +1366,6 @@ public struct CallMachine: Sendable {
     remoteRev = 0
     remoteScreenSeq = -1
     pendingLocalRev = nil
-    grant = nil
     minted = []
     mediaCreated = false
     remoteSeqs = []

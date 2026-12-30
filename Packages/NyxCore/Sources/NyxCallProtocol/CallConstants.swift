@@ -62,7 +62,8 @@ public enum CallConstants {
   /// The local ring deadline of a push-woken ring without a network time: 40 s after receipt.
   public static let ringDeadlineWithoutNetworkTimeMs: Int64 = 40_000
 
-  /// The local ring deadline of a push-woken ring with one: `max(10 s, 50 s - clamp(age, 0, 40 s))`.
+  /// The local ring deadline of a push-woken
+  /// ring with one: `max(10 s, 50 s - clamp(age, 0, 40 s))`.
   public static let ringDeadlineBaseMs: Int64 = 50_000
   public static let ringDeadlineMinMs: Int64 = 10_000
   public static let ringDeadlineMaxPushAgeMs: Int64 = 40_000
@@ -78,8 +79,8 @@ public enum CallConstants {
   /// later when the offer is not ACKed, and APNs never keeps one for later.
   public static let latePushMs: Int64 = 8_000
 
-  /// How much later than it did a call can seem to have been queued: its offer's own way here, which
-  /// takes seconds over Tor.
+  /// How much later than it did a call can seem to have been queued: its offer's own way here,
+  /// which takes seconds over Tor.
   public static let queuedAtErrorMs: Int64 = 5_000
 
   /// The last this many `seq` values of a call are remembered for deduplication.

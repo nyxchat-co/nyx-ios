@@ -41,10 +41,10 @@ public enum GroupCallJoinResult: Sendable, Equatable {
 /// is a mailbox). The join is an HTTP request that carries a room, a join token and a random
 /// participant id and nothing else, so the mediator learns of no account that joins.
 ///
-/// Over Tor a request goes to the onion host that answered last, and after every second failure in a
-/// row to a spare, which may not be up. After a failed join or patient peek the room goes on under an
-/// isolation key of its own again: Arti keeps a circuit it does not know to be dead for the next
-/// request with the same key. After `keysPerRoom` keys the first one comes round again.
+/// Over Tor a request goes to the onion host that answered last, and after every second failure in
+/// a row to a spare, which may not be up. After a failed join or patient peek the room goes on
+/// under an isolation key of its own again: Arti keeps a circuit it does not know to be dead for
+/// the next request with the same key. After `keysPerRoom` keys the first one comes round again.
 public final class GroupCallGate: Sendable {
   private let client: MediatorControlClient
   private let mailboxControl: (any WhistleControl)?
@@ -89,7 +89,8 @@ public final class GroupCallGate: Sendable {
     funding: (any PayFunding)? = nil, isPayEnforced: @escaping @Sendable () -> Bool = { true },
     clearnet: any GroupCallJoinRoute, onion: any GroupCallJoinRoute,
     newID: @escaping @Sendable () -> String = WireLimits.newID,
-    peekBudget: Duration = .seconds(3), joinBudget: Duration = .seconds(10)
+    peekBudget: Duration = .milliseconds(GroupCallLimits.peekRequestMs),
+    joinBudget: Duration = .milliseconds(GroupCallLimits.joinRequestMs)
   ) {
     self.client = client
     self.mailboxControl = mailboxControl
@@ -236,8 +237,8 @@ public final class GroupCallGate: Sendable {
     return reply
   }
 
-  /// How many places after the host that answered last the request after `failed` others goes: none,
-  /// but for each third one.
+  /// How many places after the host that answered last the request after `failed` others goes:
+  /// none, but for each third one.
   private static func spare(after failed: Int, of hosts: Int) -> Int {
     guard hosts > 1, failed % 3 == 2 else { return 0 }
     return 1 + failed / 3 % (hosts - 1)
@@ -339,9 +340,10 @@ public final class GroupCallGate: Sendable {
   }
 }
 
-/// What a peek of a room found: how many are in it (0 for a room that is empty or gone), or nil when
-/// that is unknown, and how long the server asked to wait before the next one. `notFound` marks the
-/// unknown one of a room the mediator has no record of, which a gone room and a lost record share.
+/// What a peek of a room found: how many are in it (0 for a room that is empty or gone), or nil
+/// when that is unknown, and how long the server asked to wait before the next one. `notFound`
+/// marks the unknown one of a room the mediator has no record of, which a gone room and
+/// a lost record share.
 public struct GroupCallPeek: Sendable, Equatable {
   public let count: Int?
   public let retryAfterMs: Int64?

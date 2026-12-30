@@ -14,10 +14,9 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
   /// The key and its `n` our row holds after the reconcile.
   public let key: Data
   public let n: Int64
-  /// A new key was made: our row is written, every other row's `sent_n` cleared.
+  /// A new key was made: our row is written, every other row's `sent_n` cleared, and the DID is
+  /// advertised again, as its verifier changed.
   public let renewed: Bool
-  /// The DID's verifier changed, so it is advertised again.
-  public let advertise: Bool
   /// The rows to delete.
   public let delete: [String]
   /// The recipients to queue the frame to, whose `sent_n` becomes `n`.
@@ -48,6 +47,6 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
       members <= GroupCallLimits.ringMaxMembers
       ? recipients.filter { renewed || (sent[$0] ?? nil) != n } : []
     return GroupRingKeyPlan(
-      key: key ?? Data(), n: n, renewed: renewed, advertise: renewed, delete: gone, queue: queue)
+      key: key ?? Data(), n: n, renewed: renewed, delete: gone, queue: queue)
   }
 }

@@ -55,7 +55,8 @@ public actor CallController {
   /// The DID of ours each TURN username was granted on, so a release goes on the socket of the
   /// call that asked, whatever call runs now.
   private var grantOwner: [String: String] = [:]
-  /// Whether a DID of ours is a mailbox, whose calls show the person's IP address to the call server.
+  /// Whether a DID of ours is a mailbox, whose calls show the person's IP address
+  /// to the call server.
   private let isMailboxLookup: @Sendable (String) async throws -> Bool
   /// Whether `did` is a mailbox. A registry that cannot tell counts as a mailbox: the person is
   /// warned, and nothing is requested before they accept.
@@ -164,8 +165,8 @@ public actor CallController {
   }
 
   /// A call a process death interrupted, which we placed or which had connected, is over for the
-  /// peer too: `end{failed}` goes out, and the row, left `IN_PROGRESS`, is filed as failed, or as answered when the call had connected. One that cannot be sent waits for the next
-  /// connection.
+  /// peer too: `end{failed}` goes out, and the row, left `IN_PROGRESS`, is filed as failed, or as
+  /// answered when the call had connected. One that cannot be sent waits for the next connection.
   public func endInterruptedCalls() async {
     guard !recovering, let entries = try? await store.inProgress(), !entries.isEmpty else { return }
     recovering = true
@@ -533,8 +534,8 @@ public actor CallController {
   }
 
   /// A push-woken ring `id`, reported to the system as `uuid` before it reached the controller, as
-  /// PushKit demands: the deadline comes from the push's age (`CallRingDeadline`). The report and the
-  /// ring go through the gate as one, so the end of an earlier call never takes `uuid` with it.
+  /// PushKit demands: the deadline comes from the push's age (`CallRingDeadline`). The report and
+  /// the ring go through the gate as one, so the end of an earlier call never takes `uuid` with it.
   ///
   /// - Returns: false when the push rings nothing here, since a call is already in progress or the
   ///   push's own call came over the socket: the report belongs to no call, and the caller ends it.
@@ -611,7 +612,8 @@ public actor CallController {
     return ring
   }
 
-  /// Whether the person declined the generic ring that a group call's ring, `ageMs` old, belongs to.
+  /// Whether the person declined the generic ring that a group call's ring,
+  /// `ageMs` old, belongs to.
   public func hasDeclined(ageMs: Int64) -> Bool {
     machine.isDeclined(ageMs: ageMs, now: clock.nowMs())
   }
@@ -986,8 +988,8 @@ public actor CallController {
     }
   }
 
-  /// Relays `signal` for the lane. One that waits for a connection waits no longer than its call, so
-  /// the `end` behind it goes out at once.
+  /// Relays `signal` for the lane. One that waits for a connection waits no longer than its call,
+  /// so the `end` behind it goes out at once.
   private func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
     guard signal.waitsForConnection else { return await signaling.relay(signal, to: peer) }
     guard machine.state.isNonTerminal, machine.state.callID == signal.callId else {

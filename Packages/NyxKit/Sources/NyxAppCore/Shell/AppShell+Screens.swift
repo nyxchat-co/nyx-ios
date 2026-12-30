@@ -121,28 +121,20 @@ extension AppShell {
   }
 
   func logInViewModel(_ entry: BackStackEntry) -> LogInViewModel {
-    screen(entry) {
-      LogInViewModel(
-        getLockScreenProfileUseCase: GetLockScreenProfileUseCase(
-          userRepository: app.userRepository),
-        validatePinUseCase: ValidatePinUseCase(securityRepository: app.securityRepository),
-        getPinAttemptInfoUseCase: GetPinAttemptInfoUseCase(
-          securityRepository: app.securityRepository),
-        clearExpiredLockoutUseCase: ClearExpiredLockoutUseCase(
-          securityRepository: app.securityRepository),
-        setBiometricsEnabledUseCase: SetBiometricsEnabledUseCase(
-          securityRepository: app.securityRepository),
-        biometricVault: app.biometricVault,
-        authStateManager: app.authenticationStateManager,
-        recoverInterruptedRestore: app.recoverInterruptedRestore,
-        repairSetupFlag: RepairSetupFlagUseCase(userRepository: app.userRepository),
-        globalErrorHandler: app.errorHandler)
-    }
+    screen(entry) { makeLogInViewModel() }
   }
 
   /// The login view model of the call's PIN step: the same checks as the lock screen, over the
   /// call screen instead of in place of it.
   func callPinViewModel() -> LogInViewModel {
+    makeLogInViewModel(onUnlocked: { [app] in
+      app.navigationHandler.send(ScreenNavigation.loginSucceeded)
+    })
+  }
+
+  private func makeLogInViewModel(
+    onUnlocked: @escaping @MainActor () -> Void = {}
+  ) -> LogInViewModel {
     LogInViewModel(
       getLockScreenProfileUseCase: GetLockScreenProfileUseCase(userRepository: app.userRepository),
       validatePinUseCase: ValidatePinUseCase(securityRepository: app.securityRepository),
@@ -157,7 +149,7 @@ extension AppShell {
       recoverInterruptedRestore: app.recoverInterruptedRestore,
       repairSetupFlag: RepairSetupFlagUseCase(userRepository: app.userRepository),
       globalErrorHandler: app.errorHandler,
-      onUnlocked: { [app] in app.navigationHandler.send(ScreenNavigation.loginSucceeded) })
+      onUnlocked: onUnlocked)
   }
 
   func changePinViewModel(_ entry: BackStackEntry) -> ChangePinViewModel {

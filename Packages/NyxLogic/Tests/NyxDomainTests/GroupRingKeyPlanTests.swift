@@ -63,7 +63,6 @@ struct GroupRingKeyPlanTests {
       members: row.members, now: Self.now, newKey: { Self.new })
     #expect(plan.n == row.n)
     #expect(plan.renewed == row.renewed)
-    #expect(plan.advertise == row.renewed)
     #expect(plan.key == (row.renewed ? Self.new : Self.old))
     #expect(plan.delete == row.delete)
     #expect(plan.queue == row.queue)

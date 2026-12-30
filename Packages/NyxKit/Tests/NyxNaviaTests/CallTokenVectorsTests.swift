@@ -11,8 +11,8 @@ import Testing
 @testable import NyxNavia
 
 /// The known-answer file of the call ring token (`call_token_kat.json`, the file navia's own tests
-/// replay), through `NaviaManager` over the real bindings: each side holds only the X25519 secret of
-/// its own DID, and the tokens and verifiers it derives are the ones the file records.
+/// replay), through `NaviaManager` over the real bindings: each side holds only the X25519 secret
+/// of its own DID, and the tokens and verifiers it derives are the ones the file records.
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct CallTokenVectorsTests {
   private struct Party: Decodable {

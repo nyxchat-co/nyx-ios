@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// The one shape of everything a participant puts on the SFU's data channel (`docs/protocols/group-calls.md`,
-/// "Data channel"): `nonce(12) || AES-256-GCM(dc_key, nonce, aad, block)`, always `size` bytes.
-/// `block` is `u16be(len) || body || zeros`. A cover packet has an empty body, so the SFU cannot tell
-/// a key message from padding, nor which pairs have a session.
+/// The one shape of everything a participant puts on the SFU's data channel
+/// (`docs/protocols/group-calls.md`, "Data channel"):
+/// `nonce(12) || AES-256-GCM(dc_key, nonce, aad, block)`, always `size` bytes. `block` is
+/// `u16be(len) || body || zeros`. A cover packet has an empty body, so the SFU cannot tell a key
+/// message from padding, nor which pairs have a session.
 ///
 /// The AAD is the `dc_key` info string followed by the sender's and the recipient's pid, so a
 /// packet replayed to another recipient or under another sender's name does not open.

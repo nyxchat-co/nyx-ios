@@ -10,7 +10,8 @@ enum GroupCallRequest: Equatable {
 }
 
 /// What a group chat's menu offers for calls: nothing, or the voice and video entries, which join
-/// the call that is on instead of starting one, so a group never gets a second call while one is on.
+/// the call that is on instead of starting one, so a group never gets a second call
+/// while one is on.
 enum GroupCallHeader: Equatable {
   case hidden
   case call

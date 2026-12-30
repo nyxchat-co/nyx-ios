@@ -2,8 +2,8 @@ import Testing
 
 @testable import NyxDomain
 
-/// A call that is live goes on after either end moved the chat to a new DID: its signals are matched
-/// on the DIDs the call started with.
+/// A call that is live goes on after either end moved the chat to a new DID: its signals are
+/// matched on the DIDs the call started with.
 struct CallStateLiveCallTests {
   private static let peer = CallPeer(
     conversationID: "chat-1", ourDid: "did:peer:2.EzOurs", peerDid: "did:peer:2.EzTheirs",

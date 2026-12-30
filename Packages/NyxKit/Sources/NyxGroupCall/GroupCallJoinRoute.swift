@@ -29,8 +29,8 @@ public struct GroupCallJoinReply: Sendable, Equatable {
 /// over Tor. The request carries no account, no DID and no session, so it is never sent on an
 /// authenticated socket.
 ///
-/// `isolation` names the circuit on a route that has circuits: requests about one room go on it, and
-/// nothing else does.
+/// `isolation` names the circuit on a route that has circuits: requests about one room go on it,
+/// and nothing else does.
 public protocol GroupCallJoinRoute: Sendable {
   /// How many hosts the mediator has on this route.
   var hosts: Int { get }
