@@ -11,20 +11,25 @@ public protocol DeviceIntegrityRepository: Sendable {
 
   /// Runs jailbreak detection and the app integrity checks off the caller's thread and publishes
   /// the result through `observeDeviceIntegrity()` before returning. A call within the check
-  /// interval of the previous check returns without checking again. Safe to call from the main
-  /// actor.
+  /// interval of a check that found nothing returns without checking again. Safe to call from the
+  /// main actor.
   func checkDeviceIntegrity() async throws
 
   /// Whether the security policy lets the user keep using the app with the latest findings.
   ///
   /// Debug builds always allow it. Release builds allow `ThreatLevel.none` and `ThreatLevel.low`,
-  /// allow `ThreatLevel.medium` once the user has acknowledged the risk (`acknowledgeRisk()`), and
-  /// withhold it for `ThreatLevel.high` and `ThreatLevel.critical`.
+  /// allow `ThreatLevel.medium` once the user has acknowledged every one of its findings
+  /// (`acknowledgeRisk(_:)`), and withhold it for `ThreatLevel.high` and `ThreatLevel.critical`.
   func isAppUsageAllowed() -> Bool
 
-  /// Records that the user accepted the risk of running on this device. The acknowledgement is
-  /// persisted, outlives the process and covers every later medium-level finding.
+  /// The findings the user has accepted, in this run or, for those that are stored, an earlier
+  /// one. A store that cannot be read gives none of an earlier run.
+  func acknowledgedFindings() -> Set<DeviceIntegrity.Finding>
+
+  /// Records that the user accepted the risk of `finding`, and of that finding alone. The
+  /// acknowledgement outlives the process, but for a tool inside the app or a debugger, which the
+  /// next start asks about again.
   ///
   /// - Throws: when the acknowledgement cannot be stored; the caller keeps the warning up then.
-  func acknowledgeRisk() throws
+  func acknowledgeRisk(_ finding: DeviceIntegrity.Finding) throws
 }

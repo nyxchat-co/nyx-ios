@@ -33,19 +33,24 @@ public final class Localizer: Observable, Sendable {
   // UserDefaults is thread-safe.
   private nonisolated(unsafe) let defaults: UserDefaults
   private let systemLanguages: @Sendable () -> [String]
+  /// The phone's locale, for its clock and week.
+  private let phoneLocale: @Sendable () -> Locale
   /// Each language's `.lproj` in the bundle.
   private let tables: [AppLanguage: Bundle]
   private let registrar = ObservationRegistrar()
 
   /// A localizer that keeps the picked language in `defaults` and reads the strings from
-  /// `bundle`; `systemLanguages` gives the system's preferred languages, most preferred first.
+  /// `bundle`; `systemLanguages` gives the system's preferred languages, most preferred first,
+  /// and `phoneLocale` the system's locale.
   init(
     defaults: UserDefaults,
     bundle: Bundle = .module,
-    systemLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
+    systemLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
+    phoneLocale: @escaping @Sendable () -> Locale = { .current }
   ) {
     self.defaults = defaults
     self.systemLanguages = systemLanguages
+    self.phoneLocale = phoneLocale
     var tables: [AppLanguage: Bundle] = [:]
     for language in AppLanguage.allCases {
       if let url = bundle.url(forResource: language.rawValue, withExtension: "lproj"),
@@ -77,9 +82,18 @@ public final class Localizer: Observable, Sendable {
   /// The language the app shows its text in.
   public var language: AppLanguage { preferredLanguage ?? systemLanguage }
 
-  /// The locale of `language`, for formatting dates and numbers in SwiftUI with
-  /// `.environment(\.locale, …)`.
-  public var locale: Locale { language.locale }
+  /// The locale dates and numbers are formatted in: `language` with the phone's 12 or 24 hour
+  /// clock and first day of the week. The phone's region stays out of it, since it would turn the
+  /// order of a date into another language's, and the calendar is the language's own.
+  public var locale: Locale {
+    let language = language.locale
+    let phone = phoneLocale()
+    var components = Locale.Components(identifier: language.identifier)
+    components.hourCycle = phone.hourCycle
+    components.firstDayOfWeek = phone.firstDayOfWeek
+    components.calendar = language.calendar.identifier
+    return Locale(components: components)
+  }
 
   /// The best match of the system's preferred languages, or English when none matches.
   public var systemLanguage: AppLanguage {
@@ -87,7 +101,11 @@ public final class Localizer: Observable, Sendable {
     let candidates = [AppLanguage.english] + AppLanguage.allCases.filter { $0 != .english }
     let match = Bundle.preferredLocalizations(
       from: candidates.map(\.rawValue),
-      forPreferences: systemLanguages()
+      // Serbian is Latin alone here, and a Serbian in Cyrillic would match nothing
+      forPreferences: systemLanguages().map {
+        Locale.Language(identifier: $0).languageCode == .serbian
+          ? AppLanguage.serbian.rawValue : $0
+      }
     )
     return match.first.flatMap(AppLanguage.init(rawValue:)) ?? .english
   }

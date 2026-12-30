@@ -29,6 +29,18 @@ struct AppIntegrityCheckerTests {
       ])
   }
 
+  @Test("reports each check as its own finding")
+  func findings() {
+    let checks = checker(FakeAppIntegrityProbe()).checkIntegrity().checks
+
+    #expect(
+      Dictionary(uniqueKeysWithValues: checks.map { ($0.name, $0.finding) }) == [
+        "Bundle Identifier": .appChanged, "App Installer": .unknownSource,
+        "Debuggable Flag": .testBuild, "Hooking Frameworks": .injectedTool,
+        "Simulator Detection": .emulator, "Debugger Detection": .debugger,
+      ])
+  }
+
   @Test("has neither a signature check nor a file-name check, which no release build can pass")
   func noSignatureNorFileNameCheck() {
     // The OS enforces the signature, and a file-name heuristic flags innocent names ("dispatch"),
@@ -71,7 +83,8 @@ struct AppIntegrityCheckerTests {
       #expect(
         check("Bundle Identifier", in: result)
           == .init(
-            name: "Bundle Identifier", passed: false, details: "Current: com.example.repackaged"))
+            name: "Bundle Identifier", passed: false, details: "Current: com.example.repackaged",
+            finding: .appChanged))
       #expect(result.riskLevel == .low)
     }
     #expect(
@@ -101,7 +114,9 @@ struct AppIntegrityCheckerTests {
 
     #expect(
       check("App Installer", in: release)
-        == .init(name: "App Installer", passed: passes, details: "Installer: \(installer)"))
+        == .init(
+          name: "App Installer", passed: passes, details: "Installer: \(installer)",
+          finding: .unknownSource))
     #expect(check("App Installer", in: debug)?.passed == true)
   }
 
@@ -137,7 +152,8 @@ struct AppIntegrityCheckerTests {
       check("Hooking Frameworks", in: result)
         == .init(
           name: "Hooking Frameworks", passed: false,
-          details: "Detected: FridaGadget.dylib, libcycript.dylib, libSubstitute.dylib"))
+          details: "Detected: FridaGadget.dylib, libcycript.dylib, libSubstitute.dylib",
+          finding: .injectedTool))
     #expect(result.riskLevel == .medium)
   }
 

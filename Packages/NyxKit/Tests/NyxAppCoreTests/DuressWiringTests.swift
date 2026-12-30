@@ -112,9 +112,11 @@ struct DuressWiringTests {
       stores: [], marker: FileInstallMarker(url: root.appending(path: InstallReset.markerFileName)),
       containerStores: FileContainerStores(root: root), setupFlag: { false })
     try reset.resetIfNewInstall()
+    try container.securityPreferences.acknowledge(.debugger)
 
     try await container.makeDeviceWipe(installReset: reset).wipe()
 
+    #expect(!container.securityPreferences.acknowledgedFindings().contains(.debugger))
     #expect(leftovers.filter { FileManager.default.fileExists(atPath: $0.path) } == [])
     #expect(mirror.current() != true)
     #expect(try !reset.resetIfNewInstall())

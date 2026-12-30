@@ -29,7 +29,8 @@ struct DeviceIntegrityRepositoryImplTests {
       threatLevel: .critical,
       lastCheckTime: 1_234,
       rootDetails: ["Jailbreak Files", "Jailbreak Bootstrap"],
-      integrityDetails: ["App Signature"]
+      integrityDetails: ["App Signature"],
+      findings: [.rooted]
     )
 
     let integrity = DeviceIntegrityRepositoryImpl.integrity(of: state)
@@ -42,7 +43,8 @@ struct DeviceIntegrityRepositoryImplTests {
           isCompromised: true,
           threatLevel: .critical,
           rootDetails: ["Jailbreak Files", "Jailbreak Bootstrap"],
-          integrityDetails: ["App Signature"]
+          integrityDetails: ["App Signature"],
+          findings: [.rooted]
         ))
   }
 
@@ -90,7 +92,7 @@ struct DeviceIntegrityRepositoryImplTests {
 
     // Then - skipped, as the check interval has not passed, and no acknowledgement written
     #expect(probe.calls == calls)
-    #expect(try !SecurityPreferences(keychain: keychain).hasUserAcknowledgedRisk())
+    #expect(SecurityPreferences(keychain: keychain).acknowledgedFindings().isEmpty)
   }
 
   @Test("runs the security checks off the caller's actor, never on the main one")
@@ -117,20 +119,21 @@ struct DeviceIntegrityRepositoryImplTests {
 
     // When / Then
     #expect(!repository.isAppUsageAllowed())
-    try repository.acknowledgeRisk()
+    try repository.acknowledgeRisk(.rooted)
     #expect(repository.isAppUsageAllowed())
   }
 
-  @Test("stores the risk acknowledgement in the security preferences")
+  @Test("stores and reads the acknowledgements in the security preferences")
   func storesAcknowledgement() throws {
     // Given
     let (manager, repository, probe) = make()
 
     // When
-    try repository.acknowledgeRisk()
+    try repository.acknowledgeRisk(.testBuild)
 
     // Then - and runs no check
-    #expect(try SecurityPreferences(keychain: keychain).hasUserAcknowledgedRisk())
+    #expect(repository.acknowledgedFindings() == [.testBuild])
+    #expect(SecurityPreferences(keychain: keychain).acknowledgedFindings() == [.testBuild])
     #expect(probe.calls == 0)
     #expect(manager.securityState == SecurityManager.SecurityState())
   }
@@ -142,7 +145,7 @@ struct DeviceIntegrityRepositoryImplTests {
     keychain.fail(with: errSecInteractionNotAllowed)
     let (_, repository, _) = make()
 
-    #expect(throws: KeychainError.self) { try repository.acknowledgeRisk() }
+    #expect(throws: KeychainError.self) { try repository.acknowledgeRisk(.rooted) }
   }
 
   // MARK: Helpers

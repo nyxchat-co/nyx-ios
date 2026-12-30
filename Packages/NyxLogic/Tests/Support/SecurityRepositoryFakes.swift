@@ -184,12 +184,13 @@ public final class FakeDeviceIntegrityRepository: DeviceIntegrityRepository {
     case observeDeviceIntegrity
     case checkDeviceIntegrity
     case isAppUsageAllowed
-    case acknowledgeRisk
+    case acknowledgeRisk(DeviceIntegrity.Finding)
   }
 
   private struct State: Sendable {
     var calls: [Call] = []
     var usageAllowed: [Bool] = [true]
+    var acknowledged: Set<DeviceIntegrity.Finding> = []
     var failure: (any Error)?
   }
 
@@ -219,7 +220,7 @@ public final class FakeDeviceIntegrityRepository: DeviceIntegrityRepository {
     state.withLock { $0.usageAllowed = answers }
   }
 
-  /// What `checkDeviceIntegrity()` and `acknowledgeRisk()` throw; nil to let them succeed.
+  /// What `checkDeviceIntegrity()` and `acknowledgeRisk(_:)` throw; nil to let them succeed.
   public func setFailure(_ error: (any Error)?) {
     state.withLock { $0.failure = error }
   }
@@ -241,8 +242,14 @@ public final class FakeDeviceIntegrityRepository: DeviceIntegrityRepository {
     }
   }
 
-  public func acknowledgeRisk() throws {
-    try call(.acknowledgeRisk)
+  /// The findings `acknowledgeRisk(_:)` stored.
+  public func acknowledgedFindings() -> Set<DeviceIntegrity.Finding> {
+    state.withLock { $0.acknowledged }
+  }
+
+  public func acknowledgeRisk(_ finding: DeviceIntegrity.Finding) throws {
+    try call(.acknowledgeRisk(finding))
+    state.withLock { _ = $0.acknowledged.insert(finding) }
   }
 
   private func call(_ call: Call) throws {

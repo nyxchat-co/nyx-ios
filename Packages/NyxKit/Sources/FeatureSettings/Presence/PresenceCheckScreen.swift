@@ -120,10 +120,10 @@ enum PresenceCopy {
     .presenceLimitRunning, .presenceLimitClock, .presenceLimitPin, .presenceLimitBackups,
   ]
 
-  /// The deadline in the phone's own date and time format.
-  static func deadline(_ wallMs: Int64) -> String {
+  /// The deadline as `locale` writes a date and a time.
+  static func deadline(_ wallMs: Int64, locale: Locale = L10n.locale) -> String {
     Date(timeIntervalSince1970: Double(wallMs) / 1_000)
-      .formatted(date: .abbreviated, time: .shortened)
+      .formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
   }
 }
 

@@ -89,7 +89,7 @@ enum ChatStatusBannerContent: Hashable, Sendable {
   var message: String {
     guard case .whistleBusy(let retryAt) = self else { return L10n.string(messageKey) }
     let time = Date(timeIntervalSince1970: Double(retryAt) / 1_000)
-      .formatted(date: .omitted, time: .shortened)
+      .formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale))
     return L10n.string(messageKey, time)
   }
 

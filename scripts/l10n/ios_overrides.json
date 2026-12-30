@@ -233,6 +233,24 @@
       "zh-Hans": "有人修改了这个应用。请将其删除，并从 App Store 重新安装 Nyx。"
     }
   },
+  "security_msg_emulator": {
+    "comment": "iOS wording: what an iPhone app runs on off a device is a simulator, not an emulator.",
+    "text": {
+      "ar": "يمكن للحاسوب الذي يشغّله قراءة رسائلك. استخدم Nyx على هاتف حقيقي.",
+      "de": "Der Computer, auf dem er läuft, kann deine Nachrichten lesen. Benutze Nyx auf einem echten Handy.",
+      "en": "The computer that runs it can read your messages. Use Nyx on a real phone.",
+      "es": "El ordenador que lo ejecuta puede leer tus mensajes. Usa Nyx en un teléfono real.",
+      "fa": "رایانه‌ای که آن را اجرا می‌کند می‌تواند پیام‌های شما را بخواند. از Nyx روی گوشی واقعی استفاده کنید.",
+      "fr": "L'ordinateur qui l'exécute peut lire vos messages. Utilisez Nyx sur un vrai téléphone.",
+      "it": "Il computer che lo esegue può leggere i tuoi messaggi. Usa Nyx su un telefono vero.",
+      "ja": "それを実行しているコンピューターは、メッセージを読むことができます。Nyxは実際のスマートフォンで使ってください。",
+      "ko": "시뮬레이터를 실행하는 컴퓨터가 메시지를 읽을 수 있습니다. 실제 휴대폰에서 Nyx를 사용하세요.",
+      "pt": "O computador que o executa pode ler as suas mensagens. Use o Nyx num telemóvel verdadeiro.",
+      "ru": "Компьютер, на котором он запущен, может читать ваши сообщения. Используйте Nyx на настоящем телефоне.",
+      "sr-Latn": "Računar na kome radi može da čita poruke. Koristite Nyx na pravom telefonu.",
+      "zh-Hans": "运行它的电脑可以读取您的消息。请在真实的手机上使用 Nyx。"
+    }
+  },
   "security_msg_phone_blocked": {
     "comment": "iOS wording: an iPhone is jailbroken, not rooted.",
     "text": {
@@ -254,19 +272,73 @@
   "security_msg_phone_rooted": {
     "comment": "iOS wording: an iPhone is jailbroken, not rooted.",
     "text": {
-      "ar": "يبدو أن الهاتف مكسور الحماية (جيلبريك)، لذا قد تقرأ تطبيقات أخرى رسائلك في Nyx.",
-      "de": "Es sieht gejailbreakt aus, daher könnten andere Apps deine Nachrichten in Nyx lesen.",
-      "en": "It looks jailbroken, so other apps could read your messages in Nyx.",
-      "es": "Parece tener jailbreak, así que otras apps podrían leer tus mensajes en Nyx.",
-      "fa": "به نظر می‌رسد جیلبریک شده است، پس برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند.",
-      "fr": "Il semble jailbreaké, donc d'autres applis pourraient lire vos messages dans Nyx.",
-      "it": "Sembra avere il jailbreak, quindi altre app potrebbero leggere i tuoi messaggi in Nyx.",
-      "ja": "脱獄されているようです。他のアプリがNyx内のメッセージを読める可能性があります。",
-      "ko": "탈옥된 것으로 보여서, 다른 앱이 Nyx의 메시지를 읽을 수 있습니다.",
-      "pt": "Parece ter jailbreak, por isso outras apps podem ler as suas mensagens no Nyx.",
-      "ru": "Похоже, на нём сделан джейлбрейк, поэтому другие приложения могут читать ваши сообщения в Nyx.",
-      "sr-Latn": "Izgleda da je jailbreak-ovan, pa druge aplikacije mogu da čitaju poruke u aplikaciji Nyx.",
-      "zh-Hans": "它似乎已越狱，其他应用可能会读取您在 Nyx 中的消息。"
+      "ar": "على هاتف مكسور الحماية (جيلبريك)، قد تقرأ تطبيقات أخرى رسائلك في Nyx.",
+      "de": "Auf einem gejailbreakten Handy könnten andere Apps deine Nachrichten in Nyx lesen.",
+      "en": "On a jailbroken phone, other apps could read your messages in Nyx.",
+      "es": "En un teléfono con jailbreak, otras apps podrían leer tus mensajes en Nyx.",
+      "fa": "روی گوشی جیلبریک‌شده، برنامه‌های دیگر می‌توانند پیام‌های شما را در Nyx بخوانند.",
+      "fr": "Sur un téléphone jailbreaké, d'autres applis pourraient lire vos messages dans Nyx.",
+      "it": "Su un telefono con il jailbreak, altre app potrebbero leggere i tuoi messaggi in Nyx.",
+      "ja": "脱獄されたスマートフォンでは、他のアプリがNyx内のメッセージを読める可能性があります。",
+      "ko": "탈옥된 휴대폰에서는 다른 앱이 Nyx의 메시지를 읽을 수 있습니다.",
+      "pt": "Num telemóvel com jailbreak, outras apps podem ler as suas mensagens no Nyx.",
+      "ru": "На телефоне с джейлбрейком другие приложения могут читать ваши сообщения в Nyx.",
+      "sr-Latn": "Na jailbreak-ovanom telefonu druge aplikacije mogu da čitaju poruke u aplikaciji Nyx.",
+      "zh-Hans": "在已越狱的手机上，其他应用可能会读取您在 Nyx 中的消息。"
+    }
+  },
+  "security_msg_test_build": {
+    "comment": "iOS wording: Nyx is installed from the App Store, not from nyxchat.co.",
+    "text": {
+      "ar": "يمكن لبرامج أخرى الاطلاع على ما بداخلها وقراءة رسائلك. إذا لم تكن قد بنيتها بنفسك، فاحذفها وثبّت Nyx من App Store.",
+      "de": "Andere Programme können in sie hineinschauen und deine Nachrichten lesen. Wenn du sie nicht selbst gebaut hast, lösche sie und installiere Nyx aus dem App Store.",
+      "en": "Other programs can look inside it and read your messages. If you didn't build it yourself, delete it and install Nyx from the App Store.",
+      "es": "Otros programas pueden mirar en su interior y leer tus mensajes. Si no la compilaste tú, bórrala e instala Nyx desde la App Store.",
+      "fa": "برنامه‌های دیگر می‌توانند درون آن را ببینند و پیام‌های شما را بخوانند. اگر خودتان آن را نساخته‌اید، آن را پاک کنید و Nyx را از App Store نصب کنید.",
+      "fr": "D'autres programmes peuvent regarder à l'intérieur et lire vos messages. Si vous ne l'avez pas compilée vous-même, supprimez-la et installez Nyx depuis l'App Store.",
+      "it": "Altri programmi possono guardarci dentro e leggere i tuoi messaggi. Se non l'hai compilata tu, eliminala e installa Nyx dall'App Store.",
+      "ja": "他のプログラムがその内部をのぞき、メッセージを読むことができます。ご自身でビルドしたものでない場合は、削除して、App StoreからNyxをインストールしてください。",
+      "ko": "다른 프로그램이 그 내부를 들여다보고 메시지를 읽을 수 있습니다. 직접 빌드한 것이 아니라면 삭제하고 App Store에서 Nyx를 설치하세요.",
+      "pt": "Outros programas podem ver o seu interior e ler as suas mensagens. Se não foi você que a compilou, apague-a e instale o Nyx a partir da App Store.",
+      "ru": "Другие программы могут заглядывать внутрь неё и читать ваши сообщения. Если вы не собирали её сами, удалите её и установите Nyx из App Store.",
+      "sr-Latn": "Drugi programi mogu da gledaju unutar nje i čitaju poruke. Ako je niste sami napravili, obrišite je i instalirajte Nyx iz App Store-a.",
+      "zh-Hans": "其他程序可以查看它的内部并读取您的消息。如果它不是您自己构建的，请将其删除，并从 App Store 安装 Nyx。"
+    }
+  },
+  "security_title_emulator": {
+    "comment": "iOS wording: what an iPhone app runs on off a device is a simulator, not an emulator.",
+    "text": {
+      "ar": "Nyx يعمل على محاكٍ",
+      "de": "Nyx läuft auf einem Simulator",
+      "en": "Nyx is running on a simulator",
+      "es": "Nyx se está ejecutando en un simulador",
+      "fa": "Nyx روی شبیه‌ساز اجرا می‌شود",
+      "fr": "Nyx fonctionne sur un simulateur",
+      "it": "Nyx è in esecuzione su un simulatore",
+      "ja": "Nyxはシミュレーター上で動いています",
+      "ko": "Nyx가 시뮬레이터에서 실행 중입니다",
+      "pt": "O Nyx está a correr num simulador",
+      "ru": "Nyx запущен на симуляторе",
+      "sr-Latn": "Nyx radi na simulatoru",
+      "zh-Hans": "Nyx 正在模拟器上运行"
+    }
+  },
+  "security_title_phone_rooted": {
+    "comment": "iOS wording: an iPhone is jailbroken, not rooted.",
+    "text": {
+      "ar": "يبدو أن هذا الهاتف مكسور الحماية (جيلبريك)",
+      "de": "Dieses Handy sieht gejailbreakt aus",
+      "en": "This phone looks jailbroken",
+      "es": "Este teléfono parece tener jailbreak",
+      "fa": "به نظر می‌رسد این گوشی جیلبریک شده است",
+      "fr": "Ce téléphone semble jailbreaké",
+      "it": "Questo telefono sembra avere il jailbreak",
+      "ja": "このスマートフォンは脱獄されているようです",
+      "ko": "이 휴대폰은 탈옥된 것으로 보입니다",
+      "pt": "Este telemóvel parece ter jailbreak",
+      "ru": "Похоже, на этом телефоне сделан джейлбрейк",
+      "sr-Latn": "Izgleda da je ovaj telefon jailbreak-ovan",
+      "zh-Hans": "这部手机似乎已越狱"
     }
   },
   "settings_privacy_allow_full_screen_description": {

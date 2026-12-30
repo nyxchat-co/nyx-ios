@@ -55,11 +55,13 @@ struct InfoPlistLocalizationTests {
     }
   }
 
-  @Test("every usage description is in English only, as no Android string says as much")
-  func descriptionsUntranslated() throws {
+  @Test("every usage description is in the 13 languages")
+  func descriptionsTranslated() throws {
     let catalog = try Catalog.load("App/InfoPlist.xcstrings")
     for (key, entry) in catalog.strings {
-      #expect(entry.localizations.map { Array($0.keys) } == ["en"], "\(key)")
+      let texts = (entry.localizations ?? [:]).compactMapValues { $0.stringUnit?.value }
+      #expect(Set(texts.keys) == Set(AppLanguage.allCases.map(\.rawValue)), "\(key)")
+      #expect(Set(texts.values).count == texts.count, "\(key) repeats a text")
     }
   }
 

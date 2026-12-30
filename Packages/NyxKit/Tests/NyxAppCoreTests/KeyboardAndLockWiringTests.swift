@@ -101,6 +101,8 @@ struct KeyboardAndLockWiringTests {
         ".environment(\\.thirdPartyKeyboardPolicy, shell.container.thirdPartyKeyboardPolicy)"))
     #expect(
       code.contains(".environment(\\.remoteImageLoader, shell.container.remoteImageLoader)"))
+    // Without it the date pickers follow the phone's language
+    #expect(code.contains(".appLocale()"))
   }
 
   @Test("the app lock empties the organisation logos with the attachments' images")

@@ -16,6 +16,9 @@ public final class WindowHost {
     window.rootViewController = controller
   }
 
+  /// The window, to look for a view UIKit draws.
+  public var rootWindow: UIWindow { window }
+
   /// Puts the view on screen and lets its appearance run.
   public func show() {
     window.makeKeyAndVisible()

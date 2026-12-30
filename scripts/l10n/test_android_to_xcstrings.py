@@ -19,7 +19,6 @@ from android_to_xcstrings import (
     IOS_ADDITIONS,
     IOS_OVERRIDES,
     LOCALES,
-    USAGE_DESCRIPTIONS,
     ConversionError,
     apply_ios_additions,
     apply_ios_overrides,
@@ -233,8 +232,12 @@ class IosWordingTests(unittest.TestCase):
         "login_touch_fingerprint_instruction",
         "modal_account_locked_message",
         "security_msg_app_changed",
+        "security_msg_emulator",
         "security_msg_phone_blocked",
         "security_msg_phone_rooted",
+        "security_msg_test_build",
+        "security_title_emulator",
+        "security_title_phone_rooted",
         "settings_privacy_allow_full_screen_description",
         "settings_privacy_allow_notifications_description",
         "storage_auto_delete_description",
@@ -262,12 +265,27 @@ class IosWordingTests(unittest.TestCase):
     ROOT_WORDS = ("root", "Root", "рут", "ルート", "루트", "루팅", "روت")
 
     def test_says_a_device_is_jailbroken_not_rooted(self) -> None:
-        for key in ("security_msg_phone_blocked", "security_msg_phone_rooted"):
+        for key in (
+            "security_msg_phone_blocked",
+            "security_msg_phone_rooted",
+            "security_title_phone_rooted",
+        ):
             for language, text in self.overrides[key]["text"].items():
                 with self.subTest(key=key, language=language):
                     self.assertIn(self.JAILBREAK.get(language, "jailbr"), text.casefold())
                     for word in self.ROOT_WORDS:
                         self.assertNotIn(word, text)
+
+    def test_security_warnings_name_the_app_store_and_the_simulator(self) -> None:
+        for key in ("security_msg_app_changed", "security_msg_test_build"):
+            for language, text in self.overrides[key]["text"].items():
+                with self.subTest(key=key, language=language):
+                    self.assertIn("App Store", text)
+                    self.assertNotIn("nyxchat.co", text)
+        self.assertEqual(
+            self.overrides["security_title_emulator"]["text"]["en"], "Nyx is running on a simulator"
+        )
+        self.assertNotIn("에뮬레이터", self.overrides["security_msg_emulator"]["text"]["ko"])
 
     def test_lockout_message_does_not_say_the_app_closes(self) -> None:
         for language, text in self.overrides["modal_account_locked_message"]["text"].items():
@@ -339,7 +357,7 @@ class IosWordingTests(unittest.TestCase):
         )
         self.assertEqual(
             english("security_msg_phone_rooted"),
-            "It looks jailbroken, so other apps could read your messages in Nyx.",
+            "On a jailbroken phone, other apps could read your messages in Nyx.",
         )
         self.assertEqual(
             english("security_msg_app_changed"),
@@ -359,22 +377,23 @@ class IosWordingTests(unittest.TestCase):
 
 
 class UsageDescriptionTests(unittest.TestCase):
-    """The usage descriptions of App/Info.plist that no Android string says."""
+    """The usage descriptions of App/Info.plist, which Android has no text for."""
 
     def descriptions(self) -> dict[str, str]:
         with INFO_PLIST.open("rb") as file:
             info = plistlib.load(file)
         return {key: text for key, text in info.items() if key.endswith("UsageDescription")}
 
-    def test_local_network_description_is_english_only(self) -> None:
+    def test_every_description_is_in_every_language(self) -> None:
         strings = json.loads(INFO_PLIST_CATALOG.read_text(encoding="utf-8"))["strings"]
-        entry = strings["NSLocalNetworkUsageDescription"]
-        self.assertEqual(list(entry["localizations"]), ["en"])
-        self.assertEqual(
-            entry["localizations"]["en"]["stringUnit"]["value"],
-            self.descriptions()["NSLocalNetworkUsageDescription"],
-        )
-        self.assertNotIn("NSLocalNetworkUsageDescription", USAGE_DESCRIPTIONS)
+        languages = set(next(iter(read_ios_additions(IOS_ADDITIONS).values()))["text"])
+        for key, english in self.descriptions().items():
+            with self.subTest(key=key):
+                localizations = strings[key]["localizations"]
+                texts = {name: text["stringUnit"]["value"] for name, text in localizations.items()}
+                self.assertEqual(set(texts), languages)
+                self.assertEqual(texts["en"], english)
+                self.assertEqual(len(set(texts.values())), len(languages))
 
     def test_local_network_description_names_both_uses_and_nothing_of_android(self) -> None:
         text = self.descriptions()["NSLocalNetworkUsageDescription"]
