@@ -24,7 +24,7 @@ public enum GroupCallFailure: Sendable, Equatable {
   case relayRequired
   /// The media connection broke and did not recover.
   case connectionLost
-  /// This is a linked device: the members send the call's keys to the root alone.
+  /// This is a linked device, which starts no group call.
   case mainDeviceOnly
   /// This linked device has no DID in the group yet, so it has no seat in the call.
   case notReady

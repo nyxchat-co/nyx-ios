@@ -252,8 +252,7 @@ public actor GroupCallManager {
   /// What a pair made in the room of a call is owed waits until after it.
   private let keepPairsHeld: @Sendable () -> Void
   private let releasePairs: @Sendable () async -> Void
-  /// Whether this is a linked device, which can be in no group call: the members send the call's
-  /// keys to the root alone.
+  /// Whether this is a linked device, which starts no group call and joins one that is on.
   public nonisolated let isLinked: @Sendable () async -> Bool
   /// Whether the app is locked at this moment; a park is no lock.
   private let isLocked: @Sendable () -> Bool
@@ -760,7 +759,7 @@ public actor GroupCallManager {
 
   private func asked(_ pid: String, member: String, of id: UUID, seat: Int) async {
     guard let run = latest(id), run.seat == seat, !run.departed.contains(pid),
-      !run.asks.contains(where: { $0.pid == pid })
+      run.roster.seats[member] == member, !run.asks.contains(where: { $0.pid == pid })
     else { return }
     let wait = Task { [sleep] in
       await sleep(GroupCallLimits.outdatedAfterMs)
@@ -781,7 +780,7 @@ public actor GroupCallManager {
   private func showOutdated(of run: Run) async {
     let outdated = run.asks.first { $0.isOverdue && !run.proved.contains($0.member) }?.member
     guard outdated != run.machine.state.needsUpdate?.memberDid else { return }
-    await handle(.outdated(outdated), of: run)
+    await handle(.outdated(outdated.map(GroupCallMachine.MemberDid.init)), of: run)
   }
 
   private func forgetAsks(of run: Run) {
@@ -852,15 +851,29 @@ public actor GroupCallManager {
   }
 
   /// A device that left its member's list, or a member who left the group, takes its seat with
-  /// it; a changed identity key of a root or a seat takes theirs, to be proven again.
+  /// it; a changed identity key of a root or a seat takes theirs, to be proven again. What we
+  /// asked such a member for is asked no more, and a device of ours that left the list is no
+  /// longer one to wait with.
   private func seatsChanged(of run: Run, renewed: Set<String> = []) async {
     let next = await roster(
       root: run.ourDid, seat: run.seatDid, members: run.lastMembers ?? run.memberDids)
     let rekeyed = Set(
       run.roster.seats.filter { renewed.contains($0.key) || renewed.contains($0.value) }.keys)
     guard latest(run.id) != nil, next != run.roster || !rekeyed.isEmpty else { return }
+    let hadSibling = isSiblingHere(of: run)
     run.roster = next
+    let lost = run.asks.filter {
+      next.seats[$0.member] != $0.member || renewed.contains($0.member)
+    }
+    for ask in lost { ask.wait.cancel() }
+    run.asks.removeAll { ask in lost.contains { $0.pid == ask.pid } }
+    // A rekeyed seat that is still listed is asked again here
     await run.keys?.rosterChanged(next, rekeyed: rekeyed)
+    guard latest(run.id) != nil else { return }
+    if hadSibling, !isSiblingHere(of: run) { waitForProof(run) }
+    guard !lost.isEmpty else { return }
+    await showOutdated(of: run)
+    await leaveIfUnproven(run)
   }
 
   /// The row of the call was closed by an end from the group, or by its age.

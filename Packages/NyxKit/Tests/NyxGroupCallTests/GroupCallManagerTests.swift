@@ -416,6 +416,55 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
+  @Test("unlinking our other device in the room starts the wait for a proof")
+  func ourUnlinkedDeviceIsNobody() async {
+    lists.withLock { $0.siblings = ["did:me-other"] }
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { begun(30_000) == 2 }
+    let sibling = Self.siblingPid
+    await say([.peers([Self.snapshot(sibling)]), .peerPresent(sibling)], in: media)
+    await endWait(of: 30_000)
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    // Its pid is still in the room
+    lists.withLock { $0.siblings = [] }
+    identities.send([:])
+
+    await waitUntil { begun(30_000) == 3 }
+    await endWait(of: 30_000)
+    await waitUntil { await !manager.isIn(callId: "c") }
+    #expect(hidden.withLock { $0 } == ["c"])
+  }
+
+  @Test(
+    "a linked device waits no more for an asked member who left the group or was rekeyed",
+    arguments: [false, true])
+  func askedMemberGoes(isRekeyed: Bool) async {
+    let (manager, media) = linkedManager()
+    _ = await manager.join(callId: "c", warned: false)
+    identities.send(["did:a": Data([1])])
+    await waitUntil { identities.isHandled }
+    await say([.peers([Self.peer]), .peerJoined(Self.ana)], in: media)
+    await waitUntil { begun(GroupCallLimits.proofAskedMs) == 1 && begun(30_000) == 3 }
+    // The proof wait is over, and only the ask keeps the call
+    await endWait(of: 30_000)
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    if isRekeyed {
+      // With no session under the new key, so nothing is asked again
+      canSeal.withLock { $0 = false }
+      identities.send(["did:a": Data([2])])
+    } else {
+      roster.continuation.yield([Self.mailbox])
+    }
+
+    await waitUntil { await !manager.isIn(callId: "c") }
+    #expect(hidden.withLock { $0 } == ["c"])
+  }
+
   @Test("our other device in the room keeps nobody from the lower call, and no end is told over it")
   func movesPastOurDevice() async {
     lists.withLock { $0.siblings = ["did:me-other"] }

@@ -299,18 +299,28 @@ public final class RatchetService: RatchetReceiving, Sendable {
   ) async -> Data? {
     do {
       let crypto = try cryptoProvider.get()
-      let (plaintext, made) = try await transaction { () async throws -> (Data?, SessionReady?) in
+      let (plaintext, made, isHeld) = try await transaction {
+        () async throws -> (Data?, SessionReady?, Bool) in
         let (opened, made) = try await openLiveLocked(
           crypto, ourDid: ourDid, peerDid: peerDid, ciphertext: ciphertext)
-        guard let opened else { return (nil, nil) }
+        guard let opened else { return (nil, nil, false) }
         guard accept(opened) else { throw RefusedLiveMessage() }
-        guard made != nil, let held else { return (opened, made) }
+        guard made != nil, let held else { return (opened, made, false) }
         // Before the commit, so nothing can be sealed for the pair between the two
-        holds.withLock { $0.pairs[PairKey(ourDid: ourDid, peerDid: peerDid)] = .inCall }
+        hold(ourDid: ourDid, peerDid: peerDid)
         try await held(peerDid)
-        return (opened, nil)
+        return (opened, made, true)
       }
-      if let made { emit(made) }
+      // After the commit, as `receive` does. A held pair is told of after its call, but the spare
+      // it spent is owed a new one now: the row waits behind the next frame to the peer
+      if let made {
+        if !isHeld { emit(made) }
+        do {
+          try await spareUsed(by: made, ct: ciphertext)
+        } catch {
+          log.warning("A spent spare was not replaced (\(errorTypeName(error)))")
+        }
+      }
       return plaintext
     } catch {
       return nil
@@ -352,6 +362,17 @@ public final class RatchetService: RatchetReceiving, Sendable {
   }
 
   // MARK: - Held pairs
+
+  /// Holds the pair until after the call.
+  func hold(ourDid: String, peerDid: String) {
+    holds.withLock { $0.pairs[PairKey(ourDid: ourDid, peerDid: peerDid)] = .inCall }
+  }
+
+  /// The erase of this phone: the account the pairs were held for is gone, and the process lives
+  /// on. A wait that still runs finds nothing to release.
+  public func forgetHolds() {
+    holds.withLock { $0.pairs = [:] }
+  }
 
   /// Whether nothing is to be sealed for the pair yet: its session was made in the room of a call.
   public func isHeld(ourDid: String, peerDid: String) -> Bool {

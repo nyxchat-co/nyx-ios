@@ -487,7 +487,7 @@ struct GroupCallScreen: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: NyxDimensions.spacingSmall) {
         ForEach(tiles) { tile in
-          GroupCallTile(participant: tile, seed: model.seed(of: tile))
+          GroupCallTile(participant: tile, seed: model.seed(of: tile), isInStrip: true)
             .frame(width: Self.stripTile, height: Self.stripTile)
             .onTapGesture { onTap?(tile.pid) }
         }
@@ -624,6 +624,8 @@ struct GroupCallTile: View {
   let participant: GroupCallParticipant
   /// What colours the participant's generated avatar.
   let seed: String
+  /// A tile of the strip is too narrow for more than the name; VoiceOver still reads it all.
+  var isInStrip = false
 
   private static let avatar: CGFloat = .ui(64)
 
@@ -661,8 +663,9 @@ struct GroupCallTile: View {
             .accessibilityLabel(L10n.string(.gcallMuted))
         }
         GroupCallNameLine(
-          text: Self.label(participant), name: Self.name(participant),
-          style: NyxTypography.bodySmall)
+          text: isInStrip ? Self.name(participant) : Self.label(participant),
+          name: Self.name(participant), style: NyxTypography.bodySmall,
+          spoken: Self.label(participant))
       }
       .foregroundStyle(theme.colors.content.color)
       .padding(NyxDimensions.spacingSmall)
@@ -679,12 +682,14 @@ struct GroupCallTile: View {
   }
 }
 
-/// A line that says who is shown. Where it is too long the name in it is shortened, and what the
-/// line says beside the name stays whole.
+/// A line that says who is shown. Where it is too long the name in it is shortened first, and what
+/// the line says beside the name only where that alone does not fit.
 struct GroupCallNameLine: View {
   let text: String
   let name: String
   let style: NyxTextStyle
+  /// What VoiceOver reads where the line shows less; nil for `text`.
+  var spoken: String?
 
   /// `text` cut around the first place `name` stands in it; all of it as the name when it does
   /// not.
@@ -696,13 +701,13 @@ struct GroupCallNameLine: View {
   var body: some View {
     let parts = Self.parts(text, name: name)
     HStack(spacing: 0) {
-      if !parts.before.isEmpty { line(parts.before).fixedSize() }
+      if !parts.before.isEmpty { line(parts.before).layoutPriority(1) }
       line(parts.name)
-      if !parts.after.isEmpty { line(parts.after).fixedSize() }
+      if !parts.after.isEmpty { line(parts.after).layoutPriority(1) }
     }
     // Read by VoiceOver as one label
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(text)
+    .accessibilityLabel(spoken ?? text)
   }
 
   private func line(_ part: String) -> some View {

@@ -11,6 +11,14 @@ struct GroupCallMachine: Sendable {
     let name: String
   }
 
+  /// A member by their DID, which nothing that prints an event shows.
+  struct MemberDid: Sendable, Equatable, CustomStringConvertible, CustomReflectable {
+    let did: String
+
+    var description: String { "MemberDid" }
+    var customMirror: Mirror { Mirror(self, children: []) }
+  }
+
   enum Event: Sendable, Equatable {
     case join(camera: Bool)
     case grantReceived
@@ -27,7 +35,7 @@ struct GroupCallMachine: Sendable {
     /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
     /// The member to say has to update, nil once there is none.
-    case outdated(String?)
+    case outdated(MemberDid?)
     case hangUp
     case setMuted(Bool)
     case setCamera(Bool)
@@ -117,7 +125,7 @@ struct GroupCallMachine: Sendable {
       return []
     case (.joining, .outdated(let member)), (.active, .outdated(let member)),
       (.reconnecting, .outdated(let member)):
-      outdated = member
+      outdated = member?.did
       refresh()
       return []
     case (.joining, .setMuted(let muted)):

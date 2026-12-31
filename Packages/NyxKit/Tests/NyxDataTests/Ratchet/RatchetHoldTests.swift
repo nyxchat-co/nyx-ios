@@ -21,13 +21,17 @@ struct RatchetHoldTests {
   private let isSlow = OSAllocatedUnfairLock(initialState: false)
 
   /// Bob has taken Alice's first key out of the room; `told` is every session he has told of since.
-  private func held() async throws -> (
+  private func held(
+    verifier: FakeDeviceVerifier? = nil,
+    beforeItIsOpened: (_ bob: RatchetPeer, _ alice: RatchetPeer, _ otk: Data) async throws -> Void =
+      { _, _, _ in }
+  ) async throws -> (
     alice: RatchetPeer, bob: RatchetPeer, told: OSAllocatedUnfairLock<[SessionReady]>,
     owed: [String]
   ) {
     let alice = try RatchetPeer(did: "did:peer:2.EzAlice", clock: clock, seed: 1)
     let bob = try RatchetPeer(
-      did: "did:peer:2.EzBob", clock: clock, seed: 2,
+      did: "did:peer:2.EzBob", clock: clock, seed: 2, verifier: verifier,
       holdSleep: { [waits, isSlow] wait in
         guard isSlow.withLock({ $0 }) else {
           waits.withLock { $0.append((wait, AsyncStream<Void>.makeStream().continuation)) }
@@ -51,11 +55,29 @@ struct RatchetHoldTests {
       for await next in ready { told.withLock { $0.append(next) } }
     }
     let owed = OSAllocatedUnfairLock(initialState: [String]())
+    try await beforeItIsOpened(bob, alice, bobBundle.otk)
     let plain = await bob.service.openLive(
       ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true },
       held: { peer in owed.withLock { $0.append(peer) } })
     #expect(plain != nil)
     return (alice, bob, told, owed.withLock { $0 })
+  }
+
+  @Test("a spare spent by a message out of the room is owed a new one, while the pair stays held")
+  func spareSpentInTheRoom() async throws {
+    let used = OSAllocatedUnfairLock(initialState: [String]())
+    let (alice, bob, told, _) = try await held(verifier: FakeDeviceVerifier()) { bob, alice, otk in
+      try await bob.storage.deviceStore.putSpareOut(
+        SpareOutRecord(
+          ourDid: bob.did, peerDid: alice.did, otk: Base64Url.encode(otk), parkedAt: 1))
+      bob.service.setSpareUsedHandler { ours, root in
+        used.withLock { $0.append("\(ours) \(root)") }
+      }
+    }
+
+    #expect(used.withLock { $0 } == ["\(bob.did) \(alice.did)"])
+    #expect(isHeld(bob, alice))
+    #expect(told.withLock { $0.isEmpty })
   }
 
   private func finishWaits() {

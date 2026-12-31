@@ -981,7 +981,7 @@ public struct ChatScreen: View {
   /// room but not open one. A start that finds the group's call on, before the strip showed it,
   /// joins that call with no subscription check. A refusal says why in an alert; the IP warning of
   /// Medium and Maximum comes first and asks again once accepted, for the call it resolved to. A
-  /// linked device is refused before all of it.
+  /// linked device joins as any other, and is refused only a start, before the subscription check.
   private func requestGroupCall(_ request: GroupCallRequest, warned: Bool = false) {
     guard let groupCalls else { return }
     let ask: @MainActor (GroupCallRequest) -> Void = { request in

@@ -29,6 +29,14 @@ import Testing
     dids.mapValues { GroupCallSeat(did: $0, member: $0) }
   }
 
+  @Test("an event that names who has to update prints no DID")
+  func outdatedPrintsNoDid() {
+    let event = Machine.Event.outdated(Machine.MemberDid(did: "did:secret"))
+
+    #expect(!String(describing: event).contains("did:secret"))
+    #expect(!String(reflecting: event).contains("did:secret"))
+  }
+
   @Test("two devices of a member are two participants, the later one told apart")
   func twoDevices() {
     var m = active()

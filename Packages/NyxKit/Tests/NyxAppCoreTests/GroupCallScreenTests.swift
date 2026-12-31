@@ -6,7 +6,10 @@ import NyxDomain
 import NyxFoundation
 import NyxL10n
 import NyxTestSupport
+import SwiftUI
 import Testing
+import UIKit
+import ViewInspector
 import os
 
 @testable import FeatureLock
@@ -104,6 +107,28 @@ struct GroupCallScreenTests {
     #expect(GroupCallScreenModel.elapsed(0) == "00:00")
     #expect(GroupCallScreenModel.elapsed(75) == "01:15")
     #expect(GroupCallScreenModel.elapsed(3_661) == "61:01")
+  }
+
+  @Test("in the strip a second device shows its name alone and is still read out in full")
+  func secondDeviceInTheStrip() throws {
+    let participant = GroupCallParticipant(
+      pid: "p", memberDid: "did:a", name: "Ana", muted: false, camera: false, speaking: false,
+      otherDevice: true)
+    let label = GroupCallTile.label(participant)
+    let line = { (isInStrip: Bool) in
+      try GroupCallTile(participant: participant, seed: "s", isInStrip: isInStrip)
+        .inspect().find(GroupCallNameLine.self).actualView()
+    }
+
+    #expect(try line(true).text == "Ana")
+    #expect(try line(true).spoken == label)
+    #expect(try line(false).text == label)
+    // Where the words beside the name alone do not fit, they give way too
+    let narrow = UIHostingController(
+      rootView: GroupCallNameLine(text: label, name: "Ana", style: NyxTypography.bodySmall)
+    ).sizeThatFits(in: CGSize(width: 90, height: 100))
+    // To the pixel the layout rounds to
+    #expect(narrow.width < 91)
   }
 
   @Test("a second device of a member is told apart, and only its name can be shortened")

@@ -33,7 +33,12 @@ public final class StaleListRelay: Sendable {
   private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
   private let clock: any NyxClock
   /// The recipients and list tags a call start has already sent a list to, in this process.
-  private let released = OSAllocatedUnfairLock(initialState: Set<[String?]>())
+  let released = OSAllocatedUnfairLock(initialState: Set<[String?]>())
+
+  /// The erase of this phone: what the erased account sent says nothing of the next one.
+  public func forgetReleased() {
+    released.withLock { $0 = [] }
+  }
 
   public init(
     devices: DeviceStore, conversations: ConversationStore, groupMembers: GroupMemberStore,
