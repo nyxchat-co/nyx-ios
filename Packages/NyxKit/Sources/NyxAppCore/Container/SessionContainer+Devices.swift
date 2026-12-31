@@ -66,6 +66,7 @@ extension SessionContainer {
         usedLocally: { [unowned self] did in
           try await !conversationStore.findAnyConversationCandidates(did).isEmpty
         },
+        forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },

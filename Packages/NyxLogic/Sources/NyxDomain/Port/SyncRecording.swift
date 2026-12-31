@@ -63,6 +63,14 @@ public protocol SyncRecording: Sendable {
   /// The link of the mailbox `did` authenticated at `authenticatedAt` (epoch ms): what was queued
   /// for it by then goes on that link. Nothing at the other levels.
   func flush(mailbox did: String, authenticatedAt: Int64) async
+
+  /// A session with `peerDid` on our DID `ourDid` is ready. When `peerDid` is a device of ours and
+  /// `ourDid` a chat's mailbox, what waited for the session leaves on it.
+  func sessionReady(ourDid: String, peerDid: String) async
+}
+
+extension SyncRecording {
+  public func sessionReady(ourDid: String, peerDid: String) async {}
 }
 
 /// A leave of `groupId` made here `at` (epoch ms) that is queued for the other devices; `erase` is

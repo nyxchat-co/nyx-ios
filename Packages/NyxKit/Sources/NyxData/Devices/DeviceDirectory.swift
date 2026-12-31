@@ -2,6 +2,7 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
+import NyxProtocol
 
 /// Who a DID belongs to, for an account that runs on several devices (navia's `docs/protocol.md`,
 /// 2.7): nyx-android's `DeviceDirectory`.
@@ -54,6 +55,18 @@ public struct DeviceDirectory: Sendable {
   /// on the main device.
   public func ourDeviceDid(_ root: String) async throws -> String {
     try await store.thisDevice(root: root) ?? root
+  }
+
+  /// Our root this linked device made `did` under, once that root's own signed list names `did`:
+  /// from then on the main device holds it. Nil on the main device.
+  public func rootNaming(_ did: String) async throws -> String? {
+    guard try await !isMain(),
+      let row = try await store.thisDevices()
+        .first(where: { $0.deviceDid.utf8.elementsEqual(did.utf8) }),
+      let list = try await store.list(root: row.rootDid), list.own,
+      DeviceListBlob.devices(of: list.blob).contains(where: { $0.utf8.elementsEqual(did.utf8) })
+    else { return nil }
+    return row.rootDid
   }
 
   /// Whether this device is the main one. An account with one device has it as its main device.

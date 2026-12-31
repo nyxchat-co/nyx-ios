@@ -21,6 +21,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   private let parkSpare: @Sendable (_ ourDid: String, _ peerDid: String) async -> Void
   private let isMain: @Sendable () async -> Bool
   private let isolated: any IsolatedMailboxes
+  private let ownRootNaming: @Sendable (_ did: String) async -> String?
   private let movedBack: @Sendable (_ ourDid: String) -> Void
   private let forgetMarks: @Sendable (_ did: String) async -> Void
   private let backupOutdated: @Sendable () -> Void
@@ -43,6 +44,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   /// - Parameters:
   ///   - control: owes a peer the chat's timer after a resend of history.
   ///   - isMain: false on a linked device, which announces nothing as restored.
+  ///   - ownRootNaming: the root a linked device asks for a session from one of its DIDs.
   ///   - movedBack: the contact of our DID is back on the DID it had before its last move.
   ///   - backupOutdated: the same, inside the transaction that moves the chat.
   ///   - forgetMarks: the DID the contact left in that move takes no more marks.
@@ -61,7 +63,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     backupOutdated: @escaping @Sendable () -> Void = {},
     forgetMarks: @escaping @Sendable (String) async -> Void = { _ in },
     clock: any NyxClock = SystemClock(),
-    sleeper: any Clock<Duration> = ContinuousClock()
+    sleeper: any Clock<Duration> = ContinuousClock(),
+    ownRootNaming: @escaping @Sendable (String) async -> String?
   ) {
     self.service = service
     self.messages = messages
@@ -71,6 +74,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     self.parkSpare = parkSpare
     self.isMain = isMain
     self.isolated = isolated
+    self.ownRootNaming = ownRootNaming
     self.movedBack = movedBack
     self.backupOutdated = backupOutdated
     self.forgetMarks = forgetMarks
@@ -308,7 +312,27 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         log.error("What a mailbox owes was not read (\(errorTypeName(error)))")
       }
       await announce { $0.utf8.elementsEqual(did.utf8) }
+      await askOwnRoot(from: did)
       return served
+    }
+  }
+
+  /// A linked device starts the session between its DID of a chat and our root once that root's
+  /// list names the DID: the main device asks none of a device, and what it keeps of the chat for
+  /// this one waits for it. Asked again after a day when no answer made the session.
+  private func askOwnRoot(from did: String) async {
+    guard let root = await ownRootNaming(did) else { return }
+    do {
+      let ratchet = service()
+      if try await ratchet.needsSession(
+        ourDid: did, peerDid: root, minInterval: Self.youngPairAge)
+      {
+        await ratchet.requestReset(ourDid: did, peerDid: root, reason: .new)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("The session with our root was not asked for (\(errorTypeName(error)))")
     }
   }
 

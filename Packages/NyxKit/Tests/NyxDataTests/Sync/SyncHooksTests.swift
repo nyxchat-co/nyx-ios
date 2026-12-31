@@ -74,6 +74,8 @@ final class RecordingSync: SyncRecording {
 
   func flush(mailbox did: String, authenticatedAt: Int64) async { add("flush mailbox") }
 
+  func sessionReady(ourDid: String, peerDid: String) async { add("session \(peerDid)") }
+
   func settingsChanged(name: String?, level: String?) async {
     add("settings \(name ?? "-") \(level ?? "-")")
   }

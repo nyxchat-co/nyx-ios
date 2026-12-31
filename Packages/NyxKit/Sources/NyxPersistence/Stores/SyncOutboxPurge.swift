@@ -5,10 +5,11 @@ import NyxFoundation
 import NyxProtocol
 
 /// What takes queued copies out of `sync_outbox`, so no text outlives its message. A copy is a
-/// `sent` or `recv` item. One that asks for a delete or says we left is not among them, and neither
-/// is an item that says how a chat stands: those stay until they are sent, since the other device
-/// would otherwise never hear of it. Each call runs inside the write that removes what the copies
-/// are about.
+/// `sent` or `recv` item. One of ours that asks for a delete or says we left is not among them, and
+/// neither is an item that says how a chat stands: those stay until they are sent, since the other
+/// device would otherwise never hear of it. A peer's delete that was relayed outlives its message
+/// too, but it ages out, goes with its chat and is capped, since a peer chooses how many there are.
+/// Each call runs inside the write that removes what the copies are about.
 enum SyncOutboxPurge {
   /// How long a copy waits for its device, 30 days.
   static let maxAgeMs: Int64 = 30 * 24 * 60 * 60 * 1_000
@@ -29,26 +30,149 @@ enum SyncOutboxPurge {
     var messageIds: [String]
   }
 
+  /// With `relayedDeletes`, the deletes of peers among them.
   private static func copies(
-    _ sql: String, _ arguments: StatementArguments, _ db: Database
+    _ sql: String, _ arguments: StatementArguments, relayedDeletes: Bool = false, _ db: Database
   ) throws -> [Copy] {
     let rows = try Row.fetchAll(
       db,
-      sql:
-        "SELECT id, conversation_id, body FROM sync_outbox WHERE kind IN ('sent', 'recv') AND \(sql)",
+      sql: """
+        SELECT id, kind, conversation_id, body FROM sync_outbox \
+        WHERE kind IN ('sent', 'recv') AND \(sql)
+        """,
       arguments: arguments)
     return rows.compactMap { row in
       let item = try? JSONObject(parsing: row["body"])
       guard case .object(let inner) = item?.opt("inner") else { return nil }
-      let type = inner.optString("type")
-      if owed.contains(type) { return nil }
-      var ids = [inner.optNonEmptyString("id")]
-      if aboutAnother.contains(type) {
-        ids.append((try? JSONObject(parsing: inner.optString("body")))?.optNonEmptyString("id"))
+      let kind: String = row["kind"]
+      if owed.contains(inner.optString("type")) && !(relayedDeletes && kind == "recv") {
+        return nil
       }
       return Copy(
-        row: row["id"], conversationId: row["conversation_id"], messageIds: ids.compactMap(\.self))
+        row: row["id"], conversationId: row["conversation_id"], messageIds: messageIds(of: inner))
     }
+  }
+
+  /// The message an inner message is, and the one it says something about.
+  private static func messageIds(of inner: JSONObject) -> [String] {
+    var ids = [inner.optNonEmptyString("id")]
+    if aboutAnother.contains(inner.optString("type")) {
+      ids.append((try? JSONObject(parsing: inner.optString("body")))?.optNonEmptyString("id"))
+    }
+    return ids.compactMap(\.self)
+  }
+
+  /// Whether the received item `body` is a copy of, or about, a message of its chat that is gone
+  /// here: deleted, expired or looked at once before the copy came to be queued, so nothing would
+  /// take it out later. What asks for a delete is no copy.
+  static func isOfGoneMessage(_ body: String, now: Int64, _ db: Database) throws -> Bool {
+    guard let item = try? JSONObject(parsing: body), case .object(let inner) = item.opt("inner"),
+      !owed.contains(inner.optString("type"))
+    else { return false }
+    let conversation = item.optString("conv")
+    // An id is its sender's choice, so a message is the sender's and the id together
+    return try targets(of: inner, from: item.optString("from")).contains { sender, id in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM message_tombstones WHERE sender_did = :sender \
+          AND message_id = :id AND conversation_id = :conversation \
+          AND (purge_at IS NULL OR purge_at > :now)) \
+          OR EXISTS (SELECT 1 FROM messages WHERE wire_sender_id = :sender AND wire_id = :id \
+          AND conversation_id = :conversation AND (deleted_at IS NOT NULL \
+          OR (view_once = 1 AND viewed_at IS NOT NULL)))
+          """,
+        arguments: ["conversation": conversation, "sender": sender, "id": id, "now": now]) ?? false
+    }
+  }
+
+  /// The message the received `inner` of `from` is, and the one it says something about: an edit is
+  /// of a message of its own sender, a reaction or a pin names the sender.
+  private static func targets(of inner: JSONObject, from: String) -> [(String, String)] {
+    var targets: [(String, String)] = []
+    if let id = inner.optNonEmptyString("id") { targets.append((from, id)) }
+    let type = inner.optString("type")
+    guard aboutAnother.contains(type), let body = bodyOf(inner),
+      let id = body.optNonEmptyString("id")
+    else { return targets }
+    let sender =
+      type == DIDCommType.messageEdit.rawValue ? from : body.optNonEmptyString("from") ?? from
+    targets.append((sender, id))
+    return targets
+  }
+
+  /// How many copies of one chat wait for one device, and how many bytes of them.
+  static let maxCopiesPerChat = 1_000
+  static let maxBytesPerChat = 2 * 1_024 * 1_024
+
+  /// Drops the oldest copies of `conversationId` queued for `deviceId` past either limit.
+  static func cap(deviceId: String, conversationId: String, _ db: Database) throws {
+    let list = SQLListParameter("owed", Array(owed))
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
+        ROW_NUMBER() OVER newest AS copies, \
+        SUM(LENGTH(CAST(body AS BLOB))) OVER newest AS bytes FROM sync_outbox \
+        WHERE device_id = :device AND conversation_id = :conversation \
+        AND kind IN ('sent', 'recv') \
+        AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders)) \
+        WINDOW newest AS (ORDER BY id DESC)) WHERE copies > :copies OR bytes > :bytes)
+        """,
+      arguments: [
+        "device": deviceId, "conversation": conversationId, "copies": maxCopiesPerChat,
+        "bytes": maxBytesPerChat,
+      ] &+ list.arguments)
+    try capRelayedDeletes(deviceId: deviceId, conversationId: conversationId, db)
+  }
+
+  /// Drops the deletes of one peer past either limit, counted apart from the copies and for each
+  /// sender alone, so that no one pushes out another's. One that names a message held here goes
+  /// last: it is the one that has something to take away.
+  private static func capRelayedDeletes(
+    deviceId: String, conversationId: String, _ db: Database
+  ) throws {
+    let list = SQLListParameter("owed", Array(owed))
+    let arguments: StatementArguments =
+      ["device": deviceId, "conversation": conversationId] &+ list.arguments
+    let relayed = """
+      s.device_id = :device AND s.conversation_id = :conversation AND s.kind = 'recv' \
+      AND json_extract(s.body, '$.inner.type') IN (\(list.placeholders))
+      """
+    guard
+      let total = try Row.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*), IFNULL(SUM(LENGTH(CAST(s.body AS BLOB))), 0) FROM sync_outbox s \
+          WHERE \(relayed)
+          """,
+        arguments: arguments),
+      total[0] > maxCopiesPerChat || total[1] > maxBytesPerChat
+    else { return }
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
+        ROW_NUMBER() OVER newest AS copies, SUM(bytes) OVER newest AS bytes FROM (\
+        SELECT s.id, LENGTH(CAST(s.body AS BLOB)) AS bytes, \
+        json_extract(s.body, '$.from') AS sender, \
+        EXISTS (SELECT 1 FROM json_each(\
+        IIF(json_valid(json_extract(s.body, '$.inner.body')), \
+        json_extract(s.body, '$.inner.body'), '{}'), '$.ids') named \
+        JOIN messages m ON m.wire_sender_id = json_extract(s.body, '$.from') \
+        AND m.wire_id = named.value) AS held \
+        FROM sync_outbox s WHERE \(relayed)) \
+        WINDOW newest AS (PARTITION BY sender ORDER BY held DESC, id DESC)) \
+        WHERE copies > :copies OR bytes > :bytes)
+        """,
+      arguments: arguments &+ ["copies": maxCopiesPerChat, "bytes": maxBytesPerChat])
+  }
+
+  /// Drops the received copies that wait for chats that are hidden now: a hidden chat is each
+  /// device's own. The deletes stay, for what was handed over before.
+  static func received(inHidden conversationIds: [String], _ db: Database) throws {
+    let list = SQLListParameter("conversation", conversationIds)
+    try remove(
+      copies(
+        "kind = 'recv' AND conversation_id IN (\(list.placeholders))", list.arguments, db), db)
   }
 
   private static func remove(_ copies: [Copy], _ db: Database) throws {
@@ -91,13 +215,15 @@ enum SyncOutboxPurge {
     let conv =
       type == ConversationType.noteToSelf.rawValue
       ? Conversation.noteToSelfSyncId : conversationId
-    try remove(copies("conversation_id = :conversation", ["conversation": conv], db), db)
+    try remove(
+      copies(
+        "conversation_id = :conversation", ["conversation": conv], relayedDeletes: true, db), db)
   }
 
   /// Drops the copies queued before `time`, and how a chat stands, how far it was read and what
   /// was deleted in it on one device, queued before `time` for a chat that is gone.
   static func copies(queuedBefore time: Int64, _ db: Database) throws {
-    try remove(copies("queued_at < :time", ["time": time], db), db)
+    try remove(copies("queued_at < :time", ["time": time], relayedDeletes: true, db), db)
     try db.execute(
       sql: """
         DELETE FROM sync_outbox WHERE kind IN ('conv', 'read', 'local-delete') \
