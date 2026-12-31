@@ -103,6 +103,76 @@ struct GroupRingsWatchTests {
     await rings.dismiss("c")
   }
 
+  struct Declined: Sendable, CustomTestStringConvertible {
+    /// "Not now" in the app, or the system's Decline.
+    let notNow: Bool
+    /// What ends the watch that goes on.
+    let over: Over
+    var testDescription: String { "\(notNow ? "not now" : "declined"), then \(over)" }
+  }
+
+  enum Over: CaseIterable {
+    /// A join is told twice: as it takes the ring, and by the state of the call.
+    case time, emptyRoom, callEnd, appLock, signOut, ringTaken, joined
+  }
+
+  @Test(
+    "a declined ring's watch goes on as a ring nobody answers would, and posts nothing",
+    arguments: Over.allCases.flatMap { over in
+      [Declined(notNow: true, over: over), Declined(notNow: false, over: over)]
+    })
+  func declinedRingKeepsWatching(row: Declined) async throws {
+    let empty = OSAllocatedUnfairLock(initialState: false)
+    let time = OSAllocatedUnfairLock(initialState: Int64(0))
+    let rung = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+    let posted = OSAllocatedUnfairLock(initialState: [NotificationKind]())
+    let sessionHolds = OSAllocatedUnfairLock(initialState: 0)
+    let peeks = PeekScript([])
+    let released = PeekScript([])
+    let rings = GroupRings(
+      ports: .fake(
+        report: { uuid, _ in
+          rung.withLock { $0 = uuid }
+          return true
+        },
+        notify: { kind in posted.withLock { $0.append(kind) } },
+        peek: { _ in
+          peeks.count += 1
+          return GroupCallPeek(count: empty.withLock { $0 } ? 0 : 2)
+        },
+        releaseRoute: { _ in released.count += 1 },
+        holdSession: { held in sessionHolds.withLock { $0 += held ? 1 : -1 } },
+        monotonicMs: { time.withLock { $0 } }, watchPeriodMs: { 5 }))
+    await rings.started(start())
+    await waitUntil { peeks.count >= 1 }
+
+    if row.notNow {
+      await rings.dismiss("c")
+    } else {
+      await rings.systemEvent(.end(try #require(rung.withLock { $0 }), .unattributed))
+    }
+    await rings.untilOffer(isUp: false)
+    let seen = peeks.count
+    await waitUntil { peeks.count >= seen + 3 }
+    #expect(released.count == 0)
+    #expect(sessionHolds.withLock { $0 } == 1)
+
+    switch row.over {
+    case .time: time.withLock { $0 = GroupCallLimits.ringMaxAgeMs }
+    case .emptyRoom: empty.withLock { $0 = true }
+    case .callEnd: await rings.callEnded("c")
+    case .appLock: await rings.appLocked()
+    case .signOut: await rings.forget()
+    case .ringTaken: _ = await rings.take("c")
+    case .joined: await rings.joined("c")
+    }
+
+    await waitUntil { released.count == 1 && sessionHolds.withLock { $0 } == 0 }
+    #expect(released.count == 1)
+    #expect(sessionHolds.withLock { $0 } == 0)
+    #expect(posted.withLock { $0 }.isEmpty)
+  }
+
   struct StartRow: Sendable, CustomTestStringConvertible {
     let testDescription: String
     let ageMs: Int64
@@ -168,8 +238,8 @@ struct GroupRingsWatchTests {
   }
 
   @Test(
-    "every way a ring ends gives back the circuit its watch held and the session it kept open",
-    arguments: ["empty room", "join", "app lock", "decline"])
+    "a ring that ends gives back the circuit its watch held and the session it kept open",
+    arguments: ["empty room", "join", "app lock"])
   func watchHoldsAreGivenBack(end: String) async {
     let peeks = PeekScript(
       end == "empty room" ? [GroupCallPeek(count: 0)] : [], then: GroupCallPeek(count: 2))
@@ -189,7 +259,6 @@ struct GroupRingsWatchTests {
     switch end {
     case "join": await rings.join("c")
     case "app lock": await rings.appLocked()
-    case "decline": await rings.dismiss("c")
     default: break
     }
     await rings.untilOffer(isUp: false)
@@ -220,7 +289,7 @@ struct GroupRingsSwapTests {
     await rings.started(start("a"))
     await rings.started(start("b"))
     #expect(holds.withLock { $0 } == [true])
-    await rings.dismiss("b")
+    await rings.callEnded("b")
 
     #expect(holds.withLock { $0 } == [true, false])
   }

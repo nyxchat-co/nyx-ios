@@ -816,7 +816,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
   }
 
   @Test(
-    "an end on the system declines a named ring, unless it was not the person's",
+    "an end on the system sends the caller nothing, and leaves a ring declined or missed",
     arguments: [CallSystemEndSource.unattributed, .system])
   func systemEndOfNamedRing(source: CallSystemEndSource) async {
     let recorder = Recorder()
@@ -833,8 +833,7 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await controller.state.phase == .ended })
     #expect(await eventually { await !recorder.filed.isEmpty })
     #expect(await controller.state.outcome == (source == .system ? .missed : .declined))
-    let told = source == .system ? [] : [CallSignal.Payload.end(.declined)]
-    #expect(await eventually { await recorder.relayed.map(\.payload) == told })
+    #expect(await recorder.relayed.isEmpty)
   }
 
   @Test("the system dropping every call leaves a locked ring missed")
@@ -1172,6 +1171,53 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     await controller.handle(.hangUp)
     #expect(await eventually { await recorder.relayed.contains { $0.kind == .end } })
     #expect(await eventually { await recorder.released.first == ["u"] })
+    #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
+  }
+
+  @Test(
+    "a declined mailbox ring holds its link exactly as long as one nobody picks up",
+    arguments: [true, false])
+  func declinedRingKeepsItsLink(declines: Bool) async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let clock = ScriptedCallClock()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid], clock: clock, holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
+    if declines { await controller.handle(.decline) }
+    // Each timer starts on a task of its own: the ring's, and after a Decline the kept offer's
+    let rung = CallConstants.answerableAgeMs
+    #expect(await eventually { clock.deadlines.filter { $0 == rung }.count == (declines ? 2 : 1) })
+
+    clock.advance(ms: rung - 1)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(holds.all == ["hold:\(peer.ourDid)"])
+
+    clock.advance(ms: 1)
+    #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
+    #expect(await recorder.relayed.isEmpty)
+  }
+
+  @Test(
+    "a lock and a sign-out give a declined ring's link back at once", arguments: [true, false])
+  func declinedRingLinkGivenBack(signsOut: Bool) async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
+    await controller.handle(.decline)
+    // Past the writes of the decline, after which nothing else would look at the links again
+    #expect(await eventually { await !recorder.filed.isEmpty })
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(holds.all == ["hold:\(peer.ourDid)"])
+
+    if signsOut {
+      await controller.forgetRings()
+    } else {
+      await controller.handle(.sessionUsable(false))
+    }
+
     #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
   }
 

@@ -110,6 +110,9 @@ actor GroupRings {
       for observer in observers.values { observer.yield(ringing?.offer) }
     }
   }
+  /// The rings the person turned down, by call. Their watches go on to their own end without a
+  /// word, so a Decline looks as a ring nobody answered does.
+  private var declined: [String: Ringing] = [:] { didSet { updateHold() } }
   /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
   /// it, and it does not ring then.
   private var checking: String?
@@ -510,7 +513,7 @@ actor GroupRings {
     case .end(let uuid, _) where uuid == ringing?.system:
       // Over on the system already, a report of it that is still on its way included
       if reporting == uuid { reporting = nil }
-      if let callId = stop()?.call.callId { settle(callId) }
+      if let callId = turnDown()?.call.callId { settle(callId) }
     default:
       break
     }
@@ -537,6 +540,8 @@ actor GroupRings {
   /// Gives the ring of `callId` to a join made in the chat, which
   /// ends its system call from then on.
   func take(_ callId: String) -> UUID? {
+    // Joined after all: the watch of a declined ring has nothing left to tell
+    unwatch(callId)
     guard ringing?.call.callId == callId else { return nil }
     // Forgotten, so the report of it that is still on its way does not end it
     if reporting == ringing?.system { reporting = nil }
@@ -548,20 +553,22 @@ actor GroupRings {
   func dismiss(_ callId: String) async {
     guard ringing?.call.callId == callId else { return }
     settle(callId)
-    await end(stop(), .unanswered)
+    await end(turnDown(), .unanswered)
   }
 
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   func joined(_ callId: String) async {
     joined = callId
     settle(callId)
+    unwatch(callId)
     if checking == callId { checking = nil }
-    if ringing?.offer?.callId == callId { await dismiss(callId) }
+    if ringing?.offer?.callId == callId { await end(stop(), .unanswered) }
   }
 
   /// A `gcall-end` takes the ring of its call down, or the answer to it that waits.
   func callEnded(_ callId: String) async {
     if checking == callId { checking = nil }
+    unwatch(callId)
     if ringing?.call.callId == callId { await miss(.remoteEnded) }
     await ports.callEnded(callId)
   }
@@ -575,6 +582,7 @@ actor GroupRings {
     unrung = []
     settled = []
     joined = nil
+    unwatchDeclined()
     if let waited = stopWaiting() {
       await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, .failed)
@@ -596,6 +604,7 @@ actor GroupRings {
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.
   func appLocked() async {
     checking = nil
+    unwatchDeclined()
     if let waited = stopWaiting() {
       await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, waited.answered ? .failed : .remoteEnded)
@@ -636,7 +645,26 @@ actor GroupRings {
   }
 
   private func expired(_ callId: String, _ reason: CallSystemEndReason) async {
+    unwatch(callId)
     if ringing?.call.callId == callId { await miss(reason) }
+  }
+
+  /// Takes the ring down and leaves its watch running.
+  private func turnDown() -> Ringing? {
+    guard let ring = ringing else { return nil }
+    // Held first, so the session is held across the two. A ring declined before its watch began
+    // has nothing to run on, and nothing would give its hold back
+    if !ring.tasks.isEmpty { declined[ring.call.callId] = ring }
+    ringing = nil
+    return ring
+  }
+
+  private func unwatch(_ callId: String) {
+    for task in declined.removeValue(forKey: callId)?.tasks ?? [] { task.cancel() }
+  }
+
+  private func unwatchDeclined() {
+    for callId in Array(declined.keys) { unwatch(callId) }
   }
 
   /// Forgets the ringing call and stops its watch, which gives back its room's circuit. `next`
@@ -667,7 +695,7 @@ actor GroupRings {
   }
 
   private func updateHold() {
-    let holds = awaited != nil || ringing != nil
+    let holds = awaited != nil || ringing != nil || !declined.isEmpty
     guard holds != holdsSession else { return }
     holdsSession = holds
     ports.holdSession(holds)

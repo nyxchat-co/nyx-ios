@@ -19,6 +19,8 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case waiting
   /// The wait for the first offer after AUTH: 15 s.
   case fetching
+  /// The offer of a ring turned down, for as long as that ring would have run.
+  case keptOffer
   /// ICE `disconnected` for 3 s.
   case disconnected
   /// Reconnecting for 30 s.
@@ -50,8 +52,6 @@ public enum CallEvent: Sendable {
   /// the microphone still stands before the answer. It can be answered as long as its caller rings.
   case answerPending(callID: String)
   case decline
-  /// The "Busy" action while another call is going on.
-  case declineBusy
   case hangUp
   /// The call ended without the person: the system, another call. A ring is then missed, and a
   /// call is hung up.

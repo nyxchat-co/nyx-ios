@@ -644,11 +644,12 @@ public actor CallController {
     Diag.event(.callSetup, (.outcome, outcome), (.ice, 0))
   }
 
-  /// The mailbox DIDs of the running call and of the waiting ring: the links they need.
+  /// The mailbox DIDs of the running call, of the waiting ring and of a ring turned down while it
+  /// could still be answered: the links they need.
   private var wantedLinkDids: Set<String> {
     let state = machine.state
-    guard state.isNonTerminal else { return [] }
-    return Set([state.peer, state.waiting?.peer].compactMap { $0?.ourDid })
+    let live = state.isNonTerminal ? [state.peer?.ourDid, state.waiting?.peer.ourDid] : []
+    return Set((live + [machine.keptOfferDid]).compactMap { $0 })
   }
 
   /// A call on a mailbox DID, running or waiting, holds that mailbox's link while it is not over.
@@ -774,6 +775,8 @@ public actor CallController {
     machine.forgetRings()
     // The confirm notice is up only for an answer that is held
     if holdsAnswer { releaseHeld() } else { dropHeld() }
+    // The link a declined ring still held goes with its offer
+    releaseMailboxLinks()
     publish()
   }
 
@@ -932,7 +935,7 @@ public actor CallController {
     switch event {
     case .accept:
       await system.requestAnswer(uuid: uuid)
-    case .decline, .declineBusy, .hangUp:
+    case .decline, .hangUp:
       systemCall?.endedLocally = true
       await system.requestEnd(uuid: uuid)
     default:
