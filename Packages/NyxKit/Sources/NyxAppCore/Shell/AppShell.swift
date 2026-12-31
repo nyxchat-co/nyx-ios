@@ -1,4 +1,5 @@
 import FeatureBackup
+import FeatureChats
 import FeatureContacts
 import FeatureLock
 import Foundation
@@ -42,6 +43,10 @@ public final class AppShell {
   /// The app's one notifier: the glass notice above everything, sheets included, shows what reaches it.
   public let notifier = InAppNotifier()
   public let banner: AppBannerViewModel
+  /// The offer of Standard, over every screen past the PIN.
+  public let standardOffer: StandardOfferViewModel
+  /// The way back from Standard, which the chat list shows.
+  public let standardReturn: StandardReturnViewModel
   public let securityWarning: SecurityWarningViewModel
   /// Where an invite link opened from outside enters the app.
   public let inviteLinks: InviteLinkEntry
@@ -121,6 +126,20 @@ public final class AppShell {
         container.webSocketRepository.observeClockFault()
       },
       openTorSettings: { navigationHandler.send(ScreenNavigation.torSettings) })
+    let reportLevel: @MainActor (L10nKey) -> Void = { [notifier] key in
+      notifier.show(.levelFailure(key))
+    }
+    standardOffer = StandardOfferViewModel(
+      observeOffer: { [unowned container] in container.observeStandardOffer() },
+      keepWaiting: { [unowned container] in container.observeStandardOffer.keepWaiting() },
+      switchToStandard: { [unowned container] in await container.switchToStandard() },
+      openSettings: { navigationHandler.send(ScreenNavigation.torSettings) },
+      report: reportLevel)
+    standardReturn = StandardReturnViewModel(
+      observeShown: { [unowned container] in container.observeStandardReturn() },
+      drawn: { [unowned container] in container.observeStandardReturn.onDrawn() },
+      goBack: { [unowned container] in await container.returnFromStandard() },
+      report: reportLevel)
     updateRequired = UpdateRequiredViewModel(
       observeUpdateRequired: { [unowned container] in
         container.webSocketRepository.observeUpdateRequired()

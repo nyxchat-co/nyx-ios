@@ -108,6 +108,23 @@ struct MediatorRouteControllerTests {
     #expect(repository.isAvailable)
   }
 
+  @Test("the level left through the offer is stored by the write that turns the route off")
+  func leaving() async {
+    let (controller, store, _) = controller()
+    let repository = MediatorRouteRepositoryImpl(store: store, controller: controller)
+    #expect(await repository.setPrivacyLevel(.tor))
+    let before = preferences.writes.count
+
+    #expect(await repository.setPrivacyLevel(.standard, leaving: .tor))
+
+    let written = preferences.writes.dropFirst(before).filter {
+      $0[MediatorRouteStore.keyPrivacyLevel] != nil
+    }
+    #expect(written.count == 1)
+    #expect(written.first?[MediatorRouteStore.keyReturnLevel] == "tor")
+    #expect(repository.returnLevel() == .tor)
+  }
+
   @Test("every move between levels goes the way of the route it changes")
   func moves() async {
     let (controller, store, _) = controller()

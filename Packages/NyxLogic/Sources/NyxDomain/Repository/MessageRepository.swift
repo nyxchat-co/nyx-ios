@@ -90,6 +90,20 @@ public protocol MessageRepository: Sendable {
   /// socket is touched and no outbox row is written.
   func sendMessage(_ message: Message) async throws -> Message
 
+  /// Stores every one of `messages` in one transaction, as a send stores one, so that no kill of
+  /// the app can keep some and lose the others. Nothing is sent: `sendStored(messageId:)` does
+  /// that. One left unsent is failed by the stale sweep and resent from there.
+  ///
+  /// - Returns: The messages as stored.
+  func storeForSending(_ messages: [Message]) async throws -> [Message]
+
+  /// Sends a message that `storeForSending(_:)` wrote. A failure settles its status as after
+  /// `sendMessage(_:)`.
+  ///
+  /// - Returns: nil, doing nothing, when the message is no longer `sending` or is being sent.
+  @discardableResult
+  func sendStored(messageId: String) async throws -> Message?
+
   /// Persists a message that arrived from a peer and surfaces it in its conversation.
   ///
   /// Three writes, in this order and in one transaction: the message row, the conversation

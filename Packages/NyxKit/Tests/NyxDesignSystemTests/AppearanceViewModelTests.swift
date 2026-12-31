@@ -57,4 +57,5 @@ private struct RefusingPreferences: AutoDownloadPreferences {
 
   func getString(_ key: String) throws -> String? { nil }
   func putString(_ key: String, _ value: String) throws { throw Refused() }
+  func putStrings(_ values: [String: String]) throws { throw Refused() }
 }

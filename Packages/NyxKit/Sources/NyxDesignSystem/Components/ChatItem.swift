@@ -175,7 +175,7 @@ public struct ChatItemModel: Identifiable, Hashable, Sendable {
 /// A tap calls `onTap`, and a press held for 400 ms calls `onLongPress`, when there is one, with a
 /// haptic tap, as Compose's `combinedClickable` does. VoiceOver reads the row as one button, in the
 /// order it is drawn, and offers the long press as the action "More options"
-/// (`chat_more_options`).
+/// (`chat_more_options`), or as `longPressActionLabel`; with that nil it offers none.
 public struct ChatItem: View {
   @Environment(\.nyxTheme) private var theme
 
@@ -184,6 +184,7 @@ public struct ChatItem: View {
   let isSelected: Bool
   let onTap: () -> Void
   let onLongPress: (() -> Void)?
+  let longPressActionLabel: L10nKey?
 
   @State private var isPressed = false
   @State private var longPresses = 0
@@ -194,13 +195,15 @@ public struct ChatItem: View {
     searchQuery: String = "",
     isSelected: Bool = false,
     onTap: @escaping () -> Void,
-    onLongPress: (() -> Void)? = nil
+    onLongPress: (() -> Void)? = nil,
+    longPressActionLabel: L10nKey? = .chatMoreOptions
   ) {
     self.chat = chat
     self.searchQuery = searchQuery
     self.isSelected = isSelected
     self.onTap = onTap
     self.onLongPress = onLongPress
+    self.longPressActionLabel = longPressActionLabel
   }
 
   public var body: some View {
@@ -293,8 +296,8 @@ public struct ChatItem: View {
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction(.default, onTap)
     .accessibilityActions {
-      if let onLongPress {
-        Button(L10n.string(.chatMoreOptions), action: onLongPress)
+      if let onLongPress, let longPressActionLabel {
+        Button(L10n.string(longPressActionLabel), action: onLongPress)
       }
     }
   }

@@ -103,6 +103,9 @@ public final class ItemPreparer: Sendable {
   private let mediaQuality: any MediaQualityRepository
   private let log = NyxLog(.attachments)
 
+  /// One preparation at a time reads a picked source, whichever lane or job asks for it.
+  let reading = KeyedSerialExecutor<CodeUnitKey>()
+
   public init(
     store: TransferStore,
     sources: any AttachmentSources,
@@ -127,9 +130,26 @@ public final class ItemPreparer: Sendable {
 
   /// Prepares `item`, a `PREPARING` row.
   ///
+  /// The items of one share sent to several chats name one picked source. It is read and prepared
+  /// for the first of them, and the transaction that makes that one `ENCRYPTED` points the others at
+  /// copies of its ciphertext, which each encrypts again under its own key, as this device's own
+  /// copy. Their passes can run side by side, since a chat with a mailbox has a lane and locks of
+  /// its own, so a picked source is held by one preparation from the read of its row to its release.
+  ///
   /// - Throws: `CancellationError` when cancelled, or once the session is not usable; what the
   ///   store throws.
   public func prepare(_ item: AttachmentRecord) async throws -> PrepareOutcome {
+    guard let source = TransferStore.pickedSourceOf(item) else { return try await prepareRow(item) }
+    return try await reading.run(CodeUnitKey(source)) {
+      // As it is now: the preparation this one waited for may have given it a copy to read
+      guard let row = try await store.item(item.id), row.isIn(.preparing) else {
+        return .failed(.prepareFailed)
+      }
+      return try await prepareRow(row)
+    }
+  }
+
+  private func prepareRow(_ item: AttachmentRecord) async throws -> PrepareOutcome {
     let sourceUri = item.sourceUri
     let ownCopy = sourceUri.map(AttachmentFileStore.isLocalFileName) ?? false
     // This device's own copy was prepared once already, whatever its kind: it is only encrypted
@@ -244,15 +264,64 @@ public final class ItemPreparer: Sendable {
     prepared.sourceUri = nil
     prepared.transferState = TransferState.encrypted.rawValue
     prepared.transferredBytes = 0
-    if try await !store.update(prepared, from: TransferState.preparing.rawValue, preview: preview) {
+    let picked = source.pickedUri
+    let stored: Bool
+    if let picked {
+      stored = try await storeForEveryChat(
+        prepared, readFrom: picked, item, pass, preview: preview)
+    } else {
+      stored = try await store.update(
+        prepared, from: TransferState.preparing.rawValue, preview: preview)
+    }
+    if !stored {
       // Cancelled, deleted or failed meanwhile: nothing will name the file or the key
       prepared.blobKey = nil
       key.wipe()
       Self.delete(file)
+      // The other chats may have been the last to need the source
+      if picked != nil { await source.release() }
       return .failed(.prepareFailed)
     }
     await source.release()
     return .prepared(prepared)
+  }
+
+  /// Stores `prepared`, read from the picked source `picked` for `item`, and in the same
+  /// transaction gives a copy of its file to each item of another chat that waits for that source.
+  /// A copy that cannot be made leaves its item to read the source itself.
+  ///
+  /// - Returns: whether `prepared` itself was stored.
+  private func storeForEveryChat(
+    _ prepared: AttachmentRecord, readFrom picked: String, _ item: AttachmentRecord,
+    _ pass: PassCheck, preview: AttachmentPreviewRecord?
+  ) async throws -> Bool {
+    var copies: [String: String] = [:]
+    var unused: [String] = []
+    do {
+      if let localFile = prepared.localFile {
+        for other in try await store.sameSource(as: item) {
+          try pass.stopIfEnded()
+          if let copy = await files.copyOf(localFile) { copies[other] = copy }
+        }
+      }
+      let result = try await store.encrypted(
+        prepared, preview: preview, source: picked, copies: copies)
+      unused = result.unused
+      // A row names each of the others now
+      copies.values.forEach(files.release)
+      await files.deleteFiles(unused)
+      return result.stored
+    } catch {
+      await files.deleteFiles(Array(copies.values))
+      copies.values.forEach(files.release)
+      throw error
+    }
+  }
+
+  /// Gives a picked source back once no item of any chat is still to be read from it.
+  fileprivate func release(picked uri: String) async {
+    // Unknown counts as named: the app lock and the next start delete the copy anyway
+    if (try? await store.isSourceNamed(uri)) == false { sources.releaseGrant(uri) }
   }
 
   /// A picked photo: re-encoded in memory to the `ImageGeometry` of its conversation
@@ -618,6 +687,10 @@ public final class ItemPreparer: Sendable {
 
     /// Gives the source back, once the item is `ENCRYPTED`.
     func release() async
+
+    /// The picked source this content was read from, which the items of other chats may name too;
+    /// nil for this device's own copy.
+    var pickedUri: String? { get }
   }
 
   /// A picked source URI: its lasting grant is given back once the item is encrypted.
@@ -637,7 +710,9 @@ public final class ItemPreparer: Sendable {
 
     func open() throws -> any BlobByteSource { try owner.sources.open(uri) }
 
-    func release() async { owner.sources.releaseGrant(uri) }
+    func release() async { await owner.release(picked: uri) }
+
+    var pickedUri: String? { uri }
   }
 
   /// A picked photo re-encoded in memory, `photo`; the grant on `uri` is given back once the item
@@ -657,7 +732,9 @@ public final class ItemPreparer: Sendable {
 
     func open() throws -> any BlobByteSource { SecretBytesSource(photo) }
 
-    func release() async { owner.sources.releaseGrant(uri) }
+    func release() async { await owner.release(picked: uri) }
+
+    var pickedUri: String? { uri }
   }
 
   /// A picked video transcoded into `video` under `tmp/`; the grant on `uri` is given back once
@@ -677,7 +754,9 @@ public final class ItemPreparer: Sendable {
 
     func open() throws -> any BlobByteSource { FileSource(try FileHandle(forReadingFrom: video)) }
 
-    func release() async { owner.sources.releaseGrant(uri) }
+    func release() async { await owner.release(picked: uri) }
+
+    var pickedUri: String? { uri }
   }
 
   /// This device's own copy of the item that `item` replaces, the file `localFile` under the key
@@ -709,6 +788,8 @@ public final class ItemPreparer: Sendable {
     }
 
     func release() async { await owner.files.deleteFiles([localFile]) }
+
+    var pickedUri: String? { nil }
   }
 }
 

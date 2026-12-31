@@ -184,7 +184,7 @@ public struct ForwardMessagesUseCase: Sendable {
 
     await spread(targets.map(\.id))
     for target in targets {
-      guard let ourDid = try await ourDid(in: target) else { continue }
+      guard let ourDid = try await groupRepository.sendingDid(in: target) else { continue }
       Task { await forward(inOrder, comment: comment, into: target, as: ourDid) }
     }
     return ForwardResult(targets: targets.count, refusedTargets: targetIds.count - targets.count)
@@ -247,14 +247,5 @@ public struct ForwardMessagesUseCase: Sendable {
     }
     log.debug("Forwarded an attachment message")
     return true
-  }
-
-  /// Our DID in `conversation`: the one the user is the participant under, or the group DID; nil
-  /// when it has none.
-  private func ourDid(in conversation: Conversation) async throws -> String? {
-    switch conversation.type {
-    case .group: try await groupRepository.getOurGroupDid(groupId: conversation.id)
-    default: conversation.participants.first(where: \.isCurrentUser)?.userId
-    }
   }
 }

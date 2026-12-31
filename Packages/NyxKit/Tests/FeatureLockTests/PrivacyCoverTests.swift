@@ -288,4 +288,5 @@ private final class MemoryPreferences: AutoDownloadPreferences, @unchecked Senda
   private var values: [String: String] = [:]
   func getString(_ key: String) throws -> String? { values[key] }
   func putString(_ key: String, _ value: String) throws { values[key] = value }
+  func putStrings(_ new: [String: String]) throws { values.merge(new) { _, new in new } }
 }

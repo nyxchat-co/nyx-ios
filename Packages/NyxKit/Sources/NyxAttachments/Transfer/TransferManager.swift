@@ -384,10 +384,12 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
   private func sourceOf(_ item: AttachmentRecord) async -> String? {
     let encrypted = item.blobKey != nil && item.digest != nil && item.paddedSize > 0
     if encrypted, let copy = item.localFile { return await files.exists(copy) ? copy : nil }
-    guard let source = item.sourceUri, !AttachmentFileStore.isLocalFileName(source),
-      sources.isGranted(source)
-    else { return nil }
-    return source
+    guard let source = item.sourceUri else { return nil }
+    // Or a copy it was given and was not yet encrypted from: a forwarded item, or one of a share
+    if AttachmentFileStore.isLocalFileName(source) {
+      return await files.exists(source) ? source : nil
+    }
+    return sources.isGranted(source) ? source : nil
   }
 
   /// Cancels `messageId` before its descriptor left: a
@@ -430,7 +432,10 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     let pickedSources = try await store().items(messageId).compactMap(TransferStore.pickedSourceOf)
     let localFiles = try await store().delete(messageId)
     await files.deleteFiles(localFiles)
-    pickedSources.forEach(sources.releaseGrant)
+    // A source another chat of the same share is still to be read from stays
+    for source in pickedSources {
+      if try await !store().isSourceNamed(source) { sources.releaseGrant(source) }
+    }
     failures.clear(messageId)
     watchdog.restart()
     // Another message may have waited behind the pass that stopped

@@ -269,6 +269,25 @@ extension TransferManagerTests {
     #expect(scheduler.scheduled.count == 1)
   }
 
+  @Test("should send as new an item still to be encrypted from a copy it was given")
+  func resendsAnItemGivenACopy() async throws {
+    // Given - one item uploaded long ago, one still to encrypt from the copy a share gave it
+    try await failedUploaded(uploadedAt: Self.now - 30 * Self.day)
+    try Data(uploadedCopy.bytes).write(to: attachmentsDir.appending(path: "b.nyxb"))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "waiting", Self.messageID, .failed, index: 1, size: uploadedCopy.size,
+        paddedSize: uploadedCopy.paddedSize, sourceUri: "b.nyxb", blobKey: uploadedCopy.key)
+    ])
+
+    // When
+    let newId = try #require(try await manager().resendAsNew(Self.messageID))
+
+    // Then
+    let items = try await db.attachments.getAttachmentsForMessage(newId)
+    #expect(items.map(\.sourceUri) == ["a.nyxb", "b.nyxb"])
+  }
+
   @Test(
     "should create nothing past the window when an item has nothing left to be prepared from")
   func createsNothingWithoutSource() async throws {
