@@ -44,10 +44,6 @@ public struct WhistlesUiState: Sendable, Hashable {
     isSearchActive && hasSearchQuery && filteredWhistles.isEmpty
   }
 
-  public var shouldShowCompactHeader: Bool {
-    !filteredWhistles.isEmpty && !isLoadingWhistles && !isSearchActive
-  }
-
   public var shouldShowEmptyState: Bool {
     !isSearchActive && filteredWhistles.isEmpty && archivedCount == 0 && !isLoadingWhistles
       && !loadFailed

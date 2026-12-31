@@ -2,6 +2,8 @@ import FeatureChat
 import Foundation
 import NyxCallProtocol
 import NyxDomain
+import NyxTestSupport
+import SwiftUI
 import Testing
 
 @testable import NyxAppCore
@@ -99,12 +101,39 @@ struct CallInfoLogTests {
   }
 }
 
+@MainActor
+struct CallsTabHeaderTests {
+  @Test("the Calls title is large at the top and small once the log is scrolled")
+  func shrinksOnScroll() async {
+    let empty = TabScreenHost(CallsScreen(viewModel: CallsViewModel()))
+    let large = empty.titleInkHeight
+    let log = (0..<30).map { index in
+      CallLogRow(
+        entry: CallLogEntry(
+          callID: "call-\(index)", conversationID: "c", direction: .incoming, media: [.audio],
+          outcome: .answered, createdAt: 0, connectedAt: nil, endedAt: nil),
+        displayName: "Ana", isCallable: true)
+    }
+    var calls = RecordingCalls()
+    calls.log = log
+    let viewModel = CallsViewModel(calls: calls)
+    await viewModel.observe()
+    let tab = TabScreenHost(CallsScreen(viewModel: viewModel))
+    let atTop = tab.titleInkHeight
+    tab.scroll(to: 300)
+
+    #expect(atTop == large)
+    #expect(tab.titleInkHeight < large - 5)
+  }
+}
+
 private actor DeletedCalls {
   var ids: [String] = []
   func add(_ new: [String]) { ids += new }
 }
 
-private struct RecordingCalls: CallsFacade {
+struct RecordingCalls: CallsFacade {
+  var log: [CallLogRow] = []
   private let recorder = DeletedCalls()
   var deleted: [String] { get async { await recorder.ids.sorted() } }
 
@@ -115,7 +144,12 @@ private struct RecordingCalls: CallsFacade {
   func observeCallable(conversationID: String) -> AsyncStream<CallAvailability> {
     AsyncStream { $0.finish() }
   }
-  func observeLog() -> AsyncStream<[CallLogRow]> { AsyncStream { $0.finish() } }
+  func observeLog() -> AsyncStream<[CallLogRow]> {
+    AsyncStream {
+      $0.yield(log)
+      $0.finish()
+    }
+  }
   func observeConversationLog(conversationID: String) -> AsyncStream<[CallLogEntry]> {
     AsyncStream { $0.finish() }
   }
