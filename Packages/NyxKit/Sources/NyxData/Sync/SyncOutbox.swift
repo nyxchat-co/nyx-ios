@@ -334,7 +334,33 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     guard !Self.applyingRemote, name != nil || level != nil, !(await ownDevices()).isEmpty,
       let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
     else { return }
-    await queue(.settings(SyncSettingsState(rev: rev, name: name, level: level)), replacing: true)
+    await queueSettings(SyncSettingsState(rev: rev, name: name, level: level))
+  }
+
+  /// The main device's level, said by itself and not for a change the person made: in answer to a
+  /// linked device's, to one just linked and as a session starts. A linked device says nothing.
+  public func tellLevel(_ level: String) async {
+    let own = await ownDevices()
+    guard !own.isEmpty, !own.contains(where: \.main),
+      let rev = try? await store.followingRev("settings", now: clock.currentTimeMillis)
+    else { return }
+    await queueSettings(SyncSettingsState(rev: rev, name: nil, level: level))
+  }
+
+  private func queueSettings(_ state: SyncSettingsState) async {
+    let own = await ownDevices()
+    let isLinked = own.contains(where: \.main)
+    let index = state.level.flatMap(PrivacyLevel.init(backupName:))
+      .flatMap(PrivacyLevel.allCases.firstIndex(of:))
+    do {
+      // A linked device's raise is kept before it leaves: the main device may not answer it
+      if isLinked, let index { try await devices.noteRaisedLevel(index, rev: state.rev) }
+      try await queue(.settings(state), for: own, replacing: true, sends: nil)
+      // The main device's is kept once queued, so one lost before that is told again
+      if !isLinked, let index { try await devices.noteSentLevel(index) }
+    } catch {
+      log.warning("A settings item could not be queued: \(errorTypeName(error))")
+    }
   }
 
   /// Queues a message of a peer the sender did not fan out to the devices of ours, for them to

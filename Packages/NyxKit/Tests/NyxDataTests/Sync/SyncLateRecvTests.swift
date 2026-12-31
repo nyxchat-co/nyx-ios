@@ -73,7 +73,8 @@ struct SyncLateRecvTests {
           try await conversations.addMovedMessageActivity(
             conversationId: conversation, unreadCount: 1, timestamp: 1)
         },
-        currentLevel: { .maximum }, applySettings: { _, _ in }, members: { _ in },
+        applySettings: { _, _ in }, tellLevel: {},
+        members: { _ in },
         readElsewhere: {}, quietNotice: { notices.add("\($0)") }),
       relay: relay, clock: clock)
     try await db.deviceStore.putOwnDevice(

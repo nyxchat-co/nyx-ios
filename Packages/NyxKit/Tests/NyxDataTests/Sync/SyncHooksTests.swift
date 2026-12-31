@@ -11,6 +11,8 @@ import os
 
 /// A `SyncRecording` that writes down what it was told.
 final class RecordingSync: SyncRecording {
+  func tellLevel(_ level: String) async {}
+
   private let lines = OSAllocatedUnfairLock(initialState: [String]())
 
   private let refuses = OSAllocatedUnfairLock(initialState: false)

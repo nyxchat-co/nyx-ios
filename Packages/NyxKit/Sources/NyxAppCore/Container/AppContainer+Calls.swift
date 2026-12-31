@@ -30,13 +30,13 @@ extension AppContainer {
     single {
       let useCase = SetPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
       useCase.setSyncRecorder(SessionSyncRecorder { [unowned self] in session().syncOutbox })
-      useCase.setFloor { [unowned self] in
+      useCase.setRole { [unowned self] in
         let session = session()
-        guard (try? await session.deviceDirectory.isMain()) == false,
-          let index = try? await session.deviceStore.levelFloor(),
-          PrivacyLevel.allCases.indices.contains(index)
-        else { return nil }
-        return PrivacyLevel.allCases[index]
+        if try await session.deviceDirectory.isMain() { return .main }
+        let index = try await session.deviceStore.mainLevel()
+        return .linked(
+          mainLevel: PrivacyLevel.allCases.indices.contains(index ?? -1)
+            ? index.map { PrivacyLevel.allCases[$0] } : nil)
       }
       return useCase
     }

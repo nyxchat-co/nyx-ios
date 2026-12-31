@@ -74,8 +74,8 @@ struct StandardReturnTests {
     let cases = [
       Case(name: "a tap that lands after a lock", expected: nil) { $2.usable = false },
       Case(name: "Maximum", expected: nil, level: .maximum),
-      Case(name: "a linked device", expected: .notChanged) { _, level, _ in
-        level.setFloor { .tor }
+      Case(name: "a linked device", expected: .belowMain) { _, level, _ in
+        level.setRole { .linked(mainLevel: .tor) }
       },
       Case(name: "an unwritten lowering", expected: .notChanged) { routes, _, _ in
         routes.lowerFails(true)
@@ -117,15 +117,14 @@ struct StandardReturnTests {
 
   /// A change to Maximum that has its turn and has not written yet: what is tapped now waits for
   /// it. Calling what this returns lets it go on.
-  private func raiseUnderWay(_ level: SetPrivacyLevelUseCase) async -> (
-    finish: @Sendable () -> Void, raise: Task<PrivacyLevelResult, Never>
-  ) {
+  private func raiseUnderWay(
+    _ level: SetPrivacyLevelUseCase, _ routes: FakeMediatorRouteRepository
+  ) async -> (finish: @Sendable () -> Void, raise: Task<PrivacyLevelResult, Never>) {
     let (turn, finish) = AsyncStream.makeStream(of: Void.self)
     let entered = StateCell(false)
-    level.setFloor {
+    routes.holdBeforeLevelMoves {
       entered.value = true
       for await _ in turn {}
-      return nil
     }
     let raise = Task { await level(.maximum) }
     #expect(await waitUntil { entered.value })
@@ -136,7 +135,7 @@ struct StandardReturnTests {
   func raisedBeforeTheSwitch() async {
     let observed = row(routes)
     let level = setLevel(routes)
-    let (finish, raise) = await raiseUnderWay(level)
+    let (finish, raise) = await raiseUnderWay(level, routes)
 
     let tap = Task { await switchToStandard(routes, level, observed)() }
     // The tap has passed the session and waits for the turn
@@ -154,7 +153,7 @@ struct StandardReturnTests {
     await cameByTheOffer()
     let level = setLevel(routes)
     let back = ReturnFromStandardUseCase(routes: routes, setPrivacyLevel: level, session: usable)
-    let (finish, raise) = await raiseUnderWay(level)
+    let (finish, raise) = await raiseUnderWay(level, routes)
 
     let tap = Task { await back() }
     #expect(await waitUntil { routes.returnReads > 0 })

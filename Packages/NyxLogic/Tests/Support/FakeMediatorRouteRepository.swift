@@ -56,6 +56,13 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     held.withLock { $0 = hold }
   }
 
+  private let heldBefore = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  /// Every change from now on waits for `hold` before the level moves.
+  public func holdBeforeLevelMoves(_ hold: @escaping @Sendable () async -> Void) {
+    heldBefore.withLock { $0 = hold }
+  }
+
   private let left = OSAllocatedUnfairLock(
     initialState: (level: PrivacyLevel?.none, reads: 0))
 
@@ -108,6 +115,7 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     let raising = level > choice.value
     if !raising, lowerFails { return false }
     if raising, raiseFails { return false }
+    await heldBefore.withLock { $0 }?()
     // As the real store, in one step before the level is seen to move: the way back that is left,
     // or none for a level that moves any other way
     if leaving != nil || level != choice.value { left.withLock { $0.level = leaving } }
