@@ -609,9 +609,19 @@ public final class SyncApplier: SyncFramesRepository {
     if name != nil || level != nil {
       // A level that is not above ours changes nothing
       try await effects.applySettings(name, level)
+      if let level { try await forgetTaken(level) }
       if let name { try await store.renameQueuedSettings(to: name) }
     }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
+  }
+
+  /// A raise kept from a run that failed is in force and stored once a level as high has been
+  /// taken over.
+  private func forgetTaken(_ level: PrivacyLevel) async throws {
+    guard let index = PrivacyLevel.allCases.firstIndex(of: level),
+      let owed = try await devices.untakenLevel(), owed <= index
+    else { return }
+    try await devices.forgetUntakenLevel()
   }
 
   /// The parts of a handler document a `sync` frame is read by.

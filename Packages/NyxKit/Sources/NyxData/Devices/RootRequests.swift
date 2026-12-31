@@ -196,6 +196,9 @@ public actor RootRequests {
   /// The erase: the account the asks were made for is gone.
   public func forgetAll() { taken = [] }
 
+  /// How many asks came again while their first run was under way or kept, for the tests.
+  private(set) var repeats = 0
+
   /// How many asks are remembered with their answers, for the tests.
   var keptCount: Int { taken.count }
 
@@ -219,6 +222,7 @@ public actor RootRequests {
   private func answerOnce(to ask: Ask, of deviceId: String) -> Task<Answer, Never> {
     let key = "\(deviceId) \(ask.id)"
     if let known = taken.first(where: { $0.key.utf8.elementsEqual(key.utf8) }) {
+      repeats += 1
       return known.answer
     }
     let answer = Task {

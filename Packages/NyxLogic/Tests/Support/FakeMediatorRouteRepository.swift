@@ -30,6 +30,16 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
 
   public var isLevelKnown: Bool { !unread.withLock { $0 } }
 
+  private let unwritten = OSAllocatedUnfairLock(initialState: false)
+
+  public func storeRaise() -> Bool {
+    let stillRefused = state.withLock { $0.raiseUnstored }
+    return unwritten.withLock {
+      if !stillRefused { $0 = false }
+      return !$0
+    }
+  }
+
   /// Makes the first choice refuse, as an unwritten Keychain entry does.
   public func firstChoiceFails(_ fails: Bool) { chosen.withLock { $0.storeFails = fails } }
 
@@ -126,6 +136,7 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     // As the real store, in one step before the level is seen to move: the way back that is left,
     // or none for a level that moves any other way
     if leaving != nil || level != choice.value { left.withLock { $0.level = leaving } }
+    if raising { unwritten.withLock { $0 = raiseUnstored } }
     choice.value = level
     await held.withLock { $0 }?()
     return !(raising && raiseUnstored)

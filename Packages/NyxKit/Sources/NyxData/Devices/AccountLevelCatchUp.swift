@@ -25,12 +25,11 @@ public struct AccountLevelCatchUp: Sendable {
     self.tell = tell
   }
 
-  /// Takes over a linked device's raise this main device could not take. It is kept until a change
-  /// made here has it in force and stored: one in force already may hold for this run of the app
-  /// only.
+  /// Takes over a linked device's raise this main device could not take. It is kept until the
+  /// takeover finds it in force and stored: one in force may hold for this run of the app only.
   private func takeUntaken() async throws {
     guard let index = try await devices.untakenLevel(),
-      PrivacyLevel.allCases.indices.contains(index), PrivacyLevel.allCases[index] > level()
+      PrivacyLevel.allCases.indices.contains(index)
     else { return }
     if await takeOver(PrivacyLevel.allCases[index]) == .applied {
       try await devices.forgetUntakenLevel()

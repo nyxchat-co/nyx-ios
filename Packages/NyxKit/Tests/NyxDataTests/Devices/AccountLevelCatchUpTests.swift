@@ -62,11 +62,12 @@ struct AccountLevelCatchUpTests {
 
     #expect(await run(taking: .failed) == ["take maximum"])
     #expect(await run(taking: .notSaved) == ["take maximum"])
-    // In force, maybe for this run of the app only: nothing to take, and it stays
-    #expect(await run(at: .maximum) == ["tell"])
+    // In force, but not written: the takeover says so, and it stays
+    #expect(await run(at: .maximum, taking: .notSaved) == ["take maximum", "tell"])
     #expect(try await storage.deviceStore.untakenLevel() == maximum)
 
-    #expect(await run() == ["take maximum"])
+    // In force and stored: let go
+    #expect(await run(at: .maximum) == ["take maximum", "tell"])
     #expect(try await storage.deviceStore.untakenLevel() == nil)
     #expect(await run() == [])
   }

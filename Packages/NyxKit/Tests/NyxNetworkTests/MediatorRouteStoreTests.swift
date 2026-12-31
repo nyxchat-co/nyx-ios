@@ -67,6 +67,10 @@ struct MediatorRouteStoreTests {
 
     #expect(store.privacyLevel == .maximum)
     #expect(store.isLevelChosen)
+    // A guess, so nothing of it is told or taken as settled, until a level is stored
+    #expect(!store.isLevelKnown)
+    #expect(store.setLevel(.standard))
+    #expect(store.isLevelKnown)
   }
 
   @Test("a setting that is no choice is Tor, not the clearnet, for good")
@@ -186,6 +190,21 @@ struct MediatorRouteStoreTests {
     preferences.writable(true)
     store.setOnionEstablished(true)
 
+    #expect(preferences.values[Self.route] == "tor")
+    #expect(MediatorRouteStore(preferences: preferences).isTor)
+  }
+
+  @Test("a raise that was not written is written when asked, once the Keychain takes it")
+  func storeRaiseWritesIt() {
+    let preferences = FlakyAutoDownloadPreferences()
+    let store = MediatorRouteStore.chosen(preferences: preferences)
+    preferences.writable(false)
+    #expect(!store.setLevel(.tor))
+    #expect(!store.storeRaise())
+
+    preferences.writable(true)
+
+    #expect(store.storeRaise())
     #expect(preferences.values[Self.route] == "tor")
     #expect(MediatorRouteStore(preferences: preferences).isTor)
   }

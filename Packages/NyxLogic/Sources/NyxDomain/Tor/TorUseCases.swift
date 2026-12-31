@@ -184,10 +184,12 @@ public final class SetPrivacyLevelUseCase: Sendable {
   }
 
   /// A raise another device of the account made, taken over here: it is not told back, and a
-  /// lower level changes nothing.
+  /// lower level changes nothing. `.applied` only when the level in force is known and stored.
   public func takeOver(_ target: PrivacyLevel) async -> PrivacyLevelResult {
     await serialized {
-      target > routes.privacyLevel ? await change(to: target, leaving: nil) : .applied
+      if target > routes.privacyLevel { return await change(to: target, leaving: nil) }
+      // In force already, but perhaps only as the guess, or by a raise that could not be written
+      return routes.isLevelKnown && routes.storeRaise() ? .applied : .notSaved
     } ?? .notChanged
   }
 
@@ -271,10 +273,18 @@ public final class SetPrivacyLevelUseCase: Sendable {
       if role.refuses(lowering: target) { return .belowMain }
       isLinked = role != .main
     }
+    // The person's pick is the later word than a raise still owed to a linked device. Let go before
+    // the change: a process that ends while it is carried along must not take the raise next time
+    if from != target, !isLinked { await letKeptRaiseGo() }
     let result = await change(to: target, leaving: leaving)
     // A linked device's lowering is its own matter: the main device takes raises only
     if from != target, !isLinked, result == .applied || result == .notSaved { await tell(target) }
     return result
+  }
+
+  private func letKeptRaiseGo() async {
+    let recorder = syncRecorder.withLock { $0 }
+    await Task { await recorder?.levelPicked() }.value
   }
 
   /// The level is changed already, so a caller that is cancelled still tells it.

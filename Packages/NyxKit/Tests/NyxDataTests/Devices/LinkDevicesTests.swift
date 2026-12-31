@@ -629,7 +629,7 @@ struct LinkDevicesTests {
     let first = Task { await requests.take(from: device, Self.group("a1")) }
     try await waitUntil { !ops.ran.isEmpty }
     let second = Task { await requests.take(from: device, Self.group("a1")) }
-    try await Task.sleep(for: .milliseconds(50))
+    #expect(await seesARepeat(requests))
     ops.release()
     await first.value
     await second.value
@@ -650,6 +650,17 @@ struct LinkDevicesTests {
     await requests.take(from: device, Self.group("a0"))
 
     #expect(ops.ran.count == RootRequests.maxTaken + 2)
+  }
+
+  /// Whether an ask that came again has reached `requests`: what a second delivery waits on.
+  private func seesARepeat(_ requests: RootRequests) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(60))
+    while await requests.repeats == 0 {
+      if clock.now >= deadline { return false }
+      try? await Task.sleep(for: .milliseconds(1))
+    }
+    return true
   }
 
   private func answersSent(naming text: String) -> Int {
@@ -681,7 +692,7 @@ struct LinkDevicesTests {
     let first = Task { await requests.take(from: device, ask) }
     try await waitUntil { !ops.ran.isEmpty }
     let second = Task { await requests.take(from: device, ask) }
-    try await Task.sleep(for: .milliseconds(50))
+    #expect(await seesARepeat(requests))
     #expect(ops.ran == ["showCode"])
     ops.release()
     await first.value

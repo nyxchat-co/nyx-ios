@@ -330,15 +330,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     Task { [self] in await flush(.conversation(conversationId)) }
   }
 
+  public func levelPicked() async {
+    // Only a main device keeps one, with a device linked or not by now
+    do { try await devices.forgetUntakenLevel() } catch {
+      log.warning("A raise left untaken was not dropped: \(errorTypeName(error))")
+    }
+  }
+
   public func settingsChanged(name: String?, level: String?) async {
     if Self.applyingRemote || (name == nil && level == nil) { return }
-    // The person's own choice here ends a linked device's raise that was still to be taken, with a
-    // device linked or not
-    if level != nil {
-      do { try await devices.forgetUntakenLevel() } catch {
-        log.warning("A raise left untaken was not dropped: \(errorTypeName(error))")
-      }
-    }
     guard !(await ownDevices()).isEmpty,
       let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
     else { return }

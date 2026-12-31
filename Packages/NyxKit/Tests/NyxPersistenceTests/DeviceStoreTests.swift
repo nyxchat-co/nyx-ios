@@ -147,6 +147,27 @@ struct MainDeviceLevelTests {
     withExtendedLifetime(directory) {}
   }
 
+  @Test("a raise left untaken goes with the last linked device")
+  func untakenGoesWithTheLastDevice() async throws {
+    let directory = try TestDirectory()
+    let store = DeviceStore(database: try openDatabase(in: directory))
+    for (id, peer) in [("d2", "p2"), ("d3", "p3"), ("shown", "")] {
+      try await store.putOwnDevice(
+        OwnDeviceRecord(
+          id: id, name: id, platform: "ios", main: false, linkOurDid: "o-\(id)",
+          linkPeerDid: peer))
+    }
+    try await store.noteUntakenLevel(2)
+
+    try await store.deleteOwnDevice(id: "d2")
+    #expect(try await store.untakenLevel() == 2)
+    // A code still being shown is no device that could have raised anything
+    try await store.deleteOwnDevice(id: "d3")
+
+    #expect(try await store.untakenLevel() == nil)
+    withExtendedLifetime(directory) {}
+  }
+
   @Test("erasing the account's devices forgets both levels")
   func forgotten() async throws {
     let directory = try TestDirectory()

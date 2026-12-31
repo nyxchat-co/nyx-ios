@@ -740,6 +740,13 @@ public struct DeviceStore: Sendable {
         sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
         arguments: [Self.replacedPrefix + id, Self.codePrefix + id])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
+      // A raise kept for a linked device is nobody's once none is linked
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE key = ? AND NOT EXISTS \
+          (SELECT 1 FROM own_devices WHERE link_peer_did <> '')
+          """,
+        arguments: [Self.untakenLevelKey])
       try db.execute(
         sql: "DELETE FROM sync_outbox WHERE device_id = :id", arguments: ["id": id])
       try db.execute(

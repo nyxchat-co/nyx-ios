@@ -497,6 +497,28 @@ struct SyncApplierTests {
     #expect(effects.events == (level == nil ? [] : ["settings - tor"]))
   }
 
+  @Test(
+    "a linked device's raise is kept when it fails and let go once taken, under either app's name",
+    arguments: [("tor", PrivacyLevel.tor), ("medium", .tor), ("Tor", nil), ("onion", nil)])
+  func linkedRaiseUnderEitherName(name: String, level: PrivacyLevel?) async throws {
+    let literal = #"{"items":[{"t":"settings","rev":7,"level":"\#(name)"}]}"#
+    let index = level.flatMap(PrivacyLevel.allCases.firstIndex(of:))
+    effects.failSettings(true)
+    if level == nil {
+      try await apply(literal: literal)
+    } else {
+      await #expect(throws: (any Error).self) { try await apply(literal: literal) }
+    }
+    #expect(try await db.deviceStore.untakenLevel() == index)
+
+    effects.failSettings(false)
+    effects.reset()
+    try await apply(literal: literal)
+
+    #expect(effects.events.first == (level == nil ? "tell" : "settings - tor"))
+    #expect(try await db.deviceStore.untakenLevel() == nil)
+  }
+
   @Test("a raise the main device could not take is kept for the next session")
   func untakenKept() async throws {
     let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
