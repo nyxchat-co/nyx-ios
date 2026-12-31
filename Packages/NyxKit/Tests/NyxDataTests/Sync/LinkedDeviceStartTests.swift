@@ -210,8 +210,35 @@ struct LinkedDeviceStartTests {
     let rows = try await fixture.queued
     let item = try #require(try JSONObject(parsing: rows[0].body))
     #expect(item.optJSONObject("inner")?.optLong("created_time") == 777)
-    #expect(item.optLong("received_at") == 900)
+    #expect(item.optLong("received_at") == RelayFixture.arrived)
     #expect(fixture.owed.withLock { $0 } == ["chat-1 did:peer:2.EzPhone true"])
+  }
+
+  struct Arrival: Sendable {
+    let receivedAt: Int64
+    var sentAt: Int64?
+    let filedAt: Int64
+  }
+
+  static let arrivals = [
+    Arrival(receivedAt: RelayFixture.arrived, filedAt: RelayFixture.arrived),
+    Arrival(receivedAt: RelayFixture.now + 60_000, filedAt: RelayFixture.now),
+    Arrival(
+      receivedAt: RelayFixture.arrived, sentAt: RelayFixture.arrived - 3_600_000,
+      filedAt: RelayFixture.arrived - 3_600_000),
+  ]
+
+  @Test("a relayed message goes with the time this device files it at", arguments: arrivals)
+  func relayCarriesTheFiledTime(row: Arrival) async throws {
+    let fixture = try await RelayFixture()
+
+    try await fixture.check(
+      dl: "stale", type: DIDCommType.basicMessage.rawValue, receivedAt: row.receivedAt,
+      sentAt: row.sentAt)
+
+    let rows = try await fixture.queued
+    let item = try #require(try JSONObject(parsing: rows[0].body))
+    #expect(item.optLong("received_at") == row.filedAt)
   }
 
   @Test("a message that named the current list, a receipt and a linked device relay nothing")
@@ -362,6 +389,8 @@ struct LinkedDeviceStartTests {
 private struct RelayFixture {
   static let ours = "did:peer:2.EzOurs"
   static let peer = "did:peer:2.EzPeer"
+  static let now: Int64 = 1_700_000_100_000
+  static let arrived: Int64 = 1_700_000_000_000
   /// Our list as signed, naming the tablet's DID.
   static let listBlob = FakeDeviceVerifier.blob(
     root: ours, version: 1, devices: ["did:peer:2.EzTablet"])
@@ -379,7 +408,7 @@ private struct RelayFixture {
   ) async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
-    let clock = ManualClock(wallMillis: 10_000)
+    let clock = ManualClock(wallMillis: Self.now)
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       contacts: db.contacts, wire: ScriptedControlWire(),
@@ -440,7 +469,7 @@ private struct RelayFixture {
   /// with `asLinked`, on a device that is linked (the account's main device is another one).
   func check(
     dl: String?, type: String, asLinked: Bool = false, innerCreated: Int64? = nil,
-    via: String? = nil, newCall: Bool = false
+    via: String? = nil, newCall: Bool = false, receivedAt: Int64 = arrived, sentAt: Int64? = nil
   ) async throws {
     if asLinked {
       try await db.deviceStore.putOwnDevice(
@@ -448,9 +477,10 @@ private struct RelayFixture {
           id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
           linkPeerDid: "m-peer"))
     }
-    let document = InboundMessageJson.build(
-      id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi", receivedAt: 900,
+    var document = InboundMessageJson.build(
+      id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi", receivedAt: receivedAt,
       channel: InboundChannel.ratchet, via: via, dl: dl, innerCreated: innerCreated)
+    if let sentAt { document.put(InboundReceivedAt.fieldSentAt, sentAt) }
     try await relay.check(messageJson: InboundMessageJson.render(document), newCall: newCall)
   }
 }

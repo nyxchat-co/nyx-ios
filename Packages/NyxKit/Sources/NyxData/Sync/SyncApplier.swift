@@ -128,6 +128,10 @@ public final class SyncApplier: SyncFramesRepository {
   private let log = NyxLog(.chat)
   /// When each chat was last told of late messages.
   private let told = OSAllocatedUnfairLock(initialState: [String: Int64]())
+  /// The newest late message of a sender that the handlers kept for a roster: its chat is told of
+  /// once a roster files it.
+  private let kept = OSAllocatedUnfairLock(
+    initialState: [String: (conv: String, wireId: String)]())
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -467,7 +471,8 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
-  /// How far behind this device's clock a relayed message may have arrived before it is late.
+  /// How far behind this device's clock the time a relayed message is filed at may be before it is
+  /// late. One written offline and sent hours later is late by this too.
   static let lateAfterMs: Int64 = 5 * 60 * 1_000
 
   /// How long a chat that was told of late messages is not told again.
@@ -480,7 +485,7 @@ public final class SyncApplier: SyncFramesRepository {
     guard let type = inner.optNonEmptyString("type"), SyncInner.relayed.contains(type),
       let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record),
-      try await isPeer(from, in: record),
+      try await maySend(type, from: from, in: record),
       let id = inner.optNonEmptyString("id")
     else {
       log.debug("A relayed message that names no peer of the chat dropped")
@@ -498,17 +503,32 @@ public final class SyncApplier: SyncFramesRepository {
       news = try await messages.findBySenderAndWireId(senderDid: from, wireId: id) == nil
     }
     try await effects.inbound(document)
-    guard news, try await messages.findBySenderAndWireId(senderDid: from, wireId: id) != nil else {
+    guard news else { return nil }
+    guard try await messages.findBySenderAndWireId(senderDid: from, wireId: id) != nil else {
+      kept.withLock { $0[from] = (conv, id) }
       return nil
     }
     return conv
+  }
+
+  /// The chats in which a late message that was kept for a roster is filed by now.
+  private func filedSinceKept() async throws -> Set<String> {
+    var chats: Set<String> = []
+    for (from, late) in kept.withLock({ $0 }) {
+      if try await messages.findBySenderAndWireId(senderDid: from, wireId: late.wireId) != nil {
+        kept.withLock { $0[from] = nil }
+        chats.insert(late.conv)
+      }
+    }
+    return chats
   }
 
   /// Says once, without a sound, that late messages are waiting, after the whole frame: what it
   /// says was read on another device is not told of, nor what a muted or hidden chat holds.
   private func tellOfLate(_ chats: Set<String>) async throws {
     var kinds: Set<NotificationKind> = []
-    for id in chats {
+    let released = try await filedSinceKept()
+    for id in chats.union(released) {
       guard let record = try await conversations.getConversationById(id) else { continue }
       let chat = ConversationMapper.toDomainModel(record)
       if chat.unreadCount > 0 && !chat.isMuted && !chat.isHidden && isDueQuietNotice(id) {
@@ -531,6 +551,27 @@ public final class SyncApplier: SyncFramesRepository {
   /// The erase of this phone: what the erased account was told of says nothing of the next one.
   public func forgetTold() {
     told.withLock { $0 = [:] }
+    kept.withLock { $0 = [:] }
+  }
+
+  /// Whether a relayed `type` of `did` goes to the handlers of `record`: from a peer of the chat,
+  /// or a group's message that they keep until a roster names its sender. The main device queues
+  /// what it kept that way ahead of the roster that named the sender, so it is not known here yet.
+  /// One with a member row, of one who left too, is no such newcomer.
+  private func maySend(_ type: String, from did: String, in record: ConversationRecord)
+    async throws -> Bool
+  {
+    if try await isPeer(did, in: record) { return true }
+    guard record.type == ConversationType.group.rawValue,
+      type == DIDCommType.basicMessage.rawValue || type == DIDCommType.attachment.rawValue,
+      try await !groupMembers.hasRow(groupDid: did)
+    else { return false }
+    // The other side of a direct chat is no member to wait for: its message would be filed there
+    return try await !conversations.findAnyConversationCandidates(did).contains { candidate in
+      candidate.type == ConversationType.direct.rawValue
+        && ConversationMapper.toDomainModel(candidate).participants
+          .contains { !$0.isCurrentUser && $0.userId == did }
+    }
   }
 
   /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct

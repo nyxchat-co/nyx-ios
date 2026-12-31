@@ -728,6 +728,8 @@ public final class RatchetService: RatchetReceiving, Sendable {
     }
 
     if frame.ct.isEmpty { return (.failed(.malformed, askReset: false), nil) }
+    // `admits` was asked before this transaction, and a removal can have run since
+    if try await isRetired(frame.peerDid) { return (.failed(.stale, askReset: false), nil) }
 
     let crypto = try cryptoProvider.get()
     let sessions = try await store.sessionsOf(ourDid: frame.ourDid, peerDid: frame.peerDid)
@@ -882,6 +884,8 @@ public final class RatchetService: RatchetReceiving, Sendable {
     // A restore tells every peer once, whatever was sent before; every other reason is limited
     let limited = reason != .restored
     let bundle: PeerBundle? = try await transaction {
+      // A record written for a removed device would make it a known peer again
+      if try await isRetired(peerDid) { return nil }
       let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid)
       let interval = AppConstants.Ratchet.initFailedMinInterval.wholeMilliseconds
       if limited, let peer, t - peer.initSentAt < interval { return nil }
@@ -1061,6 +1065,8 @@ public final class RatchetService: RatchetReceiving, Sendable {
     let applied: InitOutcome
     do {
       applied = try await transaction {
+        // `known` is from before this transaction, and the device can have been removed since
+        if try await isRetired(peerDid) { return .refusedUnknownPeer }
         let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid)
         if let peer, createdTimeSeconds <= peer.lastInitTime { return .refusedStale }
         if let moved,
@@ -1140,6 +1146,10 @@ public final class RatchetService: RatchetReceiving, Sendable {
     else { return }
     try await deviceIntake.startGeneration(
       ourDid: ourDid, root: peerDid, blob: RatchetWire.devices(ofInitBody: body))
+  }
+
+  private func isRetired(_ did: String) async throws -> Bool {
+    try await deviceStore?.device(did)?.retiredAt != nil
   }
 
   private func isKnownPeer(ourDid: String, peerDid: String) async throws -> Bool {
