@@ -129,6 +129,13 @@ public final class InviteLinkConfirmation {
     return true
   }
 
+  /// A link whose flow could not send waits again, so "Add <name>?" shows once more and the link
+  /// need not be opened a second time. A newer link that waits is left.
+  public func keep(_ invite: String) {
+    guard !pendingInvites.isWaiting else { return }
+    pendingInvites.offer(invite)
+  }
+
   /// A link read from a QR code waits like one opened from outside, and is asked about by the
   /// same question.
   public func offerScanned(_ invite: String) {

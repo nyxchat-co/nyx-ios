@@ -151,7 +151,10 @@ public struct QrGenerateSection: View {
           .tint(theme.colors.content.color)
           .frame(width: Self.spinnerSize, height: Self.spinnerSize)
         centered(
-          L10n.string(state.isPreparingMailbox ? .maxAnonPreparing : .qrGenerateGenerating),
+          L10n.string(
+            state.isConnecting
+              ? .connectionStripConnecting
+              : state.isPreparingMailbox ? .maxAnonPreparing : .qrGenerateGenerating),
           style: Self.smallStyle,
           color: theme.colors.contentSecondary)
       }

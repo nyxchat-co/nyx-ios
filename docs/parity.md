@@ -2482,6 +2482,7 @@ paths are under `app/src/main/java/com/nyx/nyxchat`.
 | Message outbox, ratchet | `data/repository/MessageRepositoryImpl.kt` (`flushAwaitingSession`, `resendUndelivered`, `pairsAwaitingSession`, the stale sweep's skip) | `MessageRepositoryImpl`: a message to a pair with no session stays `SENDING`, a group copy waits as `AWAITING_SESSION`, the session's arrival sends what waited, and a lost session's peer is sent again what it has not confirmed under the same ids, at most 500 of the last 30 days. What is not delivered (`SENT`) is owed whatever it was composed at, within the window; what is (`DELIVERED`, `READ`) only when it is newer than the peer's `have_until`, and with no `have_until` never. A group peer's copies are bounded the same way (a `READ` copy does not exist), from the status the row holds. A message that was deleted is never resent, nor a consumed view-once one. A resend of history carries the message's own time (`sent_at`, in direct, attachment and group envelopes; an outbox replay and a first send leave it out) | Done | MessageRepositoryImplOutboxTest, MessageRepositoryImplRecipientDeliveryTest, MessageDaoTest | MessageRepositoryImplRatchetTests, MessageRepositoryImplRecipientDeliveryTests, MessageStoreResendTests |
 | Restored history | `data/backup/RestoredHistory.kt`, with `UserRestoredHistory` (`restored_have_until` of `UserPreferences`) | `RestoredHistory` (NyxDomain), `UserRestoredHistory` (`Sources/NyxData/Ratchet`) over `SecurePreferences`; `get()`, `set(_:)` and `clear()` throw, where Android's preferences do not, and an unreadable value is an error, never nil | Done; built by NyxAppCore's `AppContainer` (`restoredHistory`), read by `StoreRatchetPeerDirectory` and written and cleared by `BackupImporter`. It lives in the user's Keychain item, which the device wipe and a logout empty | | UserRestoredHistoryTests, StoreRatchetPeerDirectoryTests, BackupArchiveTests, BackupWiringTests, InstallResetTests |
 | Group cap | `data/repository/GroupRepositoryImpl.kt` (`AppConstants.Group.MAX_MEMBERS`) | `GroupRepositoryImpl`: an invite is refused at 100 members, an accept past it is rejected, a roster adds members only up to the cap; the session with a member is started at the accept and dropped at a removal or a leave | Done | GroupRepositoryImplMembersTest, GroupRepositoryImplRemoveTest | GroupRepositoryImplCapTests, GroupRepositoryImplRemoveTests, GroupRepositoryImplAdvertiseTests |
+| Refused accept | `data/repository/GroupOutgoingInvites.kt` (`queueRefusal`), `GroupLeave.kt` (`ourDidWhereNeverTakenIn`), `GroupOutboxDelivery.kt` (`deliverQueuedLeave`) | `GroupRepositoryImpl`: the creator answers with a removal of the accepter, anybody else with `navia/1.0/group-refused`, to the accepter alone and in a frame of its own, which a 1.0.x app drops. The accepter closes the group and records `NOT_TAKEN_IN` (a removal to the user, barring no later invite) only when the sender is who invited it, the invite named somebody else as the creator, it holds no row for that creator and it knows no other member; a `group-leave` never closes a group on us. Taking the contact in drops a refusal still queued to them. A queued leave row goes out by its DID's ended membership: none, `group-refused`; `queued_at` other than `ended_at`, a `group-leave` alone (a late accept); equal, a member's leave, which shares an envelope | Done | GroupRepositoryImplRefusedAcceptTest | GroupRepositoryImplRefusedAcceptTests, BackupArchiveTests |
 | Inbound journal | `data/local/database/dao/InboxJournalDao.kt`, as `data/websocket/WebSocketManager.kt` calls it | `InboxJournalRecorder`, NyxNetwork's `InboxJournaling` over `InboxJournalStore` | Done | InboxJournalDaoTest, WebSocketManagerInboxJournalTest | InboxJournalRecorderTests, InboundJournalKillTests |
 | Directory cache | `data/directory/OrgDirectoryCache.kt` (`CachedDirectory`) | `OrgDirectoryCache` (`Sources/NyxData/Directory`), `CachedDirectory`, through the internal `DirectoryCaching` the repository's tests fake | Done; built by NyxAppCore's `AppContainer` with the directory repository (`orgDirectoryRepository`), over the build's mediator origin (see Composition root) | OrgDirectoryCacheTest | OrgDirectoryCacheTests |
 | Directory fetch | `data/directory/OrgDirectoryDataSource.kt` (`DirectoryFetch`) | `OrgDirectoryDataSource` over a `DirectoryTransport` (Tor, see Whistle links), `DirectoryFetch`, through the internal `DirectoryFetching` the repository's tests fake | Done; built by NyxAppCore's `AppContainer` with the directory repository (`orgDirectoryRepository`), over the build's mediator origin (see Composition root) | OrgDirectoryDataSourceTest | OrgDirectoryDataSourceTests |
@@ -4642,9 +4643,10 @@ Each entry: what Android does, what iOS does instead, and why.
   long as APNs is out of reach, so a fetch waits at most 10 s (`APNsTokenClient.tokenWait`, the
   control client's reply wait) and then fails as `APNsTokenError.timedOut`, which leaves the
   registration owed as any failed attempt does. A fetch holds `PushTokens`' lock, which the
-  switch's clean-up and the logout's token deletion wait for. The logout also waits at most 20 s
-  for the token's deletion (`PushRegistrar.logoutTokenWait`) and leaves it owed past that, where
-  Android waits for Firebase without a limit of its own.
+  switch's clean-up and the logout's token deletion wait for. The logout waits at most 20 s for
+  the network in all (`PushRegistrar.logoutUnregisterWait`, Android's unregister wait): the
+  token's deletion gets what the unregister left of it and is left owed past that, where Android
+  waits for Firebase without a limit of its own.
 - **Availability.** Android needs a Firebase configuration and a usable Google Play services and
   shows the switch as unavailable without them. APNs is part of iOS and the app is signed with
   `aps-environment`, so `BackgroundDeliveryAvailability()` is always available; a device that
@@ -6060,6 +6062,14 @@ Each entry: what Android does, what iOS does instead, and why.
   again until the camera has not read it for the scan cooldown. The shell asks the store whether a
   link waits each time the screen on top changes, and the store forgets one that lapsed after an
   hour, so a link that lapsed under the lock opens nothing.
+- **The wait for the connection.** A scan, a typed code and a new code wait for the socket as
+  Android's `AwaitInviteConnectionUseCase` does: 10 s, 60 s where the level goes through Tor, then
+  `error_no_internet` without a network and `error_needs_connection` with one, and a link goes back
+  into the store. It goes back too when the app locks while the flow still waits, so that Nyx asks
+  about it again after the PIN and nothing is sent without a new tap on Add. Two differences: a link's flow and the Scan tab have a view model each here, so
+  both put up the "Connecting..." notice (`ConnectingNotice`); and a typed code waits once its
+  receive DID is known, so a DID with a link of its own is not waited for, and the DID made for a
+  wait that fails is withdrawn.
 - **Share to Nyx.** Android takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` in an exported
   `ShareReceiverActivity` and hands the intent's content URIs on, with a read grant, to the app. iOS
   has no such hand-over: a share extension is a separate process that has no supported way to open

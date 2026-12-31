@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// `link` is the question to show now, nil while none waits or the user is not past the PIN. Add
 /// starts the connection flow of a scan on `flow`, which has no camera; the flow's invite modal,
-/// its "sent" notice and its errors go where the Scan tab sends them. Cancel, a tap on the scrim
+/// its "sent" notice, its wait for the connection and its errors go where the Scan tab sends them. Cancel, a tap on the scrim
 /// and VoiceOver's escape forget the link.
 public struct InviteLinkHost: View {
   let link: LinkConfirm?
@@ -44,6 +44,7 @@ public struct InviteLinkHost: View {
       }
     }
     .task { flow.followConnection() }
+    .connectingNotice(flow.state.isConnecting)
     .onChange(
       of: InviteModalRequest(isRequested: flow.state.showInviteModal, isAppLocked: isAppLocked)
     ) { _, request in

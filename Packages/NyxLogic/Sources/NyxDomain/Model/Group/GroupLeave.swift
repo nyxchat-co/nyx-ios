@@ -1,5 +1,6 @@
-/// Why a member's row in a group is a tombstone (`docs/protocols/groups.md`, "Leaving and
-/// removal"). The raw value is the Kotlin name, which nyx-android stores.
+/// Why a member's row in a group is a tombstone, or why a membership of ours ended
+/// (`docs/protocols/groups.md`, "Leaving and removal"). The raw value is the Kotlin name, which
+/// nyx-android stores.
 public enum GroupMemberLeftReason: String, Sendable, Hashable, CaseIterable {
   /// The member sent `group-leave` from their own group DID.
   case left = "LEFT"
@@ -10,6 +11,11 @@ public enum GroupMemberLeftReason: String, Sendable, Hashable, CaseIterable {
   /// The member moved to a new group DID (`did-rebind`): the row keeps the old DID spoken for, so
   /// no roster brings it back.
   case moved = "MOVED"
+
+  /// The member who invited us refused our accept (`group-refused`) and never took us in: the
+  /// reason of our own ended membership only, never of a member's row. It reads to the user as a
+  /// removal, but bars no later invite.
+  case notTakenIn = "NOT_TAKEN_IN"
 }
 
 /// What `GroupRepository.recordMemberLeft` did with a `group-leave`. Only `left` wrote anything.

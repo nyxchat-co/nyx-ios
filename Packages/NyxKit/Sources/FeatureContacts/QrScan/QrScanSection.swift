@@ -122,6 +122,8 @@ public struct QrScanSection: View {
         .frame(maxWidth: .infinity)
     }
     .onAppear { viewModel.onAppear() }
+    .onDisappear { viewModel.onScanScreenClosed() }
+    .connectingNotice(state.isConnecting)
     .task {
       await camera.askOnOpen { [viewModel] _ in viewModel.checkCameraPermission() }
     }

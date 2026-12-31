@@ -37,6 +37,7 @@ public final class FakeGroupRepository: GroupRepository {
     case rejectIncomingInvite(inviteId: String)
     case updateGroupMembers(groupId: String, senderGroupDid: String, members: [GroupMember])
     case recordMemberLeft(groupId: String, memberGroupDid: String)
+    case recordInviteRefused(groupId: String, senderGroupDid: String)
     case recordMemberRemoved(groupId: String, senderGroupDid: String, removedGroupDid: String)
     case removeMember(groupId: String, memberGroupDid: String)
     case getGroupsWithPendingRemove
@@ -132,6 +133,10 @@ public final class FakeGroupRepository: GroupRepository {
     public var recordMemberLeft:
       @Sendable (_ groupId: String, _ memberGroupDid: String) async -> AppResult<GroupLeaveOutcome> =
         { _, _ in notStubbed("recordMemberLeft") }
+    public var recordInviteRefused:
+      @Sendable (_ groupId: String, _ senderGroupDid: String) async -> AppResult<Bool> = {
+        _, _ in notStubbed("recordInviteRefused")
+      }
     public var recordMemberRemoved:
       @Sendable (_ groupId: String, _ senderGroupDid: String, _ removedGroupDid: String) async ->
         AppResult<GroupRemoveOutcome> = { _, _, _ in notStubbed("recordMemberRemoved") }
@@ -326,6 +331,14 @@ public final class FakeGroupRepository: GroupRepository {
     await record(
       .recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid), \.recordMemberLeft)(
         groupId, memberGroupDid)
+  }
+
+  public func recordInviteRefused(groupId: String, senderGroupDid: String) async
+    -> AppResult<Bool>
+  {
+    await record(
+      .recordInviteRefused(groupId: groupId, senderGroupDid: senderGroupDid),
+      \.recordInviteRefused)(groupId, senderGroupDid)
   }
 
   public func recordMemberRemoved(

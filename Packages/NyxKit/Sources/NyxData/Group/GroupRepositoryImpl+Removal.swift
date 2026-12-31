@@ -230,7 +230,7 @@ extension GroupRepositoryImpl {
 
     if KotlinText.equals(removedGroupDid, ourRow.groupDid) {
       let leaveOwed = try await closeGroupWeWereRemovedFrom(
-        groupId: groupId, ourGroupDid: ourRow.groupDid, removedAt: removedAt)
+        groupId: groupId, ourGroupDid: ourRow.groupDid, reason: .removed, removedAt: removedAt)
       return RemovalApplied(
         outcome: .removedUs, closedGroupDid: ourRow.groupDid, leaveOwed: leaveOwed)
     }
@@ -271,22 +271,26 @@ extension GroupRepositoryImpl {
   }
 
   /// Closes a group whose creator removed us, inside the transaction of that removal
-  /// (`applyCreatorRemoval`): what our own leave writes (`applyOwnLeave`), except that the
+  /// (`applyCreatorRemoval`), or one that never took us in (`recordMemberLeft`): what our own leave
+  /// writes (`applyOwnLeave`), except that the
   /// `group-leave` is owed only to the current members who joined through our invites. The
   /// creator told every member it knew, and a member who joined through us may not be one of them
   /// yet: telling the group about them was our roster's job, and that queue goes with the group.
   /// A member who already applied the removal changes nothing on our leave.
   ///
-  /// The membership is recorded as ended by a removal, which is what the chat and the chat list
-  /// show, and its DID's keys are deleted later, once nothing is owed from it
+  /// The membership is recorded as ended for `reason`, a removal or an invite that never took us
+  /// in, both of which the chat and the chat list show as a removal, and its DID's keys are deleted
+  /// later, once nothing is owed from it
   /// (`deleteKeysOfEndedMemberships`): the leave goes first.
   ///
   /// - Returns: whether a `group-leave` was queued.
-  private func closeGroupWeWereRemovedFrom(groupId: String, ourGroupDid: String, removedAt: Int64)
-    async throws -> Bool
-  {
+  func closeGroupWeWereRemovedFrom(
+    groupId: String, ourGroupDid: String, reason: GroupMemberLeftReason, removedAt: Int64
+  ) async throws -> Bool {
     let invitees = try await groupMemberStore.getOtherMemberDidsAddedBy(
       groupId: groupId, addedByDid: ourGroupDid)
+    // As in `applyOwnLeave`: a refusal still queued from this DID is not one of the leaves owed now
+    try await groupLeaveOutboxStore.dropQueued(ourGroupDid: ourGroupDid, before: .max)
     if !invitees.isEmpty {
       try await groupLeaveOutboxStore.enqueue(
         invitees.map {
@@ -296,7 +300,7 @@ extension GroupRepositoryImpl {
     }
 
     try await recordEndedMembership(
-      groupId: groupId, ourGroupDid: ourGroupDid, reason: .removed, endedAt: removedAt)
+      groupId: groupId, ourGroupDid: ourGroupDid, reason: reason, endedAt: removedAt)
     try await clearGroupQueuesAndMembers(groupId: groupId)
     return !invitees.isEmpty
   }

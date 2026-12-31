@@ -85,6 +85,7 @@ public final class QrScanViewModel: BaseViewModel {
   private let onNeedsSubscription: @MainActor () async -> Bool
   private let mediatorDid: String
   private let currentTimeMillis: @MainActor () -> Int64
+  private let awaitInviteConnection: AwaitInviteConnectionUseCase
   private let newConversationId: @MainActor () -> String
 
   /// The errors that say what this device lacks, not how the last scan went.
@@ -97,6 +98,11 @@ public final class QrScanViewModel: BaseViewModel {
   @ObservationIgnored private var codeAttempt: CodeAttempt?
   @ObservationIgnored private var attemptExpiry: Task<Void, Never>?
   @ObservationIgnored private var lockedWhileSending = false
+  /// The last scan's flow and how its code arrived, and the last typed code's request: a flow that
+  /// waits for the connection is ended by cancelling its job.
+  @ObservationIgnored private var flowJob: Task<Void, Never>?
+  @ObservationIgnored private var flowIntake: ScanIntake?
+  @ObservationIgnored private var codeJob: Task<Void, Never>?
   /// The code of each flow still running, by the flow's number: a code here is not taken again.
   /// A flow cancelled before its job starts keeps its entry, which happens only once the view
   /// model is cleared, when no code is taken any more.
@@ -130,6 +136,7 @@ public final class QrScanViewModel: BaseViewModel {
     generatePairwiseDidUseCase: GeneratePairwiseDidUseCase,
     getUserProfileUseCase: any NoParamsUseCase<GetUserProfileUseCase.Result>,
     observeWebSocketConnectionUseCase: any NoParamsSyncUseCase<AsyncStream<Bool>>,
+    awaitInviteConnection: AwaitInviteConnectionUseCase,
     getServerDidUseCase: any NoParamsUseCase<String?>,
     createConversationUseCase: CreateConversationUseCase,
     deleteConversationUseCase: DeleteConversationUseCase,
@@ -165,6 +172,7 @@ public final class QrScanViewModel: BaseViewModel {
     self.generatePairwiseDidUseCase = generatePairwiseDidUseCase
     self.getUserProfileUseCase = getUserProfileUseCase
     self.observeWebSocketConnectionUseCase = observeWebSocketConnectionUseCase
+    self.awaitInviteConnection = awaitInviteConnection
     self.getServerDidUseCase = getServerDidUseCase
     self.canSendFrom = canSendFrom
     self.codeRelay = codeRelay
@@ -203,6 +211,8 @@ public final class QrScanViewModel: BaseViewModel {
   /// The user tapped Add on the confirmation that showed `shownName`: the same flow as a scan of
   /// the code.
   public func onLinkConfirmed(_ shownName: String) {
+    // While another flow waits for the connection the tap does nothing, and the link stays
+    guard !state.isConnecting, !state.codeEntry.isConnecting else { return }
     switch linkConfirmation.confirm(shownName) {
     case .ignored: break
     case .lapsed: state.error = .linkInvalid
@@ -301,8 +311,9 @@ public final class QrScanViewModel: BaseViewModel {
   /// `intake` is how the code reached this device. It travels with the scan to its PENDING row,
   /// where it decides whether the contact can be verified, so there is no default.
   public func onQrCodeScanned(_ code: String, intake: ScanIntake) {
-    // While "Add <name>?" is up, the camera must not start a flow behind it
-    guard !linkConfirmation.isAsking else { return }
+    // While "Add <name>?" is up, or a flow waits for the connection, the camera must not start a
+    // flow behind it
+    guard !linkConfirmation.isAsking, intake == .link || !state.isConnecting else { return }
 
     let currentTime = currentTimeMillis()
     let currentState = state
@@ -359,14 +370,18 @@ public final class QrScanViewModel: BaseViewModel {
     nextFlowNumber &+= 1
     codesInFlight[flowNumber] = code
 
-    launchWithErrorHandling { [self] in
+    flowIntake = intake
+    flowJob = launchWithErrorHandling { [self] in
       // The flow ends with this job, whichever way it leaves.
-      defer { codesInFlight[flowNumber] = nil }
+      defer {
+        codesInFlight[flowNumber] = nil
+        if Task.isCancelled { state.isProcessingCode = false }
+      }
 
       // A linked device holds no root key: the main device takes the code and sends the INVITE
       if let codeRelay, await codeRelay.isLinked() {
         stopScanning()
-        await scanThroughMainDevice(code, relay: codeRelay)
+        try await scanThroughMainDevice(code, relay: codeRelay)
         if state.error != nil { resumeScanning() }
         return
       }
@@ -393,14 +408,22 @@ public final class QrScanViewModel: BaseViewModel {
     }
   }
 
-  private func scanThroughMainDevice(_ code: String, relay: any CodeRelay) async {
+  private func scanThroughMainDevice(_ code: String, relay: any CodeRelay) async throws {
+    if let problem = try await waitForFlowConnection().scanError {
+      keepLink()
+      state.isProcessingCode = false
+      state.error = problem
+      return
+    }
     let answer = await relay.scan(text: code)
     state.isProcessingCode = false
     switch answer {
     case .taken:
       markCodeAnswered(.camera)
       state.connectionFlowComplete = true
-    case .mainAway: state.error = .mainDeviceAway
+    case .mainAway:
+      keepLink()
+      state.error = .mainDeviceAway
     case .known: state.error = .alreadyContact
     case .invalid: state.error = .invalidFormat
     case .refused, .outdated, .mainOnly, .clocksDiffer: state.error = .invitationSendFailed
@@ -438,7 +461,9 @@ public final class QrScanViewModel: BaseViewModel {
   /// only, once the server DID the socket authenticated with is on file; then the AUTH.
   private func generateDidForContact(_ scannedData: ScannedQrData) async throws {
     switch try await mintReceiveDid() {
-    case .failed(let error): state.error = error
+    case .failed(let error):
+      keepLink()
+      state.error = error
     case .ready(let myPairwiseDid):
       state.myDidForContact = myPairwiseDid
       try await sendAuthMessage(myDid: myPairwiseDid, scannedData: scannedData)
@@ -508,15 +533,9 @@ public final class QrScanViewModel: BaseViewModel {
     case .checksum: return codeProblem(.checksum)
     case .length: return codeProblem(.length)
     }
-    // The main socket, or a link of the receive DID's own that can send: the second is known once
-    // the DID exists
-    guard state.isWebSocketConnected || canSendFrom != nil else {
-      code.wipeBytes()
-      return codeProblem(.noInternet)
-    }
     state.codeEntry = CodeEntryState(isSending: true)
     let note = Self.cut(note, scalars: AppConstants.Invite.maxCodeNote)
-    launchWithErrorHandling { [self] in
+    codeJob = launchWithErrorHandling { [self] in
       // A lock during the send ends the attempt however the send ended, a throw included, so a
       // stale flag cannot end a later attempt
       defer {
@@ -528,7 +547,9 @@ public final class QrScanViewModel: BaseViewModel {
         }
       }
       if let codeRelay, await codeRelay.isLinked() {
-        await requestThroughMainDevice(code, relay: codeRelay)
+        if try await canLeaveWithCode() {
+          await requestThroughMainDevice(code, relay: codeRelay)
+        }
       } else {
         try await requestWithCode(code, note: note)
       }
@@ -556,21 +577,22 @@ public final class QrScanViewModel: BaseViewModel {
 
     let attempt: CodeAttempt
     if let kept = codeAttempt, kept.code == code {
+      guard try await canLeaveWithCode(from: kept.did) else { return }
       attempt = kept
     } else {
       endAttempt(withdrawing: true)
       if let unpaid = unpaidCodes.attempt(for: code) {
+        guard try await canLeaveWithCode(from: unpaid.did) else { return }
         // The connection its DID was advertised on may have ended since
         guard case .success = try await sendAuthMessageUseCase.advertise(myDid: unpaid.did) else {
           return codeProblem(.failed)
         }
         attempt = unpaid
       } else {
-        guard let made = try await newAttempt(at: code) else { return codeProblem(.failed) }
+        guard let made = try await newAttempt(at: code) else { return }
         attempt = made
       }
     }
-    guard await canSend(from: attempt.did) else { return codeProblem(.noInternet) }
 
     // From the take to the INVITE the flow is not cancelled: a take that lost its blob to a
     // cancellation would burn the code, and the claim is only kept for the retry
@@ -586,14 +608,33 @@ public final class QrScanViewModel: BaseViewModel {
     if result.finished { endAttempt(withdrawing: false) }
   }
 
-  /// A new receive DID, advertised, and a new claim for `code`; nil when the DID was not made or
-  /// not advertised.
+  /// Waits for the connection before a typed code's request leaves; false once the sheet says why
+  /// it cannot.
+  private func canLeaveWithCode(from did: String? = nil) async throws -> Bool {
+    let outcome = try await waitForConnection(from: did) { [self] waiting in
+      state.codeEntry.isConnecting = waiting
+    }
+    guard let problem = outcome.codeProblem else { return true }
+    codeProblem(problem)
+    return false
+  }
+
+  /// A new receive DID, advertised, and a new claim for `code`; nil once the sheet says why the DID
+  /// was not made or not advertised.
   private func newAttempt(at code: Data) async throws -> CodeAttempt? {
-    guard case .ready(let myDid) = try await mintReceiveDid() else { return nil }
+    guard case .ready(let myDid) = try await mintReceiveDid() else {
+      codeProblem(.failed)
+      return nil
+    }
     // The mediator routes the accept to our DID only once it is advertised
     do {
+      guard try await canLeaveWithCode(from: myDid) else {
+        endAttempt(withdrawing: true, did: myDid)
+        return nil
+      }
       guard case .success = try await sendAuthMessageUseCase.advertise(myDid: myDid) else {
         endAttempt(withdrawing: true, did: myDid)
+        codeProblem(.failed)
         return nil
       }
     } catch {
@@ -741,21 +782,64 @@ public final class QrScanViewModel: BaseViewModel {
   }
 
   /// The sheet was closed or its sent notice was shown: an attempt that sent nothing is given up.
+  /// While the request still waits for the connection, closing ends it.
   public func onCodeEntryDismissed() {
-    guard !state.codeEntry.isSending else { return }
+    guard !state.codeEntry.isSending || state.codeEntry.isConnecting else { return }
+    if state.codeEntry.isConnecting { codeJob?.cancel() }
     state.codeEntry = CodeEntryState()
     endAttempt(withdrawing: true)
   }
 
-  private func canSend(from did: String) async -> Bool {
-    if let canSendFrom { return await canSendFrom(did) }
-    return state.isWebSocketConnected
+  /// The Scan tab went away: a camera or image scan and a typed code that still wait for the
+  /// connection end, with nothing sent. A link's flow is not this tab's.
+  public func onScanScreenClosed() {
+    if state.isConnecting, flowIntake != .link { flowJob?.cancel() }
+    if state.codeEntry.isConnecting { codeJob?.cancel() }
+  }
+
+  /// `waitForConnection(from:)` of a scan's or a link's flow. A wait the lock ends puts the link
+  /// back, so that Nyx asks about it again after the PIN.
+  private func waitForFlowConnection(from did: String? = nil) async throws
+    -> AwaitInviteConnectionUseCase.Outcome
+  {
+    do {
+      return try await waitForConnection(from: did)
+    } catch let cancellation as CancellationError {
+      // The lock ends the wait and leaves the job running; a cancelled job is a teardown
+      if !Task.isCancelled {
+        state.isProcessingCode = false
+        keepLink()
+      }
+      throw cancellation
+    }
+  }
+
+  /// Waits for the connection before anything leaves from `did`. Throws when the wait ends because
+  /// the screen closed or the app locked.
+  private func waitForConnection(
+    from did: String? = nil, onWaiting: (@MainActor (Bool) -> Void)? = nil
+  ) async throws -> AwaitInviteConnectionUseCase.Outcome {
+    // A mailbox DID sends from a link of its own, whatever the main socket does
+    if let did, let canSendFrom, await canSendFrom(did) { return .connected }
+    return try await awaitInviteConnection { waiting in
+      if let onWaiting { onWaiting(waiting) } else { state.isConnecting = waiting }
+    }
+  }
+
+  /// A link was taken from its store when the person tapped Add, so a flow that could not send
+  /// puts it back.
+  private func keepLink() {
+    guard flowIntake == .link, !state.scannedCode.isEmpty else { return }
+    // The cooldown of the attempt that failed must not swallow the next tap on Add
+    state.lastScannedTime = 0
+    linkConfirmation.keep(state.scannedCode)
   }
 
   /// Recognises the code, then sends the AUTH with my pairwise DID and asks for the invite modal.
   private func sendAuthMessage(myDid: String, scannedData: ScannedQrData) async throws {
-    guard await canSend(from: myDid) else {
-      state.error = .noInternet
+    if let problem = try await waitForFlowConnection(from: myDid).scanError {
+      keepLink()
+      state.error = problem
       await discardDid?(myDid)
       return
     }
@@ -778,6 +862,7 @@ public final class QrScanViewModel: BaseViewModel {
       try await sendInviteMessage(myDid: myDid, scannedData: scannedData)
     case .failure:
       // No text: the failure's message can quote DIDs
+      keepLink()
       state.error = .authSendFailed
       await discardDid?(myDid)
     }
@@ -821,8 +906,9 @@ public final class QrScanViewModel: BaseViewModel {
   /// After the AUTH, asks for the invite modal, which lets the user name the contact, filled in
   /// with the scanned name. The INVITE goes out from `onInviteCompleted(_:)`.
   private func sendInviteMessage(myDid: String, scannedData: ScannedQrData) async throws {
-    guard await canSend(from: myDid) else {
-      state.error = .noInternet
+    if let problem = try await waitForFlowConnection(from: myDid).scanError {
+      keepLink()
+      state.error = problem
       return
     }
 
@@ -998,5 +1084,23 @@ public final class QrScanViewModel: BaseViewModel {
     // and code are in memory. A send in flight is left to end it.
     if !state.codeEntry.isSending { endAttempt(withdrawing: true) }
     stopScanning()
+  }
+}
+
+extension AwaitInviteConnectionUseCase.Outcome {
+  fileprivate var scanError: QrScanError? {
+    switch self {
+    case .connected: nil
+    case .noNetwork: .noInternet
+    case .unreachable: .noConnection
+    }
+  }
+
+  fileprivate var codeProblem: CodeEntryProblem? {
+    switch self {
+    case .connected: nil
+    case .noNetwork: .noInternet
+    case .unreachable: .noConnection
+    }
   }
 }

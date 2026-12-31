@@ -36,6 +36,8 @@ public struct QrGenerateUiState: Sendable, Hashable, CustomStringConvertible,
   /// The account holds as many live codes as the mediator allows and none can be revoked: the line
   /// says to try later, and nothing spins.
   public var codeLimited: Bool
+  /// The generation waits for the connection.
+  public var isConnecting: Bool
 
   public init(
     isLoading: Bool = false,
@@ -54,7 +56,8 @@ public struct QrGenerateUiState: Sendable, Hashable, CustomStringConvertible,
     codeNonce: String? = nil,
     isGeneratingCode: Bool = false,
     codeFailed: Bool = false,
-    codeLimited: Bool = false
+    codeLimited: Bool = false,
+    isConnecting: Bool = false
   ) {
     self.isLoading = isLoading
     self.isGeneratingDid = isGeneratingDid
@@ -73,6 +76,7 @@ public struct QrGenerateUiState: Sendable, Hashable, CustomStringConvertible,
     self.isGeneratingCode = isGeneratingCode
     self.codeFailed = codeFailed
     self.codeLimited = codeLimited
+    self.isConnecting = isConnecting
   }
 
   /// Whether the QR code shows: a DID was made, its image is there, and nothing is loading.
