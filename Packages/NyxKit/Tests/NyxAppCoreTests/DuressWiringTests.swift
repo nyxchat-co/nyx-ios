@@ -108,8 +108,6 @@ struct DuressWiringTests {
     }
     let mirror = FilePushAllowedMirror(directory: root)
     mirror.save(true)
-    mirror.saveDirect(true)
-    #expect(mirror.isDirect())
     let reset = InstallReset(
       stores: [], marker: FileInstallMarker(url: root.appending(path: InstallReset.markerFileName)),
       containerStores: FileContainerStores(root: root), setupFlag: { false })
@@ -121,7 +119,6 @@ struct DuressWiringTests {
     #expect(!container.securityPreferences.acknowledgedFindings().contains(.debugger))
     #expect(leftovers.filter { FileManager.default.fileExists(atPath: $0.path) } == [])
     #expect(mirror.current() != true)
-    #expect(!mirror.isDirect())
     #expect(try !reset.resetIfNewInstall())
   }
 

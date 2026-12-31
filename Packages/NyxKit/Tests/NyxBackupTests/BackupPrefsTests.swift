@@ -54,7 +54,7 @@ final class BackupPrefsTests {
   private func store(_ preferences: SecurePreferences) -> UserBackupPrefsStore {
     UserBackupPrefsStore(
       preferences: preferences, account: account, themeMode: themeStore(preferences),
-      level: level, raisingLevel: { $0() })
+      level: level)
   }
 
   private func fixture(_ name: String) throws -> JSONObject {
@@ -167,8 +167,7 @@ final class BackupPrefsTests {
   func themeMode() async throws {
     let themeMode = themeStore(preferences)
     let store = UserBackupPrefsStore(
-      preferences: preferences, account: account, themeMode: themeMode, level: level,
-      raisingLevel: { $0() })
+      preferences: preferences, account: account, themeMode: themeMode, level: level)
     #expect(BackupPrefKeys.isCarriedString(BackupPrefKeys.themeMode))
     #expect(try await store.read().strings[BackupPrefKeys.themeMode] == nil)
 
@@ -213,23 +212,13 @@ final class BackupPrefsTests {
     for (row, archived) in archives.enumerated() {
       for (column, holder) in holders.enumerated() {
         let held = HeldLevel()
-        let raised = OSAllocatedUnfairLock(initialState: [String]())
         if let holder { held.setLevel(holder) }
         let store = UserBackupPrefsStore(
           preferences: preferences, account: account, themeMode: themeStore(preferences),
-          level: held,
-          raisingLevel: { raise in
-            raised.withLock { $0.append("\(held.privacyLevel.backupName) before") }
-            raise()
-          })
+          level: held)
         let strings = archived.map { [BackupPrefKeys.privacyLevel: $0] } ?? [:]
         try await store.write(BackupPrefs(strings: strings))
         let want = expected[row][column]
-        // A level already chosen is raised only through the closure, which sees the one before
-        let isRaise = holder.map { old in want.map { $0 > old } ?? false } ?? false
-        #expect(
-          raised.withLock { $0 } == (isRaise ? ["\(holder?.backupName ?? "") before"] : []),
-          "\(archived.debugDescription) over \(String(describing: holder))")
         #expect(held.isLevelChosen == (want != nil || holder != nil))
         #expect(
           held.privacyLevel == (want ?? .maximum),

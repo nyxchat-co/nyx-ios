@@ -40,6 +40,8 @@ actor GroupRings {
     /// Whether the app is locked at this moment, whether or not the lock's event has come. A park
     /// is no lock.
     let isLocked: @Sendable () -> Bool
+    /// Whether the session is open at this moment: neither locked nor parked.
+    let isSessionOpen: @Sendable () -> Bool
     /// Rings `uuid` as an incoming call; false when the system refused it
     /// (Do Not Disturb among others).
     let report: @Sendable (UUID, Bool) async -> Bool
@@ -110,6 +112,9 @@ actor GroupRings {
       for observer in observers.values { observer.yield(ringing?.offer) }
     }
   }
+  /// The rings the person turned down, by call. Their watches go on to their own end without a
+  /// word, so a Decline looks as a ring nobody answered does.
+  private var declined: [String: Ringing] = [:] { didSet { updateHold() } }
   /// The call of a start that is still being checked. Its end, a join of it and the app lock clear
   /// it, and it does not ring then.
   private var checking: String?
@@ -189,6 +194,20 @@ actor GroupRings {
     Task {
       for await state in joins where state.phase != .idle && state.phase != .ended {
         await joined(state.callId)
+      }
+    }
+  }
+
+  /// Follows the lock: a ring stops at a lock and outlives a park, and the watch of a declined one
+  /// ends at either, so it holds no session over them.
+  nonisolated func follow(locks: AsyncStream<SessionLock>) {
+    Task {
+      for await lock in locks {
+        switch lock {
+        case .locked: await appLocked()
+        case .parked: await appParked()
+        case .open: break
+        }
       }
     }
   }
@@ -366,7 +385,8 @@ actor GroupRings {
       ports.holdSession(true)
       awaited = nil
       settle(call.callId)
-      // The ring of an earlier start does not go on over this call
+      // The ring of an earlier start does not go on over this call, nor a declined one's watch
+      unwatchDeclined()
       await missed(stop(), .unanswered)
       await ports.answered(call.callId, generic.uuid)
       ports.holdSession(false)
@@ -510,7 +530,7 @@ actor GroupRings {
     case .end(let uuid, _) where uuid == ringing?.system:
       // Over on the system already, a report of it that is still on its way included
       if reporting == uuid { reporting = nil }
-      if let callId = stop()?.call.callId { settle(callId) }
+      if let callId = turnDown()?.call.callId { settle(callId) }
     default:
       break
     }
@@ -537,6 +557,8 @@ actor GroupRings {
   /// Gives the ring of `callId` to a join made in the chat, which
   /// ends its system call from then on.
   func take(_ callId: String) -> UUID? {
+    // Joined after all: the watch of a declined ring has nothing left to tell
+    unwatch(callId)
     guard ringing?.call.callId == callId else { return nil }
     // Forgotten, so the report of it that is still on its way does not end it
     if reporting == ringing?.system { reporting = nil }
@@ -548,20 +570,22 @@ actor GroupRings {
   func dismiss(_ callId: String) async {
     guard ringing?.call.callId == callId else { return }
     settle(callId)
-    await end(stop(), .unanswered)
+    await end(turnDown(), .unanswered)
   }
 
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   func joined(_ callId: String) async {
     joined = callId
     settle(callId)
+    unwatch(callId)
     if checking == callId { checking = nil }
-    if ringing?.offer?.callId == callId { await dismiss(callId) }
+    if ringing?.offer?.callId == callId { await end(stop(), .unanswered) }
   }
 
   /// A `gcall-end` takes the ring of its call down, or the answer to it that waits.
   func callEnded(_ callId: String) async {
     if checking == callId { checking = nil }
+    unwatch(callId)
     if ringing?.call.callId == callId { await miss(.remoteEnded) }
     await ports.callEnded(callId)
   }
@@ -575,6 +599,7 @@ actor GroupRings {
     unrung = []
     settled = []
     joined = nil
+    unwatchDeclined()
     if let waited = stopWaiting() {
       await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, .failed)
@@ -585,6 +610,7 @@ actor GroupRings {
   /// The person answered a one-to-one ring that had to wait for the PIN or its offer: a group ring
   /// that still sounds is over, as missed. One they answered goes on.
   func missRinging() async {
+    unwatchDeclined()
     if awaited?.answered == false, let waited = stopWaiting() {
       claim(waited.callId)
       await ports.end(waited.uuid, .unanswered)
@@ -596,12 +622,16 @@ actor GroupRings {
   /// The app locked: the ring stops, and a ring still waiting for its start is ended.
   func appLocked() async {
     checking = nil
+    unwatchDeclined()
     if let waited = stopWaiting() {
       await ports.waitIsOver(waited.uuid)
       await ports.end(waited.uuid, waited.answered ? .failed : .remoteEnded)
     }
     await miss(.remoteEnded)
   }
+
+  /// The session parks: the watches of declined rings end, so they hold nothing over it.
+  func appParked() { unwatchDeclined() }
 
   /// Ends the ring of `call` once it has ended, its room is found empty or `until` is past. The
   /// end is asked of the store every second: it is written by whoever reads it, and nothing tells
@@ -636,7 +666,27 @@ actor GroupRings {
   }
 
   private func expired(_ callId: String, _ reason: CallSystemEndReason) async {
+    unwatch(callId)
     if ringing?.call.callId == callId { await miss(reason) }
+  }
+
+  /// Takes the ring down and leaves its watch running, while the session is open.
+  private func turnDown() -> Ringing? {
+    // A ring declined before its watch began has nothing to run on, and a session that is locked
+    // or parked is held for no declined ring
+    guard let ring = ringing, !ring.tasks.isEmpty, ports.isSessionOpen() else { return stop() }
+    // Held first, so the session is held across the two
+    declined[ring.call.callId] = ring
+    ringing = nil
+    return ring
+  }
+
+  private func unwatch(_ callId: String) {
+    for task in declined.removeValue(forKey: callId)?.tasks ?? [] { task.cancel() }
+  }
+
+  private func unwatchDeclined() {
+    for callId in Array(declined.keys) { unwatch(callId) }
   }
 
   /// Forgets the ringing call and stops its watch, which gives back its room's circuit. `next`
@@ -646,6 +696,8 @@ actor GroupRings {
     let ring = ringing
     for task in ring?.tasks ?? [] { task.cancel() }
     ringing = next
+    // A newer ring takes the place of a declined one too
+    if next != nil { unwatchDeclined() }
     return ring
   }
 
@@ -667,7 +719,7 @@ actor GroupRings {
   }
 
   private func updateHold() {
-    let holds = awaited != nil || ringing != nil
+    let holds = awaited != nil || ringing != nil || !declined.isEmpty
     guard holds != holdsSession else { return }
     holdsSession = holds
     ports.holdSession(holds)

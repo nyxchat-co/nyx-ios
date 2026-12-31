@@ -89,18 +89,9 @@ final class PushStateStoreTests {
         "token", "apns_contacted", "pending_register", "register_requests",
         "pending_unregister",
         "registered_wakes", "current_key", "voip", "pending_logout_clean_up", "kinds_shown",
-        "quiet_until", "cancelled_rings", "finished_rings", "dismiss_held",
+        "quiet_until", "cancelled_rings", "finished_rings",
       ])
     #expect(json["current_key"] as? String == "a")
-  }
-
-  @Test("should keep that a dismiss was asked for, and take a file without it for none")
-  func dismissHeld() throws {
-    #expect(!store().read().dismissHeld)
-
-    try store().update { _ in PushState(dismissHeld: true) }
-
-    #expect(store().read().dismissHeld)
   }
 
   @Test("should take a file without the ring registration for one under the current key")

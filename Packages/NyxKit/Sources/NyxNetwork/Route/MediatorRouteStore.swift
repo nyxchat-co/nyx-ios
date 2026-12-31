@@ -62,11 +62,6 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     /// The last raising of the level could not be written, so it holds in memory but a restart
     /// would read the old one.
     var unwritten = false
-    /// A raise of the level is under way, which starts before the level moves.
-    var raisePending = false
-    /// The requests that only Standard allows, still under way (`whileDirect`).
-    var directSends: [Int: Task<Void, Never>] = [:]
-    var lastDirectSend = 0
   }
 
   private let preferences: any AutoDownloadPreferences
@@ -96,7 +91,6 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     if let stored {
       pushDecision = StateBroadcast(stored.level.pushAllowed)
       pushMirror?.save(stored.level.pushAllowed)
-      pushMirror?.saveDirect(stored.chosen && stored.level == .standard)
     } else {
       pushDecision = StateBroadcast(pushMirror?.current())
     }
@@ -142,55 +136,6 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   public func decidePush() {
     resolve()
     if state.withLock({ $0.resolved }) { pushDecision.set(level.value.pushAllowed) }
-  }
-
-  /// Whether the level is positively Standard: chosen, read or written by this process, and not
-  /// about to be raised. While the Keychain does not hand the level over, the mirror of the last
-  /// such answer says it. Only this lets a Decline be told to the mediator.
-  public var knownDirect: Bool {
-    resolve()
-    let (pending, resolved) = state.withLock { ($0.raisePending, $0.resolved) }
-    if pending { return false }
-    return resolved ? isStandardChosen : pushMirror?.isDirect() == true
-  }
-
-  /// A raise of the level starts (`true`) or is over, done or not. From the start until then the
-  /// level is not Standard for `knownDirect`, in this process and in one started meanwhile.
-  public func setRaisePending(_ pending: Bool) {
-    let (resolved, sends) = state.withLock {
-      $0.raisePending = pending
-      return ($0.resolved, pending ? Array($0.directSends.values) : [])
-    }
-    for send in sends { send.cancel() }
-    if pending {
-      pushMirror?.saveDirect(false)
-    } else if resolved {
-      pushMirror?.saveDirect(isStandardChosen)
-    }
-  }
-
-  /// Runs `send`, a request that only Standard allows: not at all unless `knownDirect` holds, and
-  /// cancelled by a raise that starts while it is under way.
-  public func whileDirect(_ send: @escaping @Sendable () async -> Void) async {
-    guard knownDirect else { return }
-    let started: (id: Int, task: Task<Void, Never>)? = state.withLock { state in
-      guard !state.raisePending else { return nil }
-      state.lastDirectSend += 1
-      let task = Task { await send() }
-      state.directSends[state.lastDirectSend] = task
-      return (state.lastDirectSend, task)
-    }
-    guard let started else { return }
-    await withTaskCancellationHandler {
-      await started.task.value
-    } onCancel: {
-      started.task.cancel()
-    }
-    state.withLock { _ = $0.directSends.removeValue(forKey: started.id) }
-  }
-
-  private var isStandardChosen: Bool {
-    level.value == .standard && state.withLock { $0.chosen }
   }
 
   /// Writes again a raise that could not be written. Whether the level in force is the stored one.
@@ -393,7 +338,6 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     maximum.set(new.maxAnonymity)
     // The mirror first: a phone that is locked when the process dies still reads this answer
     pushMirror?.save(new.pushAllowed)
-    pushMirror?.saveDirect(isStandardChosen && !state.withLock { $0.raisePending })
     pushDecision.set(new.pushAllowed)
   }
 

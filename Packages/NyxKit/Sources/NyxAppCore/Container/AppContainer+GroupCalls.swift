@@ -144,6 +144,10 @@ extension AppContainer {
           inOneToOneCall: { [unowned self] in await isInOneToOneCall() },
           inGroupCall: { [unowned self] in await isInGroupCall() },
           isLocked: isAppLocked,
+          isSessionOpen: { [state = authenticationStateManager, observer = appLockObserver] in
+            observer.checkLockDeadline()
+            return state.lockState == .open
+          },
           report: { [system = callKitSystem] uuid, video in
             (try? await system.reportGroupRing(
               uuid: uuid, hasVideo: video, name: L10n.string(.groupCallTitle))) != nil
@@ -174,9 +178,7 @@ extension AppContainer {
           monotonicMs: { [start = ContinuousClock.now] in
             (ContinuousClock.now - start).wholeMilliseconds
           }))
-      Task { [locks = authenticationStateManager.observeSessionLock()] in
-        for await lock in locks where lock == .locked { await rings.appLocked() }
-      }
+      rings.follow(locks: authenticationStateManager.observeSessionLock())
       return rings
     }
   }
