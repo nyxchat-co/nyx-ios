@@ -149,7 +149,6 @@ public final class PayEngine: Sendable {
       case .notYet:
         return .notYet
       case .alreadyIssued:
-        lapse.set(wasLapsed)
         return .alreadyIssued
       case .later, .retry, .noCredential, nil:
         return .unknown
@@ -433,8 +432,10 @@ public final class PayEngine: Sendable {
       guard await devices.isMain(), !(1...Self.day).contains(held) else { return false }
       switch try await issue(epoch: epoch, lapsed: true) {
       case .issued: catchUp()
+      // Paid, though this month's batches are used up
+      case .alreadyIssued: break
       case .noCredential, nil: return false
-      case .lapsed, .later, .notYet, .alreadyIssued, .retry:
+      case .lapsed, .later, .notYet, .retry:
         notBefore.hold(key: Self.lapseAskedKey, untilMillis: now + Self.day)
         return false
       }

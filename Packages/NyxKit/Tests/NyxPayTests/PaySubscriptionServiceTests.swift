@@ -192,6 +192,19 @@ struct PaySubscriptionServiceTests {
     #expect(await service.restore() == expected)
   }
 
+  @Test("a month the issuer signs no more of is told until a batch comes")
+  func monthUsedUp() async {
+    let route = ScriptedRoute([.respond(409, #"{"error":"already_issued"}"#), Self.issued])
+    let (service, engine) = service(route: route)
+    billing.state.withLock { $0.entitlement = StoreEntitlement(plan: .yearly, autoRenews: true) }
+
+    await engine.sessionOpened()
+    #expect(await service.status().monthUsedUpUntil == Date(timeIntervalSince1970: 1_798_761_600))
+
+    await engine.sessionOpened()
+    #expect(await service.status().monthUsedUpUntil == nil)
+  }
+
   @Test("payment counts as enforced until a session says otherwise")
   func enforcedFlag() async {
     let (service, engine) = service(route: ScriptedRoute([]), enforce: true)

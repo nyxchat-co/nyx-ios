@@ -64,6 +64,7 @@ public final class PaySubscriptionService: SubscriptionService {
         SubscriptionDates.parse),
       paymentIssue: entitlement?.paymentIssue ?? false,
       familyCodes: familyCodes,
+      monthUsedUp: paidThrough.isUsedUp(epoch.id),
       now: Date(timeIntervalSince1970: Double(nowMillis()) / 1000))
   }
 

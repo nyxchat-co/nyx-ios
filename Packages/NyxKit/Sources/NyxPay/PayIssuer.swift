@@ -86,6 +86,7 @@ struct PayIssuer: Sendable {
       switch try await ask(credential, epoch: epoch, pending: pending) {
       case .issued:
         owner.clear(epoch: epoch.id)
+        paidThrough.setUsedUp(false, epoch: epoch.id)
         return .issued
       case .notYet: notYet = true
       case .lapsed: notEntitled = true
@@ -96,9 +97,15 @@ struct PayIssuer: Sendable {
       }
     }
     if notYet { return .notYet }
+    // Said only of a credential the issuer found paid, so another one's refusal is no lapse
+    if alreadyIssued {
+      try await drop(epoch: epoch.id)
+      paidThrough.setUsedUp(true, epoch: epoch.id)
+      return .alreadyIssued
+    }
     if notEntitled { return .lapsed }
     try await drop(epoch: epoch.id)
-    return alreadyIssued ? .alreadyIssued : .later
+    return .later
   }
 
   /// The credential that owns the held request first, so a signed request whose answer was lost is

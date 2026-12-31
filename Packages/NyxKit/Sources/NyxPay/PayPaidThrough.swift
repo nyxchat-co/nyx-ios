@@ -1,8 +1,9 @@
 import Foundation
 import NyxDomain
 
-/// The first day each credential kind no longer covers, as the issuer last said, kept in the
-/// encrypted preferences. It is shown in the Subscription section and decides nothing.
+/// What the issuer last said of the plan, kept in the encrypted preferences: the first day each
+/// credential kind no longer covers, and the months it would sign no more of. It is shown in the
+/// Subscription section and gates no feature.
 public final class PayPaidThrough: Sendable {
   private let preferences: any AutoDownloadPreferences
 
@@ -44,7 +45,19 @@ public final class PayPaidThrough: Sendable {
     try? preferences.putString(Self.lifetimeKey, "")
   }
 
+  /// Whether the issuer had given its share of batches for `epoch` and would sign no more.
+  func isUsedUp(_ epoch: String) -> Bool {
+    (try? preferences.getString(Self.usedUpKey(epoch))) == "1"
+  }
+
+  func setUsedUp(_ usedUp: Bool, epoch: String) {
+    guard usedUp != isUsedUp(epoch) else { return }
+    try? preferences.putString(Self.usedUpKey(epoch), usedUp ? "1" : "")
+  }
+
   private static let lifetimeKey = "pay_lifetime_owner"
+
+  private static func usedUpKey(_ epoch: String) -> String { "pay_used_up_" + epoch }
 
   private static func key(_ kind: String) -> String { "pay_paid_through_" + kind }
 }

@@ -59,14 +59,17 @@ public struct SubscriptionStatus: Sendable, Hashable {
   public let paymentIssue: Bool
   /// How many family codes the payer made; nil unless this is the payer of a family plan.
   public let familyCodes: Int?
+  /// Set while the issuer signs no more batches for this month: the day they work again.
+  public let monthUsedUpUntil: Date?
 
   public init(
     enforced: Bool, tier: SubscriptionTier, plan: SubscriptionPlan? = nil,
     autoRenews: Bool? = nil, tokensLeft: Int = 0, canBuy: Bool = false, isLinked: Bool = false,
     boughtBefore: Bool = false, canSubscribe: Bool = false, hasBatch: Bool = false,
     billing: SubscriptionBilling? = nil, date: SubscriptionDate? = nil,
-    paymentIssue: Bool = false, familyCodes: Int? = nil
+    paymentIssue: Bool = false, familyCodes: Int? = nil, monthUsedUpUntil: Date? = nil
   ) {
+    self.monthUsedUpUntil = monthUsedUpUntil
     self.billing = billing
     self.date = date
     self.paymentIssue = paymentIssue
@@ -120,13 +123,15 @@ public struct SubscriptionStatus: Sendable, Hashable {
     autoRenews: Bool?, tokensLeft: Int, canBuy: Bool, isLinked: Bool = false,
     lastBought: SubscriptionPlan? = nil, billing: SubscriptionBilling? = nil,
     storeExpiresAt: Date? = nil, paidThrough: Date? = nil, paymentIssue: Bool = false,
-    familyCodes: Int? = nil, now: Date = Date()
+    familyCodes: Int? = nil, monthUsedUp: Bool = false, now: Date = Date()
   ) -> SubscriptionStatus {
     // A linked device holds no store plan of its own: the main device's batch covers it
     let plan = isLinked ? nil : plan
     let held: SubscriptionPlan? =
       hasActivation && hasLifetime
       ? .lifetime : hasFamilyCode ? .familyMember : (hasActivation ? .activation : nil)
+    // Paid for, with nothing of this month to show: the issuer gave this month's share already
+    let usedUp = monthUsedUp && !lapsed && !isLinked && !hasBatch && tokensLeft == 0
     let tier: SubscriptionTier =
       if lapsed {
         .ended
@@ -134,7 +139,7 @@ public struct SubscriptionStatus: Sendable, Hashable {
         .active
       } else if isLinked {
         .free
-      } else if hadBatch {
+      } else if hadBatch && !usedUp {
         .ended
       } else {
         .free
@@ -154,7 +159,14 @@ public struct SubscriptionStatus: Sendable, Hashable {
       boughtBefore: lastBought != nil, canSubscribe: plan == nil && !isLinked,
       hasBatch: hasBatch, billing: plan?.isFromStore == true ? billing : nil, date: date,
       paymentIssue: plan != nil && paymentIssue,
-      familyCodes: plan == .family ? familyCodes : nil)
+      familyCodes: plan == .family ? familyCodes : nil,
+      monthUsedUpUntil: usedUp ? Self.nextMonth(after: now) : nil)
+  }
+
+  /// The first day of the month after `now`, as the issuer counts months.
+  private static func nextMonth(after now: Date) -> Date {
+    let next = PayEpoch(unixMillis: Int64(now.timeIntervalSince1970 * 1000)).next
+    return Date(timeIntervalSince1970: Double(next.startMillis) / 1000)
   }
 }
 

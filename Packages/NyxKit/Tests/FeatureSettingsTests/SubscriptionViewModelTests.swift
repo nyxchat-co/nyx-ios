@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxL10n
 import NyxTestSupport
@@ -350,6 +351,23 @@ struct SubscriptionCopyTests {
     ])
   func planName(plan: SubscriptionPlan?, expected: L10nKey) {
     #expect(SubscriptionCopy.planName(plan) == L10n.string(expected))
+  }
+
+  @Test("a used up month reads with the day it works again, and only then")
+  func monthUsedUpLine() throws {
+    let day = try #require(SubscriptionDates.parse("2027-01-01"))
+    let locale = Locale(identifier: "en_US")
+    let used = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, monthUsedUpUntil: day)
+
+    let line = SubscriptionCopy.monthUsedUp(used, locale: locale)
+
+    #expect(
+      line
+        == L10n.string(.subscriptionMonthUsedUp, SubscriptionCopy.day(day, locale: locale)))
+    #expect(
+      SubscriptionCopy.monthUsedUp(
+        SubscriptionStatus(enforced: true, tier: .active, canBuy: true), locale: locale) == nil)
   }
 
   @Test(

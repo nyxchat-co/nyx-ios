@@ -299,6 +299,10 @@ struct PayEngineTests {
       steps: [.respond(409, #"{"error":"already_issued"}"#)], lapsedBefore: false,
       result: .alreadyIssued, kept: true, lapsedAfter: false),
     Redeeming(
+      name: "already_issued is paid for, so it lifts a lapse", kind: .family, typed: "FAM-1",
+      steps: [.respond(409, #"{"error":"already_issued"}"#)], lapsedBefore: true,
+      result: .alreadyIssued, kept: true, lapsedAfter: false),
+    Redeeming(
       name: "an unreachable issuer keeps the code", kind: .family, typed: "FAM-1",
       steps: [.fail], lapsedBefore: false, result: .unknown, kept: true, lapsedAfter: false),
     Redeeming(
@@ -597,6 +601,17 @@ struct PayEngineTests {
 
     #expect(socket.sent.isEmpty)
     #expect(await sleeps.values.isEmpty)
+  }
+
+  @Test("a lapse ends when the issuer says the kept code had its batches already")
+  func lapseEndsWhenTheCodeIsUsedUp() async throws {
+    let used = ScriptedRoute.Step.respond(409, #"{"error":"already_issued"}"#)
+    let (engine, lapse) = engine(route: ScriptedRoute([used, used]))
+    lapse.set(true)
+
+    await engine.sessionOpened()
+
+    #expect(!lapse.isLapsed)
   }
 
   @Test("a lapse ends when the kept code is paid again, asked for once a day")

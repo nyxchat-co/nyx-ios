@@ -18,6 +18,43 @@ struct SubscriptionStatusTests {
       lastBought: lastBought)
   }
 
+  /// What a phone holds in a month whose activations are used up.
+  struct UsedUp: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var monthUsedUp = true
+    var lapsed = false
+    var plan: SubscriptionPlan?
+    var tokens = 0
+    var hadBatch = false
+    var isLinked = false
+    let tier: SubscriptionTier
+    let isTold: Bool
+  }
+
+  @Test(
+    "a month whose activations are used up says when they work again, and ends nothing",
+    arguments: [
+      UsedUp(testDescription: "a code on a new install", tier: .free, isTold: true),
+      UsedUp(testDescription: "a code, an old batch", hadBatch: true, tier: .free, isTold: true),
+      UsedUp(testDescription: "a store plan", plan: .yearly, tier: .active, isTold: true),
+      UsedUp(testDescription: "lapsed", lapsed: true, tier: .ended, isTold: false),
+      UsedUp(testDescription: "tokens left", tokens: 3, tier: .active, isTold: false),
+      UsedUp(testDescription: "a linked device", isLinked: true, tier: .free, isTold: false),
+      UsedUp(
+        testDescription: "not used up", monthUsedUp: false, hadBatch: true, tier: .ended,
+        isTold: false),
+    ])
+  func usedUp(_ row: UsedUp) {
+    let status = SubscriptionStatus.resolve(
+      enforced: true, lapsed: row.lapsed, plan: row.plan, hasActivation: true,
+      hadBatch: row.hadBatch, autoRenews: nil, tokensLeft: row.tokens, canBuy: true,
+      isLinked: row.isLinked, monthUsedUp: row.monthUsedUp,
+      now: Date(timeIntervalSince1970: 1_797_336_000))
+
+    #expect(status.tier == row.tier)
+    #expect(status.monthUsedUpUntil == (row.isTold ? day("2027-01-01") : nil))
+  }
+
   @Test(
     "the tier follows what is paid for",
     arguments: [

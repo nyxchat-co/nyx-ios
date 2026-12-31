@@ -127464,6 +127464,90 @@
         }
       }
     },
+    "subscription_month_used_up" : {
+      "comment" : "iOS only until Android has it: the issuer signed this month's share of batches already (already_issued). %1$@ is the first day of next month.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استُهلكت عمليات تفعيل هذا الشهر. يعود بدء المحادثات وإنشاء المجموعات والاتصال إلى العمل اعتبارًا من %1$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Aktivierungen für diesen Monat sind aufgebraucht. Chats starten, Gruppen erstellen und Anrufen geht wieder ab dem %1$@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This month's activations are used up. Starting chats, making groups and calling work again from %1$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se han agotado las activaciones de este mes. Iniciar chats, crear grupos y llamar vuelve a funcionar a partir del %1$@."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فعال‌سازی‌های این ماه تمام شده است. شروع گفتگو، ساخت گروه و تماس از %1$@ دوباره کار می‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les activations de ce mois sont épuisées. Lancer des discussions, créer des groupes et appeler fonctionneront de nouveau à partir du %1$@."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le attivazioni di questo mese sono esaurite. Avviare chat, creare gruppi e chiamare tornano a funzionare dal %1$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今月のアクティベーションは使い切りました。チャットの開始、グループ作成、通話は%1$@から再び使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번 달 활성화를 모두 사용했습니다. 채팅 시작, 그룹 만들기, 통화는 %1$@부터 다시 사용할 수 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As ativações deste mês acabaram. Iniciar conversas, criar grupos e ligar voltam a funcionar a partir de %1$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Активации за этот месяц израсходованы. Начинать чаты, создавать группы и звонить снова можно с %1$@."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktivacije za ovaj mesec su potrošene. Pokretanje razgovora, pravljenje grupa i pozivanje ponovo rade od %1$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本月的激活次数已用完。发起聊天、创建群组和通话将从%1$@起恢复。"
+          }
+        }
+      }
+    },
     "subscription_nothing_to_restore" : {
       "extractionState" : "manual",
       "localizations" : {

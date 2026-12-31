@@ -13,6 +13,7 @@ public struct SubscriptionScreen: View {
   private let onBack: () -> Void
 
   @Environment(\.nyxTheme) private var theme
+  @Environment(\.locale) private var locale
 
   public init(
     viewModel: SubscriptionViewModel, redeemCode: RedeemCodeViewModel,
@@ -32,6 +33,11 @@ public struct SubscriptionScreen: View {
         Text(SubscriptionCopy.reason(state.status?.isLinked == true ? .linked : viewModel.reason))
           .settingsTextStyle(NyxTypography.bodyLarge)
           .foregroundStyle(theme.colorScheme.onBackground)
+        if let status = state.status,
+          let usedUp = SubscriptionCopy.monthUsedUp(status, locale: locale)
+        {
+          note(usedUp, NyxTypography.bodyMedium, alpha: 1)
+        }
         if viewModel.reason == .contact, state.status?.isLinked != true {
           note(L10n.string(.paywallReasonContactNote), NyxTypography.bodyMedium, alpha: 1)
         }

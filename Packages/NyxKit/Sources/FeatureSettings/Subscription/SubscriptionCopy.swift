@@ -41,6 +41,13 @@ enum SubscriptionCopy {
     days.map { L10n.plural(.subscriptionDaysLeft, count: $0) }
   }
 
+  /// The line while this month's activations are used up; nil when they are not.
+  static func monthUsedUp(_ status: SubscriptionStatus, locale: Locale) -> String? {
+    status.monthUsedUpUntil.map {
+      L10n.string(.subscriptionMonthUsedUp, day($0, locale: locale))
+    }
+  }
+
   /// "2 of 4"
   static func familyCodes(_ count: Int) -> String {
     L10n.string(.subscriptionFamilyCodesCount, count, FamilyPlan.maxCodes)
