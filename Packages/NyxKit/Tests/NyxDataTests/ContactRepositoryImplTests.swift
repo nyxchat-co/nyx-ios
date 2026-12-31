@@ -455,7 +455,7 @@ struct ContactRepositoryImplTests {
   private func listed() async throws -> Conversation {
     for try await rows in database.conversations.getActiveConversationsWithNicknames() {
       let row = try #require(rows.first)
-      return ConversationMapper.toDomainModel(row.record, nickname: row.nickname)
+      return ConversationMapper.toDomainModel(row.record, local: row.local)
     }
     throw CancellationError()
   }

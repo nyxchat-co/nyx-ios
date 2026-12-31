@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxTestSupport
 import Testing
 
@@ -352,5 +353,27 @@ extension ConversationStoreTests {
 
     try await conversationDao.setContactPicture(conversationId: "direct", jpeg: nil, now: 200)
     #expect(try await conversationDao.contactPictureJpeg(conversationId: "direct") == nil)
+  }
+
+  @Test("every read of a chat gives our picture of the contact, over one of theirs that arrives")
+  func contactPictureIsShown() async throws {
+    try await conversationDao.insertConversation(
+      createTestConversation(id: "direct", participants: participantsWith("peer_did")))
+    try await conversationDao.setContactPicture(
+      conversationId: "direct", jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 100)
+    // A profile frame of theirs lands after it
+    try await conversationDao.setAvatar(
+      conversationId: "direct", jpeg: Data([0xFF, 0xD8, 0xFF, 2]), rev: 500)
+
+    let rows = try await first(conversationDao.getVisibleConversationsWithNicknames())
+    let listed = try #require(rows?.first)
+    #expect(listed.local == ContactLocal(pictureRev: 100))
+    #expect(try await conversationDao.contactLocal(of: "direct") == listed.local)
+    #expect(try await conversationDao.getKnownContacts()["peer_did"]?.picture?.part == .localAvatar)
+
+    try await conversationDao.setContactPicture(conversationId: "direct", jpeg: nil, now: 600)
+    #expect(
+      try await conversationDao.getKnownContacts()["peer_did"]?.picture
+        == .avatar(of: "direct", rev: 500))
   }
 }

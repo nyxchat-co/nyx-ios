@@ -243,6 +243,23 @@ struct NyxAttachmentFetcherTests {
         != AttachmentImageLoader.key(.avatar(of: "c1", rev: 4)))
   }
 
+  @Test("our picture of a contact is read from its own table and never replaced by theirs")
+  func contactPicture() async throws {
+    let theirs = TestJpeg.header(width: 32, height: 32)
+    let ours = TestJpeg.header(width: 48, height: 48)
+    let local = try #require(
+      AttachmentImageRef.contactAvatar(of: "c1", localRev: 3, hasAvatar: true, avatarRev: 3))
+    fake.setAvatar("c1", theirs)
+    #expect(await failure(local) == .missing)
+
+    fake.setContactPicture("c1", ours)
+    #expect(try bytes(try await fetch(local)) == ours)
+    #expect(try bytes(try await fetch(.avatar(of: "c1", rev: 3))) == theirs)
+    // Equal revision and chat, two pictures: two keys
+    #expect(
+      AttachmentImageLoader.key(local) != AttachmentImageLoader.key(.avatar(of: "c1", rev: 3)))
+  }
+
   // MARK: - What is never read
 
   @Test("nothing is read once the session is not usable")
@@ -257,6 +274,10 @@ struct NyxAttachmentFetcherTests {
     #expect(await failure(.linkPreview(messageId: "message-1")) == .sessionClosed)
     fake.setAvatar("c1", TestJpeg.header(width: 32, height: 32))
     #expect(await failure(.avatar(of: "c1", rev: 3)) == .sessionClosed)
+    fake.setContactPicture("c1", TestJpeg.header(width: 32, height: 32))
+    let local = try #require(
+      AttachmentImageRef.contactAvatar(of: "c1", localRev: 3, hasAvatar: false, avatarRev: 0))
+    #expect(await failure(local) == .sessionClosed)
     #expect(fake.reads == 0)
   }
 

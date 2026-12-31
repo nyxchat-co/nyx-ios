@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 
 /// The conversations of the encrypted database: nyx-android's `ConversationDao`
 /// (`data/local/database/dao/ConversationDao.kt`), one method per DAO method, with its SQL.
@@ -8,16 +9,23 @@ import GRDB
 /// `GRDBTransactionRunner` that the calling task runs in; `getAllConversations()`,
 /// `getActiveConversations()` and `observeUnreadCount()` are streams (`StoreObservation`).
 public struct ConversationStore: Sendable {
-  /// A conversation row with the nickname the user gave its contact, nil when they gave none.
+  /// A conversation row with what the user calls its contact and draws them with.
   public struct Nicknamed: Sendable, Hashable, FetchableRecord {
     public var record: ConversationRecord
-    public var nickname: String?
+    public var local: ContactLocal
 
     public init(row: Row) throws {
       record = try ConversationRecord(row: row)
-      nickname = row["nickname"]
+      local = ContactLocal(nickname: row["nickname"], pictureRev: row["picture_rev"])
     }
   }
+
+  /// `Nicknamed` rows, for the clauses that follow.
+  static let nicknamedSQL = """
+    SELECT conversations.*, contacts.nickname AS nickname, contact_pictures.rev AS picture_rev \
+    FROM conversations LEFT JOIN contacts ON contacts.id = conversations.id \
+    LEFT JOIN contact_pictures ON contact_pictures.conversation_id = conversations.id
+    """
 
   let database: NyxDatabase
 
@@ -508,13 +516,18 @@ public struct ConversationStore: Sendable {
     }
   }
 
-  /// The nickname the user gave the contact filed under `conversationId`, nil when they gave none.
-  public func nicknameOf(_ conversationId: String) async throws -> String? {
-    try await database.read { db in
-      try String.fetchOne(
-        db, sql: "SELECT nickname FROM contacts WHERE id = :conversationId",
-        arguments: ["conversationId": conversationId])
-    }
+  /// What the user calls the contact filed under `conversationId` and draws them with.
+  public func contactLocal(of conversationId: String) async throws -> ContactLocal {
+    try await database.read { db in try Self.contactLocal(db, of: conversationId) }
+  }
+
+  static func contactLocal(_ db: Database, of conversationId: String) throws -> ContactLocal {
+    ContactLocal(
+      nickname: try String.fetchOne(
+        db, sql: "SELECT nickname FROM contacts WHERE id = ?", arguments: [conversationId]),
+      pictureRev: try Int64.fetchOne(
+        db, sql: "SELECT rev FROM contact_pictures WHERE conversation_id = ?",
+        arguments: [conversationId]))
   }
 
   /// `getActiveConversations()` with the nickname of each conversation's contact.
@@ -554,17 +567,11 @@ public struct ConversationStore: Sendable {
     observeNicknamed("WHERE is_hidden = 0 ORDER BY is_pinned DESC, timestamp DESC")
   }
 
-  /// The conversation rows `clauses` pick, each with the nickname of the contact filed under its
-  /// id. The contacts are read with them, so the stream yields again when a nickname changes.
+  /// The conversation rows `clauses` pick, each with what `contactLocal(of:)` gives for it. The
+  /// contacts and pictures are read with them, so the stream yields again when either changes.
   private func observeNicknamed(_ clauses: String) -> AsyncThrowingStream<[Nicknamed], any Error> {
     database.observe { db in
-      try Nicknamed.fetchAll(
-        db,
-        sql: """
-          SELECT conversations.*, contacts.nickname AS nickname FROM conversations \
-          LEFT JOIN contacts ON contacts.id = conversations.id \
-          \(clauses)
-          """)
+      try Nicknamed.fetchAll(db, sql: "\(Self.nicknamedSQL) \(clauses)")
     }
   }
 

@@ -46,7 +46,8 @@ struct NyxAttachmentFetcher: Sendable {
     case .item: try await item(ref.attachmentId)
     case .preview: try await preview(ref.attachmentId)
     case .linkPreview: try await linkPreview(ref.attachmentId)
-    case .avatar: try await avatar(ref)
+    case .avatar: try picture(try await store.avatar(ref.avatarConversationId))
+    case .localAvatar: try await contactPicture(ref)
     // An animation is not a still for the hardened decoder: `animation(_:)` reads it
     case .animated, .firstFrame: throw AttachmentViewError(.typeMismatch)
     }
@@ -132,12 +133,18 @@ struct NyxAttachmentFetcher: Sendable {
     return FetchedImage(kind: .linkPreview, source: .sniffed(format) { DataByteSource(thumb) })
   }
 
-  /// A profile or group picture, from its table: the bytes came from a peer, so only a JPEG is
-  /// passed on, and the hardened decoder refuses anything else for this kind again.
-  private func avatar(_ ref: AttachmentImageRef) async throws -> FetchedImage {
-    guard let jpeg = try await store.avatar(ref.avatarConversationId) else {
+  /// The picture the user put on a contact, from its own table: never theirs in its place.
+  private func contactPicture(_ ref: AttachmentImageRef) async throws -> FetchedImage {
+    guard let conversationId = ref.avatarConversationId else {
       throw AttachmentViewError(.missing)
     }
+    return try picture(try await store.contactPicture(conversationId))
+  }
+
+  /// A profile, group or contact picture: the bytes came from a peer or a backup, so only a JPEG
+  /// is passed on, and the hardened decoder refuses anything else for this kind again.
+  private func picture(_ stored: Data?) throws -> FetchedImage {
+    guard let jpeg = stored else { throw AttachmentViewError(.missing) }
     guard
       let format = ImageFormat.of(MediaSniffer.sniff([UInt8](jpeg.prefix(MediaSniffer.headSize)))),
       format == .jpeg

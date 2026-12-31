@@ -118,6 +118,30 @@ struct ConversationModelTests {
     #expect(!chat.isHidden && !chat.markedUnread)
   }
 
+  @Test(
+    "should draw a direct chat with our picture of the contact over theirs, and no other chat",
+    arguments: [
+      (ConversationType.direct, Int64?.none, false, nil),
+      (.direct, nil, true, "3:c-1"),
+      (.direct, 8, false, "local 8:c-1"),
+      (.direct, 8, true, "local 8:c-1"),
+      (.group, 8, true, "3:c-1"),
+      (.group, 8, false, nil),
+      (.whistle, 8, true, nil),
+    ] as [(ConversationType, Int64?, Bool, String?)])
+  func pictureShown(type: ConversationType, localRev: Int64?, hasTheirs: Bool, shown: String?) {
+    var chat = conversation(type, others: [])
+    chat.localPictureRev = localRev
+    chat.hasAvatar = hasTheirs
+    chat.avatarRev = 3
+
+    let ref = chat.pictureRef.map {
+      ($0.part == .localAvatar ? "local " : "") + $0.attachmentId
+    }
+    #expect(ref == shown)
+    #expect(chat.pictureRef?.avatarConversationId == shown.map { _ in "c-1" })
+  }
+
   @Test("should label the filters with the Android string resources")
   func filterKeys() {
     #expect(

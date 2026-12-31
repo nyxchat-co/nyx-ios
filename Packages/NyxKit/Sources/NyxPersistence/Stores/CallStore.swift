@@ -74,15 +74,11 @@ public struct GRDBCallStore: CallStore {
           if conversations[entry.conversationID] == nil {
             let named = try ConversationStore.Nicknamed.fetchOne(
               db,
-              sql: """
-                SELECT conversations.*, contacts.nickname AS nickname FROM conversations \
-                LEFT JOIN contacts ON contacts.id = conversations.id WHERE conversations.id = ?
-                """,
+              sql: "\(ConversationStore.nicknamedSQL) WHERE conversations.id = ?",
               arguments: [entry.conversationID])
             conversations[entry.conversationID] =
               named.map { named in
-                let model = ConversationMapper.toDomainModel(
-                  named.record, nickname: named.nickname)
+                let model = ConversationMapper.toDomainModel(named.record, local: named.local)
                 return (
                   model.displayName,
                   model.type == .direct && model.status == .active && !model.blocked,
@@ -108,14 +104,14 @@ public struct GRDBCallStore: CallStore {
           db, sql: "SELECT * FROM conversations WHERE id = ?", arguments: [conversationID]),
         row.type == "DIRECT", row.status == "ACTIVE", !row.blocked
       else { return nil }
-      let conversation = ConversationMapper.toDomainModel(
-        row, lastMessage: nil, log: NyxLog(.persistence))
+      let local = try ConversationStore.contactLocal(db, of: row.id)
+      let conversation = ConversationMapper.toDomainModel(row, local: local)
       guard let ours = conversation.participants.first(where: { $0.isCurrentUser }),
         let theirs = conversation.participants.first(where: { !$0.isCurrentUser })
       else { return nil }
       return CallPeer(
         conversationID: conversationID, ourDid: ours.userId, peerDid: theirs.userId,
-        displayName: try Self.nickname(conversationID, in: db) ?? theirs.displayName,
+        displayName: local.nickname ?? theirs.displayName,
         picture: conversation.pictureRef, isHidden: conversation.isHidden)
     }
   }
@@ -256,10 +252,10 @@ public struct GRDBCallStore: CallStore {
       guard let row = try Self.chat(from: peerDid, to: ourDid, blocked: false, in: db) else {
         return nil
       }
-      let conversation = ConversationMapper.toDomainModel(
-        row, lastMessage: nil, log: NyxLog(.persistence))
+      let local = try ConversationStore.contactLocal(db, of: row.id)
+      let conversation = ConversationMapper.toDomainModel(row, local: local)
       let name =
-        try Self.nickname(row.id, in: db)
+        local.nickname
         ?? conversation.participants.first { $0.userId == peerDid }?.displayName
         ?? conversation.displayName
       return CallPeer(
@@ -286,11 +282,6 @@ public struct GRDBCallStore: CallStore {
           $0.utf8.elementsEqual(own.utf8)
         }
     }
-  }
-
-  private static func nickname(_ conversationID: String, in db: Database) throws -> String? {
-    try String.fetchOne(
-      db, sql: "SELECT nickname FROM contacts WHERE id = ?", arguments: [conversationID])
   }
 
   // MARK: - Rows

@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxPersistence
 import NyxTestSupport
@@ -49,6 +50,18 @@ struct RecentContactsRepositoryImplTests {
 
     #expect(recent.map(\.userId) == ["did:key:zBob"])
     #expect(found.isEmpty)
+  }
+
+  @Test("a contact we put a picture on is drawn with it in the recent contacts and the search")
+  func ownPictureOfAContact() async throws {
+    try await database.insert(direct("c-bob", Self.bob, timestamp: 100))
+    try await database.conversations.setContactPicture(
+      conversationId: "c-bob", jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 5)
+
+    let recent = try #require(try await first(repository.getRecentContacts(limit: 10)))
+    let found = try #require(try await first(repository.searchPeople(query: "bob", limit: 10)))
+
+    #expect((recent + found).map(\.picture?.part) == [.localAvatar, .localAvatar])
   }
 
   // MARK: getRecentContacts
