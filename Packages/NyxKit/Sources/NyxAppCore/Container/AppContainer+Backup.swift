@@ -278,6 +278,7 @@ extension AppContainer {
         if isSessionOpened {
           session().ratchetService.forgetHolds()
           session().staleListRelay.forgetReleased()
+          session().syncApplier.forgetTold()
         }
         // The attempts of the erased account stay in memory otherwise, a lockout with them, and
         // the next account's first PIN would be counted on top

@@ -192,7 +192,9 @@ public final class IncomingChatMessageHandler: Sendable {
         try await messageRepository.findMessage(senderDid: from, wireId: messageId)?.isDeleted
         ?? false
       // A mute is absolute: not even a mention of us notifies through it
-      if !conversation.isMuted && !erasedMeanwhile {
+      if !conversation.isMuted && !erasedMeanwhile
+        && !messageJson.optBoolean(InboundMessageJson.fieldLate)
+      {
         incomingNotifier.notifyIncoming(
           .of(type: conversation.type, isHidden: conversation.isHidden))
       }

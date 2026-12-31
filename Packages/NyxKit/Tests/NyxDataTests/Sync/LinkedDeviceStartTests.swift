@@ -196,7 +196,7 @@ struct LinkedDeviceStartTests {
 
     let rows = try await fixture.queued
     #expect(rows.map(\.kind) == ["recv"])
-    #expect(fixture.owed.withLock { $0 } == ["chat-1 \(RelayFixture.peer) 2"])
+    #expect(fixture.owed.withLock { $0 } == ["chat-1 \(RelayFixture.peer) true"])
   }
 
   @Test("a relayed message keeps the time its sender wrote, and the list is owed to the device")
@@ -211,7 +211,7 @@ struct LinkedDeviceStartTests {
     let item = try #require(try JSONObject(parsing: rows[0].body))
     #expect(item.optJSONObject("inner")?.optLong("created_time") == 777)
     #expect(item.optLong("received_at") == 900)
-    #expect(fixture.owed.withLock { $0 } == ["chat-1 did:peer:2.EzPhone 2"])
+    #expect(fixture.owed.withLock { $0 } == ["chat-1 did:peer:2.EzPhone true"])
   }
 
   @Test("a message that named the current list, a receipt and a linked device relay nothing")
@@ -224,6 +224,93 @@ struct LinkedDeviceStartTests {
 
     #expect(try await fixture.queued.isEmpty)
     #expect(fixture.owed.withLock { $0 }.isEmpty)
+  }
+
+  struct Unfiled: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var hasList = true
+    var dl: String? = "tag1"
+    /// Whether the sender is owed the list: only where there is one it did not name.
+    var owed = 0
+  }
+
+  static let unfiled: [Unfiled] = [
+    Unfiled(testDescription: "the current list"),
+    Unfiled(testDescription: "no list yet", hasList: false, dl: nil),
+    Unfiled(testDescription: "a stale list", dl: "stale", owed: 1),
+  ]
+
+  @Test(
+    "a linked device with no DID under the root is relayed to, whatever list the sender named",
+    arguments: unfiled)
+  func relaysToADeviceWithoutADid(row: Unfiled) async throws {
+    let fixture = try await RelayFixture(filed: false, hasList: row.hasList)
+
+    try await fixture.check(dl: row.dl, type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.map(\.kind) == ["recv"])
+    #expect(fixture.owed.withLock { $0.count } == row.owed)
+  }
+
+  @Test("with the current list only the device that has no DID is relayed to")
+  func relaysToTheOtherDeviceOnly() async throws {
+    let fixture = try await RelayFixture()
+    try await fixture.db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d3", name: "laptop", platform: "ios", main: false, linkOurDid: "l3-ours",
+        linkPeerDid: "l3-peer"))
+
+    try await fixture.check(dl: "tag1", type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.isEmpty)
+    #expect(try await fixture.store.pending(deviceId: "d3").map(\.kind) == ["recv"])
+    #expect(fixture.owed.withLock { $0 }.isEmpty)
+  }
+
+  @Test("a device filed with a DID our list does not name yet is still relayed to")
+  func relaysToADeviceTheListDoesNotName() async throws {
+    let fixture = try await RelayFixture(listNamesTheTablet: false)
+
+    try await fixture.check(dl: "tag1", type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.map(\.kind) == ["recv"])
+  }
+
+  struct Hidden: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var group = false
+    var dl = "tag1"
+    var maximum = false
+    /// The kinds queued for the tablet, which has a DID, and for the laptop, which has none.
+    var tablet: [String] = []
+    var laptop: [String] = []
+  }
+
+  static let hidden: [Hidden] = [
+    Hidden(testDescription: "the current list"),
+    Hidden(testDescription: "a hidden group", group: true),
+    Hidden(
+      testDescription: "a stale list", dl: "stale", tablet: ["recv"], laptop: ["recv"]),
+    Hidden(
+      testDescription: "a stale list at Maximum", dl: "stale", maximum: true, tablet: ["recv"]),
+    Hidden(
+      testDescription: "a stale list to a hidden group at Maximum", group: true, dl: "stale",
+      maximum: true, tablet: ["recv"]),
+  ]
+
+  @Test("a hidden chat is relayed for a stale list only, as before", arguments: hidden)
+  func hiddenChats(row: Hidden) async throws {
+    let fixture = try await RelayFixture(isHidden: true, group: row.group, maximum: row.maximum)
+    try await fixture.db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d3", name: "laptop", platform: "ios", main: false, linkOurDid: "l3-ours",
+        linkPeerDid: "l3-peer"))
+
+    try await fixture.check(dl: row.dl, type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.map(\.kind) == row.tablet)
+    #expect(try await fixture.store.pending(deviceId: "d3").map(\.kind) == row.laptop)
+    #expect(fixture.owed.withLock { $0.count } == (row.dl == "stale" ? 1 : 0))
   }
 
   struct Start: Sendable, CustomTestStringConvertible {
@@ -270,10 +357,14 @@ struct LinkedDeviceStartTests {
 }
 
 /// The main device of an account with one linked device, unless it is made alone, a chat with a
-/// peer, and the list of our root at tag `tag1`.
+/// peer, the list of our root at tag `tag1` unless there is none, and the linked device's DID under
+/// it unless it is not filed yet.
 private struct RelayFixture {
   static let ours = "did:peer:2.EzOurs"
   static let peer = "did:peer:2.EzPeer"
+  /// Our list as signed, naming the tablet's DID.
+  static let listBlob = FakeDeviceVerifier.blob(
+    root: ours, version: 1, devices: ["did:peer:2.EzTablet"])
 
   let db: TestDatabase
   let store: SyncStore
@@ -281,40 +372,64 @@ private struct RelayFixture {
   let owed = OSAllocatedUnfairLock(initialState: [String]())
   let released = OSAllocatedUnfairLock(initialState: [String]())
 
-  init(isAlone: Bool = false) async throws {
+  init(
+    isAlone: Bool = false, filed: Bool = true, hasList: Bool = true,
+    listNamesTheTablet: Bool = true, isHidden: Bool = false, group: Bool = false,
+    maximum: Bool = false
+  ) async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
     let clock = ManualClock(wallMillis: 10_000)
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
+      contacts: db.contacts, wire: ScriptedControlWire(),
+      routes: LinkedBacklogTests.Routes(maximum: maximum), clock: clock)
     let owed = owed
     let released = released
     relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox,
       oweList: { conversation, recipient, list in
-        owed.withLock { $0.append("\(conversation) \(recipient) \(list.list.count)") }
+        let own = list.list == RelayFixture.listBlob
+        owed.withLock { $0.append("\(conversation) \(recipient) \(own)") }
       },
       release: { conversation, recipient in
         released.withLock { $0.append("\(conversation) \(recipient)") }
       }, clock: clock)
-    try await db.insert(
-      conversationRecord(
-        id: "chat-1",
-        participants: [
-          participant(Self.ours, "Me", isCurrentUser: true),
-          participant(Self.peer, "Ana", isCurrentUser: false),
-        ]))
-    _ = try await db.deviceStore.apply(
-      DeviceListRecord(
-        rootDid: Self.ours, own: true, version: 1, tag: "tag1", blob: Data([1, 2])),
-      devices: [], now: 1)
+    if group {
+      try await db.insert(
+        conversationRecord(id: "chat-1", type: .group, participants: [], isHidden: isHidden))
+      for (did, isSelf) in [(Self.ours, true), (Self.peer, false)] {
+        try await db.groupMembers.insertMember(
+          GroupMemberRecord(
+            groupId: "chat-1", groupDid: did, displayName: "", isSelf: isSelf, addedAt: 1))
+      }
+    } else {
+      try await db.insert(
+        conversationRecord(
+          id: "chat-1",
+          participants: [
+            participant(Self.ours, "Me", isCurrentUser: true),
+            participant(Self.peer, "Ana", isCurrentUser: false),
+          ], isHidden: isHidden))
+    }
+    if hasList {
+      _ = try await db.deviceStore.apply(
+        DeviceListRecord(
+          rootDid: Self.ours, own: true, version: 1, tag: "tag1",
+          blob: listNamesTheTablet ? Self.listBlob : Data([1, 2])),
+        devices: [], now: 1)
+    }
     if isAlone { return }
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "l-ours",
         linkPeerDid: "l-peer"))
+    if !filed { return }
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.ours, deviceDid: "did:peer:2.EzTablet", ik: Data(repeating: 1, count: 32),
+        ownerDeviceId: "d2"))
   }
 
   var queued: [SyncOutboxRecord] {

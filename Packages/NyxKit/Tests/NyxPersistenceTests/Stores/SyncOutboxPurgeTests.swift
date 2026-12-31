@@ -35,13 +35,13 @@ struct SyncOutboxPurgeTests {
       replacing: false)
   }
 
-  /// A `sent` item of the inner message `id` of `type` with `body`.
-  private func sent(_ id: String, _ type: String, body: String = "text", at: Int64 = 1_000)
-    async throws
-  {
+  /// A `sent` item, or one of `kind`, of the inner message `id` of `type` with `body`.
+  private func sent(
+    _ id: String, _ type: String, body: String = "text", at: Int64 = 1_000, kind: String = "sent"
+  ) async throws {
     try await queue(
-      "sent",
-      #"{"t":"sent","conv":"chat","inner":{"id":"\#(id)","type":"\#(type)","body":"\#(body)"}}"#,
+      kind,
+      #"{"t":"\#(kind)","conv":"chat","inner":{"id":"\#(id)","type":"\#(type)","body":"\#(body)"}}"#,
       at: at)
   }
 
@@ -53,18 +53,18 @@ struct SyncOutboxPurgeTests {
     }
   }
 
-  private func start() async throws {
+  private func start(_ kind: String = "sent") async throws {
     try await storage.conversations.insertConversation(
       ConversationRecord(
         id: Self.chat, displayName: "Chat", participants: "[]", timestamp: 1_000,
         type: "DIRECT", status: "ACTIVE"))
     try await message("one")
     try await message("two")
-    try await sent("one", Self.basic)
-    try await sent("edit-one", Self.edit, body: #"{\"id\":\"one\"}"#)
-    try await sent("delete-one", Self.delete, body: #"{\"ids\":[\"one\"]}"#)
-    try await sent("delete-chat", Self.chatDelete, body: "{}")
-    try await sent("two", Self.basic)
+    try await sent("one", Self.basic, kind: kind)
+    try await sent("edit-one", Self.edit, body: #"{\"id\":\"one\"}"#, kind: kind)
+    try await sent("delete-one", Self.delete, body: #"{\"ids\":[\"one\"]}"#, kind: kind)
+    try await sent("delete-chat", Self.chatDelete, body: "{}", kind: kind)
+    try await sent("two", Self.basic, kind: kind)
   }
 
   enum Removal: CaseIterable {
@@ -72,9 +72,10 @@ struct SyncOutboxPurgeTests {
   }
 
   @Test(
-    "a message that goes takes its queued copies along, no delete", arguments: Removal.allCases)
-  func messageGoes(_ removal: Removal) async throws {
-    try await start()
+    "a message that goes takes its queued copies along, no delete", arguments: Removal.allCases,
+    ["sent", "recv"])
+  func messageGoes(_ removal: Removal, _ kind: String) async throws {
+    try await start(kind)
 
     switch removal {
     case .erased: _ = try await storage.messages.markErased(messageId: "row-one", deletedAt: 2_000)
@@ -90,16 +91,19 @@ struct SyncOutboxPurgeTests {
     #expect(try await left() == (both ? deletes : deletes + ["two"]))
   }
 
-  @Test("a deleted chat takes its queued copies, and leaves its deletes and its state")
-  func chatGoes() async throws {
-    try await start()
+  @Test(
+    "a deleted chat takes its queued copies and a peer's deletes, and leaves ours and its state",
+    arguments: ["sent", "recv"])
+  func chatGoes(_ kind: String) async throws {
+    try await start(kind)
     try await queue("read", #"{"t":"read","conv":"chat","until":1}"#)
     try await queue("conv", #"{"t":"conv","conv":"chat","rev":1,"blocked":true}"#)
     try await queue("local-delete", #"{"t":"local-delete","conv":"chat"}"#)
 
     try await storage.messages.deleteMessagesForConversation(Self.chat)
 
-    #expect(try await left() == ["delete-one", "delete-chat", "read", "conv", "local-delete"])
+    let ours = kind == "sent" ? ["delete-one", "delete-chat"] : []
+    #expect(try await left() == ours + ["read", "conv", "local-delete"])
   }
 
   @Test("the copies of several messages go in one call")

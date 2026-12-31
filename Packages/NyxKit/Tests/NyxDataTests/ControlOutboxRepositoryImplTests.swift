@@ -176,10 +176,14 @@ struct ControlOutboxRepositoryImplTests {
       _ = try await repository.setChatTimer(conversationId: chat, secs: 3_600)
     }
 
+    let sync = RecordingSync()
+    held.setSyncRecorder(sync)
     _ = try await held.flush()
     #expect(wire.sent.isEmpty)
 
     _ = try await held.flush(sessionOf: RatchetPair(ourDid: Self.ours, peerDid: Self.peer))
+    // What waits for our other device behind this session is told of it too
+    #expect(sync.calls.last == "session \(Self.peer)")
     #expect(wire.sent.map(\.from) == [Self.ours])
     #expect(try await rows.map(\.conversationId) == ["chat-2"])
   }

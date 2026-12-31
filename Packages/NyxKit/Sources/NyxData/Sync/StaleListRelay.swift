@@ -15,6 +15,10 @@ import os
 /// where the handlers dedupe it with the copy a device already got, and the sender is owed the
 /// current list as a quiet `devices` row, which goes behind the next frame to it.
 ///
+/// A device with no DID under that root got no copy whatever the sender named, so it is relayed
+/// to as well. At Maximum a device makes its DID in a chat some time after it is linked, and what
+/// is relayed waits for it (`SyncOutbox`).
+///
 /// A linked device relays nothing, an account with one device has no list, and a type that is not
 /// a message between two people (a receipt, a roster) is not relayed.
 ///
@@ -67,11 +71,35 @@ public final class StaleListRelay: Sendable {
     else { return }
     let callStart = type == DIDCommType.gcallStart.rawValue
     let own = try await devices.ownDevices()
-    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }),
-      let list = try await devices.list(root: ourRoot), list.own,
-      json.optNonEmptyString(InboundMessageJson.fieldDl) != list.tag,
-      let conversationId = try await conversation(of: from)
-    else { return }
+    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }) else { return }
+    let list = try await devices.list(root: ourRoot).flatMap { $0.own ? $0 : nil }
+    // The list the sender missed, when it named another than ours
+    let missed = list.flatMap {
+      json.optNonEmptyString(InboundMessageJson.fieldDl) == $0.tag ? nil : $0
+    }
+    var owed = own
+    if missed == nil {
+      // A device is served by the sender once our signed list names its DID, not once it is filed
+      let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
+      owed = []
+      for device in own {
+        if try await !holdsDid(device, under: ourRoot, among: named) { owed.append(device) }
+      }
+      if owed.isEmpty { return }
+    }
+    guard let conversationId = try await conversation(of: from) else { return }
+    // A hidden chat is each device's own: it is relayed for a stale list only, and at Maximum only
+    // to a device that has a DID in it
+    if try await conversations.getConversationById(conversationId)?.isHidden == true {
+      if missed == nil { return }
+      if await outbox.isPerConversation() {
+        var filed: [OwnDeviceRecord] = []
+        for device in owed {
+          if try await holdsDid(device, under: ourRoot, among: nil) { filed.append(device) }
+        }
+        owed = filed
+      }
+    }
 
     let receivedAt =
       json.has(InboundReceivedAt.fieldReceivedAt)
@@ -82,7 +110,9 @@ public final class StaleListRelay: Sendable {
       ? json.optLong(InboundMessageJson.fieldInnerCreated) : receivedAt
     let inner = SyncInner.inner(id: id, type: type, body: text, createdTime: created)
     try await outbox.relay(
-      conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner)
+      conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner,
+      to: owed)
+    guard let list = missed else { return }
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
     // Only a call new here, and once for each recipient and list: a start sent again and again
@@ -91,6 +121,16 @@ public final class StaleListRelay: Sendable {
       released.withLock({ $0.insert([recipient, list.tag]).inserted })
     {
       await release(conversationId, recipient)
+    }
+  }
+
+  /// Whether `device` has a DID filed under `root`, one of `named` when that is given.
+  private func holdsDid(
+    _ device: OwnDeviceRecord, under root: String, among named: [String]?
+  ) async throws -> Bool {
+    try await devices.devices(ownedBy: device.id).contains { row in
+      KotlinText.equals(row.rootDid, root)
+        && named.map { $0.contains { KotlinText.equals($0, row.deviceDid) } } ?? true
     }
   }
 

@@ -130,6 +130,20 @@ struct MailboxOwingStoreTests {
     #expect(try await store.owing(now: 1_000) == [])
   }
 
+  @Test("a message kept for a device that has no DID in the chat yet makes no mailbox owe")
+  func keptRelayOwesNothing() async throws {
+    try await write(
+      """
+      INSERT INTO sync_outbox VALUES (8, 'd1', 'recv', 'chat-1', \
+      '{"t":"recv","conv":"chat-1","inner":{"id":"m1"}}', 150)
+      """)
+
+    // Neither as news nor as something stuck: filing the device's DID dials nothing
+    #expect(try await store.owing(now: 1_000) == [])
+    #expect(try await store.owing(now: 150 + 2 * MailboxStore.owingStuckAfterMs) == [])
+    #expect(try await !store.owesFrames(from: Self.box))
+  }
+
   @Test("a closed mailbox a copy for our other device leaves from is dialled, and not closed first")
   func keptCopyHoldsTheClose() async throws {
     for (did, closeAt) in [(Self.box, 10), (Self.other, 20)] {

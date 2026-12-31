@@ -61,6 +61,18 @@ struct IncomingChatMessageHandlerTests {
     #expect(groupLookups.isEmpty)
   }
 
+  @Test("should store a message handed over late and notify nobody of it")
+  func lateNotifiesNobody() async throws {
+    givenDirect(Self.peerPairwiseDid, conversation(Self.directConversationId, .direct))
+    var late = try JSONObject(parsing: chatMessage(from: Self.peerPairwiseDid, body: "hi"))
+    late.put(InboundMessageJson.fieldLate, true)
+
+    try await handler.handleMessage(try #require(late.serialized()))
+
+    #expect(try savedMessage().conversationId == Self.directConversationId)
+    #expect(incomingNotifier.kinds.isEmpty)
+  }
+
   @Test("should file message against the group conversation when the sender is a group member DID")
   func groupMember() async throws {
     givenGroupMember()

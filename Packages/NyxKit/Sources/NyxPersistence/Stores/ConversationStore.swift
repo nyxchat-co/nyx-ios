@@ -646,7 +646,14 @@ public struct ConversationStore: Sendable {
 
   /// Hides or reveals the conversations in `ids`, and only those.
   public func setHidden(ids: [String], hidden: Bool) async throws {
-    try await setFlag("is_hidden", ids: ids, value: hidden)
+    guard !ids.isEmpty else { return }
+    try await database.write { db in
+      let list = SQLListParameter("ids", ids)
+      try db.execute(
+        sql: "UPDATE conversations SET is_hidden = :hidden WHERE id IN (\(list.placeholders))",
+        arguments: ["hidden": hidden] &+ list.arguments)
+      if hidden { try SyncOutboxPurge.received(inHidden: ids, db) }
+    }
   }
 
   /// Brings every hidden conversation back to the lists.

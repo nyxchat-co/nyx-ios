@@ -932,7 +932,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   public func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary {
     state.withLock { _ = $0.sessions.insert(pair) }
-    return try await runPasses()
+    let summary = try await runPasses()
+    await syncRecorder.withLock { $0 }?.sessionReady(ourDid: pair.ourDid, peerDid: pair.peerDid)
+    return summary
   }
 
   /// The pass at connect: what is owed to the other devices of the account goes after the peers'

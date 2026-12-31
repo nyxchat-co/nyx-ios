@@ -37,6 +37,7 @@ public struct OwnDeviceLists: RebindLists {
   private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
   private let spares: SpareSource
   private let usedLocally: UsedLocally
+  private let forgetDevice: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
 
@@ -44,6 +45,7 @@ public struct OwnDeviceLists: RebindLists {
     store: DeviceStore, roots: OwnRoots, signer: any ListSigner, outbox: SyncOutbox,
     oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
     spares: @escaping SpareSource, usedLocally: @escaping UsedLocally,
+    forgetDevice: @escaping @Sendable (String) async throws -> Void,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     clock: any NyxClock = SystemClock()
   ) {
@@ -55,6 +57,7 @@ public struct OwnDeviceLists: RebindLists {
     self.oweList = oweList
     self.spares = spares
     self.usedLocally = usedLocally
+    self.forgetDevice = forgetDevice
     self.clock = clock
   }
 
@@ -77,6 +80,14 @@ public struct OwnDeviceLists: RebindLists {
       try await store.putThisDevice(
         DeviceRecord(
           rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
+    } else if known?.rootDid != keys.root || known?.ownerDeviceId != device.id {
+      log.debug("Device keys refused: the DID belongs to another")
+      return
+    }
+    // The list names it: signed now for a DID filed here, and also for one that an earlier run
+    // filed and stopped before it could sign
+    let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
+    if known?.retiredAt == nil, !named.contains(where: { KotlinText.equals($0, keys.did) }) {
       guard let signed = try await sign(root: keys.root) else { return }
       list = signed
       var handed: [SpareHandOver] = []
@@ -87,9 +98,6 @@ public struct OwnDeviceLists: RebindLists {
         deviceId: device.id,
         items: LinkItems.lists(
           chunked: OwnLists(lists: [OwnList(root: keys.root, blob: signed.blob)], spares: handed)))
-    } else if known?.rootDid != keys.root || known?.ownerDeviceId != device.id {
-      log.debug("Device keys refused: the DID belongs to another")
-      return
     }
     guard let blob = list?.blob else { return }
     for bundle in keys.bundles where chat.peers.contains(bundle.peer) {
@@ -113,6 +121,8 @@ public struct OwnDeviceLists: RebindLists {
     let gone = try await store.devices(ownedBy: ownDeviceId)
     var changed: [String] = []
     for row in gone {
+      // Before the row is retired: a run that stops in between finds it and forgets it again
+      try await forgetDevice(row.deviceDid)
       try await store.retire(row.deviceDid, now: clock.currentTimeMillis)
       guard let list = try await sign(root: row.rootDid) else { continue }
       changed.append(row.rootDid)
