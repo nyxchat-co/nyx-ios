@@ -284,11 +284,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     return true
   }
 
-  /// Whether the time kept under `due` has come. Where none is kept, one is drawn `gap` from
-  /// `current`, so a start alone moves nothing. False when it cannot be read.
+  /// Whether the time kept under `due` has come. Where none is kept, or one further ahead than any
+  /// gap reaches, as after a clock set back, one is drawn `gap` from `current`, so a start alone
+  /// moves nothing. False when it cannot be read.
   private func isDue(_ due: Due, at current: Int64, gap: Duration) -> Bool {
     guard let at = try? times.due(due.rawValue) else { return false }
-    if at == 0 {
+    if at == 0 || at - current > Self.longest(due).wholeMilliseconds {
       _ = keep(due, current, gap)
       return false
     }
@@ -298,7 +299,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Keeps `due` for `gap` from `current`. False when it could not be kept.
   private func keep(_ due: Due, _ current: Int64, _ gap: Duration) -> Bool {
     do {
-      try times.keep(due.rawValue, current + gap.wholeMilliseconds)
+      try times.keep(due.rawValue, current + min(gap, Self.longest(due)).wholeMilliseconds)
       return true
     } catch {
       log.warning("The time of a next move was not kept: \(errorTypeName(error))")
@@ -379,6 +380,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       AppConstants.Mailbox.moveBackGapMin)
   }
 
+  /// No gap is drawn longer than these, four times the longest mean (nyx-android's
+  /// `LONGEST_GAP_MS`): a kept time further ahead was not drawn by this clock.
+  static let longestGap = AppConstants.Mailbox.rotationGapMax * 4
+  static let longestGapBack = AppConstants.Mailbox.moveBackGapMax * 4
+
+  private static func longest(_ due: Due) -> Duration {
+    due == .moveBack ? longestGapBack : longestGap
+  }
+
   /// What becomes of a move whose peer has not answered: a rebind not yet sent is sent in its own
   /// direction and undone in the other; a sent one is sent again after 14 days in its own direction,
   /// and in the other left alone until the mediator no longer holds it, then undone.
@@ -389,7 +399,9 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       return silent >= AppConstants.Mailbox.moveBackAbandonAfter.wholeMilliseconds ? .drop : .wait
     }
     guard sentAt > 0 else { return .send }
-    return silent >= AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds ? .send : .wait
+    // A rebind dated far ahead was sent before the clock was set back
+    return silent >= AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds
+      || -silent > longestGap.wholeMilliseconds ? .send : .wait
   }
 
   private func remaining() async throws -> [Chat] {

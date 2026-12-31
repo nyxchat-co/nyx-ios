@@ -426,6 +426,10 @@ struct MailboxMoveBackTests {
       (true, true, nil, .drop),
       (true, true, 34, .wait),
       (true, true, 35, .drop),
+      // Sent "ahead" of the clock, which was set back since
+      (false, true, -3, .send),
+      (false, true, -1, .wait),
+      (false, false, -3, .wait),
     ] as [(Bool, Bool, Int64?, MailboxMigrator.Fate)])
   func fate(isBack: Bool, atMaximum: Bool, sentDaysAgo: Int64?, expected: MailboxMigrator.Fate) {
     let now = 100 * Self.day

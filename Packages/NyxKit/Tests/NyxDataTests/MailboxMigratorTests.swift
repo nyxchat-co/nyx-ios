@@ -116,6 +116,19 @@ struct MailboxMigratorTests {
     #expect(moved() == 2)
   }
 
+  @Test("a time a clock set back left far ahead is drawn again")
+  func clockSetBack() async throws {
+    let times = MailboxMoveTimes.inMemory()
+    await migrator(times: times).run()
+
+    advance(-30 * 24 * 60 * 60 * 1_000)
+    await migrator(times: times).run()
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    await migrator(times: times).run()
+
+    #expect(channel.rotations.count == 1)
+  }
+
   @Test("a pass moves one chat, and the next waits for the gap")
   func oneChatPerGap() async throws {
     let migrator = migrator()
