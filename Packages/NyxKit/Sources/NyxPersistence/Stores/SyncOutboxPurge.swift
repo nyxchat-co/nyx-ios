@@ -26,8 +26,20 @@ enum SyncOutboxPurge {
   private struct Copy {
     var row: Int64
     var conversationId: String?
+    /// Whether it is a received item, and who it then says wrote it.
+    var isReceived: Bool
+    var from: String
+    var inner: JSONObject
     /// The message the copy is of or about.
     var messageIds: [String]
+  }
+
+  /// A message whose copies are to go, by what tells its author.
+  private struct Target {
+    var id: String
+    var wireId: String
+    var wireSenderId: String
+    var conversationId: String
   }
 
   /// With `relayedDeletes`, the deletes of peers among them.
@@ -49,7 +61,8 @@ enum SyncOutboxPurge {
         return nil
       }
       return Copy(
-        row: row["id"], conversationId: row["conversation_id"], messageIds: messageIds(of: inner))
+        row: row["id"], conversationId: row["conversation_id"], isReceived: kind == "recv",
+        from: item?.optString("from") ?? "", inner: inner, messageIds: messageIds(of: inner))
     }
   }
 
@@ -211,31 +224,75 @@ enum SyncOutboxPurge {
     }
   }
 
-  /// Drops the copies of the messages `selection` names, before they are removed or erased.
-  /// `selection` is the `WHERE` of a query on `messages`. One pass over the queue for all of them.
+  /// Drops the copies of the messages `selection` names, and of what was done to them, before they
+  /// are removed or erased. Only the copies of each message's own author: an id is its sender's
+  /// choice, so another may have sent one with the same. `selection` is the `WHERE` of a query on
+  /// `messages`. One pass over the queue for all of them.
   static func messages(
     where selection: String, _ arguments: StatementArguments, _ db: Database
   ) throws {
-    let gone = try Row.fetchAll(
-      db, sql: "SELECT wire_id, conversation_id FROM messages WHERE \(selection)",
-      arguments: arguments)
+    let gone = try targets(where: selection, arguments, db)
     if gone.isEmpty { return }
-    var wireIds: [String: Set<String>] = [:]
-    var all = Set<String>()
-    for row in gone {
-      wireIds[row["conversation_id"], default: []].insert(row["wire_id"])
-      all.insert(row["wire_id"])
+    var byChat: [String: [String: [Target]]] = [:]
+    var all: [String: [Target]] = [:]
+    for target in gone {
+      byChat[target.conversationId, default: [:]][target.wireId, default: []].append(target)
+      all[target.wireId, default: []].append(target)
     }
     // A queued item names the note to self by the id every device knows it by
     let list = SQLListParameter(
-      "conversation", Array(wireIds.keys) + [Conversation.noteToSelfSyncId])
+      "conversation", Array(byChat.keys) + [Conversation.noteToSelfSyncId])
     let queued = try copies("conversation_id IN (\(list.placeholders))", list.arguments, db)
     try remove(
       queued.filter { copy in
         let chat = copy.conversationId ?? ""
-        let ids = chat == Conversation.noteToSelfSyncId ? all : wireIds[chat] ?? []
-        return !ids.isDisjoint(with: copy.messageIds)
+        let named = chat == Conversation.noteToSelfSyncId ? all : byChat[chat] ?? [:]
+        return try copy.messageIds.contains { id in
+          try (named[id] ?? []).contains { try isOfAuthor(copy, $0, db) }
+        }
       }, db)
+  }
+
+  /// Drops the queued copy of the message `messageId` itself, its author's alone, and leaves what
+  /// was done to it: its view once is used up.
+  static func original(of messageId: String, _ db: Database) throws {
+    guard let gone = try targets(where: "id = :messageId", ["messageId": messageId], db).first
+    else { return }
+    let list = SQLListParameter(
+      "conversation", [gone.conversationId, Conversation.noteToSelfSyncId])
+    let queued = try copies("conversation_id IN (\(list.placeholders))", list.arguments, db)
+    try remove(
+      queued.filter { copy in
+        try copy.inner.optNonEmptyString("id") == gone.wireId && isOfAuthor(copy, gone, db)
+      }, db)
+  }
+
+  private static func targets(
+    where selection: String, _ arguments: StatementArguments, _ db: Database
+  ) throws -> [Target] {
+    try Row.fetchAll(
+      db,
+      sql: """
+        SELECT id, wire_id, wire_sender_id, conversation_id FROM messages WHERE \(selection)
+        """,
+      arguments: arguments
+    ).map { row in
+      Target(
+        id: row["id"], wireId: row["wire_id"], wireSenderId: row["wire_sender_id"],
+        conversationId: row["conversation_id"])
+    }
+  }
+
+  /// Whether `copy` is of the author of `target`. A frame that acts on a message of another author
+  /// names that author (`from`); a copy and an edit are their author's own: a received one says who
+  /// wrote it, and a sent one is ours.
+  private static func isOfAuthor(_ copy: Copy, _ target: Target, _ db: Database) throws -> Bool {
+    let named =
+      copy.inner.optNonEmptyString("id") == target.wireId
+      ? nil : bodyOf(copy.inner)?.optNonEmptyString("from")
+    if let named { return KotlinText.equals(named, target.wireSenderId) }
+    if copy.isReceived { return KotlinText.equals(copy.from, target.wireSenderId) }
+    return try isOurs(target, db)
   }
 
   /// Drops the copies of a chat that is being deleted.
@@ -275,7 +332,7 @@ enum SyncOutboxPurge {
 
   /// Whether `message` is one this account wrote: it travels under its local id, or it is filed
   /// under our DID in the chat, as one another device of ours wrote is.
-  private static func isOurs(_ message: MessageRecord, _ db: Database) throws -> Bool {
+  private static func isOurs(_ message: Target, _ db: Database) throws -> Bool {
     if KotlinText.equals(message.wireId, message.id) { return true }
     let conversation = try ConversationRecord.fetchOne(
       db, sql: "SELECT * FROM conversations WHERE id = :id",
@@ -294,7 +351,10 @@ enum SyncOutboxPurge {
   /// copies of this author's message are touched: an id is the sender's choice, so another may have
   /// sent one with the same.
   static func edited(_ message: MessageRecord, text: String, at: Int64, _ db: Database) throws {
-    let ours = try isOurs(message, db)
+    let ours = try isOurs(
+      Target(
+        id: message.id, wireId: message.wireId, wireSenderId: message.wireSenderId,
+        conversationId: message.conversationId), db)
     let type = try String.fetchOne(
       db, sql: "SELECT type FROM conversations WHERE id = :id",
       arguments: ["id": message.conversationId])

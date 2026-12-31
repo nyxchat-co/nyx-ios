@@ -356,6 +356,16 @@ extension MessageRepositoryImpl {
     return try await navia.awaitsRatchetSession(from: own, to: other)
   }
 
+  public func waitsForPeer(_ messageId: String) async throws -> Bool {
+    guard let entity = try await messageStore.getMessageById(messageId),
+      KotlinText.equals(entity.status, MessageStatus.sending.rawValue)
+    else { return false }
+    if heldForUpdate() || (isHeldHere(messageId) && isParked(entity.conversationId)) { return true }
+    if try await messageStore.countAwaitingRecipients(messageId) > 0 { return true }
+    if try await awaitsSession(entity) { return true }
+    return try await awaitsFirstMember(entity)
+  }
+
   /// `message` as its sender sees it. One that waits only for the other side, for the keys of a
   /// session or for an invitee to join, reads `sent`: this phone has done its part, and a bubble
   /// that stayed dimmed would tell that the contact is not there. The row itself stays `sending`. A
@@ -413,10 +423,21 @@ extension MessageRepositoryImpl {
   /// conversation refuses the send and the row stays as it is.
   ///
   /// Every send but the user's Retry (`byUser`) carries the time the message was written
-  /// (`writtenEarlier`).
+  /// (`writtenEarlier`), and its attachments take their turn where the chat's account is held
+  /// (`SendsInTurn`).
   func resend(
     _ messageId: String, claimFrom: [String], skipIfHeld: Bool = false, byUser: Bool = false,
     release: (() -> Void)? = nil
+  ) async throws -> Message? {
+    try await SendsInTurn.$active.withValue(SendsInTurn.active || !byUser) {
+      try await resendNow(
+        messageId, claimFrom: claimFrom, skipIfHeld: skipIfHeld, byUser: byUser, release: release)
+    }
+  }
+
+  private func resendNow(
+    _ messageId: String, claimFrom: [String], skipIfHeld: Bool, byUser: Bool,
+    release: (() -> Void)?
   ) async throws -> Message? {
     guard let existing = try await messageStore.getMessageById(messageId) else { return nil }
     // A deleted message has no content left to send: its peers are told to remove it instead

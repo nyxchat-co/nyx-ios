@@ -25,6 +25,13 @@ public enum NoMailboxDial {
   @TaskLocal public static var active = false
 }
 
+/// Set around the sends of one act on several chats, and around the release of a scheduled message:
+/// a chat whose account must not be seen together with another takes its attachments' turn instead
+/// of starting at once.
+public enum SendsInTurn {
+  @TaskLocal public static var active = false
+}
+
 /// Set around work the person did not ask for, to what caused it: a frame or a session that arrived,
 /// or a link that authenticated. Only the mailbox it came from may then be written, and only while
 /// its link is up: none is dialled. What has nowhere to go stays queued for that mailbox's next link.

@@ -30,8 +30,8 @@ import os
 /// chat is adopted in the same transaction, and a message with a tombstone is not stored.
 ///
 /// A gateway's `fetched` for an item marks its blob for deletion in the same write
-/// (`AttachmentStore.setPeerFetchState`) and wakes the deletes (`WhistleBlobDeletes`), which send
-/// the `blob-delete` outside the inbound handler.
+/// (`AttachmentStore.setPeerFetchState`) and tells the deletes (`WhistleBlobDeletes`) the message,
+/// which send the `blob-delete` outside the inbound handler.
 ///
 /// Nothing about a descriptor reaches a log.
 public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepository, Sendable {
@@ -39,14 +39,14 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
   private let conversationStore: ConversationStore
   private let attachmentStore: AttachmentStore
   private let transaction: any DatabaseTransactionRunner
-  private let onFetched: @Sendable () throws -> Void
+  private let onFetched: @Sendable (String) throws -> Void
   private let clock: any NyxClock
 
-  /// The repository that wakes the deletes `blobDeletes` gives. It is called on the first item
-  /// fetched, and what it gives is kept and woken for every later one, as Android's `dagger.Lazy`
+  /// The repository that tells the deletes `blobDeletes` gives. It is called on the first item
+  /// fetched, and what it gives is kept and told of every later one, as Android's `dagger.Lazy`
   /// gets them once; a call that throws keeps nothing, so the next item fetched calls it again.
   /// The deletes run their passes while something holds them: the composition root gives the one
-  /// instance the PIN's reschedule wakes too, Android's `@Singleton`. `clock` is the "now" a
+  /// instance the PIN's reschedule wakes, Android's `@Singleton`. `clock` is the "now" a
   /// conversation's stored time is held back to.
   public convenience init(
     messageStore: MessageStore,
@@ -60,18 +60,18 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
     self.init(
       messageStore: messageStore, conversationStore: conversationStore,
       attachmentStore: attachmentStore, transaction: transaction,
-      onFetched: {
+      onFetched: { messageId in
         if let deletes = kept.withLock({ $0 }) {
-          deletes.wake()
+          deletes.fetched(messageId: messageId)
           return
         }
-        // Called outside the lock; of two calls at once, the first result kept is the one woken
+        // Called outside the lock; of two calls at once, the first result kept is the one told
         let given = try blobDeletes()
         kept.withLock { held in
           let deletes = held ?? given
           held = deletes
           return deletes
-        }.wake()
+        }.fetched(messageId: messageId)
       },
       clock: clock)
   }
@@ -82,7 +82,7 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
     conversationStore: ConversationStore,
     attachmentStore: AttachmentStore,
     transaction: any DatabaseTransactionRunner,
-    onFetched: @escaping @Sendable () throws -> Void,
+    onFetched: @escaping @Sendable (String) throws -> Void,
     clock: any NyxClock = SystemClock()
   ) {
     self.messageStore = messageStore
@@ -197,7 +197,7 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
       moved += changed
       if changed > 0 && state == .fetched { fetched = true }
     }
-    if fetched { try onFetched() }
+    if fetched { try onFetched(messageId) }
     return moved
   }
 

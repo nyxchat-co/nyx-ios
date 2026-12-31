@@ -46,8 +46,27 @@ public final class AccountLinks: WhistleWire, WhistleSession, WhistleControl, Se
     return await whistles.awaitUp(whistleDid, timeout: timeout)
   }
 
+  /// `awaitUp(_:timeout:)` for a turn of the transfers, whose dial `giveUp(_:)` then drops.
+  public func awaitUpForTurn(_ did: String, timeout: Duration) async -> Bool {
+    do {
+      if try await mailboxes.carries(did) {
+        return await mailboxes.awaitUpForTurn(did, timeout: timeout)
+      }
+    } catch {
+      return false
+    }
+    return await whistles.awaitUpForTurn(did, timeout: timeout)
+  }
+
   public func wake(_ whistleDid: String) {
     whistles.wake(whistleDid)
+  }
+
+  /// Drops what asks for the link of `did` to be dialled, after a dial that did not come up: what
+  /// it owes stays queued for a later dial. A mailbox's below Maximum goes on waiting.
+  public func giveUp(_ did: String) {
+    mailboxes.giveUp(did)
+    whistles.giveUp(did)
   }
 
   public func send(whistleDid: String, to: String, envelope: String, openNavia: Bool)

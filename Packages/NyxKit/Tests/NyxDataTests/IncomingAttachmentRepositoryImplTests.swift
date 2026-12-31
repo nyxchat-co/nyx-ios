@@ -54,7 +54,7 @@ final class IncomingAttachmentRepositoryImplTests: Sendable {
       messageStore: db.messages, conversationStore: db.conversations,
       attachmentStore: attachments,
       transaction: transaction ?? GRDBTransactionRunner(database: db.database),
-      onFetched: { wakes.withLock { $0 += 1 } })
+      onFetched: { _ in wakes.withLock { $0 += 1 } })
   }
 
   @discardableResult
@@ -593,7 +593,10 @@ final class IncomingAttachmentRepositoryImplTests: Sendable {
     return {
       WhistleBlobDeletes(
         session: FakeSessionUsable(), store: { store }, lanes: { lanes },
-        connections: { AsyncStream { $0.finish() } }, log: log)
+        connections: { AsyncStream { $0.finish() } }, thread: { _ in nil },
+        isUp: { _ in false }, awaitUp: { _ in false }, giveUp: { _ in }, maximum: { false },
+        turns: ChatTurns(),
+        log: log)
     }
   }
 

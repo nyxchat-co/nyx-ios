@@ -758,7 +758,7 @@ struct MailboxSyncTests {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      wire: FakeWhistleWire())
+      wire: FakeWhistleWire(), whistles: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -779,7 +779,7 @@ struct MailboxSyncTests {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      wire: FakeWhistleWire())
+      wire: FakeWhistleWire(), whistles: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -787,12 +787,31 @@ struct MailboxSyncTests {
     #expect(pair?.our == "did:mb:phone1" && pair?.peer == "did:peer:root1")
   }
 
+  @Test(
+    "a whistle account is isolated at every level, any other account with its own link at Maximum",
+    arguments: [true, false])
+  func whistleIsolatedAtEveryLevel(maximum: Bool) async {
+    let every = FakeWhistleWire()
+    every.carry("did:whistle")
+    every.carry("did:mailbox")
+    let whistles = FakeWhistleWire()
+    whistles.carry("did:whistle")
+    let routes = MailboxSyncRoutes(
+      anonymity: FixedAnonymity(isOn: maximum), store: db.deviceStore,
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: every, whistles: whistles)
+
+    #expect(await routes.isIsolated("did:whistle"))
+    #expect(await routes.isIsolated("did:mailbox") == maximum)
+    #expect(await !routes.isIsolated("did:root"))
+  }
+
   @Test("with the mode off nothing travels per chat")
   func modeOff() async throws {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: false), store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      wire: FakeWhistleWire())
+      wire: FakeWhistleWire(), whistles: FakeWhistleWire())
 
     #expect(await !routes.perConversation())
     #expect(try await routes.conversation(from: "a", to: "a") == nil)

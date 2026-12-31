@@ -61,7 +61,11 @@ public final class SendDueScheduledMessagesUseCase: Sendable {
       if chats.count > 1 { await spread(chats) }
       for message in due {
         if !session.checkSessionUsable() { break }
-        if try await sent(repository, message.id) { claimed += 1 }
+        // Released, not sent by hand now: its attachments take turns where an account is held
+        let released = try await SendsInTurn.$active.withValue(true) {
+          try await sent(repository, message.id)
+        }
+        if released { claimed += 1 }
       }
       return claimed
     }

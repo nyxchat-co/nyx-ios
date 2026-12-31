@@ -515,4 +515,63 @@ extension TransferRunnerTests {
     #expect(dispatch.dispatched.isEmpty)
     #expect(grants.uploadRequests.isEmpty)
   }
+
+  @Test("should reach for the link no more for a message that waits only for the other side")
+  func waitingForThePeerIsNoNetworkWork() async throws {
+    // Given - a whistle message uploaded, its descriptor not sent
+    try await givenWhistleItem()
+    let lane = TestLane()
+    lane.grants.grant()
+    lane.uploads.answerPut(.complete)
+    // The descriptor leaves the message `sending`
+    dispatch.onDispatch { _ in }
+    let runner = runner(
+      lane: .whistle, whistleLanes: lanesOf(["whistle-1": lane]), whistles: takingFiles("whistle-1")
+    )
+    _ = try await runner.run([.upload], conversationId: "whistle-1")
+    #expect(try await runner.needsNetwork(conversationId: "whistle-1"))
+    #expect(await runner.hasUnsent())
+
+    // When - it waits for a session, so that no pass can send it
+    dispatch.waits("whistle-message")
+
+    // Then - it takes no turn and holds no other lane's wait, and stays queued
+    #expect(try await !runner.needsNetwork(conversationId: "whistle-1"))
+    #expect(await !runner.hasUnsent())
+    #expect(try await runner.conversationsWithWork() == ["whistle-1"])
+  }
+
+  @Test("should bring the link up before a grant and a descriptor, and send neither without it")
+  func linkIsWaitedForBeforeEachStep() async throws {
+    // Given
+    try await givenWhistleItem()
+    let lane = TestLane()
+    lane.grants.grant()
+    lane.uploads.answerPut(.complete)
+    let up = OSAllocatedUnfairLock(initialState: false)
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let runner = runner(
+      lane: .whistle, whistleLanes: lanesOf(["whistle-1": lane]),
+      whistles: takingFiles("whistle-1"),
+      linkReady: { _ in
+        asked.withLock { $0 += 1 }
+        return up.withLock { $0 }
+      })
+
+    // When - the link does not come up
+    let down = try await runner.run([.upload], conversationId: "whistle-1")
+
+    // Then - nothing was asked of it
+    #expect(down == .done)
+    #expect(lane.grants.uploadRequests.isEmpty)
+
+    // When - it comes up
+    up.withLock { $0 = true }
+    _ = try await runner.run([.upload], conversationId: "whistle-1")
+
+    // Then - once before the grant, and once more before the descriptor
+    #expect(dispatch.dispatched == ["whistle-message"])
+    #expect(asked.withLock { $0 } == 3)
+    #expect(runner.tally(conversationId: "whistle-1").moved == 1)
+  }
 }

@@ -73,7 +73,9 @@ extension TransferRunner {
   /// A permanent failure of `messageId`: the message and its items fail by
   /// compare-and-set.
   func fail(_ messageId: String, _ failure: TransferFailure) async throws {
+    let conversationId = try await store().message(messageId)?.conversationId
     if try await store().failMessage(messageId) {
+      if let conversationId { note(conversationId) { $0.failed += 1 } }
       failures.record(messageId, failure)
       // The reason only: ids and sizes are the metadata this app keeps out of logs
       log.warning("Attachment message failed: \(failure.reason.rawValue)")
