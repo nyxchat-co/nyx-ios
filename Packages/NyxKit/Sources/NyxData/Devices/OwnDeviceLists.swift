@@ -124,6 +124,8 @@ public struct OwnDeviceLists: RebindLists {
       // Before the row is retired: a run that stops in between finds it and forgets it again
       try await forgetDevice(row.deviceDid)
       try await store.retire(row.deviceDid, now: clock.currentTimeMillis)
+      // A frame of it taken between the two would have pinned it anew
+      try await forgetDevice(row.deviceDid)
       guard let list = try await sign(root: row.rootDid) else { continue }
       changed.append(row.rootDid)
       guard let chat = try await roots.of(row.rootDid) else { continue }

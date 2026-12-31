@@ -15,7 +15,7 @@ public struct SyncStore: Sendable {
   /// Queues `body`, one `kind` item about `conversationId`, for `deviceId`. A `read`, `conv` or
   /// `settings` item replaces the one of the same chat still queued for that device, since only the
   /// last state matters; any other kind is appended. A `recv` of a message that is gone here
-  /// already is not queued. With `capped`, the chat's oldest copies make room past the limits of
+  /// already is not queued. With `capped`, copies of the chat make room past the limits of
   /// `SyncOutboxPurge`.
   public func enqueue(
     deviceId: String, kind: String, conversationId: String?, body: String, now: Int64,
@@ -34,7 +34,7 @@ public struct SyncStore: Sendable {
       var row = SyncOutboxRecord(
         deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
       try row.insert(db)
-      if capped, let conversationId {
+      if capped, kind == "sent" || kind == "recv", let conversationId {
         try SyncOutboxPurge.cap(deviceId: deviceId, conversationId: conversationId, db)
       }
     }

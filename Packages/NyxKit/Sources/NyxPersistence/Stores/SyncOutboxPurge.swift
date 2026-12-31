@@ -118,24 +118,54 @@ enum SyncOutboxPurge {
   static let maxCopiesPerChat = 1_000
   static let maxBytesPerChat = 2 * 1_024 * 1_024
 
-  /// Drops the oldest copies of `conversationId` queued for `deviceId` past either limit.
+  /// Drops copies of `conversationId` queued for `deviceId` past a limit: each time the oldest of
+  /// the sender with the most of what is over, copies or bytes, so that a flood takes its own. Our
+  /// own copies name no sender and are one of their own. A sender's rosters go after its other
+  /// copies, since nothing from a member that one added is filed without it.
   static func cap(deviceId: String, conversationId: String, _ db: Database) throws {
-    let list = SQLListParameter("owed", Array(owed))
-    try db.execute(
-      sql: """
-        DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
-        ROW_NUMBER() OVER newest AS copies, \
-        SUM(LENGTH(CAST(body AS BLOB))) OVER newest AS bytes FROM sync_outbox \
-        WHERE device_id = :device AND conversation_id = :conversation \
-        AND kind IN ('sent', 'recv') \
-        AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders)) \
-        WINDOW newest AS (ORDER BY id DESC)) WHERE copies > :copies OR bytes > :bytes)
-        """,
-      arguments: [
-        "device": deviceId, "conversation": conversationId, "copies": maxCopiesPerChat,
-        "bytes": maxBytesPerChat,
-      ] &+ list.arguments)
+    try capCopies(deviceId: deviceId, conversationId: conversationId, db)
     try capRelayedDeletes(deviceId: deviceId, conversationId: conversationId, db)
+  }
+
+  private static func capCopies(deviceId: String, conversationId: String, _ db: Database) throws {
+    let list = SQLListParameter("owed", Array(owed))
+    let arguments: StatementArguments =
+      ["device": deviceId, "conversation": conversationId] &+ list.arguments
+    let copies = """
+      device_id = :device AND conversation_id = :conversation AND kind IN ('sent', 'recv') \
+      AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders))
+      """
+    // A pass ranks every copy, so none runs for a chat within both limits
+    guard
+      let held = try Row.fetchOne(
+        db,
+        sql: """
+          SELECT COUNT(*), IFNULL(SUM(LENGTH(CAST(body AS BLOB))), 0) FROM sync_outbox \
+          WHERE \(copies)
+          """,
+        arguments: arguments),
+      held[0] > maxCopiesPerChat || held[1] > maxBytesPerChat
+    else { return }
+    // What each copy adds to its sender's share, newest first behind the rosters, and what the
+    // copies of the smallest shares add up to
+    for (share, total, limit) in [
+      ("COUNT(*)", "COUNT(*)", maxCopiesPerChat),
+      ("SUM(bytes)", "SUM(bytes)", maxBytesPerChat),
+    ] {
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
+          \(total) OVER (ORDER BY share, id DESC) AS total FROM (\
+          SELECT id, bytes, \(share) OVER (PARTITION BY sender \
+          ORDER BY roster DESC, id DESC) AS share FROM (\
+          SELECT id, LENGTH(CAST(body AS BLOB)) AS bytes, json_extract(body, '$.from') AS sender, \
+          IFNULL(json_extract(body, '$.inner.type'), '') = :roster AS roster \
+          FROM sync_outbox WHERE \(copies)))) \
+          WHERE total > :limit)
+          """,
+        arguments: arguments
+          &+ ["limit": limit, "roster": DIDCommType.groupMembers.rawValue])
+    }
   }
 
   /// Drops the deletes of one peer past either limit, counted apart from the copies and for each

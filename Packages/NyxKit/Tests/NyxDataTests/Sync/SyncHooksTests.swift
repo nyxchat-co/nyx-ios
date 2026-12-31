@@ -78,6 +78,8 @@ final class RecordingSync: SyncRecording {
 
   func sessionReady(ourDid: String, peerDid: String) async { add("session \(peerDid)") }
 
+  func levelPicked() async { add("level picked") }
+
   func settingsChanged(name: String?, level: String?) async {
     add("settings \(name ?? "-") \(level ?? "-")")
   }

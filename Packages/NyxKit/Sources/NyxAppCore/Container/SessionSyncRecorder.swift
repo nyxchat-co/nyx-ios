@@ -58,6 +58,10 @@ struct SessionSyncRecorder: SyncRecording {
     await target().flushChat(conversationId)
   }
 
+  func levelPicked() async {
+    await target().levelPicked()
+  }
+
   func settingsChanged(name: String?, level: String?) async {
     await target().settingsChanged(name: name, level: level)
   }

@@ -38,7 +38,14 @@ public actor RootRequests {
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
   private static let maxMembers = 100
+  /// How many asks already taken are remembered with their answers.
+  static let maxTaken = 64
   private static let askMaxAgeMs: Int64 = 10 * 60 * 1_000
+  /// The asks whose outcome is kept: run twice, they make a second thing. Asking again for an
+  /// invite code or a history code does no harm, so those are forgotten once answered.
+  private static let makesSomething: Set<String> = [
+    Ask.takeCode, Ask.createGroup, Ask.inviteGroup, Ask.acceptGroup,
+  ]
   /// What the main device alone does at Maximum: an ask on the link pair, and the DID or the invite
   /// the main device makes right after it, would tie the two for the mediator.
   private static let mainOnlyAtMaximum: Set<String> = [
@@ -56,6 +63,10 @@ public actor RootRequests {
 
   private var waiting: [String: CheckedContinuation<Answer?, Never>] = [:]
   private var early: [String: (answer: Answer, at: ContinuousClock.Instant)] = [:]
+  /// The last asks taken, by the device that asked and the ask's id, oldest first: one under way is
+  /// not run beside itself, and one that made something is answered again with its outcome and not
+  /// run again. Nothing of what an ask made or was handed stays. For this process only.
+  private var taken: [(key: String, answer: Task<Answer, Never>)] = []
   /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
   private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
 
@@ -182,6 +193,15 @@ public actor RootRequests {
   /// How many answers wait for an `ask` that has not registered, for the tests.
   var earlyCount: Int { early.count }
 
+  /// The erase: the account the asks were made for is gone.
+  public func forgetAll() { taken = [] }
+
+  /// How many asks came again while their first run was under way or kept, for the tests.
+  private(set) var repeats = 0
+
+  /// How many asks are remembered with their answers, for the tests.
+  var keptCount: Int { taken.count }
+
   /// The ids of the asks that wait for a late answer, for the tests.
   var unansweredIds: [String] { unanswered.values.map(\.id) }
 
@@ -193,8 +213,40 @@ public actor RootRequests {
   /// the main device does.
   public func take(from device: OwnDeviceRecord, _ ask: Ask) async {
     guard (try? await directory.isMain()) == true, !device.main else { return }
-    let answer = await run(ask)
+    let answer = await answerOnce(to: ask, of: device.id).value
     await outbox.queueFor(deviceId: device.id, items: [LinkItems.answer(answer)])
+  }
+
+  /// The answer of `ask`, run now unless it has been taken already: under way, or ended and
+  /// kept. Nothing suspends between the look and the note.
+  private func answerOnce(to ask: Ask, of deviceId: String) -> Task<Answer, Never> {
+    let key = "\(deviceId) \(ask.id)"
+    if let known = taken.first(where: { $0.key.utf8.elementsEqual(key.utf8) }) {
+      repeats += 1
+      return known.answer
+    }
+    let answer = Task {
+      let answer = await run(ask)
+      settle(answer, of: ask.op, under: key)
+      return answer
+    }
+    taken.append((key, answer))
+    if taken.count > Self.maxTaken { taken.removeFirst() }
+    return answer
+  }
+
+  /// What stays of an ask that has ended: for one that made something its outcome, without what it
+  /// made (an error's word at most); for the others nothing, so they run again.
+  private func settle(_ answer: Answer, of op: String, under key: String) {
+    guard let index = taken.firstIndex(where: { $0.key.utf8.elementsEqual(key.utf8) }) else {
+      return
+    }
+    guard Self.makesSomething.contains(op) else {
+      taken.remove(at: index)
+      return
+    }
+    let outcome = answer.ok ? Answer(id: answer.id, ok: true, result: JSONObject()) : answer
+    taken[index].answer = Task { outcome }
   }
 
   private func run(_ ask: Ask) async -> Answer {

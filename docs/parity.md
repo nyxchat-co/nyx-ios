@@ -6816,7 +6816,16 @@ its own, applied or not, and tells it as a session opens when the one it last to
 another (`AccountLevelCatchUp`, which on a linked device takes a higher level of the main device
 over instead). What it says so by itself takes the rev it holds plus one, without the clock, so it
 outranks no change a linked device made meanwhile; a name that waits in its queue is rewritten to
-one it takes from a linked device (nyx-android's `docs/protocols/groups.md`).
+one it takes from a linked device (nyx-android's `docs/protocols/groups.md`). A linked device's
+raise the main device cannot take over is kept and tried as a session opens. It goes once a takeover
+finds it in force and stored, when the person picks a level there (before that level moves), and
+with the last linked device. The middle level is "medium" here and "tor" from an Android in a
+`settings` item; each reads both (`PrivacyLevel(deviceName:)`). A stored level the main device
+cannot read, or a name it does not know, is told to nobody, as a session opens or as an answer, and
+counts as no takeover (`MediatorRouteRepository.isLevelKnown`). The main device keeps the outcome of
+the last asks that made something (`take-code`, `create-group`, `invite-group`, `accept-group`), so
+a frame that runs again makes nothing twice; it keeps nothing of what they made, and no `show-code`
+or `history` answer (`RootRequests`).
 
 iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
 Android keeps it after; a level or a role that cannot be read lowers nothing.

@@ -3,6 +3,13 @@ public protocol MediatorRouteRepository: Sendable {
   /// The level in force now.
   var privacyLevel: PrivacyLevel { get }
 
+  /// Whether `privacyLevel` is one that was read or set. A stored level that cannot be read yet
+  /// reads as `.maximum`, which is nobody's choice.
+  var isLevelKnown: Bool { get }
+
+  /// Writes again a raise that could not be written. Whether the level in force is the stored one.
+  func storeRaise() -> Bool
+
   /// The level in force, the current value first and then each change.
   func observePrivacyLevel() -> AsyncStream<PrivacyLevel>
 
