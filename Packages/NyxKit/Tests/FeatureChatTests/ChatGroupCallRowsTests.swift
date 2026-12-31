@@ -29,6 +29,15 @@ struct ChatGroupCallRowsTests {
       name: "joined, ended", joinedAt: 4_000, endedAt: 9_000, outcome: .answered, durationMs: 5_000),
     Said(name: "joined, not ended", joinedAt: 4_000, outcome: .answered),
     Said(name: "never joined", endedAt: 9_000, outcome: .missed),
+    // Running, or ended without a word: the strip has not answered, or does not offer it
+    Said(name: "never joined, not ended", outcome: nil),
+    Said(
+      name: "ended as long after its start as a room lives", joinedAt: 1_000,
+      endedAt: 1_000 + GroupCallLimits.roomLifetimeMs, outcome: .answered,
+      durationMs: GroupCallLimits.roomLifetimeMs),
+    Said(
+      name: "swept after its room was gone", joinedAt: 4_000,
+      endedAt: 1_001 + GroupCallLimits.roomLifetimeMs, outcome: .answered),
     Said(name: "on, offered by the strip", joinedAt: 4_000, isLive: true, outcome: .inProgress),
     Said(name: "on, not joined", isLive: true, outcome: .inProgress),
     Said(
@@ -100,6 +109,22 @@ struct ChatGroupCallRowsTests {
 
     #expect(order(windowed) == ["c", "call_newer", "b"])
     #expect(order(whole) == ["c", "call_newer", "b", "call_older", "a"])
+  }
+
+  @Test("should keep a 1:1 call older than the oldest message for its page too")
+  func oneToOneCallWaitsForItsPage() {
+    let calls = [entry("older", at: 2_000), entry("newer", at: 4_000)]
+
+    let windowed = buildChatRows(
+      messages: [message("b", 3_000)], currentUserDid: nil, calls: calls, hasOlderMessages: true)
+
+    #expect(order(windowed) == ["call_newer", "b"])
+  }
+
+  private func entry(_ id: String, at createdAt: Int64) -> CallLogEntry {
+    CallLogEntry(
+      callID: id, conversationID: "g", direction: .incoming, media: [.audio], outcome: .missed,
+      createdAt: createdAt, connectedAt: nil, endedAt: createdAt)
   }
 
   private func call(

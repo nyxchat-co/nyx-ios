@@ -153,7 +153,7 @@ enum ChatRow: Sendable, Hashable, Identifiable {
     var timestamp: Int64
     var media: Set<CallMedia>
     var direction: CallDirection
-    /// nil for a group call whose row does not say whether this device was in it.
+    /// nil for a group call that can be called neither answered nor missed yet, or ever.
     var outcome: CallOutcome?
     /// How long the call talked, nil when it was never answered.
     var durationMs: Int64?
@@ -526,8 +526,9 @@ extension ChatRow.CallRow {
   }
 
   /// A group's call, by Android's rules: answered when this device got into it and missed
-  /// otherwise, with the length from its last join. A row older than that record says neither
-  /// of a member's call.
+  /// otherwise, with the length from its last join. Neither is said of a member's call that is
+  /// still open, where the strip has not answered or does not offer it, or of one whose row is
+  /// older than the record of the join.
   init(_ call: GroupCall, isLive: Bool) {
     let notKept = call.joinedAt == GroupCall.joinNotKept
     let joinedAt = notKept ? nil : call.joinedAt
@@ -536,7 +537,7 @@ extension ChatRow.CallRow {
         .inProgress
       } else if joinedAt != nil || (notKept && call.own) {
         .answered
-      } else if notKept {
+      } else if notKept || call.endedAt == nil {
         nil
       } else {
         .missed

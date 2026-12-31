@@ -1353,7 +1353,9 @@ under each version, so a change to the statements without a new version fails th
 
 `NyxDatabase.open` brings the file to that version through `AppDatabaseSchema.apply(to:)`: a new
 file gets the schema; a file at the current version is left as it is; an older one goes through
-`AppDatabaseSchema.migrations`, each step in one transaction with its version number. A file no step
+`AppDatabaseSchema.migrations`, each step in one transaction with its version number. Only the tables
+a step names in `rebuilds` are checked for a reference to nothing after it, and a step reads no more
+of the file than it needs: one damaged page must not keep the file from opening. A file no step
 leads from stays as it was. A newer build's fails the open with `ChatsUnreadableError`: the login says
 "This version of Nyx can't open your chats" and offers the App Store, where Android's says the same
 when Room refuses the file. Any other file, one with no `user_version`, an older one with no step,
@@ -3102,11 +3104,11 @@ Each entry: what Android does, what iOS does instead, and why.
 
 - **Group call rows.** As on Android, a group's thread holds a row per call by its start:
   answered when this device got into it, missed otherwise, "In progress" for the call the strip
-  offers, with a tap that joins it, and the length from the last join. iOS keeps the pill of its
-  1:1 rows (with the time of the call, and minutes past an hour). It differs in two more places.
-  A length is left out when the call's end lies further from its start than a room lives, as that
-  is when an unended call was swept. A call older than the oldest message held waits for the page
-  of its time, for 1:1 calls too; Android draws it at the top of the list meanwhile.
+  offers, with a tap that joins it, and the length from the last join. A call still open that the
+  strip does not offer says neither answered nor missed. A length is left out when the call's end
+  lies further from its start than a room lives, as that is when an unended call was swept. A call
+  older than the oldest message held waits for the page of its time, 1:1 calls too. iOS keeps the
+  pill of its 1:1 rows, with the time of the call, and minutes past an hour.
 - **Light mode.** Android picks `NyxDarkColors` or `NyxLightColors` from `ThemeMode` and
   provides them through `LocalNyxColors`; iOS puts the same two palettes in the environment
   (`NyxTheme`, `@Environment(\.nyxTheme)`), and `nyxTheme(_:)` also sets `preferredColorScheme`, so

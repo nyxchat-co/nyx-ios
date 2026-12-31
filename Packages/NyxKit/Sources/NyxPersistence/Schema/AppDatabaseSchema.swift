@@ -444,7 +444,7 @@ enum AppDatabaseSchema {
     """
     CREATE TABLE IF NOT EXISTS `group_calls` (`call_id` TEXT NOT NULL, `group_id` TEXT NOT NULL, \
     `starter_did` TEXT NOT NULL, `secret` TEXT, `video` INTEGER NOT NULL, `started_at` INTEGER NOT \
-    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, `joined_at` INTEGER, PRIMARY KEY(`call_id`), \
+    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, `joined_at` INTEGER DEFAULT -1, PRIMARY KEY(`call_id`), \
     FOREIGN KEY(`group_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
     """,
     // The ring keys of the group DIDs (`docs/protocols/group-calls.md`, "Ring wake"): our row
@@ -622,16 +622,20 @@ enum AppDatabaseSchema {
   struct Migration: Sendable {
     let from: Int
     let to: Int
+    /// The tables the step rebuilds, and those that refer to one of them. Only these are checked
+    /// for a reference to nothing: a check of the whole file reads every page of it, and one
+    /// damaged page would then keep the file from ever opening.
+    let rebuilds: [String]
     let run: @Sendable (Database) throws -> Void
   }
 
   /// Every step from version 41, the first public release's.
   static let migrations: [Migration] = [
-    // A call stored before this cannot say whether this device was in it, so none reads as missed
-    Migration(from: 41, to: 42) { db in
-      try db.execute(sql: "ALTER TABLE `group_calls` ADD COLUMN `joined_at` INTEGER")
-      try db.execute(
-        sql: "UPDATE `group_calls` SET `joined_at` = ?", arguments: [GroupCall.joinNotKept])
+    // A call stored before this cannot say whether this device was in it, so it reads the default,
+    // `GroupCall.joinNotKept`, and none reads as missed. The default rewrites no row: a step that
+    // read the table would fail for good on one damaged page of it. A new row stores its own value.
+    Migration(from: 41, to: 42, rebuilds: []) { db in
+      try db.execute(sql: "ALTER TABLE `group_calls` ADD COLUMN `joined_at` INTEGER DEFAULT -1")
     }
   ]
 
@@ -680,7 +684,7 @@ enum AppDatabaseSchema {
       for step in steps {
         try db.inTransaction {
           try step.run(db)
-          try db.checkForeignKeys()
+          for table in step.rebuilds { try db.checkForeignKeys(in: table) }
           try db.execute(sql: "PRAGMA user_version = \(step.to)")
           return .commit
         }
