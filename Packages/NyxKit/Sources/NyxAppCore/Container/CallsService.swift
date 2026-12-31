@@ -191,7 +191,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   }
 
   public func answer(media: Set<CallMedia>) async { await controller.handle(.accept(media: media)) }
-  public func decline() async { await controller.handle(.decline) }
+  public func decline() async { await controller.handle(.declineTapped) }
   public func pinEntered() async { await controller.handle(.pinSucceeded) }
   public func hangUp() async { await controller.handle(.hangUp) }
 

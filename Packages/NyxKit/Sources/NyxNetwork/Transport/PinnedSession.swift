@@ -41,6 +41,16 @@ public final class PinnedSession: WebSocketConnecting, Sendable {
       gate: gate, requiresPinnedHost: true)
   }
 
+  /// A session of its own for one short request beside the app's: it checks `pinning`'s pins,
+  /// follows no redirect, keeps no cookie or cache, and its requests are over after `timeout`
+  /// whatever happens. The caller invalidates it.
+  public convenience init(pinning: ServerTrustPinning, endingAfter timeout: Duration) {
+    let configuration = NetworkConfig.sessionConfiguration()
+    configuration.timeoutIntervalForRequest = NetworkConfig.seconds(timeout)
+    configuration.timeoutIntervalForResource = NetworkConfig.seconds(timeout)
+    self.init(pinning: pinning, configuration: configuration)
+  }
+
   /// A session that checks `pinning`'s pins, with `configuration`. A WebSocket dials a host no pin
   /// names only when `requiresPinnedHost` is false, which the tests' loopback servers need.
   init(

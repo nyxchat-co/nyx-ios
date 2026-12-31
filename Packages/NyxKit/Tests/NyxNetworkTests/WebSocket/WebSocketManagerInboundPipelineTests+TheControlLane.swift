@@ -1,4 +1,5 @@
 import Foundation
+import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
 import NyxProtocol
@@ -73,6 +74,38 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(events.events == ["m-held", "m-2", "m-3", "m-4", "m-5"])
     #expect(fixture.journal.admitted == ["m-held", "m-2", "m-3", "m-4", "m-5"])
     #expect(ackedIDs == (1...5).map { "delivery-\($0)" })
+  }
+
+  @Test(
+    "the mediator's ring dismiss reaches the call layer with its connection, and only as the mediator's direct frame"
+  )
+  func ringDismissed() async throws {
+    let manager = fixture.manager()
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    manager.setRingDismissedHandler { connection, requestID in
+      seen.withLock { $0.append("\(connection) \(requestID)") }
+    }
+    let type = CallRelay.typeRingDismissed
+
+    manager.onInboundFrame(
+      directFrame(
+        "peer",
+        Inbound.message(
+          "dismiss-1", type: type, body: #"{"request_id":"from-a-peer"}"#,
+          from: Inbound.throwawayDID)))
+    manager.onInboundFrame(
+      Inbound.delivery(
+        "delivery-1",
+        frame(
+          "p-queued",
+          Inbound.mediatorMessage("dismiss-2", type: type, body: #"{"request_id":"queued"}"#))))
+    manager.onInboundFrame(
+      directFrame(
+        "direct",
+        Inbound.mediatorMessage("dismiss-3", type: type, body: #"{"request_id":"relay-1"}"#)))
+    try await waitForIdle(manager)
+
+    #expect(seen.withLock { $0 } == ["0 relay-1"])
   }
 
   @Test(

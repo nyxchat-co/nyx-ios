@@ -800,5 +800,9 @@ public enum AppConstants {
   public enum UI {
     /// The tick of a countdown on screen, such as a PIN lockout's.
     public static let countdownInterval: Duration = .seconds(1)
+
+    /// How long after a passing refusal of the biometric prompt, with the app active, the login
+    /// asks once more.
+    public static let biometricSecondTryDelay: Duration = .milliseconds(1_500)
   }
 }

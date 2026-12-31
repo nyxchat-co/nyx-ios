@@ -384,6 +384,11 @@ extension WebSocketManager {
           "NACK received from the mediator - \(nack.code.rawValue), \(nack.ids.count) id(s), \(requests) matched a control request, \(sends) a pending send"
         )
       }
+    } else if notFromMediator == nil, Self.same(unpacked.msgType, CallRelay.typeRingDismissed) {
+      // The main socket's alone: no offer that asks for one goes out on another
+      if frame.origin == nil, let requestID = MediatorDirectFrame.requestIDOf(unpacked.body) {
+        ringDismissedHandler.withLock { $0 }?(frame.generation, requestID)
+      }
     } else if notFromMediator == nil {
       if let requestID = MediatorDirectFrame.requestIDOf(unpacked.body) {
         let requests = controlCorrelator.onReply(
@@ -669,6 +674,12 @@ extension WebSocketManager {
   ) {
     callHandler.withLock { $0 = handler }
     callDropHandler.withLock { $0 = dropped }
+  }
+
+  /// Takes the mediator's `call-ring-dismissed`: the connection it came on and the id of the offer
+  /// relay it names (`docs/protocols/calls.md`, "Ring dismiss").
+  public func setRingDismissedHandler(_ handler: (@Sendable (Int, String) -> Void)?) {
+    ringDismissedHandler.withLock { $0 = handler }
   }
 
   private func tellDropped(_ ringID: String?, from: String? = nil, to: String? = nil) async {

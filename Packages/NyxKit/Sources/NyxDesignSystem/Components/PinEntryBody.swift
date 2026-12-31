@@ -38,6 +38,7 @@ public struct PinEntryBody<TopBar: View>: View {
   let shakes: Int
   let statusMessage: String?
   let errorMessage: String?
+  let biometryKey: PinBiometryKey?
   let topBar: TopBar
   /// Share of the free height above the dots; the rest of 2 lies below them, around the status line.
   private let dotsAboveWeight: CGFloat = 0.7
@@ -62,6 +63,7 @@ public struct PinEntryBody<TopBar: View>: View {
     shakes: Int = 0,
     statusMessage: String? = nil,
     errorMessage: String? = nil,
+    biometryKey: PinBiometryKey? = nil,
     @ViewBuilder topBar: () -> TopBar
   ) {
     self.title = title
@@ -73,6 +75,7 @@ public struct PinEntryBody<TopBar: View>: View {
     self.shakes = shakes
     self.statusMessage = statusMessage
     self.errorMessage = errorMessage
+    self.biometryKey = biometryKey
     self.topBar = topBar()
   }
 
@@ -152,12 +155,14 @@ public struct PinEntryBody<TopBar: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .composeWeight(2 - dotsAboveWeight)
 
-      PinKeyboard(onKeyPress: onDigitPressed, onBackspace: onBackspacePressed)
-        .frame(height: keys.size.height)
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
-          onKeypadFrame?(frame)
-        }
-        .padding(.bottom, NyxDimensions.pinScreenBottomPadding)
+      PinKeyboard(
+        onKeyPress: onDigitPressed, onBackspace: onBackspacePressed, biometryKey: biometryKey
+      )
+      .frame(height: keys.size.height)
+      .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
+        onKeypadFrame?(frame)
+      }
+      .padding(.bottom, NyxDimensions.pinScreenBottomPadding)
     }
   }
 }
@@ -173,12 +178,13 @@ extension PinEntryBody where TopBar == EmptyView {
     onBackspacePressed: @escaping () -> Void,
     shakes: Int = 0,
     statusMessage: String? = nil,
-    errorMessage: String? = nil
+    errorMessage: String? = nil,
+    biometryKey: PinBiometryKey? = nil
   ) {
     self.init(
       title: title, subtitle: subtitle, enteredPin: enteredPin, isError: isError,
       onDigitPressed: onDigitPressed, onBackspacePressed: onBackspacePressed, shakes: shakes,
-      statusMessage: statusMessage, errorMessage: errorMessage,
+      statusMessage: statusMessage, errorMessage: errorMessage, biometryKey: biometryKey,
       topBar: { EmptyView() })
   }
 }

@@ -61,6 +61,8 @@ final class PushRegistrarTests {
   let clock = TestClock()
   private let todayState = OSAllocatedUnfairLock(initialState: PushRegistrarTests.day)
   private let pushAllowed = OSAllocatedUnfairLock<Bool?>(initialState: true)
+  /// Whether the level is positively Standard, as the route store says it.
+  let direct = OSAllocatedUnfairLock(initialState: false)
 
   init() {
     store = PushStateStore(baseDirectory: folder.url.appending(path: "group"))
@@ -79,12 +81,13 @@ final class PushRegistrarTests {
   ) -> PushRegistrar {
     let todayState = todayState
     let pushAllowed = pushAllowed
+    let direct = direct
     return PushRegistrar(
       control: control, store: store, keys: keys, tokens: tokens ?? self.tokens,
       wakeNotifier: notifier, resumedSignal: resumedSignal,
       today: { todayState.withLock { $0 } }, newID: WireLimits.newID, clock: clock,
       log: sink.log(.push), pushAllowed: { pushAllowed.withLock { $0 } },
-      withdrawn: withdrawn)
+      dismissAllowed: { direct.withLock { $0 } }, withdrawn: withdrawn)
   }
 
   /// Sets whether the privacy level lets the push service wake the phone.

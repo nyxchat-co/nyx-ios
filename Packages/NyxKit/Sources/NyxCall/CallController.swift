@@ -15,6 +15,7 @@ import NyxNavia
 public actor CallController {
   private var machine: CallMachine
   private let signaling: any CallSignaling
+  private let dismisser: any RingDismisser
   private let engines: any CallMediaEngineFactory
   private let system: any CallSystem
   private let store: any CallStore
@@ -131,6 +132,7 @@ public actor CallController {
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
     store: any CallStore, environment: any CallEnvironment, clock: any CallClock,
+    dismisser: any RingDismisser,
     isAppActive: @escaping @Sendable () async -> Bool = { false },
     answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -145,6 +147,7 @@ public actor CallController {
     self.isAppActive = isAppActive
     self.answerNeedsApp = answerNeedsApp
     self.signaling = signaling
+    self.dismisser = dismisser
     self.engines = engines
     self.system = system
     self.store = store
@@ -683,7 +686,8 @@ public actor CallController {
   /// - Returns: false when the push rings nothing here, since a call is already in progress or the
   ///   push's own call came over the socket: the report belongs to no call, and the caller ends it.
   public func ringWake(
-    uuid: UUID, pushAgeMs: Int64?, id: String?, opensApp: Bool = false
+    uuid: UUID, pushAgeMs: Int64?, id: String?, dismiss: DismissToken? = nil,
+    opensApp: Bool = false
   ) async -> Bool {
     await enterGate()
     defer { leaveGate() }
@@ -692,7 +696,8 @@ public actor CallController {
     if isFree { systemCall = pushed }
     // A push for a ring that is on rings for nobody, unless the machine gives that call up for it
     await apply(
-      .ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id),
+      .ringWake(
+        deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id, dismiss: dismiss),
       replacement: isFree ? nil : pushed)
     guard isFree else { return reportedUUID == uuid }
     if machine.state.isNonTerminal { return true }
@@ -782,7 +787,7 @@ public actor CallController {
   private func systemEvent(_ event: CallSystemEvent) async {
     switch event {
     case .answer(let uuid) where uuid == systemCall?.uuid,
-      .end(let uuid) where uuid == systemCall?.uuid:
+      .end(let uuid, _) where uuid == systemCall?.uuid:
       if await !takeSystemEvent(event, of: uuid) { await otherSystemEvents(event) }
     case .mute(let uuid, let muted) where uuid == systemCall?.uuid:
       setMicrophone(muted: muted)
@@ -794,7 +799,7 @@ public actor CallController {
       audioActive = false
       setAudio(false)
       systemCall?.reported = false
-      await handle(.hangUp)
+      await handle(.systemEnded)
       await otherSystemEvents(event)
     default:
       await otherSystemEvents(event)
@@ -807,15 +812,27 @@ public actor CallController {
     await enterGate()
     defer { leaveGate() }
     guard uuid == systemCall?.uuid else { return false }
-    if case .end = event {
+    if case .end(_, let source) = event {
+      // The echo of an end the app asked for says nothing of the person
+      let isOurs = systemCall?.endedLocally == true
       systemCall?.reported = false
-      await apply(.hangUp, fromSystem: true)
+      await apply(isOurs ? .hangUp : Self.ending(by: source), fromSystem: true)
     } else if await heedsLock(.accept(media: [.audio])),
       await passesMailboxWarning(.accept(media: [.audio]), warned: false)
     {
       await apply(.accept(media: [.audio]), fromSystem: true)
     }
     return true
+  }
+
+  /// An end that may have come from an accessory declines as before, and only one that is surely
+  /// the person's also dismisses a locked ring.
+  private static func ending(by source: CallSystemEndSource) -> CallEvent {
+    switch source {
+    case .person: .declineTapped
+    case .unattributed: .hangUp
+    case .system: .systemEnded
+    }
   }
 
   private func isMuted(_ peer: CallPeer?) async -> Bool {
@@ -921,7 +938,7 @@ public actor CallController {
     switch event {
     case .accept:
       await system.requestAnswer(uuid: uuid)
-    case .decline, .declineBusy, .hangUp:
+    case .decline, .declineTapped, .declineBusy, .hangUp:
       systemCall?.endedLocally = true
       await system.requestEnd(uuid: uuid)
     default:
@@ -1141,6 +1158,8 @@ public actor CallController {
       Task { [environment] in await environment.dialAndDrain() }
     case .redial:
       Task { [environment] in await environment.redial() }
+    case .dismissRing(let token):
+      Task { [dismisser] in await dismisser.dismiss(token) }
     case .runStatsGuard:
       guard let engine else { return }
       mediaLane.run { [self] in

@@ -4,7 +4,7 @@ import NyxL10n
 import SwiftUI
 
 /// The login screen: the greeting and either the PIN pad or, with biometric unlock on, the
-/// fingerprint button.
+/// fingerprint button. A pad that offers biometric unlock has a Face ID or Touch ID key.
 ///
 /// Once the session is open (`LogInUiState.loginSuccess`) the screen calls `onLoginSuccess`,
 /// Android's `navigateAndClearStack(HOME)`. The fingerprint button opens the system's biometric
@@ -60,7 +60,12 @@ public struct LoginView: View {
     }
     // The call screen can show this on a locked phone, where the attempts cannot be read yet
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { viewModel.start() }
+      if phase == .active {
+        viewModel.onAppReturned()
+        viewModel.start()
+      }
+      // Not `.inactive`, which the system's own biometric prompt brings
+      if phase == .background { viewModel.onAppLeft() }
     }
     // Not at the first render: a loginSuccess there is one left from an earlier login.
     .onChange(of: viewModel.state.loginSuccess) { _, loginSuccess in
@@ -205,7 +210,9 @@ struct LoginContent: View {
               lockoutMessage: state.lockoutMessage,
               shouldResetPin: state.shouldResetPin,
               onPinChange: onPinChange,
-              onPinResetHandled: onPinResetHandled
+              onPinResetHandled: onPinResetHandled,
+              biometry: state.offeredBiometry,
+              onBiometryPressed: onFingerprintClicked
             )
           } else {
             LoginFingerprint(
@@ -259,6 +266,9 @@ struct LoginPinEntry: View {
   let shouldResetPin: Bool
   let onPinChange: (String) -> Void
   let onPinResetHandled: () -> Void
+  /// The sensor of the pad's biometric key; nil for a pad without one.
+  var biometry: DeviceBiometry?
+  var onBiometryPressed: () -> Void = {}
   /// Told the keypad's frame in the global space, for the layout tests.
   var onKeypadFrame: ((CGRect) -> Void)?
 
@@ -303,7 +313,12 @@ struct LoginPinEntry: View {
           onPinChange(currentPin)
         }
       },
-      errorMessage: errorMessage
+      errorMessage: errorMessage,
+      biometryKey: biometry.map { biometry in
+        PinBiometryKey(
+          icon: biometry == .faceID ? .faceId : .fingerprint, label: biometry.name,
+          action: onBiometryPressed)
+      }
     )
     entry.onKeypadFrame = onKeypadFrame
     return entry

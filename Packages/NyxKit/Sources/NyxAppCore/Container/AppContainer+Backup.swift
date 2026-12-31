@@ -70,6 +70,7 @@ extension AppContainer {
         database: session().database, navia: naviaManager, argon2: argon2Kdf,
         fileStore: attachmentFileStore, preferences: securePreferences,
         themeMode: themeModeStore, privacyLevel: mediatorRouteStore,
+        raisingLevel: { [unowned self] in await setPrivacyLevel.raising($0) },
         userRepository: userRepository, onboarding: onboardingRepository,
         deviceEpoch: deviceEpochRepository, history: restoredHistory,
         stagingRoot: platform.applicationSupportDirectory.appending(
@@ -160,7 +161,10 @@ extension AppContainer {
   /// would erase once more, and a launch on a locked phone, whose Keychain refuses that, would not
   /// start.
   var wipedLeftovers: [URL] {
-    ["notifications", "diag", FilePushAllowedMirror.fileName].map {
+    [
+      "notifications", "diag", FilePushAllowedMirror.fileName,
+      FilePushAllowedMirror.directFileName,
+    ].map {
       platform.applicationSupportDirectory.appending(path: $0)
     } + [platform.pushStateStore.installMarkerURL]
   }
