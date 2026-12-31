@@ -315,7 +315,13 @@ public final class SetPrivacyLevelUseCase: Sendable {
     // it was
     if !stored, routes.privacyLevel != target { return .notChanged }
     if await carryAlong(from: from, to: target) { return stored ? .applied : .notSaved }
+    // The way back from a lowering is a raise too
+    if from > target {
+      routes.setRaisePending(true)
+      await push.withdrawRingDismiss()
+    }
     _ = await routes.setPrivacyLevel(from)
+    if from > target { routes.setRaisePending(false) }
     return .failed
   }
 

@@ -110,6 +110,24 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(routes.calls == [.maximum, .tor])
   }
 
+  @Test("a lowering put back is a raise too: marked, with the ring dismiss taken off first")
+  func loweringPutBack() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub {
+      $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") }
+      $0.withdrawRingDismiss = {
+        seen.withLock { $0.append("\(routes.privacyLevel) \(routes.raisePendingCalls)") }
+      }
+    }
+
+    #expect(await useCase(routes)(.standard) == .failed)
+
+    #expect(seen.withLock { $0 } == ["standard [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+    #expect(routes.privacyLevel == .maximum)
+  }
+
   @Test("a lowering the route refuses runs nothing else")
   func refusedLowering() async {
     let routes = FakeMediatorRouteRepository(level: .maximum)
