@@ -19,6 +19,7 @@ public final class AttachmentViewStore: Sendable {
   private let readThumbnail: @Sendable (String) async throws -> Data?
   private let readLinkPreviewThumb: @Sendable (String) async throws -> Data?
   private let readAvatar: @Sendable (String?) async throws -> Data?
+  private let readContactPicture: @Sendable (String) async throws -> Data?
   private let fileStore: @Sendable () throws -> AttachmentFileStore
   private let session: any SessionUsableCheck
 
@@ -45,6 +46,9 @@ public final class AttachmentViewStore: Sendable {
         }
         return try await accountStore().avatarJpeg()
       },
+      readContactPicture: {
+        try await conversationStore().contactPictureJpeg(conversationId: $0)
+      },
       fileStore: fileStore,
       session: session,
       readDraft: { playbackId in
@@ -57,6 +61,7 @@ public final class AttachmentViewStore: Sendable {
     readThumbnail: @escaping @Sendable (String) async throws -> Data?,
     readLinkPreviewThumb: @escaping @Sendable (String) async throws -> Data?,
     readAvatar: @escaping @Sendable (String?) async throws -> Data? = { _ in nil },
+    readContactPicture: @escaping @Sendable (String) async throws -> Data? = { _ in nil },
     fileStore: @escaping @Sendable () throws -> AttachmentFileStore,
     session: any SessionUsableCheck,
     readDraft: @escaping @Sendable (String) -> AttachmentRecord? = { _ in nil }
@@ -66,6 +71,7 @@ public final class AttachmentViewStore: Sendable {
     self.readThumbnail = readThumbnail
     self.readLinkPreviewThumb = readLinkPreviewThumb
     self.readAvatar = readAvatar
+    self.readContactPicture = readContactPicture
     self.fileStore = fileStore
     self.session = session
   }
@@ -95,6 +101,13 @@ public final class AttachmentViewStore: Sendable {
   func avatar(_ conversationId: String?) async throws -> Data? {
     try requireSession()
     return try await readAvatar(conversationId)
+  }
+
+  /// The picture the user put on the contact of the conversation `conversationId`, or nil when
+  /// there is none.
+  func contactPicture(_ conversationId: String) async throws -> Data? {
+    try requireSession()
+    return try await readContactPicture(conversationId)
   }
 
   /// The finished file `localFile` names.

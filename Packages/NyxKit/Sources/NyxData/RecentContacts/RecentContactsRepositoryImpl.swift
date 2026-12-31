@@ -40,7 +40,7 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
     mapStream(conversationStore.getVisibleConversationsWithNicknames()) { rows in
       var recentContacts: [RecentContact] = []
 
-      for (conversation, nickname) in rows.map({ ($0.record, $0.nickname) })
+      for (conversation, local) in rows.map({ ($0.record, $0.local) })
       where KotlinText.equals(conversation.type, ConversationType.direct.rawValue) {
         let participants = ConversationMapper.toDomainModel(conversation).participants
 
@@ -50,10 +50,10 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
             RecentContact(
               userId: otherParticipant.userId,
               conversationId: conversation.id,
-              displayName: nickname ?? otherParticipant.displayName,
+              displayName: local.nickname ?? otherParticipant.displayName,
               avatarUrl: nil,
               lastContactedAt: conversation.timestamp,
-              picture: ConversationMapper.toDomainModel(conversation).pictureRef))
+              picture: ConversationMapper.toDomainModel(conversation, local: local).pictureRef))
         }
       }
 
@@ -106,14 +106,14 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
       var contacts: [String: KnownContact]?
 
       // Direct and group conversations alike
-      for (conversation, nickname) in rows.map({ ($0.record, $0.nickname) }) {
+      for (conversation, local) in rows.map({ ($0.record, $0.local) }) {
         let participants = ConversationMapper.toDomainModel(conversation).participants
         let isDirect = KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
         var firstDids: [String: String]?
         // A nickname belongs to the one other person of a direct chat
         let nicknameHere =
           KotlinText.equals(conversation.type, ConversationType.direct.rawValue)
-          ? nickname : nil
+          ? local.nickname : nil
         for participant in participants
         where !participant.isCurrentUser
           && (matches(participant.displayName) || nicknameHere.map(matches) == true)
@@ -121,7 +121,9 @@ public final class RecentContactsRepositoryImpl: RecentContactsRepository {
           var userId = participant.userId
           var seed = conversation.id
           var name = nicknameHere ?? participant.displayName
-          var picture = isDirect ? ConversationMapper.toDomainModel(conversation).pictureRef : nil
+          var picture =
+            isDirect
+            ? ConversationMapper.toDomainModel(conversation, local: local).pictureRef : nil
           if !isDirect {
             if contacts == nil { contacts = try await conversationStore.getMemberContacts() }
             if let contact = contacts?[participant.userId] {

@@ -162,6 +162,8 @@ struct SettingsActions {
   var onDisplayNameDraftChange: (String) -> Void = { _ in }
   var onDisplayNameSave: () -> Void = {}
   var onDisplayNameCancel: () -> Void = {}
+  var onPictureLoading: () -> Void = {}
+  var onPictureLoadFailed: () -> Void = {}
   var onPictureChosen: (Data) -> Void = { _ in }
   var onPictureRemoved: () -> Void = {}
   var onPictureNoticeAccepted: () -> Void = {}
@@ -253,6 +255,8 @@ struct SettingsActions {
     onDisplayNameDraftChange = viewModel.onDisplayNameDraftChanged
     onDisplayNameSave = viewModel.onDisplayNameSaveClicked
     onDisplayNameCancel = viewModel.onDisplayNameEditCancelled
+    onPictureLoading = viewModel.onPictureLoading
+    onPictureLoadFailed = viewModel.onPictureLoadFailed
     onPictureChosen = viewModel.onPictureChosen
     onPictureRemoved = viewModel.onPictureRemoved
     onPictureNoticeAccepted = viewModel.onPictureNoticeAccepted
@@ -352,6 +356,8 @@ struct SettingsStateView: View {
           onCancel: actions.onDisplayNameCancel,
           avatarUrl: state.avatarUrl, picture: state.pictureRef, pictureDraft: state.pictureDraft,
           isMakingPicture: state.isSavingPicture,
+          onPictureLoading: actions.onPictureLoading,
+          onPictureLoadFailed: actions.onPictureLoadFailed,
           onPictureChosen: actions.onPictureChosen, onPictureRemoved: actions.onPictureRemoved
         )
       }

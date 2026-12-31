@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -34,6 +35,7 @@ public final class ContactRepositoryImpl: ContactRepository {
 
   private let contactStore: ContactStore
   private let conversationStore: ConversationStore
+  private let clock: any NyxClock
   private let log: NyxLog
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
@@ -44,10 +46,12 @@ public final class ContactRepositoryImpl: ContactRepository {
   public init(
     contactStore: ContactStore,
     conversationStore: ConversationStore,
+    clock: any NyxClock = SystemClock(),
     log: NyxLog = NyxLog(.contacts)
   ) {
     self.contactStore = contactStore
     self.conversationStore = conversationStore
+    self.clock = clock
     self.log = log
   }
 
@@ -213,6 +217,11 @@ public final class ContactRepositoryImpl: ContactRepository {
     let kept = nickname.map(Self.sanitizeNickname).flatMap { $0.isEmpty ? nil : $0 }
     try await contactStore.setNickname(contactId: conversationId, nickname: kept)
     await syncRecorder.withLock { $0 }?.conversationChanged(conversationId)
+  }
+
+  public func setPicture(conversationId: String, jpeg: Data?) async throws {
+    try await conversationStore.setContactPicture(
+      conversationId: conversationId, jpeg: jpeg, now: clock.currentTimeMillis)
   }
 
   /// Tells the other devices of the account about a nickname set here (`SyncRecording`).

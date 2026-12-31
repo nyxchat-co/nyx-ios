@@ -3,10 +3,10 @@ import NyxDomain
 import NyxL10n
 import SwiftUI
 
-/// The contact sheet of a direct chat: the contact's name, a small mark when the chat is verified,
-/// and an Advanced section with the security code and the verification link: nyx-android's
-/// `ContactInfoSheet`. Nothing here asks the user to verify: an unverified chat shows no mark and
-/// no warning.
+/// The contact sheet of a direct chat: the picture and the name this phone shows the contact with,
+/// a small mark when the chat is verified, and an Advanced section with the security code and the
+/// verification link: nyx-android's `ContactInfoSheet`. Nothing here asks the user to verify: an
+/// unverified chat shows no mark and no warning.
 public struct ContactInfoSheet: View {
   /// The groups of five digits a row of the code holds.
   static let groupsPerRow = 4
@@ -21,6 +21,7 @@ public struct ContactInfoSheet: View {
 
   @Environment(\.nyxTheme) private var theme
   @State private var isSharingLink = false
+  @Environment(\.scenePhase) private var scenePhase
   @FocusState private var isNicknameFocused: Bool
 
   public init(viewModel: ContactInfoViewModel, onDismiss: @escaping () -> Void) {
@@ -33,7 +34,7 @@ public struct ContactInfoSheet: View {
     BottomSheetModal(title: state.security?.contactName ?? "", onDismiss: onDismiss) {
       if let security = state.security {
         VStack(alignment: .leading, spacing: 0) {
-          nicknameSection(security, state: state)
+          nameAndPicture(security, state: state)
           if let shows = state.showsMyPicture {
             pictureRow(shows: shows, isWriting: state.isWriting)
           }
@@ -45,6 +46,12 @@ public struct ContactInfoSheet: View {
     }
     // The view model outlives the sheet, so each opening reads the chat again
     .onAppear { viewModel.onOpened() }
+    // Closing the sheet keeps the name that was typed, and so does leaving the app, which may lock
+    // before the sheet is closed
+    .onDisappear { viewModel.onNicknameSaved() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase != .active { viewModel.onNicknameSaved() }
+    }
     .sheet(isPresented: $isSharingLink) {
       ActivitySheet(
         items: viewModel.state.security.map { [Self.shareText(forLink: $0.link)] } ?? []
@@ -53,74 +60,40 @@ public struct ContactInfoSheet: View {
     }
   }
 
-  private func nicknameSection(_ security: ContactSecurity, state: ContactInfoUiState)
+  /// The contact as this phone shows them: the picture and the name field, both the user's own.
+  private func nameAndPicture(_ security: ContactSecurity, state: ContactInfoUiState)
     -> some View
   {
     VStack(alignment: .leading, spacing: NyxDimensions.textGap) {
-      HStack(spacing: NyxDimensions.spacingMedium) {
-        AvatarImage(
-          name: security.contactName, seed: viewModel.conversationId, picture: security.picture,
-          size: NyxDimensions.avatarSizeChatHeader, cornerRadius: NyxDimensions.cornerRadiusXLarge,
-          contentDescription: nil)
-        VStack(alignment: .leading, spacing: NyxDimensions.textGapTight) {
-          Text(L10n.string(.contactInfoNicknameLabel))
-            .nyxTextStyle(NyxTypography.bodySmall)
-            .foregroundStyle(theme.colors.contentSecondary)
-          if state.isEditingNickname {
-            GlassTextField(
-              placeholder: security.theirName,
-              text: Binding(
-                get: { state.nicknameDraft }, set: { viewModel.onNicknameDraftChanged($0) }),
-              label: L10n.string(.contactInfoNicknameLabel),
-              onSubmit: viewModel.onNicknameSaved,
-              focus: $isNicknameFocused
-            )
-            .disabled(state.isWriting)
-          } else {
-            Text(security.contactName)
-              .nyxTextStyle(NyxTypography.bodyLarge)
-              .foregroundStyle(theme.colors.content)
-              .lineLimit(2)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        nicknameControls(editing: state.isEditingNickname)
-      }
-      if state.isEditingNickname {
-        hint(L10n.string(.contactInfoNicknameHint))
-      } else if security.nickname != nil {
+      PictureEditor(
+        name: security.contactName, seed: viewModel.conversationId, picture: security.picture,
+        canRemove: security.picture?.part == .localAvatar, isMaking: state.isMakingPicture,
+        onLoading: viewModel.onPictureLoading, onLoadFailed: viewModel.onPictureLoadFailed,
+        onChosen: viewModel.onPicturePicked, onRemoved: viewModel.onPictureRemoved
+      )
+      .disabled(state.isMakingPicture)
+      GlassTextField(
+        placeholder: security.theirName,
+        text: Binding(
+          get: { state.nicknameDraft }, set: { viewModel.onNicknameDraftChanged($0) }),
+        label: L10n.string(.contactInfoNicknameLabel),
+        helper: L10n.string(.contactInfoNicknameHint),
+        error: state.pictureFailed ? L10n.string(.settingsProfilePictureFailed) : nil,
+        onSubmit: viewModel.onNicknameSaved,
+        focus: $isNicknameFocused
+      )
+      if security.nickname != nil {
         hint(L10n.string(.contactInfoTheirName, security.theirName))
         FlatButton(
           L10n.string(.contactInfoNicknameClear), size: .medium, fillsWidth: true,
-          enabled: !state.isWriting, fitsOneLine: true
+          fitsOneLine: true
         ) { viewModel.onNicknameCleared() }
       }
     }
     .padding(.horizontal, .ui(8))
     .padding(.bottom, NyxDimensions.paragraphGap)
-    .onChange(of: state.isEditingNickname) { _, editing in
-      if editing { isNicknameFocused = true }
-    }
-  }
-
-  @ViewBuilder
-  private func nicknameControls(editing: Bool) -> some View {
-    if editing {
-      HStack(spacing: 0) {
-        NyxIconButton(action: viewModel.onNicknameCancelled) {
-          NyxIconView(icon: .x, label: L10n.string(.settingsProfileCancel))
-            .foregroundStyle(theme.colors.contentSecondary)
-        }
-        NyxIconButton(action: viewModel.onNicknameSaved) {
-          NyxIconView(icon: .check, label: L10n.string(.settingsProfileSave))
-            .foregroundStyle(theme.colors.content)
-        }
-      }
-    } else {
-      NyxIconButton(action: viewModel.onNicknameEditClicked) {
-        NyxIconView(icon: .pencil, label: L10n.string(.settingsProfileEdit))
-          .foregroundStyle(theme.colors.contentSecondary)
-      }
+    .onChange(of: isNicknameFocused) { _, focused in
+      if !focused { viewModel.onNicknameSaved() }
     }
   }
 

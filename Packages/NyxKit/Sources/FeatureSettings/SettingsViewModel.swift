@@ -89,6 +89,8 @@ public final class SettingsViewModel: BaseViewModel {
   private let pictureNotice: (any PictureNoticeRepository)?
   /// The picture that waits for the user's answer to the notice; never kept anywhere else.
   @ObservationIgnored private var pendingPicture: Data?
+  /// A picked photo is being made into a picture.
+  @ObservationIgnored private var isMakingPicture = false
   private let eventSource = ViewModelEvents<SettingsEvent>()
 
   /// Whether the screen has appeared, so the screen has started loading.
@@ -305,13 +307,26 @@ public final class SettingsViewModel: BaseViewModel {
 
   // MARK: Profile
 
-  /// The user picked a photo for their profile: it is made into a picture, which waits for Save
-  /// like the name does. The first one also waits for the notice to be accepted.
+  /// A photo was picked and is being loaded: Save waits for it.
+  public func onPictureLoading() { state.isSavingPicture = true }
+
+  /// The photo that was picked could not be loaded, which is told while the editor is open.
+  public func onPictureLoadFailed() {
+    state.isSavingPicture = false
+    state.pictureFailed = state.isEditingDisplayName
+  }
+
+  /// The picked photo's bytes: they are made into a picture, which waits for Save like the name
+  /// does. The first one also waits for the notice to be accepted.
   public func onPictureChosen(_ photo: Data) {
-    guard !state.isSavingPicture else { return }
+    guard !isMakingPicture else { return }
+    isMakingPicture = true
     state.isSavingPicture = true
     launchWithErrorHandling { [self] in
-      defer { state.isSavingPicture = false }
+      defer {
+        isMakingPicture = false
+        state.isSavingPicture = false
+      }
       guard let jpeg = await makeAvatar(photo) else {
         state.pictureFailed = true
         return

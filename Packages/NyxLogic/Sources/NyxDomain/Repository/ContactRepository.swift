@@ -1,3 +1,4 @@
+import Foundation
 /// The contacts of the New Contact screen.
 public protocol ContactRepository: Sendable {
   /// Every contact, grouped by the first letter of their name, the groups in alphabetical order.
@@ -39,4 +40,9 @@ public protocol ContactRepository: Sendable {
   /// off again with nil or a blank name. The chat then shows it wherever it shows the contact's
   /// name; the name the contact chose stays on the contact, and nothing is sent to anyone.
   func setNickname(conversationId: String, nickname: String?) async throws
+
+  /// Puts `jpeg`, a picture `AvatarMaker` made, on the contact of the direct chat
+  /// `conversationId`, or takes the user's picture off with nil. The chat then shows it in place of
+  /// the contact's own, which stays as it is underneath; nothing is sent to anyone.
+  func setPicture(conversationId: String, jpeg: Data?) async throws
 }

@@ -244,6 +244,10 @@ extension AppShell {
             clearVerification: ClearContactVerificationUseCase(
               verification: session.contactVerificationRepository),
             setNickname: SetContactNicknameUseCase(contactRepository: session.contactRepository),
+            setPicture: SetContactPictureUseCase(contactRepository: session.contactRepository),
+            makeAvatar: { photo in
+              await Task.detached { AvatarMaker().avatar(of: photo) }.value
+            },
             getPictureSharing: GetContactPictureSharingUseCase(
               messages: session.messageRepository, users: app.userRepository),
             setPictureSharing: SetContactPictureSharingUseCase(

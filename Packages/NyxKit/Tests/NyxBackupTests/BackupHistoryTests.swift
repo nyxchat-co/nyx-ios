@@ -96,6 +96,10 @@ final class BackupHistoryTests {
     let chat = try await linked.dump("conversations").first { $0["id"] == .text("c-direct") }
     #expect(chat?["pair_secret"] == RowValue.null && chat?["draft_text"] == RowValue.null)
     #expect(try await linked.count("group_members") == 0)
+    // The picture we put on a contact is no part of the item: a 1.0.x device drops an item with a
+    // table it does not know
+    #expect(!direct.data.contains { $0.contains("contact_pictures") })
+    #expect(try await linked.count("contact_pictures") == 0)
   }
 
   /// The group g1 as its item carries it: joined at `joinedAt` under `did`, with Bob in it.
