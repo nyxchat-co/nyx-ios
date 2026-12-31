@@ -168,6 +168,35 @@ final class BackupHistoryTests {
     #expect(try await statuses().first == "PENDING")
   }
 
+  @Test(
+    "a direct chat that waited for its acceptance at the link becomes active, as a new one",
+    arguments: [
+      ("PENDING", "ACTIVE", true), ("PENDING", "PENDING", false), ("CLOSED", "ACTIVE", false),
+    ])
+  func takesAnAcceptance(held: String, carried: String, taken: Bool) async throws {
+    try await Seed.populate(main, whistle: false)
+    try await main.backupDatabase.write { session in
+      try session.execute(
+        "UPDATE conversations SET status = ? WHERE id = 'c-direct'", [.text(carried)])
+    }
+    let item = try #require(await main.exporter().contactRow(of: "c-direct"))
+    try await linked.put(
+      "conversations",
+      [
+        "id": "c-direct", "display_name": "Held", "participants": "[]", "unread_count": 0,
+        "is_pinned": false, "timestamp": 1, "type": "DIRECT", "status": .text(held),
+      ])
+
+    let filed = try await linked.importer().fileContacts([item])
+
+    #expect(filed == (taken ? ["c-direct"] : []))
+    let chat = try #require(try await linked.dump("conversations").first)
+    #expect(chat["status"] == .text(taken ? "ACTIVE" : held))
+    #expect((chat["participants"] == "[]") == !taken)
+    #expect(try await ids(linked, "contacts") == (taken ? ["contact-bob"] : []))
+    #expect(try await ids(linked, "sync_revs", "key") == (taken ? ["new-chat:c-direct"] : []))
+  }
+
   private func groupNow() async throws -> (status: RowValue?, ourDid: RowValue?) {
     let ours = try await linked.dump("group_members").first { $0["is_self"] == .integer(1) }
     return (try await linked.dump("conversations").first?["status"], ours?["group_did"])

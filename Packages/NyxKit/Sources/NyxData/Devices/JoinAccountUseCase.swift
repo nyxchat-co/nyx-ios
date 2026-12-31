@@ -59,11 +59,13 @@ public struct DeviceMinter: Sendable {
     try await mintAll()
   }
 
-  /// How many roots got a DID in this pass.
+  /// How many roots got a DID in this pass. At Maximum a pass makes one at most: a second mailbox
+  /// made right after it would tie the two.
   @discardableResult
   public func mintAll(limit: Int = DeviceMinter.maxPerPass) async throws -> Int {
     var count = 0
     let startedAtMaximum = anonymity.isOn
+    let limit = startedAtMaximum ? min(limit, 1) : limit
     for chat in try await waiting() {
       if count >= limit { break }
       // The level reached Maximum during the pass: what is left waits for its turn, the old chats for

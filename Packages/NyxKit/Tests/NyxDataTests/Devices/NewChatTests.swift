@@ -86,7 +86,7 @@ struct NewChatTests {
         thisDevice: true))
   }
 
-  @Test("at Maximum only the chats made after the link get a mailbox, the latest first")
+  @Test("at Maximum only the chats made after the link get a mailbox, one a pass, the latest first")
   func maximumMakesNewChatsOnly() async throws {
     try await linkTo(main: true)
     for (number, id) in ["old", "older-new", "latest-new"].enumerated() {
@@ -97,7 +97,7 @@ struct NewChatTests {
     let minter = minter(maximum: true)
 
     #expect(try await minter.pending() == 2)
-    #expect(try await minter.mintAll(limit: 1) == 1)
+    #expect(try await minter.mintAll() == 1)
     #expect(transport.conversations == ["latest-new"])
 
     try await minter.mintAll()
