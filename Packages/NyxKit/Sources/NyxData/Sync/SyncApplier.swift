@@ -465,7 +465,7 @@ public final class SyncApplier: SyncFramesRepository {
     guard let type = inner.optNonEmptyString("type"), SyncInner.relayed.contains(type),
       let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record),
-      try await isPeer(from, in: record),
+      try await maySend(type, from: from, in: record),
       let id = inner.optNonEmptyString("id")
     else {
       log.debug("A relayed message that names no peer of the chat dropped")
@@ -516,6 +516,25 @@ public final class SyncApplier: SyncFramesRepository {
   /// The erase of this phone: what the erased account was told of says nothing of the next one.
   public func forgetTold() {
     told.withLock { $0 = [:] }
+  }
+
+  /// Whether a relayed `type` of `did` goes to the handlers of `record`: from a peer of the chat,
+  /// or a group's message that they keep until a roster names its sender. The main device queues
+  /// what it kept that way ahead of the roster that named the sender, so it is not known here yet.
+  private func maySend(_ type: String, from did: String, in record: ConversationRecord)
+    async throws -> Bool
+  {
+    if try await isPeer(did, in: record) { return true }
+    guard record.type == ConversationType.group.rawValue,
+      type == DIDCommType.basicMessage.rawValue || type == DIDCommType.attachment.rawValue,
+      try await groupMembers.findAllRowsByGroupDid(did).isEmpty
+    else { return false }
+    // The other side of a direct chat is no member to wait for: its message would be filed there
+    return try await !conversations.findAnyConversationCandidates(did).contains { candidate in
+      candidate.type == ConversationType.direct.rawValue
+        && ConversationMapper.toDomainModel(candidate).participants
+          .contains { !$0.isCurrentUser && $0.userId == did }
+    }
   }
 
   /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct

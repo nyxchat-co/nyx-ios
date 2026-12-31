@@ -105,22 +105,27 @@ enum SyncOutboxPurge {
   static let maxCopiesPerChat = 1_000
   static let maxBytesPerChat = 2 * 1_024 * 1_024
 
-  /// Drops the oldest copies of `conversationId` queued for `deviceId` past either limit.
+  /// Drops copies of `conversationId` queued for `deviceId` past either limit: each time the oldest
+  /// of the sender with the most of them, so that a flood takes its own. Our own copies name no
+  /// sender and are one of their own. A sender's rosters go after its other copies, since nothing
+  /// from a member that one added is filed without it.
   static func cap(deviceId: String, conversationId: String, _ db: Database) throws {
     let list = SQLListParameter("owed", Array(owed))
     try db.execute(
       sql: """
         DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
-        ROW_NUMBER() OVER newest AS copies, \
-        SUM(LENGTH(CAST(body AS BLOB))) OVER newest AS bytes FROM sync_outbox \
-        WHERE device_id = :device AND conversation_id = :conversation \
+        ROW_NUMBER() OVER kept AS copies, SUM(bytes) OVER kept AS bytes FROM (\
+        SELECT id, LENGTH(CAST(body AS BLOB)) AS bytes, ROW_NUMBER() OVER (\
+        PARTITION BY json_extract(body, '$.from') \
+        ORDER BY IFNULL(json_extract(body, '$.inner.type'), '') = :roster DESC, id DESC) AS share \
+        FROM sync_outbox WHERE device_id = :device AND conversation_id = :conversation \
         AND kind IN ('sent', 'recv') \
-        AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders)) \
-        WINDOW newest AS (ORDER BY id DESC)) WHERE copies > :copies OR bytes > :bytes)
+        AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders))) \
+        WINDOW kept AS (ORDER BY share, id DESC)) WHERE copies > :copies OR bytes > :bytes)
         """,
       arguments: [
         "device": deviceId, "conversation": conversationId, "copies": maxCopiesPerChat,
-        "bytes": maxBytesPerChat,
+        "bytes": maxBytesPerChat, "roster": DIDCommType.groupMembers.rawValue,
       ] &+ list.arguments)
     try capRelayedDeletes(deviceId: deviceId, conversationId: conversationId, db)
   }

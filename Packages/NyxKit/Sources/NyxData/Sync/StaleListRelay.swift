@@ -101,9 +101,8 @@ public final class StaleListRelay: Sendable {
       }
     }
 
-    let receivedAt =
-      json.has(InboundReceivedAt.fieldReceivedAt)
-      ? json.optLong(InboundReceivedAt.fieldReceivedAt) : clock.currentTimeMillis
+    // The time this device files it at, which a message sent again keeps from when it was written
+    let receivedAt = InboundReceivedAt.timestampOf(json, now: clock.currentTimeMillis)
     // The time the sender wrote, not the one it arrived at, when the sealed message named one
     let created =
       json.has(InboundMessageJson.fieldInnerCreated)
