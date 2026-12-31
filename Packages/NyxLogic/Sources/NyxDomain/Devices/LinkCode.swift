@@ -98,7 +98,7 @@ public enum LinkCodec {
       json.optString("kind") == kind,
       let did = json.optNonEmptyString("did"), did.hasPrefix("did:"), did.utf8.count <= maxDid,
       !did.contains("#"), let nonce = json.optNonEmptyString("nonce"), isNonce(nonce),
-      let level = PrivacyLevel(backupName: json.optString("level")),
+      let level = PrivacyLevel(deviceName: json.optString("level")),
       let platform = json.optNonEmptyString("platform"), isPlatform(platform),
       let keys = InviteKeys.decode(json.optJSONObject("rk"))
     else { return nil }

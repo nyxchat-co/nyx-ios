@@ -8,6 +8,7 @@ public final class FakeScheduledMessageRepository: ScheduledMessageRepository {
   private struct State: Sendable {
     var rows: [Message] = []
     var claims: [Claim] = []
+    var claimsInTurn: [Bool] = []
     var claimFails: Set<String> = []
   }
 
@@ -21,6 +22,9 @@ public final class FakeScheduledMessageRepository: ScheduledMessageRepository {
   private let next = FakeValueStream<Int64?>(nil)
 
   public init() {}
+
+  /// Whether each claim was made as a send nobody asked for in its chat just now (`SendsInTurn`).
+  public var claimsInTurn: [Bool] { state.withLock { $0.claimsInTurn } }
 
   /// The messages still waiting.
   public var rows: [Message] {
@@ -66,6 +70,7 @@ public final class FakeScheduledMessageRepository: ScheduledMessageRepository {
         let index = state.rows.firstIndex(where: { $0.id == messageId })
       else { return nil }
       state.claims.append(Claim(messageId: messageId, at: at))
+      state.claimsInTurn.append(SendsInTurn.active)
       var row = state.rows.remove(at: index)
       row.status = .sending
       row.timestamp = at

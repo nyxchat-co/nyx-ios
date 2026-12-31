@@ -128,6 +128,10 @@ public final class SyncApplier: SyncFramesRepository {
   private let log = NyxLog(.chat)
   /// When each chat was last told of late messages.
   private let told = OSAllocatedUnfairLock(initialState: [String: Int64]())
+  /// The newest late message of a sender that the handlers kept for a roster: its chat is told of
+  /// once a roster files it.
+  private let kept = OSAllocatedUnfairLock(
+    initialState: [String: (conv: String, wireId: String)]())
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -285,7 +289,12 @@ public final class SyncApplier: SyncFramesRepository {
       try await applySettings(SyncSettingsState(rev: state.rev, name: state.name, level: nil))
       return
     }
-    try await applySettings(state)
+    do {
+      try await applySettings(state)
+    } catch {
+      try await keepUntaken(state)
+      throw error
+    }
     // Applied or not: the linked device does not know what became of its raise, and the other
     // linked ones did not hear of it. Only a main device answers
     if state.level != nil, try await !devices.ownDevices().contains(where: \.main) {
@@ -293,8 +302,18 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
+  /// A linked device's raise that this main device could not take, which its session's start tries
+  /// again: the frame runs a bounded number of times, and one that was taken but not stored is in
+  /// force by its next run, so nothing else would.
+  private func keepUntaken(_ state: SyncSettingsState) async throws {
+    guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
+      let index = PrivacyLevel.allCases.firstIndex(of: level)
+    else { return }
+    try await devices.noteUntakenLevel(index)
+  }
+
   private func followMain(_ state: SyncSettingsState) async throws {
-    guard let level = state.level.flatMap(PrivacyLevel.init(backupName:)),
+    guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
       let index = PrivacyLevel.allCases.firstIndex(of: level),
       try await devices.noteMainLevel(index, rev: state.rev, now: clock.currentTimeMillis)
     else { return }
@@ -452,7 +471,8 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
-  /// How far behind this device's clock a relayed message may have arrived before it is late.
+  /// How far behind this device's clock the time a relayed message is filed at may be before it is
+  /// late. One written offline and sent hours later is late by this too.
   static let lateAfterMs: Int64 = 5 * 60 * 1_000
 
   /// How long a chat that was told of late messages is not told again.
@@ -465,7 +485,7 @@ public final class SyncApplier: SyncFramesRepository {
     guard let type = inner.optNonEmptyString("type"), SyncInner.relayed.contains(type),
       let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record),
-      try await isPeer(from, in: record),
+      try await maySend(type, from: from, in: record),
       let id = inner.optNonEmptyString("id")
     else {
       log.debug("A relayed message that names no peer of the chat dropped")
@@ -483,17 +503,32 @@ public final class SyncApplier: SyncFramesRepository {
       news = try await messages.findBySenderAndWireId(senderDid: from, wireId: id) == nil
     }
     try await effects.inbound(document)
-    guard news, try await messages.findBySenderAndWireId(senderDid: from, wireId: id) != nil else {
+    guard news else { return nil }
+    guard try await messages.findBySenderAndWireId(senderDid: from, wireId: id) != nil else {
+      kept.withLock { $0[from] = (conv, id) }
       return nil
     }
     return conv
+  }
+
+  /// The chats in which a late message that was kept for a roster is filed by now.
+  private func filedSinceKept() async throws -> Set<String> {
+    var chats: Set<String> = []
+    for (from, late) in kept.withLock({ $0 }) {
+      if try await messages.findBySenderAndWireId(senderDid: from, wireId: late.wireId) != nil {
+        kept.withLock { $0[from] = nil }
+        chats.insert(late.conv)
+      }
+    }
+    return chats
   }
 
   /// Says once, without a sound, that late messages are waiting, after the whole frame: what it
   /// says was read on another device is not told of, nor what a muted or hidden chat holds.
   private func tellOfLate(_ chats: Set<String>) async throws {
     var kinds: Set<NotificationKind> = []
-    for id in chats {
+    let released = try await filedSinceKept()
+    for id in chats.union(released) {
       guard let record = try await conversations.getConversationById(id) else { continue }
       let chat = ConversationMapper.toDomainModel(record)
       if chat.unreadCount > 0 && !chat.isMuted && !chat.isHidden && isDueQuietNotice(id) {
@@ -516,6 +551,27 @@ public final class SyncApplier: SyncFramesRepository {
   /// The erase of this phone: what the erased account was told of says nothing of the next one.
   public func forgetTold() {
     told.withLock { $0 = [:] }
+    kept.withLock { $0 = [:] }
+  }
+
+  /// Whether a relayed `type` of `did` goes to the handlers of `record`: from a peer of the chat,
+  /// or a group's message that they keep until a roster names its sender. The main device queues
+  /// what it kept that way ahead of the roster that named the sender, so it is not known here yet.
+  /// One with a member row, of one who left too, is no such newcomer.
+  private func maySend(_ type: String, from did: String, in record: ConversationRecord)
+    async throws -> Bool
+  {
+    if try await isPeer(did, in: record) { return true }
+    guard record.type == ConversationType.group.rawValue,
+      type == DIDCommType.basicMessage.rawValue || type == DIDCommType.attachment.rawValue,
+      try await !groupMembers.hasRow(groupDid: did)
+    else { return false }
+    // The other side of a direct chat is no member to wait for: its message would be filed there
+    return try await !conversations.findAnyConversationCandidates(did).contains { candidate in
+      candidate.type == ConversationType.direct.rawValue
+        && ConversationMapper.toDomainModel(candidate).participants
+          .contains { !$0.isCurrentUser && $0.userId == did }
+    }
   }
 
   /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct
@@ -589,14 +645,24 @@ public final class SyncApplier: SyncFramesRepository {
   private func applySettings(_ state: SyncSettingsState) async throws {
     let now = clock.currentTimeMillis
     guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return }
-    let level = state.level.flatMap(PrivacyLevel.init(backupName:))
+    let level = state.level.flatMap(PrivacyLevel.init(deviceName:))
     let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
     if name != nil || level != nil {
       // A level that is not above ours changes nothing
       try await effects.applySettings(name, level)
+      if let level { try await forgetTaken(level) }
       if let name { try await store.renameQueuedSettings(to: name) }
     }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
+  }
+
+  /// A raise kept from a run that failed is in force and stored once a level as high has been
+  /// taken over.
+  private func forgetTaken(_ level: PrivacyLevel) async throws {
+    guard let index = PrivacyLevel.allCases.firstIndex(of: level),
+      let owed = try await devices.untakenLevel(), owed <= index
+    else { return }
+    try await devices.forgetUntakenLevel()
   }
 
   /// The parts of a handler document a `sync` frame is read by.

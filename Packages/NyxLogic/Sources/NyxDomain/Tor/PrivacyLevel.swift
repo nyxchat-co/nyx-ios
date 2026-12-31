@@ -34,6 +34,16 @@ public enum PrivacyLevel: String, Sendable, Hashable, CaseIterable, Comparable {
     self = level
   }
 
+  /// The level a `name` another device of the account sends stands for. Android names the middle
+  /// one "tor" in a `settings` item, where this app says "medium": each reads both.
+  public init?(deviceName name: String) {
+    if name.utf8.elementsEqual("tor".utf8) {
+      self = .tor
+    } else {
+      self.init(backupName: name)
+    }
+  }
+
   public static func < (lhs: PrivacyLevel, rhs: PrivacyLevel) -> Bool {
     func rank(_ level: PrivacyLevel) -> Int {
       switch level {

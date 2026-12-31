@@ -214,11 +214,12 @@ extension GlobalModalManagerTests {
 
   @Test("an open invite sheet leaves its invite once it is answered elsewhere")
   func inviteSheetFollowsItsInvite() async {
-    // Each watch gets a stream of its own; the list is fed to the one open now
+    // Each watch gets a stream of its own; the list is fed to the one open now. Not through
+    // `groups`, which the manager `init` builds watches too and could take the stream over
     let watch = OSAllocatedUnfairLock<
       AsyncThrowingStream<[IncomingGroupInvite], any Error>.Continuation?
     >(initialState: nil)
-    groups.stub {
+    pendingQueries.stub {
       $0.getPendingIncomingInvites = {
         AsyncThrowingStream { feed in watch.withLock { $0 = feed } }
       }
@@ -226,7 +227,8 @@ extension GlobalModalManagerTests {
     func list(_ invites: [IncomingGroupInvite]) {
       _ = watch.withLock { $0?.yield(invites) }
     }
-    let pending = startedManager(FakeSessionState(authenticated: true, setupCompleted: true))
+    let pending = startedManager(
+      FakeSessionState(authenticated: true, setupCompleted: true), pendingInvites: pendingQueries)
     let first = Self.incomingInvite(id: "first", receivedAt: 2)
     let second = Self.incomingInvite(id: "second", receivedAt: 1)
     #expect(await waitUntil { watch.withLock { $0 != nil } })

@@ -132,6 +132,14 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let download = AsyncLock()
   }
 
+  private let tallies = OSAllocatedUnfairLock(initialState: [CodeUnitKey: PassTally]())
+
+  /// Waits for the link of the account a chat of this lane runs on, so that a grant or a
+  /// descriptor goes on a link that is up: true at once on the main lane.
+  private let linkReady: @Sendable (String) async -> Bool
+  /// Told each time an upload or a descriptor of this lane has used the network.
+  private let usedNetwork: @Sendable () -> Void
+
   private let phaseLocks = OSAllocatedUnfairLock(initialState: [CodeUnitKey: PhaseLocks]())
 
   /// Guards the counts and the offers.
@@ -159,14 +167,17 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     tapped: TappedDownloads,
     failures: TransferFailures,
     lane: TransferLane = .main,
-    networkReady: @escaping @Sendable () -> Bool = { true }
+    networkReady: @escaping @Sendable () -> Bool = { true },
+    linkReady: @escaping @Sendable (String) async -> Bool = { _ in true },
+    usedNetwork: @escaping @Sendable () -> Void = {}
   ) {
     self.init(
       session: session, store: store, preparer: preparer, uploader: uploader, dispatch: dispatch,
       webSocketRepository: webSocketRepository, downloads: downloads, downloader: downloader,
       tapped: tapped, failures: failures,
       sleep: { try await Task.sleep(for: .milliseconds(max(0, $0))) },
-      clock: ContinuousClock(), lane: lane, networkReady: networkReady)
+      clock: ContinuousClock(), lane: lane, networkReady: networkReady, linkReady: linkReady,
+      usedNetwork: usedNetwork)
   }
 
   /// The runner with `sleep`, the back-off between two tries, in milliseconds, and `clock`, the
@@ -186,8 +197,12 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     clock: any Clock<Duration>,
     lane: TransferLane = .main,
     networkReady: @escaping @Sendable () -> Bool = { true },
+    linkReady: @escaping @Sendable (String) async -> Bool = { _ in true },
+    usedNetwork: @escaping @Sendable () -> Void = {},
     log: NyxLog = NyxLog(.attachments)
   ) {
+    self.linkReady = linkReady
+    self.usedNetwork = usedNetwork
     self.session = session
     self.store = store
     self.preparer = preparer
@@ -268,6 +283,57 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let downloading = try await downloads().downloading(lane: lane)
       .filter { tapped.contains($0.id) }.map(\.conversationId)
     return queued.union(downloading)
+  }
+
+  /// What the passes over `conversationId` have done in this process.
+  public func tally(conversationId: String) -> PassTally {
+    tallies.withLock { $0[CodeUnitKey(conversationId)] ?? PassTally() }
+  }
+
+  func note(_ conversationId: String, _ change: @Sendable (inout PassTally) -> Void) {
+    tallies.withLock { change(&$0[CodeUnitKey(conversationId), default: PassTally()]) }
+  }
+
+  /// Whether the descriptor of a message with `items`, all uploaded, is still to be sent by a pass:
+  /// not one that waits for the other side.
+  private func isToSend(_ messageId: String, _ items: [AttachmentRecord]) async throws -> Bool {
+    if items.isEmpty || !items.allSatisfy({ $0.isIn(.uploaded) }) { return false }
+    return try await !dispatch().waitsForPeer(messageId)
+  }
+
+  /// Whether a pass over `conversationId` would reach the network now: a message with an item
+  /// encrypted and not yet uploaded, one whose items are all uploaded and whose descriptor has not
+  /// left, or a download the user tapped. A message still being prepared, with nothing ready to
+  /// upload, has no business with the network yet, nor has one that waits for the other side.
+  public func needsNetwork(conversationId: String) async throws -> Bool {
+    if !session.checkSessionUsable() { return false }
+    let store = try store()
+    for messageId in try await store.queue(lane: lane, conversationId: conversationId) {
+      let items = try await store.items(messageId)
+      if items.contains(where: { $0.isIn([.encrypted, .uploading]) }) { return true }
+      if try await isToSend(messageId, items) { return true }
+    }
+    return try await downloads().downloading(lane: lane).contains {
+      tapped.contains($0.id) && KotlinText.equals($0.conversationId, conversationId)
+    }
+  }
+
+  /// Whether this lane still has something to send: an upload pass runs, or a message waits for
+  /// one, in preparation or after it. One that waits for the other side does not count.
+  public func hasUnsent() async -> Bool {
+    if state.withLock({ $0.active[.upload, default: 0] > 0 }) { return true }
+    do {
+      let store = try store()
+      for messageId in try await store.queue(lane: lane) {
+        let items = try await store.items(messageId)
+        if !items.allSatisfy({ $0.isIn(.uploaded) }) { return true }
+        if try await isToSend(messageId, items) { return true }
+      }
+      return false
+    } catch {
+      log.error("Transfer queue read failed: \(errorTypeName(error))")
+      return false
+    }
   }
 
   /// Hands work of `phase` to a pass of that phase running in this process.
@@ -482,11 +548,15 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     if !session.checkSessionUsable() { return .ended(.end(.noSession)) }
     let sending = phases.contains(.prepare) || phases.contains(.upload)
     var pendingPreparation = false
+    var offline = false
     let queue = sending ? try await loggedRead({ try await queueOf(phases, run) }) : []
     for (messageId, messagePhases) in try await ordered(queue, phases, run) {
       // The wait between one chat's upload and the next at Maximum goes here for the chats this
       // queue holds; a chat with a mailbox has passes of its own, which `WhistleTransfers` starts
       if run.deferred.contains(CodeUnitKey(messageId)) { continue }
+      // Without a connection nothing more uploads, and what waits to be read is read all the same
+      let messagePhases = offline ? messagePhases.subtracting([.upload]) : messagePhases
+      if messagePhases.isEmpty { continue }
       try Task.checkCancellation()
       if !session.checkSessionUsable() { return .ended(.end(.noSession)) }
       markRunning(run.token, messageId)
@@ -501,14 +571,19 @@ public final class TransferRunner: TransferPassRunning, Sendable {
           run.deferred.insert(CodeUnitKey(messageId))
           continue
         }
+        if result == .waitForConnection, messagePhases.contains(.upload) {
+          offline = true
+          continue
+        }
         guard case .retry(let afterMs) = result else { return .ended(.end(result)) }
         // Its tries are spent for this run: the rest of the queue goes on without it
-        if try await waitsForBackOff(messageId, before) {
+        if try await waitsForBackOff(messageId, before, messagePhases) {
           run.deferred.insert(CodeUnitKey(messageId))
           run.retryAfterMs = max(run.retryAfterMs ?? 0, afterMs)
         }
       }
     }
+    if offline { return .ended(.end(.waitForConnection)) }
     if phases.contains(.download), let end = try await downloadQueue(onPhase, run) {
       return .ended(.end(end))
     }
@@ -586,6 +661,12 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       if !session.checkSessionUsable() { return .noSession }
       markRunning(run.token, item.messageId)
       try await onPhase(.download)
+      if !(await linkReady(item.conversationId)) {
+        try Task.checkCancellation()
+        if lane != .whistle { return .waitForConnection }
+        run.deferred.insert(CodeUnitKey(item.id))
+        continue
+      }
       switch try await downloadWithRetries(item.id) {
       case nil: break
       case .retry(let afterMs)?:
@@ -619,6 +700,9 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       }
       switch outcome {
       case .settled, .stopped, .gone:
+        if case .settled = outcome, let item = try await downloads().item(itemId) {
+          note(item.conversationId) { $0.moved += 1 }
+        }
         tapped.remove(itemId)
         failures.progressed(itemId)
         return nil
@@ -706,6 +790,7 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     for index in items.indices where items[index].isIn([.encrypted, .uploading]) {
       try await onPhase(.upload)
       var current = items[index]
+      if !(await linkReady(current.conversationId)) { return .end(.waitForConnection) }
       let step = try await withRetries(
         messageId,
         refresh: {
@@ -715,7 +800,9 @@ public final class TransferRunner: TransferPassRunning, Sendable {
         },
         { try await self.uploadAttempt(messageId, current, run) })
       switch step {
-      case .done(let uploaded): items[index] = uploaded
+      case .done(let uploaded):
+        items[index] = uploaded
+        note(uploaded.conversationId) { $0.moved += 1 }
       case .stop(let outcome): return outcome
       }
     }
@@ -728,7 +815,15 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       // the main account: with the link down the message stays queued for it.
       if lane == .main, try await !socketAuthenticated() { return .end(.waitForConnection) }
       try await onPhase(.upload)
-      _ = try await dispatch().dispatchUploaded(messageId)
+      let conversationId = items[0].conversationId
+      // A long upload can outlast the link, which closes when idle: it is brought up again first
+      if !(await linkReady(conversationId)) { return .end(.waitForConnection) }
+      try Task.checkCancellation()
+      let sent = try await dispatch().dispatchUploaded(messageId)
+      usedNetwork()
+      if let status = sent?.status, status != .sending {
+        note(conversationId) { if status == .failed { $0.failed += 1 } else { $0.moved += 1 } }
+      }
     }
     return .done
   }
@@ -744,7 +839,9 @@ public final class TransferRunner: TransferPassRunning, Sendable {
   private func uploadAttempt(_ messageId: String, _ item: AttachmentRecord, _ run: Run)
     async throws -> Attempt
   {
-    switch try await uploader().upload(item) {
+    let outcome = try await uploader().upload(item)
+    usedNetwork()
+    return switch outcome {
     case .uploaded(let uploaded): .success(uploaded)
     case .failed(let reason, let retryAfterSeconds):
       .permanent(TransferFailure(reason: reason, retryAfterSeconds: retryAfterSeconds))
@@ -794,15 +891,16 @@ public final class TransferRunner: TransferPassRunning, Sendable {
   /// then it fails for good.
   ///
   /// - Returns: true when it waits; false when it failed.
-  private func waitsForBackOff(_ messageId: String, _ before: [AttachmentRecord]) async throws
-    -> Bool
-  {
+  private func waitsForBackOff(
+    _ messageId: String, _ before: [AttachmentRecord], _ phases: Set<TransferPhase>
+  ) async throws -> Bool {
     if Self.progressOf(try await store().items(messageId)) != Self.progressOf(before) {
       failures.progressed(messageId)
       return true
     }
-    // The network ran out, not the message: this pass is not one of the stalled
-    if !networkReady() { return true }
+    // The network ran out, not the message: this pass is not one of the stalled. A pass that only
+    // prepares uses no network, so a source it cannot read counts whatever the network does.
+    if phases.contains(.upload) && !networkReady() { return true }
     if failures.stalled(messageId) < Self.maxStalledPasses { return true }
     try await fail(messageId, TransferFailure(reason: .retriesSpent, retryAfterSeconds: nil))
     return false

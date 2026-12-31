@@ -381,8 +381,10 @@ final class MessageHarness: Sendable {
   let mailboxCloser = FakeMailboxCloser()
   let notices = PreferencesPaymentNotices(preferences: InMemoryAutoDownloadPreferences())
 
-  init(connected: Bool = true, wallMillis: Int64 = 1_700_000_000_000) throws {
-    db = try TestDatabase()
+  init(
+    connected: Bool = true, wallMillis: Int64 = 1_700_000_000_000, database: TestDatabase? = nil
+  ) throws {
+    db = try database ?? TestDatabase()
     socket = FakeWebSocketRepository(connected: connected)
     wallClock = ManualClock(wallMillis: wallMillis)
     clock = HookedWallClock(wallClock)

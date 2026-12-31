@@ -120,6 +120,12 @@ extension MessageStore {
     }
   }
 
+  /// Drops the copy of the view-once message `messageId` that waits for another device, once it has
+  /// been looked at. What was done to it stays.
+  public func purgeQueuedCopy(ofViewOnce messageId: String) async throws {
+    try await database.write { db in try SyncOutboxPurge.original(of: messageId, db) }
+  }
+
   /// Deletes the row of `messageId`; its items, previews, recipients, thumbnail and reactions go
   /// with it by foreign key.
   @discardableResult

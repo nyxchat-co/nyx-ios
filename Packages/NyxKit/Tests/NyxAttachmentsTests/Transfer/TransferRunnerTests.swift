@@ -66,7 +66,9 @@ final class TransferRunnerTests: Sendable {
   func runner(
     lane: TransferLane = .main, whistleLanes: any WhistleBlobLanes = NoWhistleBlobLanes(),
     whistles: FakeWhistleAttachmentsRepository = FakeWhistleAttachmentsRepository(),
-    networkReady: @escaping @Sendable () -> Bool = { true }
+    networkReady: @escaping @Sendable () -> Bool = { true },
+    linkReady: @escaping @Sendable (String) async -> Bool = { _ in true },
+    usedNetwork: @escaping @Sendable () -> Void = {}
   ) -> TransferRunner {
     let files = testFileStore(noBackupDir)
     let store = store
@@ -119,7 +121,8 @@ final class TransferRunnerTests: Sendable {
       },
       tapped: tapped, failures: failures,
       sleep: { ms in sleeps.withLock { $0.append(ms) } },
-      clock: preparationClock, lane: lane, networkReady: networkReady)
+      clock: preparationClock, lane: lane, networkReady: networkReady, linkReady: linkReady,
+      usedNetwork: usedNetwork)
   }
 
   var attachmentsDir: URL { noBackupDir.appending(path: "attachments") }
@@ -224,9 +227,11 @@ final class TransferRunnerTests: Sendable {
     grants.grant()
     uploads.answerPut(.complete)
     let (phases, onPhase) = phaseRecorder()
+    let used = OSAllocatedUnfairLock(initialState: 0)
 
     // When - the iOS 17 to 25 job, which does both
-    let result = try await runner().run([.prepare, .upload], onPhase: onPhase)
+    let result = try await runner(usedNetwork: { used.withLock { $0 += 1 } })
+      .run([.prepare, .upload], onPhase: onPhase)
 
     // Then
     #expect(result == .done)
@@ -234,6 +239,8 @@ final class TransferRunnerTests: Sendable {
     #expect(try await itemState() == TransferState.uploaded.rawValue)
     #expect(dispatch.dispatched == [Self.messageID])
     #expect(try await messageStatus() == MessageStatus.sent.rawValue)
+    // The line of turns is told of the upload and of the descriptor
+    #expect(used.withLock { $0 } == 2)
   }
 
   @Test(
@@ -267,6 +274,34 @@ final class TransferRunnerTests: Sendable {
 
     #expect(Self.turns(phases.withLock { $0 }) == [.upload, .prepare, .upload])
     #expect(dispatch.dispatched == ["message-3", Self.messageID, Self.secondMessageID])
+  }
+
+  @Test("should read a pick behind a ready message that finds no connection")
+  func readsWithoutConnection() async throws {
+    // Given - the older message waits to be read, the newer is ready and finds no socket
+    sources.add(Self.source, [UInt8](repeating: 3, count: 5_000))
+    try await db.attachments.insertAttachments([
+      testItem(Self.itemID, Self.messageID, .preparing, size: 5_000, sourceUri: Self.source)
+    ])
+    try await db.messages.insertMessage(testMessage("message-3", timestamp: 3_000))
+    try ciphertextFile(
+      attachmentsDir, "third.nyxb", try NyxBlob.ciphertextSize(paddedSize: Self.padded))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "item-3", "message-3", .encrypted, paddedSize: Self.padded, localFile: "third.nyxb",
+        blobKey: Data(count: 32), digest: Data(count: 32))
+    ])
+    grants.grant()
+    uploads.answerPut(.complete)
+    webSocket.connected = false
+
+    // When
+    let result = try await runner().run([.prepare, .upload])
+
+    // Then - the pick is read, and only the older message's upload is left for the connection
+    #expect(result == .waitForConnection)
+    #expect(try await itemState() == TransferState.encrypted.rawValue)
+    #expect(dispatch.dispatched.isEmpty)
   }
 
   @Test("should leave an item to prepare alone in a pass that only uploads")

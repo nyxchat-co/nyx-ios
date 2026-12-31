@@ -136,22 +136,25 @@ public struct ShareToChatsUseCase: UseCase {
     // On a task of its own and awaited: the caller hears whether every chat's message was stored,
     // and leaving changes nothing
     try await Task {
-      do {
-        if items.isEmpty {
-          try await sendText(chosen, text)
-        } else {
-          let caption = MessageText.hasText(text) ? text : nil
-          _ = try await sendAttachments.toSeveral(
-            chosen.map {
-              SendAttachmentsParams(
-                conversationId: $0.conversationId, senderId: $0.ourDid, caption: caption,
-                items: items)
-            })
+      // To several chats, their attachments take turns where an account is held
+      try await SendsInTurn.$active.withValue(chosen.count > 1) {
+        do {
+          if items.isEmpty {
+            try await sendText(chosen, text)
+          } else {
+            let caption = MessageText.hasText(text) ? text : nil
+            _ = try await sendAttachments.toSeveral(
+              chosen.map {
+                SendAttachmentsParams(
+                  conversationId: $0.conversationId, senderId: $0.ourDid, caption: caption,
+                  items: items)
+              })
+          }
+        } catch {
+          // Nothing was stored: the share waits again
+          pendingShare.putBack(params.content, ticket: ticket)
+          throw error
         }
-      } catch {
-        // Nothing was stored: the share waits again
-        pendingShare.putBack(params.content, ticket: ticket)
-        throw error
       }
     }.value
     let sentTo = chosen.map(\.conversationId)

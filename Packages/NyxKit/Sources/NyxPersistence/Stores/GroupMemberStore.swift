@@ -160,6 +160,15 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
+  /// Whether any group has a row for `groupDid`, our own self rows and members who left included.
+  public func hasRow(groupDid: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM group_members WHERE group_did = :groupDid)",
+        arguments: ["groupDid": groupDid]) ?? false
+    }
+  }
+
   /// Whether any group other than `groupId` already has a row for `groupDid`, our own self rows
   /// and members who left included.
   ///

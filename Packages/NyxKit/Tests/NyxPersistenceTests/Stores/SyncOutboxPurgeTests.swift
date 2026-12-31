@@ -12,6 +12,7 @@ struct SyncOutboxPurgeTests {
   private static let basic = "https://example.org/protocols/basic/1.0/message"
   private static let edit = "https://didcomm.org/navia/1.0/message-edit"
   private static let delete = "https://didcomm.org/navia/1.0/message-delete"
+  private static let reaction = "https://didcomm.org/navia/1.0/reaction"
   private static let chatDelete = "https://didcomm.org/navia/1.0/chat-delete"
 
   let storage: StoreDatabase
@@ -22,10 +23,10 @@ struct SyncOutboxPurgeTests {
     sync = SyncStore(database: storage.database)
   }
 
-  private func message(_ id: String) async throws {
+  private func message(_ id: String, from author: String) async throws {
     try await storage.messages.insertMessage(
       MessageRecord(
-        id: "row-\(id)", wireId: id, conversationId: Self.chat, senderId: "us", content: id,
+        id: "row-\(id)", wireId: id, conversationId: Self.chat, senderId: author, content: id,
         timestamp: 1_000, status: "SENT", type: "TEXT"))
   }
 
@@ -41,7 +42,8 @@ struct SyncOutboxPurgeTests {
   ) async throws {
     try await queue(
       kind,
-      #"{"t":"\#(kind)","conv":"chat","inner":{"id":"\#(id)","type":"\#(type)","body":"\#(body)"}}"#,
+      #"{"t":"\#(kind)","conv":"chat","from":"\#(Self.author(kind))","inner":"#
+        + #"{"id":"\#(id)","type":"\#(type)","body":"\#(body)"}}"#,
       at: at)
   }
 
@@ -53,13 +55,20 @@ struct SyncOutboxPurgeTests {
     }
   }
 
+  /// Who wrote the messages of an item of `kind`: ours are sent, a peer's are received.
+  private static func author(_ kind: String) -> String { kind == "recv" ? "peer" : "us" }
+
+  private static let participants =
+    #"[{"userId":"us","displayName":"Me","role":"MEMBER","isCurrentUser":true,"joinedAt":1},"#
+    + #"{"userId":"peer","displayName":"Bo","role":"MEMBER","isCurrentUser":false,"joinedAt":1}]"#
+
   private func start(_ kind: String = "sent") async throws {
     try await storage.conversations.insertConversation(
       ConversationRecord(
-        id: Self.chat, displayName: "Chat", participants: "[]", timestamp: 1_000,
+        id: Self.chat, displayName: "Chat", participants: Self.participants, timestamp: 1_000,
         type: "DIRECT", status: "ACTIVE"))
-    try await message("one")
-    try await message("two")
+    try await message("one", from: Self.author(kind))
+    try await message("two", from: Self.author(kind))
     try await sent("one", Self.basic, kind: kind)
     try await sent("edit-one", Self.edit, body: #"{\"id\":\"one\"}"#, kind: kind)
     try await sent("delete-one", Self.delete, body: #"{\"ids\":[\"one\"]}"#, kind: kind)
@@ -119,11 +128,8 @@ struct SyncOutboxPurgeTests {
   private func startEdited() async throws {
     try await storage.conversations.insertConversation(
       ConversationRecord(
-        id: Self.chat, displayName: "Chat",
-        participants:
-          #"[{"userId":"us","displayName":"Me","role":"MEMBER","isCurrentUser":true,"joinedAt":1},"#
-          + #"{"userId":"peer","displayName":"Bo","role":"MEMBER","isCurrentUser":false,"joinedAt":1}]"#,
-        timestamp: 1_000, type: "DIRECT", status: "ACTIVE"))
+        id: Self.chat, displayName: "Chat", participants: Self.participants, timestamp: 1_000,
+        type: "DIRECT", status: "ACTIVE"))
     // Ours travels under its local id; the peer's has one of the sender's choice, here ours too
     try await storage.messages.insertMessage(
       MessageRecord(
@@ -144,6 +150,41 @@ struct SyncOutboxPurgeTests {
 
   private func bodies() async throws -> [String] {
     try await sync.pending(deviceId: Self.device).map(\.body)
+  }
+
+  /// The two messages of `startEdited`, each with the other's reaction: a reaction to another's
+  /// message names its author.
+  private func startReacted() async throws {
+    try await startEdited()
+    try await queue(
+      "recv",
+      #"{"t":"recv","conv":"chat","from":"peer","inner":{"id":"their-reaction","#
+        + #""type":"\#(Self.reaction)","body":"{\"id\":\"one\",\"from\":\"us\"}"}}"#)
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"our-reaction","#
+        + #""type":"\#(Self.reaction)","body":"{\"id\":\"one\",\"from\":\"peer\"}"}}"#)
+  }
+
+  @Test(
+    "a removed message takes no queued copy of another author's message under the same id",
+    arguments: [("one", ["one", "our-reaction"]), ("row-theirs", ["one", "their-reaction"])])
+  func removedTakesItsAuthorsAlone(removed: String, stays: [String]) async throws {
+    try await startReacted()
+
+    _ = try await storage.messages.deleteMessageById(removed)
+
+    #expect(try await left() == stays)
+  }
+
+  @Test("a view once that is used up drops the copy of that message alone")
+  func viewOnceDropsItsCopyAlone() async throws {
+    try await startReacted()
+
+    try await storage.messages.purgeQueuedCopy(ofViewOnce: "one")
+
+    #expect(try await left() == ["one", "their-reaction", "our-reaction"])
+    #expect(try await bodies()[0].contains("theirs"))
   }
 
   @Test("an edit that is only queued changes nothing of what waits")

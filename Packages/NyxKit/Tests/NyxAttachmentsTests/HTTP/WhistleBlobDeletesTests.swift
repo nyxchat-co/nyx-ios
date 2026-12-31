@@ -42,8 +42,19 @@ final class WhistleBlobDeletesTests: Sendable {
   let session = FakeSessionUsable()
   let sink = RecordingLogSink()
   let storeReads = OSAllocatedUnfairLock(initialState: 0)
-  let connections: AsyncStream<Void>
-  let connection: AsyncStream<Void>.Continuation
+  let connections: AsyncStream<String>
+  let connection: AsyncStream<String>.Continuation
+
+  /// The accounts, each `did:<conversation>`: the links that are up, and those asked to come up.
+  let up = OSAllocatedUnfairLock(initialState: true)
+  let dialled = OSAllocatedUnfairLock(initialState: [String]())
+  let dropped = OSAllocatedUnfairLock(initialState: [String]())
+  let alreadyUp = OSAllocatedUnfairLock(initialState: Set<String>())
+  let maximum = OSAllocatedUnfairLock(initialState: false)
+  let gaps = TestClock()
+
+  static let thread = "did:\(threadID)"
+  static let otherThread = "did:\(otherWhistleID)"
 
   init() async throws {
     try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
@@ -52,7 +63,7 @@ final class WhistleBlobDeletesTests: Sendable {
         passphrase: (0..<32).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) }),
       directory: folder.url.appending(path: "db", directoryHint: .isDirectory))
     store = AttachmentStore(database: database)
-    (connections, connection) = AsyncStream<Void>.makeStream()
+    (connections, connection) = AsyncStream<String>.makeStream()
     lanes.set(BlobLane(grantsOnly: grants), for: Self.threadID)
     lanes.set(BlobLane(grantsOnly: otherGrants), for: Self.otherWhistleID)
     try await ConversationStore(database: database).insertConversation(
@@ -71,7 +82,10 @@ final class WhistleBlobDeletesTests: Sendable {
     try? database.close()
   }
 
-  private func deletes() -> WhistleBlobDeletes {
+  private func deletes(
+    mailbox: Bool = true, turns: ChatTurns? = nil,
+    visibility: DeletesVisibility = DeletesVisibility()
+  ) -> WhistleBlobDeletes {
     let store = store
     let lanes = lanes
     let connections = connections
@@ -84,6 +98,21 @@ final class WhistleBlobDeletesTests: Sendable {
       },
       lanes: { lanes },
       connections: { connections },
+      thread: { conversationId in
+        WhistleThread(
+          whistleDid: "did:\(conversationId)", organisation: "did:org", isOpen: true,
+          isMailbox: mailbox)
+      },
+      isUp: { [alreadyUp] did in alreadyUp.withLock { $0.contains(did) } },
+      awaitUp: { [up, dialled] did in
+        dialled.withLock { $0.append(did) }
+        return up.withLock { $0 }
+      },
+      giveUp: { [dropped] did in dropped.withLock { $0.append(did) } },
+      maximum: { [maximum] in maximum.withLock { $0 } },
+      // A mailbox below Maximum takes no turn: only a test of the turns gives its own line
+      turns: turns ?? ChatTurns(clock: gaps, randomUnit: { 0.5 }),
+      visible: { visibility.isVisible() }, stops: { visibility.stops },
       log: sink.log(.attachments))
   }
 
@@ -145,7 +174,7 @@ final class WhistleBlobDeletesTests: Sendable {
     deletes.wake()
     try await passes(deletes, 2)
     deletes.wake()
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 3)
 
     // Then - each blob once
@@ -213,14 +242,14 @@ final class WhistleBlobDeletesTests: Sendable {
     deletes.wake()
     try await passes(deletes, 1)
     #expect(try await marker("a") == PeerDeleteState.pending.rawValue)
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 2)
 
     // Then - still owed
     #expect(try await marker("a") == PeerDeleteState.pending.rawValue)
 
     // When - the next connection, which answers
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 3)
 
     // Then
@@ -248,7 +277,7 @@ final class WhistleBlobDeletesTests: Sendable {
     #expect(try await marker("b") == PeerDeleteState.pending.rawValue)
 
     // When - the next connection
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 2)
 
     // Then
@@ -294,7 +323,7 @@ final class WhistleBlobDeletesTests: Sendable {
     #expect(try await marker("c") == PeerDeleteState.done.rawValue)
 
     // When - the first account's link comes up
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 2)
 
     // Then
@@ -317,7 +346,7 @@ final class WhistleBlobDeletesTests: Sendable {
 
     // Then - done for good, and not asked again
     #expect(try await marker("a") == PeerDeleteState.done.rawValue)
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 2)
     #expect(grants.deleted == [Self.firstBlob])
   }
@@ -337,6 +366,246 @@ final class WhistleBlobDeletesTests: Sendable {
     // Then
     #expect(try await marker("a") == PeerDeleteState.done.rawValue)
     #expect(grants.deleted.isEmpty)
+  }
+
+  // MARK: - One account at a time
+
+  /// A second whistle thread with one fetched item, beside one of the first.
+  private func twoAccounts() async throws {
+    try await ConversationStore(database: database).insertConversation(
+      ConversationRecord(
+        id: Self.otherWhistleID, displayName: nil, participants: "[]", timestamp: 0,
+        type: ConversationType.whistle.rawValue))
+    try await MessageStore(database: database).insertMessage(
+      MessageRecord(
+        id: Self.otherMessageID, wireId: Self.otherMessageID, conversationId: Self.otherWhistleID,
+        senderId: "did:peer:2.Ez6LSour", content: "", timestamp: 2_000,
+        status: MessageStatus.delivered.rawValue, type: MessageType.file.rawValue))
+    try await uploaded("a", 0, Self.firstBlob, "a.nyxb")
+    try await uploaded(
+      "c", 0, Self.thirdBlob, "c.nyxb", messageId: Self.otherMessageID,
+      conversationId: Self.otherWhistleID)
+    try await fetched(0)
+    try await fetched(0, messageId: Self.otherMessageID)
+  }
+
+  @Test(
+    "should reach the held accounts one at a time, a gap before each, the first too",
+    arguments: [false, true])
+  func heldAccountsTakeTurns(mailbox: Bool) async throws {
+    // Given - two whistle accounts, or two mailboxes at Maximum
+    maximum.withLock { $0 = mailbox }
+    try await twoAccounts()
+    let deletes = deletes(mailbox: mailbox)
+
+    // When
+    deletes.wake()
+
+    // Then - nothing is dialled before the first gap
+    try #require(await gaps.waitForSleepers(1))
+    #expect(dialled.withLock { $0 }.isEmpty)
+    #expect(grants.deleted.isEmpty)
+
+    // When
+    gaps.advance(by: .seconds(30))
+
+    // Then - one account, and the other after a gap of its own
+    try #require(await gaps.waitForSleepers(1))
+    #expect(dialled.withLock { $0 } == [Self.thread])
+    #expect(grants.deleted == [Self.firstBlob])
+    #expect(otherGrants.deleted.isEmpty)
+    gaps.advance(by: .seconds(30))
+    try await passes(deletes, 1)
+    #expect(otherGrants.deleted == [Self.thirdBlob])
+  }
+
+  @Test("should give up the dial of a turn whose link did not come up, and ask nothing on it")
+  func deadLinkIsGivenUp() async throws {
+    // Given
+    up.withLock { $0 = false }
+    try await uploaded("a", 0, Self.firstBlob, "a.nyxb")
+    try await fetched(0)
+    let deletes = deletes(mailbox: false)
+
+    // When
+    deletes.wake()
+    try #require(await gaps.waitForSleepers(1))
+    gaps.advance(by: .seconds(30))
+    try await passes(deletes, 1)
+
+    // Then
+    #expect(dropped.withLock { $0 } == [Self.thread])
+    #expect(grants.deleted.isEmpty)
+  }
+
+  @Test("should ask the deletes of the account whose link authenticated, and of no other")
+  func authenticationAsksItsAccountAlone() async throws {
+    // Given - two accounts whose links are down
+    up.withLock { $0 = false }
+    try await twoAccounts()
+    let deletes = deletes(mailbox: false)
+    deletes.wake()
+    try #require(
+      await waitUntil {
+        self.gaps.advance(by: .seconds(30))
+        return deletes.passCount >= 1
+      })
+    #expect(grants.deleted.isEmpty)
+    #expect(otherGrants.deleted.isEmpty)
+
+    // When
+    connection.yield(Self.otherThread)
+    try await passes(deletes, 2)
+
+    // Then
+    #expect(otherGrants.deleted == [Self.thirdBlob])
+    #expect(grants.deleted.isEmpty)
+  }
+
+  @Test("should ask at once, in no turn, on a link that is up already")
+  func upLinkIsAskedAtOnce() async throws {
+    // Given - two whistle accounts, one with its link up
+    try await twoAccounts()
+    alreadyUp.withLock { $0 = [Self.thread] }
+    let deletes = deletes(mailbox: false)
+
+    // When
+    deletes.wake()
+
+    // Then - that one needs no gap and no dial, the other takes its turn
+    try #require(await waitUntil { self.grants.deleted == [Self.firstBlob] })
+    try #require(await gaps.waitForSleepers(1))
+    #expect(dialled.withLock { $0 }.isEmpty)
+    #expect(otherGrants.deleted.isEmpty)
+    gaps.advance(by: .seconds(30))
+    try await passes(deletes, 1)
+    #expect(dialled.withLock { $0 } == [Self.otherThread])
+  }
+
+  @Test("should ask one account while another's answer is still out, on each way in")
+  func noAskFollowsAnotherAnswer() async throws {
+    // Given - both links up, and an answer on the first that does not come
+    try await twoAccounts()
+    alreadyUp.withLock { $0 = [Self.thread, Self.otherThread] }
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+
+    // When - a pass over every account
+    let deletes = deletes()
+    deletes.wake()
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    gate.open()
+  }
+
+  @Test("should ask one account's authentication while another's answer is still out")
+  func authenticationsDoNotQueue() async throws {
+    // Given - woken with nothing marked, then both marked
+    let deletes = deletes()
+    deletes.wake()
+    try await passes(deletes, 1)
+    try await twoAccounts()
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+
+    // When
+    connection.yield(Self.thread)
+    #expect(await waitUntil { !self.grants.deleted.isEmpty })
+    connection.yield(Self.otherThread)
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    gate.open()
+  }
+
+  @Test("should ask a link that is up before it waits for another account's turn")
+  func upLinksGoBeforeTurns() async throws {
+    // Given - the first account takes a turn, the second is up
+    try await twoAccounts()
+    alreadyUp.withLock { $0 = [Self.otherThread] }
+    maximum.withLock { $0 = true }
+
+    // When - no gap has passed
+    let deletes = deletes()
+    deletes.wake()
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    #expect(grants.deleted.isEmpty)
+  }
+
+  @Test("should ask nothing more once the app has left, also on a link that was up")
+  func leavingDropsTheAsks() async throws {
+    // Given - two items of one chat, and the answer of the first still out
+    try await uploaded("a", 0, Self.firstBlob, "a.nyxb")
+    try await uploaded("b", 1, Self.secondBlob, "b.nyxb")
+    try await fetched(0)
+    try await fetched(1)
+    alreadyUp.withLock { $0 = [Self.thread] }
+    let visibility = DeletesVisibility()
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+    let deletes = deletes(visibility: visibility)
+    deletes.wake()
+    #expect(await waitUntil { !self.grants.deleted.isEmpty })
+
+    // When - away and back before the answer comes
+    visibility.background()
+    try await Task.sleep(for: .milliseconds(100))
+    visibility.foreground()
+    gate.open()
+    try await Task.sleep(for: .milliseconds(100))
+
+    // Then - the pass is given up, and both items are still owed
+    #expect(grants.deleted == [Self.firstBlob])
+    #expect(try await marker("b") == PeerDeleteState.pending.rawValue)
+  }
+
+  @Test("should drop a turn that waits when the app leaves, and dial nothing until it is back")
+  func leavingDropsTheTurn() async throws {
+    // Given - a turn that waits out its gap
+    try await uploaded("a", 0, Self.firstBlob, "a.nyxb")
+    try await fetched(0)
+    let visibility = DeletesVisibility()
+    let deletes = deletes(mailbox: false, visibility: visibility)
+    deletes.wake()
+    try #require(await gaps.waitForSleepers(1))
+
+    // When
+    visibility.background()
+    try await passes(deletes, 1)
+    gaps.advance(by: .seconds(120))
+
+    // Then
+    #expect(dialled.withLock { $0 }.isEmpty)
+    #expect(grants.deleted.isEmpty)
+
+    // When - the return, where the account's link comes up for a reason of its own
+    visibility.foreground()
+    connection.yield(Self.thread)
+
+    // Then - it is asked there, and nothing was dialled for it
+    try #require(await waitUntil { self.grants.deleted == [Self.firstBlob] })
+    #expect(dialled.withLock { $0 }.isEmpty)
+  }
+
+  @Test("should ask the account a fetch was reported to, and no other")
+  func reportAsksOneAccount() async throws {
+    // Given - two whistle accounts that owe a delete
+    try await twoAccounts()
+    let deletes = deletes(mailbox: false)
+
+    // When
+    deletes.fetched(messageId: Self.messageID)
+    try #require(await gaps.waitForSleepers(1))
+    gaps.advance(by: .seconds(30))
+    try await passes(deletes, 1)
+
+    // Then
+    #expect(dialled.withLock { $0 } == [Self.thread])
+    #expect(grants.deleted == [Self.firstBlob])
+    #expect(otherGrants.deleted.isEmpty)
   }
 
   // MARK: - Restarts and the session
@@ -367,7 +636,7 @@ final class WhistleBlobDeletesTests: Sendable {
 
     // When
     deletes.wake()
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 1)
 
     // Then
@@ -396,7 +665,7 @@ final class WhistleBlobDeletesTests: Sendable {
     try await fetched(0)
 
     // When - the next connection
-    connection.yield()
+    connection.yield(Self.thread)
     try await passes(deletes, 2)
 
     // Then
@@ -427,8 +696,9 @@ final class WhistleBlobDeletesTests: Sendable {
   func storageFailure() async throws {
     let failing = WhistleBlobDeletes(
       session: session, store: { throw TestFailure("database at /secret/path unavailable") },
-      lanes: { [lanes] in lanes }, connections: { AsyncStream { _ in } },
-      log: sink.log(.attachments))
+      lanes: { [lanes] in lanes }, connections: { AsyncStream { _ in } }, thread: { _ in nil },
+      isUp: { _ in false }, awaitUp: { _ in false }, giveUp: { _ in }, maximum: { false },
+      turns: ChatTurns(), log: sink.log(.attachments))
 
     failing.wake()
     try await passes(failing, 1)
@@ -439,5 +709,27 @@ final class WhistleBlobDeletesTests: Sendable {
       sink.messages == [
         "Blob deletes not run: storage failed", "Blob deletes not run: storage failed",
       ])
+  }
+}
+
+/// The app on screen until a test takes it away.
+private final class DeletesVisibility: Sendable {
+  let stops: AsyncStream<Void>
+  private let stopSink: AsyncStream<Void>.Continuation
+  private let visible = OSAllocatedUnfairLock(initialState: true)
+
+  init() {
+    (stops, stopSink) = AsyncStream.makeStream(of: Void.self)
+  }
+
+  func isVisible() -> Bool { visible.withLock { $0 } }
+
+  func foreground() {
+    visible.withLock { $0 = true }
+  }
+
+  func background() {
+    visible.withLock { $0 = false }
+    stopSink.yield()
   }
 }

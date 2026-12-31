@@ -185,7 +185,12 @@ public struct ForwardMessagesUseCase: Sendable {
     await spread(targets.map(\.id))
     for target in targets {
       guard let ourDid = try await groupRepository.sendingDid(in: target) else { continue }
-      Task { await forward(inOrder, comment: comment, into: target, as: ourDid) }
+      Task {
+        // To several chats, their attachments take turns where an account is held
+        await SendsInTurn.$active.withValue(targets.count > 1) {
+          await forward(inOrder, comment: comment, into: target, as: ourDid)
+        }
+      }
     }
     return ForwardResult(targets: targets.count, refusedTargets: targetIds.count - targets.count)
   }

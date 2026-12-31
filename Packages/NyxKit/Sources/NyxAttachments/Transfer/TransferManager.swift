@@ -275,6 +275,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     watchdog.restart()
     // A voice note of the note to self is encrypted already: it is kept at once, with no job
     if try await store().keepLocal(messageId) { return }
+    try await kickWhistle(messageId, for: Self.sendWork)
     try await reschedule()
   }
 
@@ -328,6 +329,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       arm()
       return .transfer
     }
+    try await kickWhistle(messageId, for: Self.sendWork)
     try await reschedule()
     return .transfer
   }
@@ -370,6 +372,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     await files.deleteFiles(replacement.leftoverFiles)
     failures.clear(messageId)
     if visible() {
+      try await kickWhistle(replacement.messageId, for: Self.sendWork)
       try await reschedule()
     } else {
       log.info("New message's transfer waits for the foreground")
@@ -411,7 +414,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     try whistleTransfers().cancelRunning(messageId: messageId)
     // A whistle thread's blob is deleted on the whistle account's own link, never the main socket
     let blobGrants: (any BlobGrants)?
-    if try await store().laneOf(messageId) == .whistle {
+    // Read while the message is there: it says which lane to hand the chat back to
+    let whistleLane = try await store().laneOf(messageId) == .whistle
+    if whistleLane {
       blobGrants = try await whistleLanes().laneOf(conversationId: message.conversationId)?.grants
     } else {
       blobGrants = try grants()
@@ -439,6 +444,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     failures.clear(messageId)
     watchdog.restart()
     // Another message may have waited behind the pass that stopped
+    if whistleLane {
+      try whistleTransfers().kick(conversationId: message.conversationId, for: .queued)
+    }
     try await reschedule()
     return true
   }
@@ -477,6 +485,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       attachmentId, from: Self.downloadableStates, to: .downloading)
     if !moved { return false }
     tapped.add(attachmentId)
+    if let item = try await downloads().item(attachmentId) {
+      try await kickWhistle(item.messageId, for: .tappedDownload)
+    }
     try await rescheduleDownloads()
     return true
   }
@@ -504,7 +515,11 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     tapped.remove(attachmentId)
     // The state only: never the item
     log.debug("Attachment download stopped by the user")
-    if wasTapped { try await rescheduleDownloads() }
+    // The other tapped items of the chat go on: the stop ended its pass
+    if wasTapped {
+      try await kickWhistle(item.messageId, for: .tappedDownload)
+      try await rescheduleDownloads()
+    }
     return true
   }
 
@@ -706,14 +721,29 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     }
   }
 
+  /// What a send is to the whistle lane: the person's own, unless it is one of an act on several
+  /// chats, a released message, or work another event caused.
+  private static var sendWork: WhistleWork {
+    let byHand = !SendsInTurn.active && !NoMailboxDial.active && MailboxReach.current == nil
+    return byHand ? .sentByHand : .queued
+  }
+
+  /// Tells the whistle lane of new work of `messageId`'s chat, when the message is that lane's. Its
+  /// items run in the foreground only, with no job and no scheduler call, and only the chat the
+  /// work is of is taken up: nothing else of the lane starts with it.
+  private func kickWhistle(_ messageId: String, for work: WhistleWork) async throws {
+    let store = try store()
+    guard try await store.laneOf(messageId) == .whistle,
+      let message = try await store.message(messageId)
+    else { return }
+    try whistleTransfers().kick(conversationId: message.conversationId, for: work)
+  }
+
   /// Hands the platform what the queue holds: the preparation when an item waits for it, and the
   /// upload. A pass of the same phase running in this process takes it instead of a new job. The
   /// note to self never uploads and needs no network: it gets a pass of its own,
   /// `scheduleLocal()`, and asks for no upload job.
   private func reschedule() async throws {
-    // A whistle thread's items run in the foreground only, on their own lane: no job, no scheduler
-    // call
-    try whistleTransfers().kick()
     guard let work = try await store().unfinished() else { return }
     let runner = try runner()
     // The note to self and a scheduled message are prepared on this device and need no network
@@ -728,7 +758,6 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
   /// Hands the platform the downloads the user tapped and that are not finished: to a download
   /// pass running in this process, or to a new download job.
   private func rescheduleDownloads() async throws {
-    try whistleTransfers().kick()
     let items = try await downloads().downloading().filter { tapped.contains($0.id) }
     if try items.isEmpty || runner().offerWork(.download) { return }
     var bytes: Int64 = 0

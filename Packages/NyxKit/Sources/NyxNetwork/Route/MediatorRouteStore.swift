@@ -57,6 +57,8 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     var resolved: Bool
     /// A level is stored, or was chosen in this process.
     var chosen: Bool
+    /// What is stored names no level this build knows, so the Maximum it reads as is a guess.
+    var guessed: Bool
     /// The last raising of the level could not be written, so it holds in memory but a restart
     /// would read the old one.
     var unwritten = false
@@ -101,7 +103,8 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     state = OSAllocatedUnfairLock(
       initialState: State(
         established: established, stored: established,
-        resolved: stored != nil, chosen: stored?.chosen ?? false))
+        resolved: stored != nil, chosen: stored?.chosen ?? false,
+        guessed: stored?.guessed ?? false))
   }
 
   /// The level in force now.
@@ -190,6 +193,24 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     level.value == .standard && state.withLock { $0.chosen }
   }
 
+  /// Writes again a raise that could not be written. Whether the level in force is the stored one.
+  public func storeRaise() -> Bool {
+    guard state.withLock({ $0.unwritten }) else { return true }
+    // Only a raise is left unwritten, and no level above Standard has a way back
+    guard write([Self.keyPrivacyLevel: level.value.rawValue, Self.keyReturnLevel: ""]) else {
+      return false
+    }
+    state.withLock { $0.unwritten = false }
+    return true
+  }
+
+  /// Whether `privacyLevel` was read or set: not while the Keychain has not handed it over, nor
+  /// while what it holds is a name this build does not know.
+  public var isLevelKnown: Bool {
+    resolve()
+    return state.withLock { $0.resolved && !$0.guessed }
+  }
+
   /// Whether the person, or a restored archive, has picked a level.
   public var isLevelChosen: Bool {
     resolve()
@@ -250,6 +271,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       state.withLock {
         $0.resolved = true
         $0.chosen = true
+        $0.guessed = false
       }
       publish(new)
     }
@@ -260,6 +282,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       state.withLock {
         $0.resolved = true
         $0.chosen = true
+        $0.guessed = false
         $0.unwritten = false
       }
       publish(new)
@@ -279,6 +302,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     state.withLock {
       $0.resolved = true
       $0.chosen = true
+      $0.guessed = false
       $0.unwritten = false
     }
     publish(new)
@@ -326,13 +350,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
 
   /// Writes the mark as it stands now, and a turning on that was not written.
   public func persistOnionEstablished() {
-    let (value, retry) = state.withLock { ($0.established, $0.unwritten) }
+    let value = state.withLock { $0.established }
     if write(Self.keyOnionEstablished, value) { state.withLock { $0.stored = value } }
     // A raise that was not written is tried again here, over a connection that works
-    // Only a raise is left unwritten, and no level above Standard has a way back
-    if retry, write([Self.keyPrivacyLevel: level.value.rawValue, Self.keyReturnLevel: ""]) {
-      state.withLock { $0.unwritten = false }
-    }
+    _ = storeRaise()
   }
 
   /// The phone was wiped: the next account has chosen no level yet and has never been accepted
@@ -341,7 +362,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   public func reset() {
     state.withLock {
       $0 = State(
-        established: false, stored: false, resolved: true, chosen: false)
+        established: false, stored: false, resolved: true, chosen: false, guessed: false)
     }
     publish(.maximum)
   }
@@ -359,6 +380,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       }
       state.resolved = true
       state.chosen = stored.chosen
+      state.guessed = stored.guessed
       return first
     }
     if first { publish(stored.level) }
@@ -402,17 +424,17 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// The stored level and whether one is stored, or nil when the Keychain does not hand it over.
   /// Nothing stored reads as an unchosen `.maximum`.
   private static func readLevel(_ preferences: any AutoDownloadPreferences, log: NyxLog)
-    -> (level: PrivacyLevel, chosen: Bool)?
+    -> (level: PrivacyLevel, chosen: Bool, guessed: Bool)?
   {
     do {
       guard let stored = try preferences.getString(keyPrivacyLevel) else {
-        return (.maximum, false)
+        return (.maximum, false, false)
       }
       guard let level = PrivacyLevel(rawValue: stored) else {
         log.warning("The privacy level is not one this build knows - Tor and mailboxes stay on")
-        return (.maximum, true)
+        return (.maximum, true, true)
       }
-      return (level, true)
+      return (level, true, false)
     } catch {
       log.warning("The privacy level cannot be read (\(errorTypeName(error)))")
       return nil
