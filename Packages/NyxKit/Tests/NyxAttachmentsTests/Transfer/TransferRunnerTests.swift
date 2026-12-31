@@ -269,6 +269,34 @@ final class TransferRunnerTests: Sendable {
     #expect(dispatch.dispatched == ["message-3", Self.messageID, Self.secondMessageID])
   }
 
+  @Test("should read a pick behind a ready message that finds no connection")
+  func readsWithoutConnection() async throws {
+    // Given - the older message waits to be read, the newer is ready and finds no socket
+    sources.add(Self.source, [UInt8](repeating: 3, count: 5_000))
+    try await db.attachments.insertAttachments([
+      testItem(Self.itemID, Self.messageID, .preparing, size: 5_000, sourceUri: Self.source)
+    ])
+    try await db.messages.insertMessage(testMessage("message-3", timestamp: 3_000))
+    try ciphertextFile(
+      attachmentsDir, "third.nyxb", try NyxBlob.ciphertextSize(paddedSize: Self.padded))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "item-3", "message-3", .encrypted, paddedSize: Self.padded, localFile: "third.nyxb",
+        blobKey: Data(count: 32), digest: Data(count: 32))
+    ])
+    grants.grant()
+    uploads.answerPut(.complete)
+    webSocket.connected = false
+
+    // When
+    let result = try await runner().run([.prepare, .upload])
+
+    // Then - the pick is read, and only the older message's upload is left for the connection
+    #expect(result == .waitForConnection)
+    #expect(try await itemState() == TransferState.encrypted.rawValue)
+    #expect(dispatch.dispatched.isEmpty)
+  }
+
   @Test("should leave an item to prepare alone in a pass that only uploads")
   func leavesPreparingToPreparation() async throws {
     // Given

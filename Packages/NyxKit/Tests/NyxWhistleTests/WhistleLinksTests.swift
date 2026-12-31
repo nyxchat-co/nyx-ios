@@ -103,6 +103,22 @@ struct WhistleLinksTests {
     #expect(await waitUntil { rig.tor.calls.contains("start") })
   }
 
+  @Test("a dial given up while Tor is down is not made once Tor returns")
+  func givenUpDialIsNotMade() async throws {
+    let rig = Self(torStatus: .off)
+    let states = rig.record(Self.conversation)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    #expect(await waitUntil { states.values.contains { Self.isWaiting($0) } })
+
+    rig.links.giveUp(Self.did)
+    try await Task.sleep(for: .milliseconds(100))
+    rig.tor.set(.ready)
+
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(rig.sockets.opened.isEmpty)
+  }
+
   @Test("once Tor is ready the waiting link dials its own whistle DID and authenticates")
   func dialsWhenTorBecomesReady() async throws {
     let rig = Self(torStatus: .off)

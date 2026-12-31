@@ -101,6 +101,8 @@ public final class ItemPreparer: Sendable {
   private let transcoder: any VideoTranscoder
   private let session: any SessionUsableCheck
   private let mediaQuality: any MediaQualityRepository
+  private let maximum: @Sendable () -> Bool
+  private let drawClass: @Sendable (Int) -> Int
   private let log = NyxLog(.attachments)
 
   /// One preparation at a time reads a picked source, whichever lane or job asks for it.
@@ -115,7 +117,9 @@ public final class ItemPreparer: Sendable {
     thumbnailer: Thumbnailer = Thumbnailer(),
     transcoder: any VideoTranscoder,
     session: any SessionUsableCheck,
-    mediaQuality: any MediaQualityRepository
+    mediaQuality: any MediaQualityRepository,
+    maximum: @escaping @Sendable () -> Bool = { false },
+    drawClass: @escaping @Sendable (Int) -> Int = { Int.random(in: 0..<$0) }
   ) {
     self.store = store
     self.sources = sources
@@ -126,6 +130,8 @@ public final class ItemPreparer: Sendable {
     self.transcoder = transcoder
     self.session = session
     self.mediaQuality = mediaQuality
+    self.maximum = maximum
+    self.drawClass = drawClass
   }
 
   /// Prepares `item`, a `PREPARING` row.
@@ -223,6 +229,33 @@ public final class ItemPreparer: Sendable {
     return outcome
   }
 
+  /// Whether `item` is a copy of a file that may go to other chats too: a copy this device made of
+  /// a prepared file (a forward, another chat of a share, a message sent again), or a pick that
+  /// other chats' items wait for. A whistle thread's item is left at its own class, which the
+  /// organisation's limit is read against.
+  private func isOneOfSeveral(_ item: AttachmentRecord, copy: Bool) async throws -> Bool {
+    if try await store.conversationTypeOf(item.messageId) == .whistle { return false }
+    if copy { return true }
+    return try await !store.sameSource(as: item).isEmpty
+  }
+
+  /// `own` and the two classes above it: a copy's padded size is drawn from these, so that the
+  /// copies of one file do not all have one size on the mediator. None is past the largest object,
+  /// and an image small enough for a receiver to fetch by itself stays that small.
+  static func classes(from own: Int64, image: Bool) throws -> [Int64] {
+    let limit =
+      image && own <= AutoDownloadSettings.directImageMaxBytes
+      ? AutoDownloadSettings.directImageMaxBytes : NyxBlob.maxPaddedSize
+    var classes = [own]
+    var largest = own
+    while classes.count < 3, largest < limit {
+      largest = try BlobBuckets.pad(largest + 1)
+      if largest > limit { break }
+      classes.append(largest)
+    }
+    return classes
+  }
+
   /// Streams `source` into `file` as one object under a fresh key and stores the row `ENCRYPTED`,
   /// with `preview` when there is one; each read first checks `pass`.
   private func encrypt(
@@ -230,8 +263,14 @@ public final class ItemPreparer: Sendable {
     preview: AttachmentPreviewRecord? = nil
   ) async throws -> PrepareOutcome {
     let size = try source.size(pass)
-    let paddedSize = try BlobBuckets.pad(size)
+    var paddedSize = try BlobBuckets.pad(size)
     if paddedSize > NyxBlob.maxPaddedSize { return .failed(.tooLarge) }
+    if maximum(), try await isOneOfSeveral(item, copy: source.pickedUri == nil) {
+      let classes = try Self.classes(
+        from: paddedSize,
+        image: KotlinText.equals(item.kind, AttachmentKind.image.rawValue))
+      paddedSize = classes[drawClass(classes.count)]
+    }
 
     try FileManager.default.createDirectory(
       at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

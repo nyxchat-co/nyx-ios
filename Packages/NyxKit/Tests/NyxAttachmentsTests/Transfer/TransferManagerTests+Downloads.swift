@@ -63,11 +63,12 @@ extension TransferManagerTests {
     // When
     let handed = try await manager().download(attachmentId: Self.receivedItem)
 
-    // Then - the item is downloading and the whistle lane woken; no platform job, no main grant
+    // Then - the item is downloading and the chat's lane told of a tap; no platform job, no
+    // main grant
     #expect(handed)
     #expect(try await state(Self.receivedItem) == TransferState.downloading.rawValue)
     #expect(tapped.contains(Self.receivedItem))
-    #expect(whistleTransfers.kicks >= 1)
+    #expect(whistleTransfers.kicked == ["whistle-1:tappedDownload"])
     #expect(scheduler.downloadsScheduled == [])
     #expect(scheduler.scheduled == [])
     #expect(grants.downloadRequests.isEmpty)

@@ -60,6 +60,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   private let clock: any Clock<Duration>
   private let wallClock: any NyxClock
   private let randomUnit: @Sendable () -> Double
+
+  /// Where the links that waited for Tor together take their gaps.
+  private let spreadLine: SpreadLine
   private let maximum: @Sendable () -> Bool
   private let log: NyxLog
 
@@ -142,6 +145,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     self.clock = clock
     self.wallClock = wallClock
     self.randomUnit = randomUnit
+    self.spreadLine = SpreadLine(clock: clock)
     self.log = log
     self.maximum = maximum
   }
@@ -335,7 +339,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
         restoreCount: { [registry] in try? await registry().restoreCount(of: mailboxDid) },
         onFrame: { [weak self] in self?.activity()?.frame(mailboxDid) },
         onQuiet: { [quieted] in quieted.send(QuietMailbox(did: mailboxDid, since: $0)) },
-        spreads: maximum, randomUnit: randomUnit, log: log)
+        spreads: maximum, spreadLine: spreadLine, randomUnit: randomUnit, log: log)
       state.links[mailboxDid] = link
       return (link, true)
     }

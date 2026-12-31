@@ -163,6 +163,7 @@ final class WhistleLink: Sendable {
   private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
   /// Whether a mailbox link takes a gap of its own after waiting for Tor: at Maximum only.
   private let spreads: @Sendable () -> Bool
+  private let spreadLine: SpreadLine
   private let randomUnit: @Sendable () -> Double
   private let log: NyxLog
 
@@ -211,6 +212,7 @@ final class WhistleLink: Sendable {
     onFrame: @escaping @Sendable () -> Void = {},
     onQuiet: @escaping @Sendable (_ authenticatedAt: Int64) -> Void = { _ in },
     spreads: @escaping @Sendable () -> Bool = { false },
+    spreadLine: SpreadLine? = nil,
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog = NyxLog(.whistles)
   ) {
@@ -232,6 +234,7 @@ final class WhistleLink: Sendable {
     self.onFrame = onFrame
     self.onQuiet = onQuiet
     self.spreads = spreads
+    self.spreadLine = spreadLine ?? SpreadLine(clock: clock)
     self.randomUnit = randomUnit
     self.log = log
   }
@@ -640,14 +643,16 @@ final class WhistleLink: Sendable {
   }
 
   /// At Maximum, mailbox links that waited for Tor together do not dial together: each takes a gap
-  /// of its own, unless its chat is on screen or a call holds it.
+  /// of its own, after those of the links ahead of it, unless its chat is on screen or a call holds
+  /// it.
   private func spreadAfterTor() async {
     guard hasReason, !isDraining, !isHeld, torStatus() == .ready else { return }
     let gap = AppConstants.Mailbox.catchUpGap(
       raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000
         * Foundation.log(1 - randomUnit()))
+    let turn = spreadLine.wait(gap)
     await withTaskGroup(of: Void.self) { group in
-      group.addTask { [clock] in try? await clock.sleep(for: gap) }
+      group.addTask { for await _ in turn {} }
       group.addTask { [weak self, bell] in
         while let self, !self.isHeld, !self.isDraining, !Task.isCancelled { await bell.wait() }
       }
@@ -1000,4 +1005,29 @@ final class WhistleLink: Sendable {
   private static let busyPoll: Duration = .seconds(1)
   private static let flushEnd: Duration = .seconds(1)
   private static let writesEnd: Duration = .seconds(1)
+}
+
+/// One line for the links that waited for Tor together: the gap of each begins when the one before
+/// it has ended, so no two are drawn to the same moment.
+final class SpreadLine: Sendable {
+  private let clock: any Clock<Duration>
+  private let last = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+  init(clock: any Clock<Duration>) {
+    self.clock = clock
+  }
+
+  /// A stream that ends once every wait asked for before and then `gap` have passed.
+  func wait(_ gap: Duration) -> AsyncStream<Void> {
+    let (turn, done) = AsyncStream<Void>.makeStream()
+    last.withLock { last in
+      let before = last
+      last = Task.detached { [clock] in
+        await before?.value
+        _ = try? await clock.sleep(for: gap)
+        done.finish()
+      }
+    }
+    return turn
+  }
 }

@@ -44,6 +44,15 @@ struct SendDueScheduledMessagesUseCaseTests {
     #expect(scheduled.claims.map(\.at) == [10_000, 10_001, 10_002])
   }
 
+  @Test("sends what came due as work nobody asked for in its chat, which takes its turn")
+  func claimsInTurn() async throws {
+    scheduled.rows = [waiting("first", at: 1_000, conversationId: "one")]
+
+    _ = try await useCase()
+
+    #expect(scheduled.claimsInTurn == [true])
+  }
+
   @Test("tells of the chats that came due together before it sends any, each once")
   func spreadsSeveralChats() async throws {
     scheduled.rows = [

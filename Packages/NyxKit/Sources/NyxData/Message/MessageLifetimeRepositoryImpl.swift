@@ -217,7 +217,7 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       _ = try await attachmentStore.deleteForMessage(messageId)
       _ = try await messageStore.clearViewOnceContent(messageId)
       // Looked at once: its copy does not wait for another device
-      try await messageStore.purgeQueuedCopies(messageIds: [messageId])
+      try await messageStore.purgeQueuedCopy(ofViewOnce: messageId)
       return names
     }
     // The rows are gone: the files go whatever happens to the caller

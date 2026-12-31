@@ -413,10 +413,21 @@ extension MessageRepositoryImpl {
   /// conversation refuses the send and the row stays as it is.
   ///
   /// Every send but the user's Retry (`byUser`) carries the time the message was written
-  /// (`writtenEarlier`).
+  /// (`writtenEarlier`), and its attachments take their turn where the chat's account is held
+  /// (`SendsInTurn`).
   func resend(
     _ messageId: String, claimFrom: [String], skipIfHeld: Bool = false, byUser: Bool = false,
     release: (() -> Void)? = nil
+  ) async throws -> Message? {
+    try await SendsInTurn.$active.withValue(SendsInTurn.active || !byUser) {
+      try await resendNow(
+        messageId, claimFrom: claimFrom, skipIfHeld: skipIfHeld, byUser: byUser, release: release)
+    }
+  }
+
+  private func resendNow(
+    _ messageId: String, claimFrom: [String], skipIfHeld: Bool, byUser: Bool,
+    release: (() -> Void)?
   ) async throws -> Message? {
     guard let existing = try await messageStore.getMessageById(messageId) else { return nil }
     // A deleted message has no content left to send: its peers are told to remove it instead

@@ -307,7 +307,7 @@ public final class SessionContainer: Sendable {
     single {
       MailboxSyncRoutes(
         anonymity: app.maximumAnonymity, store: deviceStore, roots: ownRoots,
-        wire: app.accountLinks)
+        wire: app.accountLinks, whistles: app.whistleLinks)
     }
   }
   /// Told the chats of one act on several before it writes any (`MailboxLinks.spread`).
@@ -540,7 +540,8 @@ public final class SessionContainer: Sendable {
       ItemPreparer(
         store: transferStore, sources: app.attachmentSources, files: app.attachmentFileStore,
         transcoder: app.videoTranscoder, session: app.appLockObserver,
-        mediaQuality: app.mediaQualityRepository)
+        mediaQuality: app.mediaQualityRepository,
+        maximum: { [anonymity = app.maximumAnonymity] in anonymity.isOn })
     }
   }
   var itemUploader: ItemUploader {

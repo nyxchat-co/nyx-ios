@@ -593,7 +593,9 @@ final class IncomingAttachmentRepositoryImplTests: Sendable {
     return {
       WhistleBlobDeletes(
         session: FakeSessionUsable(), store: { store }, lanes: { lanes },
-        connections: { AsyncStream { $0.finish() } }, log: log)
+        connections: { AsyncStream { $0.finish() } }, thread: { _ in nil },
+        awaitUp: { _ in false }, giveUp: { _ in }, maximum: { false }, turns: ChatTurns(),
+        log: log)
     }
   }
 

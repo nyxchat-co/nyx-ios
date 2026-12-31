@@ -50,6 +50,13 @@ public final class AccountLinks: WhistleWire, WhistleSession, WhistleControl, Se
     whistles.wake(whistleDid)
   }
 
+  /// Drops what asks for the link of `did` to be dialled, after a dial that did not come up: what
+  /// it owes stays queued for a later dial. A mailbox's below Maximum goes on waiting.
+  public func giveUp(_ did: String) {
+    mailboxes.giveUp(did)
+    whistles.giveUp(did)
+  }
+
   public func send(whistleDid: String, to: String, envelope: String, openNavia: Bool)
     async throws -> AckResult
   {

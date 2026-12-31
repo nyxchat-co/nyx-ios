@@ -43,12 +43,25 @@ struct NoWhistleBlobLanes: WhistleBlobLanes {
   func laneOf(conversationId: String) async -> BlobLane? { nil }
 }
 
-/// What the transfer manager asks of the whistle lane's transfers: a pass over its queue, the stop
-/// of one message's, and the stop of all.
+/// Why a chat of the whistle lane has work, which says when it may reach the network.
+public enum WhistleWork: Sendable {
+  /// The person sent something in this chat: it goes as soon as the chat's link is up.
+  case sentByHand
+
+  /// The person tapped a download in this chat: it starts as soon as the chat's link is up.
+  case tappedDownload
+
+  /// Work that nothing in this chat asked for just now, such as a released message, a copy of a
+  /// share to several chats or a cancel: a chat whose account is held waits its turn.
+  case queued
+}
+
+/// What the transfer manager asks of the whistle lane's transfers: a pass over one chat's queue,
+/// the stop of one message's, and the stop of all.
 public protocol WhistleTransferDriver: Sendable {
-  /// Work for the whistle lane arrived: a pass runs over its queue now if the app is in the
+  /// Work of the whistle lane arrived in `conversationId`: it runs if the app is in the
   /// foreground, and at the next foregrounding if not.
-  func kick()
+  func kick(conversationId: String, for work: WhistleWork)
 
   /// Stops the pass working on `messageId`, or the pass in flight when it is nil.
   func cancelRunning(messageId: String?)
@@ -72,6 +85,10 @@ public protocol WhistleLanePasses: Sendable {
   /// The conversations that have work for a pass.
   func conversationsWithWork() async throws -> Set<String>
 
+  /// Whether a pass over `conversationId` would reach the network now: an item to upload, a
+  /// descriptor to send or a tapped download. Preparation alone reaches nothing.
+  func needsNetwork(conversationId: String) async throws -> Bool
+
   /// Stops the pass working on `messageId`, or the passes in flight when it is nil.
   func cancelRunning(messageId: String?)
 }
@@ -80,7 +97,7 @@ extension TransferRunner: WhistleLanePasses {}
 
 /// No whistle lane: the transfer layer of a test that has no whistles.
 struct NoWhistleTransfers: WhistleTransferDriver {
-  func kick() {}
+  func kick(conversationId: String, for work: WhistleWork) {}
   func cancelRunning(messageId: String?) {}
   func stop() {}
   func resume() {}

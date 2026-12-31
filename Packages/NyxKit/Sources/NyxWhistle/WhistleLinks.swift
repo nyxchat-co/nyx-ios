@@ -338,6 +338,12 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
     linkFor(whistleDid).wake()
   }
 
+  /// Drops what asks for the link of `whistleDid` to be dialled: what it owes stays queued for a
+  /// later dial.
+  public func giveUp(_ whistleDid: String) {
+    state.withLock { $0.links[whistleDid] }?.giveUp()
+  }
+
   public func awaitUp(_ whistleDid: String, timeout: Duration) async -> Bool {
     if isUp(whistleDid) { return true }
     guard state.withLock({ $0.sessionOpen }) else { return false }

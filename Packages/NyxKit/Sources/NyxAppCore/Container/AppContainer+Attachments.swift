@@ -86,17 +86,34 @@ extension AppContainer {
     single {
       WhistleBlobDeletes(
         session: appLockObserver, store: { [unowned self] in try session().transferStore },
-        lanes: { [unowned self] in whistleBlobLanes }, control: accountLinks)
+        lanes: { [unowned self] in whistleBlobLanes }, control: accountLinks,
+        threads: whistleThreads,
+        awaitUp: { [links = accountLinks] did in
+          await links.awaitUp(did, timeout: WhistleTransfers.linkWait)
+        },
+        giveUp: { [links = accountLinks, tor = torController] did in
+          // Links left dialling through an outage would all come up as Tor returns
+          if tor.status != .ready { links.giveUp(did) }
+        },
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn }, turns: whistleTurns)
     }
   }
+  /// The chats whose account has a link of its own, as the whistle lane and its deletes read them.
+  var whistleThreads: WhistleThreadsImpl {
+    single {
+      WhistleThreadsImpl(
+        conversationStore: { [unowned self] in try session().conversationStore },
+        mailboxStore: { [unowned self] in try session().mailboxStore })
+    }
+  }
+  /// The one line of turns of the whistle lane's transfers and blob deletes.
+  var whistleTurns: ChatTurns { single { ChatTurns() } }
   /// The blob lanes of the whistle threads: the grants on each account's own link, the bytes
   /// through Tor to the mediator's onion relay.
   var whistleBlobLanes: TorWhistleBlobLanes {
     single {
       TorWhistleBlobLanes(
-        threads: WhistleThreadsImpl(
-          conversationStore: { [unowned self] in try session().conversationStore },
-          mailboxStore: { [unowned self] in try session().mailboxStore }),
+        threads: whistleThreads,
         control: accountLinks, torHttp: torHttp, onionHosts: platform.onionHosts,
         foreground: { [visibility = platform.visibility] in visibility.isVisible() })
     }
@@ -121,7 +138,14 @@ extension AppContainer {
     single {
       WhistleTransfers(
         runner: { [unowned self] in whistleTransferRunner }, session: appLockObserver,
-        visibility: whistleVisibility, control: accountLinks, tor: torController)
+        visibility: whistleVisibility, control: accountLinks,
+        awaitUp: { [links = accountLinks] did in
+          await links.awaitUp(did, timeout: WhistleTransfers.linkWait)
+        },
+        giveUp: { [links = accountLinks] in links.giveUp($0) }, threads: whistleThreads,
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn },
+        mainSending: { [unowned self] in await transferRunner.hasUnsent() },
+        turns: whistleTurns, tor: torController)
     }
   }
   var autoDownloads: AutoDownloads {
