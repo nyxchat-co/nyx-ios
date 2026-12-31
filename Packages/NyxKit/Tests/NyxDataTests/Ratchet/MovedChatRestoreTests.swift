@@ -31,6 +31,8 @@ struct MovedChatRestoreTests {
   private let pipeline: InboundPipelineFixture
   /// For each time the backup was marked as out of date, whether that was inside a transaction.
   private let backupMarks = OSAllocatedUnfairLock(initialState: [Bool]())
+  /// The DIDs of ours that were to be advertised again after a move back.
+  private let advertised = OSAllocatedUnfairLock(initialState: [String]())
   /// Alice's phone; each account in it has keys of its own.
   private let alice: RatchetPeer
 
@@ -99,6 +101,7 @@ struct MovedChatRestoreTests {
       service: { service }, messages: { FakeMessageRepository() }, directory: directory,
       initSender: { RatchetSessionsImplTests.StubHelloSender() },
       control: { FakeControlOutboxRepository() },
+      movedBack: { [advertised] ours in advertised.withLock { $0.append(ours) } },
       backupOutdated: { [backupMarks] in
         backupMarks.withLock { $0.append(TransactionSession.current != nil) }
       }, clock: clock)
@@ -192,6 +195,10 @@ struct MovedChatRestoreTests {
         id: "i-1", groupId: "g-1", inviterGroupDid: "did:group:alice",
         inviterPairwiseDid: Self.moved, inviterName: "Alice", nonce: "n-1", receivedAt: 1,
         status: "ACCEPTED"))
+    try await storage.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.moved, deviceDid: "did:peer:2.EzAliceLaptop", ik: Data([1]),
+        thisDevice: false, retiredAt: nil, ownerDeviceId: nil, provisional: false))
 
     #expect(try await initFrom() == .acceptedFormerDid)
 
@@ -209,7 +216,11 @@ struct MovedChatRestoreTests {
     let messages = try await storage.database.read { db in try MessageRecord.fetchAll(db) }
     #expect(messages.first { $0.id == "m-1" }?.senderId == Self.former)
     #expect(
-      messages.contains { $0.content == SystemLineCodec.restoredContent(did: Self.former) })
+      messages.filter { $0.content == SystemLineCodec.restoredContent(did: Self.former) }
+        .map(\.conversationId) == ["c-alice"])
+    #expect(
+      try await storage.deviceStore.linkedDevices(of: Self.former).map(\.deviceDid)
+        == ["did:peer:2.EzAliceLaptop"])
 
     // The DID it had meanwhile is a stranger's now
     clock.advance(by: .seconds(3_600))
@@ -259,6 +270,53 @@ struct MovedChatRestoreTests {
     #expect(try await contact() == participant(Self.former, "Alice", isCurrentUser: false))
     // The mark is made with the move back, so a crash cannot lose it
     #expect(backupMarks.withLock { $0 } == [true])
+    #expect(advertised.withLock { $0 } == [Self.bob])
+  }
+
+  @Test(
+    "the former DID is not taken back once another chat or a group member holds it",
+    arguments: ["chat", "former DID of a chat", "group member"])
+  func heldElsewhere(holder: String) async throws {
+    try await move(by: alice)
+    let before = try await contact()
+    switch holder {
+    case "group member":
+      _ = try await storage.groupMembers.insertMember(
+        GroupMemberRecord(
+          groupId: "g-1", groupDid: Self.former, displayName: "Mallory", addedAt: 0))
+    default:
+      var mallory = participant(Self.former, "Mallory", isCurrentUser: false)
+      if holder != "chat" {
+        mallory.userId = "did:peer:2.EzMallory"
+        mallory.formerDid = Self.former
+      }
+      try await storage.insert(
+        conversationRecord(
+          id: "c-mallory",
+          participants: [participant(Self.elsewhere, "", isCurrentUser: true), mallory]))
+    }
+
+    #expect(try await initFrom() == .refusedUnknownPeer)
+
+    #expect(try await contact() == before)
+    #expect(try await sessions(with: Self.moved) == 1)
+    #expect(try await sessions(with: Self.former) == 0)
+  }
+
+  @Test("a row left under the former DID neither stops the chat going back nor owes it history")
+  func leftoverRow() async throws {
+    try await move(by: alice)
+    // A send that held the former DID while the chat moved
+    try await storage.ratchet.putPeer(
+      RatchetPeerRecord(
+        ourDid: Self.bob, peerDid: Self.former, peerIk: nil, lastInitTime: 0,
+        initSentAt: clock.currentTimeMillis, resendOwed: true))
+
+    #expect(try await initFrom() == .acceptedFormerDid)
+
+    #expect(try await contact()?.userId == Self.former)
+    let owed = try #require(try await service.owedOf(ourDid: Self.bob, peerDid: Self.former))
+    #expect(owed.hello && !owed.resend)
   }
 
   @Test(

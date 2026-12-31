@@ -683,6 +683,7 @@ struct RatchetServiceTests {
     let (alice, bob) = try await started()
     let day: Int64 = 24 * 60 * 60 * 1_000
     _ = try await bob.receive(try await alice.seal("m-1", to: bob), from: alice)
+    bob.directory.know(bob.did, alice.did)
 
     clock.advance(by: .seconds(28 * 24 * 60 * 60))
     _ = try await bob.receive(try await alice.seal("m-2", to: bob), from: alice)

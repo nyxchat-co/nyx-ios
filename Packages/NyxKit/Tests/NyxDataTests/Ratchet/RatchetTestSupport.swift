@@ -60,6 +60,8 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
 
   func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer? { nil }
 
+  func isTaken(_ did: String, besides conversationId: String) async throws -> Bool { false }
+
   func moveBack(_ moved: MovedPeer, to formerDid: String) async throws {}
 
   func movedAfterInit(formerDid: String, at: Int64) async throws {}

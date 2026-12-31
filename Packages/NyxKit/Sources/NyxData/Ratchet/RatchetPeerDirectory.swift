@@ -35,6 +35,10 @@ public protocol RatchetPeerDirectory: Sendable {
   /// nil.
   func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer?
 
+  /// Whether something other than the conversation `conversationId` holds `did`: another chat, as a
+  /// participant or a former DID, or a group member.
+  func isTaken(_ did: String, besides conversationId: String) async throws -> Bool
+
   /// The contact of `moved` is at `formerDid` again: its messages, its devices and the participant
   /// follow, and the former DID is forgotten.
   func moveBack(_ moved: MovedPeer, to formerDid: String) async throws
@@ -199,6 +203,16 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
       return MovedPeer(conversationId: record.id, peerDid: peer.userId, until: until)
     }
     return nil
+  }
+
+  public func isTaken(_ did: String, besides conversationId: String) async throws -> Bool {
+    let chats = try await conversationStore.findAnyConversationCandidates(did)
+    if chats.contains(where: {
+      $0.id != conversationId && ConversationMapper.claimsDid($0, did)
+    }) {
+      return true
+    }
+    return try await !groupMemberStore.findAllRowsByGroupDid(did).isEmpty
   }
 
   public func moveBack(_ moved: MovedPeer, to formerDid: String) async throws {
