@@ -254,6 +254,7 @@ extension AppContainer {
         await torController.wipe()
         await noteReminderScheduler.cancelAll()
         await closeSessionStores()
+        if isSessionOpened { await session().rootRequests.forgetAll() }
       },
       directories: { [unowned self] in wipedDirectories },
       leftovers: { [unowned self] in wipedLeftovers },

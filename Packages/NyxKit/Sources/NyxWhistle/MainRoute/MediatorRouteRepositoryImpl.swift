@@ -16,6 +16,10 @@ public final class MediatorRouteRepositoryImpl: MediatorRouteRepository {
 
   public var isTorForAll: Bool { store.isTor }
 
+  public var isLevelKnown: Bool { store.isLevelKnown }
+
+  public func storeRaise() -> Bool { store.storeRaise() }
+
   public var isAvailable: Bool { controller.isAvailable }
 
   public var isLevelChosen: Bool { store.isLevelChosen }

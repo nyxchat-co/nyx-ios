@@ -29,6 +29,16 @@ struct LinkRulesTests {
   }
 
   @Test(
+    "a link code's middle level is read under either app's name",
+    arguments: [("tor", PrivacyLevel.tor), ("medium", .tor), ("TOR", nil)])
+  func eitherName(name: String, level: PrivacyLevel?) {
+    let text = LinkCodec.encode(Self.code(level: .tor))
+      .replacingOccurrences(of: "\"medium\"", with: "\"\(name)\"")
+
+    #expect(LinkCodec.parse(text)?.level == level)
+  }
+
+  @Test(
     "the first broken rule names the refusal",
     arguments: [
       (false, true, PrivacyLevel.standard, PrivacyLevel.standard, 0, LinkRefusal.notMain),

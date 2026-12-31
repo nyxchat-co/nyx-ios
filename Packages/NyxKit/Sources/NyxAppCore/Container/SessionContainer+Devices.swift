@@ -270,7 +270,7 @@ extension SessionContainer {
       AccountLevelCatchUp(
         devices: deviceStore,
         level: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
-        takeOver: { [unowned app] in _ = await app.setPrivacyLevel.takeOver($0) },
+        takeOver: { [unowned app] in await app.setPrivacyLevel.takeOver($0) },
         tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() })
     }
   }

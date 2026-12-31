@@ -200,10 +200,88 @@ struct SetPrivacyLevelUseCaseTests {
   }
 }
 
+/// What a linked device's raise, kept by the main device, has to live with.
+struct KeptRaiseUseCaseTests {
+  private let registration = FakePushRegistrationRepository()
+
+  private func useCase(_ routes: FakeMediatorRouteRepository, _ sync: LevelSyncLog)
+    -> SetPrivacyLevelUseCase
+  {
+    let useCase = SetPrivacyLevelUseCase(routes: routes, push: registration)
+    useCase.setSyncRecorder(sync)
+    return useCase
+  }
+
+  @Test(
+    "a level picked on the main device lets a kept raise go before the level moves",
+    arguments: [(PrivacyLevel.maximum, PrivacyLevel.standard), (.standard, .maximum)])
+  func dropsBeforeItMoves(from: PrivacyLevel, to: PrivacyLevel) async {
+    let routes = FakeMediatorRouteRepository(level: from)
+    let sync = LevelSyncLog()
+    let useCase = useCase(routes, sync)
+    let seenBeforeTheMove = OSAllocatedUnfairLock(initialState: 0)
+    routes.holdBeforeLevelMoves { seenBeforeTheMove.withLock { $0 = sync.picks } }
+
+    #expect(await useCase(to) == .applied)
+
+    #expect(seenBeforeTheMove.withLock { $0 } == 1)
+  }
+
+  @Test("a linked device's lowering drops nothing")
+  func linkedLoweringDropsNothing() async {
+    let sync = LevelSyncLog()
+    let onLinked = useCase(FakeMediatorRouteRepository(level: .maximum), sync)
+    onLinked.setRole { .linked(mainLevel: .standard) }
+
+    #expect(await onLinked(.standard) == .applied)
+
+    #expect(sync.picks == 0)
+  }
+
+  @Test("a takeover of a level that is only a guess, or not written, is not applied")
+  func takeOverNotStored() async {
+    let guessed = FakeMediatorRouteRepository(level: .maximum)
+    guessed.levelUnread()
+    let unwritten = FakeMediatorRouteRepository(level: .standard)
+    unwritten.raiseUnstored(true)
+    let onUnwritten = useCase(unwritten, LevelSyncLog())
+
+    #expect(await useCase(guessed, LevelSyncLog()).takeOver(.tor) == .notSaved)
+    #expect(await onUnwritten.takeOver(.tor) == .notSaved)
+    // Again, with the level in force already
+    #expect(await onUnwritten.takeOver(.tor) == .notSaved)
+    unwritten.raiseUnstored(false)
+    #expect(await onUnwritten.takeOver(.tor) == .applied)
+  }
+}
+
+/// A level nobody could read is nobody's choice, so no linked device is told it.
+struct UnreadLevelTellTests {
+  @Test("a level that could not be read is told to nobody")
+  func unreadToldToNobody() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let useCase = SetPrivacyLevelUseCase(routes: routes, push: FakePushRegistrationRepository())
+    let sync = LevelSyncLog()
+    useCase.setSyncRecorder(sync)
+    routes.levelUnread()
+
+    await useCase.tellInForce()
+
+    #expect(sync.levels.isEmpty)
+  }
+}
+
 /// A `SyncRecording` that keeps the levels it was told.
 private final class LevelSyncLog: SyncRecording {
   private let told = OSAllocatedUnfairLock(initialState: [String]())
   var levels: [String] { told.withLock { $0 } }
+
+  private let picked = OSAllocatedUnfairLock(initialState: 0)
+  var picks: Int { picked.withLock { $0 } }
+
+  func levelPicked() async {
+    picked.withLock { $0 += 1 }
+  }
 
   func settingsChanged(name: String?, level: String?) async {
     if let level { told.withLock { $0.append(level) } }
