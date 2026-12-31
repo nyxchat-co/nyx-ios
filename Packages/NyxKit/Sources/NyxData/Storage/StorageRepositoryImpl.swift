@@ -208,7 +208,7 @@ public final class StorageRepositoryImpl: StorageRepository {
       names += try await messageStore.getClearableItems(conversationId, now: now).flatMap(
         TransferStore.filesOf)
       gone = try await messageStore.clearableMessages(conversationId: conversationId, now: now)
-      try await MessageControlOps.tombstoneReceived(
+      try await MessageControlOps.tombstoneAll(
         messageStore: messageStore, gone: gone, now: now)
       try await MessageControlOps.removeQuotesOf(messageStore: messageStore, gone: gone)
       let count = try await messageStore.deleteClearableMessages(conversationId, now: now)
