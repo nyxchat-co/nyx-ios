@@ -162,6 +162,36 @@ final class BackupHistoryTests {
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
   }
 
+  @Test("a chat whose row an Android 1.0.2 phone wrote takes its rejoin, and carries its contact")
+  func readsTheShortenedParticipants() async throws {
+    _ = try await linked.importer().fileContacts([try membership("did:me-1", joinedAt: 100)])
+    try await linked.backupDatabase.write { session in
+      try session.execute(
+        """
+        UPDATE conversations SET participants = \
+        '[{"a":"did:me-1","b":"n","c":"MEMBER","d":100,"e":true}]'
+        """)
+    }
+    let second = try membership("did:me-2", joinedAt: 200)
+    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+    #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
+
+    try await Seed.populate(main, whistle: false)
+    let full = try #require(await main.exporter().contactRow(of: "c-direct"))
+    try await main.backupDatabase.write { session in
+      try session.execute(
+        "UPDATE conversations SET participants = ? WHERE id = 'c-direct'",
+        [
+          .text(
+            #"[{"a":"\#(Seed.me)","b":"","c":"MEMBER","d":1,"e":true},"#
+              + #"{"a":"\#(Seed.bob)","b":"Bob","c":"MEMBER","d":1,"e":false}]"#)
+        ])
+    }
+    let short = try #require(await main.exporter().contactRow(of: "c-direct"))
+    #expect(short.data.count == full.data.count)
+    #expect(short.data.contains { $0.contains("contact-bob") })
+  }
+
   @Test("a new membership that comes ahead of the leave of the old one takes its place")
   func rejoinsAheadOfTheLeave() async throws {
     _ = try await linked.importer().fileContacts([try membership("did:me-1", joinedAt: 100)])

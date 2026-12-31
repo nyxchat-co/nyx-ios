@@ -367,6 +367,27 @@ struct ConversationMapperTests {
       ])
   }
 
+  @Test("the rows an Android release build wrote under the letters R8 gave the fields read back")
+  func readsShortenedAndroidRows() {
+    // As 1.0.2 wrote them, then as a build that had kept the avatar does
+    let dropped = participants(
+      #"[{"a":"us","b":"","c":"OWNER","d":7,"e":true},"#
+        + #"{"a":"peer","b":"Ana","c":"MEMBER","d":8,"e":false}]"#)
+    let kept = participants(
+      #"[{"a":"us","b":"","d":"OWNER","e":7,"f":true},"#
+        + #"{"a":"peer","b":"Ana","c":"https://example.org/a.png","d":"MEMBER","e":8,"f":false}]"#)
+
+    let us = Participant(
+      userId: "us", displayName: "", avatarUrl: nil, role: .owner, joinedAt: 7, isCurrentUser: true)
+    func ana(_ avatarUrl: String?) -> Participant {
+      Participant(
+        userId: "peer", displayName: "Ana", avatarUrl: avatarUrl, role: .member, joinedAt: 8,
+        isCurrentUser: false)
+    }
+    #expect(dropped == [us, ana(nil)])
+    #expect(kept == [us, ana("https://example.org/a.png")])
+  }
+
   @Test("a missing or null joinedAt, isCurrentUser or avatarUrl reads as Gson's default")
   func missingOptionalFieldsDefault() {
     let read = participants(
