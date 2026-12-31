@@ -131,6 +131,9 @@ struct PendingGroupFramesTests {
     let clock = ManualClock(wallMillis: PendingGroupFramesTests.now)
     let forwarding = ForwardingBuffer()
     let pending: PendingGroupFrames
+    /// The wire ids the stale-list check was asked about, and whether it fails.
+    let checked = OSAllocatedUnfairLock(initialState: [String]())
+    let checkFails = OSAllocatedUnfairLock(initialState: false)
 
     init(memberLookup: (@Sendable (String) async throws -> String?)? = nil) async throws {
       let db = try TestDatabase()
@@ -170,7 +173,12 @@ struct PendingGroupFramesTests {
       pending = PendingGroupFrames(
         database: db.database, messageRepository: messages, chatHandler: { chat },
         attachmentHandler: { attachment },
-        controlHandler: { control }, clock: clock)
+        controlHandler: { control },
+        relayStale: { [checked, checkFails] frame in
+          if checkFails.withLock({ $0 }) { throw TestFailure("the queue could not be written") }
+          let id = try JSONObject(parsing: frame).optString("id")
+          checked.withLock { $0.append(id) }
+        }, clock: clock)
       forwarding.target = pending
     }
 
@@ -262,6 +270,25 @@ struct PendingGroupFramesTests {
     #expect(try await rig.rows == 0)
   }
 
+  @Test("a released frame goes through the stale-list check, and stays until that has passed")
+  func releasedFrameIsChecked() async throws {
+    let rig = try await Rig()
+    try await rig.hold([Frame(id: "id-1", from: Self.bobDid)])
+    try await rig.join([Self.bobDid])
+    rig.checkFails.withLock { $0 = true }
+
+    await #expect(throws: TestFailure.self) {
+      try await rig.pending.release(groupId: Self.groupId)
+    }
+    #expect(try await rig.rows == 1)
+
+    rig.checkFails.withLock { $0 = false }
+    try await rig.pending.release(groupId: Self.groupId)
+
+    #expect(rig.checked.withLock { $0 } == ["id-1"])
+    #expect(try await rig.rows == 0)
+  }
+
   @Test("a frame the handler holds again, its sender still unknown, keeps its row")
   func heldAgainKeepsRow() async throws {
     // The member table names Bob, but the handler's own lookup does not yet
@@ -272,6 +299,7 @@ struct PendingGroupFramesTests {
     try await rig.pending.release(groupId: Self.groupId)
 
     #expect(rig.lookedUp == ["id-1"])
+    #expect(rig.checked.withLock { $0 }.isEmpty)
     #expect(try await rig.rows == 1)
   }
 

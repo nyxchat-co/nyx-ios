@@ -182,7 +182,9 @@ public final class IncomingAttachmentMessageHandler: Sendable {
       let erasedMeanwhile =
         try await messageRepository.findMessage(senderDid: from, wireId: messageId)?.isDeleted
         ?? false
-      if !conversation.isMuted && !erasedMeanwhile {
+      if !conversation.isMuted && !erasedMeanwhile
+        && !json.optBoolean(InboundMessageJson.fieldLate)
+      {
         incomingNotifier.notifyIncoming(
           .of(type: conversation.type, isHidden: conversation.isHidden))
       }

@@ -594,6 +594,14 @@ public final class RatchetService: RatchetReceiving, Sendable {
     _ = holds.withLock { $0.pairs.removeValue(forKey: pair) }
   }
 
+  /// Drops every session with `deviceDid`, a device of ours that was removed, and what is held
+  /// about it: it is sent nothing more.
+  public func forgetDevice(_ deviceDid: String) async throws {
+    try await store.deletePairsWith(peerDid: deviceDid)
+    initTakenAt.withLock { taken in taken = taken.filter { $0.key.peerDid != deviceDid } }
+    holds.withLock { holds in holds.pairs = holds.pairs.filter { $0.key.peerDid != deviceDid } }
+  }
+
   // MARK: - Receive
 
   private enum Step {

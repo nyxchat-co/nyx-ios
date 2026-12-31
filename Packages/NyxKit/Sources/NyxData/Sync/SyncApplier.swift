@@ -3,6 +3,7 @@ import NyxDomain
 import NyxFoundation
 import NyxPersistence
 import NyxProtocol
+import os
 
 /// What applying a `sync` item needs beyond the stores: the parts of the app that act on a chat or
 /// the account. Each closure is the app's own way of doing what the item says.
@@ -42,6 +43,8 @@ public struct SyncEffects: Sendable {
   public var readElsewhere: @Sendable () async -> Void
   /// The id of the note to self of this device, which it makes when there is none.
   public var noteToSelf: @Sendable () async throws -> String
+  /// Says, without a sound, that something of `kind` arrived late.
+  public var quietNotice: @Sendable (NotificationKind) async -> Void
 
   public init(
     readvertise: @escaping @Sendable (String) async throws -> Void,
@@ -63,7 +66,8 @@ public struct SyncEffects: Sendable {
         _, _, _, _, _, _ in
       },
     readElsewhere: @escaping @Sendable () async -> Void = {},
-    noteToSelf: @escaping @Sendable () async throws -> String = { throw CancellationError() }
+    noteToSelf: @escaping @Sendable () async throws -> String = { throw CancellationError() },
+    quietNotice: @escaping @Sendable (NotificationKind) async -> Void
   ) {
     self.readvertise = readvertise
     self.inbound = inbound
@@ -78,6 +82,7 @@ public struct SyncEffects: Sendable {
     self.storeAttachment = storeAttachment
     self.readElsewhere = readElsewhere
     self.noteToSelf = noteToSelf
+    self.quietNotice = quietNotice
   }
 }
 
@@ -125,6 +130,8 @@ public final class SyncApplier: SyncFramesRepository {
   private let routes: any SyncRoutes
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
+  /// When each chat was last told of late messages.
+  private let told = OSAllocatedUnfairLock(initialState: [String: Int64]())
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -195,6 +202,7 @@ public final class SyncApplier: SyncFramesRepository {
       return
     }
     try await SyncOutbox.$applyingRemote.withValue(true) {
+      var late: Set<String> = []
       for item in SyncBody.decode(frame.body) {
         guard
           Self.allows(item.kind, senderIsMain: sender.main, receiverIsMain: receiverIsMain)
@@ -203,8 +211,9 @@ public final class SyncApplier: SyncFramesRepository {
             "A sync item that this device may not send was dropped: \(item.kind.rawValue)")
           continue
         }
-        try await apply(item, from: sender)
+        if let chat = try await apply(item, from: sender) { late.insert(chat) }
       }
+      try await tellOfLate(late)
     }
   }
 
@@ -216,6 +225,7 @@ public final class SyncApplier: SyncFramesRepository {
     _ conversation: String, body: JSONValue?, receiverIsMain: Bool
   ) async throws {
     try await SyncOutbox.$applyingRemote.withValue(true) {
+      var late: Set<String> = []
       for item in SyncBody.decode(body) {
         let ofChat: Bool
         switch item.kind {
@@ -232,32 +242,35 @@ public final class SyncApplier: SyncFramesRepository {
           log.warning("A member list of a linked device was dropped")
           continue
         }
-        try await applyItem(item)
+        if let chat = try await applyItem(item) { late.insert(chat) }
       }
+      try await tellOfLate(late)
     }
   }
 
-  private func apply(_ item: SyncItem, from sender: OwnDeviceRecord) async throws {
+  private func apply(_ item: SyncItem, from sender: OwnDeviceRecord) async throws
+    -> String?
+  {
     if case .linking = item {
       try await effects.linking(item, sender)
-      return
+      return nil
     }
     if case .sent(let conv, let inner) = item, !sender.main,
       inner.optString("type") == DIDCommType.groupRemove.rawValue,
       try await !devices.isListed(sender.id, inGroup: conv)
     {
       log.warning("A group removal of a device that is not listed in the group was dropped")
-      return
+      return nil
     }
     if !sender.main, Self.isRoster(item) {
       log.warning("A member list of a linked device was dropped")
-      return
+      return nil
     }
     if case .settings(let state) = item {
       try await takeSettings(state, from: sender)
-      return
+      return nil
     }
-    try await applyItem(item)
+    return try await applyItem(item)
   }
 
   /// A `settings` item of the device `sender`. The main device's level is taken as it comes, a
@@ -291,12 +304,13 @@ public final class SyncApplier: SyncFramesRepository {
     return inner.optString("type") == DIDCommType.groupMembers.rawValue
   }
 
-  private func applyItem(_ item: SyncItem) async throws {
+  private func applyItem(_ item: SyncItem) async throws -> String? {
     switch item {
     case .sent(let conv, let inner):
       try await applySent(conv: conv, inner: inner)
     case .recv(let conv, let from, let receivedAt, let inner):
-      try await applyRecv(conv: conv, from: from, receivedAt: receivedAt, inner: inner)
+      return try await applyRecv(
+        conv: conv, from: from, receivedAt: receivedAt, inner: inner)
     case .read(let conv, let until):
       try await applyRead(conv: conv, until: until)
     case .conv(let state):
@@ -308,6 +322,7 @@ public final class SyncApplier: SyncFramesRepository {
     case .linking:
       break
     }
+    return nil
   }
 
   // MARK: - Messages
@@ -433,19 +448,70 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
+  /// How far behind this device's clock a relayed message may have arrived before it is late.
+  static let lateAfterMs: Int64 = 5 * 60 * 1_000
+
+  /// How long a chat that was told of late messages is not told again.
+  static let quietAgainMs: Int64 = 5 * 60 * 1_000
+
+  /// The chat `conv` when the item brought it a message that is late and was not here yet.
   private func applyRecv(conv: String, from: String, receivedAt: Int64, inner: JSONObject)
-    async throws
+    async throws -> String?
   {
     guard let type = inner.optNonEmptyString("type"), SyncInner.relayed.contains(type),
       let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record),
       try await isPeer(from, in: record),
-      let document = SyncInner.document(inner, from: from, to: [ourDid], receivedAt: receivedAt)
+      let id = inner.optNonEmptyString("id")
     else {
       log.debug("A relayed message that names no peer of the chat dropped")
-      return
+      return nil
+    }
+    let late = receivedAt < clock.currentTimeMillis - Self.lateAfterMs
+    // A group call that old is not one to ring for or to join
+    if late && type == DIDCommType.gcallStart.rawValue { return nil }
+    guard
+      let document = SyncInner.document(
+        inner, from: from, to: [ourDid], receivedAt: receivedAt, late: late)
+    else { return nil }
+    var news = false
+    if late, type == DIDCommType.basicMessage.rawValue || type == DIDCommType.attachment.rawValue {
+      news = try await messages.findBySenderAndWireId(senderDid: from, wireId: id) == nil
     }
     try await effects.inbound(document)
+    guard news, try await messages.findBySenderAndWireId(senderDid: from, wireId: id) != nil else {
+      return nil
+    }
+    return conv
+  }
+
+  /// Says once, without a sound, that late messages are waiting, after the whole frame: what it
+  /// says was read on another device is not told of, nor what a muted or hidden chat holds.
+  private func tellOfLate(_ chats: Set<String>) async throws {
+    var kinds: Set<NotificationKind> = []
+    for id in chats {
+      guard let record = try await conversations.getConversationById(id) else { continue }
+      let chat = ConversationMapper.toDomainModel(record)
+      if chat.unreadCount > 0 && !chat.isMuted && !chat.isHidden && isDueQuietNotice(id) {
+        kinds.insert(.of(type: chat.type, isHidden: false))
+      }
+    }
+    for kind in kinds { await effects.quietNotice(kind) }
+  }
+
+  /// Whether the chat `id` was not told of late messages just now, and notes that it is.
+  private func isDueQuietNotice(_ id: String) -> Bool {
+    let now = clock.currentTimeMillis
+    return told.withLock { told in
+      if let at = told[id], (0..<Self.quietAgainMs).contains(now - at) { return false }
+      told[id] = now
+      return true
+    }
+  }
+
+  /// The erase of this phone: what the erased account was told of says nothing of the next one.
+  public func forgetTold() {
+    told.withLock { $0 = [:] }
   }
 
   /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct

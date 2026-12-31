@@ -21,6 +21,19 @@ struct ReactionNotificationTests {
   func notifiesForReactionsToOurMessages(
     targetIsOurs: Bool, isMuted: Bool, isHidden: Bool, notifies: Bool
   ) async throws {
+    try await expectNotified(
+      notifies, targetIsOurs: targetIsOurs, isMuted: isMuted, isHidden: isHidden, isLate: false)
+  }
+
+  @Test("should notify nobody of a reaction handed over late")
+  func lateReaction() async throws {
+    try await expectNotified(
+      false, targetIsOurs: true, isMuted: false, isHidden: false, isLate: true)
+  }
+
+  private func expectNotified(
+    _ notifies: Bool, targetIsOurs: Bool, isMuted: Bool, isHidden: Bool, isLate: Bool
+  ) async throws {
     let messages = FakeMessageRepository()
     let notifier = RecordingIncomingNotifier()
     let chat = conversation(isMuted: isMuted, isHidden: isHidden)
@@ -33,8 +46,10 @@ struct ReactionNotificationTests {
       clock: ManualClock(wallMillis: 1_000_000),
       incomingNotifier: notifier)
 
-    try await handler.handleMessage(
-      reactionFrame(target: targetIsOurs ? Self.ourDid : Self.peerDid))
+    var frame = try JSONObject(
+      parsing: reactionFrame(target: targetIsOurs ? Self.ourDid : Self.peerDid))
+    if isLate { frame.put(InboundMessageJson.fieldLate, true) }
+    try await handler.handleMessage(try #require(frame.serialized()))
 
     #expect(notifier.kinds == (notifies ? [.reaction] : []))
   }

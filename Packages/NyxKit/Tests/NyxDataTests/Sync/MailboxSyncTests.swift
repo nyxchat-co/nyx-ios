@@ -155,21 +155,22 @@ struct MailboxSyncTests {
     #expect(wire.sent.isEmpty)
   }
 
-  @Test("an item of a chat with no mailbox pair yet waits, and a relayed message is dropped")
+  @Test("an item of a chat with no mailbox pair yet waits, a relayed message too")
   func waitsForTheMailboxes() async throws {
     try await pairWith(main: true)
     try await chat("c1")
     let outbox = outbox(Routes())
 
     await outbox.sent(conversationId: "c1", inner: Self.inner)
+    let device = try #require(try await db.deviceStore.ownDevices().first)
     try await outbox.relay(
       conversationId: "c1", from: "did:peer:2.Ezc1", receivedAt: 2,
-      inner: try JSONObject(parsing: Self.inner))
+      inner: try JSONObject(parsing: Self.inner), to: [device])
     try await Task.sleep(for: .milliseconds(300))
     await outbox.flush()
 
     #expect(wire.sent.isEmpty)
-    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["sent"])
+    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["sent", "recv"])
   }
 
   @Test("the lists of two roots go as one frame each on the link pair")
@@ -562,7 +563,8 @@ struct MailboxSyncTests {
       effects: SyncEffects(
         readvertise: { _ in }, inbound: { _ in }, currentLevel: { .tor },
         applySettings: { name, _ in log.add("settings \(name ?? "-")") }, tellLevel: {},
-        members: { _ in log.add("members") }, readElsewhere: { log.add("read") }),
+        members: { _ in log.add("members") }, readElsewhere: { log.add("read") },
+        quietNotice: { _ in }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -618,12 +620,16 @@ struct MailboxSyncTests {
   @Test("a message to relay that cannot be queued fails, so it is not acknowledged")
   func relayThatCannotBeQueued() async throws {
     let outbox = outbox(Routes())
+    let device = OwnDeviceRecord(
+      id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: Self.ourLink,
+      linkPeerDid: Self.peerLink)
     try db.database.close()
 
     await #expect(throws: NyxDatabaseError.closed) {
       try await outbox.relay(
         conversationId: "c1", from: "did:peer:2.EzAna", receivedAt: 1,
-        inner: SyncInner.inner(id: "m1", type: "t", body: "{}", createdTime: 1))
+        inner: SyncInner.inner(id: "m1", type: "t", body: "{}", createdTime: 1),
+        to: [device])
     }
   }
 

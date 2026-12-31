@@ -424,6 +424,18 @@ struct IncomingAttachmentMessageHandlerTests {
       ])
   }
 
+  @Test("should store a descriptor handed over late and notify nobody of it")
+  func lateNotifiesNobody() async throws {
+    givenPairwise(Self.peerDid, direct())
+    var late = try JSONObject(parsing: descriptor())
+    late.put(InboundMessageJson.fieldLate, true)
+
+    try await handler.handleMessage(try #require(late.serialized()))
+
+    #expect(incomingNotifier.kinds.isEmpty)
+    #expect(storedDescriptorCalls.count == 1)
+  }
+
   @Test("should queue no receipt and rethrow when storing fails, so the journal keeps the frame")
   func storingFailsKeepsTheFrame() async throws {
     // Given

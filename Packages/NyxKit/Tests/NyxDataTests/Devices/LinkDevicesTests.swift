@@ -126,7 +126,7 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false })
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
     let unlink = UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport)
 
@@ -212,7 +212,7 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false })
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
     wire.answer(.unconfirmed)
     let outcome = await UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport
@@ -257,6 +257,67 @@ struct LinkDevicesTests {
     #expect(try await store.owedUnlinks().map(\.id) == ["second"])
   }
 
+  @Test("a device that was filed when the list could not be signed is named on the next report")
+  func unsignedDeviceHeals() async throws {
+    let root = "did:peer:2.EzRoot"
+    let device = "did:peer:2.EzDevice"
+    let ik = Data(repeating: 9, count: 32)
+    try await storage.insert(
+      conversationRecord(
+        id: "c1",
+        participants: [
+          participant(root, "Me", isCurrentUser: true),
+          participant("did:peer:2.EzAna", "Ana", isCurrentUser: false),
+        ]))
+    _ = await linker().link(code())
+    let tablet = try #require(try await store.ownDevice(id: Self.nonce))
+    // The run before stopped here: the row is filed and no list names it
+    try await store.putThisDevice(
+      DeviceRecord(rootDid: root, deviceDid: device, ik: ik, ownerDeviceId: tablet.id))
+    let lists = OwnDeviceLists(
+      store: store,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      signer: NamingListSigner(), outbox: outbox, oweList: { _, _, _ in },
+      spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in })
+    let keys = DeviceKeys(root: root, did: device, ik: ik, bundles: [])
+
+    try await lists.takeKeys(from: tablet, keys)
+
+    let list = try #require(try await store.list(root: root))
+    #expect(DeviceListBlob.devices(of: list.blob) == [device])
+    #expect(wire.sent.contains { $0.envelope.contains("lists") })
+
+    try await lists.takeKeys(from: tablet, keys)
+    let again = try await store.list(root: root)
+    #expect(again?.version == list.version, "a named one is not signed again")
+  }
+
+  @Test("removing a device forgets its sessions and no one else's")
+  func unlinkForgetsItsSessions() async throws {
+    _ = await linker().link(code())
+    let ratchet = RatchetStore(database: storage.database)
+    let ours = "did:peer:2.EzRoot"
+    let gone = "did:peer:2.EzGone"
+    let others = ["did:peer:2.EzAna", "did:peer:2.EzOtherDevice"]
+    for peer in [gone] + others {
+      try await ratchet.putPeer(
+        RatchetPeerRecord(
+          ourDid: ours, peerDid: peer, peerIk: Data(repeating: 1, count: 32), lastInitTime: 1,
+          initSentAt: 0, resendOwed: false, resendHaveUntil: nil, helloOwed: true))
+    }
+    try await store.putThisDevice(
+      DeviceRecord(
+        rootDid: ours, deviceDid: gone, ik: Data(repeating: 9, count: 32),
+        ownerDeviceId: Self.nonce))
+
+    await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(Self.nonce)
+
+    #expect(try await ratchet.getPeer(ourDid: ours, peerDid: gone) == nil)
+    for peer in others {
+      #expect(try await ratchet.getPeer(ourDid: ours, peerDid: peer) != nil)
+    }
+  }
+
   @Test(
     "a peer gets the list of a new device at once, with a spare handed over or none, and a removed device's list too",
     arguments: [false, true])
@@ -284,7 +345,7 @@ struct LinkDevicesTests {
             spare: SpareBundle(
               otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0))
           : nil
-      }, usedLocally: { _ in false },
+      }, usedLocally: { _ in false }, forgetDevice: { _ in },
       release: { _, recipient in released.withLock { $0.append(recipient) } })
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
@@ -567,6 +628,18 @@ struct EmptyLinkArchive: LinkArchive {
   > { .failed(.io(cause: nil)) }
 }
 
+/// Signs a list that names its devices, readable as a real one is.
+struct NamingListSigner: ListSigner {
+  func sign(root: String, version: UInt32, devices: [(did: String, ik: Data)]) async throws
+    -> SignedList
+  {
+    SignedList(
+      blob: FakeDeviceVerifier.blob(root: root, version: version, devices: devices.map(\.did)),
+      tag: "t\(version)")
+  }
+  func tag(of blob: Data) async throws -> String { "t" }
+}
+
 struct FakeLinkSigner: ListSigner {
   func sign(root: String, version: UInt32, devices: [(did: String, ik: Data)]) async throws
     -> SignedList
@@ -666,7 +739,10 @@ func unlinkUseCase(
     store: storage.deviceStore,
     roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
     signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
-    usedLocally: { _ in false })
+    usedLocally: { _ in false },
+    forgetDevice: { did in
+      try await RatchetStore(database: storage.database).deletePairsWith(peerDid: did)
+    })
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport)
