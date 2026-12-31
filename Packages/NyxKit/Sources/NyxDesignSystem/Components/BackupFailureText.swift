@@ -41,6 +41,8 @@ public enum BackupFailureText {
     case .backup(let failure): key(for: failure)
     case .transfer(let failure): key(for: failure)
     case .phoneErased: .transferSendDoneTitle
+    case .linkUnfinished: .linkJoinUnfinished
+    case .linkNoSpace: .backupErrorNoSpace
     }
   }
 }

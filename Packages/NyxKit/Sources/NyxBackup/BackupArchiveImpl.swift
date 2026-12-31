@@ -33,6 +33,7 @@ public final class BackupArchiveImpl: BackupArchive {
     preferences: SecurePreferences,
     themeMode: ThemeModeStore,
     privacyLevel: any PrivacyLevelHolder,
+    raisingLevel: @escaping @Sendable (@Sendable () -> Void) async -> Void,
     userRepository: any UserRepository,
     onboarding: any OnboardingRepository,
     deviceEpoch: any DeviceEpochRepository,
@@ -45,7 +46,7 @@ public final class BackupArchiveImpl: BackupArchive {
     let crypto = BackupCrypto(argon2: argon2)
     let prefs = UserBackupPrefsStore(
       preferences: preferences, account: AccountStore(database: database), themeMode: themeMode,
-      level: privacyLevel)
+      level: privacyLevel, raisingLevel: raisingLevel)
     let now: @Sendable () -> Int64 = { clock.currentTimeMillis }
     self.init(
       exporter: BackupExporter(
@@ -184,16 +185,16 @@ extension BackupArchiveImpl {
     }
   }
 
-  public func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async
-    -> BackupResult<BackupSummary>
-  {
+  public func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<BackupSummary> {
     let cancel = CancelFlag()
     do {
       let summary = try await withTaskCancellationHandler {
         try await importer.restoreHistory(
           input: input,
           source: .session(BackupKeySource.SessionKey(key.withUnsafeBytes { Array($0) })),
-          cancel: cancel, progress: { _ in })
+          cancel: cancel, onTaken: onTaken, progress: { _ in })
       } onCancel: {
         cancel.cancel()
         input.cancel()

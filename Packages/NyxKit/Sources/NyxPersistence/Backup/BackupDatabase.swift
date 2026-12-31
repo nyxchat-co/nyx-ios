@@ -72,6 +72,17 @@ public struct BackupDatabase: Sendable {
     }
   }
 
+  /// Deletes every row of `tables`, in the order given, in one transaction, with foreign keys
+  /// checked at its end.
+  public func clear(tables: [String]) async throws {
+    try await database.write { db in
+      try db.execute(sql: "PRAGMA defer_foreign_keys = ON")
+      for table in tables {
+        try db.execute(sql: "DELETE FROM \(Self.quote(table))")
+      }
+    }
+  }
+
   /// Whether `error` is a constraint of the database refusing a row (a `NOT NULL`, a unique key or
   /// a foreign key), which an archive can cause, as opposed to a full disk or a closed database.
   public static func isConstraintViolation(_ error: any Error) -> Bool {
@@ -106,6 +117,12 @@ public final class BackupSession {
     var rows: [ArchiveRow] = []
     try forEachRow(sql) { rows.append($0) }
     return rows
+  }
+
+  /// The rows `sql` gives with `arguments` bound in order.
+  public func rows(_ sql: String, _ arguments: [RowValue]) throws -> [ArchiveRow] {
+    try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments.map(Self.databaseValue)))
+      .map(Self.archiveRow)
   }
 
   /// The first column of the first row as an integer, or 0 when there is no row.

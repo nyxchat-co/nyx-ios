@@ -54,8 +54,13 @@ public struct DeletedMessageRow: Decodable, Sendable, Hashable, FetchableRecord 
   public var wireId: String
   public var wireSenderId: String
   public var conversationId: String
+  /// Read by the clear of a chat only.
+  public var type: String?
 
-  public init(id: String, wireId: String, wireSenderId: String, conversationId: String) {
+  public init(
+    id: String, wireId: String, wireSenderId: String, conversationId: String, type: String? = nil
+  ) {
+    self.type = type
     self.id = id
     self.wireId = wireId
     self.wireSenderId = wireSenderId

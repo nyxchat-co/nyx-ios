@@ -17,7 +17,6 @@ struct JoinRestoreTests {
 
   private let db: TestDatabase
   private let transport = JoinTransport()
-  private let progress = JoinProgress()
   private let outbox: SyncOutbox
 
   init() throws {
@@ -28,15 +27,22 @@ struct JoinRestoreTests {
       clock: ManualClock(wallMillis: 10_000))
   }
 
-  private func join(level: PrivacyLevel, archive: any LinkArchive) -> JoinAccountUseCase {
-    JoinAccountUseCase(
-      env: JoinEnvironment(chosen: level), transport: transport, store: db.deviceStore,
-      archive: archive,
-      minter: DeviceMinter(
-        roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-        transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices),
-      signer: NoSigner(), ratchet: { fatalError("no session here") }, progress: progress,
-      rootMover: NoRootMover())
+  private func rig(
+    level: PrivacyLevel, gate: JoinGate? = nil, stage: JoinStage? = .paired,
+    restored: BackupResult<BackupSummary> = .success(
+      BackupSummary(records: 1, rows: 1, mediaFiles: 0, bytes: 1)),
+    setupComplete: Bool = false, restorePending: Bool = false,
+    sleeper: any Clock<Duration> = ContinuousClock()
+  ) -> JoinRig {
+    let rig = JoinRig(
+      db: db, outbox: outbox, transport: transport, env: LevelEnvironment(chosen: level),
+      archive: JoinArchive(gate: gate, restored: restored), signer: NamingListSigner(),
+      marker: MemoryJoinMarker(stage), setupComplete: setupComplete,
+      restorePending: restorePending, sleeper: sleeper)
+    // As the process that was paired has it, not the one that comes after it
+    rig.progress.set(.idle)
+    if stage == .paired { rig.progress.set(.paired) }
+    return rig
   }
 
   private func givenChats(_ count: Int) async throws {
@@ -62,52 +68,154 @@ struct JoinRestoreTests {
     SnapshotChunker.split(id: "s1", archive: Data(count: 10))[0]
   }
 
-  @Test("at Maximum the join makes a mailbox for the latest chat only")
+  /// The main device's list of the root of the first chat, which names the DID made for it.
+  private var naming: OwnLists {
+    let root = "did:peer:2.EzRoot1"
+    let dids = (1...transport.conversations.count).map { "did:mb:device-\($0)" }
+    return OwnLists(
+      lists: [
+        OwnList(root: root, blob: FakeDeviceVerifier.blob(root: root, version: 2, devices: dids))
+      ], spares: [])
+  }
+
+  @Test("at Maximum the join makes a mailbox for the latest chat only, and is complete with it")
   func maximumMintsOne() async throws {
     try await givenChats(3)
     try await givenAPairedMain()
-    let use = join(level: .maximum, archive: JoinArchive(gate: nil))
+    let rig = rig(level: .maximum)
 
-    await use.onSnapshot(snapshot)
+    await rig.join.onSnapshot(snapshot)
 
-    #expect(progress.step == .done)
+    #expect(await waitUntil { rig.progress.step == .done })
+    #expect(rig.marker.current == nil)
     #expect(transport.conversations.count == 1)
   }
 
-  @Test("below Maximum the join makes a DID for every chat")
-  func standardMintsAll() async throws {
+  @Test("below Maximum the join is complete once the main device lists this device")
+  func standardWaitsForTheList() async throws {
     try await givenChats(3)
     try await givenAPairedMain()
-    let use = join(level: .standard, archive: JoinArchive(gate: nil))
+    let rig = rig(level: .standard)
 
-    await use.onSnapshot(snapshot)
+    await rig.join.onSnapshot(snapshot)
+    #expect(await waitUntil { transport.conversations.count == 3 })
+    #expect(rig.progress.step == .minting)
+    #expect(rig.marker.current == .filed, "not complete yet")
 
-    #expect(progress.step == .done)
-    #expect(transport.conversations.count == 3)
+    await rig.join.onLists(naming)
+
+    #expect(await waitUntil { rig.progress.step == .done })
+    #expect(rig.marker.current == nil)
+    #expect(rig.leaver.notices.isEmpty)
   }
 
-  @Test("an unlink while the snapshot is filed ends the join as failed, and no DONE follows it")
+  @Test("an erase from elsewhere ends a join that was making its DIDs, and nothing of it goes on")
+  func eraseEndsTheJoin() async throws {
+    try await givenChats(3)
+    try await givenAPairedMain()
+    let rig = rig(level: .standard)
+    await rig.join.onSnapshot(snapshot)
+    #expect(await waitUntil { transport.conversations.count == 3 })
+
+    await rig.join.forget()
+    await rig.join.onLists(naming)
+
+    #expect(await !waitUntil(timeout: .seconds(2)) { rig.progress.step == .done })
+    #expect(rig.progress.step == .idle)
+  }
+
+  @Test("a main device that stays quiet after the snapshot ends the join with an erase")
+  func quietAfterSnapshot() async throws {
+    try await givenChats(1)
+    try await givenAPairedMain()
+    let clock = TestClock()
+    let rig = rig(level: .standard, sleeper: clock)
+
+    await rig.join.onSnapshot(snapshot)
+
+    #expect(
+      await waitUntil(timeout: .seconds(30)) {
+        clock.advance(by: .seconds(5))
+        return !rig.leaver.notices.isEmpty
+      })
+    #expect(rig.leaver.notices == [.linkUnfinished])
+  }
+
+  @Test(
+    "a snapshot that cannot be filed starts over from the code while nothing of it is here",
+    arguments: [
+      (BackupFailure.newerSchema, JoinStep.blocked(.outdated)),
+      (.noSpace, .blocked(.noSpace)), (.corrupt, .failed),
+    ])
+  func failedImport(error: BackupFailure, step: JoinStep) async throws {
+    try await givenAPairedMain()
+    let rig = rig(level: .standard, restored: .failed(error))
+
+    await rig.join.onSnapshot(snapshot)
+
+    #expect(rig.progress.step == step)
+    #expect(rig.marker.current == .paired)
+    #expect(rig.leaver.notices.isEmpty)
+  }
+
+  @Test("an import that failed and left something behind erases the install")
+  func failedImportThatLeftRows() async throws {
+    try await givenAPairedMain()
+    let rig = rig(level: .standard, restored: .failed(.noSpace), restorePending: true)
+
+    await rig.join.onSnapshot(snapshot)
+
+    #expect(await waitUntil { rig.leaver.notices == [.linkNoSpace] })
+  }
+
+  @Test(
+    "a join that starts over after a failed one does not leave the next unlink swallowed",
+    arguments: [false, true])
+  func unlinkAfterAFailedJoin(timedOut: Bool) async throws {
+    try await givenChats(1)
+    try await givenAPairedMain()
+    let clock = TestClock()
+    let rig =
+      timedOut
+      ? rig(level: .standard, sleeper: clock)
+      : rig(level: .standard, restored: .failed(.noSpace), restorePending: true)
+    await rig.join.onSnapshot(snapshot)
+    #expect(
+      await waitUntil(timeout: .seconds(30)) {
+        clock.advance(by: .seconds(5))
+        return rig.leaver.notices.count == 1 && rig.progress.step == .idle
+      })
+
+    try rig.marker.mark(.filed)
+    #expect(try await rig.join.resetBeforeDone())
+
+    #expect(await waitUntil { rig.leaver.notices.count == 2 })
+  }
+
+  @Test("an unlink while the snapshot is filed undoes the join, and no DONE follows it")
   func unlinkMidImport() async throws {
     try await givenChats(2)
     try await givenAPairedMain()
     let gate = JoinGate()
-    let use = join(level: .standard, archive: JoinArchive(gate: gate))
-    let filing = Task { await use.onSnapshot(snapshot) }
-    #expect(await waitUntil { progress.step == .importing })
+    let rig = rig(level: .standard, gate: gate)
+    let filing = Task { await rig.join.onSnapshot(snapshot) }
+    #expect(await waitUntil { rig.progress.step == .importing })
 
-    #expect(await use.resetOnUnlink())
+    #expect(try await rig.join.resetBeforeDone())
     gate.open()
     await filing.value
 
-    #expect(progress.step == .failed)
+    #expect(await waitUntil { rig.leaver.notices == [.linkUnfinished] })
+    #expect(rig.progress.step != .done)
     #expect(transport.conversations.isEmpty)
   }
 
   @Test("an unlink after the join is done is no reset")
   func unlinkAfterDone() async throws {
-    progress.set(.done)
+    let rig = rig(level: .standard, stage: nil)
+    rig.progress.set(.done)
 
-    #expect(await join(level: .standard, archive: JoinArchive(gate: nil)).resetOnUnlink() == false)
+    #expect(try await rig.join.resetBeforeDone() == false)
   }
 
   @Test("giving up the code lets its link DID go, and so does a refusal")
@@ -116,21 +224,22 @@ struct JoinRestoreTests {
       OwnDeviceRecord(
         id: Self.nonce, name: "", platform: "", main: true, linkOurDid: "did:peer:ours",
         linkPeerDid: ""))
-    let use = join(level: .standard, archive: JoinArchive(gate: nil))
-    progress.set(.showingCode)
+    let rig = rig(level: .standard, stage: .code)
+    rig.progress.set(.showingCode)
 
-    await use.cancel()
+    await rig.join.cancel()
 
     #expect(transport.retired == ["did:peer:ours"])
     #expect(try await db.deviceStore.ownDevices().isEmpty)
+    #expect(rig.marker.current == nil)
 
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: Self.nonce, name: "", platform: "", main: true, linkOurDid: "did:peer:second",
         linkPeerDid: ""))
-    progress.set(.showingCode)
+    rig.progress.set(.showingCode)
 
-    await use.onRefused(
+    await rig.join.onRefused(
       ourDid: "did:peer:second", LinkRefusedBody(nonce: Self.nonce, reason: "limit"))
 
     #expect(transport.retired == ["did:peer:ours", "did:peer:second"])
@@ -160,21 +269,6 @@ private final class JoinTransport: DeviceLinkTransport {
   }
 }
 
-private struct JoinEnvironment: LinkEnvironment {
-  let chosen: PrivacyLevel
-  func level() async -> PrivacyLevel { chosen }
-  func subscribed() async -> Bool { true }
-  func deviceName() -> String { "Tablet" }
-  func platform() -> String { "ios" }
-}
-
-private struct NoSigner: ListSigner {
-  func sign(root: String, version: UInt32, devices: [(did: String, ik: Data)]) async throws
-    -> SignedList
-  { SignedList(blob: Data(), tag: "t") }
-  func tag(of blob: Data) async throws -> String { "t" }
-}
-
 /// Holds an import until a test lets it go.
 private final class JoinGate: Sendable {
   private let pair = AsyncStream<Void>.makeStream()
@@ -186,16 +280,19 @@ private final class JoinGate: Sendable {
 
 private struct JoinArchive: LinkArchive {
   let gate: JoinGate?
+  let restored: BackupResult<BackupSummary>
 
   func createLink(key: [UInt8]) async -> BackupResult<Data> { .failed(.io(cause: nil)) }
   func restoreLink(_ archive: Data, key: [UInt8]) async -> BackupResult<BackupSummary> {
     await gate?.wait()
-    return .success(BackupSummary(records: 1, rows: 1, mediaFiles: 0, bytes: 1))
+    return restored
   }
   func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
 }

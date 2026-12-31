@@ -32,6 +32,7 @@ extension AppContainer {
   /// - The diagnostic log starts, navia's panic hook records where navia panics, and MetricKit's
   ///   reports of earlier crashes go into the log (`Diag`).
   /// - The socket's initializer starts following the session, which connects once it opens.
+  /// - The history a linked device is still owed starts following the session too.
   ///
   /// Called once, by the app delegate as the launch finishes.
   @MainActor
@@ -70,6 +71,7 @@ extension AppContainer {
     startDiagnostics()
     webSocketInitializer.start()
     followAccountLevel()
+    owedHistory.start()
   }
 
   /// Finishes, as each session starts, what a change of the account's level left undone

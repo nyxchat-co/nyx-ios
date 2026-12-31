@@ -55,6 +55,11 @@ public struct CompleteOnboardingUseCase: NoParamsUseCase {
 /// since onboarding there would set up a new PIN over the keys of every message on the device. A
 /// finished setup commits a vault that an interrupted setup left uncommitted, quietly.
 ///
+/// A join to an account that did not finish (`JoinMarker`) is no finished setup, whatever the flag
+/// and the vault say: once a main device made the pair the app opens on `.login`, since the PIN is
+/// chosen and the main device is owed word, and the login goes on to the join. A code nobody
+/// scanned leaves nothing, and the mark goes.
+///
 /// Any other failure sets `Result.checkFailed`, with the error's message, if it had one, in
 /// `Result.error`: `.undecided` while a vault file is there, since a locked device refuses both the
 /// flag and the file, and `.welcome` without one. Only cancellation is rethrown. The caller maps the
@@ -78,10 +83,15 @@ public struct GetStartDestinationUseCase: NoParamsUseCase {
 
   private let userRepository: any UserRepository
   private let pinProtector: any PinProtector
+  private let joinMarker: any JoinMarker
 
-  public init(userRepository: any UserRepository, pinProtector: any PinProtector) {
+  public init(
+    userRepository: any UserRepository, pinProtector: any PinProtector,
+    joinMarker: any JoinMarker
+  ) {
     self.userRepository = userRepository
     self.pinProtector = pinProtector
+    self.joinMarker = joinMarker
   }
 
   /// - Throws: `CancellationError` only.
@@ -99,6 +109,14 @@ public struct GetStartDestinationUseCase: NoParamsUseCase {
   }
 
   private func decide() async throws -> Result {
+    switch try joinMarker.stage() {
+    case .paired, .filed:
+      if await pinProtector.hasVault() { return Result(destination: .login) }
+    case .code, nil:
+      break
+    }
+    // A mark that stays is looked at again at the next launch
+    try? joinMarker.clear()
     if try await userRepository.isSetupComplete() {
       // A setup whose vault commit failed or was cut off by a process death catches up here
       try await commitQuietly()

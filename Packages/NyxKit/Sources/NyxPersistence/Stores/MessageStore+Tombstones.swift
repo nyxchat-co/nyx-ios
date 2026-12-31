@@ -104,6 +104,18 @@ extension MessageStore {
     }
   }
 
+  /// The stored messages an op is still parked for: those that were filed and not received.
+  public func getMessagesWithPendingOps() async throws -> [MessageRecord] {
+    try await database.read { db in
+      try MessageRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM messages WHERE EXISTS (SELECT 1 FROM message_pending_ops \
+          WHERE target_sender_did = messages.wire_sender_id AND target_wire_id = messages.wire_id)
+          """)
+    }
+  }
+
   /// The parked ops waiting for the message `targetSenderDid` sent as `targetWireId`.
   public func getPendingOpsFor(targetSenderDid: String, targetWireId: String) async throws
     -> [MessagePendingOpRecord]

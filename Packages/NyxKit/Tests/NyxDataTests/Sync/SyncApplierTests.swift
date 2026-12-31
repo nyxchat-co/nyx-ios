@@ -664,7 +664,7 @@ final class RecordingLeaver: DeviceLeaver {
 
   var count: Int { times.withLock { $0 } }
 
-  func leave() async { times.withLock { $0 += 1 } }
+  func leave(notice: ErasedNotice?) async { times.withLock { $0 += 1 } }
 }
 
 /// What the effects of a `SyncApplier` were asked to do.

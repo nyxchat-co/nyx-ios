@@ -167,6 +167,23 @@ struct MessageStoreResendTests {
     #expect(delivered.map(\.messageId) == ["m-old"])
   }
 
+  @Test("no copy of a message this device was given by another of ours is resent from here")
+  func aFiledMessageOwesNoCopy() async throws {
+    try await messages.insertMessages([record("own", status: "SENT", timestamp: 100)])
+    var filed = record("filed", status: "SENT", timestamp: 200)
+    filed.fromSync = true
+    try await messages.insertMessages([filed])
+    try await messages.insertRecipients([
+      recipient("own", Self.peer, "SENT"), recipient("filed", Self.peer, "SENT"),
+    ])
+
+    let rows = try await messages.getRecipientRowsSince(
+      recipientDid: Self.peer, statuses: ["SENT"], after: 50, leftAfter: -1, heldStatuses: [],
+      heldAfter: 0, limit: 10)
+
+    #expect(rows.map(\.messageId) == ["own"])
+  }
+
   @Test("a transition to SENT stamps when the row left, and a later one to DELIVERED keeps it")
   func transitionsStampWhenTheRowLeft() async throws {
     try await messages.insertMessages([

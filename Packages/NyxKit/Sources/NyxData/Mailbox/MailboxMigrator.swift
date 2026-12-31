@@ -94,6 +94,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
 
   private static let tick: Duration = .seconds(15 * 60)
   private static let minimumSleep: Duration = .seconds(15)
+  /// The longest wait between two tries to make the DIDs a join left, below Maximum.
+  private static let longestMintWait: Duration = .seconds(60 * 60)
 
   private let anonymity: any MaximumAnonymityRepository
   private let store: MailboxStore
@@ -122,6 +124,11 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private let lists: any RebindLists
   private let devicesPending: @Sendable () async -> Int
   private let mintDevice: @Sendable () async -> Void
+  private let mintDevices: @Sendable () async -> Int
+  /// When the DIDs a linked device still has to make below Maximum are tried next, and the wait
+  /// after a try that made none.
+  private var mintRestDue: Int64 = 0
+  private var mintRestWait = Duration.zero
   private let isMain: @Sendable () async -> Bool
   private let backupOutdated: @Sendable () -> Void
   private let serviceEndpoint: @Sendable () -> String?
@@ -163,6 +170,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     lists: any RebindLists = NoRebindLists(),
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
+    mintDevices: @escaping @Sendable () async -> Int = { 0 },
     isMain: @escaping @Sendable () async -> Bool = { true },
     backupOutdated: @escaping @Sendable () -> Void = {},
     groupMemberStore: GroupMemberStore, messageStore: MessageStore,
@@ -201,6 +209,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     self.lists = lists
     self.devicesPending = devicesPending
     self.mintDevice = mintDevice
+    self.mintDevices = mintDevices
     self.isMain = isMain
     self.backupOutdated = backupOutdated
     self.serviceEndpoint = serviceEndpoint
@@ -226,7 +235,9 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private func waitForNext() async -> Bool {
     let untilMove = Duration.milliseconds(
       max(((try? times.due(Due.moveBack.rawValue)) ?? 0) - now(), 0))
-    let delay = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
+    let untilMint = mintRestDue - now()
+    let move = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
+    let delay = untilMint > 0 ? min(move, max(Self.minimumSleep, .milliseconds(untilMint))) : move
     let level = anonymity.isOn
     let sleeper = sleep
     let anonymity = anonymity
@@ -341,10 +352,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
   }
 
-  /// A linked device at Maximum makes the mailbox of each chat one at a time, on the same
-  /// exponential gaps as the chat moves.
+  /// Makes the DIDs a linked device still has to make. At Maximum that is the mailbox of one chat
+  /// at a time, on the same exponential gaps as the chat moves. Below it the join left them only
+  /// when it could not make them all, or the mediator refused more that day: they are made at once,
+  /// and a try that got nowhere waits longer each time.
   private func mintNextDevice() async {
-    guard anonymity.isOn else { return }
+    guard anonymity.isOn else { return await mintRest() }
     let waiting = await devicesPending()
     guard waiting > 0 else {
       forget(.mint)
@@ -354,6 +367,21 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     let gap = Self.gap(chatsLeft: waiting, unit: unit())
     guard isDue(.mint, at: current, gap: gap), keep(.mint, current, gap) else { return }
     await mintDevice()
+  }
+
+  /// The erase of the phone: a wait after the erased account's tries does not hold the next one's.
+  public func forgetMintWait() {
+    mintRestDue = 0
+    mintRestWait = .zero
+  }
+
+  private func mintRest() async {
+    guard now() >= mintRestDue, await devicesPending() > 0 else { return }
+    mintRestWait =
+      await mintDevices() > 0
+      ? Self.minimumSleep
+      : min(max(mintRestWait, Self.minimumSleep) * 2, Self.longestMintWait)
+    mintRestDue = await devicesPending() > 0 ? now() + mintRestWait.wholeMilliseconds : 0
   }
 
   /// The wait before the next move with `chatsLeft` chats still to move: exponential, mean

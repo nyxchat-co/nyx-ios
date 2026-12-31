@@ -156,3 +156,23 @@ public final class NWPathMonitorSource: NetworkPathSource {
 
   public var currentPath: NetworkPathReading? { state.withLock { $0.latest } }
 }
+
+/// An element at each change of the network path: this device may be on another network.
+public enum NetworkPathChanges {
+  public static func stream(
+    from source: any NetworkPathSource = NWPathMonitorSource()
+  ) -> AsyncStream<Void> {
+    AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+      let seen = OSAllocatedUnfairLock(initialState: false)
+      source.start {
+        // The first report after a start is not a change
+        let changed = seen.withLock { seen in
+          defer { seen = true }
+          return seen
+        }
+        if changed { continuation.yield() }
+      }
+      continuation.onTermination = { _ in source.stop() }
+    }
+  }
+}

@@ -28,6 +28,6 @@ public struct MainReplacement: Sendable {
 
   /// "It was not me": this device closes its own accounts and wipes.
   public func unlink() async {
-    await leaver.leave()
+    await leaver.leave(notice: nil)
   }
 }

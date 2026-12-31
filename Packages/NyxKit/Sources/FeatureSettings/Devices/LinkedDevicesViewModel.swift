@@ -32,25 +32,6 @@ extension LinkRefusal {
   }
 }
 
-/// Where a linked device is with the history it asks its main device for over the LAN.
-public enum HistoryStep: Sendable, Equatable {
-  case idle
-  case running
-  case done
-  case notOnNetwork
-  case mainAway
-  case failed
-
-  var failureKey: L10nKey? {
-    switch self {
-    case .notOnNetwork: .linkedDevicesHistoryNotOnNetwork
-    case .mainAway: .linkedDevicesHistoryMainAway
-    case .failed: .linkedDevicesHistoryFailed
-    case .idle, .running, .done: nil
-    }
-  }
-}
-
 /// What the Linked devices screen shows: nyx-android's `LinkedDevicesUiState`.
 public struct LinkedDevicesUiState: Sendable, Equatable {
   public var isMain = true
@@ -63,7 +44,6 @@ public struct LinkedDevicesUiState: Sendable, Equatable {
   /// A link is under way: from the scan until the new device is ready, ended by it failing, a
   /// timeout or Cancel.
   public var linking = false
-  public var history = HistoryStep.idle
 
   public init() {}
 }
@@ -81,14 +61,12 @@ public final class LinkedDevicesViewModel: BaseViewModel {
   @ObservationIgnored public let stepUp: PinStepUpPrompt
 
   @ObservationIgnored private let service: any LinkedDevicesService
-  @ObservationIgnored private let historyFetcher: (any HistoryFetcher)?
 
   public init(
     service: any LinkedDevicesService, pinStepUp: PinStepUp,
-    history: (any HistoryFetcher)? = nil, globalErrorHandler: (any ErrorHandler)? = nil
+    globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.service = service
-    historyFetcher = history
     stepUp = pinStepUp.prompt()
     super.init(logCategory: .settings, globalErrorHandler: globalErrorHandler)
   }
@@ -185,24 +163,6 @@ public final class LinkedDevicesViewModel: BaseViewModel {
       launchWithErrorHandling { [self] in
         if await service.unlink(row.id) == .removedUnreached { state.notice = .unreachedOnRemove }
         await refresh()
-      }
-    }
-  }
-
-  /// Whether this screen can ask for the history at all.
-  public var offersHistory: Bool { historyFetcher != nil }
-
-  /// A linked device asks for the history its snapshot left out; the main device must be on the
-  /// same network.
-  public func onHistoryClicked() {
-    guard let historyFetcher, state.history != .running else { return }
-    state.history = .running
-    launchWithErrorHandling { [self] in
-      switch await historyFetcher.fetch() {
-      case .done: state.history = .done
-      case .noMainDevice, .failed: state.history = .failed
-      case .mainAway: state.history = .mainAway
-      case .notOnNetwork: state.history = .notOnNetwork
       }
     }
   }

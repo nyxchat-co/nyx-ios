@@ -175,6 +175,7 @@ public final class FakeMessageControlRepository: MessageControlRepository {
     case applyPeerAvatar(conversationId: String, peerDid: String, avatar: ProfileAvatar)
     case applyGroupAvatar(
       groupId: String, byDid: String, avatar: ProfileAvatar, receivedAt: Int64)
+    case applyParked
     case pruneExpired
   }
 
@@ -211,6 +212,10 @@ public final class FakeMessageControlRepository: MessageControlRepository {
       state.calls.append(call)
       return stub(state.stubs)
     }
+  }
+
+  public func applyParked() async throws {
+    state.withLock { $0.calls.append(.applyParked) }
   }
 
   public func hasGroupCreator(groupId: String) async throws -> Bool {

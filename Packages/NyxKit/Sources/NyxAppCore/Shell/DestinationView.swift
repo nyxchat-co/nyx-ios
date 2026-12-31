@@ -61,8 +61,12 @@ struct DestinationView: View {
         viewModel: shell.logInViewModel(entry),
         onUpdate: shell.openUpdate,
         onLoginSuccess: {
-          send(ScreenNavigation.loginSucceeded)
-          if let work = shell.workToResume { send(work) }
+          if shell.isJoinMarked {
+            send(ScreenNavigation.joinPending)
+          } else {
+            send(ScreenNavigation.loginSucceeded)
+            if let work = shell.workToResume { send(work) }
+          }
         })
     case .home:
       MainTabView(shell: shell, entry: entry)

@@ -6,6 +6,7 @@ import NyxFoundation
 import NyxNavia
 import NyxPersistence
 import NyxProtocol
+import os
 
 /// A restore that stopped for a reason the caller can act on: the port of `BackupException`.
 struct BackupException: Error, Equatable {
@@ -31,6 +32,9 @@ struct BackupException: Error, Equatable {
 /// after it (clearing the onboarding data, the restore flag, the journal) is logged, never undone.
 /// A refusal before the first write (a wrong passphrase, a newer archive, an install that is not
 /// fresh) changes nothing and leaves the PIN setup as it was.
+///
+/// A device that is joining an account (`link`) holds its link pair and that pair's session, which
+/// no snapshot brought: its undo leaves them.
 final class BackupImporter: Sendable {
   static let journalName = "journal.txt"
   /// The size of the buffer a staged media file is copied through.
@@ -46,6 +50,10 @@ final class BackupImporter: Sendable {
   /// carry, by table and column.
   private static let knownDefaults: [String: String] = ["conversations\u{0}status": "ACTIVE"]
 
+  private static let historyPrefix = "history-"
+  /// What a history leaves free on the disk, for its rows and for the rest of the device.
+  static let spareBytes: Int64 = 64 * 1024 * 1024
+
   private let database: BackupDatabase
   private let navia: any NaviaEntryStore
   private let crypto: BackupCrypto
@@ -59,6 +67,9 @@ final class BackupImporter: Sendable {
   private let stagingRoot: URL
   private let now: @Sendable () -> Int64
   private let log: NyxLog
+  private let freeBytes: @Sendable (URL) -> Int64
+  /// The staging directories of the histories that are being filed now.
+  private let historiesUnderway = OSAllocatedUnfairLock(initialState: Set<String>())
 
   init(
     database: BackupDatabase,
@@ -73,8 +84,10 @@ final class BackupImporter: Sendable {
     history: any RestoredHistory,
     stagingRoot: URL,
     now: @escaping @Sendable () -> Int64,
-    log: NyxLog = NyxLog(.backup)
+    log: NyxLog = NyxLog(.backup),
+    freeBytes: @escaping @Sendable (URL) -> Int64 = BackupImporter.volumeFreeBytes
   ) {
+    self.freeBytes = freeBytes
     self.database = database
     self.navia = navia
     self.crypto = crypto
@@ -96,154 +109,227 @@ final class BackupImporter: Sendable {
   // MARK: History
 
   /// Files the history a main device hands over after linking: messages, reactions, recipients,
-  /// previews and attachments, into a device that is already set up. A message this device holds
-  /// (the same id, or the same sender and wire id) or one of a chat it does not know is left out
-  /// with what hangs off it; nothing else of this device changes, and an archive that holds
-  /// anything but those rows is refused whole.
+  /// previews and attachments, into a device that is already set up. `HistoryFiling` says which of
+  /// them it takes, so a history filed twice changes nothing; nothing else of this device changes,
+  /// and an archive that holds anything but those rows is refused whole.
+  ///
+  /// The database has one writer, so nothing slow is waited for while the rows hold it: the
+  /// archive is first taken to a file, still encrypted, and `onTaken` says that `input` has no more
+  /// to give; its files are then decrypted and put in place, and only the rows are read inside the
+  /// transaction. A committed item therefore has its file, and a run that ends before the commit
+  /// leaves files no row names: they all go here, or with the sweep after the next PIN where the
+  /// process died.
   func restoreHistory(
     input: any ArchiveByteSource,
     source: BackupKeySource,
     cancel: CancelFlag,
+    onTaken: @Sendable () -> Void = {},
     progress: @escaping @Sendable (BackupProgress) -> Void
   ) async throws -> BackupSummary {
     guard try await userRepository.isSetupComplete() else {
       throw BackupException(failure: .io(cause: "NoAccount"))
     }
     let tracking = TrackingInput(input)
-    let staging = stagingRoot.appending(
-      path: "history-\(UUID().uuidString.lowercased())", directoryHint: .isDirectory)
-    let collected = Unchecked(Collected())
-    defer { try? FileManager.default.removeItem(at: staging) }
+    let name = Self.historyPrefix + UUID().uuidString.lowercased()
+    let staging = stagingRoot.appending(path: name, directoryHint: .isDirectory)
+    historiesUnderway.withLock { _ = $0.insert(name) }
+    var placed: [String] = []
+    let result: Result<BackupSummary, any Error>
     do {
-      try cancel.check()
-      let opened: OpenedArchive
-      do {
-        opened = try await crypto.decryptingInput(from: tracking, source: source)
-      } catch is ArchiveAuthError {
-        throw ArchiveError.corrupt
-      }
-      let reader = ArchiveReader(input: opened.input)
-      _ = try readManifest(reader)
-      progress(BackupProgress(bytes: tracking.count, records: reader.recordCount))
-      try prepareStagingRoot()
-      try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-
-      let readerBox = Unchecked(reader)
-      try await database.write { [self] session in
-        let reader = readerBox.value
-        var inserter = RowInserter(session)
-        var skips = HistorySkips(session)
-        while true {
-          try cancel.check()
-          switch try reader.next() {
-          case .end:
-            try Self.settleHistoryItems(session, restored: collected.value.stagedNames, skips)
-            return
-          case .media(let name, _, let content):
-            try collected.value.stage(name: name, content: content, into: staging)
-          case .data(let type, let payload):
-            guard type == RecordType.rows else { throw ArchiveError.corrupt }
-            let decoded = try RowCodec.decodeRecord(payload)
-            guard ExportScope.historyTables.contains(where: { $0.name == decoded.table }) else {
-              throw ArchiveError.corrupt
-            }
-            let kept = try skips.keep(decoded)
-            collected.value.rows += try inserter.insert(.init(table: decoded.table, rows: kept))
-          }
-          progress(BackupProgress(bytes: tracking.count, records: reader.recordCount))
-        }
-      }
-      try placeMedia(collected.value, staging: staging, journaled: false)
-      let records = readerBox.value.recordCount
-      progress(BackupProgress(bytes: tracking.count, records: records))
-      return BackupSummary(
-        records: records, rows: collected.value.rows,
-        mediaFiles: collected.value.stagedNames.count, bytes: tracking.count)
+      result = .success(
+        try await fileHistory(
+          tracking, staging: staging, source: source, cancel: cancel, onTaken: onTaken,
+          progress: progress, placed: &placed))
+    } catch {
+      result = .failure(error)
+    }
+    if case .success = result {
+      // A task of its own, so a cancelled caller does not leave the files behind
+      let unused = placed
+      await Task.detached { [self] in await dropUnnamed(unused) }.value
+    } else {
+      // No row of them was committed, and the database may be closed or gone: every file goes
+      for name in placed { removeFile(name) }
+    }
+    for file in placed { fileStore.release(file) }
+    try? FileManager.default.removeItem(at: staging)
+    historiesUnderway.withLock { _ = $0.remove(name) }
+    do {
+      return try result.get()
     } catch {
       if error is CancellationError || cancel.isCancelled { throw CancellationError() }
       throw BackupException(failure: classify(error, tracking: tracking, source: source))
     }
   }
 
-  /// Which messages and items of a history archive this device takes: the ones it does not hold
-  /// and has a chat for.
-  private struct HistorySkips {
-    private let session: BackupSession
-    private var messages: Set<[UInt8]> = []
-    private var items: Set<[UInt8]> = []
-    private(set) var taken: [String] = []
-
-    init(_ session: BackupSession) {
-      self.session = session
-    }
-
-    mutating func keep(_ decoded: RowCodec.Decoded) throws -> [ArchiveRow] {
-      var kept: [ArchiveRow] = []
-      for row in decoded.rows {
-        switch decoded.table {
-        case "messages":
-          let id = Self.key(row["id"])
-          if try hasChat(row["conversation_id"]) && !holds(row) {
-            kept.append(row)
-          } else {
-            messages.insert(id)
-          }
-        case "attachments":
-          let id = Self.key(row["id"])
-          if messages.contains(Self.key(row["message_id"])) {
-            items.insert(id)
-          } else {
-            taken.append(String(decoding: id, as: UTF8.self))
-            kept.append(row)
-          }
-        case "attachment_previews":
-          if !items.contains(Self.key(row["attachment_id"])) { kept.append(row) }
-        default:
-          if !messages.contains(Self.key(row["message_id"])) { kept.append(row) }
-        }
+  private func fileHistory(
+    _ tracking: TrackingInput, staging: URL, source: BackupKeySource, cancel: CancelFlag,
+    onTaken: @Sendable () -> Void, progress: @escaping @Sendable (BackupProgress) -> Void,
+    placed: inout [String]
+  ) async throws -> BackupSummary {
+    try cancel.check()
+    try prepareStagingRoot()
+    dropHistoriesLeftBehind()
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    let archive = staging.appending(path: "archive", directoryHint: .notDirectory)
+    try await Self.offPool { [self] in
+      try takeWhole(tracking, into: archive, cancel: cancel) {
+        progress(BackupProgress(bytes: tracking.count, records: 0))
       }
-      return kept
+    }
+    onTaken()
+
+    let collected = Unchecked(Collected())
+    let first = Unchecked(try await openHistory(archive, source: source))
+    // The end of the archive is reached here, so all of it is authentic before anything is placed
+    let rowRecords = try await Self.offPool {
+      var rowRecords = 0
+      while true {
+        try cancel.check()
+        switch try first.value.next() {
+        case .end: return rowRecords
+        case .media(let media, _, let content):
+          try collected.value.stage(name: media, content: content, into: staging)
+        case .data(let type, _):
+          guard type == RecordType.rows else { throw ArchiveError.corrupt }
+          rowRecords += 1
+        }
+        progress(BackupProgress(bytes: tracking.count, records: first.value.recordCount))
+      }
+    }
+    let records = first.value.recordCount
+
+    let named = try await database.readSnapshot { try HistoryFiling.filesNamed($0) }
+    for file in collected.value.stagedNames {
+      let destination = try fileStore.fileFor(file)
+      if named.contains(file)
+        && FileManager.default.fileExists(atPath: destination.path(percentEncoded: false))
+      {
+        continue
+      }
+      placed.append(file)
+      fileStore.hold(file)
+      try place(staging.appending(path: file, directoryHint: .notDirectory), at: destination)
     }
 
-    private func hasChat(_ id: RowValue?) throws -> Bool {
-      guard let id else { return false }
-      return try session.exists("SELECT 1 FROM conversations WHERE id = ?", [id])
+    let again = Unchecked(try await openHistory(archive, source: source))
+    let time = now()
+    try await database.write { session in
+      let reader = again.value
+      var inserter = RowInserter(session)
+      var filing = try HistoryFiling(session, now: time)
+      var rows: Int64 = 0
+      var left = rowRecords
+      // The files follow the rows, and are not read again
+      while left > 0 {
+        try cancel.check()
+        guard case .data(_, let payload) = try reader.next() else { continue }
+        let decoded = try RowCodec.decodeRecord(payload)
+        guard ExportScope.historyTables.contains(where: { $0.name == decoded.table }) else {
+          throw ArchiveError.corrupt
+        }
+        rows += try inserter.insert(.init(table: decoded.table, rows: try filing.take(decoded)))
+        left -= 1
+      }
+      try filing.settle(files: collected.value.stagedNames)
+      collected.value.rows = rows
     }
+    progress(BackupProgress(bytes: tracking.count, records: records))
+    return BackupSummary(
+      records: records, rows: collected.value.rows,
+      mediaFiles: collected.value.stagedNames.count, bytes: tracking.count)
+  }
 
-    private func holds(_ row: ArchiveRow) throws -> Bool {
-      guard let id = row["id"] else { return false }
-      let sender = row["wire_sender_id"] ?? .null
-      let wire = row["wire_id"] ?? .null
-      return try session.exists(
-        "SELECT 1 FROM messages WHERE id = ? OR (wire_sender_id = ? AND wire_id = ?)",
-        [id, sender, wire])
-    }
-
-    private static func key(_ value: RowValue?) -> [UInt8] {
-      if case .text(let text)? = value { Array(text.utf8) } else { [] }
+  /// Runs `work`, which blocks on a stream or a file for as long as a history takes, on a thread
+  /// that is not one of the cooperative pool.
+  private static func offPool<Value: Sendable>(
+    _ work: @escaping @Sendable () throws -> Value
+  ) async throws -> Value {
+    try await withCheckedThrowingContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(with: Result(catching: work))
+      }
     }
   }
 
-  /// An item of the history whose file did not come is fetched again, or ends as expired when it
-  /// has no blob to fetch.
-  private static func settleHistoryItems(
-    _ session: BackupSession, restored: [String], _ skips: HistorySkips
-  ) throws {
-    let restoredNames = Set(restored.map { Array($0.utf8) })
-    for id in skips.taken {
-      guard
-        let row = try session.firstRow(
-          "SELECT transfer_state, local_file, blob_id FROM attachments WHERE id = ?", [.text(id)]),
-        text(row.columns[0].value) == "AVAILABLE"
-      else { continue }
-      let hasBlob = text(row.columns[2].value) != nil
-      if let file = text(row.columns[1].value), restoredNames.contains(Array(file.utf8)) {
-        continue
-      }
-      try session.execute(
-        "UPDATE attachments SET transfer_state = ?, transferred_bytes = 0, local_file = NULL WHERE id = ?",
-        [.text(hasBlob ? "REMOTE" : "EXPIRED"), .text(id)])
+  /// What a history that was cut by the end of the process left in the staging directory.
+  private func dropHistoriesLeftBehind() {
+    let manager = FileManager.default
+    let underway = historiesUnderway.withLock { $0 }
+    for item
+      in (try? manager.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: nil)) ?? []
+    where item.lastPathComponent.hasPrefix(Self.historyPrefix)
+      && !underway.contains(item.lastPathComponent)
+    {
+      try? manager.removeItem(at: item)
     }
+  }
+
+  /// Copies `input` to `archive` to its end. The stream does not say how long it is, but the files
+  /// in it are needed a second time, decrypted, so it stops as soon as there is no room for as much
+  /// again.
+  private func takeWhole(
+    _ input: TrackingInput, into archive: URL, cancel: CancelFlag, report: () -> Void
+  ) throws {
+    let sink = try FileArchiveSink(url: archive)
+    defer { sink.cancel() }
+    var buffer = [UInt8](repeating: 0, count: Self.copyBufferBytes)
+    var reported: Int64 = 0
+    while true {
+      try cancel.check()
+      if freeBytes(stagingRoot) < input.count + Self.spareBytes {
+        throw FileArchiveError.system(ENOSPC)
+      }
+      let read = try buffer.withUnsafeMutableBytes { try input.read(into: $0) }
+      if read == 0 { break }
+      try buffer.withUnsafeBytes { try sink.write(UnsafeRawBufferPointer(rebasing: $0[..<read])) }
+      if input.count - reported >= Int64(ReportingInput.reportEveryBytes) {
+        reported = input.count
+        report()
+      }
+    }
+    // Not synced: the file is of use to this run only
+  }
+
+  private func openHistory(_ archive: URL, source: BackupKeySource) async throws -> ArchiveReader {
+    let input = TrackingInput(try FileArchiveSource(url: archive, requireMagic: false))
+    let opened: OpenedArchive
+    do {
+      opened = try await crypto.decryptingInput(from: input, source: source)
+    } catch is ArchiveAuthError {
+      throw ArchiveError.corrupt
+    }
+    let reader = ArchiveReader(input: opened.input)
+    _ = try readManifest(reader)
+    return reader
+  }
+
+  private func removeFile(_ name: String) {
+    guard let file = try? fileStore.fileFor(name) else { return }
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  /// Takes back the files of a filed history that no row names: those of messages it did not take.
+  private func dropUnnamed(_ names: [String]) async {
+    if names.isEmpty { return }
+    do {
+      let named = try await database.readSnapshot { try HistoryFiling.filesNamed($0) }
+      for name in names where !named.contains(name) { removeFile(name) }
+    } catch {
+      log.warning("Files of a history are left to the sweep: \(errorTypeName(error))")
+    }
+  }
+
+  /// The free space of the volume `directory` is on.
+  static func volumeFreeBytes(_ directory: URL) -> Int64 {
+    let values = try? directory.resourceValues(forKeys: [
+      .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+    ])
+    if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 {
+      return important
+    }
+    // Unknown is not none: the writes themselves fail on a full disk
+    return values?.volumeAvailableCapacity.map(Int64.init) ?? Int64.max
   }
 
   // MARK: Contacts
@@ -404,17 +490,21 @@ final class BackupImporter: Sendable {
   ///
   /// It runs in a task of its own, so a cancelled caller does not cut the wipe short.
   func recoverInterruptedRestore() async throws {
-    try await Task.detached { [self] in try await recover() }.value
+    try await recover(beforeLink: false)
   }
 
-  private func recover() async throws {
+  private func recover(beforeLink: Bool) async throws {
+    try await Task.detached { [self] in try await wipeInterrupted(beforeLink: beforeLink) }.value
+  }
+
+  private func wipeInterrupted(beforeLink: Bool) async throws {
     guard try marker.isPending() else { return }
     if try await userRepository.isSetupComplete() {
       try marker.clear()
       try? FileManager.default.removeItem(at: journalURL)
       return
     }
-    if await undoJournal(clearRows: true) {
+    if await undoJournal(beforeLink ? .linked : .all) {
       for item
         in (try? FileManager.default.contentsOfDirectory(
           at: stagingRoot, includingPropertiesForKeys: nil)) ?? []
@@ -439,9 +529,12 @@ final class BackupImporter: Sendable {
     cancel: CancelFlag,
     progress: @escaping @Sendable (BackupProgress) -> Void
   ) async throws -> BackupSummary {
-    try await recoverInterruptedRestore()
+    try await recover(beforeLink: link)
     guard try await isFreshInstall() else { throw BackupException(failure: .notFreshInstall) }
-    guard let pin = try await onboarding.getPin(), !pin.isEmpty else {
+    // A join taken up again after a restart opened its keys with the login, which leaves no PIN
+    // here
+    let pin = try await onboarding.getPin().flatMap { $0.isEmpty ? nil : $0 }
+    guard pin != nil || link else {
       throw BackupException(failure: .io(cause: "PinNotSetError"))
     }
 
@@ -488,7 +581,7 @@ final class BackupImporter: Sendable {
           switch record {
           case .end:
             collected.value.newestMessageMs = try Self.newestMessageMs(session)
-            try Self.applyFixUps(session, restored: collected.value.stagedNames)
+            try Self.applyFixUps(session, restored: collected.value.stagedNames, link: link)
             return
           case .media(let name, _, let content):
             try collected.value.stage(name: name, content: content, into: staging)
@@ -536,10 +629,10 @@ final class BackupImporter: Sendable {
         // Rows only need undoing once committed; before that the transaction rolled back. The
         // journal undoes navia keys and files, and the flag stays if any of it fails. A task of
         // its own, so a cancelled caller does not cut the undo short.
-        let started = committed
-        await Task.detached { [self] in await undo(committed: started) }.value
+        let rows: Rows = !committed ? .none : link ? .linked : .all
+        await Task.detached { [self] in await undo(rows) }.value
         // A device that is joining an account tries again from the code, with the PIN it already chose
-        if link { try? await onboarding.setPin(pin) }
+        if link, let pin { try? await onboarding.setPin(pin) }
       }
       if cancelled { throw CancellationError() }
       throw BackupException(failure: failure)
@@ -550,8 +643,16 @@ final class BackupImporter: Sendable {
     for index in collected.value.navia.indices { collected.value.navia[index].value.wipeBytes() }
   }
 
-  private func undo(committed: Bool) async {
-    let undone = await undoJournal(clearRows: committed)
+  /// The rows an undo takes back.
+  private enum Rows: Equatable {
+    case none
+    /// Those a link's snapshot brought: not the link pair.
+    case linked
+    case all
+  }
+
+  private func undo(_ rows: Rows) async {
+    let undone = await undoJournal(rows)
     do {
       try await onboarding.clearAll()
     } catch {
@@ -625,9 +726,15 @@ final class BackupImporter: Sendable {
     guard fsync(descriptor) == 0 else { throw FileArchiveError.system(errno) }
   }
 
-  private func clearTables() async -> Bool {
+  private func clearTables(_ rows: Rows) async -> Bool {
     do {
-      try await database.clearAllTables()
+      switch rows {
+      case .none: break
+      case .linked:
+        try await database.clear(
+          tables: ExportScope.linkTables.reversed().map(\.name).filter { $0 != "own_devices" })
+      case .all: try await database.clearAllTables()
+      }
       return true
     } catch {
       log.warning("Clearing tables failed: \(errorTypeName(error))")
@@ -635,17 +742,16 @@ final class BackupImporter: Sendable {
     }
   }
 
-  /// Takes back what the journal names (and, with `clearRows`, every database row and the restored
+  /// Takes back what the journal names (and the `rows` of the database, with the restored
   /// history): navia entries, placed media files, the settings the restore wrote where there were
   /// none (`P`) and the device epoch it wrote where there was none (`E`). A navia key that is
   /// already gone counts as removed.
   /// A line with fewer than three fields, or one that does not decode, is skipped. A `P` line takes
   /// a setting back only when an archive may carry its key: the journal is not trusted to name any
   /// other. Returns whether all of it was undone; the journal stays otherwise.
-  private func undoJournal(clearRows: Bool) async -> Bool {
-    var ok = true
-    if clearRows {
-      ok = await clearTables()
+  private func undoJournal(_ rows: Rows) async -> Bool {
+    var ok = await clearTables(rows)
+    if rows != .none {
       do {
         try history.clear()
       } catch {
@@ -858,14 +964,14 @@ final class BackupImporter: Sendable {
   ///   can be fetched again; one with no blob id (a note to self keeps its items on this device
   ///   only) has nothing to fetch and ends `EXPIRED`.
   /// - every mailbox counts one more restore (`gen`), so the mediator closes the phone the backup
-  ///   came from.
-  private static func applyFixUps(_ session: BackupSession, restored: [String]) throws {
+  ///   came from; a device being linked has only the mailbox of its own link pair.
+  private static func applyFixUps(_ session: BackupSession, restored: [String], link: Bool) throws {
     let failed = RowValue.text(MessageStatus.failed.rawValue)
     let sending = RowValue.text(MessageStatus.sending.rawValue)
     try session.execute("UPDATE messages SET status = ? WHERE status = ?", [failed, sending])
     try session.execute(
       "UPDATE message_recipients SET status = ? WHERE status = ?", [failed, sending])
-    try session.execute("UPDATE mailboxes SET gen = gen + 1")
+    if !link { try session.execute("UPDATE mailboxes SET gen = gen + 1") }
     // A copy that waited for a session waited on a session this device no longer has
     try session.execute(
       "UPDATE message_recipients SET status = ? WHERE status = ?",
@@ -931,19 +1037,22 @@ final class BackupImporter: Sendable {
 
   // MARK: After the commit
 
-  private func placeMedia(_ collected: Collected, staging: URL, journaled: Bool = true) throws {
-    let manager = FileManager.default
+  private func placeMedia(_ collected: Collected, staging: URL) throws {
     for name in collected.stagedNames {
-      let from = staging.appending(path: name, directoryHint: .notDirectory)
       let destination = try fileStore.fileFor(name)
-      try? manager.removeItem(at: destination)
-      if journaled { try journal("F", name) }
-      do {
-        try manager.moveItem(at: from, to: destination)
-      } catch {
-        try manager.copyItem(at: from, to: destination)
-        try? manager.removeItem(at: from)
-      }
+      try journal("F", name)
+      try place(staging.appending(path: name, directoryHint: .notDirectory), at: destination)
+    }
+  }
+
+  private func place(_ from: URL, at destination: URL) throws {
+    let manager = FileManager.default
+    try? manager.removeItem(at: destination)
+    do {
+      try manager.moveItem(at: from, to: destination)
+    } catch {
+      try manager.copyItem(at: from, to: destination)
+      try? manager.removeItem(at: from)
     }
   }
 

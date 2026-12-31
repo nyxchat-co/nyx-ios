@@ -134,6 +134,23 @@ struct ChatsTabHeaderTests {
     #expect(avatar(screen) == first)
   }
 
+  @Test(
+    "the chats of a linked device wait under a strip until the messages are here",
+    arguments: [HistoryState.trying, .waiting, .receiving])
+  func historyStrip(history: HistoryState) throws {
+    let model = LiveChats(chats(30))
+    let screen = TabScreenHost(LiveChatsView(model: model), statusBar: true)
+    let first = try #require(avatar(screen))
+
+    model.state.history = history
+    screen.settle()
+    #expect(try #require(avatar(screen)).lowerBound > first.lowerBound + 30)
+
+    model.state.history = .settled
+    screen.settle()
+    #expect(avatar(screen) == first)
+  }
+
   @Test("a chosen filter's row stays right under the small header")
   func pinnedFilterRow() throws {
     let chats = host(30) { $0.currentFilter = .messages }

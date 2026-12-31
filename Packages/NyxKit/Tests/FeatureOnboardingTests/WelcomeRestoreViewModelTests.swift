@@ -102,7 +102,7 @@ struct WelcomeRestoreViewModelTests {
 
   @Test("a restart after the phone was erased says so once")
   func erasedPhoneSaysSoOnce() async {
-    erasedNotice.mark()
+    erasedNotice.mark(.moved)
     viewModel.onAppear()
     await finish()
 
@@ -119,29 +119,29 @@ struct WelcomeRestoreViewModelTests {
 
   @Test("building the view model reads nothing and shows nothing")
   func initializerDoesNothing() async {
-    erasedNotice.mark()
+    erasedNotice.mark(.moved)
     let model = WelcomeRestoreViewModel(
       getStartDestinationUseCase: startDestination, flow: flow, erasedNotice: erasedNotice)
     await finish(model)
 
     #expect(flow.notice == nil)
-    #expect(erasedNotice.consume(), "the note is still there")
+    #expect(erasedNotice.consume() == .moved, "the note is still there")
   }
 
   @Test("the note is read once however often the screen appears")
   func appearingTwiceReadsOnce() async {
-    erasedNotice.mark()
+    erasedNotice.mark(.moved)
     viewModel.onAppear()
     await finish()
     #expect(await waitUntil { viewModel.notice == .phoneErased })
     viewModel.onNoticeDismissed()
     #expect(await waitUntil { viewModel.notice == nil })
 
-    erasedNotice.mark()
+    erasedNotice.mark(.moved)
     viewModel.onAppear()
     await finish()
 
     #expect(viewModel.notice == nil)
-    #expect(erasedNotice.consume())
+    #expect(erasedNotice.consume() == .moved)
   }
 }

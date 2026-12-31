@@ -675,4 +675,21 @@ struct ChatsViewModelTests {
       "Menu must not open over a conversation that does not exist")
     #expect(state.chatMenuState.selectedConversation == nil)
   }
+
+  @Test("the strip follows where the messages of a linked device are, and a tap tries now")
+  func followsTheOwedHistory() async {
+    let history = FakeHistoryWatching()
+    var fixture = ChatsFixture()
+    fixture.owedHistory = history
+    let viewModel = fixture.makeViewModel()
+    viewModel.onAppear()
+
+    history.set(.waiting)
+    #expect(await waitUntil { viewModel.state.history == .waiting })
+    viewModel.onHistoryClicked()
+    history.set(.settled)
+
+    #expect(history.tries == 1)
+    #expect(await waitUntil { viewModel.state.history == .settled })
+  }
 }

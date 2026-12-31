@@ -59,7 +59,7 @@ extension MessageStore {
         db,
         sql: """
           SELECT id, wire_id AS wireId, wire_sender_id AS wireSenderId, \
-          conversation_id AS conversationId FROM messages \
+          conversation_id AS conversationId, type FROM messages \
           WHERE conversation_id = :conversationId AND \(Self.clearableMessage)
           """,
         arguments: ["conversationId": conversationId, "now": now])

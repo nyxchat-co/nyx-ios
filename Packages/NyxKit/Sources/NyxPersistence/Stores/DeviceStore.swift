@@ -695,6 +695,15 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// This device has no main device any more: what one told says nothing of the next, and its
+  /// `settings` are taken under any rev again.
+  public func forgetMainSettings() async throws {
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM sync_revs WHERE key = 'settings'")
+      try Self.forgetLevels(db)
+    }
+  }
+
   private static func forgetLevels(_ db: Database) throws {
     try db.execute(
       sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?, ?)",
@@ -710,27 +719,37 @@ public struct DeviceStore: Sendable {
       try Row.fetchAll(
         db, sql: "SELECT device_id, link_our_did, link_peer_did FROM pending_unlinks ORDER BY rowid"
       ).map {
-        OwnDeviceRecord(
-          id: $0["device_id"], name: "", platform: "", main: false, linkOurDid: $0["link_our_did"],
-          linkPeerDid: $0["link_peer_did"])
+        let id: String = $0["device_id"]
+        let main = id.hasPrefix(Self.leftMainPrefix)
+        return OwnDeviceRecord(
+          id: main ? String(id.dropFirst(Self.leftMainPrefix.count)) : id, name: "", platform: "",
+          main: main, linkOurDid: $0["link_our_did"], linkPeerDid: $0["link_peer_did"])
       }
     }
   }
 
-  /// Keeps `device` and its pair until its `unlink` is taken.
+  /// Marks the row of a main device this one left; every other row is a device that was removed.
+  private static let leftMainPrefix = "main:"
+
+  private static func owedId(_ device: OwnDeviceRecord) -> String {
+    device.main ? leftMainPrefix + device.id : device.id
+  }
+
+  /// Keeps `device` and its pair until it is told that the pair is over.
   public func oweUnlink(_ device: OwnDeviceRecord) async throws {
     try await database.write { db in
       try db.execute(
         sql:
           "INSERT OR REPLACE INTO pending_unlinks (device_id, link_our_did, link_peer_did) VALUES (?, ?, ?)",
-        arguments: [device.id, device.linkOurDid, device.linkPeerDid])
+        arguments: [Self.owedId(device), device.linkOurDid, device.linkPeerDid])
     }
   }
 
-  /// The `unlink` of the device `id` was taken: the debt is paid.
-  public func settleUnlink(id: String) async throws {
+  /// `device` was told: the debt is paid.
+  public func settleUnlink(_ device: OwnDeviceRecord) async throws {
     try await database.write { db in
-      try db.execute(sql: "DELETE FROM pending_unlinks WHERE device_id = ?", arguments: [id])
+      try db.execute(
+        sql: "DELETE FROM pending_unlinks WHERE device_id = ?", arguments: [Self.owedId(device)])
     }
   }
 

@@ -48,7 +48,8 @@ struct LoginScreenTests {
       >(.success),
       biometricVault: vault, authStateManager: session.manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: FakeRestoreRecovery()),
-      repairSetupFlag: StubNoParamsUseCase<Void>(()), pads: LoginPads(), isOverCall: false,
+      repairSetupFlag: StubNoParamsUseCase<Void>(()), isJoinPending: { false },
+      pads: LoginPads(), isOverCall: false,
       globalErrorHandler: nil, clock: clock, untilAppIsActive: {}, isAppActive: { true })
   }
 
