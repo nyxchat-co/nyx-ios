@@ -139,7 +139,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private enum Due: String {
     case move = "rebind_next_move_at"
     case moveBack = "rebind_next_move_back_at"
-    case mint = "device_next_mint_at"
+    // A wait kept under the earlier key was drawn for chats that no longer get a mailbox
+    case mint = "device_next_new_mint_at"
   }
   private var movesBackLeft = 0
   private var task: Task<Void, Never>?
@@ -341,12 +342,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
   }
 
-  /// A linked device at Maximum makes the mailbox of each chat one at a time, on the same
+  /// A linked device at Maximum makes the mailbox of each new chat one at a time, on the same
   /// exponential gaps as the chat moves.
   private func mintNextDevice() async {
-    guard anonymity.isOn else { return }
-    let waiting = await devicesPending()
+    let waiting = anonymity.isOn ? await devicesPending() : 0
     guard waiting > 0 else {
+      // The wait drawn for a queue that emptied never fires on the next new chat
       forget(.mint)
       return
     }

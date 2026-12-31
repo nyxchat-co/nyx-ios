@@ -159,6 +159,24 @@ struct MailboxMigratorTests {
     #expect(made.withLock { $0 } == 1)
   }
 
+  @Test(
+    "the wait drawn for a DID is dropped once none waits or the level fell, and an old one never fires",
+    arguments: [(0, true), (1, false)])
+  func mintWaitDropped(waiting: Int, on: Bool) async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let mint: @Sendable () async -> Void = { made.withLock { $0 += 1 } }
+    // A wait that has passed, as 1.0.2 kept it
+    let times = MailboxMoveTimes.inMemory(["device_next_mint_at": 1])
+
+    await migrator(devicesPending: { 1 }, mintDevice: mint, isMain: false, times: times).run()
+    #expect(made.withLock { $0 } == 0)
+    #expect(try times.due("device_next_new_mint_at") > 0)
+
+    await migrator(on: on, devicesPending: { waiting }, isMain: false, times: times).run()
+
+    #expect(try times.due("device_next_new_mint_at") == 0)
+  }
+
   @Test("a rebind carries the list for the new root, and the devices follow once the peer answers")
   func rebindCarriesTheList() async throws {
     let lists = RecordingRebindLists()

@@ -886,6 +886,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case linkJoinTitle = "link_join_title"
   case linkJoinTryAgain = "link_join_try_again"
   case linkJoinWaitingMain = "link_join_waiting_main"
+  case linkedChatBeingSetUp = "linked_chat_being_set_up"
+  case linkedChatNotSetUp = "linked_chat_not_set_up"
   case linkedDevicesHistoryAction = "linked_devices_history_action"
   case linkedDevicesHistoryDone = "linked_devices_history_done"
   case linkedDevicesHistoryFailed = "linked_devices_history_failed"

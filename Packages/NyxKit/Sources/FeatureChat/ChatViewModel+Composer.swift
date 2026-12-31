@@ -200,6 +200,8 @@ extension ChatViewModel {
   /// What the composer holds as the chat's draft: the text and the reply the composer held before
   /// edit mode while one is open. Blank text is no draft, and a reply alone is not kept.
   private var composerDraft: StoredDraft {
+    // A chat that is not set up here yet gets its composer later: the draft it holds stays
+    if state.chatSetup != nil { return storedDraft }
     let text = draftBeforeEdit?.text ?? state.messageInput
     guard MessageText.hasText(text) else { return StoredDraft() }
     let replyToId =
@@ -262,18 +264,33 @@ extension ChatViewModel {
       draftRestored = true
       storedDraft = StoredDraft(
         text: state.conversation?.draftText, replyToId: state.conversation?.draftReplyToId)
-      if let text = storedDraft.text, state.showsComposer, !MessageText.hasText(state.messageInput)
-      {
-        replyRestoring = storedDraft.replyToId != nil
-        state.messageInput = text
-        onDraftChangedForLinkPreview(text)
-        restoreReply()
-      }
+      if state.showsComposer { fillComposerWithDraft() }
     }
-    if !state.showsComposer, storedDraft.text != nil {
+    if !state.showsComposer, state.chatSetup == nil, storedDraft.text != nil {
       state.messageInput = ""
       state.replyingTo = nil
       draftChanged()
+    }
+  }
+
+  private func fillComposerWithDraft() {
+    guard let text = storedDraft.text, !MessageText.hasText(state.messageInput) else { return }
+    replyRestoring = storedDraft.replyToId != nil
+    state.messageInput = text
+    onDraftChangedForLinkPreview(text)
+    restoreReply()
+  }
+
+  /// Follows whether this linked device can write in the chat. A composer that comes back takes
+  /// the chat's draft.
+  func followChatSetup() {
+    launchWithErrorHandling { [self] in
+      for await setup in observeChatSetup(conversationId) {
+        try Task.checkCancellation()
+        let cameBack = state.chatSetup != nil && setup == nil
+        state.chatSetup = setup
+        if cameBack, draftRestored, state.showsComposer { fillComposerWithDraft() }
+      }
     }
   }
 

@@ -9,24 +9,26 @@ import NyxProtocol
 /// tells the main device the DID, its identity key and the bundles the peers of the root start a
 /// session from (`sync device-keys`, navia's `docs/protocol.md`, 7.7). The mediator allows 500 new
 /// bindings a day, so one pass makes at most `maxPerPass`; a later pass goes on with the rest.
+///
+/// At Maximum each DID is a mailbox, and mailboxes made in a burst, or one for every chat of the
+/// account, would tie those chats together for the mediator. There only a chat made after the link
+/// gets one, on the schedule of the chat moves (`MailboxMigrator`); the chats the link brought get
+/// none by themselves.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
-
-  /// How many mailboxes a Maximum device makes in one go, when it joins and when a chat arrives:
-  /// a burst of new mailboxes would tie them together in time for the mediator; the rest follow
-  /// on the schedule of the chat moves (`MailboxMigrator`).
-  public static let chatsAtMaximum = 1
 
   private let roots: OwnRoots
   private let transport: any DeviceLinkTransport
   private let store: DeviceStore
   private let outbox: SyncOutbox
   private let directory: DeviceDirectory
+  private let anonymity: any MaximumAnonymityRepository
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
-    directory: DeviceDirectory
+    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository
   ) {
+    self.anonymity = anonymity
     self.directory = directory
     self.roots = roots
     self.transport = transport
@@ -34,20 +36,34 @@ public struct DeviceMinter: Sendable {
     self.outbox = outbox
   }
 
-  /// How many of our roots this linked device has no DID of its own under yet; none on the main
-  /// device.
+  /// How many of our roots this linked device still makes a DID for; none on the main device.
   public func pending() async throws -> Int {
     guard try await !directory.isMain() else { return 0 }
+    return try await waiting().count
+  }
+
+  /// The roots with no DID of this device that it makes one for: every one, and at Maximum only
+  /// those of the chats made after the link.
+  private func waiting() async throws -> [OwnRootChat] {
     let done = Set(try await store.thisDevices().map(\.rootDid))
-    return try await roots.all().filter { !done.contains($0.root) }.count
+    let chats = try await roots.all().filter { !done.contains($0.root) }
+    guard anonymity.isOn else { return chats }
+    let new = Set(try await store.newChats().map(CodeUnitKey.init))
+    return chats.filter { new.contains(CodeUnitKey($0.conversationId)) }
+  }
+
+  /// The DIDs made the moment chats are filed, by the join or a `contact` item: none at Maximum,
+  /// where each is a mailbox and waits for its turn.
+  public func mintFiled() async throws {
+    guard !anonymity.isOn else { return }
+    try await mintAll()
   }
 
   /// How many roots got a DID in this pass.
   @discardableResult
   public func mintAll(limit: Int = DeviceMinter.maxPerPass) async throws -> Int {
-    let done = Set(try await store.thisDevices().map(\.rootDid))
     var count = 0
-    for chat in try await roots.all() where !done.contains(chat.root) {
+    for chat in try await waiting() {
       if count >= limit { break }
       guard let did = await transport.mintDeviceDid(conversation: chat.conversationId) else {
         continue
@@ -261,12 +277,7 @@ public actor JoinAccountUseCase: JoinFlow {
     }
     guard progress.advance(from: .importing, to: .minting) else { return }
     do {
-      // At Maximum each DID is a mailbox: the most recent chat gets its own now, so the device is
-      // not mute in it, and the rest one at a time on the schedule of the chat moves
-      // (`MailboxMigrator`)
-      let limit =
-        await env.level() == .maximum ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
-      try await minter.mintAll(limit: limit)
+      try await minter.mintFiled()
     } catch {
       log.warning("Minting the device DIDs failed: \(errorTypeName(error))")
     }

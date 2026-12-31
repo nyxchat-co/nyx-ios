@@ -254,7 +254,8 @@ final class BackupImporter: Sendable {
 
   /// Files the chats a `contact` item carries into a device that is set up already: a chat it
   /// holds is left out, unless it is a group we left and joined again (`rejoin`), and so is one whose rows are not those of its kind. Each chat is written
-  /// whole or not at all.
+  /// whole or not at all, and a filed one is marked as made after the link
+  /// (`DeviceStore.newChats()`).
   ///
   /// - Returns: the ids of the chats filed.
   func fileContacts(_ items: [ContactRow]) async throws -> [String] {
@@ -270,7 +271,10 @@ final class BackupImporter: Sendable {
         try session.execute("SAVEPOINT contact_item")
         do {
           if known {
-            if try Self.rejoin(item.conv, records, session, &inserter) { filed.append(item.conv) }
+            if try Self.rejoin(item.conv, records, session, &inserter) {
+              try Self.markNew(item.conv, session)
+              filed.append(item.conv)
+            }
             try session.execute("RELEASE contact_item")
             continue
           }
@@ -285,6 +289,7 @@ final class BackupImporter: Sendable {
             }
             _ = try inserter.insert(RowCodec.Decoded(table: record.table, rows: rows))
           }
+          try Self.markNew(item.conv, session)
           try session.execute("RELEASE contact_item")
           filed.append(item.conv)
         } catch {
@@ -305,6 +310,12 @@ final class BackupImporter: Sendable {
       }
       return filed
     }
+  }
+
+  private static func markNew(_ id: String, _ session: BackupSession) throws {
+    try session.execute(
+      "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+      [.text(DeviceStore.newChatPrefix + id)])
   }
 
   /// Takes the newer membership of the group `id` that `records` carry: we left the group and joined

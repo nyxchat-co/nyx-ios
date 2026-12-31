@@ -41,8 +41,13 @@ extension SessionContainer {
     single {
       DeviceMinter(
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
-        directory: deviceDirectory)
+        directory: deviceDirectory, anonymity: app.maximumAnonymity)
     }
+  }
+
+  /// Which chat of this linked device cannot be written in yet.
+  var chatSetups: ChatSetups {
+    single { ChatSetups(store: deviceStore, anonymity: app.maximumAnonymity) }
   }
 
   var ownDeviceLists: OwnDeviceLists {
@@ -241,13 +246,8 @@ extension SessionContainer {
         deviceReady: { [unowned self] in await linkDeviceUseCase.deviceReady($0) },
         left: { [unowned self] in await unlinkDeviceUseCase.left(ownDeviceId: $0) },
         contacts: app.backupArchiveImpl,
-        contactsFiled: { [unowned self] in
-          // The new chats get a DID of this device each, as the chats of the snapshot did
-          let limit =
-            await linkEnvironment.level() == .maximum
-            ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
-          _ = try? await deviceMinter.mintAll(limit: limit)
-        })
+        // The new chats get a DID of this device each, as the chats of the snapshot did
+        contactsFiled: { [unowned self] in try? await deviceMinter.mintFiled() })
     }
   }
 

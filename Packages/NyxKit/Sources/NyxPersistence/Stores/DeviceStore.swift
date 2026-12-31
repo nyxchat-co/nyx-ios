@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 
 /// What `DeviceStore.apply(_:devices:now:)` did with a signed list.
 public enum DeviceListOutcome: Sendable, Hashable {
@@ -21,6 +22,16 @@ public struct DeviceSeatFacts: Sendable, Equatable, CustomStringConvertible {
 
   public var description: String {
     "DeviceSeatFacts(devices: \(devices.count), peers: \(peerKeys.count))"
+  }
+}
+
+/// A chat a linked device has no DID of its own in: an active direct chat or a group we are in.
+public struct ChatWithoutDevice: Sendable, Equatable {
+  /// It came after the link and waits for its mailbox (`DeviceStore.newChats()`).
+  public let queued: Bool
+
+  public init(queued: Bool) {
+    self.queued = queued
   }
 }
 
@@ -235,6 +246,75 @@ public struct DeviceStore: Sendable {
   /// and its own minting).
   public func putThisDevice(_ device: DeviceRecord) async throws {
     try await database.write { db in try device.insert(db, onConflict: .replace) }
+  }
+
+  // MARK: - New chats
+
+  /// The `sync_revs` key prefix of a chat filed from a `contact` item, one made after the link. It
+  /// stays on this device. At Maximum only such a chat gets a mailbox by itself.
+  public static let newChatPrefix = "new-chat:"
+
+  /// The ids of the chats that came after the link.
+  public func newChats() async throws -> Set<String> {
+    try await database.read { db in
+      try Set(
+        String.fetchAll(
+          db,
+          sql: """
+            SELECT id FROM conversations WHERE '\(Self.newChatPrefix)' || id IN \
+            (SELECT key FROM sync_revs)
+            """))
+    }
+  }
+
+  /// The chat `conversation` while this is a linked device with no DID of its own in it, the current
+  /// answer first, then after any change. Nil on the main device and for a chat nobody writes to.
+  public func observeChatWithoutDevice(conversation: String)
+    -> AsyncThrowingStream<ChatWithoutDevice?, any Error>
+  {
+    database.observe { db in
+      guard
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE main = 1)")
+          == true,
+        let chat = try ConversationRecord.fetchOne(db, key: conversation),
+        chat.status == ConversationStatus.active.rawValue
+      else { return nil }
+      let root: String?
+      switch chat.type {
+      case ConversationType.group.rawValue:
+        root = try String.fetchOne(
+          db,
+          sql: """
+            SELECT group_did FROM group_members WHERE group_id = ? AND is_self = 1 \
+            AND left_at IS NULL
+            """,
+          arguments: [conversation])
+      case ConversationType.direct.rawValue:
+        let participants = ConversationMapper.toDomainModel(chat).participants
+        // The note to self has no other side and no mailbox
+        root =
+          participants.contains { !$0.isCurrentUser }
+          ? participants.first(where: \.isCurrentUser)?.userId : nil
+      default:
+        root = nil
+      }
+      guard let root,
+        try Bool.fetchOne(
+          db,
+          sql: """
+            SELECT EXISTS (SELECT 1 FROM devices WHERE root_did = ? AND this_device = 1 \
+            AND retired_at IS NULL)
+            """,
+          arguments: [root]) == false
+      else { return nil }
+      let marked =
+        try Bool.fetchOne(
+          db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)",
+          arguments: [Self.newChatPrefix + conversation]) == true
+      // A hidden direct chat is in no queue (`OwnRoots`)
+      return ChatWithoutDevice(
+        queued: marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
+    }
   }
 
   // MARK: - Spares

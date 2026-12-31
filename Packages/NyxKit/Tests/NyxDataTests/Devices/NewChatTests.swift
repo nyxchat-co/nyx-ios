@@ -1,0 +1,204 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxNavia
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// A linked device at Maximum: which chats get a mailbox by themselves, and what it says of a chat
+/// it cannot be written in yet.
+@Suite(.timeLimit(.minutes(1)))
+struct NewChatTests {
+  private let db: TestDatabase
+  private let transport = MintingTransport()
+  private let outbox: SyncOutbox
+
+  init() throws {
+    db = try TestDatabase()
+    outbox = SyncOutbox(
+      store: SyncStore(database: db.database), devices: db.deviceStore,
+      conversations: db.conversations, contacts: db.contacts, wire: ScriptedControlWire(),
+      clock: ManualClock(wallMillis: 10_000))
+  }
+
+  private func minter(maximum: Bool) -> DeviceMinter {
+    DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: FixedAnonymity(isOn: maximum))
+  }
+
+  private func linkTo(main: Bool) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Other", platform: "ios", main: main, linkOurDid: "l-ours",
+        linkPeerDid: "l-peer"))
+  }
+
+  private func chat(
+    _ id: String, at timestamp: Int64 = 0, status: ConversationStatus = .active,
+    hidden: Bool = false
+  ) async throws {
+    try await db.insert(
+      conversationRecord(
+        id: id, status: status,
+        participants: [
+          participant("did:peer:2.EzMe\(id)", "Me", isCurrentUser: true),
+          participant("did:peer:2.EzAna\(id)", "Ana", isCurrentUser: false),
+        ], timestamp: timestamp, isHidden: hidden))
+  }
+
+  private func group(_ id: String, left: Bool = false) async throws {
+    try await db.insert(
+      conversationRecord(
+        id: id, type: .group,
+        participants: [participant("did:peer:2.EzMe\(id)", "Me", isCurrentUser: true)]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: id, groupDid: "did:peer:2.EzMe\(id)", displayName: "Me", isSelf: true,
+        addedAt: 1, leftAt: left ? 2 : nil))
+  }
+
+  private func markNew(_ id: String) async throws {
+    try await db.database.write { database in
+      try database.execute(
+        sql: "INSERT INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: [DeviceStore.newChatPrefix + id])
+    }
+  }
+
+  private func fileDevice(of id: String) async throws {
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:2.EzMe\(id)", deviceDid: "did:mb:\(id)", ik: Data([1]),
+        thisDevice: true))
+  }
+
+  @Test("at Maximum only the chats made after the link get a mailbox, the latest first")
+  func maximumMakesNewChatsOnly() async throws {
+    try await linkTo(main: true)
+    for (number, id) in ["old", "older-new", "latest-new"].enumerated() {
+      try await chat(id, at: Int64(number))
+    }
+    try await markNew("older-new")
+    try await markNew("latest-new")
+    let minter = minter(maximum: true)
+
+    #expect(try await minter.pending() == 2)
+    #expect(try await minter.mintAll(limit: 1) == 1)
+    #expect(transport.conversations == ["latest-new"])
+
+    try await minter.mintAll()
+    #expect(transport.conversations == ["latest-new", "older-new"])
+    #expect(try await minter.pending() == 0)
+  }
+
+  @Test(
+    "a filed chat gets its DID at once below Maximum, and at Maximum none",
+    arguments: [(true, [String]()), (false, ["c1"])])
+  func mintFiled(maximum: Bool, expected: [String]) async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await markNew("c1")
+
+    try await minter(maximum: maximum).mintFiled()
+
+    #expect(transport.conversations == expected)
+  }
+
+  struct Line: Sendable, CustomTestStringConvertible {
+    var name: String
+    var linked = true
+    var maximum = true
+    var group = false
+    var left = false
+    var hidden = false
+    var pending = false
+    var marked = false
+    var made = false
+    var shows: ChatSetup?
+
+    var testDescription: String { name }
+  }
+
+  static let lines: [Line] = [
+    Line(name: "a chat the link brought", shows: .notSetUp),
+    Line(name: "a chat made after it", marked: true, shows: .beingSetUp),
+    Line(name: "a group we are in", group: true, shows: .notSetUp),
+    Line(name: "a new group", group: true, marked: true, shows: .beingSetUp),
+    Line(name: "a chat with its DID", marked: true, made: true, shows: nil),
+    Line(name: "below Maximum", maximum: false, shows: nil),
+    Line(name: "the main device", linked: false, shows: nil),
+    Line(name: "a group we left", group: true, left: true, shows: nil),
+    Line(name: "a chat not accepted yet", pending: true, shows: nil),
+    // A hidden chat is in no queue
+    Line(name: "a hidden chat", hidden: true, marked: true, shows: .notSetUp),
+  ]
+
+  @Test("what a chat says in place of the composer", arguments: lines)
+  func chatSetup(line: Line) async throws {
+    try await linkTo(main: line.linked)
+    if line.group {
+      try await group("c1", left: line.left)
+    } else {
+      try await chat("c1", status: line.pending ? .pending : .active, hidden: line.hidden)
+    }
+    if line.marked { try await markNew("c1") }
+    if line.made { try await fileDevice(of: "c1") }
+    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: line.maximum))
+
+    let first = await setups.observe("c1").first { _ in true }
+
+    #expect(first == .some(line.shows))
+  }
+
+  @Test("the line goes by itself once the chat has its DID")
+  func goesWithTheDid() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    var values = setups.observe("c1").makeAsyncIterator()
+    #expect(await values.next() == .some(.notSetUp))
+
+    try await fileDevice(of: "c1")
+
+    #expect(await values.next() == .some(nil))
+  }
+
+  @Test("a linked device counts no chat that moves, the main device does")
+  func linkedCountsNoMove() async throws {
+    try await chat("c1")
+    let store = MailboxStore(database: db.database)
+    var progress = store.observeProgress().makeAsyncIterator()
+    #expect(try await progress.next()?.total == 1)
+
+    try await linkTo(main: true)
+
+    #expect(try await progress.next()?.total == 0)
+  }
+}
+
+private final class MintingTransport: DeviceLinkTransport {
+  private let made = OSAllocatedUnfairLock(initialState: [String]())
+
+  var conversations: [String] { made.withLock { $0 } }
+
+  func mintLinkDid() async -> String? { nil }
+  func advertiseLink(_ did: String) async -> Bool { true }
+  func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
+  func mintDeviceDid(conversation: String) async -> String? {
+    made.withLock {
+      $0.append(conversation)
+      return "did:mb:device-\($0.count)"
+    }
+  }
+  func mintBundle(ourDid: String) async -> PeerBundle? { testInviterBundle }
+  func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
+  func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult { .acked }
+  func retire(ourDid: String, peerDid: String) async {}
+}

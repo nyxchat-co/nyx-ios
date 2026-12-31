@@ -6798,6 +6798,14 @@ stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
 invites to it that wait on the linked device (`BackupImporter.fileContacts`). nyx-android makes
 the same changes.
 
+At Maximum a linked device makes a DID of its own only for a chat made after it was linked: the join
+makes none, and a `contact` item marks its new chat or rejoined group (`new-chat:<conversation id>`
+in `sync_revs`, which no backup carries). The DIDs are made one per gap of the chat moves, the
+latest chat first; the chats of the snapshot get none. Until a chat has its DID, a line stands in
+place of the composer (`linked_chat_not_set_up`, `linked_chat_being_set_up`). A `device-keys` report
+goes three hours after it was queued or later, one root's per pass and device, and on no link-up
+within two minutes of a dial of the link pair for the person.
+
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
 it. The main device accepts its own row of that invite, answers done when it holds none and is in

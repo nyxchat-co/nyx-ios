@@ -189,7 +189,8 @@ struct LinkDevicesTests {
       archive: EmptyLinkArchive(),
       minter: DeviceMinter(
         roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-        transport: transport, store: store, outbox: outbox, directory: directory),
+        transport: transport, store: store, outbox: outbox, directory: directory,
+        anonymity: FixedAnonymity(isOn: false)),
       signer: FakeLinkSigner(), ratchet: { fatalError("no session here") }, progress: progress,
       rootMover: NoRootMover())
     try await store.putOwnDevice(

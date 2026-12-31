@@ -173,7 +173,7 @@ struct RootMoveTests {
       minter: DeviceMinter(
         roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
         transport: StillTransport(), store: db.deviceStore, outbox: outbox,
-        directory: db.devices),
+        directory: db.devices, anonymity: FixedAnonymity(isOn: false)),
       signer: signer, ratchet: { fatalError("no spare to start") }, progress: JoinProgress(),
       rootMover: linkedMove())
 
@@ -207,7 +207,8 @@ struct RootMoveTests {
     let transport = StillTransport()
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices)
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: FixedAnonymity(isOn: false))
 
     #expect(try await minter.pending() == 2)
     #expect(try await minter.mintAll(limit: 1) == 1)
@@ -221,7 +222,8 @@ struct RootMoveTests {
   func mainDeviceMintsNothing() async throws {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices)
+      transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: FixedAnonymity(isOn: false))
 
     #expect(try await minter.pending() == 0)
   }

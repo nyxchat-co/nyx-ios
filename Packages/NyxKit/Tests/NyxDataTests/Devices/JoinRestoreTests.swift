@@ -34,7 +34,8 @@ struct JoinRestoreTests {
       archive: archive,
       minter: DeviceMinter(
         roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-        transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices),
+        transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+        anonymity: FixedAnonymity(isOn: level == .maximum)),
       signer: NoSigner(), ratchet: { fatalError("no session here") }, progress: progress,
       rootMover: NoRootMover())
   }
@@ -62,8 +63,8 @@ struct JoinRestoreTests {
     SnapshotChunker.split(id: "s1", archive: Data(count: 10))[0]
   }
 
-  @Test("at Maximum the join makes a mailbox for the latest chat only")
-  func maximumMintsOne() async throws {
+  @Test("at Maximum the join makes no mailbox")
+  func maximumMintsNone() async throws {
     try await givenChats(3)
     try await givenAPairedMain()
     let use = join(level: .maximum, archive: JoinArchive(gate: nil))
@@ -71,7 +72,7 @@ struct JoinRestoreTests {
     await use.onSnapshot(snapshot)
 
     #expect(progress.step == .done)
-    #expect(transport.conversations.count == 1)
+    #expect(transport.conversations.isEmpty)
   }
 
   @Test("below Maximum the join makes a DID for every chat")

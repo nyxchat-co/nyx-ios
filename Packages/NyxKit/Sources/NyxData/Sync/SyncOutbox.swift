@@ -52,6 +52,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// How long a leave waits for the other devices to be told of it first.
   static let leaveWait: Duration = .seconds(5)
+
+  /// At Maximum, how long a report of this device's keys waits after it is queued: it names a
+  /// mailbox just made.
+  static let reportDelay: Duration = .seconds(3 * 60 * 60)
+
+  /// How long a link pair that comes up is taken for the one the person had dialled; over Tor that
+  /// takes a while.
+  static let personDial: Duration = .seconds(120)
+
   private static let passPoll: Duration = .milliseconds(20)
 
   /// What a pass may send. At the levels below Maximum everything goes on the one link pair, so
@@ -96,6 +105,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var requested: Set<Scope> = []
     var recorded: [String] = []
     var soon: Task<Void, Never>?
+    /// When the mailbox of a link pair was last dialled for the person, by our DID.
+    var dialledForPerson: [String: Int64] = [:]
     /// The mailboxes of the chats being deleted, by chat and device, read while the chats stood.
     var gone: [String: [String: (our: String, peer: String)]] = [:]
   }
@@ -467,7 +478,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Maximum it waits for a mailbox of its chat that the device may not have made yet, and a link
   /// does not wait on that.
   public func owedCount(deviceId: String) async -> Int {
-    (try? await store.pending(deviceId: deviceId, conversationId: nil))?.count ?? 0
+    let owed = (try? await store.pending(deviceId: deviceId, conversationId: nil)) ?? []
+    // A report of this device's keys waits for its own time, and a sign-out does not wait for it
+    return owed.filter { $0.kind != SyncKind.deviceKeys.rawValue }.count
   }
 
   /// Drops what is owed to `deviceId`: a device that is going has no use for it, and it would only
@@ -697,7 +710,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// At Maximum the rows of each chat go between that chat's mailboxes of the two devices, one chat
   /// to a frame; the rest goes on the link pair, one root to a frame. Only the rows of the chats
-  /// this pass may write are read: a chat that waits for its mailbox may hold many.
+  /// this pass may write are read: a chat that waits for its mailbox may hold many. Of the reports
+  /// of this device's keys a pass takes one root's (`reportsMadeBy`).
   private func deliver(to device: OwnDeviceRecord, within allowed: Scope) async -> Outcome {
     guard await routes.perConversation() else {
       guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
@@ -718,6 +732,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     if behindNote { scopes = scopes.filter { $0.key == note } + scopes.filter { $0.key != note } }
     // Read once, and only when a chat has no mailboxes of its own any more
     var kept: [String: (our: String, peer: String)]?
+    // So that no frame names two new mailboxes, and no two such frames follow each other
+    var reported = false
     for waiting in scopes
     where Self.admits(allowed, key: waiting.key)
       || (behindNote && !waiting.key.hasPrefix("conv:"))
@@ -763,17 +779,23 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         group =
           (try? await store.pending(deviceId: device.id, conversationId: conversation)) ?? []
       }
-      switch allowed {
-      case .reached, .heard: group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
-      case .mailbox(_, let authenticatedAt):
+      if case .mailbox(_, let authenticatedAt) = allowed {
         group = group.filter { $0.queuedAt <= authenticatedAt }
-      default: break
       }
-      // Behind a note to self too they wait
-      if behindNote && key != note {
-        group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
+      let reportsBy = reported ? nil : reportsMadeBy(allowed, pairOf: route.our)
+      group = group.filter { row in
+        guard row.kind == SyncKind.deviceKeys.rawValue else { return true }
+        guard let reportsBy else { return false }
+        return row.queuedAt <= reportsBy
       }
+      reported = reported || group.contains { $0.kind == SyncKind.deviceKeys.rawValue }
       if group.isEmpty { continue }
+      // A note to self dials the pair too, which is the person's doing as much as an ask of linking
+      if dial && isolated {
+        let now = clock.currentTimeMillis
+        let our = route.our
+        state.withLock { $0.dialledForPerson[our] = now }
+      }
       let outcome = await NoMailboxDial.$active.withValue(!dial) {
         await send(group, from: route.our, to: route.peer)
       }
@@ -781,6 +803,27 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       if outcome == .held && !isolated { return .held }
     }
     return .moveOn
+  }
+
+  /// The latest a report of this device's keys may have been queued for a pass of `scope` to send
+  /// it on the link pair of `our`, or nil where the pass sends none. A report goes hours after its
+  /// mailbox was made, when the pair comes up by itself and not for the person, or with the pass at
+  /// connect where the pair is no mailbox: otherwise the two would be tied in time.
+  private func reportsMadeBy(_ scope: Scope, pairOf our: String) -> Int64? {
+    let delay = Self.reportDelay.wholeMilliseconds
+    switch scope {
+    case .all, .unaskedLinking:
+      return clock.currentTimeMillis - delay
+    case .mailbox(_, let authenticatedAt):
+      if let dialled = state.withLock({ $0.dialledForPerson[our] }),
+        (0...Self.personDial.wholeMilliseconds).contains(clock.currentTimeMillis - dialled)
+      {
+        return nil
+      }
+      return authenticatedAt - delay
+    case .conversation, .leaving, .linking, .reached, .heard:
+      return nil
+    }
   }
 
   /// What goes in frames of its own: a chat, whose rows are read once it is known they may go, or

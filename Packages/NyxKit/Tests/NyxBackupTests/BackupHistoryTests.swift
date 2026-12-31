@@ -91,6 +91,8 @@ final class BackupHistoryTests {
     let filed = try await linked.importer().fileContacts([direct, group])
 
     #expect(filed == ["c-direct"])
+    // Only the filed chat is marked as made after the link
+    #expect(try await ids(linked, "sync_revs", "key") == ["new-chat:c-direct"])
     #expect(try await ids(linked, "contacts") == ["contact-bob"])
     #expect(try await ids(linked, "conversations") == ["c-direct", "c-group"])
     let chat = try await linked.dump("conversations").first { $0["id"] == .text("c-direct") }
@@ -191,10 +193,15 @@ final class BackupHistoryTests {
     #expect(try await groupNow().status == "CLOSED")
     #expect(try await linked.count("group_members") == 0)
 
+    try await linked.backupDatabase.write { session in
+      try session.execute("DELETE FROM sync_revs")
+    }
     let second = try membership("did:me-2", joinedAt: 200)
     #expect(try await linked.importer().fileContacts([second]) == ["g1"])
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
     #expect(try await linked.dump("messages").first?["sender_id"] == "did:me-2")
+    // The new membership has a new DID of ours to make a mailbox for
+    #expect(try await ids(linked, "sync_revs", "key") == ["new-chat:g1"])
 
     #expect(try await linked.importer().fileContacts([first]).isEmpty)
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))

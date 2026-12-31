@@ -201,8 +201,7 @@ public actor LinkDeviceUseCase {
   }
 
   /// The new device reported its first DID, or there is nothing for it to report: the device is at
-  /// Maximum, where DIDs are made slowly and only the latest chat gets one at join, or the account has
-  /// no chat.
+  /// Maximum, where the join makes no DID, or the account has no chat.
   private func isReady(_ device: OwnDeviceRecord) async -> Bool {
     if reported == device.id { return true }
     if joinerAtMaximum { return true }
