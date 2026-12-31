@@ -1,3 +1,4 @@
+import GRDB
 import NyxDomain
 import Testing
 
@@ -110,34 +111,99 @@ struct SyncOutboxPurgeTests {
     #expect(try await left() == ["delete-one", "delete-chat"])
   }
 
-  @Test(
-    "a queued edit takes the old text out of what waits for the device",
-    arguments: [
-      (basic, #""before""#),
-      (
-        "https://didcomm.org/navia-media/1.0/attachment",
-        #"{"text":"before","link_preview":{"url":"u"},"timer":{"secs":5}}"#
-      ),
-    ])
-  func editReplacesTheText(type: String, body: String) async throws {
+  /// A chat with `us` and `peer`, a message of each, and both queued for the other device.
+  private func startEdited() async throws {
+    try await storage.conversations.insertConversation(
+      ConversationRecord(
+        id: Self.chat, displayName: "Chat",
+        participants:
+          #"[{"userId":"us","displayName":"Me","role":"MEMBER","isCurrentUser":true,"joinedAt":1},"#
+          + #"{"userId":"peer","displayName":"Bo","role":"MEMBER","isCurrentUser":false,"joinedAt":1}]"#,
+        timestamp: 1_000, type: "DIRECT", status: "ACTIVE"))
+    // Ours travels under its local id; the peer's has one of the sender's choice, here ours too
+    try await storage.messages.insertMessage(
+      MessageRecord(
+        id: "one", wireId: "one", conversationId: Self.chat, senderId: "us", content: "before",
+        timestamp: 1_000, status: "SENT", type: "TEXT"))
+    try await storage.messages.insertMessage(
+      MessageRecord(
+        id: "row-theirs", wireId: "one", conversationId: Self.chat, senderId: "peer",
+        content: "theirs", timestamp: 1_000, status: "DELIVERED", type: "TEXT"))
     try await queue(
       "sent",
-      #"{"t":"sent","conv":"chat","inner":{"id":"one","type":"\#(type)","body":\#(body)}}"#
+      #"{"t":"sent","conv":"chat","inner":{"id":"one","type":"\#(Self.basic)","body":"before"}}"#)
+    try await queue(
+      "recv",
+      #"{"t":"recv","conv":"chat","from":"peer","inner":{"id":"one","type":"\#(Self.basic)","body":"theirs"}}"#
     )
+  }
+
+  private func bodies() async throws -> [String] {
+    try await sync.pending(deviceId: Self.device).map(\.body)
+  }
+
+  @Test("an edit that is only queued changes nothing of what waits")
+  func queuedEditRewritesNothing() async throws {
+    try await startEdited()
+
+    // As a frame relayed from a sender with an old list, before anything has checked its author
     try await queue(
-      "sent",
-      #"{"t":"sent","conv":"chat","inner":{"id":"e1","type":"\#(Self.edit)","body":{"id":"one","at":1,"text":"between"}}}"#
-    )
-    try await queue(
-      "sent",
-      #"{"t":"sent","conv":"chat","inner":{"id":"e2","type":"\#(Self.edit)","body":{"id":"one","at":2,"text":"after"}}}"#
+      "recv",
+      #"{"t":"recv","conv":"chat","from":"peer","inner":{"id":"e1","type":"\#(Self.edit)","body":"{\"id\":\"one\",\"at\":2,\"text\":\"forged\"}"}}"#
     )
 
-    let rows = try await sync.pending(deviceId: Self.device)
-    #expect(try await left() == ["one", "e2"])
-    #expect(rows.allSatisfy { !$0.body.contains("before") && !$0.body.contains("between") })
-    #expect(rows.first?.body.contains("after") == true)
-    #expect(rows.first?.body.contains("link_preview") == false)
+    let rows = try await bodies()
+    #expect(rows.count == 3)
+    #expect(rows.first?.contains(#""body":"before""#) == true)
+  }
+
+  @Test("an accepted edit takes the old text of its author's message out of what waits")
+  func acceptedEditRewrites() async throws {
+    try await startEdited()
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"e1","type":"\#(Self.edit)","body":"{\"id\":\"one\",\"at\":1,\"text\":\"between\"}"}}"#
+    )
+
+    _ = try await storage.messages.applyEdit(
+      messageId: "one", text: "after", linkPreview: nil, at: 2)
+
+    let rows = try await bodies()
+    #expect(rows.count == 2)
+    #expect(rows.first?.contains(#""body":"after""#) == true)
+    #expect(!rows.contains { $0.contains("before") || $0.contains("between") })
+    #expect(rows.last?.contains(#""body":"theirs""#) == true)
+  }
+
+  @Test("another sender's message under the same id keeps its own edit to itself")
+  func editOfTheSameIdByAnother() async throws {
+    try await startEdited()
+
+    _ = try await storage.messages.applyEdit(
+      messageId: "row-theirs", text: "forged", linkPreview: nil, at: 2)
+
+    let rows = try await bodies()
+    #expect(rows.first?.contains(#""body":"before""#) == true)
+    #expect(rows.last?.contains(#""body":"forged""#) == true)
+  }
+
+  @Test("an edited message keeps the reply and the timer it waits with")
+  func editKeepsTheRestOfTheBody() async throws {
+    try await startEdited()
+    try await storage.database.write { db in
+      try db.execute(sql: "DELETE FROM sync_outbox")
+    }
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"one","type":"\#(Self.basic)","body":"{\"text\":\"before\",\"timer\":{\"secs\":5,\"rev\":1},\"link_preview\":{\"url\":\"u\"}}"}}"#
+    )
+
+    _ = try await storage.messages.applyEdit(
+      messageId: "one", text: "after", linkPreview: nil, at: 2)
+
+    let row = try await bodies().first ?? ""
+    #expect(row.contains("after") && !row.contains("before"))
+    #expect(row.contains("timer") && !row.contains("link_preview"))
   }
 
   @Test("how a gone chat stands and was read is dropped after 30 days, a standing one's is kept")

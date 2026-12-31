@@ -28,10 +28,6 @@ public struct SyncStore: Sendable {
             """,
           arguments: ["device": deviceId, "kind": kind, "conversation": conversationId])
       }
-      if kind == "sent" || kind == "recv" {
-        try SyncOutboxPurge.replacedText(
-          by: body, deviceId: deviceId, conversationId: conversationId, db)
-      }
       var row = SyncOutboxRecord(
         deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
       try row.insert(db)

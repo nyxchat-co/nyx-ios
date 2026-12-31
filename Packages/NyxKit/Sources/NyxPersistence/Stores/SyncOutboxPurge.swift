@@ -117,61 +117,91 @@ enum SyncOutboxPurge {
     return try? JSONObject(parsing: inner.optString("body"))
   }
 
-  /// Before `body`, an item about to be queued for `deviceId`, joins the queue: when it is an edit,
-  /// the text it replaces stops waiting for the device. The queued original takes the new text, and
-  /// the edits queued before this one go.
-  static func replacedText(
-    by body: String, deviceId: String, conversationId: String?, _ db: Database
-  ) throws {
-    guard let inner = innerOf(try? JSONObject(parsing: body)),
-      inner.optString("type") == DIDCommType.messageEdit.rawValue, let edit = bodyOf(inner),
-      let id = edit.optNonEmptyString("id")
-    else { return }
+  /// Whether `message` is one this account wrote: it travels under its local id, or it is filed
+  /// under our DID in the chat, as one another device of ours wrote is.
+  private static func isOurs(_ message: MessageRecord, _ db: Database) throws -> Bool {
+    if KotlinText.equals(message.wireId, message.id) { return true }
+    let conversation = try ConversationRecord.fetchOne(
+      db, sql: "SELECT * FROM conversations WHERE id = :id",
+      arguments: ["id": message.conversationId])
+    let own = conversation.map { ConversationMapper.toDomainModel($0) }?.participants
+      .first(where: \.isCurrentUser)?.userId
+    let groupDid = try String.fetchOne(
+      db, sql: "SELECT group_did FROM group_members WHERE group_id = :id AND is_self = 1",
+      arguments: ["id": message.conversationId])
+    return [own, groupDid].contains { KotlinText.equals($0 ?? "", message.wireSenderId) }
+  }
+
+  /// Once an edit of `message`, as it was before it, was accepted from its author: the text it
+  /// replaces stops waiting for another device. The queued original takes the new text, without the
+  /// preview and the mentions of the old one, and the edits queued before this one go. Only the
+  /// copies of this author's message are touched: an id is the sender's choice, so another may have
+  /// sent one with the same.
+  static func edited(_ message: MessageRecord, text: String, at: Int64, _ db: Database) throws {
+    let ours = try isOurs(message, db)
+    let type = try String.fetchOne(
+      db, sql: "SELECT type FROM conversations WHERE id = :id",
+      arguments: ["id": message.conversationId])
+    let conv =
+      type == ConversationType.noteToSelf.rawValue
+      ? Conversation.noteToSelfSyncId : message.conversationId
     let rows = try Row.fetchAll(
       db,
       sql: """
-        SELECT id, body FROM sync_outbox WHERE device_id = :device AND kind IN ('sent', 'recv') \
-        AND conversation_id IS :conversation
+        SELECT id, kind, body FROM sync_outbox WHERE kind IN ('sent', 'recv') \
+        AND conversation_id = :conversation
         """,
-      arguments: ["device": deviceId, "conversation": conversationId])
-    let queued: [(row: Int64, item: JSONObject, inner: JSONObject)] = rows.compactMap { row in
-      guard let item = try? JSONObject(parsing: row["body"]), let inner = innerOf(item) else {
-        return nil
-      }
-      return (row["id"], item, inner)
-    }
-    let edits = queued.filter {
-      $0.inner.optString("type") == DIDCommType.messageEdit.rawValue
-        && bodyOf($0.inner)?.optString("id") == id
-    }
-    // One that overtook a later edit changes nothing
-    if edits.contains(where: { (bodyOf($0.inner)?.optLong("at") ?? 0) > edit.optLong("at") }) {
-      return
-    }
-    for old in edits {
-      try db.execute(sql: "DELETE FROM sync_outbox WHERE id = :id", arguments: ["id": old.row])
-    }
-    let text = edit.optString("text")
-    for original in queued where original.inner.optString("id") == id {
-      var inner = original.inner
-      if case .object(var members) = inner.opt("body") {
-        members.put("text", text)
-        for name in ["link_preview", "mentions"] {
-          _ = members.remove(name)
-          if let value = edit.opt(name) { try? members.put(name, value) }
-        }
-        inner.put("body", members)
-      } else if inner.optString("type") == DIDCommType.basicMessage.rawValue {
-        inner.put("body", text)
-      } else {
+      arguments: ["conversation": conv])
+    for row in rows {
+      guard var item = try? JSONObject(parsing: row["body"]), var inner = innerOf(item) else {
         continue
       }
-      var item = original.item
+      let kind: String = row["kind"]
+      let ofAuthor =
+        kind == "recv" ? KotlinText.equals(item.optString("from"), message.wireSenderId) : ours
+      guard ofAuthor else { continue }
+      let id: Int64 = row["id"]
+      if inner.optString("type") == DIDCommType.messageEdit.rawValue {
+        if let edit = bodyOf(inner), edit.optString("id") == message.wireId, edit.optLong("at") < at
+        {
+          try db.execute(sql: "DELETE FROM sync_outbox WHERE id = :id", arguments: ["id": id])
+        }
+        continue
+      }
+      guard inner.optString("id") == message.wireId, rewrite(&inner, of: message, to: text) else {
+        continue
+      }
       item.put("inner", inner)
       guard let rewritten = item.serialized() else { continue }
       try db.execute(
         sql: "UPDATE sync_outbox SET body = :body WHERE id = :id",
-        arguments: ["body": rewritten, "id": original.row])
+        arguments: ["body": rewritten, "id": id])
     }
+  }
+
+  /// Puts `text` into the body of the queued original `inner` of `message`: a plain message's body
+  /// is its text, any other an object with a `text`.
+  private static func rewrite(
+    _ inner: inout JSONObject, of message: MessageRecord, to text: String
+  ) -> Bool {
+    let isText = KotlinText.equals(message.type, MessageType.text.rawValue)
+    var object = bodyOf(inner)
+    // A person's own text may read as a document of its own: that one is the text itself
+    if isText, object.map({ KotlinText.equals($0.optString("text"), message.content) }) != true {
+      object = nil
+    }
+    guard var members = object else {
+      if isText { inner.put("body", text) }
+      return isText
+    }
+    members.put("text", text)
+    for name in ["link_preview", "mentions"] { _ = members.remove(name) }
+    if case .object = inner.opt("body") {
+      inner.put("body", members)
+    } else {
+      guard let serialized = members.serialized() else { return false }
+      inner.put("body", serialized)
+    }
+    return true
   }
 }
