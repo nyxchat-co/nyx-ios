@@ -278,6 +278,69 @@ struct MediatorRouteStoreTests {
     #expect(!store.onionEstablished)
     #expect(await changes.next() == true)
   }
+
+  @Test("the level left through the offer is kept only while the level stays Standard")
+  func returnLevel() {
+    let changes: [(name: String, change: (MediatorRouteStore) -> Void)] = [
+      ("Medium by hand", { _ = $0.setLevel(.tor) }),
+      ("Maximum by hand", { _ = $0.setLevel(.maximum) }),
+      ("a level chosen at setup", { _ = $0.chooseInitialLevel(.standard) }),
+    ]
+    for item in changes {
+      let preferences = FlakyAutoDownloadPreferences()
+      let store = MediatorRouteStore(preferences: preferences)
+      #expect(store.setLevel(.standard))
+      #expect(store.returnLevel() == nil, "Standard chosen by hand")
+
+      store.rememberReturnLevel(.tor)
+      #expect(preferences.values[MediatorRouteStore.keyReturnLevel] == "tor")
+      // The same level again is no change
+      #expect(store.setLevel(.standard))
+      let reopened = MediatorRouteStore(preferences: preferences)
+      #expect(reopened.returnLevel() == .tor, "\(item.name)")
+
+      item.change(store)
+
+      #expect(store.returnLevel() == nil, "\(item.name)")
+      #expect(preferences.values[MediatorRouteStore.keyReturnLevel] == "", "\(item.name)")
+    }
+  }
+
+  @Test("the new level and the way back are one write, at the switch and at the way back")
+  func oneWrite() {
+    let preferences = FlakyAutoDownloadPreferences()
+    let store = MediatorRouteStore(preferences: preferences)
+    #expect(store.chooseInitialLevel(.tor))
+    let before = preferences.writes.count
+
+    #expect(store.setLevel(.standard, leaving: .tor))
+
+    let switched = [
+      MediatorRouteStore.keyPrivacyLevel: "standard",
+      MediatorRouteStore.keyReturnLevel: "tor",
+    ]
+    #expect(Array(preferences.writes.dropFirst(before)) == [switched])
+    #expect(MediatorRouteStore(preferences: preferences).returnLevel() == .tor)
+
+    #expect(store.setLevel(.tor))
+
+    let back = [
+      MediatorRouteStore.keyPrivacyLevel: "tor", MediatorRouteStore.keyReturnLevel: "",
+    ]
+    #expect(Array(preferences.writes.dropFirst(before + 1)) == [back])
+  }
+
+  @Test("the level left is not read while the level is not Standard, nor after a wipe")
+  func returnLevelIsRead() {
+    let preferences = FlakyAutoDownloadPreferences()
+    let store = MediatorRouteStore(preferences: preferences)
+    #expect(store.setLevel(.tor))
+    store.rememberReturnLevel(.tor)
+
+    #expect(store.returnLevel() == nil)
+    store.reset()
+    #expect(store.returnLevel() == nil)
+  }
 }
 
 /// The push decision of the route store: never taken from a level that was not read.

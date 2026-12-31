@@ -14,6 +14,9 @@ public protocol TorRepository: Sendable {
   /// The route of the client now, then every change.
   func route() -> AsyncStream<TorRouteState>
 
+  /// Yields each time the phone's default network is now another one, while it is read.
+  func networkChanges() -> AsyncStream<Void>
+
   /// Checks and saves `config`, and hands it to a running client: one on a route that the new
   /// choice allows keeps it. Blank text means no webtunnel lines.
   ///

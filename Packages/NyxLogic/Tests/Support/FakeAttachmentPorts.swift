@@ -133,6 +133,7 @@ public final class FakeIncomingAttachmentRepository: IncomingAttachmentRepositor
 public final class FakeOutgoingAttachmentRepository: OutgoingAttachmentRepository {
   public enum Call: Hashable, Sendable {
     case createMessage(Message, items: [OutgoingAttachment], names: OutgoingNames)
+    case createMessages([Message], items: [OutgoingAttachment], names: OutgoingNames)
     case paddedSizeOf(OutgoingAttachment)
     /// The draft by its identity, as a voice note has no value of its own.
     case createVoiceMessage(Message, draft: ObjectIdentifier)
@@ -142,6 +143,9 @@ public final class FakeOutgoingAttachmentRepository: OutgoingAttachmentRepositor
     public var createMessage:
       @Sendable (_ message: Message, _ items: [OutgoingAttachment], _ names: OutgoingNames)
         async throws -> Message = { message, _, _ in message }
+    public var createMessages:
+      @Sendable (_ messages: [Message], _ items: [OutgoingAttachment], _ names: OutgoingNames)
+        async throws -> [Message] = { messages, _, _ in messages }
     public var paddedSizeOf: @Sendable (OutgoingAttachment) async throws -> Int64? = { _ in nil }
     public var createVoiceMessage:
       @Sendable (_ message: Message, _ draft: any VoiceNoteDraft) async throws -> Message = {
@@ -168,6 +172,14 @@ public final class FakeOutgoingAttachmentRepository: OutgoingAttachmentRepositor
 
   public func paddedSizeOf(_ item: OutgoingAttachment) async throws -> Int64? {
     try await state.record(.paddedSizeOf(item), \.paddedSizeOf)(item)
+  }
+
+  public func createMessages(
+    _ messages: [Message], items: [OutgoingAttachment], names: OutgoingNames
+  ) async throws -> [Message] {
+    try await state.record(
+      .createMessages(messages, items: items, names: names), \.createMessages)(
+        messages, items, names)
   }
 
   public func createVoiceMessage(_ message: Message, draft: any VoiceNoteDraft) async throws
@@ -325,5 +337,9 @@ public final class InMemoryAutoDownloadPreferences: AutoDownloadPreferences {
 
   public func putString(_ key: String, _ value: String) {
     stored.withLock { $0[key] = value }
+  }
+
+  public func putStrings(_ values: [String: String]) {
+    stored.withLock { $0.merge(values) { _, new in new } }
   }
 }

@@ -39,6 +39,26 @@ struct MessageRepositoryImplOutboxTests {
 
   private var repository: MessageRepositoryImpl { harness.repository }
 
+  @Test("should store the messages of a share first and send each once when asked")
+  func storesThenSends() async throws {
+    let note = try await repository.getOrCreateNoteToSelf()
+    let messages = [
+      message("direct", in: Self.directId, from: Self.ourDid, content: Self.content),
+      message("noted", in: note.id, from: Conversation.noteToSelfUserId, content: Self.content),
+    ]
+
+    let stored = try await repository.storeForSending(messages)
+
+    #expect(stored.map(\.status) == [.sending, .sent])
+    #expect(try await harness.db.status(of: "direct") == MessageStatus.sending.rawValue)
+    #expect(harness.navia.chatPacks.isEmpty, "nothing leaves before it is asked")
+
+    #expect(try await repository.sendStored(messageId: "direct")?.status == .sent)
+    #expect(try await repository.sendStored(messageId: "direct") == nil)
+    #expect(try await repository.sendStored(messageId: "noted") == nil)
+    #expect(harness.navia.chatPacks.map(\.id) == ["direct"])
+  }
+
   @Test("should replay a failed message under its original id and settle it SENT")
   func replayUnderTheOriginalId() async throws {
     // Given

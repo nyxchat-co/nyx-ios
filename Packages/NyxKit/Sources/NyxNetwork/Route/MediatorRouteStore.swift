@@ -39,6 +39,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// The preferences key of the level.
   public static let keyPrivacyLevel = "privacy_level"
 
+  /// The preferences key of the level left through the offer of Standard, by its name alone; empty
+  /// once a change of the level forgot it.
+  public static let keyReturnLevel = "privacy_level_return"
+
   /// The preferences key of the mark that the onion route accepted this account.
   public static let keyOnionEstablished = "main_onion_established"
 
@@ -172,7 +176,21 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// - Returns: whether the choice is stored.
   @discardableResult
   public func setLevel(_ new: PrivacyLevel) -> Bool {
+    setLevel(new, leaving: nil)
+  }
+
+  /// `setLevel(_:)`, with `leaving` the level the person leaves through the offer of Standard: kept
+  /// as the way back in the one write of the new level, so an app that dies leaves neither without
+  /// the other. Any other change of the level forgets the way back in that same write.
+  @discardableResult
+  public func setLevel(_ new: PrivacyLevel, leaving: PrivacyLevel?) -> Bool {
     let raising = new > level.value
+    var values = [Self.keyPrivacyLevel: new.rawValue]
+    if let leaving {
+      values[Self.keyReturnLevel] = leaving.rawValue
+    } else if new != level.value {
+      values[Self.keyReturnLevel] = ""
+    }
     if raising {
       state.withLock {
         $0.resolved = true
@@ -180,7 +198,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       }
       publish(new)
     }
-    let written = write(Self.keyPrivacyLevel, new.rawValue)
+    let written = write(values)
     if raising {
       state.withLock { $0.unwritten = !written }
     } else if written {
@@ -200,7 +218,9 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// - Returns: whether the choice is stored; nothing changes when it is not.
   @discardableResult
   public func chooseInitialLevel(_ new: PrivacyLevel) -> Bool {
-    guard write(Self.keyPrivacyLevel, new.rawValue) else { return false }
+    guard write([Self.keyPrivacyLevel: new.rawValue, Self.keyReturnLevel: ""]) else {
+      return false
+    }
     state.withLock {
       $0.resolved = true
       $0.chosen = true
@@ -208,6 +228,28 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     }
     publish(new)
     return true
+  }
+
+  /// The level the person left through the offer of Standard, while the level is still Standard;
+  /// nil when there is none or it cannot be read. Read from the preferences at every call and never
+  /// when the store is made, so only what runs past the PIN reads it.
+  public func returnLevel() -> PrivacyLevel? {
+    guard level.value == .standard else { return nil }
+    do {
+      guard let stored = try preferences.getString(Self.keyReturnLevel),
+        let left = PrivacyLevel(rawValue: stored), left.torForAll
+      else { return nil }
+      return left
+    } catch {
+      log.warning("The level to go back to cannot be read (\(errorTypeName(error)))")
+      return nil
+    }
+  }
+
+  /// Stores the level the person left through the offer of Standard. The next change of the level
+  /// forgets it.
+  public func rememberReturnLevel(_ left: PrivacyLevel) {
+    write(Self.keyReturnLevel, left.rawValue)
   }
 
   /// Records that the mediator accepted (or, with `false`, asked again for the dearer proof of) an
@@ -232,7 +274,8 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     let (value, retry) = state.withLock { ($0.established, $0.unwritten) }
     if write(Self.keyOnionEstablished, value) { state.withLock { $0.stored = value } }
     // A raise that was not written is tried again here, over a connection that works
-    if retry, write(Self.keyPrivacyLevel, level.value.rawValue) {
+    // Only a raise is left unwritten, and no level above Standard has a way back
+    if retry, write([Self.keyPrivacyLevel: level.value.rawValue, Self.keyReturnLevel: ""]) {
       state.withLock { $0.unwritten = false }
     }
   }
@@ -283,8 +326,12 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
 
   @discardableResult
   private func write(_ key: String, _ value: String) -> Bool {
+    write([key: value])
+  }
+
+  private func write(_ values: [String: String]) -> Bool {
     do {
-      try preferences.putString(key, value)
+      try preferences.putStrings(values)
       return true
     } catch {
       log.warning("The route state was not stored: \(errorTypeName(error))")
