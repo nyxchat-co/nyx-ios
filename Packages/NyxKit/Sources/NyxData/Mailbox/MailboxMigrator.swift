@@ -143,6 +143,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     case mint = "device_next_new_mint_at"
   }
   private var movesBackLeft = 0
+  private var mintTimeRead = false
+  /// The least gap between two mailboxes a linked device makes.
+  static let mintGapMin: Duration = .seconds(30 * 60)
+  /// What a mailbox that came due while the app did not run waits instead: at once it would be made
+  /// beside the first dials.
+  static let overdueMintWait: ClosedRange<Double> = 5 * 60...40 * 60
   private var task: Task<Void, Never>?
 
   public init(
@@ -214,6 +220,10 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
 
   public func start() {
     guard task == nil else { return }
+    // The wait an earlier version kept for a linked device's mailboxes
+    if (try? times.due("device_next_mint_at")) ?? 0 != 0 {
+      try? times.keep("device_next_mint_at", 0)
+    }
     task = Task { [self] in
       while !Task.isCancelled {
         await run()
@@ -222,12 +232,17 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
   }
 
-  /// Sleeps until the next pass is due: the tick, or the next move back while some remain (never
-  /// less than 15 seconds), and ends at once when the level changes. False when cancelled.
+  /// Sleeps until the next pass is due: the tick, or before it the next move back while some remain
+  /// and the next mailbox of a linked device (never less than 15 seconds), and ends at once when the
+  /// level changes. False when cancelled.
   private func waitForNext() async -> Bool {
     let untilMove = Duration.milliseconds(
       max(((try? times.due(Due.moveBack.rawValue)) ?? 0) - now(), 0))
-    let delay = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
+    let next = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
+    // At its own time: at the next tick it would be a whole number of them after the session opened
+    let mintAt = (try? times.due(Due.mint.rawValue)) ?? 0
+    let delay =
+      mintAt == 0 ? next : min(next, max(Self.minimumSleep, .milliseconds(mintAt - now())))
     let level = anonymity.isOn
     let sleeper = sleep
     let anonymity = anonymity
@@ -352,7 +367,16 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       return
     }
     let current = now()
-    let gap = Self.gap(chatsLeft: waiting, unit: unit())
+    // Read at the first pass of a session, and far past: it came due while the app did not run
+    let late = mintTimeRead ? 2 * Self.tick.wholeMilliseconds : 0
+    mintTimeRead = true
+    if let at = try? times.due(Due.mint.rawValue), at != 0, current >= at, current - at >= late {
+      let range = Self.overdueMintWait
+      let wait = range.lowerBound + unit() * (range.upperBound - range.lowerBound)
+      _ = keep(.mint, current, .seconds(wait))
+      return
+    }
+    let gap = max(Self.gap(chatsLeft: waiting, unit: unit()), Self.mintGapMin)
     guard isDue(.mint, at: current, gap: gap), keep(.mint, current, gap) else { return }
     await mintDevice()
   }

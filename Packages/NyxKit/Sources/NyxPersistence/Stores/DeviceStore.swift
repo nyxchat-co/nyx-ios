@@ -244,12 +244,31 @@ public struct DeviceStore: Sendable {
 
   /// Marks `did` as this device's own under `root` (a linked device stores it from the snapshot
   /// and its own minting).
-  public func putThisDevice(_ device: DeviceRecord, telling rows: [SyncOutboxRecord] = [])
-    async throws
-  {
+  /// `rows` tell the main device of `device`. `conversation` is the chat it was made for: a chat
+  /// that has its DID is no new one any more.
+  public func putThisDevice(
+    _ device: DeviceRecord, telling rows: [SyncOutboxRecord] = [],
+    madeFor conversation: String? = nil
+  ) async throws {
     try await database.write { db in
       try device.insert(db, onConflict: .replace)
       for var row in rows { try row.insert(db) }
+      if let conversation {
+        try db.execute(
+          sql: "DELETE FROM sync_revs WHERE key = ?",
+          arguments: [Self.newChatPrefix + conversation])
+      }
+    }
+  }
+
+  /// Drops the marks of the new chats that are gone.
+  public func pruneNewChats() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE key LIKE :prefix || '%' \
+          AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM conversations)
+          """, arguments: ["prefix": Self.newChatPrefix])
     }
   }
 

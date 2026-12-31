@@ -16,6 +16,7 @@ import NyxProtocol
 /// none by themselves.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
+  static let chatsAtMaximum = 1
 
   private let roots: OwnRoots
   private let transport: any DeviceLinkTransport
@@ -65,7 +66,7 @@ public struct DeviceMinter: Sendable {
   public func mintAll(limit: Int = DeviceMinter.maxPerPass) async throws -> Int {
     var count = 0
     let startedAtMaximum = anonymity.isOn
-    let limit = startedAtMaximum ? min(limit, 1) : limit
+    let limit = startedAtMaximum ? min(limit, Self.chatsAtMaximum) : limit
     for chat in try await waiting() {
       if count >= limit { break }
       // The level reached Maximum during the pass: what is left waits for its turn, the old chats for
@@ -93,7 +94,7 @@ public struct DeviceMinter: Sendable {
       }
       try await outbox.keep(
         DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
-        reports: reports)
+        reports: reports, madeFor: chat.conversationId)
       count += 1
     }
     return count

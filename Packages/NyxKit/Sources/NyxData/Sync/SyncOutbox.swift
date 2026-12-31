@@ -476,7 +476,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// it, in one transaction: a DID no report names would leave its chat not set up for good. Below
   /// Maximum the reports go at once. One that names a mailbox gets a time of its own, and waits for
   /// the link pair to come up by itself: it would otherwise follow the mailbox in the mediator's eyes.
-  func keep(_ device: DeviceRecord, reports: [DeviceKeys]) async throws {
+  func keep(_ device: DeviceRecord, reports: [DeviceKeys], madeFor conversation: String)
+    async throws
+  {
     let now = clock.currentTimeMillis
     var rows: [SyncOutboxRecord] = []
     for main in try await devices.ownDevices() where main.main {
@@ -492,7 +494,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
             queuedAt: now))
       }
     }
-    try await devices.putThisDevice(device, telling: rows)
+    try await devices.putThisDevice(device, telling: rows, madeFor: conversation)
     if !(await routes.perConversation()) { await flush(.linking) }
   }
 
@@ -735,6 +737,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   private func pass(_ scope: Scope) async {
     do {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
+      try await devices.pruneNewChats()
     } catch {
       log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
     }

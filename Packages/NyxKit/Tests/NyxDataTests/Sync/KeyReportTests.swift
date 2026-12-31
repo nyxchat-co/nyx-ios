@@ -85,7 +85,7 @@ struct KeyReportTests {
     let keys = report(name, mailbox: mailbox)
     try await outbox.keep(
       DeviceRecord(rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, thisDevice: true),
-      reports: [keys])
+      reports: [keys], madeFor: name)
   }
 
   private func linkUp(_ outbox: SyncOutbox) async {

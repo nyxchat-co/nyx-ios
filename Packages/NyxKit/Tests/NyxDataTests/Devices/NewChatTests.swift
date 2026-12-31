@@ -105,6 +105,21 @@ struct NewChatTests {
     #expect(try await minter.pending() == 0)
   }
 
+  @Test("the mark of a new chat goes once its DID is stored, and with the chat")
+  func marksGo() async throws {
+    try await linkTo(main: true)
+    for id in ["c1", "gone"] { try await markNew(id) }
+    try await chat("c1")
+    try await chat("c2")
+    try await markNew("c2")
+
+    try await db.deviceStore.pruneNewChats()
+    #expect(try await db.deviceStore.newChats().sorted() == ["c1", "c2"])
+
+    try await minter(maximum: true).mintAll()
+    #expect(try await db.deviceStore.newChats().count == 1)
+  }
+
   @Test("a DID whose report could not be queued is not kept, so a later pass makes the chat again")
   func didAndReportTogether() async throws {
     try await linkTo(main: true)

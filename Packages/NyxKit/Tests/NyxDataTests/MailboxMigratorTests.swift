@@ -160,6 +160,28 @@ struct MailboxMigratorTests {
   }
 
   @Test(
+    "a mailbox that came due while the app did not run waits some minutes, at a session's start or later",
+    arguments: [true, false])
+  func overdueMintWaits(atStart: Bool) async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let times = MailboxMoveTimes.inMemory(atStart ? ["device_next_new_mint_at": 1] : [:])
+    let migrator = migrator(
+      devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false, times: times)
+    await migrator.run()
+    if !atStart { advance(24 * 60 * 60 * 1_000) }
+    if !atStart { await migrator.run() }
+
+    #expect(made.withLock { $0 } == 0)
+    let drawn = 5 * 60 + (1 - exp(-1.0)) * 35 * 60
+    advance(Int64(drawn * 1_000) - 1)
+    await migrator.run()
+    #expect(made.withLock { $0 } == 0)
+    advance(1)
+    await migrator.run()
+    #expect(made.withLock { $0 } == 1)
+  }
+
+  @Test(
     "the wait drawn for a DID is dropped once none waits or the level fell, and an old one never fires",
     arguments: [(0, true), (1, false)])
   func mintWaitDropped(waiting: Int, on: Bool) async throws {
