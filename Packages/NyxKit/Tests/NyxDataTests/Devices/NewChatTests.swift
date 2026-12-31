@@ -254,7 +254,10 @@ struct NewChatTests {
 
     try await nameDevice(of: "c1")
     #expect(await setups.isNotReady("c1"))
+    // The hours are over, and nothing has been written yet: the line stays
     try await db.deviceStore.endFirstWriteWait("did:mb:c1")
+    #expect(await setups.isNotReady("c1"))
+    try await db.deviceStore.openFirstWrite("did:mb:c1")
 
     #expect(await values.next() == .some(nil))
     #expect(!(await setups.isNotReady("c1")))

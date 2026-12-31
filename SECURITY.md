@@ -139,7 +139,8 @@ removed, so a call never shows a peer the phone's address.
 ## A linked device in the maximum anonymity mode
 
 It writes in a chat only once it has a DID of its own there, and a further 2 to 8 hours after the main device's list
-first names that DID, on a connection the app makes at a time it drew itself or on the one that opening the chat makes.
+first names that DID. It then writes first only on a connection the app makes at a time it drew itself, or on the one
+that opening the chat makes, and nothing leaves from that DID before, an answer to a wake included.
 It makes one by itself only for chats made after it was linked, one at a time with waits between them, and not soon
 after the link of the two devices was up; while one waits for that, the app leaves the link alone for up to three
 sessions. A device linked below Maximum, whose link to the main device runs on the main connection, makes none. The

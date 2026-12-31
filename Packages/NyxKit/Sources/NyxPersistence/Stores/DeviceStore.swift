@@ -442,7 +442,7 @@ public struct DeviceStore: Sendable {
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
     guard named.contains(where: { $0.utf8.elementsEqual(own.utf8) }) else { return .unnamed }
     let held = try Bool.fetchOne(
-      db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ? AND rev > 0)",
+      db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ? AND rev >= 0)",
       arguments: [firstWritePrefix + own])
     return held == true ? .unnamed : nil
   }
@@ -453,6 +453,9 @@ public struct DeviceStore: Sendable {
   /// `first-write:<DID>`, holding when it may be, or 0 once that time is over and the session with
   /// our root is still to be asked for. It stays on this device.
   public static let firstWritePrefix = "first-write:"
+  /// What is kept once a link-up may write from the mailbox: nothing holds it any more, and the
+  /// session with our root may still be to ask for.
+  public static let firstWriteOpen: Int64 = -1
 
   /// The time kept for `did`; nil when nothing is kept.
   public func firstWrite(_ did: String) async throws -> Int64? {
@@ -472,12 +475,21 @@ public struct DeviceStore: Sendable {
     }
   }
 
-  /// The wait of `did` is over; the session with our root is still to be asked for.
+  /// The hours of `did` are over; no link-up that may write first has come yet.
   public func endFirstWriteWait(_ did: String) async throws {
+    try await setFirstWrite(did, 0)
+  }
+
+  /// A link-up that may write first came for `did`.
+  public func openFirstWrite(_ did: String) async throws {
+    try await setFirstWrite(did, Self.firstWriteOpen)
+  }
+
+  private func setFirstWrite(_ did: String, _ value: Int64) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "UPDATE sync_revs SET rev = 0 WHERE key = ?",
-        arguments: [Self.firstWritePrefix + did])
+        sql: "UPDATE sync_revs SET rev = ? WHERE key = ?",
+        arguments: [value, Self.firstWritePrefix + did])
     }
   }
 

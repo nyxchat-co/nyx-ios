@@ -105,8 +105,22 @@ struct LinkTimingTests {
     #expect(try times.due("device_report_wait_ms") == 0)
   }
 
-  @Test("a new mailbox is held for the drawn hours, then owes our root a turn")
-  func firstWrite() async throws {
+  /// Whether `did` is held while the work of a link-up of `mailbox` runs.
+  private func held(
+    _ waits: FirstWriteWait, _ did: String, in mailbox: String, swept: Bool = false,
+    opened: Bool = false
+  ) async -> Bool {
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: mailbox)) {
+      await SweptLinkUp.$active.withValue(swept) {
+        await OpenedLinkUp.$active.withValue(opened) { await waits.holds(did) }
+      }
+    }
+  }
+
+  @Test(
+    "a new mailbox is held for the drawn hours and until a link-up that may write, then asks once",
+    arguments: [false, true])
+  func firstWrite(opening: Bool) async throws {
     let db = try TestDatabase()
     let clock = ManualClock(wallMillis: Self.start)
     let routes = Mailboxes()
@@ -123,7 +137,19 @@ struct LinkTimingTests {
     #expect(await waits.release() == 1)
     #expect(await waits.owed().isEmpty)
 
+    // Nor before the hours are over, whatever dialled
+    #expect(await held(waits, "did:mb:new", in: "did:mb:new", swept: true))
     clock.advance(by: .milliseconds(1))
+    #expect(await waits.release() == nil)
+    #expect(await waits.owed() == ["did:mb:new"])
+
+    // A wake, a redial and the link-up of another mailbox leave it held
+    #expect(await held(waits, "did:mb:new", in: "did:mb:new"))
+    #expect(await held(waits, "did:mb:new", in: "did:mb:other", swept: true))
+    #expect(await waits.holds("did:mb:new"))
+
+    #expect(
+      !(await held(waits, "did:mb:new", in: "did:mb:new", swept: !opening, opened: opening)))
     #expect(!(await waits.holds("did:mb:new")))
     #expect(await waits.release() == nil)
     #expect(await waits.owed() == ["did:mb:new"])
