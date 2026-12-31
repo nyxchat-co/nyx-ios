@@ -279,6 +279,22 @@ extension GroupRepositoryImplMembersTests {
     try await expectInviteRejected()
   }
 
+  @Test("should refuse to accept a stored invite whose group DID a contact moved away from")
+  func refusesAStoredInviteWhoseDidAContactMovedFrom() async throws {
+    // Given
+    try await harness.invites.insertIncomingInvite(incomingInviteRecord())
+    try await givenContactMovedAway(from: Self.carolGroupDID)
+
+    // When
+    let result = await harness.repository.acceptIncomingInvite(
+      inviteId: Self.inviteRowID, ourDisplayName: "Alice")
+
+    // Then
+    _ = try groupFailure(result)
+    try await expectNothingMintedOrSent()
+    try await expectInviteRejected()
+  }
+
   // MARK: - Duplicate accept
 
   @Test("should treat a second invite for a group we are already in as already handled")
@@ -499,6 +515,16 @@ extension GroupRepositoryImplMembersTests {
       directConversation(
         "direct-1", ourDid: Self.ourPairwiseDID, peerDid: peerDid, peerName: peerName,
         ourName: "Me"))
+  }
+
+  /// A contact whose chat moved to another DID, away from `formerDid`.
+  func givenContactMovedAway(from formerDid: String) async throws {
+    var contact = participant("did:peer:2.EzMovedContact", "Caty", isCurrentUser: false)
+    contact.formerDid = formerDid
+    try await harness.conversations.insertConversation(
+      conversationRecord(
+        id: "direct-moved",
+        participants: [participant("did:peer:2.EzOurOther", "", isCurrentUser: true), contact]))
   }
 
   /// The group's conversation: us as its ADMIN, then `others`.

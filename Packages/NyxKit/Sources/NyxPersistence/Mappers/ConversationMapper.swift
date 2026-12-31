@@ -136,6 +136,20 @@ public enum ConversationMapper {
     }
   }
 
+  /// Whether `entity` holds `did`: as a participant, or as the DID its contact moved away from and
+  /// may come back on (`Participant.formerDid`). For the checks that a DID a peer chose is nobody's
+  /// yet; routing asks `hasParticipant(_:_:)`.
+  public static func claimsDid(_ entity: ConversationRecord, _ did: String) -> Bool {
+    claimedIds(entity.participants).contains { $0.utf8.elementsEqual(did.utf8) }
+  }
+
+  /// The DIDs a serialized participants column holds, as `claimsDid(_:_:)` counts them.
+  public static func claimedIds(_ participantsJson: String) -> [String] {
+    deserializeParticipants(participantsJson).flatMap {
+      [$0.userId, $0.formerDid].compactMap { $0 }
+    }
+  }
+
   /// The participant DIDs (`userId`) of a serialized participants column, read as
   /// `hasParticipant(_:_:)` reads them.
   public static func participantIds(_ participantsJson: String) -> [String] {
@@ -195,7 +209,14 @@ public enum ConversationMapper {
       }
       text += ",\"role\":" + GsonText.quoted(participant.role.rawValue)
       text += ",\"joinedAt\":\(participant.joinedAt)"
-      text += ",\"isCurrentUser\":\(participant.isCurrentUser)}"
+      text += ",\"isCurrentUser\":\(participant.isCurrentUser)"
+      if let formerDid = participant.formerDid {
+        text += ",\"formerDid\":" + GsonText.quoted(formerDid)
+      }
+      if let formerUntil = participant.formerUntil {
+        text += ",\"formerUntil\":\(formerUntil)"
+      }
+      text += "}"
     }
     return text + "]"
   }
@@ -229,7 +250,9 @@ public enum ConversationMapper {
     else { return nil }
     return Participant(
       userId: userId, displayName: displayName, avatarUrl: avatarUrl, role: role,
-      joinedAt: joinedAt, isCurrentUser: isCurrentUser)
+      joinedAt: joinedAt, isCurrentUser: isCurrentUser,
+      formerDid: optionalString(object.opt("formerDid")) ?? nil,
+      formerUntil: object.has("formerUntil") ? long(object.opt("formerUntil")) : nil)
   }
 
   /// The names the members of one participant carry. Android's release builds up to 1.0.2 wrote the

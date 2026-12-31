@@ -17,7 +17,8 @@ public enum InboundChannel {
   public static let bare = "bare"
 
   /// Top-level field of the handler document: the outer `created_time` in seconds, which Navia's
-  /// unpack checked is current. Written for a bare frame only, since an `init` is ordered by it.
+  /// unpack checked is current. An `init` is ordered by it, and so is a contact's move to another
+  /// DID.
   public static let fieldCreatedTime = "created_time"
 
   /// Whether `message` arrived without the ratchet: the pipeline marked it `bare`.
