@@ -183,6 +183,8 @@ struct ObserveConnectionIndicatorUseCaseTests {
     #expect(await waitUntil { words.last == .hidden })
     torNotice.value = .stalled
     network.setStatus(.noConnection)
+    // Each state has its own reader: a drop read before the missing network says "Connecting…" at once
+    await settle()
     socket.connected = false
     #expect(await clock.waitForSleepers(1))
     await settle()
