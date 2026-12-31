@@ -15,7 +15,6 @@ import NyxNavia
 public actor CallController {
   private var machine: CallMachine
   private let signaling: any CallSignaling
-  private let dismisser: any RingDismisser
   private let engines: any CallMediaEngineFactory
   private let system: any CallSystem
   private let store: any CallStore
@@ -132,7 +131,6 @@ public actor CallController {
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
     store: any CallStore, environment: any CallEnvironment, clock: any CallClock,
-    dismisser: any RingDismisser,
     isAppActive: @escaping @Sendable () async -> Bool = { false },
     answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -147,7 +145,6 @@ public actor CallController {
     self.isAppActive = isAppActive
     self.answerNeedsApp = answerNeedsApp
     self.signaling = signaling
-    self.dismisser = dismisser
     self.engines = engines
     self.system = system
     self.store = store
@@ -569,7 +566,9 @@ public actor CallController {
       microphoneMuted = false
     }
     // The confirmation given with a start belongs to the call that start made, if it made one
-    if startWarned, case .start = event, machine.state.callID != callBefore,
+    // A call back that takes their offer has that call's id, which may be the one before
+    if startWarned, case .start = event, wasOver,
+      machine.state.phase == .preparing || machine.state.phase == .accepting,
       let callID = machine.state.callID
     {
       consents.insert(callID)
@@ -647,11 +646,12 @@ public actor CallController {
     Diag.event(.callSetup, (.outcome, outcome), (.ice, 0))
   }
 
-  /// The mailbox DIDs of the running call and of the waiting ring: the links they need.
+  /// The mailbox DIDs of the running call, of the waiting ring and of a ring turned down while it
+  /// could still be answered: the links they need.
   private var wantedLinkDids: Set<String> {
     let state = machine.state
-    guard state.isNonTerminal else { return [] }
-    return Set([state.peer, state.waiting?.peer].compactMap { $0?.ourDid })
+    let live = state.isNonTerminal ? [state.peer?.ourDid, state.waiting?.peer.ourDid] : []
+    return Set(live.compactMap { $0 }).union(machine.keptOfferDids)
   }
 
   /// A call on a mailbox DID, running or waiting, holds that mailbox's link while it is not over.
@@ -686,8 +686,7 @@ public actor CallController {
   /// - Returns: false when the push rings nothing here, since a call is already in progress or the
   ///   push's own call came over the socket: the report belongs to no call, and the caller ends it.
   public func ringWake(
-    uuid: UUID, pushAgeMs: Int64?, id: String?, dismiss: DismissToken? = nil,
-    opensApp: Bool = false
+    uuid: UUID, pushAgeMs: Int64?, id: String?, opensApp: Bool = false
   ) async -> Bool {
     await enterGate()
     defer { leaveGate() }
@@ -696,8 +695,7 @@ public actor CallController {
     if isFree { systemCall = pushed }
     // A push for a ring that is on rings for nobody, unless the machine gives that call up for it
     await apply(
-      .ringWake(
-        deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id, dismiss: dismiss),
+      .ringWake(deadlineMs: CallRingDeadline.ms(pushAgeMs: pushAgeMs), id: id),
       replacement: isFree ? nil : pushed)
     guard isFree else { return reportedUUID == uuid }
     if machine.state.isNonTerminal { return true }
@@ -779,6 +777,8 @@ public actor CallController {
     machine.forgetRings()
     // The confirm notice is up only for an answer that is held
     if holdsAnswer { releaseHeld() } else { dropHeld() }
+    // The link a declined ring still held goes with its offer
+    releaseMailboxLinks()
     publish()
   }
 
@@ -813,7 +813,7 @@ public actor CallController {
     defer { leaveGate() }
     guard uuid == systemCall?.uuid else { return false }
     if case .end(_, let source) = event {
-      // The echo of an end the app asked for says nothing of the person
+      // The echo of an end the app asked for says nothing of the system
       let isOurs = systemCall?.endedLocally == true
       systemCall?.reported = false
       await apply(isOurs ? .hangUp : Self.ending(by: source), fromSystem: true)
@@ -825,11 +825,10 @@ public actor CallController {
     return true
   }
 
-  /// An end that may have come from an accessory declines as before, and only one that is surely
-  /// the person's also dismisses a locked ring.
+  /// An end that may have been the person's declines or hangs up; one that came with another call
+  /// leaves a ring missed.
   private static func ending(by source: CallSystemEndSource) -> CallEvent {
     switch source {
-    case .person: .declineTapped
     case .unattributed: .hangUp
     case .system: .systemEnded
     }
@@ -938,7 +937,7 @@ public actor CallController {
     switch event {
     case .accept:
       await system.requestAnswer(uuid: uuid)
-    case .decline, .declineTapped, .declineBusy, .hangUp:
+    case .decline, .hangUp:
       systemCall?.endedLocally = true
       await system.requestEnd(uuid: uuid)
     default:
@@ -1158,8 +1157,6 @@ public actor CallController {
       Task { [environment] in await environment.dialAndDrain() }
     case .redial:
       Task { [environment] in await environment.redial() }
-    case .dismissRing(let token):
-      Task { [dismisser] in await dismisser.dismiss(token) }
     case .runStatsGuard:
       guard let engine else { return }
       mediaLane.run { [self] in

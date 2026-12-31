@@ -343,7 +343,6 @@ extension AppContainer {
         tokens: PushTokens(client: apnsTokenClient, store: platform.pushStateStore),
         wakeNotifier: incomingNotifier,
         pushAllowed: { [unowned self] in mediatorRouteStore.knownPushAllowed },
-        dismissAllowed: { [unowned self] in mediatorRouteStore.knownDirect },
         withdrawn: { [unowned self] in try? await webSocketInitializer.mainSocketDemandChanged() })
     }
   }

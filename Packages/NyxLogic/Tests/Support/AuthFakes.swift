@@ -363,14 +363,12 @@ public final class FakePushRegistrationRepository: PushRegistrationRepository {
     case syncOnConnection
     case pushAllowanceChanged(Bool)
     case removeRegistration
-    case withdrawRingDismiss
   }
 
   public struct Stubs: Sendable {
     public var syncOnConnection: @Sendable () async throws -> Void = {}
     public var pushAllowanceChanged: @Sendable (Bool) async throws -> Void = { _ in }
     public var removeRegistration: @Sendable () async -> Void = {}
-    public var withdrawRingDismiss: @Sendable () async -> Void = {}
 
     public init() {}
   }
@@ -391,10 +389,6 @@ public final class FakePushRegistrationRepository: PushRegistrationRepository {
 
   public func pushAllowanceChanged(to allowed: Bool) async throws {
     try await state.record(.pushAllowanceChanged(allowed), \.pushAllowanceChanged)(allowed)
-  }
-
-  public func withdrawRingDismiss() async {
-    await state.record(.withdrawRingDismiss, \.withdrawRingDismiss)()
   }
 
   /// A stream registered from this access on, which sees every later `signalResumed()`; signals it

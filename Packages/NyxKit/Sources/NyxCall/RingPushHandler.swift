@@ -1,5 +1,4 @@
 import Foundation
-import NyxDomain
 import NyxPushCore
 
 /// What the PushKit delegate needs from CallKit, so the rule "every VoIP push is reported before
@@ -22,16 +21,15 @@ public struct RingPushHandler: Sendable {
   private let verdict: @Sendable ([String: String]) -> RingVerdict
   private let opensApp: @Sendable () -> Bool
   private let onRing:
-    @Sendable (
-      _ uuid: UUID, _ ageMs: Int64?, _ id: String?, _ dismiss: DismissToken?, _ opensApp: Bool
-    ) async -> Bool
+    @Sendable (_ uuid: UUID, _ ageMs: Int64?, _ id: String?, _ opensApp: Bool)
+      async -> Bool
 
   /// `opensApp` says whether an Answer made now needs the app in front. `onRing` returns false when
   /// the controller did not take the call.
   public init(
     reporter: any RingReporter, opensApp: @escaping @Sendable () -> Bool = { false },
     verdict: @escaping @Sendable ([String: String]) -> RingVerdict,
-    onRing: @escaping @Sendable (UUID, Int64?, String?, DismissToken?, Bool) async -> Bool
+    onRing: @escaping @Sendable (UUID, Int64?, String?, Bool) async -> Bool
   ) {
     self.reporter = reporter
     self.opensApp = opensApp
@@ -50,15 +48,12 @@ public struct RingPushHandler: Sendable {
     let onRing = onRing
     reporter.reportNow(uuid: uuid, opensApp: opensApp) { reported in
       guard reported else {
-        if case .ring(_, let dismiss) = verdict { dismiss?.wipe() }
         completion()
         return
       }
       Task {
         var kept = false
-        if case .ring(let id, let dismiss) = verdict {
-          kept = await onRing(uuid, ageMs, id, dismiss, opensApp)
-        }
+        if case .ring(let id) = verdict { kept = await onRing(uuid, ageMs, id, opensApp) }
         if !kept { await reporter.end(uuid: uuid) }
         completion()
       }

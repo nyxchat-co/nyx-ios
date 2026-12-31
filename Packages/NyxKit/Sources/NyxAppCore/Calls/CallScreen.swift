@@ -93,6 +93,12 @@ public final class CallScreenModel {
         isFrontCamera = true
         if ![.preparing, .offered].contains(before) { isCameraOn = false }
       }
+      // A call that begins where one was over shows the camera it sends: a call back that takes
+      // their offer keeps the id of the call turned down and goes straight to its answer
+      if before == .idle || before == .ended, next.isNonTerminal {
+        isFrontCamera = true
+        isCameraOn = next.isCameraEnabled
+      }
       // The call that waited rings or is answered as a voice call
       if let waiting = state.waiting, next.callID == waiting.callID { isCameraOn = false }
       state = next

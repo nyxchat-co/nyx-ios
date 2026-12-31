@@ -98,11 +98,6 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
   /// The `apns-voip` registration beside it, or nil when the mediator holds none.
   public var voip: VoipRegistration?
 
-  /// The mediator may hold that registration with `dismiss: true` (`docs/protocols/push.md`,
-  /// "Registration"): set before such a frame goes out, so a raise of the level knows to take it
-  /// back.
-  public var dismissHeld: Bool
-
   /// A logout could not finish dropping this install's registration, so the mediator may still
   /// wake this install for the account that logged out. The next sync finishes it before anything
   /// else, whatever the level says, and registers nothing until it is done; until then every wake
@@ -147,8 +142,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
     quietUntilMs: Int64 = 0,
     soleChat: String? = nil,
     cancelledRings: [RingMark] = [],
-    finishedRings: [RingMark] = [],
-    dismissHeld: Bool = false
+    finishedRings: [RingMark] = []
   ) {
     self.token = token
     self.apnsContacted = apnsContacted
@@ -165,7 +159,6 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
     self.soleChat = soleChat
     self.cancelledRings = cancelledRings
     self.finishedRings = finishedRings
-    self.dismissHeld = dismissHeld
   }
 
   /// What a logout leaves when it could not finish dropping the registration: the defaults for
@@ -209,8 +202,7 @@ public struct PushState: Sendable, Hashable, CustomStringConvertible, CustomDebu
       + "pendingLogoutCleanUp=\(pendingLogoutCleanUp), "
       + "kindsShown=\(NotificationKind.allCases.filter(kindsShown.contains).map(\.rawValue)), "
       + "quietUntilMs=\(quietUntilMs), soleChat=\(soleChat == nil ? "none" : "set"), "
-      + "cancelledRings=\(cancelledRings.count), finishedRings=\(finishedRings.count), "
-      + "dismissHeld=\(dismissHeld))"
+      + "cancelledRings=\(cancelledRings.count), finishedRings=\(finishedRings.count))"
   }
 
   public var debugDescription: String { description }

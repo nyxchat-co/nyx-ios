@@ -139,6 +139,8 @@ public struct CallState: Sendable, Hashable {
   public var remoteScreenSharing = false
   /// Whether our microphone is off. Every call starts with it on.
   public var isMuted = false
+  /// Whether our camera is sent.
+  public var isCameraEnabled = false
   /// The question that is open before a call is answered, nil when none is.
   public var question: CallQuestion?
 

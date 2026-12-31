@@ -127,7 +127,6 @@ struct MediatorCallSignalingMailboxTests {
     #expect(mailboxSide.packedFrom == [Self.mailbox, Self.mailbox])
     #expect(packer.calls.isEmpty, "the main socket's pack, which refuses a mailbox, is not asked")
     #expect(control.requests.map(\.did) == [Self.mailbox, Self.mailbox])
-    #expect(control.requests.allSatisfy { !$0.members.has("dismiss") }, "no dismiss off main")
   }
 
   @Test("a mailbox signal whose link does not come up is not sent, on no socket")

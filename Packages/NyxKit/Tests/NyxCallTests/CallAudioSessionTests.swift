@@ -31,7 +31,7 @@ import Testing
 
   @Test("CallKit's activation leaves a voice call's session two-way, whatever it was left in")
   func activationSetsTwoWayVoice() throws {
-    let session = try activate(CallKitSystem(watchMayBePaired: { true }))
+    let session = try activate(CallKitSystem())
 
     #expect(session.category == .playAndRecord)
     #expect(session.mode == .voiceChat)
@@ -44,7 +44,7 @@ import Testing
   /// would restart the voice processing unit without echo cancellation.
   @Test("a call routed to the loudspeaker starts in video chat, and libwebrtc asks for the same")
   func loudspeakerCallStartsOnTheLoudspeaker() throws {
-    let system = CallKitSystem(watchMayBePaired: { true })
+    let system = CallKitSystem()
     system.routeToLoudspeaker(UUID())
 
     let session = try activate(system)
@@ -62,7 +62,7 @@ import Testing
     "a call read after the ring opened the app takes the route of its media",
     arguments: [true, false])
   func routeOfAReadCall(hasVideo: Bool) async throws {
-    let system = CallKitSystem(watchMayBePaired: { true })
+    let system = CallKitSystem()
 
     await system.reportIncomingRead(uuid: UUID(), hasVideo: hasVideo)
 
@@ -71,7 +71,7 @@ import Testing
 
   @Test("a group ring that is over leaves the next call on the earpiece")
   func endedGroupRingRoutesNothing() throws {
-    let system = CallKitSystem(watchMayBePaired: { true })
+    let system = CallKitSystem()
 
     system.reportGroupRing(uuid: UUID(), updatedTo: "Group call", hasVideo: false)
 
@@ -80,7 +80,7 @@ import Testing
 
   @Test("a pick of the earpiece after a loudspeaker start leaves the session in voice chat")
   func earpiecePickAfterLoudspeaker() throws {
-    let session = try activate(CallKitSystem(watchMayBePaired: { true }))
+    let session = try activate(CallKitSystem())
     CallAudioSession.apply(loudspeaker: true, to: session)
     #expect(session.mode == .videoChat)
 
@@ -93,7 +93,7 @@ import Testing
 
   @Test("a re-activation keeps the route the person picked")
   func reactivationKeepsThePick() throws {
-    let system = CallKitSystem(watchMayBePaired: { true })
+    let system = CallKitSystem()
     system.routeToLoudspeaker(UUID())
     _ = try activate(system)
     CallAudioSession.apply(loudspeaker: false)
