@@ -138,6 +138,46 @@ struct MessageDeletionRepositoryImplTests {
     #expect(try await db.messages.getMessageById("r3")?.content == "hi")
   }
 
+  private func mailboxRepository(
+    ownLane: OSAllocatedUnfairLock<[String: [String]]>
+  ) -> MessageDeletionRepositoryImpl {
+    let effects = effects
+    return MessageDeletionRepositoryImpl(
+      messageStore: db.messages, attachmentStore: db.attachments,
+      conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      outgoingAttachments: attachments,
+      transaction: GRDBTransactionRunner(database: db.database), clock: clock,
+      deleteFiles: { effects.record(files: $0) },
+      clearDecrypted: { effects.recordClear() },
+      removePacked: { effects.record(packed: $0) },
+      deleteBlobs: { effects.record(blobs: $0) },
+      deleteWhistleBlobs: { id, blobs in ownLane.withLock { $0[id, default: []] += blobs } },
+      isMailboxChat: { $0 == Self.chat },
+      log: RecordingLogSink().log(.persistence))
+  }
+
+  @Test("the blobs of a chat with a mailbox are asked of that mailbox, never of the main account")
+  func mailboxBlobsStayOffTheMainLane() async throws {
+    let ownLane = OSAllocatedUnfairLock(initialState: [String: [String]]())
+    let repository = mailboxRepository(ownLane: ownLane)
+    try await db.messages.insertNewMessage(own("o1"))
+    try await db.messages.insertNewMessage(own("o2"))
+    try await db.attachments.insertAttachments([
+      item("a1", message: "o1", blobId: "blob-1"), item("a2", message: "o2", blobId: "blob-2"),
+    ])
+    let leftovers = try await repository.leftoversOf(conversationId: Self.chat)
+
+    _ = try await repository.deleteForEveryone(conversationId: Self.chat, messageIds: ["o1"])
+
+    #expect(ownLane.withLock { $0 } == [Self.chat: ["blob-1"]])
+    #expect(leftovers.ownLane)
+    // Read while the chat stood, and still said once nothing is left of it
+    await repository.clearLeftovers(conversationId: "gone", leftovers: leftovers)
+    #expect(ownLane.withLock { $0["gone"] }?.sorted() == ["blob-1", "blob-2"])
+    #expect(effects.blobs == [])
+  }
+
   @Test("the blobs of a conversation to drop are ours, never the peer's")
   func ownBlobIdsExcludeThePeers() async throws {
     try await db.messages.insertNewMessage(received("r1"))

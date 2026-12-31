@@ -34,10 +34,14 @@ public struct DeleteForMeResult: Sendable, Hashable {
 public struct ConversationLeftovers: Sendable, Hashable, CustomStringConvertible {
   public var blobIds: [String]
   public var hadUnread: Bool
+  /// The blobs are of an account of their own, a whistle thread's or a mailbox's: they are asked
+  /// to be dropped on its link and never on the main socket, so before the chat goes.
+  public var ownLane: Bool
 
-  public init(blobIds: [String], hadUnread: Bool) {
+  public init(blobIds: [String], hadUnread: Bool, ownLane: Bool = false) {
     self.blobIds = blobIds
     self.hadUnread = hadUnread
+    self.ownLane = ownLane
   }
 
   public var description: String {

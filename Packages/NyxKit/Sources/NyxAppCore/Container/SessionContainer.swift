@@ -683,7 +683,7 @@ public final class SessionContainer: Sendable {
         exports: { [unowned app] in app.exportDirectory },
         navia: { [unowned app] in app.naviaManager },
         grants: { [unowned app] in app.blobControl },
-        whistleLanes: { [unowned app] in app.whistleBlobLanes },
+        whistleLanes: { [unowned app] in app.whistleBlobLanes }, mailboxStore: mailboxStore,
         clearer: { [unowned app] in app.incomingNotifier })
       repository.setSyncRecorder(syncOutbox)
       return repository

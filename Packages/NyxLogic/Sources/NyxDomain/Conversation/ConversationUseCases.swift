@@ -365,14 +365,12 @@ public struct DeleteConversationUseCase: UseCase {
           return .error(errorType: errorTypeName(failure))
         }
       }
-      try await messageRepository.deleteConversation(id)
-      Task { [messageDeletion] in
-        await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      try await delete(id, leftovers: leftovers) {
+        try await messageRepository.deleteConversation(id)
       }
     case .direct:
-      try await messageRepository.deleteConversation(id, forEveryone: true)
-      Task { [messageDeletion] in
-        await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      try await delete(id, leftovers: leftovers) {
+        try await messageRepository.deleteConversation(id, forEveryone: true)
       }
       // Leaving the screen right after the tap must not cancel the send
       Task { [flush] in _ = try? await flush() }
@@ -380,6 +378,22 @@ public struct DeleteConversationUseCase: UseCase {
       break
     }
     return .success
+  }
+
+  /// Runs `delete` of the chat `id` and drops what it leaves behind: behind it, or ahead of it when
+  /// the blobs are of the chat's own account, whose link ends with the chat.
+  private func delete(
+    _ id: String, leftovers: ConversationLeftovers, _ delete: () async throws -> Void
+  ) async throws {
+    if leftovers.ownLane {
+      await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      try await delete()
+      return
+    }
+    try await delete()
+    Task { [messageDeletion] in
+      await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+    }
   }
 
   /// An ACTIVE group conversation we hold our own member record for.

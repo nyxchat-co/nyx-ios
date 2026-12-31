@@ -88,6 +88,27 @@ struct DeleteConversationUseCaseTests {
     #expect(deletes == [.deleteConversation("conversation-1")])
   }
 
+  @Test("the blobs of a chat with an account of its own are asked for before the chat goes")
+  func ownLaneBlobsGoFirst() async throws {
+    givenConversation(.direct, .active)
+    messageDeletion.stub { stubs in
+      stubs.leftoversOf = { _ in
+        ConversationLeftovers(blobIds: ["blob-1"], hadUnread: false, ownLane: true)
+      }
+    }
+    let deletion = messageDeletion
+    messageRepository.stub { stubs in
+      stubs.deleteConversation = { _ in
+        #expect(
+          deletion.calls.contains { if case .clearLeftovers = $0 { true } else { false } })
+      }
+    }
+
+    #expect(try await useCase("c-1", forEveryone: true) == .success)
+
+    #expect(leftoversCleared.count == 1)
+  }
+
   @Test("should return Error without touching repository when id is blank")
   func blankId() async throws {
     let result = try await useCase("   ")
