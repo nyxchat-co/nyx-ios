@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import NyxDomain
@@ -206,6 +207,66 @@ struct AppDatabaseSchemaTests {
     }
 
     #expect(try contents(of: directory.databaseURL) == before)
+  }
+
+  /// `group_calls` as 1.0.2 shipped it, the only table changed since.
+  private static let shippedGroupCalls = """
+    CREATE TABLE IF NOT EXISTS `group_calls` (`call_id` TEXT NOT NULL, `group_id` TEXT NOT NULL, \
+    `starter_did` TEXT NOT NULL, `secret` TEXT, `video` INTEGER NOT NULL, `started_at` INTEGER NOT \
+    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, PRIMARY KEY(`call_id`), FOREIGN \
+    KEY(`group_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+    """
+
+  @Test("a 1.0.2 database keeps its group calls, and none of them reads as missed")
+  func shippedDatabaseLearnsTheJoin() async throws {
+    let shipped = [
+      AppDatabaseSchema.statements, AppDatabaseSchema.callStatements,
+      AppDatabaseSchema.payStatements, AppDatabaseSchema.mailboxStatements,
+      AppDatabaseSchema.deviceStatements, AppDatabaseSchema.diagStatements,
+    ].flatMap { $0 }.map {
+      $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
+    }
+    // Byte for byte what a build at 41 ran
+    let digest = SHA256.hash(data: Data(shipped.joined(separator: "\n").utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    #expect(digest == SchemaParityTests.statementDigests[41])
+
+    let directory = try TestDirectory()
+    try plant(
+      Planted(
+        name: "a 1.0.2 file", version: 41,
+        sql: shipped + [
+          """
+          INSERT INTO conversations (id, display_name, participants, unread_count, is_pinned, \
+          timestamp, type, status) VALUES ('g1', 'g1', '[]', 0, 0, 1000, 'GROUP', 'ACTIVE')
+          """,
+          """
+          INSERT INTO group_calls VALUES \
+          ('ours', 'g1', 'did:me', NULL, 0, 2000, 3000, 1), \
+          ('theirs', 'g1', 'did:a', NULL, 1, 4000, 5000, 0), \
+          ('on', 'g1', 'did:a', 'secret', 0, 6000, NULL, 0)
+          """,
+        ]), in: directory)
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    #expect(try await database.read { db in try userVersion(db) } == AppDatabaseSchema.version)
+    let rows = try await database.read { db in
+      try Row.fetchAll(db, sql: "SELECT * FROM group_calls ORDER BY started_at")
+        .map { row -> String in
+          [
+            row["call_id"] as String, String(row["video"] as Int),
+            String(row["ended_at"] as Int64? ?? 0), String(row["own"] as Int),
+            (row["joined_at"] as Int64?).map(String.init) ?? "NULL",
+          ].joined(separator: " ")
+        }
+    }
+    let notKept = String(GroupCall.joinNotKept)
+    #expect(
+      rows == [
+        "ours 0 3000 1 \(notKept)", "theirs 1 5000 0 \(notKept)", "on 0 0 0 \(notKept)",
+      ])
   }
 
   /// The indices of `table` that Room's schema declares, which a connection reads through its own

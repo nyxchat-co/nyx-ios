@@ -153,9 +153,12 @@ enum ChatRow: Sendable, Hashable, Identifiable {
     var timestamp: Int64
     var media: Set<CallMedia>
     var direction: CallDirection
-    var outcome: CallOutcome
+    /// nil for a group call whose row does not say whether this device was in it.
+    var outcome: CallOutcome?
     /// How long the call talked, nil when it was never answered.
     var durationMs: Int64?
+    /// The group call the chat's strip offers: the row says so, and a tap joins it.
+    var isLive = false
 
     var key: String { "call_\(id)" }
   }
@@ -387,7 +390,10 @@ func buildChatRows(
   now: Date = Date(),
   mentionableDids: Set<CodeUnitKey> = [],
   hidingExpiredAt: Int64? = nil,
-  calls: [CallLogEntry] = []
+  calls: [CallLogEntry] = [],
+  groupCalls: [GroupCall] = [],
+  liveCallID: String? = nil,
+  hasOlderMessages: Bool = false
 ) -> [ChatRow] {
   // A SYSTEM message that holds a code this build does not know is left out, not shown as its JSON
   let drawn = messages.filter { message in
@@ -409,19 +415,29 @@ func buildChatRows(
   // Calls sit among the messages by their start time: one newest-first list of both.
   enum Entry {
     case message(Message)
-    case call(CallLogEntry)
+    case call(ChatRow.CallRow)
 
     var timestamp: Int64 {
       switch self {
       case .message(let message): message.timestamp
-      case .call(let call): call.createdAt
+      case .call(let call): call.timestamp
       }
     }
   }
+  var callRows =
+    calls.map(ChatRow.CallRow.init(log:))
+    + groupCalls.map { call in
+      ChatRow.CallRow(
+        call, isLive: liveCallID.map { $0.utf8.elementsEqual(call.callId.utf8) } ?? false)
+    }
+  // A call older than every message held belongs to a page that is not loaded yet
+  if hasOlderMessages, let oldest = messages.map(\.timestamp).min() {
+    callRows.removeAll { $0.timestamp < oldest }
+  }
   var timeline: [Entry] = []
-  var newestCalls = calls.sorted { $0.createdAt > $1.createdAt }[...]
+  var newestCalls = callRows.sorted { $0.timestamp > $1.timestamp }[...]
   for message in shown.reversed() {
-    while let call = newestCalls.first, call.createdAt >= message.timestamp {
+    while let call = newestCalls.first, call.timestamp >= message.timestamp {
       timeline.append(.call(call))
       newestCalls = newestCalls.dropFirst()
     }
@@ -444,14 +460,7 @@ func buildChatRows(
       let message: Message
       switch entry {
       case .call(let call):
-        rows.append(
-          .call(
-            ChatRow.CallRow(
-              id: call.callID, timestamp: call.createdAt, media: call.media,
-              direction: call.direction, outcome: call.outcome,
-              durationMs: call.connectedAt.flatMap { start in
-                call.endedAt.map { max(0, $0 - start) }
-              })))
+        rows.append(.call(call))
         continue
       case .message(let found):
         message = found
@@ -505,6 +514,44 @@ func buildChatRows(
   // Last, so that it is the top of the list drawn bottom up
   if showsEncryptionNotice { rows.append(.encryptionNotice) }
   return rows
+}
+
+extension ChatRow.CallRow {
+  /// A 1:1 call of the log.
+  init(log call: CallLogEntry) {
+    self.init(
+      id: call.callID, timestamp: call.createdAt, media: call.media, direction: call.direction,
+      outcome: call.outcome,
+      durationMs: call.connectedAt.flatMap { start in call.endedAt.map { max(0, $0 - start) } })
+  }
+
+  /// A group's call, by Android's rules: answered when this device got into it and missed
+  /// otherwise, with the length from its last join. A row older than that record says neither
+  /// of a member's call.
+  init(_ call: GroupCall, isLive: Bool) {
+    let notKept = call.joinedAt == GroupCall.joinNotKept
+    let joinedAt = notKept ? nil : call.joinedAt
+    let outcome: CallOutcome? =
+      if isLive {
+        .inProgress
+      } else if joinedAt != nil || (notKept && call.own) {
+        .answered
+      } else if notKept {
+        nil
+      } else {
+        .missed
+      }
+    // An end later than the room lives is when the call was swept, not how long it talked
+    let endedAt = call.endedAt.flatMap {
+      $0 - call.startedAt <= GroupCallLimits.roomLifetimeMs ? $0 : nil
+    }
+    self.init(
+      id: call.callId, timestamp: call.startedAt, media: call.video ? [.audio, .video] : [.audio],
+      direction: call.own ? .outgoing : .incoming, outcome: outcome,
+      durationMs: outcome == .answered
+        ? joinedAt.flatMap { joined in endedAt.map { max(0, $0 - joined) } } : nil,
+      isLive: isLive)
+  }
 }
 
 /// One entry of the sequence runs are cut from: a message, or anything else that ends a run.
