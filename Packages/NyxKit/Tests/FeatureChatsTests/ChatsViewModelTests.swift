@@ -297,22 +297,15 @@ struct ChatsViewModelTests {
     #expect(state.searchQuery == "", "Should clear search query")
   }
 
-  @Test("header display modes computed correctly")
-  func headerModes() async {
-    // Test 1: With conversations, no search - should show compact header
+  @Test("the chat filters show over the conversations and leave in search")
+  func filtersInSearch() async {
     let viewModel = await fixture.loadedViewModel()
+    #expect(viewModel.state.shouldShowFilters, "Should show filters with conversations")
 
-    var state = viewModel.state
-    #expect(state.shouldShowCompactHeader, "Should show compact header with conversations")
-    #expect(state.shouldShowFilters, "Should show filters with conversations")
-
-    // Test 2: With search active - should not show compact header or filters
     viewModel.onSearchActivated()
     await advanceUntilIdle(viewModel, clock: fixture.clock)
 
-    state = viewModel.state
-    #expect(!state.shouldShowCompactHeader, "Should not show compact header in search")
-    #expect(!state.shouldShowFilters, "Should not show filters in search")
+    #expect(!viewModel.state.shouldShowFilters, "Should not show filters in search")
   }
 
   @Test("search filter selection updates state correctly")

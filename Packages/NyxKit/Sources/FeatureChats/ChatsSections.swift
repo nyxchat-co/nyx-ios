@@ -3,44 +3,6 @@ import NyxDomain
 import NyxL10n
 import SwiftUI
 
-/// The title and the search button.
-///
-/// Android draws the tab edge to edge and pads the header from the top of the screen, so the
-/// header's top padding is measured from the screen's edge (`EdgeToEdge`).
-struct ChatsHeader: View {
-  @Environment(\.nyxTheme) private var theme
-  let isCompact: Bool
-  let safeAreaTop: CGFloat
-  let onSearchClick: () -> Void
-
-  var body: some View {
-    let verticalPadding = ChatsLayout.headerVerticalPadding(isCompact: isCompact)
-    HStack(spacing: 0) {
-      Text(L10n.string(.chatsScreenTitle))
-        .nyxTextStyleInLineBox(isCompact ? ChatsTextStyles.compactTitle : ChatsTextStyles.title)
-        .foregroundStyle(theme.colors.content)
-        .accessibilityAddTraits(.isHeader)
-      Spacer(minLength: 0)
-      // Always there: the secret code is typed in this search, so the header looks the same
-      // whether or not a conversation is visible.
-      NyxIconButton(action: onSearchClick) {
-        NyxIconView(
-          icon: .search,
-          size: NyxDimensions.iconSizeMedium,
-          label: L10n.string(.searchConversations)
-        )
-        .foregroundStyle(theme.colors.content)
-      }
-    }
-    .padding(.horizontal, NyxDimensions.contentPaddingHorizontal)
-    .padding(
-      .top, EdgeToEdge.spacing(fromScreenEdge: verticalPadding, safeAreaInset: safeAreaTop)
-    )
-    .padding(.bottom, verticalPadding)
-    .frame(maxWidth: .infinity)
-  }
-}
-
 /// The chat filters, All, Messages, Groups and Unread.
 struct FiltersSection: View {
   let currentFilter: ChatFilter
