@@ -426,6 +426,7 @@ final class FakeAttachmentDispatch: AttachmentDispatch {
   private struct State {
     var dispatched: [String] = []
     var onDispatch: @Sendable (String) async throws -> Void = { _ in }
+    var waiting: Set<String> = []
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -436,6 +437,15 @@ final class FakeAttachmentDispatch: AttachmentDispatch {
   /// What each dispatch does once it is recorded, such as settle the message.
   func onDispatch(_ onDispatch: @escaping @Sendable (String) async throws -> Void) {
     state.withLock { $0.onDispatch = onDispatch }
+  }
+
+  /// The messages that wait for the other side, as the repository answers.
+  func waits(_ messageId: String) {
+    state.withLock { _ = $0.waiting.insert(messageId) }
+  }
+
+  func waitsForPeer(_ messageId: String) async throws -> Bool {
+    state.withLock { $0.waiting.contains(messageId) }
   }
 
   func dispatchUploaded(_ messageId: String) async throws -> Message? {
@@ -464,7 +474,7 @@ final class FakePreparationControl: PreparationControl {
 /// `WhistleTransferDriver`.
 final class FakeWhistleTransfers: WhistleTransferDriver {
   private struct State {
-    var kicks = 0
+    var kicked: [String] = []
     var cancelled: [String?] = []
     var stops = 0
     var resumes = 0
@@ -472,12 +482,15 @@ final class FakeWhistleTransfers: WhistleTransferDriver {
 
   private let state = OSAllocatedUnfairLock(initialState: State())
 
-  var kicks: Int { state.withLock { $0.kicks } }
+  /// The chats the lane was told of, each as `<conversation>:<why>`.
+  var kicked: [String] { state.withLock { $0.kicked } }
   var cancelled: [String?] { state.withLock { $0.cancelled } }
   var stops: Int { state.withLock { $0.stops } }
   var resumes: Int { state.withLock { $0.resumes } }
 
-  func kick() { state.withLock { $0.kicks += 1 } }
+  func kick(conversationId: String, for work: WhistleWork) {
+    state.withLock { $0.kicked.append("\(conversationId):\(work)") }
+  }
   func cancelRunning(messageId: String?) { state.withLock { $0.cancelled.append(messageId) } }
   func stop() { state.withLock { $0.stops += 1 } }
   func resume() { state.withLock { $0.resumes += 1 } }

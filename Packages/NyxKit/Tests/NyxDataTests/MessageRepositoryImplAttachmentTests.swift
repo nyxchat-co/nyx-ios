@@ -466,6 +466,7 @@ final class StubbedTransfers: OutgoingAttachments {
   private struct State {
     var inner: RoomOutgoingAttachments?
     var calls: [Call] = []
+    var inTurn: [Bool] = []
     var resendStep: ResendStep?
     var cancelAnswer = false
   }
@@ -485,6 +486,9 @@ final class StubbedTransfers: OutgoingAttachments {
 
   /// Every call to the transfer layer so far, in order.
   var calls: [Call] { state.withLockUnchecked { $0.calls } }
+
+  /// Whether each `resumeClaimed` came as work that takes its turn (`SendsInTurn`).
+  var inTurn: [Bool] { state.withLockUnchecked { $0.inTurn } }
 
   /// What `resumeClaimed` answers; a call before it is set fails the test.
   var resendStep: ResendStep? {
@@ -522,6 +526,7 @@ final class StubbedTransfers: OutgoingAttachments {
 
   func resumeClaimed(_ messageId: String) async throws -> ResendStep {
     record(.resend(messageId))
+    state.withLockUnchecked { $0.inTurn.append(SendsInTurn.active) }
     guard let step = resendStep else { throw TestFailure("resend not stubbed") }
     return step
   }

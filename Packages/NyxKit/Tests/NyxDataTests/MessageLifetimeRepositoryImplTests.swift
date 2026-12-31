@@ -104,7 +104,8 @@ struct MessageLifetimeRepositoryImplTests {
     let sync = SyncStore(database: db.database)
     try await sync.enqueue(
       deviceId: "device", kind: "recv", conversationId: Self.chat,
-      body: #"{"t":"recv","conv":"chat-1","inner":{"id":"wire-r1","type":"t","body":"hi"}}"#,
+      body:
+        #"{"t":"recv","conv":"chat-1","from":"did:peer:2.EzPeer","inner":{"id":"wire-r1","type":"t","body":"hi"}}"#,
       now: 1_000, replacing: false)
 
     _ = try await repository.expireDue()
@@ -277,7 +278,8 @@ struct MessageLifetimeRepositoryImplTests {
     let sync = SyncStore(database: db.database)
     try await sync.enqueue(
       deviceId: "device", kind: "recv", conversationId: Self.chat,
-      body: #"{"t":"recv","conv":"chat-1","inner":{"id":"wire-v1","type":"t","body":"hi"}}"#,
+      body:
+        #"{"t":"recv","conv":"chat-1","from":"did:peer:2.EzPeer","inner":{"id":"wire-v1","type":"t","body":"hi"}}"#,
       now: 1_000, replacing: false)
     try await db.attachments.insertAttachments([
       item("a1", message: "v1", state: "DOWNLOADED", file: "file-v1.bin")

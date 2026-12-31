@@ -48,21 +48,26 @@ public struct MailboxSyncRoutes: SyncRoutes {
   private let store: DeviceStore
   private let roots: OwnRoots
   private let wire: any WhistleWire
+  private let whistles: any WhistleWire
 
+  /// `wire` carries every account with a link of its own, `whistles` the whistle accounts alone.
   public init(
     anonymity: any MaximumAnonymityRepository, store: DeviceStore, roots: OwnRoots,
-    wire: any WhistleWire
+    wire: any WhistleWire, whistles: any WhistleWire
   ) {
     self.anonymity = anonymity
     self.store = store
     self.roots = roots
     self.wire = wire
+    self.whistles = whistles
   }
 
-  /// A closed Navia cannot tell, and nothing is sent on a guess.
+  /// At Maximum every account with a link of its own is isolated, and a whistle account is at every
+  /// level: nothing that covers several chats writes on it or dials it. A closed Navia cannot tell:
+  /// at Maximum nothing is then sent on a guess, and below it the DID counts as any chat's.
   public func isIsolated(_ ourDid: String) async -> Bool {
-    guard anonymity.isOn else { return false }
-    return (try? await wire.carries(ourDid)) ?? true
+    if anonymity.isOn { return (try? await wire.carries(ourDid)) ?? true }
+    return (try? await whistles.carries(ourDid)) ?? false
   }
 
   public func isolatedDid(ofConversation conversationId: String) async throws -> String? {

@@ -161,8 +161,10 @@ final class WhistleLink: Sendable {
   private let restoreCount: @Sendable () async -> Int?
   private let onFrame: @Sendable () -> Void
   private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
-  /// Whether a mailbox link takes a gap of its own after waiting for Tor: at Maximum only.
+  /// Whether the link takes a gap of its own after waiting for Tor: a whistle's always, a
+  /// mailbox's at Maximum.
   private let spreads: @Sendable () -> Bool
+  private let spreadLine: SpreadLine
   private let randomUnit: @Sendable () -> Double
   private let log: NyxLog
 
@@ -174,6 +176,13 @@ final class WhistleLink: Sendable {
 
   private struct Flags {
     var demand = false
+
+    /// A dial a turn of the transfers asked for, apart from `demand`, so that giving it up takes
+    /// nothing else with it.
+    var turnDemand = false
+    /// How often the background has taken the link: what waits on a socket reads it before it
+    /// writes (`oweAgain(since:)`).
+    var parkings = 0
     var pollOnce = false
     var pins = 0
     var holds = 0
@@ -211,6 +220,7 @@ final class WhistleLink: Sendable {
     onFrame: @escaping @Sendable () -> Void = {},
     onQuiet: @escaping @Sendable (_ authenticatedAt: Int64) -> Void = { _ in },
     spreads: @escaping @Sendable () -> Bool = { false },
+    spreadLine: SpreadLine? = nil,
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog = NyxLog(.whistles)
   ) {
@@ -232,6 +242,7 @@ final class WhistleLink: Sendable {
     self.onFrame = onFrame
     self.onQuiet = onQuiet
     self.spreads = spreads
+    self.spreadLine = spreadLine ?? SpreadLine(clock: clock)
     self.randomUnit = randomUnit
     self.log = log
   }
@@ -257,20 +268,37 @@ final class WhistleLink: Sendable {
 
   // MARK: What the owner and the wire ask of the link
 
-  /// Something is owed on this account: connect at once and stay until it is done.
-  func wake() {
+  /// Something is owed on this account: connect at once and stay until it is done. `forTurn` is a
+  /// turn of the transfers asking: its demand is its own to give up. While the background holds the
+  /// link nothing is kept, so that no account dials with the main one at the return: what is owed
+  /// stays queued, and leaves when the link authenticates for its own reason.
+  func wake(forTurn: Bool = false) {
     let ignored = flags.withLock { flags in
-      if flags.draining { return true }
+      if flags.draining || flags.suspended { return true }
+      if forTurn { flags.turnDemand = true } else { flags.demand = true }
+      return false
+    }
+    if !ignored { ring() }
+  }
+
+  private var parkings: Int { flags.withLock { $0.parkings } }
+
+  /// What lost its socket, or was not answered, is owed again and the link dials for it, unless the
+  /// background has taken the link since `parking`: what waited then is taken up at the link's own
+  /// time.
+  private func oweAgain(since parking: Int) {
+    let ignored = flags.withLock { flags in
+      if flags.draining || flags.suspended || flags.parkings != parking { return true }
       flags.demand = true
       return false
     }
     if !ignored { ring() }
   }
 
-  /// The dial that was asked for did not come up in time: it is no longer owed. A pin and a hold
-  /// stay.
+  /// The dial a turn asked for did not come up in time: it is no longer owed. A pin, a hold and
+  /// what anything else asked for stay.
   func giveUp() {
-    flags.withLock { $0.demand = false }
+    flags.withLock { $0.turnDemand = false }
     bell.ring()
   }
 
@@ -317,6 +345,7 @@ final class WhistleLink: Sendable {
       flags.retireRequested = true
       flags.draining = true
       flags.demand = false
+      flags.turnDemand = false
       flags.pollOnce = false
       let live = flags.session
       return (
@@ -335,13 +364,15 @@ final class WhistleLink: Sendable {
   }
 
   /// The app went to the background: closes the socket, forgets what asked for it and parks the
-  /// loop until `resume()`, so nothing dials while the app is not on screen. A pin stays and a
-  /// `wake()` that comes meanwhile is kept, and both dial once `resume()` runs.
+  /// loop until `resume()`, so nothing dials while the app is not on screen. A pin stays and dials
+  /// once `resume()` runs; a `wake()` that comes meanwhile is not kept.
   func suspendForBackground() {
     let session = flags.withLock { flags in
       flags.suspended = true
+      flags.parkings += 1
       flags.pollOnce = false
       flags.demand = false
+      flags.turnDemand = false
       return flags.session
     }
     session?.stop()
@@ -355,8 +386,7 @@ final class WhistleLink: Sendable {
     _ = try? await withTimeoutOrNil(Self.writesEnd, clock: clock) { await socket.written() }
   }
 
-  /// The app is on screen again: the loop dials for what it has a reason for, a pin or a kept
-  /// demand.
+  /// The app is on screen again: the loop dials for what it has a reason for, such as a pin.
   func resume() {
     flags.withLock { $0.suspended = false }
     ring()
@@ -367,6 +397,7 @@ final class WhistleLink: Sendable {
     let (session, runner) = flags.withLock { flags in
       flags.draining = true
       flags.demand = false
+      flags.turnDemand = false
       flags.pollOnce = false
       return (flags.session, flags.runner)
     }
@@ -384,6 +415,7 @@ final class WhistleLink: Sendable {
     }
     guard let id = packed.ackId else { return .failed(reason: "A frame without an id") }
     guard fits(packed) else { return .failed(reason: "The frame is over the onion limit") }
+    let parking = parkings
     let waiter = ackTracker.register(id)
     live.beginSend()
     var result: AckResult = .notConnected
@@ -395,10 +427,7 @@ final class WhistleLink: Sendable {
       case .acked, .nacked: owed = false
       default: owed = true
       }
-      if owed {
-        flags.withLock { flags in if !flags.draining { flags.demand = true } }
-        ring()
-      }
+      if owed { oweAgain(since: parking) }
     }
     if !(await packed.write { live.write($0) }) {
       ackTracker.unregister(id)
@@ -431,8 +460,8 @@ final class WhistleLink: Sendable {
   /// whose session, from the AUTH ACK, lists every feature in `requires`; it carries `body.session`
   /// and a fresh id, from the whistle DID to the mediator. Nothing is written when the link is not
   /// up; `ControlResult.notSent` says so. A request that lost its socket, or whose socket refused
-  /// the frame, leaves a demand on the link (`wake()`), so the link is dialled again for the item
-  /// that asked.
+  /// the frame, leaves a demand on the link (`oweAgain(since:)`), so the link is dialled again for
+  /// the item that asked, unless the background took the socket.
   ///
   /// - Throws: `CancellationError` only.
   func request(
@@ -467,6 +496,7 @@ final class WhistleLink: Sendable {
       return notSent(.packFailed)
     }
     guard fits(frame) else { return notSent(.frameTooLarge) }
+    let parking = parkings
     guard let waiter = correlator.register(connectionID: connectionId, id: id) else {
       return notSent(.idInUse)
     }
@@ -477,14 +507,14 @@ final class WhistleLink: Sendable {
     }
     guard await frame.write(using: { live.write($0) }) else {
       // The socket is closing: the request is owed again, so the link dials again for it
-      wake()
+      oweAgain(since: parking)
       return notSent(.socketRefused)
     }
     let result =
       try await withTimeoutOrNil(timeout, clock: clock) { try await waiter.value() } ?? .timedOut
     // A request that lost its socket is owed again, as a send is: with no other reason the link
     // would stay down, and the transfer that asked would wait for a pin it does not have
-    if result == .connectionLost { wake() }
+    if result == .connectionLost { oweAgain(since: parking) }
     return ControlReply(result: result, connectionId: connectionId)
   }
 
@@ -531,7 +561,8 @@ final class WhistleLink: Sendable {
   private var hasReason: Bool {
     flags.withLock { flags in
       !flags.suspended && !flags.superseded
-        && (flags.demand || flags.pollOnce || flags.pins > 0 || flags.holds > 0)
+        && (flags.demand || flags.turnDemand || flags.pollOnce || flags.pins > 0
+          || flags.holds > 0)
     }
   }
 
@@ -551,7 +582,7 @@ final class WhistleLink: Sendable {
       if isDraining || Task.isCancelled { break }
       if torStatus() != .ready {
         await awaitTor()
-        if kind == .mailbox && spreads() { await spreadAfterTor() }
+        if spreads() { await spreadAfterTor() }
         continue
       }
       flags.withLock { $0.pollOnce = false }
@@ -579,6 +610,7 @@ final class WhistleLink: Sendable {
           flags.superseded = true
           flags.supersededGen = gen
           flags.demand = false
+          flags.turnDemand = false
           flags.pollOnce = false
         }
         failures = 0
@@ -640,14 +672,16 @@ final class WhistleLink: Sendable {
   }
 
   /// At Maximum, mailbox links that waited for Tor together do not dial together: each takes a gap
-  /// of its own, unless its chat is on screen or a call holds it.
+  /// of its own, after those of the links ahead of it, unless its chat is on screen or a call holds
+  /// it.
   private func spreadAfterTor() async {
     guard hasReason, !isDraining, !isHeld, torStatus() == .ready else { return }
     let gap = AppConstants.Mailbox.catchUpGap(
       raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000
         * Foundation.log(1 - randomUnit()))
+    let turn = spreadLine.wait(gap)
     await withTaskGroup(of: Void.self) { group in
-      group.addTask { [clock] in try? await clock.sleep(for: gap) }
+      group.addTask { for await _ in turn {} }
       group.addTask { [weak self, bell] in
         while let self, !self.isHeld, !self.isDraining, !Task.isCancelled { await bell.wait() }
       }
@@ -849,7 +883,10 @@ final class WhistleLink: Sendable {
         }
         if handled && !live.isAuthenticated {
           live.markAuthenticated(at: wallClock.currentTimeMillis)
-          flags.withLock { $0.demand = false }
+          flags.withLock { flags in
+            flags.demand = false
+            flags.turnDemand = false
+          }
           linkState.set(isDraining ? .draining : .authenticated)
           do {
             try await navia.setLinkEstablished(whistleDid, kind: kind, established: true)
@@ -985,7 +1022,8 @@ final class WhistleLink: Sendable {
   private func hasStayReason(inHand: Bool) -> Bool {
     inHand
       || flags.withLock { flags in
-        !flags.draining && (flags.pins > 0 || flags.holds > 0 || flags.demand)
+        !flags.draining
+          && (flags.pins > 0 || flags.holds > 0 || flags.demand || flags.turnDemand)
       }
   }
 
@@ -1000,4 +1038,40 @@ final class WhistleLink: Sendable {
   private static let busyPoll: Duration = .seconds(1)
   private static let flushEnd: Duration = .seconds(1)
   private static let writesEnd: Duration = .seconds(1)
+}
+
+/// One line for the links that waited for Tor together: the gap of each begins when the one before
+/// it has ended, so no two are drawn to the same moment.
+public final class SpreadLine: Sendable {
+  private let clock: any Clock<Duration>
+  private let last = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+  /// The line of a process, which the whistle and the mailbox links share.
+  public convenience init() {
+    self.init(clock: ContinuousClock())
+  }
+
+  init(clock: any Clock<Duration>) {
+    self.clock = clock
+  }
+
+  /// A stream that ends once every wait asked for before and then `gap` have passed.
+  func wait(_ gap: Duration) -> AsyncStream<Void> {
+    let (turn, done) = AsyncStream<Void>.makeStream()
+    last.withLock { last in
+      let before = last
+      let wait = Task.detached { [clock] in
+        await before?.value
+        // Cancelled, the sleep ends at once
+        _ = try? await clock.sleep(for: gap)
+        done.finish()
+      }
+      // A link that stopped waiting, because its chat came on screen or a call took it, withdraws
+      done.onTermination = { reason in
+        if case .cancelled = reason { wait.cancel() }
+      }
+      last = wait
+    }
+    return turn
+  }
 }
