@@ -51,6 +51,8 @@ struct QrScanFixture {
   /// The wall clock the view model reads, at `now` until a test moves it.
   let wallClock = ManualClock(wallMillis: now)
   let socket = FakeWebSocketRepository(connected: true)
+  /// The wait for the connection: its clock, the network, the privacy level and the lock.
+  let connectionWait = InviteConnectionRig()
   let checkCameraHardware = StubUseCase<Void, CheckCameraHardwareUseCase.Result>(
     .success(hasCameraHardware: true))
   let getCameraPermissionState = StubUseCase<Void, GetCameraPermissionStateUseCase.Result>(
@@ -118,6 +120,7 @@ struct QrScanFixture {
       getUserProfileUseCase: getUserProfile,
       observeWebSocketConnectionUseCase: ObserveWebSocketConnectionUseCase(
         webSocketRepository: socket),
+      awaitInviteConnection: connectionWait.useCase(over: socket),
       getServerDidUseCase: getServerDid,
       createConversationUseCase: CreateConversationUseCase(messageRepository: messages),
       deleteConversationUseCase: DeleteConversationUseCase(
@@ -172,6 +175,11 @@ struct QrScanFixture {
         socket.connectionReadersPastFirstValue >= 1 && pendingInvites.readerCount >= 1
           && viewModel.runningJobCount == 1
       })
+  }
+
+  /// Lets the wait for a connection that never comes run out, once the flow has begun it.
+  func giveUpWaiting() async {
+    await connectionWait.giveUp()
   }
 
   /// A link for `code` waiting in the store, and the confirmation for `name` up: what the user
@@ -255,3 +263,28 @@ struct QrScanFixture {
 /// `isValidCode` set, which neither view model does (parity.md). Where Android's log line carries
 /// an emoji and is checked for a throwable, the line here has neither. The cases after Android's
 /// pin what the port adds.
+
+/// What `AwaitInviteConnectionUseCase` reads beside the socket, all the test's to set.
+struct InviteConnectionRig {
+  let clock = TestClock()
+  let network = FakeNetworkConnectivityRepository()
+  let routes = FakeMediatorRouteRepository()
+  let locked = StateCell(false)
+
+  func useCase(over socket: FakeWebSocketRepository) -> AwaitInviteConnectionUseCase {
+    AwaitInviteConnectionUseCase(
+      observeConnection: ObserveWebSocketConnectionUseCase(webSocketRepository: socket),
+      routes: routes, network: network, observeIsLocked: { [locked] in locked.observe() },
+      clock: clock)
+  }
+
+  /// Whether a flow waits now.
+  func isWaiting() async -> Bool {
+    await waitUntil { clock.sleeperCount == 1 }
+  }
+
+  func giveUp() async {
+    #expect(await isWaiting())
+    clock.advance(by: AppConstants.WebSocket.sendWaitForAuth)
+  }
+}

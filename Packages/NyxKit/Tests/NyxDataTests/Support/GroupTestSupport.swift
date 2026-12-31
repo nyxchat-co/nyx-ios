@@ -210,10 +210,12 @@ final class GroupHarness: Sendable {
   let handler: IncomingGroupMessageHandler
 
   /// `mailboxWire` carries the DIDs that are mailboxes; without one every DID is on the main socket.
+  /// `groupMoves` answers for a group that is moving.
   init(
     mediatorOrigin: MediatorOriginConfig = MediatorOriginConfig(
       origin: GroupHarness.mediatorOrigin),
-    mailboxWire: (any WhistleWire)? = nil
+    mailboxWire: (any WhistleWire)? = nil,
+    groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil
   )
     throws
   {
@@ -227,8 +229,8 @@ final class GroupHarness: Sendable {
       mediatorAuthAdvertiser: advertiser,
       mediatorDID: Self.mediatorDID, mediatorOrigin: mediatorOrigin, clock: clock,
       log: sink.log(.groups), controlOutbox: { [controlOutbox] in controlOutbox },
-      mailboxWire: mailboxWire, payFunding: funding, devices: testDatabase.devices,
-      catchUps: absence)
+      mailboxWire: mailboxWire, payFunding: funding, groupMoves: groupMoves,
+      devices: testDatabase.devices, catchUps: absence)
     handler = IncomingGroupMessageHandler(
       groupRepository: repository, pendingFrames: RecordingPendingGroupFrames(),
       messageDeletion: FakeMessageDeletionRepository())

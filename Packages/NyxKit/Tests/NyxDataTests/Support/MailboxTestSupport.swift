@@ -13,6 +13,9 @@ final class RecordingMailboxChannel: MailboxChannel {
 
   private let sent = OSAllocatedUnfairLock(initialState: [Rotation]())
   var rotations: [Rotation] { sent.withLock { $0 } }
+  private let frames = OSAllocatedUnfairLock(initialState: [String: [String]]())
+  /// The envelopes of the rotations sent to `did`, in order.
+  func envelopes(to did: String) -> [String] { frames.withLock { $0[did] ?? [] } }
 
   /// What `bringUp` answers.
   let linkComes = OSAllocatedUnfairLock(initialState: true)
@@ -31,6 +34,7 @@ final class RecordingMailboxChannel: MailboxChannel {
     async throws -> AckResult
   {
     sent.withLock { $0.append(Rotation(mailboxDid: mailboxDid, oldDid: oldDid, to: to)) }
+    frames.withLock { $0[to, default: []].append(envelope) }
     if refused.withLock({ $0.contains(to) }) { return .notConnected }
     return rotationAnswer.withLock { $0 }
   }

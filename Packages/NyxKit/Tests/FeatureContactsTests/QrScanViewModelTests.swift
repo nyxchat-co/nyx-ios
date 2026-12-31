@@ -62,11 +62,13 @@ struct QrScanViewModelTests {
     // Given the socket down, so the flow stops right after the DID is generated
     fixture.stubScanReady()
     fixture.socket.connected = false
+    fixture.connectionWait.network.setStatus(.noConnection)
     fixture.navia.stub { $0.generateDID = { _, _ in .success(QrScanFixture.myPairwiseDid) } }
     let viewModel = await fixture.appearedViewModel()
 
     // When
     viewModel.onQrCodeScanned(QrScanFixture.scannedQr, intake: .camera)
+    await fixture.giveUpWaiting()
     await fixture.settle(viewModel)
 
     // Then
@@ -85,10 +87,12 @@ struct QrScanViewModelTests {
   func endedScanDiscardsItsDid() async {
     fixture.stubScanReady()
     fixture.socket.connected = false
+    fixture.connectionWait.network.setStatus(.noConnection)
     fixture.navia.stub { $0.generateDID = { _, _ in .success(QrScanFixture.myPairwiseDid) } }
     let viewModel = await fixture.appearedViewModel()
 
     viewModel.onQrCodeScanned(QrScanFixture.scannedQr, intake: .camera)
+    await fixture.giveUpWaiting()
     await fixture.settle(viewModel)
 
     #expect(viewModel.state.error == .noInternet)

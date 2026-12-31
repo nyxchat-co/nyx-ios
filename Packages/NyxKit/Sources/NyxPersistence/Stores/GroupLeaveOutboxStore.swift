@@ -3,9 +3,10 @@ import GRDB
 /// The group leave outbox of the app's database: nyx-android's `GroupLeaveOutboxDao`, one method
 /// per DAO method, with its SQL.
 ///
-/// Each row is one member of a group we left who still has to receive our `group-leave`. Rows are
-/// written by the leave, or by an accept of an invite it cancelled, and removed once that member's
-/// frame has been handed to the socket. Each write is a transaction of its own, or part of the
+/// Each row is one member of a group we left who still has to receive our `group-leave`, or an
+/// accepter we refused into a group we are in. Rows are written by the leave, by an accept of an
+/// invite it cancelled or by a refused accept, and removed once that member's frame has been handed
+/// to the socket. Each write is a transaction of its own, or part of the
 /// `GRDBTransactionRunner` transaction the caller runs in.
 public struct GroupLeaveOutboxStore: Sendable {
   private let database: NyxDatabase
@@ -65,7 +66,7 @@ public struct GroupLeaveOutboxStore: Sendable {
   }
 
   /// Drops the leaves from `ourGroupDid` queued before `cutoff`: the ones no session ever opened
-  /// for.
+  /// for, or the refusals queued when we are out of the group.
   public func dropQueued(ourGroupDid: String, before cutoff: Int64) async throws {
     try await database.write { db in
       try db.execute(

@@ -26,6 +26,10 @@ public enum DIDCommType: String, Sendable, CaseIterable {
   case groupLeave = "https://didcomm.org/navia/1.0/group-leave"
   /// nyx-android: `DidCommTypes.GROUP_REMOVE` (`GroupRemoveBody`).
   case groupRemove = "https://didcomm.org/navia/1.0/group-remove"
+  /// nyx-android: `DidCommTypes.GROUP_REFUSED`. An inviter who is not the group's creator says
+  /// that it did not take the accepter in (`{"group_id"}`, `GroupLeaveBody`). A 1.0.x app does not
+  /// know the type and drops it.
+  case groupRefused = "https://didcomm.org/navia/1.0/group-refused"
 
   /// Source to the organisation's opener DID (`docs/protocols/whistles.md`, "Handshake messages",
   /// `WhistleOpenBody`).

@@ -426,6 +426,7 @@ extension AppShell {
       getUserProfileUseCase: GetUserProfileUseCase(userRepository: app.userRepository),
       observeWebSocketConnectionUseCase: ObserveWebSocketConnectionUseCase(
         webSocketRepository: app.webSocketRepository, anonymity: app.maximumAnonymity),
+      awaitInviteConnection: awaitInviteConnection(),
       getServerDidUseCase: GetServerDidUseCase(mediatorDidRepository: app.mediatorDidRepository),
       createConversationUseCase: CreateConversationUseCase(
         messageRepository: session.messageRepository),
@@ -460,6 +461,14 @@ extension AppShell {
       globalErrorHandler: app.errorHandler)
   }
 
+  private func awaitInviteConnection() -> AwaitInviteConnectionUseCase {
+    AwaitInviteConnectionUseCase(
+      observeConnection: ObserveWebSocketConnectionUseCase(
+        webSocketRepository: app.webSocketRepository, anonymity: app.maximumAnonymity),
+      routes: app.mediatorRouteRepository, network: app.networkConnectivityRepository,
+      observeIsLocked: { [auth = app.authenticationStateManager] in auth.observeIsLocked() })
+  }
+
   func qrGenerateViewModel(_ entry: BackStackEntry) -> QrGenerateViewModel? {
     sessionScreen(entry) { session in
       QrGenerateViewModel(
@@ -469,6 +478,7 @@ extension AppShell {
         getUserProfileUseCase: GetUserProfileUseCase(userRepository: app.userRepository),
         observeWebSocketConnectionUseCase: ObserveWebSocketConnectionUseCase(
           webSocketRepository: app.webSocketRepository, anonymity: app.maximumAnonymity),
+        awaitInviteConnection: awaitInviteConnection(),
         qrErrorProvider: app.qrErrorProvider,
         markInviteExportedUseCase: MarkInviteExportedUseCase(
           inviteRepository: session.inviteRepository),

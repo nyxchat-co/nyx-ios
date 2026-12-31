@@ -280,6 +280,23 @@ struct MailboxMigratorTests {
     #expect(channel.rotations.contains { $0.to == device && $0.mailboxDid == rotation.mailboxDid })
   }
 
+  @Test("the copy of a rebind for the contact's linked device carries our list")
+  func devicesCopyCarriesTheList() async throws {
+    // Without it the contact's device retires every linked device of ours as it follows the move
+    let device = "did:peer:2.EzPeerDevice"
+    answered.withLock { _ = $0.formUnion([Self.ourOne, Self.ourTwo]) }
+    let migrator = migrator(lists: RecordingRebindLists(), linkedDevices: { _ in [device] })
+
+    await migrator.run()
+    let rotation = try #require(channel.rotations.first)
+    answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    await migrator.run()
+
+    let copy = try #require(channel.envelopes(to: device).first)
+    let body = try JSONObject(parsing: copy).opt("body")
+    #expect(DidRebindBody.decode(body)?.devices == Data([1]))
+  }
+
   @Test("a rebind nobody answered is sent again after 14 days at Maximum, not before")
   func silentRebindIsSentAgain() async throws {
     let migrator = migrator()

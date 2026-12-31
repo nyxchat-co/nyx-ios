@@ -35,6 +35,7 @@ extension QrScanViewModelTests {
     fixture.wallClock.advance(by: .milliseconds(InviteLinkConfirmation.addDebounceMs))
 
     viewModel.onLinkConfirmed("Bojana")
+    await fixture.giveUpWaiting()
     await fixture.settle(viewModel)
 
     #expect(fixture.validateConnectionCode.calls == [QrScanFixture.scannedQr])
@@ -44,8 +45,6 @@ extension QrScanViewModelTests {
           serviceEndpoint: QrScanFixture.mediatorOrigin, routingKeys: [QrScanFixture.mediatorDid])
       ])
     #expect(viewModel.state.myDidForContact == QrScanFixture.myPairwiseDid)
-    #expect(fixture.linkConfirmation.link == nil)
-    #expect(fixture.pendingInvites.claim(expected: QrScanFixture.scannedQr) == nil)
   }
 
   @Test("a tap on Add within 500 ms of the offer is ignored, one after it goes")
@@ -64,6 +63,7 @@ extension QrScanViewModelTests {
 
     fixture.wallClock.advance(by: .milliseconds(1))
     viewModel.onLinkConfirmed("Bojana")
+    await fixture.giveUpWaiting()
     await fixture.settle(viewModel)
 
     #expect(fixture.validateConnectionCode.calls == [QrScanFixture.scannedQr])
@@ -201,8 +201,8 @@ extension QrScanViewModelTests {
   @Test("a QR link that was added is not offered over the running flow, and another link is")
   func addedQrLinkIsNotOfferedAgain() async {
     fixture.stubScanReady()
-    fixture.socket.connected = false
     fixture.navia.stub { $0.generateDID = { _, _ in .success(QrScanFixture.myPairwiseDid) } }
+    fixture.invites.stub { $0.sendAuthMessage = { _, _ in .success("auth-id") } }
     let viewModel = await fixture.appearedViewModel()
     let link = InviteLinkCodec.encode(QrScanFixture.scannedQr)
     viewModel.onQrCodeScanned(link, intake: .camera)

@@ -5,8 +5,9 @@ import Observation
 
 /// The Generate code tab's logic.
 ///
-/// It follows the mediator connection and generates the invite QR code the first time the
-/// connection is up, once per view model; Refresh generates a new one. The code is made by
+/// It generates the invite QR code as the tab first appears, once per view model, waiting for the
+/// mediator connection; a code that could not be made for want of it is made once it is up.
+/// Refresh generates a new one. The code is made by
 /// `GenerateInviteQrCodeWithRetryUseCase`, which advertises a fresh DID to the mediator, with the
 /// user's display name. A failure goes to the app-wide banner through `QrErrorProvider`, as a
 /// string of the catalog: the banner never shows a failure's text.
@@ -18,7 +19,7 @@ import Observation
 /// Android's `FLAG_SECURE` has no counterpart here.
 ///
 /// Nothing runs as the view model is made: the tab calls `onAppear()`, which starts following the
-/// connection, where Android starts in `init`.
+/// connection and the first generation, where Android starts in `init`.
 @MainActor
 @Observable
 public final class QrGenerateViewModel: BaseViewModel {
@@ -35,6 +36,7 @@ public final class QrGenerateViewModel: BaseViewModel {
     any UseCase<String, GenerateInviteQrCodeWithRetryUseCase.Result>
   private let getUserProfileUseCase: any NoParamsUseCase<GetUserProfileUseCase.Result>
   private let observeWebSocketConnectionUseCase: any NoParamsSyncUseCase<AsyncStream<Bool>>
+  private let awaitInviteConnection: AwaitInviteConnectionUseCase
   private let qrErrorProvider: any QrErrorProvider
   private let markInviteExportedUseCase: MarkInviteExportedUseCase
   private let createInviteCodeUseCase: CreateInviteCodeUseCase
@@ -51,6 +53,7 @@ public final class QrGenerateViewModel: BaseViewModel {
       any UseCase<String, GenerateInviteQrCodeWithRetryUseCase.Result>,
     getUserProfileUseCase: any NoParamsUseCase<GetUserProfileUseCase.Result>,
     observeWebSocketConnectionUseCase: any NoParamsSyncUseCase<AsyncStream<Bool>>,
+    awaitInviteConnection: AwaitInviteConnectionUseCase,
     qrErrorProvider: any QrErrorProvider,
     markInviteExportedUseCase: MarkInviteExportedUseCase,
     createInviteCodeUseCase: CreateInviteCodeUseCase,
@@ -68,6 +71,7 @@ public final class QrGenerateViewModel: BaseViewModel {
     self.generateInviteQrCodeWithRetryUseCase = generateInviteQrCodeWithRetryUseCase
     self.getUserProfileUseCase = getUserProfileUseCase
     self.observeWebSocketConnectionUseCase = observeWebSocketConnectionUseCase
+    self.awaitInviteConnection = awaitInviteConnection
     self.qrErrorProvider = qrErrorProvider
     self.markInviteExportedUseCase = markInviteExportedUseCase
     self.createInviteCodeUseCase = createInviteCodeUseCase
@@ -82,41 +86,42 @@ public final class QrGenerateViewModel: BaseViewModel {
   /// Yields when the subscription may have changed, so the answer is read again.
   public func subscriptionChanges() -> AsyncStream<Void> { knownFreeChanges() }
 
-  /// Starts following the mediator connection the first time the tab appears.
-  /// The first time the connection is up, the QR code is generated.
+  /// Starts following the mediator connection and generates the QR code, the first time the tab
+  /// appears.
   public func onAppear() {
     guard !hasAppeared else { return }
     hasAppeared = true
+    hasAttemptedGeneration = true
     launchWithErrorHandling { [self] in
       for await isConnected in try observeWebSocketConnectionUseCase() {
         state.isWebSocketConnected = isConnected
 
-        // Generated once, the first time the connection is up.
+        // A code that could not be made for want of a connection is made once there is one
         if isConnected && !hasAttemptedGeneration {
           hasAttemptedGeneration = true
           generateDidAndQrCode()
         }
       }
     }
+    // Waits for the connection itself, and the screen says it is connecting meanwhile
+    generateDidAndQrCode()
   }
 
   /// Generates the invite QR code: the user's profile for the name, then the code with its
   /// retries, which advertise the DID it carries and wait for the mediator's ACK.
   ///
-  /// Without the mediator connection nothing is generated and the banner says so. The check and
-  /// the loading flags are set before the job starts, as Android's first lines run at once on
-  /// `Dispatchers.Main.immediate`; a second call while one runs starts a second generation, as on
-  /// Android.
+  /// It waits for the mediator connection first; when that does not come, nothing is generated and
+  /// the banner says which of the two it is, no network or no connection over it. The loading flags
+  /// are set before the job starts, as Android's first lines run at once on
+  /// `Dispatchers.Main.immediate`; a call while one waits does nothing, and one while a generation
+  /// runs starts a second, as on Android.
   ///
   /// Then a one-time word code is made beside it as an invite of its own. Opening the screen makes
   /// one and revokes nothing, so a code already posted stays takeable; `revokingShown`, a refresh,
   /// revokes the code shown last first. `replaceWordCode` false keeps the code on screen, for a QR
   /// code that was burned alone.
   public func generateDidAndQrCode(replaceWordCode: Bool = true, revokingShown: Bool = false) {
-    guard state.isWebSocketConnected else {
-      qrErrorProvider.showQrError(.resource(.errorNoInternet))
-      return
-    }
+    guard !state.isConnecting else { return }
 
     state.isLoading = true
     state.isGeneratingDid = true
@@ -126,6 +131,14 @@ public final class QrGenerateViewModel: BaseViewModel {
 
     launchWithErrorHandling { [self] in
       do {
+        let connection = try await awaitInviteConnection { state.isConnecting = $0 }
+        if connection != .connected {
+          clearLoading()
+          hasAttemptedGeneration = !state.qrData.isEmpty
+          qrErrorProvider.showQrError(
+            .resource(connection == .noNetwork ? .errorNoInternet : .errorNeedsConnection))
+          return
+        }
         // Before the QR code, so a refresh ends the code shown even when the QR code is not made
         if replaceWordCode && revokingShown { await revokeInviteCodeUseCase() }
         switch try await getUserProfileUseCase() {
@@ -171,8 +184,10 @@ public final class QrGenerateViewModel: BaseViewModel {
         }
       } catch let cancellation as CancellationError {
         // The tab went for good: the flags go back, with no banner, where Android's catch of
-        // every Throwable would show one.
+        // every Throwable would show one. The lock ends the wait too, and the screen may be back
+        // after the PIN.
         clearLoading()
+        hasAttemptedGeneration = !state.qrData.isEmpty
         throw cancellation
       } catch {
         clearLoading()

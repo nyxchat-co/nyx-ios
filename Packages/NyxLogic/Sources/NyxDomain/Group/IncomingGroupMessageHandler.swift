@@ -35,7 +35,8 @@ import NyxProtocol
 /// author saw our invite, not that `from` is theirs. The optional `invitee` in both bodies is the
 /// pairwise DID the invite was addressed to, and the accepter's echo of it; the repository decides
 /// what it binds. A leave's `from` is the member it removes from the group. A removal's `from` has
-/// to be the group's creator, as our own member record names it; the repository checks that.
+/// to be the group's creator, as our own member record names it, and a refusal's who invited us; the
+/// repository checks that.
 ///
 /// The repository's writes answer an `AppResult` and do not throw, so the handler checks for
 /// cancellation after each of them: a stage the inbound pipeline is stopping sees its
@@ -43,7 +44,7 @@ import NyxProtocol
 public final class IncomingGroupMessageHandler: Sendable {
   /// The DIDComm message types of the group protocol.
   static let groupTypes: [DIDCommType] = [
-    .groupInvite, .groupInviteAccept, .groupMembers, .groupLeave, .groupRemove,
+    .groupInvite, .groupInviteAccept, .groupMembers, .groupLeave, .groupRemove, .groupRefused,
   ]
 
   private let groupRepository: any GroupRepository
@@ -109,6 +110,7 @@ public final class IncomingGroupMessageHandler: Sendable {
       case .groupMembers: try await handleGroupMembers(messageJson)
       case .groupLeave: try await handleGroupLeave(messageJson)
       case .groupRemove: try await handleGroupRemove(messageJson)
+      case .groupRefused: try await handleGroupRefused(messageJson)
       default: return false  // Not a group message.
       }
       if let retryParked { Task { await retryParked() } }
@@ -389,6 +391,33 @@ public final class IncomingGroupMessageHandler: Sendable {
     } else if let failure = result.failure {
       // The type only: an error's message can carry identifiers.
       log.error("Failed to record group-leave: \(errorTypeName(failure))")
+      try Self.retryUnlessRefused(failure)
+    }
+  }
+
+  /// Handles a group-refused (`docs/protocols/groups.md`, "A refused accept"): the sender says it
+  /// did not take us into the group. Whether that closes the group is the repository's to decide.
+  private func handleGroupRefused(_ messageJson: JSONObject) async throws {
+    log.info("Received group-refused message")
+
+    let from = messageJson.optString("from", fallback: "")
+    guard let refusal = GroupLeaveBody.decode(messageJson.opt("body")), !from.isBlank else {
+      log.error("Invalid group-refused: missing group_id or sender")
+      return
+    }
+
+    let result = await groupRepository.recordInviteRefused(
+      groupId: refusal.groupId, senderGroupDid: from)
+    try Task.checkCancellation()
+    if let closed = result.value {
+      if closed {
+        log.info("We were not taken into the group; it is closed")
+      } else {
+        log.warning("group-refused that closes nothing ignored")
+      }
+    } else if let failure = result.failure {
+      // The type only: an error's message can carry identifiers.
+      log.error("Failed to record group-refused: \(errorTypeName(failure))")
       try Self.retryUnlessRefused(failure)
     }
   }
