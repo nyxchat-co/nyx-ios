@@ -63,6 +63,32 @@ struct AccountRootOpsTests {
     #expect(groups.calls.count == 1)
   }
 
+  @Test(
+    "the main device joins by its own row of the invite a linked one names",
+    arguments: [
+      (NamedInvite.invite("mine"), "g1", "did:inviter", ["mine"]),
+      (.member, "g1", "did:inviter", []),
+      (.unknown, "g1", "did:inviter", ["theirs"]),
+      (.invite("mine"), "g1", nil, ["theirs"]),
+      (.invite("mine"), nil, "did:inviter", ["theirs"]),
+    ] as [(NamedInvite, String?, String?, [String])])
+  func joinsByTheNamedInvite(
+    held: NamedInvite, group: String?, inviter: String?, accepted: [String]
+  ) async throws {
+    groups.stub {
+      $0.incomingInvite = { _, _ in held }
+      $0.acceptIncomingInvite = { _, _ in .success("g1") }
+    }
+
+    #expect(
+      try await ops().acceptGroup(inviteId: "theirs", groupId: group, inviterGroupDid: inviter))
+
+    let asked = groups.calls.compactMap {
+      if case .acceptIncomingInvite(let id, _) = $0 { id } else { nil }
+    }
+    #expect(asked == accepted)
+  }
+
   private func chat(
     type: ConversationType = .direct, status: ConversationStatus = .active, hidden: Bool = false
   ) -> Conversation {

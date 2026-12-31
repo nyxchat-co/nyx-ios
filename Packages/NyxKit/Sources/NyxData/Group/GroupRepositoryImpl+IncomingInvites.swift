@@ -419,6 +419,16 @@ extension GroupRepositoryImpl {
       ).encoded())
   }
 
+  public func incomingInvite(groupId: String, inviterGroupDid: String) async throws -> NamedInvite {
+    if let id = try await groupInviteStore.incomingInviteId(
+      groupId: groupId, inviterGroupDid: inviterGroupDid)
+    {
+      return .invite(id)
+    }
+    let own = try await groupMemberStore.getSelfMember(groupId: groupId)
+    return own != nil && own?.leftAt == nil ? .member : .unknown
+  }
+
   public func getPendingIncomingInvites() -> AsyncThrowingStream<[IncomingGroupInvite], any Error> {
     let combined = combineLatest([
       mapStream(groupInviteStore.getPendingIncomingInvites()) { InviteSource.rows($0) },

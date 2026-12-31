@@ -287,6 +287,7 @@ extension QrScanViewModelTests {
       (CodeRelayAnswer.mainAway, CodeEntryProblem.mainDeviceAway),
       (CodeRelayAnswer.refused, CodeEntryProblem.failed),
       (CodeRelayAnswer.invalid, CodeEntryProblem.invalid),
+      (CodeRelayAnswer.mainOnly, CodeEntryProblem.mainOnly),
     ])
   func linkedDeviceProblems(answer: CodeRelayAnswer, problem: CodeEntryProblem) async {
     let viewModel = await linkedViewModel(ScriptedCodeRelay(isLinked: true, answer: answer))
@@ -318,6 +319,7 @@ extension QrScanViewModelTests {
       (CodeRelayAnswer.known, QrScanError.alreadyContact),
       (CodeRelayAnswer.invalid, QrScanError.invalidFormat),
       (CodeRelayAnswer.refused, QrScanError.invitationSendFailed),
+      (CodeRelayAnswer.mainOnly, QrScanError.mainOnly),
     ])
   func linkedDeviceScanProblems(answer: CodeRelayAnswer, error: QrScanError) async {
     let viewModel = await linkedViewModel(ScriptedCodeRelay(isLinked: true, answer: answer))

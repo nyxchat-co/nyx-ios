@@ -349,6 +349,10 @@ public final class GlobalModalManager: BaseViewModel {
         inviteModalState.isLoading = false
         inviteModalState.error = .errorNeedsConnection
         inviteModalState.errorAttempts = nil
+      case .mainOnly:
+        inviteModalState.isLoading = false
+        inviteModalState.error = .maximumFromMainDevice
+        inviteModalState.errorAttempts = nil
       }
     }
   }
@@ -549,6 +553,7 @@ public final class GlobalModalManager: BaseViewModel {
         createGroupModalState.error =
           switch answer {
           case .mainAway: .wordCodeErrorMainDevice
+          case .mainOnly: .maximumFromMainDevice
           case .clocksDiffer: .deviceClocksDiffer
           default: .createGroupErrorFailed
           }
@@ -649,16 +654,14 @@ public final class GlobalModalManager: BaseViewModel {
     let next = invites.first {
       !KotlinText.isBlank($0.id) && !handledInvites.contains(HandledInvite($0))
     }
-    guard let next else {
-      // Nothing left to act on: close a sheet whose invite is gone.
-      if groupInviteModalState.isVisible,
-        !invites.contains(where: { $0.id == groupInviteModalState.inviteId })
-      {
-        hideGroupInviteModal()
-      }
-      return
+    // The sheet's invite was answered elsewhere, or is gone: it closes, and the next one shows. A
+    // join of its own that runs ends it by itself, unless there is nothing left to show.
+    if groupInviteModalState.isVisible, next == nil || !groupInviteModalState.isLoading,
+      !invites.contains(where: { $0.id == groupInviteModalState.inviteId })
+    {
+      hideGroupInviteModal()
     }
-    if !groupInviteModalState.isVisible {
+    if let next, !groupInviteModalState.isVisible {
       showGroupInviteModal(next)
     }
   }
@@ -689,12 +692,15 @@ public final class GlobalModalManager: BaseViewModel {
     launchWithErrorHandling { [weak self] in
       guard let self else { return }
       if let relay = await useCases.relay(), await relay.isLinked() {
-        if await relay.acceptGroup(id: inviteId) == .taken {
+        let answer: CodeRelayAnswer =
+          if let invite { await relay.acceptGroup(invite) } else { .refused }
+        if answer == .taken {
           markHandled(invite)
           hideGroupInviteModal()
         } else {
           groupInviteModalState.isLoading = false
-          groupInviteModalState.error = .groupInviteErrorAcceptFailed
+          groupInviteModalState.error =
+            answer == .mainOnly ? .maximumFromMainDevice : .groupInviteErrorAcceptFailed
         }
         return
       }
