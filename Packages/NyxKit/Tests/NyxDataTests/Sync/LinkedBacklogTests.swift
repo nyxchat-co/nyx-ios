@@ -156,6 +156,87 @@ struct LinkedBacklogTests {
     #expect(try await queuedIds("c2") == ["other"])
   }
 
+  /// One run of copies of a single sender, queued in this order; `us` is our own `sent` copies.
+  struct Run: Sendable {
+    let sender: String
+    let id: String
+    var count = 1
+    var roster = false
+    var bytes = 2
+  }
+
+  struct Flood: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let runs: [Run]
+    /// The ids that made room, out of all that were queued.
+    let gone: [String]
+  }
+
+  static let floods = [
+    Flood(
+      testDescription: "a flood takes its own oldest, not a roster or a quieter sender's",
+      runs: [
+        Run(sender: "admin", id: "r", roster: true), Run(sender: "ana", id: "a", count: 5),
+        Run(sender: "us", id: "s", count: 5), Run(sender: "eve", id: "e", count: 995),
+      ],
+      gone: (1...6).map { "e\($0)" }),
+    Flood(
+      testDescription: "a sender's roster outlasts its own messages",
+      runs: [
+        Run(sender: "admin", id: "r", roster: true), Run(sender: "admin", id: "m", count: 1_000),
+      ],
+      gone: ["m1"]),
+    Flood(
+      testDescription: "a flood of rosters takes nobody else's messages",
+      runs: [
+        Run(sender: "ana", id: "a", count: 5),
+        Run(sender: "eve", id: "r", count: 1_000, roster: true),
+      ],
+      gone: (1...5).map { "r\($0)" }),
+    Flood(
+      testDescription: "our own copies are one sender",
+      runs: [Run(sender: "ana", id: "a", count: 5), Run(sender: "us", id: "s", count: 998)],
+      gone: ["s1", "s2", "s3"]),
+    Flood(
+      testDescription: "past 2 MiB the sender with the most bytes loses, not the most copies",
+      runs: [
+        Run(sender: "ana", id: "a", count: 500),
+        Run(sender: "eve", id: "r", roster: true, bytes: 900_000),
+        Run(sender: "eve", id: "e", count: 2, bytes: 900_000),
+      ],
+      gone: ["e1"]),
+  ]
+
+  @Test("over a limit the sender with the most of it loses its oldest", arguments: floods)
+  func floodTakesItsOwn(_ row: Flood) async throws {
+    let device = try #require(try await db.deviceStore.ownDevices().first)
+    let outbox = outbox(Routes())
+    var queued: [String] = []
+    for run in row.runs {
+      for index in 1...run.count {
+        let id = run.count == 1 ? run.id : "\(run.id)\(index)"
+        queued.append(id)
+        let type: DIDCommType = run.roster ? .groupMembers : .basicMessage
+        let inner = SyncInner.inner(
+          id: id, type: type.rawValue, body: String(repeating: "a", count: run.bytes),
+          createdTime: 1)
+        if run.sender == "us" {
+          let body = try #require(SyncItem.sent(conv: "c1", inner: inner).encoded().serialized())
+          try await store.enqueue(
+            deviceId: device.id, kind: SyncKind.sent.rawValue, conversationId: "c1", body: body,
+            now: clock.currentTimeMillis, replacing: false, capped: true)
+        } else {
+          try await outbox.relay(
+            conversationId: "c1", from: "did:peer:2.Ez\(run.sender)", receivedAt: 2, inner: inner,
+            to: [device])
+        }
+      }
+    }
+
+    let gone = Set(row.gone)
+    #expect(try await queuedIds() == queued.filter { !gone.contains($0) })
+  }
+
   @Test("a delete asked for is not counted among the copies, and never goes for the cap")
   func deletesAreNotCopies() async throws {
     let outbox = outbox(Routes())

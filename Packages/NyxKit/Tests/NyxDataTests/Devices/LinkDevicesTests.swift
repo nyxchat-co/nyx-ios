@@ -363,6 +363,34 @@ struct LinkDevicesTests {
     #expect(released.withLock { $0 } == [peer, peer])
   }
 
+  @Test("a removed device's DID is forgotten again once its row is retired")
+  func forgottenAgainOnceRetired() async throws {
+    let did = "did:peer:2.EzDevice"
+    _ = await linker().link(code())
+    let device = try #require(try await store.ownDevice(id: Self.nonce))
+    try await store.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:2.EzRoot", deviceDid: did, ik: Data(repeating: 9, count: 32),
+        ownerDeviceId: device.id))
+    let store = store
+    let forgot = OSAllocatedUnfairLock(initialState: [Bool]())
+    let lists = OwnDeviceLists(
+      store: store,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      spares: { _, _ in nil }, usedLocally: { _ in false },
+      forgetDevice: { gone in
+        let retired = try await store.device(gone)?.retiredAt != nil
+        forgot.withLock { $0.append(retired) }
+      })
+
+    try await lists.withdraw(ownDeviceId: device.id)
+
+    // Before the row is retired, for a run that stops in between, and after it, for a frame of the
+    // device taken meanwhile, which would have pinned it anew
+    #expect(forgot.withLock { $0 } == [false, true])
+  }
+
   @Test("an ask with no main device to ask is answered at once")
   func askWithoutMain() async throws {
     let requests = requests()

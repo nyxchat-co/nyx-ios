@@ -158,6 +158,42 @@ struct RatchetDevicesTests {
     #expect(try await alice.service.admits(again) == false)
   }
 
+  /// What was let in before a removal and reaches the ratchet's transaction after it.
+  enum Late: CaseIterable {
+    case frame, initEnvelope, resetRequest
+  }
+
+  @Test("nothing under way when a device is removed records it again", arguments: Late.allCases)
+  func lateWorkRecordsNothing(_ late: Late) async throws {
+    let alice = try alice()
+    let (phone, ct, list) = try await linkedDevice(alice)
+    #expect(try await alice.service.admits(frame(alice, from: phone, ct: ct, list: list)))
+    // What the directory said of it before the removal
+    alice.directory.know(alice.did, phone.did)
+    let envelope = try #require(
+      try await phone.service.buildInit(ourDid: phone.did, peerDid: alice.did, reason: .new))
+    let body = try #require(try JSONObject(parsing: envelope).optJSONObject("body"))
+    try await alice.storage.deviceStore.retire(phone.did, now: 3)
+    try await alice.service.forgetDevice(phone.did)
+
+    switch late {
+    case .frame:
+      #expect(try await alice.receive(ct, from: phone).row == nil)
+    case .initEnvelope:
+      let outcome = try await alice.service.acceptInit(
+        ourDid: alice.did, peerDid: phone.did,
+        createdTimeSeconds: clock.currentTimeMillis / 1_000, body: body)
+      #expect(outcome == .refusedUnknownPeer)
+    case .resetRequest:
+      let asked = try await alice.service.buildInit(
+        ourDid: alice.did, peerDid: phone.did, reason: .failed)
+      #expect(asked == nil)
+    }
+
+    #expect(try await alice.storage.ratchet.getPeer(ourDid: alice.did, peerDid: phone.did) == nil)
+    #expect(try await !alice.service.hasSession(ourDid: alice.did, peerDid: phone.did))
+  }
+
   /// Alice, with a spare parked with Bob's root under `otk`, or under the key of the bundle she
   /// hands Bob when `otk` is nil; the roots it was spent on.
   private func spareRun(otk: String?) async throws -> [String] {
