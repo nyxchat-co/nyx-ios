@@ -108,6 +108,20 @@ struct ShareToChatsUseCaseTests {
     #expect(heard.map(\.1) == [false])
   }
 
+  @Test(
+    "hands the attachments of a share to several chats to the turns, and of one chat not",
+    arguments: [1, 2])
+  func severalTakeTurns(chats: Int) async throws {
+    let seen = OSAllocatedUnfairLock(initialState: [Bool]())
+    transfers.stub { $0.enqueueSend = { _ in seen.withLock { $0.append(SendsInTurn.active) } } }
+    pendingShare.offer(Self.fileShare)
+
+    _ = try await useCase(
+      params(Self.fileShare, "", to: Array([Self.direct, Self.note].prefix(chats))))
+
+    #expect(seen.withLock { $0 } == Array(repeating: chats > 1, count: chats))
+  }
+
   @Test("keeps the share waiting when nothing could be stored")
   func keepsShareWhenStoreFails() async throws {
     outgoing.stub { $0.createMessages = { _, _, _ in throw TestFailure("disk full") } }

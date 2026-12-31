@@ -86,17 +86,37 @@ extension AppContainer {
     single {
       WhistleBlobDeletes(
         session: appLockObserver, store: { [unowned self] in try session().transferStore },
-        lanes: { [unowned self] in whistleBlobLanes }, control: accountLinks)
+        lanes: { [unowned self] in whistleBlobLanes }, control: accountLinks,
+        threads: whistleThreads,
+        isUp: { [links = accountLinks] in links.isUp($0) },
+        awaitUp: { [links = accountLinks] did in
+          await links.awaitUpForTurn(did, timeout: WhistleTransfers.linkWait)
+        },
+        giveUp: { [links = accountLinks, tor = torController] did in
+          // Links left dialling through an outage would all come up as Tor returns
+          if tor.status != .ready { links.giveUp(did) }
+        },
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn }, turns: whistleTurns,
+        visible: { [visibility = whistleVisibility] in visibility.isVisible() },
+        stops: { [visibility = whistleVisibility] in visibility.stops })
     }
   }
+  /// The chats whose account has a link of its own, as the whistle lane and its deletes read them.
+  var whistleThreads: WhistleThreadsImpl {
+    single {
+      WhistleThreadsImpl(
+        conversationStore: { [unowned self] in try session().conversationStore },
+        mailboxStore: { [unowned self] in try session().mailboxStore })
+    }
+  }
+  /// The one line of turns of the whistle lane's transfers and blob deletes.
+  var whistleTurns: ChatTurns { single { ChatTurns() } }
   /// The blob lanes of the whistle threads: the grants on each account's own link, the bytes
   /// through Tor to the mediator's onion relay.
   var whistleBlobLanes: TorWhistleBlobLanes {
     single {
       TorWhistleBlobLanes(
-        threads: WhistleThreadsImpl(
-          conversationStore: { [unowned self] in try session().conversationStore },
-          mailboxStore: { [unowned self] in try session().mailboxStore }),
+        threads: whistleThreads,
         control: accountLinks, torHttp: torHttp, onionHosts: platform.onionHosts,
         foreground: { [visibility = platform.visibility] in visibility.isVisible() })
     }
@@ -114,14 +134,32 @@ extension AppContainer {
         downloads: { [unowned self] in try session().downloadStore },
         downloader: { [unowned self] in try session().itemDownloader },
         tapped: tappedDownloads, failures: transferFailures, lane: .whistle,
-        networkReady: { [tor = torController] in tor.status == .ready })
+        networkReady: { [tor = torController] in tor.status == .ready },
+        linkReady: { [threads = whistleThreads, links = accountLinks] conversationId in
+          // A chat that is closed or cannot be read is left to the pass, which says why
+          guard let thread = try? await threads.thread(conversationId: conversationId),
+            thread.isOpen
+          else { return true }
+          return await links.awaitUpForTurn(thread.whistleDid, timeout: WhistleTransfers.linkWait)
+        })
     }
   }
   var whistleTransfers: WhistleTransfers {
     single {
       WhistleTransfers(
         runner: { [unowned self] in whistleTransferRunner }, session: appLockObserver,
-        visibility: whistleVisibility, control: accountLinks, tor: torController)
+        visibility: whistleVisibility, control: accountLinks,
+        isUp: { [links = accountLinks] in links.isUp($0) },
+        awaitUp: { [links = accountLinks] did in
+          await links.awaitUp(did, timeout: WhistleTransfers.linkWait)
+        },
+        awaitUpInTurn: { [links = accountLinks] did in
+          await links.awaitUpForTurn(did, timeout: WhistleTransfers.linkWait)
+        },
+        giveUp: { [links = accountLinks] in links.giveUp($0) }, threads: whistleThreads,
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn },
+        mainSending: { [unowned self] in await transferRunner.hasUnsent() },
+        turns: whistleTurns, tor: torController)
     }
   }
   var autoDownloads: AutoDownloads {
@@ -151,7 +189,9 @@ extension AppContainer {
         // counted among the stalled ones
         networkReady: { [route = mediatorRouteStore, tor = torController] in
           !route.isTor || tor.status == .ready
-        })
+        },
+        // A turn that dials another account right behind an upload would tie the two together
+        usedNetwork: { [turns = whistleTurns] in turns.owe() })
     }
   }
   public var transferManager: TransferManager {

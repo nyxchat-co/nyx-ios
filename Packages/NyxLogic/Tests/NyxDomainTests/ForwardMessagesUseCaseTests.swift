@@ -110,6 +110,19 @@ struct ForwardMessagesUseCaseTests {
     #expect(made.first { $0.conversationId == Self.direct }?.senderId == Self.directDid)
   }
 
+  @Test(
+    "hands the attachments of a forward to several chats to the turns, and of one chat not",
+    arguments: [1, 2])
+  func severalTakeTurns(chats: Int) async throws {
+    let seen = OSAllocatedUnfairLock(initialState: [Bool]())
+    transfers.stub { $0.enqueueSend = { _ in seen.withLock { $0.append(SendsInTurn.active) } } }
+
+    try await useCase(params(["photo"], to: Array([Self.direct, Self.note].prefix(chats))))
+
+    #expect(await waitUntil { seen.withLock { $0.count } == chats })
+    #expect(seen.withLock { $0 } == Array(repeating: chats > 1, count: chats))
+  }
+
   @Test("goes on with the other messages when one fails, and past an attachment that is gone")
   func goesOn() async throws {
     messageRepository.stub { stubs in

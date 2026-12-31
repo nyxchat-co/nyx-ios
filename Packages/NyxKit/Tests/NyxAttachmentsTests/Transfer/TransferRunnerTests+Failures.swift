@@ -174,9 +174,9 @@ extension TransferRunnerTests {
   }
 
   @Test(
-    "should ask again for a preparation that spends its tries in a pass that only prepares, and fail it once its passes stall"
-  )
-  func asksAgainForPrepareOnlyPass() async throws {
+    "should ask again for a preparation that spends its tries in a pass that only prepares, and fail it once its passes stall, network or none",
+    arguments: [true, false])
+  func asksAgainForPrepareOnlyPass(networkReady: Bool) async throws {
     // Given - a pick the provider keeps failing to read, as a cloud-backed photo that cannot be
     // fetched
     sources.add(Self.source, [UInt8](repeating: 0, count: 10))
@@ -184,7 +184,7 @@ extension TransferRunnerTests {
     try await db.attachments.insertAttachments([
       testItem(Self.itemID, Self.messageID, .preparing, size: 10, sourceUri: Self.source)
     ])
-    let runner = runner()
+    let runner = runner(networkReady: { networkReady })
 
     // When - the iOS 26 preparation service's passes, each run again by the next connection
     let first = try await runner.run([.prepare])

@@ -445,6 +445,30 @@ struct MailboxLinksTests {
       })
   }
 
+  @Test("links that waited for Tor together take their gaps one after another")
+  func gapsAfterTorFollow() async throws {
+    let rig = Self()
+    rig.tor.set(.off)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    #expect(await waitUntil { rig.tor.calls.contains { $0.hasPrefix("start") } })
+    try await Task.sleep(for: .milliseconds(100))
+    // The gap both links draw, `randomUnit` being the same for both
+    let gap = AppConstants.Mailbox.catchUpGap(
+      raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000 * log(0.5))
+
+    rig.tor.set(.ready)
+    try await Task.sleep(for: .milliseconds(100))
+    rig.clock.advance(by: gap)
+
+    #expect(await waitUntil { rig.sockets.opened.count == 1 })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.count == 1)
+    rig.clock.advance(by: gap)
+    #expect(await waitUntil { rig.sockets.opened.count == 2 })
+  }
+
   @Test("below Maximum a link that waited for Tor dials at once, and a late dial is not dropped")
   func belowMaximumAfterTor() async throws {
     let rig = Self(maximum: false)

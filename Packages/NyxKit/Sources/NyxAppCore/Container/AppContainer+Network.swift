@@ -126,6 +126,9 @@ extension AppContainer {
     single { ProcessLifecycleVisibility(lifecycle: platform.processLifecycle) }
   }
 
+  /// The whistle and the mailbox links that waited for Tor together take their gaps in one line.
+  var linkSpreadLine: SpreadLine { single { SpreadLine() } }
+
   /// The whistle links: every whistle's own WebSocket to the mediator's onion service. Building it
   /// starts nothing; the session's opening starts it (`WebSocketInitializer`). It is the data
   /// layer's `WhistleWire`, the screens' `WhistleTransport` and the session's `WhistleSession`.
@@ -139,7 +142,7 @@ extension AppContainer {
         visibility: whistleVisibility,
         whistles: { [unowned self] in session().whistleRepository },
         receipts: deliveredReceipts,
-        mediatorDID: mediatorDID)
+        mediatorDID: mediatorDID, spreadLine: linkSpreadLine)
     }
   }
 
@@ -157,7 +160,8 @@ extension AppContainer {
         receipts: deliveredReceipts,
         payFunding: { [unowned self] in session().pay.funder },
         mediatorDID: mediatorDID,
-        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn })
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn },
+        spreadLine: linkSpreadLine)
     }
   }
 

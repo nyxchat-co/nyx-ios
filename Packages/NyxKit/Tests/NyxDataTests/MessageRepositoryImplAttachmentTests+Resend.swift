@@ -79,6 +79,21 @@ extension MessageRepositoryImplAttachmentTests {
     #expect(transfers.calls.contains(.resend(Self.messageID)))
   }
 
+  @Test(
+    "should hand on a resend that goes by itself as one that takes its turn, the user's Retry not",
+    arguments: [false, true])
+  func resendByItselfTakesTurns(byUser: Bool) async throws {
+    // Given
+    try await uploadedMessage(Self.directID, status: .failed)
+    transfers.resendStep = .transfer
+
+    // When
+    _ = try await repository.resendMessage(messageId: Self.messageID, byUser: byUser)
+
+    // Then
+    #expect(transfers.inTurn == [!byUser])
+  }
+
   @Test("should put a resend whose blob passed its replay window after the check back to FAILED")
   func putsExpiredResendBack() async throws {
     // Given - the window runs out between the check and the claim

@@ -38,7 +38,8 @@ public struct QuietMailbox: Sendable, Equatable {
 /// Lifecycle. The links live with the session: `onSessionOpen()` starts following the app's
 /// visibility and `onSessionClosed()` retires every origin, closes every socket and stops Tor. In
 /// the background the links close once the `delivered` receipts held for them have been written,
-/// and a pin or a wake that comes meanwhile is kept for the foreground.
+/// and a pin is kept for the foreground. A wake that comes meanwhile is not, so that no mailbox
+/// dials with the main account at the return.
 ///
 /// Sends never wait on their caller. A send into a link that is not authenticated packs nothing,
 /// wakes the link and answers `AckResult.notConnected`; the row stays queued and the link, once
@@ -60,6 +61,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   private let clock: any Clock<Duration>
   private let wallClock: any NyxClock
   private let randomUnit: @Sendable () -> Double
+
+  /// Where the links that waited for Tor together take their gaps.
+  private let spreadLine: SpreadLine
   private let maximum: @Sendable () -> Bool
   private let log: NyxLog
 
@@ -100,14 +104,16 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     receipts: any DeliveredReceiptQueue,
     payFunding: @escaping @Sendable () -> (any PayFunding)? = { nil },
     mediatorDID: String,
-    maximum: @escaping @Sendable () -> Bool
+    maximum: @escaping @Sendable () -> Bool,
+    spreadLine: SpreadLine
   ) {
     self.init(
       tor: tor, bridges: bridges, sockets: sockets, pow: UniffiPowSolver(), navia: navia,
       deliveries: deliveries, visibility: visibility, registry: registry, receipts: receipts,
       payFunding: payFunding, mediatorDID: mediatorDID, clock: ContinuousClock(),
       wallClock: SystemClock(),
-      randomUnit: { Double.random(in: 0...1) }, log: NyxLog(.whistles), maximum: maximum)
+      randomUnit: { Double.random(in: 0...1) }, log: NyxLog(.whistles), maximum: maximum,
+      spreadLine: spreadLine)
   }
 
   init(
@@ -126,7 +132,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     wallClock: any NyxClock,
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog,
-    maximum: @escaping @Sendable () -> Bool = { true }
+    maximum: @escaping @Sendable () -> Bool = { true },
+    spreadLine: SpreadLine? = nil
   ) {
     self.tor = tor
     self.bridges = bridges
@@ -142,6 +149,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     self.clock = clock
     self.wallClock = wallClock
     self.randomUnit = randomUnit
+    self.spreadLine = spreadLine ?? SpreadLine(clock: clock)
     self.log = log
     self.maximum = maximum
   }
@@ -335,7 +343,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
         restoreCount: { [registry] in try? await registry().restoreCount(of: mailboxDid) },
         onFrame: { [weak self] in self?.activity()?.frame(mailboxDid) },
         onQuiet: { [quieted] in quieted.send(QuietMailbox(did: mailboxDid, since: $0)) },
-        spreads: maximum, randomUnit: randomUnit, log: log)
+        spreads: maximum, spreadLine: spreadLine, randomUnit: randomUnit, log: log)
       state.links[mailboxDid] = link
       return (link, true)
     }
@@ -534,10 +542,17 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   /// Asks the link of `mailboxDid` to connect at once and pick up what is owed. Work the person
   /// did not ask for wakes nothing (`MailboxReach`).
   public func wake(_ mailboxDid: String) {
-    guard reach == nil, !holdsBack(mailboxDid, owed: true), state.withLock({ $0.sessionOpen })
+    wake(mailboxDid, forTurn: false)
+  }
+
+  private func wake(_ mailboxDid: String, forTurn: Bool) {
+    guard reach == nil, !holdsBack(mailboxDid, owed: !forTurn), state.withLock({ $0.sessionOpen })
     else { return }
     askTor()
-    linkFor(mailboxDid).wake()
+    let link = linkFor(mailboxDid)
+    // On screen, and the return has not reached this link yet: what asks for it now is not lost
+    if visibility.isVisible() { link.resume() }
+    link.wake(forTurn: forTurn)
   }
 
   /// Whether `mailboxDid` may be dialled: it has a row that is not closed, or a close still owed. A
@@ -550,6 +565,16 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   /// Wakes the link and waits for it to authenticate: true once it is up, false when `timeout` runs
   /// out first.
   public func awaitUp(_ mailboxDid: String, timeout: Duration) async -> Bool {
+    await awaitUp(mailboxDid, timeout: timeout, forTurn: false)
+  }
+
+  /// `awaitUp(_:timeout:)` for a turn of the transfers: the dial it asks for is one `giveUp(_:)`
+  /// drops, and none is asked for while the app is in the background.
+  public func awaitUpForTurn(_ mailboxDid: String, timeout: Duration) async -> Bool {
+    await awaitUp(mailboxDid, timeout: timeout, forTurn: true)
+  }
+
+  private func awaitUp(_ mailboxDid: String, timeout: Duration, forTurn: Bool) async -> Bool {
     guard allows(mailboxDid) else { return false }
     // Outside the timeout, which is for the link alone
     await state.withLock { $0.turns[mailboxDid] }?.value
@@ -560,7 +585,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
       group.addTask { [self] in
         if !state.withLock({ $0.sessionOpen }) { for await _ in opened { break } }
         guard !Task.isCancelled, await hasRow(mailboxDid) else { return false }
-        wake(mailboxDid)
+        wake(mailboxDid, forTurn: forTurn)
         for await value in linkFor(mailboxDid).stateUpdates() where value == .authenticated {
           return true
         }
