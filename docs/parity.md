@@ -6788,10 +6788,10 @@ chat list, the Whistles list and the hidden list select several rows at once.
 While the main device is at Maximum, a linked device asks it for no invite code to show, no scan
 or word code, no new group, no joined group and no group invite: each ask on the link pair, with
 the DID or the frame the main device makes right after it, would tie the two for the mediator.
-`RootRequests` holds it on both ends. The linked device goes by the level the main device's last
-`settings` item named (`DeviceStore.mainLevel`, which comes down too, unlike the level floor), and
-asks while it has heard none; the main device goes by its own level (a level that cannot be read
-is Maximum), also for a 1.0 linked device, and answers `main-only` before any work. The buttons
+`RootRequests` holds it on both ends. The linked device goes by the main device's level as far as
+it knows it (`DeviceStore.mainLevel`, below), and asks while it knows none; the main device goes
+by its own level (a level that cannot be read is Maximum), also for a 1.0 linked device, and
+answers `main-only` before any work. The buttons
 stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
 `group_invite_from_main_device`. A `contact` item of a group we are a member of answers the
 invites to it that wait on the linked device (`BackupImporter.fileContacts`). nyx-android makes
@@ -6801,6 +6801,23 @@ The row of an incoming invite is each device's own, so an `accept-group` ask nam
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
 the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
+
+## Privacy level of a linked device
+
+A linked device goes down to the level of its main device and no lower; picking a lower one says
+`privacy_lower_on_main`. What the main device told and what was raised on the linked device are
+held apart, each with the rev of its `settings` item (`DeviceStore.mainLevel`, in `sync_revs`,
+which no backup carries): what was told when that has the higher rev, else the higher of the two.
+A level told under a rev more than 366 days past the receiver's clock is refused. The main device
+queues its level for a device it links, ahead of the snapshot, answers a linked device's level with
+its own, applied or not, and tells it as a session opens when the one it last told is missing or
+another (`AccountLevelCatchUp`, which on a linked device takes a higher level of the main device
+over instead). What it says so by itself takes the rev it holds plus one, without the clock, so it
+outranks no change a linked device made meanwhile; a name that waits in its queue is rewritten to
+one it takes from a linked device (nyx-android's `docs/protocols/groups.md`).
+
+iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
+Android keeps it after; a level or a role that cannot be read lowers nothing.
 
 ## Before launch
 

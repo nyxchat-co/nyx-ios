@@ -21,7 +21,7 @@ struct TorSettingsScreenTests {
   private let backs = Recorder<Void>()
   private let bin = TorViewModelBin()
 
-  private func viewModel() -> TorSettingsViewModel {
+  private func viewModel(_ level: SetPrivacyLevelUseCase? = nil) -> TorSettingsViewModel {
     bin.keep(
       TorSettingsViewModel(
         observeState: ObserveTorStateUseCase(repository: repository),
@@ -33,7 +33,7 @@ struct TorSettingsScreenTests {
         resetTor: ResetTorUseCase(repository: repository),
         observePrivacyLevel: ObservePrivacyLevelUseCase(repository: routes),
         isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: routes),
-        setPrivacyLevel: SetPrivacyLevelUseCase(routes: routes, push: registration)))
+        setPrivacyLevel: level ?? SetPrivacyLevelUseCase(routes: routes, push: registration)))
   }
 
   /// The screen over a view model that has appeared and shows `torState`.
@@ -245,8 +245,27 @@ struct TorSettingsScreenTests {
 
     vm.onPrivacyLevelSelected(.standard)
 
+    #expect(await waitUntil { vm.state.pendingLevel == .standard })
     _ = try view.inspect().find(text: L10n.string(.maxAnonOffNote))
     _ = try view.inspect().find(button: L10n.string(.torForAllTurnOff))
+  }
+
+  @Test("should say where to lower the level on a linked device, and close")
+  func lowerOnMainSheet() async throws {
+    let useCase = SetPrivacyLevelUseCase(routes: routes, push: registration)
+    useCase.setRole { .linked(mainLevel: .maximum) }
+    _ = await routes.setPrivacyLevel(.maximum)
+    let vm = viewModel(useCase)
+    vm.onAppear()
+    #expect(await waitUntil { vm.state.privacyLevel == .maximum })
+    let view = TorSettingsScreen(viewModel: vm, onBack: {})
+
+    vm.onPrivacyLevelSelected(.tor)
+
+    #expect(await waitUntil { vm.state.showLowerOnMain })
+    _ = try view.inspect().find(text: L10n.string(.privacyLowerOnMain))
+    try view.inspect().find(button: L10n.string(.buttonClose)).tap()
+    #expect(!vm.state.showLowerOnMain)
   }
 
   @Test("should open the Advanced screen from its row")

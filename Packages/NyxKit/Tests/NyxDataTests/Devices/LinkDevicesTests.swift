@@ -92,6 +92,22 @@ struct LinkDevicesTests {
     #expect(try await store.ownDevice(id: Self.nonce)?.name == "Tablet")
   }
 
+  @Test("a linked device is told the account's level, queued ahead of the snapshot")
+  func levelToldAtLinking() async throws {
+    wire.answer(.noSession)
+    // A rev taken from a linked device, below the clock, which says 1 000
+    _ = try await SyncStore(database: storage.database).raiseRev("settings", to: 500, now: 0)
+    let use = linker()
+    _ = await use.link(code())
+    await use.accepted(
+      peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Tablet", platform: "ios"))
+
+    let queued = try await SyncStore(database: storage.database).pending(deviceId: Self.nonce)
+    #expect(queued.map(\.kind) == ["settings", "snapshot"])
+    let told = try JSONObject(parsing: try #require(queued.first?.body))
+    #expect(told.optString("level") == "standard" && told.optLong("rev") == 501)
+  }
+
   @Test("a link-accept for a pair that no running link owns names nothing")
   func acceptOfADroppedLinkIsIgnored() async throws {
     try await store.putOwnDevice(
@@ -440,7 +456,7 @@ struct LinkDevicesTests {
     #expect(await requests.ask(Ask.showCode, timeout: .milliseconds(50)) == .timedOut)
     #expect(wire.sent.count == 1)
 
-    try await store.noteMainLevel(maximum, rev: 1)
+    try await store.noteMainLevel(maximum, rev: 1, now: 0)
     for op in Self.mainOnlyOps {
       #expect(await requests.ask(op, timeout: .milliseconds(50)) == .failed("main-only"))
       #expect(
@@ -455,8 +471,13 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 2)
 
     // The main device has left Maximum
-    try await store.noteMainLevel(0, rev: 2)
+    try await store.noteMainLevel(0, rev: 2, now: 0)
     #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .timedOut)
+    #expect(wire.sent.count == 3)
+
+    // Raised here, which the main device takes over
+    try await store.noteRaisedLevel(maximum, rev: 3)
+    #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .failed("main-only"))
     #expect(wire.sent.count == 3)
   }
 

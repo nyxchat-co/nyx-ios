@@ -49,6 +49,9 @@ public struct TorSettingsUiState: Sendable, Hashable, CustomStringConvertible {
   public var isSwitchingRoute: Bool
   /// The level waiting for a confirmation: only a move into or out of maximum asks.
   public var pendingLevel: PrivacyLevel?
+  /// A linked device picked a level below its main device's: the screen says where to lower it
+  /// first.
+  public var showLowerOnMain: Bool
   /// How far the move of the chats between the main account and mailboxes is, for the progress card.
   public var moveProgress: MailboxMigrationProgress?
 
@@ -68,6 +71,7 @@ public struct TorSettingsUiState: Sendable, Hashable, CustomStringConvertible {
     torForAllAvailable: Bool = false,
     isSwitchingRoute: Bool = false,
     pendingLevel: PrivacyLevel? = nil,
+    showLowerOnMain: Bool = false,
     moveProgress: MailboxMigrationProgress? = nil
   ) {
     self.torState = torState
@@ -85,6 +89,7 @@ public struct TorSettingsUiState: Sendable, Hashable, CustomStringConvertible {
     self.torForAllAvailable = torForAllAvailable
     self.isSwitchingRoute = isSwitchingRoute
     self.pendingLevel = pendingLevel
+    self.showLowerOnMain = showLowerOnMain
     self.moveProgress = moveProgress
   }
 
@@ -335,11 +340,37 @@ public final class TorSettingsViewModel: BaseViewModel {
     guard !state.isSwitchingRoute, level != state.privacyLevel else { return }
     guard !level.torForAll || state.torForAllAvailable else { return }
     if level.maxAnonymity || state.privacyLevel.maxAnonymity {
-      state.pendingLevel = level
-      state.notice = nil
+      askToConfirm(level)
       return
     }
     applyLevel(level)
+  }
+
+  /// The sheet that asks before a move into or out of maximum; a linked device that may not go
+  /// that low is told why instead.
+  private func askToConfirm(_ level: PrivacyLevel) {
+    state.notice = nil
+    // A raise is never below anybody
+    if level > state.privacyLevel {
+      state.pendingLevel = level
+      return
+    }
+    Task { [self] in
+      do {
+        if try await setPrivacyLevel.isBelowMain(level) {
+          state.showLowerOnMain = true
+        } else {
+          state.pendingLevel = level
+        }
+      } catch {
+        log.warning("The level of the main device was not read: \(errorTypeName(error))")
+        state.notice = .failed
+      }
+    }
+  }
+
+  public func onLowerOnMainDismissed() {
+    state.showLowerOnMain = false
   }
 
   public func onLevelDismissed() {
@@ -359,13 +390,15 @@ public final class TorSettingsViewModel: BaseViewModel {
     state.isSwitchingRoute = true
     state.notice = nil
     Task { [self] in
+      let result = await setPrivacyLevel(level)
       state.notice =
-        switch await setPrivacyLevel(level) {
-        case .applied: nil
+        switch result {
+        case .applied, .belowMain: nil
         case .notSaved: .routeNotSaved
         case .notChanged: .routeNotChanged
         case .failed: .failed
         }
+      state.showLowerOnMain = result == .belowMain
       changingLevel = false
       state.isSwitchingRoute = levelBusy
     }

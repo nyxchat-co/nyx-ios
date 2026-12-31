@@ -69,6 +69,18 @@ extension AppContainer {
     }
     startDiagnostics()
     webSocketInitializer.start()
+    followAccountLevel()
+  }
+
+  /// Finishes, as each session starts, what a change of the account's level left undone
+  /// (`AccountLevelCatchUp`). It reads nothing until the PIN has opened a session.
+  func followAccountLevel() {
+    let authentication = authenticationStateManager
+    Task { [self] in
+      for await open in authentication.observeIsAuthenticated() where open {
+        await session().accountLevelCatchUp.run()
+      }
+    }
   }
 
   /// Reads the choices that a launch on a locked phone left at their fallbacks. Each store takes the

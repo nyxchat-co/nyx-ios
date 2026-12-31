@@ -74,9 +74,10 @@ public actor RootRequests {
     self.ops = ops
   }
 
-  /// On a linked device: whether the main device has said it runs at Maximum, where it keeps `op`
-  /// to itself. Its level decides, not ours, which never comes down. Until it has said, it is asked
-  /// and decides. A level that cannot be read is Maximum.
+  /// On a linked device: whether the main device is at Maximum, where it keeps `op` to itself, as
+  /// far as it has said or this device's own raise has made it (`DeviceStore.mainLevel`). Its level
+  /// decides, not ours, which never comes down by itself. Until either, it is asked and decides. A
+  /// level that cannot be read is Maximum.
   private func mainKeeps(_ op: String) async -> Bool {
     guard Self.mainOnlyAtMaximum.contains(op) else { return false }
     do {
