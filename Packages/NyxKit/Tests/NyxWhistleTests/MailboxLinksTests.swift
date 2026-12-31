@@ -398,6 +398,51 @@ struct MailboxLinksTests {
     #expect(rig.sockets.sockets.isEmpty)
   }
 
+  @Test("work caused on one mailbox dials none, and writes nothing on another")
+  func reachKeepsToItsMailbox() async throws {
+    let rig = Self()
+    let seen = Recorded<String>()
+    rig.links.observe(RecordingActivity(seen))
+    rig.links.onSessionOpen()
+
+    let answers = try await MailboxReach.$current.withValue(MailboxReach(mailbox: Self.did)) {
+      var answers: [AckResult] = []
+      for did in [Self.did, Self.didB] {
+        answers.append(
+          try await rig.links.send(
+            mailboxDid: did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false))
+        rig.links.wake(did)
+        #expect(await rig.links.awaitUp(did, timeout: .seconds(60)) == false)
+      }
+      return answers
+    }
+
+    #expect(answers == [.notConnected, .notConnected])
+    #expect(!seen.values.contains("send:\(Self.didB)"))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+  }
+
+  @Test("work caused on a mailbox writes on its own link while that link is up")
+  func reachWritesOnItsOwnLink() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+
+    let sending = Task {
+      try await MailboxReach.$current.withValue(MailboxReach(mailbox: Self.did)) {
+        try await rig.links.send(
+          mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+      }
+    }
+    #expect(await waitUntil { rig.sockets.sockets[0].sent.count == 2 })
+    rig.sockets.sockets[0].push(rig.mediatorAck(for: "m-1", to: Self.did))
+
+    #expect(try await sending.value == .acked)
+  }
+
   @Test("going to the background suspends each link after a jitter of its own, up to 3 seconds")
   func backgroundIsJittered() async throws {
     let rig = Self()

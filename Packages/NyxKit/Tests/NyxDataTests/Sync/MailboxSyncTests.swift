@@ -23,6 +23,8 @@ struct MailboxSyncTests {
     var roots: [String: String] = [:]
     var peers: [String: String] = [:]
     var unreadable: (any Error)?
+    /// Whether the chat is still there: a pair is found only while it is.
+    var standing: @Sendable (String) async -> Bool = { _ in true }
 
     func perConversation() async -> Bool { true }
 
@@ -34,7 +36,7 @@ struct MailboxSyncTests {
 
     func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
       our: String, peer: String
-    )? { pairs[conversationId] }
+    )? { await standing(conversationId) ? pairs[conversationId] : nil }
 
     func conversation(from: String, to: String) async throws -> String? {
       if let unreadable { throw unreadable }
@@ -203,6 +205,24 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").count == 1)
     try await outbox.groupLeft(groupId: "c1", erase: false, heard: nil)
     #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("a chat deleted for everyone is told on the mailboxes read while it stood")
+  func chatDeleteReachesTheOtherDevice() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    var routes = Routes(pairs: ["c1": ("did:mb:ours", "did:mb:theirs")])
+    routes.standing = { [db] id in
+      (try? await db.conversations.getConversationById(id)) != nil
+    }
+    let outbox = outbox(routes)
+
+    await outbox.chatDeleting(conversationId: "c1")
+    try await db.conversations.deleteConversationById("c1")
+    await outbox.chatDeleted(conversationId: "c1")
+
+    await settled { wire.sent.count == 1 }
+    #expect(wire.sent.map(\.from) == ["did:mb:ours"])
   }
 
   @Test("an item of linking leaves the waiting items of the chats where they are")

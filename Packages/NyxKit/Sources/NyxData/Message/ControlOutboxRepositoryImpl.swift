@@ -128,6 +128,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     /// The mailboxes whose link came up since the last pass, and when each authenticated: the pass
     /// sends what was owed from them by then.
     var mailboxes: [String: Int64] = [:]
+    /// The pairs of a mailbox that got a session since the last pass.
+    var sessions: Set<RatchetPair> = []
     var releases = 0
     var released: [String: Int] = [:]
     /// The chats the person did something in since the last pass, by conversation id, or by our DID
@@ -146,7 +148,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
 
-    var isAsked: Bool { requested || !mailboxes.isEmpty || !released.isEmpty }
+    var isAsked: Bool {
+      requested || !mailboxes.isEmpty || !sessions.isEmpty || !released.isEmpty
+    }
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -910,6 +914,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return summary
   }
 
+  public func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary {
+    state.withLock { _ = $0.sessions.insert(pair) }
+    return try await runPasses()
+  }
+
   /// The pass at connect: what is owed to the other devices of the account goes after the peers'
   /// frames. A pass that an inbound frame or a session starts sends none of it.
   public func flushAtConnect() async throws -> ControlFlushSummary {
@@ -960,17 +969,19 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         // Nothing asked, or somebody else is running the pass and will see the request
         if !state.isAsked || state.running { return nil }
         let claim = Claim(
-          full: state.requested, mailboxes: state.mailboxes, released: state.released,
-          acted: state.acted)
+          full: state.requested, mailboxes: state.mailboxes, sessions: state.sessions,
+          released: state.released, acted: state.acted)
         state.requested = false
         state.mailboxes = [:]
+        state.sessions = []
         state.running = true
         return claim
       }
       guard let claimed else { break }
       let pass: ControlFlushSummary
       do {
-        pass = try await runPass(claimed)
+        // What a pass may send is what was claimed for it, whoever happens to run it
+        pass = try await MailboxReach.$current.withValue(nil) { try await runPass(claimed) }
       } catch {
         let waiting = state.withLock { state -> Bool in
           state.running = false
@@ -992,6 +1003,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private struct Claim: Sendable {
     let full: Bool
     let mailboxes: [String: Int64]
+    let sessions: Set<RatchetPair>
     let released: [String: Int]
     let acted: [String: Int]
   }
@@ -1010,6 +1022,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     if claim.acted[row.conversationId] != nil { return .dialling }
     if claim.released[row.recipientDid] != nil { return .intoLinkThatIsUp }
     if let at = claim.mailboxes[ourDid], row.queuedAt <= at { return .intoLinkThatIsUp }
+    if claim.sessions.contains(RatchetPair(ourDid: ourDid, peerDid: row.recipientDid)) {
+      return .intoLinkThatIsUp
+    }
     return .stays
   }
 
@@ -1050,6 +1065,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         if claim.acted[row.ourDid] != nil {
           way = .dialling
         } else if let at = mailboxes[row.ourDid], row.queuedAt <= at {
+          way = .intoLinkThatIsUp
+        } else if claim.sessions.contains(RatchetPair(ourDid: row.ourDid, peerDid: row.peerDid)) {
           way = .intoLinkThatIsUp
         } else {
           way = .stays

@@ -677,9 +677,22 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       {
       case .wait: continue
       case .drop: await undo(move, conversationId: conversationId)
-      case .send: await resend(move, conversationId: conversationId)
+      case .send:
+        if takeResendTurn(among: rows.count) {
+          await resend(move, conversationId: conversationId)
+        }
       }
     }
+  }
+
+  /// Whether a rebind may be sent again now. At Maximum each goes from a mailbox of its own, so
+  /// they share the spread of the moves: one mailbox is written per gap.
+  private func takeResendTurn(among count: Int) -> Bool {
+    guard anonymity.isOn else { return true }
+    let current = now()
+    guard current >= nextMoveAt else { return false }
+    nextMoveAt = current + Self.gap(chatsLeft: count, unit: unit()).wholeMilliseconds
+    return true
   }
 
   private func resend(_ move: Move, conversationId: String) async {
@@ -759,6 +772,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
         let group = try? await groupConversation(conversationId),
         let members = try? await groupMemberStore.getOtherMemberDids(groupId: group.id)
       else { continue }
+      // The members of one move share its mailbox, and so its turn
+      var turn = false
       for member in members {
         let key = rotation.did + member
         if await hasSession(move.new, member) {
@@ -777,6 +792,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           continue
         }
         guard current >= retries[key]?.nextAt ?? rotation.rebindSentAt + hour else { continue }
+        if !turn { turn = takeResendTurn(among: rows.count) }
+        guard turn else { continue }
         let failures = (retries[key]?.failures ?? 0) + 1
         retries[key] = Retry(
           failures: failures, nextAt: current + min(hour << min(failures, 5), 24 * hour))
@@ -809,6 +826,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// applied the rebind, so they get it again, minutes later so that a frame that reaches the old
   /// DID does not show on the new one at once, once per arrival and not more than once a day.
   public func onArrival(ourDid: String, peerDid: String) async {
+    // The move's own protocol, which spreads what it writes itself: not held to the mailbox the
+    // frame came on
+    await MailboxReach.$current.withValue(nil) { await arrived(ourDid: ourDid, peerDid: peerDid) }
+  }
+
+  private func arrived(ourDid: String, peerDid: String) async {
     if let row = try? await store.get(did: ourDid), row.state == .pending, row.oldDid != nil {
       await confirmChat(rowDid: ourDid)
       return

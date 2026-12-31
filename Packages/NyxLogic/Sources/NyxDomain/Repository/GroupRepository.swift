@@ -498,7 +498,10 @@ public protocol GroupRepository: Sendable {
   /// Carries out each leave the user confirmed and the app died in: where the other devices of the
   /// account are told before the group is left, one of them may have left it on this device's word,
   /// or will. A leave that is running is not touched, nor is a group we joined after the leave.
-  func finishLeaves() async
+  ///
+  /// A group whose DID of ours is an isolated mailbox (`IsolatedMailboxes`) is finished when that
+  /// mailbox's link has authenticated, `ourDid` being its DID; with nil, every other group is.
+  func finishLeaves(from ourDid: String?) async
 
   /// Groups whose roster is still queued for at least one recipient, oldest queue first.
   func getGroupsWithPendingRoster() async throws -> [String]

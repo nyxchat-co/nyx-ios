@@ -149,6 +149,10 @@ public protocol ControlOutboxRepository: Sendable {
   /// `authenticatedAt` (epoch ms), and nothing of a chat that speaks from another DID; the sync
   /// items of that mailbox go behind it. It wakes no link.
   func flush(from ourDid: String, authenticatedAt: Int64) async throws -> ControlFlushSummary
+
+  /// Sends what a chat with an isolated mailbox owes `pair.peerDid` from `pair.ourDid`, now that the
+  /// pair has a session: a frame that found none waited for it. It wakes no link.
+  func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary
 }
 
 extension ControlOutboxRepository {
@@ -157,6 +161,10 @@ extension ControlOutboxRepository {
   }
 
   public func flush(actedIn key: String) async throws -> ControlFlushSummary {
+    try await flush()
+  }
+
+  public func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary {
     try await flush()
   }
 }

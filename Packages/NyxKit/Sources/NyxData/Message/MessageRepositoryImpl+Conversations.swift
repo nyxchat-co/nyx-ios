@@ -134,6 +134,9 @@ extension MessageRepositoryImpl {
   /// any that a crash leaves. The picked sources of the items not yet encrypted are let go then
   /// too, so a camera recording's raw file goes with them.
   public func deleteConversation(_ conversationId: String, forEveryone: Bool) async throws {
+    if forEveryone {
+      await syncRecorder.withLock { $0 }?.chatDeleting(conversationId: conversationId)
+    }
     // One transaction for up to eight writes across eight tables. Without it a failure halfway
     // through strands group members whose conversation is gone, and every observing stream sees
     // each intermediate step as a real state.

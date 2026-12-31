@@ -299,9 +299,12 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   }
 
   private func onAuthenticated(_ mailboxDid: String) async throws {
-    authenticated.send(mailboxDid)
-    keepCallAuth(mailboxDid)
-    try await registry().onLinkUp(mailboxDid: mailboxDid)
+    // The link's task may come from work that had a reach; the watch below must not inherit it
+    try await MailboxReach.$current.withValue(nil) {
+      authenticated.send(mailboxDid)
+      keepCallAuth(mailboxDid)
+      try await registry().onLinkUp(mailboxDid: mailboxDid)
+    }
   }
 
   /// Sets the ring verifier of `mailboxDid` on the mediator (`call-auth`) as its chat stands, and
@@ -375,7 +378,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     whistleDid: String, type: String, requires: Set<MediatorFeature>, members: JSONObject,
     id: String?, timeout: Duration
   ) async throws -> ControlReply {
-    guard let link = authenticatedLink(whistleDid) else {
+    guard MailboxReach.allows(whistleDid), let link = authenticatedLink(whistleDid) else {
       wake(whistleDid)
       return ControlReply(result: .notSent(.notConnected), connectionId: 0)
     }
@@ -402,9 +405,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     state.withLock { Array($0.links.values) }.filter(\.isAuthenticated).map(\.whistleDid)
   }
 
-  /// Asks the link of `mailboxDid` to connect at once and pick up what is owed.
+  /// Asks the link of `mailboxDid` to connect at once and pick up what is owed. Work the person
+  /// did not ask for wakes nothing (`MailboxReach`).
   public func wake(_ mailboxDid: String) {
-    guard state.withLock({ $0.sessionOpen }) else { return }
+    guard MailboxReach.current == nil, state.withLock({ $0.sessionOpen }) else { return }
     askTor()
     linkFor(mailboxDid).wake()
   }
@@ -419,7 +423,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   /// Wakes the link and waits for it to authenticate: true once it is up, false when `timeout` runs
   /// out first.
   public func awaitUp(_ mailboxDid: String, timeout: Duration) async -> Bool {
+    guard MailboxReach.allows(mailboxDid) else { return false }
     if isUp(mailboxDid) { return true }
+    guard MailboxReach.current == nil else { return false }
     let opened = sessionOpens.stream()
     return await withTaskGroup(of: Bool.self) { group in
       group.addTask { [self] in
@@ -458,8 +464,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   private func send(
     mailboxDid: String, to: String, envelope: String, openNavia: Bool, mayPay: Bool
   ) async throws -> AckResult {
+    // Work caused on another mailbox writes nothing here
+    guard MailboxReach.allows(mailboxDid) else { return .notConnected }
     // A send nobody asked for brings no link up, and tells the scheduler of none that is down
-    let mayDial = !NoMailboxDial.active
+    let mayDial = !NoMailboxDial.active && MailboxReach.current == nil
     let link = authenticatedLink(mailboxDid)
     if mayDial || link != nil { activity()?.sending(mailboxDid) }
     guard let link else {
@@ -494,7 +502,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   public func sendUnconfirmed(mailboxDid: String, to: String, envelope: String, openNavia: Bool)
     async throws -> Bool
   {
-    guard let link = authenticatedLink(mailboxDid) else { return false }
+    guard MailboxReach.allows(mailboxDid), let link = authenticatedLink(mailboxDid) else {
+      return false
+    }
     let packed =
       openNavia
       ? try await navia.packLinkRouted(envelope, from: mailboxDid, to: to, kind: .mailbox)

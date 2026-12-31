@@ -316,6 +316,24 @@ struct MailboxMigratorTests {
     #expect(sentOnFirst() == 2)
   }
 
+  @Test("at Maximum silent rebinds are sent again one mailbox per gap, not all in one pass")
+  func silentRebindsAreSpread() async throws {
+    let migrator = migrator()
+    await migrator.run()
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    await migrator.run()
+    #expect(channel.rotations.count == 2)
+
+    advance(AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds)
+    await migrator.run()
+    await migrator.run()
+    #expect(channel.rotations.count == 3)
+
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    await migrator.run()
+    #expect(Set(channel.rotations.suffix(2).map(\.mailboxDid)).count == 2)
+  }
+
   @Test("a chat nobody answered for 14 days is a quiet one, until the answer comes")
   func silentChatIsQuiet() async throws {
     let migrator = migrator()

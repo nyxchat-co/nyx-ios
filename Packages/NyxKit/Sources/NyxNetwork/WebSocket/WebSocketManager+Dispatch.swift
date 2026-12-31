@@ -49,7 +49,11 @@ extension WebSocketManager {
   /// left unjournaled and unACKed for the mediator to redeliver. When the journal itself fails,
   /// the step ends with the delivery unACKed, for redelivery.
   func dispatch(_ message: DecodedMessage) async throws {
-    try await dispatchLock.withLock { try await dispatchLocked(message) }
+    // What a frame calls for may go only on the mailbox it came on (`MailboxReach`)
+    let mailbox = message.origin.flatMap { $0.isMailbox ? $0.whistleDid : nil }
+    try await MailboxReach.$current.withValue(MailboxReach(mailbox: mailbox)) {
+      try await dispatchLock.withLock { try await dispatchLocked(message) }
+    }
   }
 
   private func dispatchLocked(_ message: DecodedMessage) async throws {
@@ -428,8 +432,10 @@ extension WebSocketManager {
               return
             }
             guard let payload = row.payload else { return }
-            let outcome = try await self.runHandlers(
-              handlers, handlerJSON: payload, generation: nil)
+            // A replay came on no link: what it calls for waits for its mailbox's next one
+            let outcome = try await MailboxReach.$current.withValue(MailboxReach(mailbox: nil)) {
+              try await self.runHandlers(handlers, handlerJSON: payload, generation: nil)
+            }
             _ = try await self.settle(row, outcome)
           }
         }

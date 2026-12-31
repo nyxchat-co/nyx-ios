@@ -38,6 +38,7 @@ final class RecordingSync: SyncRecording {
     add("local-delete \(conversationId) \(wireIds.count)")
   }
 
+  func chatDeleting(conversationId: String) async { add("chat-deleting \(conversationId)") }
   func chatDeleted(conversationId: String) async { add("chat-deleted \(conversationId)") }
 
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
@@ -149,7 +150,7 @@ struct SyncHooksTests {
   func chatDeleteForEveryone() async throws {
     try await harness.repository.deleteConversation(Self.chat, forEveryone: true)
 
-    #expect(sync.calls == ["chat-deleted \(Self.chat)"])
+    #expect(sync.calls == ["chat-deleting \(Self.chat)", "chat-deleted \(Self.chat)"])
   }
 
   @Test("a text that settled as sent is told once, as a message of the chat")

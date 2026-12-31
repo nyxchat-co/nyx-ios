@@ -79,7 +79,9 @@ public final class SessionContainer: Sendable {
   func single<Value: Sendable>(_ key: String = #function, _ make: () throws -> Value) rethrows
     -> Value
   {
-    try singles.value(key, make)
+    // What is built once may start work that lasts: none of it takes on the reach of whatever
+    // happened to ask for it first (`MailboxReach`)
+    try MailboxReach.$current.withValue(nil) { try singles.value(key, make) }
   }
 
   // MARK: - Repositories
@@ -169,7 +171,7 @@ public final class SessionContainer: Sendable {
         parkSpare: { [unowned self] ours, peer in
           try? await spareParker.parkIfNone(ourDid: ours, peerDid: peer)
         }, isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
-        clock: app.systemClock)
+        isolated: syncRoutes, clock: app.systemClock)
     }
   }
   var receiveDidAttributesReader: ReceiveDidAttributesReader {

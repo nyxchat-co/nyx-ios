@@ -86,6 +86,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var requested: Set<Scope> = []
     var recorded: [String] = []
     var soon: Task<Void, Never>?
+    /// The mailboxes of the chats being deleted, by chat and device, read while the chats stood.
+    var gone: [String: [String: (our: String, peer: String)]] = [:]
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -159,14 +161,27 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  public func chatDeleting(conversationId: String) async {
+    guard !Self.applyingRemote, await routes.perConversation() else { return }
+    for device in await ownDevices() {
+      guard let pair = try? await routes.pair(of: device, conversationId: conversationId) else {
+        continue
+      }
+      state.withLock { $0.gone[conversationId, default: [:]][device.id] = pair }
+    }
+  }
+
   public func chatDeleted(conversationId: String) async {
     guard !Self.applyingRemote else { return }
     let inner = SyncInner.inner(
       id: WireLimits.newID(), type: DIDCommType.chatDelete.rawValue, body: "{}",
       createdTime: clock.currentTimeMillis)
+    // Deleting the chat is the person's act in it: the mailboxes read for it may be brought up,
+    // as nothing will name them for a later pass once the app is restarted
+    let routed = state.withLock { $0.gone[conversationId] != nil }
     await queue(
       .sent(conv: conversationId, inner: inner), replacing: false,
-      sends: .conversation(conversationId))
+      sends: routed ? .leaving(conversationId) : .conversation(conversationId))
   }
 
   public func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
@@ -495,7 +510,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// Sends what is queued to each device within `scope`. A pass that finds another running leaves
   /// its request to that one.
-  func flush(_ scope: Scope) async {
+  func flush(_ requested: Scope) async {
+    // Only the person's own leave brings a link up: one carried out for what arrived does not
+    let scope: Scope
+    if MailboxReach.current != nil, case .leaving(let id) = requested {
+      scope = .conversation(id)
+    } else {
+      scope = requested
+    }
     let mine = state.withLock { state -> Bool in
       if state.running {
         state.requested.insert(scope)
@@ -511,7 +533,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         defer { state.requested = [] }
         return state.requested
       }
-      for scope in scopes { await pass(scope) }
+      // What a pass may send is its scope, whoever happens to run it
+      for scope in scopes {
+        await MailboxReach.$current.withValue(nil) { await pass(scope) }
+      }
       let again = state.withLock { state -> Bool in
         if !state.requested.isEmpty { return true }
         state.running = false
@@ -562,7 +587,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       if let conversation = group.first?.conversationId,
         conversation != Conversation.noteToSelfSyncId
       {
-        guard let pair = try? await routes.pair(of: device, conversationId: conversation) else {
+        let standing = try? await routes.pair(of: device, conversationId: conversation)
+        guard let pair = standing ?? state.withLock({ $0.gone[conversation]?[device.id] }) else {
           // A message a stale sender missed is not relayed before the chat's mailbox exists; the
           // rest waits for it
           let relayed = group.filter { $0.kind == SyncKind.recv.rawValue }.compactMap(\.id)

@@ -26,6 +26,10 @@ struct SessionSyncRecorder: SyncRecording {
     await target().localDelete(conversationId: conversationId, wireIds: wireIds)
   }
 
+  func chatDeleting(conversationId: String) async {
+    await target().chatDeleting(conversationId: conversationId)
+  }
+
   func chatDeleted(conversationId: String) async {
     await target().chatDeleted(conversationId: conversationId)
   }

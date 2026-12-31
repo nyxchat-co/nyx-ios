@@ -54,6 +54,13 @@ public final class FlushControlOutboxUseCase: Sendable {
     try await run { try await $0.flush(from: did, authenticatedAt: authenticatedAt) }
   }
 
+  /// The pass of a session that arrived on a mailbox of its own: what waited for it goes on that
+  /// mailbox's link.
+  @discardableResult
+  public func sessionReady(_ pair: RatchetPair) async throws -> ControlFlushSummary {
+    try await run { try await $0.flush(sessionOf: pair) }
+  }
+
   private func run(_ pass: (any ControlOutboxRepository) async throws -> ControlFlushSummary)
     async throws -> ControlFlushSummary
   {

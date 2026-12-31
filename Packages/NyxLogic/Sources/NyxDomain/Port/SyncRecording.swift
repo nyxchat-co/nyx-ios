@@ -19,6 +19,10 @@ public protocol SyncRecording: Sendable {
   /// The messages with these wire ids were deleted on this device only.
   func localDelete(conversationId: String, wireIds: [String]) async
 
+  /// The direct chat `conversationId` is about to be deleted for everyone: where its items travel on
+  /// the chat's own mailboxes, those are read now, since nothing names them once the chat is gone.
+  func chatDeleting(conversationId: String) async
+
   /// The direct chat `conversationId` was deleted for everyone here: the other devices delete it
   /// too, as the peer's own `chat-delete` would.
   func chatDeleted(conversationId: String) async

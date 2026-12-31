@@ -394,10 +394,15 @@ public final class WebSocketInitializer: Sendable {
       try await withThrowingTaskGroup(of: Void.self) { work in
         work.addTask { await sessions.announceRestored() }
         work.addTask { [retryPendingGroupFramesUseCase, flushControlOutboxUseCase] in
-          await sessions.flushUntilCancelled {
+          await sessions.flushUntilCancelled { mailboxPair in
             _ = try? await retryPendingGroupFramesUseCase()()
             // A control frame that found no session waits for this one
             _ = try? await flushControlOutboxUseCase()()
+            // Both passes leave the isolated mailboxes alone: what waited on the pair's own goes
+            // on its link
+            guard let mailboxPair else { return }
+            try? await retryPendingGroupFramesUseCase().fromMailbox(mailboxPair.ourDid)
+            _ = try? await flushControlOutboxUseCase().sessionReady(mailboxPair)
           }
         }
         try await work.waitForAll()

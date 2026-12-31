@@ -108,6 +108,22 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// The mailboxes the sweep dials: every one that is not closed, and a closed one with a
+  /// `chat-delete`, a `group-leave` or a `group-remove` still queued from it, which only its own
+  /// link sends.
+  public func sweepable() async throws -> [MailboxRecord] {
+    try await database.read { db in
+      try MailboxRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM mailboxes m WHERE m.state != 'closed' OR (m.close_at > 0 AND (\
+          EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = m.did) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = m.did) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did)))
+          """)
+    }
+  }
+
   /// Sets when the `mailbox-close` of the closed mailbox `did` is due; 0 when the mediator has
   /// confirmed it, after which nothing dials the DID again.
   @discardableResult

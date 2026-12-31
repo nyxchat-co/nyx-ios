@@ -121,7 +121,7 @@ public final class MailboxRepositoryImpl: MailboxRegistry, MailboxDirectory {
   }
 
   public func activities() async throws -> [MailboxActivityRow] {
-    try await store.all().filter { $0.state != .closed }
+    try await store.sweepable()
       .map { MailboxActivityRow(did: $0.did, lastAuthAtMs: $0.lastAuthAt) }
   }
 

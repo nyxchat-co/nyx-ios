@@ -396,7 +396,7 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingRoster, \.getGroupsWithPendingRoster)()
   }
 
-  public func finishLeaves() async {
+  public func finishLeaves(from ourDid: String?) async {
     await record(.finishLeaves, \.finishLeaves)()
   }
 

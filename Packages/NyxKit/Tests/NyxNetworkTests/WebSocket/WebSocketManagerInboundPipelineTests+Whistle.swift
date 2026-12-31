@@ -206,6 +206,29 @@ extension WebSocketManagerInboundPipelineTests {
     #expect(ackedIDs == ["d-two"])
   }
 
+  @Test(
+    "what a frame calls for may be sent only on the mailbox it came on",
+    arguments: [true, false])
+  func handlersRunWithTheReachOfTheirFrame(onMailbox: Bool) async throws {
+    let manager = fixture.manager()
+    fixture.navia.registerWhistleDids([Self.whistleDID])
+    let reaches = OSAllocatedUnfairLock(initialState: [String?]())
+    manager.addMessageHandler(id: Inbound.handlerID) { _ in
+      reaches.withLock { $0.append(MailboxReach.current.map { $0.mailbox ?? "none" }) }
+    }
+
+    if onMailbox {
+      let origin = FakeOrigin(whistleDid: Self.whistleDID, isMailbox: true)
+      let payload = frame("reach", Self.addressed("m-own", to: [Self.whistleDID]))
+      #expect(manager.offer(Inbound.delivery("d-own", payload), origin: origin))
+    } else {
+      manager.onInboundFrame(Inbound.delivery("d-own", frame("reach", Inbound.message("m-own"))))
+    }
+    try await waitForIdle(manager)
+
+    #expect(reaches.withLock { $0 } == [onMailbox ? Self.whistleDID : "none"])
+  }
+
   @Test("a main-socket frame addressed to the main account is handled")
   func mainFrameForTheMainAccount() async throws {
     let (manager, events) = whistleManager()

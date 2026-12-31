@@ -168,13 +168,19 @@ extension GroupRepositoryImpl {
     }.value
   }
 
-  public func finishLeaves() async {
+  public func finishLeaves(from ourDid: String?) async {
     do {
       for leave in try await sync?.queuedLeaves() ?? [] {
         guard let joined = try await groupMemberStore.getSelfMember(groupId: leave.groupId),
           joined.addedAt <= leave.at,
           !leavesUnderWay.withLock({ $0.contains(leave.groupId) })
         else { continue }
+        // A mailbox of its own is written only for itself, once its link is up
+        if let ourDid {
+          guard ourDid.utf8.elementsEqual(joined.groupDid.utf8) else { continue }
+        } else if await isolated.isIsolated(joined.groupDid) {
+          continue
+        }
         _ = await leaveGroup(groupId: leave.groupId, eraseMine: leave.erase)
       }
     } catch {
