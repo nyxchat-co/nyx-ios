@@ -33,7 +33,6 @@ public final class BackupArchiveImpl: BackupArchive {
     preferences: SecurePreferences,
     themeMode: ThemeModeStore,
     privacyLevel: any PrivacyLevelHolder,
-    raisingLevel: @escaping @Sendable (@Sendable () -> Void) async -> Void,
     userRepository: any UserRepository,
     onboarding: any OnboardingRepository,
     deviceEpoch: any DeviceEpochRepository,
@@ -46,7 +45,7 @@ public final class BackupArchiveImpl: BackupArchive {
     let crypto = BackupCrypto(argon2: argon2)
     let prefs = UserBackupPrefsStore(
       preferences: preferences, account: AccountStore(database: database), themeMode: themeMode,
-      level: privacyLevel, raisingLevel: raisingLevel)
+      level: privacyLevel)
     let now: @Sendable () -> Int64 = { clock.currentTimeMillis }
     self.init(
       exporter: BackupExporter(

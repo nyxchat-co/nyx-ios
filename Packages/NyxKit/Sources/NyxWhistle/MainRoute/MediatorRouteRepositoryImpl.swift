@@ -34,8 +34,6 @@ public final class MediatorRouteRepositoryImpl: MediatorRouteRepository {
 
   public func rememberReturnLevel(_ level: PrivacyLevel) { store.rememberReturnLevel(level) }
 
-  public func setRaisePending(_ pending: Bool) { store.setRaisePending(pending) }
-
   public func torForAll() -> AsyncStream<Bool> { store.observeTorForAll() }
 
   public func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool {

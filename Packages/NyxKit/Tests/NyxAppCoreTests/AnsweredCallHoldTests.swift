@@ -29,7 +29,7 @@ struct AnsweredCallHoldTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     container.startCalls()
     let hold = container.answeredCallHold

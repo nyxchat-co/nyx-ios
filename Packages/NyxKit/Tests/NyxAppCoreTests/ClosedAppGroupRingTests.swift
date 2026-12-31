@@ -43,7 +43,7 @@ struct ClosedAppGroupRingTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     answerJoins(in: container)
     container.authenticationStateManager.setSetupCompletedState(true)
@@ -98,8 +98,7 @@ struct ClosedAppGroupRingTests {
     mediator.serve(container)
     let provider = QuietProvider(configuration: CallKitSystem.configuration())
     _ = container.singles.value("callKitSystem") {
-      CallKitSystem(
-        provider: provider, controller: QuietCallController(), watchMayBePaired: { true })
+      CallKitSystem(provider: provider, controller: QuietCallController())
     }
     container.authenticationStateManager.setSetupCompletedState(true)
     container.startProcess()
@@ -113,13 +112,46 @@ struct ClosedAppGroupRingTests {
     try await end(harness)
   }
 
+  @Test("a declined group ring holds the app's session only while it is open")
+  func declinedRingHoldsAnOpenSession() async throws {
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
+    let container = harness.container
+    mediator.serve(container)
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    container.startCalls()
+    try await unlock(harness)
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    await container.groupRings.started(
+      IncomingGroupCall(
+        call: GroupCall(
+          callId: "c", groupId: Self.groupId, starterDid: Self.member, secret: nil, video: false,
+          startedAt: now, endedAt: nil, own: false),
+        memberCount: 3, silenced: false, receivedAt: now))
+    await container.groupRings.dismiss("c")
+    #expect(container.backupWorkHold.isActive)
+
+    let manager = container.authenticationStateManager
+    #expect(manager.onLocked(closeAfter: container.backupWorkHold))
+
+    #expect(await waitUntil { !container.backupWorkHold.isActive })
+    try #require(await waitUntil { !manager.isAuthenticated })
+    try container.session().database.close()
+  }
+
   @Test("an answered one-to-one push ring ends the group ring that sounds")
   func answeredPushRingMissesTheGroupRing() async throws {
     let container = try ContainerHarness().container
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     let now = Int64(Date().timeIntervalSince1970 * 1000)
     await container.groupRings.started(
@@ -194,8 +226,7 @@ struct ClosedAppGroupRingTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: provider, controller: QuietCallController(),
-        openingRingName: { L10n.string(.callIncomingCameraOff) },
-        watchMayBePaired: { true })
+        openingRingName: { L10n.string(.callIncomingCameraOff) })
     }
     container.authenticationStateManager.setSetupCompletedState(true)
     let push = { container.ringPushHandler.handle(payload: [:], ageMs: nil) {} }
@@ -259,7 +290,7 @@ struct ClosedAppGroupRingTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     let ring = "3333333333333333"
     await container.callController.handle(.ringCancelled(id: ring))
@@ -283,7 +314,7 @@ struct ClosedAppGroupRingTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     let (first, second) = ("4444444444444444", "5555555555555555")
     await container.callController.handle(.sessionUsable(true))
@@ -311,7 +342,7 @@ struct ClosedAppGroupRingTests {
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
-        controller: QuietCallController(), watchMayBePaired: { true })
+        controller: QuietCallController())
     }
     let reads = OSAllocatedUnfairLock(initialState: 0)
     _ = container.singles.value("cancelledRingPause") { () -> @Sendable () async -> Void in

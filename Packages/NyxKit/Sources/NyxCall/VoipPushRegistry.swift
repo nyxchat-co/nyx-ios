@@ -50,9 +50,8 @@ public final class VoipPushRegistry: NSObject, PKPushRegistryDelegate, @unchecke
   public static func reportingOnly() -> VoipPushRegistry {
     VoipPushRegistry(
       handler: RingPushHandler(
-        reporter: CallKitRingReporter(system: CallKitSystem(watchMayBePaired: { true })),
-        verdict: { _ in .unreadable },
-        onRing: { _, _, _, _, _ in false }),
+        reporter: CallKitRingReporter(system: CallKitSystem()), verdict: { _ in .unreadable },
+        onRing: { _, _, _, _ in false }),
       onToken: { _ in })
   }
 

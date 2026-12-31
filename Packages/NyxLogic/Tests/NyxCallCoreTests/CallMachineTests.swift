@@ -477,24 +477,6 @@ struct CallMachineTests {
     #expect(!fx.contains(where: Self.isNotice))
   }
 
-  @Test("a decline on a named ring sends the end")
-  func declineSendsEnd() {
-    var rig = Rig()
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
-    let fx = rig.send(.decline)
-    #expect(Self.sentSignals(fx).first?.payload == .end(.declined))
-    #expect(rig.machine.state.outcome == .declined)
-  }
-
-  @Test("the busy action sends end busy")
-  func busy() {
-    var rig = Rig()
-    rig.send(.offerReceived(peer: Self.alice, signal: Self.offer(Self.ids[0]), ageMs: 0))
-    let fx = rig.send(.declineBusy)
-    #expect(Self.sentSignals(fx).first?.payload == .end(.busy))
-    #expect(rig.machine.state.outcome == .busy)
-  }
-
   @Test("the caller's end on a ringing call files a missed call with a notification")
   func remoteCancelWhileRinging() {
     var rig = Rig()
@@ -1550,9 +1532,9 @@ struct CallMachineTests {
   // MARK: - Call waiting
 
   @Test(
-    "a second offer during a call waits, and its Answer ends the first as a hang-up or a decline",
-    arguments: [(FirstCall.active, EndReason.hangup), (.ringing, .declined)])
-  func callWaiting(first: FirstCall, reason: EndReason) {
+    "a second offer during a call waits, and its Answer hangs up an answered first one only",
+    arguments: [(FirstCall.active, [CallSignal.Payload.end(.hangup)]), (.ringing, [])])
+  func callWaiting(first: FirstCall, told: [CallSignal.Payload]) {
     var rig = Rig()
     first.play(&rig)
     let phase = rig.phase
@@ -1565,7 +1547,7 @@ struct CallMachineTests {
     // A caller who took the tapped one's place is not answered
     #expect(rig.send(.endAndAnswerWaiting(callID: Self.ids[1])).isEmpty)
     let fx = rig.send(.endAndAnswerWaiting(callID: "00000000-0000-4000-8000-000000000555"))
-    #expect(Self.sentSignals(fx).map(\.payload) == [.end(reason)])
+    #expect(Self.sentSignals(fx).map(\.payload) == told)
     #expect(rig.phase == .accepting)
     #expect(rig.machine.state.peer == Self.bob)
     #expect(Self.token(of: fx) != nil)
@@ -1789,7 +1771,7 @@ struct CallMachineTests {
     #expect(rig.send(.timerFired(.waiting)).contains(where: Self.isNotice))
   }
 
-  @Test("declining the waiting call sends end declined and leaves the call alone")
+  @Test("declining the waiting call sends nothing and leaves the call alone")
   func declineWaiting() {
     var rig = Rig()
     Self.outgoingToConnecting(&rig)
@@ -1798,7 +1780,7 @@ struct CallMachineTests {
       .offerReceived(
         peer: Self.bob, signal: Self.offer("00000000-0000-4000-8000-000000000555"), ageMs: 10))
     let fx = rig.send(.declineWaiting)
-    #expect(Self.sentSignals(fx).first?.payload == .end(.declined))
+    #expect(Self.sentSignals(fx).isEmpty)
     #expect(rig.machine.state.waiting == nil)
     #expect(rig.phase == .active)
   }

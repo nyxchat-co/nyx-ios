@@ -19,6 +19,8 @@ public enum CallTimerID: Sendable, Hashable, CaseIterable {
   case waiting
   /// The wait for the first offer after AUTH: 15 s.
   case fetching
+  /// The offer of a ring turned down, for as long as that ring would have run.
+  case keptOffer
   /// ICE `disconnected` for 3 s.
   case disconnected
   /// Reconnecting for 30 s.
@@ -50,17 +52,10 @@ public enum CallEvent: Sendable {
   /// the microphone still stands before the answer. It can be answered as long as its caller rings.
   case answerPending(callID: String)
   case decline
-  /// Decline that is surely the person's own act: on a ring whose call is not read yet, it also
-  /// asks the mediator to end the caller's ringing (`docs/protocols/calls.md`, "Ring dismiss").
-  case declineTapped
-  /// The "Busy" action while another call is going on.
-  case declineBusy
   case hangUp
-  /// The call ended without the person: the system, another call. A ring is then missed and
-  /// nothing goes to its caller, and a call is hung up.
+  /// The call ended without the person: the system, another call. A ring is then missed, and a
+  /// call is hung up.
   case systemEnded
-  /// The mediator says the offer of our call `callID` was dismissed: it ends as unanswered.
-  case ringDismissed(callID: String)
   /// Ends the running call and answers the waiting call `callID`, no other.
   case endAndAnswerWaiting(callID: String)
   case declineWaiting
@@ -73,8 +68,8 @@ public enum CallEvent: Sendable {
   /// A ring wake (PushKit) with the local ring deadline already worked out (`CallRingDeadline`),
   /// for the ring `id` its payload carries, nil from a server that sends none. A wake while a
   /// generic ring waits adds its id to that ring. A wake of a ring whose frame was read, or that is
-  /// over, does not ring. `dismiss` is what a Decline of this ring posts.
-  case ringWake(deadlineMs: Int64, id: String?, dismiss: DismissToken? = nil)
+  /// over, does not ring.
+  case ringWake(deadlineMs: Int64, id: String?)
   /// A cancel wake: the caller of the ring `id` gave it up. It ends the generic ring that waits on
   /// the PIN once every push it answers for is cancelled, takes them out of one that holds others,
   /// and makes their offer read later a missed call filed without a second notice.
@@ -127,8 +122,6 @@ public enum CallEvent: Sendable {
 public enum CallEffect: Sendable, Equatable {
   case requestIceServers(token: Int)
   case releaseIceServers(usernames: [String])
-  /// The person declined a ring whose call is not read: post its token, which wipes it.
-  case dismissRing(DismissToken)
   case createOffer(
     callID: String, op: Int, media: Set<CallMedia>, cameraEnabled: Bool, grant: IceServersGrant)
   case createAnswer(

@@ -10,9 +10,6 @@ public enum CallRelay {
   public static let typeIceServersRequest = "https://didcomm.org/navia/1.0/ice-servers-request"
   public static let typeIceServersRelease = "https://didcomm.org/navia/1.0/ice-servers-release"
   public static let typeIceServers = "https://didcomm.org/navia/1.0/ice-servers"
-  /// The mediator to the caller: the offer relay `request_id` names was dismissed
-  /// (`docs/protocols/calls.md`, "Ring dismiss").
-  public static let typeRingDismissed = "https://didcomm.org/navia/1.0/call-ring-dismissed"
 
   /// What a relay asks the mediator to push to the callee's locked device.
   public enum Wake: String, Sendable, Hashable {
@@ -23,14 +20,12 @@ public enum CallRelay {
   }
 
   /// The members of a relay body besides `session`: `next`, `auth` (the ring token, base64url),
-  /// `ttl_s`, `wake` (`{"kind": "ring"}` or `{"kind": "cancel"}`, when there is one), `dismiss`
-  /// (true beside the ring of an offer whose decline this socket wants to hear of) and `json`,
+  /// `ttl_s`, `wake` (`{"kind": "ring"}` or `{"kind": "cancel"}`, when there is one) and `json`,
   /// the JWE object exactly as the pack returned it.
   ///
   /// - Returns: nil when `jwe` is not a JSON object or the body would pass 64 KiB.
   public static func members(
-    kind: CallSignal.Kind, next: String, token: Data, jwe: String, wake: Wake?,
-    dismiss: Bool = false
+    kind: CallSignal.Kind, next: String, token: Data, jwe: String, wake: Wake?
   ) -> JSONObject? {
     guard let jweObject = try? JSONObject(parsing: jwe) else { return nil }
     var members = JSONObject()
@@ -42,7 +37,6 @@ public enum CallRelay {
       mark.put("kind", wake.rawValue)
       members.put("wake", mark)
     }
-    if dismiss { members.put("dismiss", true) }
     members.put("json", jweObject)
     guard let text = members.serialized(), text.utf8.count <= CallConstants.maxRelayBodyBytes
     else { return nil }

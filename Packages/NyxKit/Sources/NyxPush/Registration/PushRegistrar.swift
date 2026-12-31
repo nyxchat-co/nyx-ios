@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NyxDomain
 import NyxFoundation
@@ -103,10 +102,6 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// token fetch in flight, all together.
   static let logoutUnregisterWait = AppConstants.Mediator.controlReplyTimeout * 2
 
-  /// The longest a raise of the level waits for the withdrawal of the ring dismiss, nyx-android's
-  /// bound.
-  static let raiseWithdrawWait = Duration.seconds(3)
-
   /// The refusals that say the token itself is the problem.
   private static let tokenRefusals: Set<NackCode> = [.forbidden, .invalid]
 
@@ -124,10 +119,6 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// Whether the privacy level lets Apple's push service wake the phone. The maximum level does
   /// not.
   private let pushAllowed: @Sendable () -> Bool?
-
-  /// Whether the ring registration may say `dismiss: true`: the level positively Standard, which a
-  /// raise under way is not.
-  private let dismissAllowed: @Sendable () -> Bool
 
   /// The PushKit token, once PushKit has handed one over; registered as `apns-voip` with the
   /// `ring` wake beside the `apns` registration, under the same device push key
@@ -168,9 +159,7 @@ public final class PushRegistrar: PushRegistrationRepository {
 
   /// The registrar of the app: frames through `control`, the push state `store`, the device push
   /// keys `keys`, the token through `tokens`, wakes as `wakeNotifier` can show them, and the level's
-  /// push through `pushAllowed`, whether the ring registration may say `dismiss: true` through
-  /// `dismissAllowed` (the level positively Standard), and `withdrawn` told once a withdrawal is
-  /// ACKed.
+  /// push through `pushAllowed`, and `withdrawn` told once a withdrawal is ACKed.
   public convenience init(
     control: any PushControl,
     store: PushStateStore,
@@ -178,7 +167,6 @@ public final class PushRegistrar: PushRegistrationRepository {
     tokens: PushTokens,
     wakeNotifier: any WakeNotifier,
     pushAllowed: @escaping @Sendable () -> Bool?,
-    dismissAllowed: @escaping @Sendable () -> Bool,
     withdrawn: @escaping @Sendable () async -> Void = {}
   ) {
     let wall = SystemClock()
@@ -187,7 +175,7 @@ public final class PushRegistrar: PushRegistrationRepository {
       wakeNotifier: wakeNotifier, resumedSignal: PushResumedSignal(),
       today: { PushRegistrar.epochDay(millis: wall.currentTimeMillis) },
       newID: WireLimits.newID, clock: ContinuousClock(), log: NyxLog(.push),
-      pushAllowed: pushAllowed, dismissAllowed: dismissAllowed, withdrawn: withdrawn)
+      pushAllowed: pushAllowed, withdrawn: withdrawn)
   }
 
   init(
@@ -202,7 +190,6 @@ public final class PushRegistrar: PushRegistrationRepository {
     clock: any Clock<Duration>,
     log: NyxLog,
     pushAllowed: @escaping @Sendable () -> Bool?,
-    dismissAllowed: @escaping @Sendable () -> Bool,
     withdrawn: @escaping @Sendable () async -> Void = {}
   ) {
     self.control = control
@@ -216,7 +203,6 @@ public final class PushRegistrar: PushRegistrationRepository {
     self.clock = clock
     self.log = log
     self.pushAllowed = pushAllowed
-    self.dismissAllowed = dismissAllowed
     self.withdrawn = withdrawn
   }
 
@@ -276,99 +262,46 @@ public final class PushRegistrar: PushRegistrationRepository {
           messagesShow ? state.registeredDay != nil : state.registeredWakes.isEmpty
         else { return }
         let slot = state.currentKey ?? state.voip?.key ?? .a
-        let dismiss = dismissAllowed()
         guard
           state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day)
-            || voipConnection.withLock({ $0 }) != connection || state.dismissHeld != dismiss
+            || voipConnection.withLock({ $0 }) != connection
         else { return }
         // A key of their own while there is no `apns` registration to share one with
         var found = keys.existing(in: slot)
         if found == nil, state.currentKey == nil { found = try keys.create(in: slot) }
         guard let key = found else { return }
-        _ = try await registerVoip(token: token, slot: slot, key: key, dismiss: dismiss)
+        // Without an answer the mediator may hold it all the same
+        try store.update { state in
+          var next = state
+          if state.voip?.key == nil { next.voip = VoipRegistration(key: slot, day: today()) }
+          return next
+        }
+        var body = Self.platform(Self.platformAPNsVoip)
+        body.put("token", token)
+        body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
+        body.put("wakes", JSONArray(["ring"]))
+        let result = try await control.send(
+          MediatorPlaintext.typePushRegister, members: body, id: newID())
+        guard result == .acked else {
+          log.warning("VoIP push registration not acknowledged")
+          return
+        }
+        voipConnection.withLock { $0 = connection }
+        let registered = try store.update { state in
+          guard !state.pendingLogoutCleanUp, (state.currentKey ?? slot) == slot else {
+            return state
+          }
+          var next = state
+          next.voip = VoipRegistration(key: slot, token: token, day: today())
+          return next
+        }
+        // The other slot may hold the key of an `apns` registration that was not answered
+        if registered.currentKey == slot, !registered.pendingRegister {
+          try keys.delete(slot.other)
+        }
       }
     } catch {
       log.warning("VoIP push registration not sent: \(errorTypeName(error))")
-    }
-  }
-
-  /// Sends one `push-register` for `apns-voip` and records its ACK. `dismiss` is said when true, or
-  /// when the mediator may still hold an earlier `true`; it counts as held from before the frame
-  /// goes out until a `false` is ACKed.
-  private func registerVoip(
-    token: String, slot: DevicePushKeySlot, key: SymmetricKey, dismiss: Bool
-  ) async throws -> ControlResult {
-    let connection = control.connectionID()
-    var held = false
-    // Without an answer the mediator may hold it all the same
-    try store.update { state in
-      var next = state
-      held = state.dismissHeld
-      if state.voip?.key == nil { next.voip = VoipRegistration(key: slot, day: today()) }
-      if dismiss { next.dismissHeld = true }
-      return next
-    }
-    var body = Self.platform(Self.platformAPNsVoip)
-    body.put("token", token)
-    body.put("push_key", key.withUnsafeBytes { Base64Url.encode($0) })
-    body.put("wakes", JSONArray(["ring"]))
-    if dismiss || held { body.put("dismiss", dismiss) }
-    let result = try await control.send(
-      MediatorPlaintext.typePushRegister, members: body, id: newID())
-    guard result == .acked else {
-      log.warning("VoIP push registration not acknowledged")
-      return result
-    }
-    voipConnection.withLock { $0 = connection }
-    let registered = try store.update { state in
-      guard !state.pendingLogoutCleanUp, (state.currentKey ?? slot) == slot else {
-        return state
-      }
-      var next = state
-      next.voip = VoipRegistration(key: slot, token: token, day: today())
-      next.dismissHeld = dismiss
-      return next
-    }
-    // The other slot may hold the key of an `apns` registration that was not answered
-    if registered.currentKey == slot, !registered.pendingRegister {
-      try keys.delete(slot.other)
-    }
-    return result
-  }
-
-  /// Takes `dismiss: true` back before the level is raised. It waits for the answer
-  /// `raiseWithdrawWait` at most, and not at all on a connection that lists no push; what was not
-  /// ACKed stays held, so the next sync sends it.
-  public func withdrawRingDismiss() async {
-    guard control.listsPush() else { return }
-    let waited = clock.deadline(after: Self.raiseWithdrawWait)
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { [self] in
-        do {
-          try await sendLock.withLock { try await withdrawHeldDismiss() }
-        } catch {
-          log.warning("Ring dismiss not withdrawn: \(errorTypeName(error))")
-        }
-      }
-      group.addTask { await waited() }
-      await group.next()
-      group.cancelAll()
-    }
-  }
-
-  /// Registers the rings again without the dismiss, with the token on record, so APNs is asked for
-  /// none. The registration is taken off only where the mediator refuses the frame or the token;
-  /// every other failure leaves the withdrawal held.
-  private func withdrawHeldDismiss() async throws {
-    let state = store.read()
-    guard state.dismissHeld, control.listsPush(), !state.pendingUnregister,
-      !state.pendingLogoutCleanUp,
-      let token = state.voip?.token ?? voipToken.withLock({ $0 }), let slot = state.voip?.key,
-      let key = keys.existing(in: slot)
-    else { return }
-    let result = try await registerVoip(token: token, slot: slot, key: key, dismiss: false)
-    if case .nacked(let code, _) = result, Self.tokenRefusals.contains(code) {
-      _ = try await unregister(Self.platformAll)
     }
   }
 
@@ -703,7 +636,6 @@ public final class PushRegistrar: PushRegistrationRepository {
       next.registeredDay = nil
       next.registeredWakes = []
       next.currentKey = nil
-      next.dismissHeld = false
       return next
     }
     try keys.deleteAll()

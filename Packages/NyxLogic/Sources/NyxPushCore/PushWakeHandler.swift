@@ -200,13 +200,12 @@ public struct PushWakeHandler: Sendable {
     else { return .unreadable }
     defer { zero(&plaintext) }
     guard let id = WakePayload.ringId(of: plaintext) else { return .notARing }
-    let dismiss = WakePayload.dismissToken(of: plaintext)
-    guard id != WakePayload.noRingId else { return .ring(id: nil, dismiss: dismiss) }
+    guard id != WakePayload.noRingId else { return .ring(id: nil) }
     let nowMs = Int64(now.timeIntervalSince1970 * 1000)
     let ended = (state.cancelledRings + state.finishedRings).filter {
       nowMs - $0.atMs < RingMark.keptMs
     }
-    return ended.contains { $0.id == id } ? .cancelled : .ring(id: id, dismiss: dismiss)
+    return ended.contains { $0.id == id } ? .cancelled : .ring(id: id)
   }
 
   /// The app ended the ring `id` itself: a cancel for it shows "Call ended", and the same VoIP
@@ -282,10 +281,10 @@ struct UnavailablePushKeyStore: PushKeyStore {
 }
 
 /// What a VoIP push turned out to be (`PushWakeHandler.ringVerdict(_:)`).
-public enum RingVerdict: Sendable, Equatable {
+public enum RingVerdict: Sendable, Hashable {
   /// It opened under a device push key and says `call`, for the ring `id`, nil when the sender
-  /// put none there, with what dismisses it, nil when the wake carried no secret.
-  case ring(id: String?, dismiss: DismissToken? = nil)
+  /// put none there.
+  case ring(id: String?)
   /// It says `call` for a ring a cancel wake or the app already ended.
   case cancelled
   /// It opened and says something else.

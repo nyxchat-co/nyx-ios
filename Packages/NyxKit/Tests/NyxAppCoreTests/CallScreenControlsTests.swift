@@ -29,6 +29,19 @@ struct CallScreenControlsTests {
     #expect(controls == [[true, false], [true, true], [false, false]])
   }
 
+  @Test("a call back under the id of the call turned down shows the camera it sends")
+  func callBackShowsItsCamera() async {
+    var (declined, answering) = (CallState.at(.ended), CallState.at(.accepting))
+    declined.callID = "c1"
+    answering.callID = "c1"
+    answering.direction = .incoming
+    answering.media = [.audio, .video]
+    answering.isCameraEnabled = true
+    var cameras: [Bool] = []
+    _ = await shownAfter([declined, answering], afterEach: { cameras.append($0.isCameraOn) })
+    #expect(cameras == [false, true])
+  }
+
   @Test(
     "a second caller shows beside a call that is on, and beside one that rings only when it is named",
     arguments: [
