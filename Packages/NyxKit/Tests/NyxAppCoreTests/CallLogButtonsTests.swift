@@ -67,12 +67,41 @@ struct CallLogButtonsTests {
     }
   }
 
-  private static func row(media: Set<CallMedia>) -> CallLogRow {
+  @Test("the end of a row that has no buttons takes the row's tap", arguments: [false, true])
+  func theEndOfARowWithNoButtons(isSelecting: Bool) async throws {
+    var calls = RecordingCalls()
+    calls.log = [Self.row(media: [.audio], isCallable: isSelecting)]
+    let viewModel = CallsViewModel(calls: calls)
+    await viewModel.observe()
+    var opened: [String] = []
+    let screen = CallsScreen(viewModel: viewModel, onOpenCallInfo: { opened.append($0) })
+    if isSelecting { viewModel.toggle(calls.log[0]) }
+
+    try screen.inspect().find(viewWithAccessibilityIdentifier: "call_row_end").callOnTapGesture()
+
+    #expect(opened == (isSelecting ? [] : ["c"]))
+    #expect(viewModel.selection.ids.isEmpty)
+  }
+
+  @Test("the outcome of a call has room for a second line")
+  func outcomeOnTwoLines() async throws {
+    var calls = RecordingCalls()
+    calls.log = [Self.row(media: [.audio])]
+    let viewModel = CallsViewModel(calls: calls)
+    await viewModel.observe()
+    let outcome = CallsScreen.outcomeText(calls.log[0].entry)
+
+    let line = try CallsScreen(viewModel: viewModel).inspect().find(text: outcome)
+
+    #expect(try line.lineLimit() == 2)
+  }
+
+  private static func row(media: Set<CallMedia>, isCallable: Bool = true) -> CallLogRow {
     CallLogRow(
       entry: CallLogEntry(
         callID: "call", conversationID: "c", direction: .incoming, media: media,
         outcome: .answered, createdAt: 0, connectedAt: nil, endedAt: nil),
-      displayName: "Ana", isCallable: true)
+      displayName: "Ana", isCallable: isCallable)
   }
 
   private func button(_ label: L10nKey, in screen: CallsScreen) throws -> InspectableView<

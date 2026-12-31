@@ -265,6 +265,32 @@ extension AppContainer {
     }
   }
 
+  /// Held while a call is answered or on, from the Answer on: a session that opens behind a
+  /// locked phone closes only once it is let go.
+  var answeredCallHold: BackupWorkHold { single { BackupWorkHold() } }
+
+  /// Takes `answeredCallHold` while a call, or the answered ring of a group call, needs the keys.
+  private func followAnsweredCalls(_ controller: CallController) {
+    holdAnsweredCalls({ await controller.observeState() }, while: \.needsSessionKeys)
+    holdAnsweredCalls(
+      { [answer = groupCallAnswer] in await answer.observe() }, while: { $0 != nil })
+  }
+
+  /// One source's own acquisition of `answeredCallHold`, taken and given back as its values ask.
+  private func holdAnsweredCalls<Value: Sendable>(
+    _ values: @escaping @Sendable () async -> AsyncStream<Value>,
+    while isNeeded: @escaping @Sendable (Value) -> Bool
+  ) {
+    let hold = answeredCallHold
+    Task {
+      var isHeld = false
+      for await value in await values() where isNeeded(value) != isHeld {
+        isHeld.toggle()
+        if isHeld { hold.acquire() } else { hold.release() }
+      }
+    }
+  }
+
   /// Starts everything calls need at launch: PushKit, the call lane and the follow of the
   /// session. Safe to call more than once.
   public func startCalls() {
@@ -353,6 +379,7 @@ extension AppContainer {
           if wantsHold { backupWorkHold.acquire() } else { backupWorkHold.release() }
         }
       }
+      followAnsweredCalls(controller)
       // A change of network under an active call restarts its ICE (`docs/protocols/calls.md`,
       // "Media")
       let monitor = callPathMonitor

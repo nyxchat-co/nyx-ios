@@ -165,6 +165,12 @@ public struct CallState: Sendable, Hashable {
     }
   }
 
+  /// Whether the person has answered a call, or one is on: from the PIN its Answer asks for until
+  /// its end, the session it opens must stay.
+  public var needsSessionKeys: Bool {
+    phase == .unlocking || phase == .fetching || holdsLockClose
+  }
+
   public var isEngaged: Bool {
     switch phase {
     case .accepting, .connecting, .active, .reconnecting: true

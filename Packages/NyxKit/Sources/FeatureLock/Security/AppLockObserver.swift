@@ -89,6 +89,10 @@ public struct AppLockBackgrounding: Sendable, Hashable {
 ///   when the timer locked the session in the background: the login screen it queued is the one
 ///   the return to the foreground shows.
 ///
+/// A session that starts while the app is in the background, as when a PIN check outlasts the
+/// trip there, is closed the same way at once if the device is locked or no background time is
+/// held, and after the call where one is answered or on (`onSessionStarted()`).
+///
 /// An engaged call (preparing, offered, accepting, connecting, active or reconnecting) holds the
 /// close back like a backup does (`BackupWorkHold`): the screens lock, the call stays up, and the
 /// close runs when the call ends (`docs/protocols/calls.md`, "On the device"). A ringing call, an
@@ -145,9 +149,15 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
   /// How near the deadline must be for the close before a suspension to lock rather than park: a
   /// deadline further away leaves time for a return that asks no PIN.
   static let expiryLockMargin = Duration.seconds(10)
+  /// How long the calls' hold stays let go before the call counts as over: a ring that turns out to
+  /// be a group call's passes from one owner to the next.
+  static let callHandover = Duration.seconds(1)
   /// The work the lock waits for. Read by the wiring test, which checks that the container hands
   /// the observer the hold its screens take.
   let workHold: BackupWorkHold
+  /// Held while a call is answered or on. Read by the wiring test, which checks that the
+  /// container hands the observer the hold its calls take.
+  let answeredCallHold: BackupWorkHold
   /// The instant the policy's timestamps count from: the monotonic time this observer was made.
   private let origin: ContinuousClock.Instant
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -170,7 +180,8 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
     backgroundTime: any AppLockBackgroundTime = UnlimitedAppLockBackgroundTime(),
     protectedData: any ProtectedDataSource = AlwaysAvailableProtectedData(),
     receipts: any DeliveredReceiptQueue,
-    workHold: BackupWorkHold
+    workHold: BackupWorkHold,
+    answeredCallHold: BackupWorkHold
   ) {
     self.init(
       session: authenticationStateManager,
@@ -186,7 +197,8 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
       backgroundTime: backgroundTime,
       protectedData: protectedData,
       receipts: receipts,
-      workHold: workHold
+      workHold: workHold,
+      answeredCallHold: answeredCallHold
     )
   }
 
@@ -206,7 +218,8 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
     backgroundTime: any AppLockBackgroundTime = UnlimitedAppLockBackgroundTime(),
     protectedData: any ProtectedDataSource = AlwaysAvailableProtectedData(),
     receipts: any DeliveredReceiptQueue,
-    workHold: BackupWorkHold
+    workHold: BackupWorkHold,
+    answeredCallHold: BackupWorkHold
   ) {
     self.session = session
     self.appLockPolicy = appLockPolicy
@@ -222,6 +235,7 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
     self.protectedData = protectedData
     self.receipts = receipts
     self.workHold = workHold
+    self.answeredCallHold = answeredCallHold
     self.origin = monotonicNow()
   }
 
@@ -299,6 +313,7 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
       leftBehind = .distantPast
     }
     state.withLock { $0.backgroundedBeforeLaunch = leftBehind }
+    session.onSessionStarted { [self] in onSessionStarted() }
     lifecycle.observe { [self] event in
       switch event {
       case .background: onBackground()
@@ -334,6 +349,60 @@ public final class AppLockObserver: LockDeadlineCheck, SessionUsableCheck, Senda
       return state.backgroundedAt != nil
     }
     if !available && inBackground { closeBeforeSuspension() }
+  }
+
+  /// A session started, as when a PIN check ends after the app left the foreground. With the
+  /// device locked, or no background time held, nothing later would close it before the
+  /// suspension, so it closes now. A call that is answered or on needs the keys, and the process
+  /// runs while it does: the close then waits for the call to be over.
+  @MainActor
+  func onSessionStarted() {
+    guard isAboutToBeSuspended else { return }
+    if !answeredCallHold.isActive { return closeStartedSession() }
+    let timerClock = timerClock
+    Task { @MainActor [self] in
+      while true {
+        await answeredCallHold.untilIdle()
+        // A call that ends behind a locked phone leaves the process little time of its own
+        let token = takeBackgroundTimeIfNone()
+        try? await timerClock.sleep(for: Self.callHandover)
+        if !answeredCallHold.isActive { break }
+        // The call goes on, so the expiry of this time must not close its session
+        if let token { endBackgroundTime(token) }
+      }
+      if isAboutToBeSuspended { closeStartedSession() }
+    }
+  }
+
+  private var isAboutToBeSuspended: Bool {
+    state.withLock {
+      $0.backgroundedAt != nil && ($0.isDeviceLocked || $0.backgroundTimeToken == nil)
+    }
+  }
+
+  /// `closeBeforeSuspension()`, in background time of its own when none is held.
+  @MainActor
+  private func closeStartedSession() {
+    _ = takeBackgroundTimeIfNone()
+    closeBeforeSuspension()
+  }
+
+  /// Takes background time in the background when none is held, and returns its token, or nil
+  /// when none was taken.
+  @MainActor
+  private func takeBackgroundTimeIfNone() -> Int? {
+    guard state.withLock({ $0.backgroundedAt != nil && $0.backgroundTimeToken == nil }),
+      let token = backgroundTime.begin(expiration: { [self] in backgroundTimeExpired() })
+    else { return nil }
+    state.withLock { $0.backgroundTimeToken = token }
+    return token
+  }
+
+  /// Ends the task of `token`, when it is still the one held.
+  @MainActor
+  private func endBackgroundTime(_ token: Int) {
+    let isHeld = state.withLock { $0.backgroundTimeToken == token }
+    if isHeld { endBackgroundTime() }
   }
 
   /// Asks the system for time to run in the background, so the receipts owed can be sent before

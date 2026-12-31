@@ -46,6 +46,9 @@ protocol AppLockSession: Sendable {
 
   /// Returns once the close a lock started has ended: `AuthenticationStateManager.awaitLockClose()`.
   func awaitLockClose() async
+
+  /// `AuthenticationStateManager.onSessionStarted(_:)`.
+  @MainActor func onSessionStarted(_ action: @escaping @MainActor @Sendable () -> Void)
 }
 
 extension AuthenticationStateManager: AppLockSession {}

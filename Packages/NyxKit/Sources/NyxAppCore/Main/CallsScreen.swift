@@ -310,7 +310,7 @@ struct CallsScreen: View {
             )
             Text(Self.outcomeText(row.entry))
               .nyxTextStyle(Self.detailStyle)
-              .lineLimit(1)
+              .lineLimit(2)
             if row.entry.media.contains(.video) {
               NyxIconView(icon: .video, size: .ui(16))
             }
@@ -327,16 +327,12 @@ struct CallsScreen: View {
       .padding(.vertical, .ui(10))
       .frame(maxHeight: .infinity)
       .contentShape(Rectangle())
-      .onTapGesture {
-        if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
-      }
+      .onTapGesture { tapped(row, isSelecting: isSelecting) }
       .onLongPressGesture(minimumDuration: Self.longPressSeconds) { viewModel.toggle(row) }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Self.accessibilityLabel(row))
       .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-      .accessibilityAction(.default) {
-        if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
-      }
+      .accessibilityAction(.default) { tapped(row, isSelecting: isSelecting) }
       .accessibilityAction(named: L10n.string(.callsSelectAction)) { viewModel.toggle(row) }
 
       trailing(row, isSelected: isSelected, isSelecting: isSelecting)
@@ -355,19 +351,37 @@ struct CallsScreen: View {
       .lineLimit(1)
   }
 
+  private func tapped(_ row: CallLogRow, isSelecting: Bool) {
+    if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
+  }
+
+  /// As wide as the two buttons in every row, so the times stay in one column.
+  @ViewBuilder
   private func trailing(_ row: CallLogRow, isSelected: Bool, isSelecting: Bool) -> some View {
-    HStack(spacing: 0) {
-      if isSelected {
-        GlowCheckmark()
-          .frame(width: Self.callBackSize)
-      } else if !isSelecting && row.isCallable {
+    if !isSelecting && row.isCallable {
+      HStack(spacing: 0) {
         callButton(row, media: [.audio], icon: .phone, label: .callVoiceCall)
         callButton(row, media: [.audio, .video], icon: .video, label: .callVideoCall)
       }
+      .padding(.trailing, .ui(6))
+    } else {
+      // With no buttons this end of the row is the row's
+      HStack(spacing: 0) {
+        if isSelected {
+          GlowCheckmark()
+            .frame(width: Self.callBackSize)
+        }
+      }
+      .frame(width: 2 * Self.callBackSize, alignment: .trailing)
+      .padding(.trailing, .ui(6))
+      .frame(maxHeight: .infinity)
+      .contentShape(Rectangle())
+      .onTapGesture { tapped(row, isSelecting: isSelecting) }
+      .onLongPressGesture(minimumDuration: Self.longPressSeconds) { viewModel.toggle(row) }
+      // VoiceOver has the row beside it
+      .accessibilityHidden(true)
+      .accessibilityIdentifier("call_row_end")
     }
-    // As wide as the two buttons in every row, so the times stay in one column
-    .frame(width: 2 * Self.callBackSize, alignment: .trailing)
-    .padding(.trailing, .ui(6))
   }
 
   private func callButton(

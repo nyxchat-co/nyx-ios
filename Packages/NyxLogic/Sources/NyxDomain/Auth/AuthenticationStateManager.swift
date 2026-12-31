@@ -284,6 +284,16 @@ public final class AuthenticationStateManager: Sendable {
 
   // MARK: - The PIN and the logout
 
+  /// Run once a session has started, before the call that started it returns.
+  @MainActor private var sessionStarted: (@MainActor @Sendable () -> Void)?
+
+  /// Sets what runs once a session has started, in place of what was set before: the app lock
+  /// closes one that starts in a process it is about to lose.
+  @MainActor
+  public func onSessionStarted(_ action: @escaping @MainActor @Sendable () -> Void) {
+    sessionStarted = action
+  }
+
   /// Called when the user completes the whole setup flow, from About You: Welcome, PIN
   /// setup, biometrics, About You. The PIN setup loaded the data keys into the
   /// `KeyGate`.
@@ -308,7 +318,7 @@ public final class AuthenticationStateManager: Sendable {
     }
 
     // Initialise Navia now that setup is completed: the user is authenticated.
-    initializeNaviaIfNeeded()
+    sessionDidStart()
   }
 
   /// Called when the user logs in with the PIN or biometrics, after its unlock loaded the data
@@ -331,7 +341,7 @@ public final class AuthenticationStateManager: Sendable {
     try await startSessionUnderLock {}
 
     // Initialise Navia now that the login succeeded.
-    initializeNaviaIfNeeded()
+    sessionDidStart()
   }
 
   /// Opens the vault and starts the session as one step under the session lock: `unlock` runs the
@@ -378,7 +388,7 @@ public final class AuthenticationStateManager: Sendable {
     }
     if started {
       log.debug("Login successful")
-      initializeNaviaIfNeeded()
+      sessionDidStart()
     }
     return outcome
   }
@@ -850,6 +860,14 @@ public final class AuthenticationStateManager: Sendable {
         }
       }
     }
+  }
+
+  /// What a session that has started sets going, before the call that started it returns: a lock
+  /// that takes it here cancels the initialise again.
+  @MainActor
+  private func sessionDidStart() {
+    initializeNaviaIfNeeded()
+    sessionStarted?()
   }
 
   /// Starts the Navia initialise when setup is completed and the user is authenticated.
