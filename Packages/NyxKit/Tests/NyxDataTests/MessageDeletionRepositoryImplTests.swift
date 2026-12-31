@@ -262,6 +262,17 @@ struct MessageDeletionRepositoryImplTests {
             participant("did:peer:2.EzPeer\(id)", "Peer", isCurrentUser: false),
             participant("did:peer:2.EzOurs\(id)", "Me", isCurrentUser: true),
           ], timestamp: 1_000))
+      // A photo of ours in each, or there is nothing to ask and nothing to wait for
+      try await harness.db.messages.insertNewMessage(
+        MessageRecord(
+          id: "m-\(id)", wireId: "m-\(id)", conversationId: id, senderId: "did:peer:2.EzOurs\(id)",
+          content: "mine", timestamp: 2_000, status: "SENT", type: "TEXT"))
+      try await harness.db.attachments.insertAttachments([
+        AttachmentRecord(
+          id: "a-\(id)", messageId: "m-\(id)", conversationId: id, messageTimestamp: 2_000,
+          itemIndex: 0, kind: "IMAGE", mediaType: "image/jpeg", size: 10, paddedSize: 16,
+          blobId: "blob-\(id)", localFile: "file-\(id).bin", transferState: "DOWNLOADED")
+      ])
     }
     let asked = OSAllocatedUnfairLock(initialState: [String]())
     // A link that never comes up: the ask does not return
@@ -297,6 +308,11 @@ struct MessageDeletionRepositoryImplTests {
     }
     #expect(queued == 1)
     #expect(try await harness.db.conversations.getConversationById("first") == nil)
+    // The ask of the blobs is under way, and still nothing has answered it
+    for _ in 0..<200 where asked.withLock(\.isEmpty) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(asked.withLock { $0 } == ["mbx-first"])
     #expect(try await harness.db.conversations.getConversationById("second") != nil)
 
     // Started again, over the same database
