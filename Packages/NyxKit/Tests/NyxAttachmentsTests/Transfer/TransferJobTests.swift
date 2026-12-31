@@ -84,7 +84,8 @@ final class TransferJobTests: Sendable {
       navigateToLogin: {}, parkScreens: {}, resumeParked: {},
       getAppLockTimeoutUseCase: GetAppLockTimeoutUseCase(
         securityRepository: FakeSecurityRepository()),
-      receipts: RecordingDeliveredReceiptQueue(), workHold: BackupWorkHold())
+      receipts: RecordingDeliveredReceiptQueue(), workHold: BackupWorkHold(),
+      answeredCallHold: BackupWorkHold())
     let job = TransferJob(
       session: appLock,
       runner: { [runner] in runner },

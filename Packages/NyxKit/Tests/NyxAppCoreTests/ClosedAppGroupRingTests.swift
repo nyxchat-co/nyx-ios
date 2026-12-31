@@ -479,7 +479,7 @@ private struct SilentPayDevices: PayDevices {
 }
 
 /// What the system was given to show of a ring.
-private struct Ring: Equatable {
+struct Ring: Equatable {
   let name: String?
   let hasVideo: Bool
   let handle: String?
@@ -487,7 +487,7 @@ private struct Ring: Equatable {
 
 /// CallKit's side of the calls the app reports. There is none in a test host, where the real one
 /// resets the app's calls and answers no request.
-private final class QuietProvider: CXProvider {
+final class QuietProvider: CXProvider {
   let rings = OSAllocatedUnfairLock(initialState: [Ring]())
 
   override func reportNewIncomingCall(
@@ -505,7 +505,7 @@ private final class QuietProvider: CXProvider {
 }
 
 /// CallKit's side of the app's requests.
-private final class QuietCallController: CXCallController {
+final class QuietCallController: CXCallController {
   override func request(
     _ transaction: CXTransaction, completion: @escaping @Sendable ((any Error)?) -> Void
   ) {

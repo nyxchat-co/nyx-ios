@@ -68,7 +68,8 @@ struct AppLockObserverTests {
       backgroundTime: backgroundTime,
       protectedData: protectedData,
       receipts: receipts,
-      workHold: workHold
+      workHold: workHold,
+      answeredCallHold: BackupWorkHold()
     )
   }
 
@@ -828,6 +829,8 @@ private final class RecordingAppLockSession: AppLockSession {
 
   func isSessionOpen() -> Bool { state.withLock { $0.isSessionOpen } }
 
+  func onSessionStarted(_ action: @escaping @MainActor @Sendable () -> Void) {}
+
   var closingAfterLock: Bool {
     get { state.withLock { $0.isClosingAfterLock } }
     set { state.withLock { $0.isClosingAfterLock = newValue } }
@@ -850,7 +853,7 @@ private final class RecordingAppLockSession: AppLockSession {
 /// The system's background task, as a fake: it records the tasks taken and ended, grants a token
 /// or none, and runs the expiration handler when a test says time is up.
 @MainActor
-private final class FakeBackgroundTime: AppLockBackgroundTime {
+final class FakeBackgroundTime: AppLockBackgroundTime {
   var grants = true
   private(set) var begun = 0
   private(set) var ended: [Int] = []
@@ -872,7 +875,7 @@ private final class FakeBackgroundTime: AppLockBackgroundTime {
 
 /// The device's protected data, as a fake: a test sets what it reads and sends its changes.
 @MainActor
-private final class FakeProtectedData: ProtectedDataSource {
+final class FakeProtectedData: ProtectedDataSource {
   var isAvailable = true
   private var observers: [@MainActor @Sendable (Bool) -> Void] = []
 
@@ -933,7 +936,7 @@ private final class RecordingAppLockPolicy: AppLockDeciding {
 
 /// A lifecycle the test moves: Android's `ProcessLifecycleOwner` in a test.
 @MainActor
-private final class FakeAppLockLifecycleSource: AppLockLifecycleSource {
+final class FakeAppLockLifecycleSource: AppLockLifecycleSource {
   private var observers: [@MainActor @Sendable (AppLockLifecycleEvent) -> Void] = []
 
   var observerCount: Int { observers.count }

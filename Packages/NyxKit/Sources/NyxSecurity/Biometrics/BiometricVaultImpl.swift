@@ -2,6 +2,7 @@ import Foundation
 import LocalAuthentication
 import NyxDomain
 import NyxFoundation
+import os
 
 /// What the biometric prompt of `BiometricPrompting` found.
 enum BiometricPromptResult: Sendable {
@@ -41,14 +42,21 @@ struct LocalAuthenticationPrompt: BiometricPrompting {
     context.localizedCancelTitle = cancelTitle
     // No fallback button: the app's own PIN pad is under the prompt
     context.localizedFallbackTitle = ""
+    let grant = KeychainBiometricGrant(context: context)
     var userLeft = false
     OwnSystemUIPresence.shared.begin()
     defer { OwnSystemUIPresence.shared.end(userLeft: userLeft) }
     do {
-      _ = try await context.evaluatePolicy(
-        .deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
-      return .authenticated(KeychainBiometricGrant(context: context))
+      _ = try await withTaskCancellationHandler {
+        try await grant.context.evaluatePolicy(
+          .deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+      } onCancel: {
+        grant.context.invalidate()
+      }
+      return .authenticated(grant)
     } catch let error as LAError {
+      // Taken down by the app, which is no departure of the person
+      if Task.isCancelled { return .cancelled }
       userLeft = error.code == .systemCancel || error.code == .appCancel
       switch error.code {
       case .userCancel, .userFallback, .appCancel, .systemCancel, .authenticationFailed:
@@ -81,6 +89,9 @@ public final class BiometricVaultImpl: BiometricVault {
   private let prompting: any BiometricPrompting
   private let presence: (any PresenceConfirming)?
   private let log: NyxLog
+  /// The prompt asked for last.
+  private let raised = OSAllocatedUnfairLock<Task<BiometricPromptResult, Never>?>(
+    initialState: nil)
 
   /// The biometric half of `keyVault`, in the Keychain's access group `accessGroup`.
   public convenience init(
@@ -121,11 +132,37 @@ public final class BiometricVaultImpl: BiometricVault {
       return .unavailable
     case .present: break
     }
-    switch await prompting.prompt(reason: reason, cancelTitle: cancelTitle) {
+    switch await raise(reason: reason, cancelTitle: cancelTitle) {
     case .authenticated(let grant): return .ready(grant)
     case .cancelled: return .cancelled
     case .unavailable: return .unavailable
     }
+  }
+
+  /// Shows the prompt once the one before it is down, so the login screen and the call's PIN step
+  /// over it never have two up: the last to ask keeps its own. A caller that is cancelled takes
+  /// its prompt down.
+  private func raise(reason: String, cancelTitle: String) async -> BiometricPromptResult {
+    let prompting = prompting
+    let asked = raised.withLock { raised in
+      let previous = raised
+      previous?.cancel()
+      let next = Task<BiometricPromptResult, Never> {
+        _ = await previous?.value
+        if Task.isCancelled { return .cancelled }
+        return await prompting.prompt(reason: reason, cancelTitle: cancelTitle)
+      }
+      raised = next
+      return next
+    }
+    let result = await withTaskCancellationHandler {
+      await asked.value
+    } onCancel: {
+      asked.cancel()
+    }
+    // The task holds the grant of a prompt that passed, which is the caller's alone
+    raised.withLock { if $0 == asked { $0 = nil } }
+    return asked.isCancelled ? .cancelled : result
   }
 
   @concurrent

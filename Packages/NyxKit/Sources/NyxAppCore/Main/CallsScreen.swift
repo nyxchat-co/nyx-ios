@@ -78,11 +78,12 @@ public final class CallsViewModel: BaseViewModel {
     }
   }
 
-  func callBack(_ row: CallLogRow) {
+  /// Calls the contact of `row` back, with `media` whatever the logged call had.
+  func callBack(_ row: CallLogRow, media: Set<CallMedia>) {
     guard let calls else { return }
     launchWithErrorHandling { [self] in
       notice = await calls.place(
-        conversationID: row.entry.conversationID, media: row.entry.media, ipCall: ipCall)
+        conversationID: row.entry.conversationID, media: media, ipCall: ipCall)
     }
   }
 
@@ -124,6 +125,7 @@ extension CallsFacade {
 /// the empty Whistles tab: a phone, a title and what the tab is for.
 struct CallsScreen: View {
   @Environment(\.nyxTheme) private var theme
+  @Environment(\.dynamicTypeSize) private var textSize
   /// "Coming soon" and what is coming: the empty Whistles tab's styles, Bricolage Grotesque 24 sp
   /// tracked -1.2 and Inter 16 sp.
   static let comingSoonTitleStyle = NyxTypography.ambient.merging(
@@ -300,6 +302,7 @@ struct CallsScreen: View {
           Text(row.displayName)
             .nyxTextStyle(Self.comingSoonSubtitleStyle)
             .foregroundStyle(theme.colors.content)
+            .lineLimit(1)
           HStack(spacing: .ui(4)) {
             NyxIconView(
               icon: NyxIcon.call(outcome: row.entry.outcome, direction: row.entry.direction),
@@ -307,30 +310,29 @@ struct CallsScreen: View {
             )
             Text(Self.outcomeText(row.entry))
               .nyxTextStyle(Self.detailStyle)
+              .lineLimit(2)
+            if row.entry.media.contains(.video) {
+              NyxIconView(icon: .video, size: .ui(16))
+            }
           }
           .foregroundStyle(theme.colors.contentSecondary)
+          // At the accessibility text sizes the time would take the name's room beside it
+          if textSize.isAccessibilitySize { time(row) }
         }
-        Spacer(minLength: 0)
-        Text(
-          ChatItemModel.timeText(Date(timeIntervalSince1970: Double(row.entry.createdAt) / 1_000))
-        )
-        .nyxTextStyle(Self.detailStyle)
-        .foregroundStyle(theme.colors.contentSecondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // The name and the line under it give way, not the time
+        if !textSize.isAccessibilitySize { time(row).fixedSize() }
       }
       .padding(.leading, .ui(20))
       .padding(.vertical, .ui(10))
       .frame(maxHeight: .infinity)
       .contentShape(Rectangle())
-      .onTapGesture {
-        if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
-      }
+      .onTapGesture { tapped(row, isSelecting: isSelecting) }
       .onLongPressGesture(minimumDuration: Self.longPressSeconds) { viewModel.toggle(row) }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(Self.accessibilityLabel(row))
       .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-      .accessibilityAction(.default) {
-        if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
-      }
+      .accessibilityAction(.default) { tapped(row, isSelecting: isSelecting) }
       .accessibilityAction(named: L10n.string(.callsSelectAction)) { viewModel.toggle(row) }
 
       trailing(row, isSelected: isSelected, isSelecting: isSelecting)
@@ -342,25 +344,55 @@ struct CallsScreen: View {
     }
   }
 
-  @ViewBuilder private func trailing(_ row: CallLogRow, isSelected: Bool, isSelecting: Bool)
-    -> some View
-  {
-    let isVideo = row.entry.media.contains(.video)
-    Group {
-      if isSelected {
-        GlowCheckmark()
-      } else if !isSelecting && row.isCallable {
-        NyxIconButton(size: Self.callBackSize, action: { viewModel.callBack(row) }) {
-          NyxIconView(
-            icon: isVideo ? .video : .phone, size: NyxDimensions.iconSizeMedium,
-            label: L10n.string(isVideo ? .callVideoCall : .callVoiceCall)
-          )
-          .foregroundStyle(theme.colors.contentSecondary)
+  private func time(_ row: CallLogRow) -> some View {
+    Text(ChatItemModel.timeText(Date(timeIntervalSince1970: Double(row.entry.createdAt) / 1_000)))
+      .nyxTextStyle(Self.detailStyle)
+      .foregroundStyle(theme.colors.contentSecondary)
+      .lineLimit(1)
+  }
+
+  private func tapped(_ row: CallLogRow, isSelecting: Bool) {
+    if isSelecting { viewModel.toggle(row) } else { onOpenCallInfo(row.entry.conversationID) }
+  }
+
+  /// As wide as the two buttons in every row, so the times stay in one column.
+  @ViewBuilder
+  private func trailing(_ row: CallLogRow, isSelected: Bool, isSelecting: Bool) -> some View {
+    if !isSelecting && row.isCallable {
+      HStack(spacing: 0) {
+        callButton(row, media: [.audio], icon: .phone, label: .callVoiceCall)
+        callButton(row, media: [.audio, .video], icon: .video, label: .callVideoCall)
+      }
+      .padding(.trailing, .ui(6))
+    } else {
+      // With no buttons this end of the row is the row's
+      HStack(spacing: 0) {
+        if isSelected {
+          GlowCheckmark()
+            .frame(width: Self.callBackSize)
         }
       }
+      .frame(width: 2 * Self.callBackSize, alignment: .trailing)
+      .padding(.trailing, .ui(6))
+      .frame(maxHeight: .infinity)
+      .contentShape(Rectangle())
+      .onTapGesture { tapped(row, isSelecting: isSelecting) }
+      .onLongPressGesture(minimumDuration: Self.longPressSeconds) { viewModel.toggle(row) }
+      // VoiceOver has the row beside it
+      .accessibilityHidden(true)
+      .accessibilityIdentifier("call_row_end")
     }
-    .frame(width: Self.callBackSize)
-    .padding(.horizontal, .ui(10))
+  }
+
+  private func callButton(
+    _ row: CallLogRow, media: Set<CallMedia>, icon: NyxIcon, label: L10nKey
+  ) -> some View {
+    NyxIconButton(
+      size: Self.callBackSize, action: { viewModel.callBack(row, media: media) },
+      label: {
+        NyxIconView(icon: icon, size: NyxDimensions.iconSizeMedium, label: L10n.string(label))
+          .foregroundStyle(theme.colors.contentSecondary)
+      })
   }
 
   /// The row as VoiceOver reads it: who, how the call went, when and for how long.

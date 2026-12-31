@@ -5176,7 +5176,11 @@ Each entry: what Android does, what iOS does instead, and why.
   button exiting the app, the PIN pad hidden) are decided in `LoginModal`. Hilt gives each lock a
   new `LogInViewModel`; iOS may hand a later lock the same one, so `loginSuccess` is a one-shot
   event the screen consumes as it navigates, and one left from an earlier login is dropped as the
-  screen appears, never navigated on. The inline error is `PinEntryBody`'s
+  screen appears, never navigated on. A PIN or Face ID check that ends after its PIN pad has gone
+  (`forgetTypedPin`, as `LoginView` disappears) opens no session, and the pad's message and
+  biometric prompt go with it. A pad that stays on screen while the app leaves is not gone: the
+  session its check then opens is the app lock's to close (see the park below). One biometric
+  prompt is up at a time, the one asked for last. The inline error is `PinEntryBody`'s
   status line, in the palette's `errorText`, as on every PIN screen.
   The biometric layout shows Android's fingerprint drawable and text on every device, a Face ID
   one included, as Android shows them for every sensor; the system prompt names the sensor. The
@@ -6604,7 +6608,10 @@ The iOS side of nyx-android cd482b1 and e2698d2.
   - when the device locks while the app is in the background (`protectedDataWillBecomeUnavailable`,
     `ProtectedDataSource`, `UIKitProtectedData`), at once, and as the app leaves when the device
     locked with the app on screen. A device lock parks, as on Android, where it does not lock;
-  - when the task's expiry (about 30 s) comes, or at once when the system grants no task.
+  - when the task's expiry (about 30 s) comes, or at once when the system grants no task;
+  - when a session starts while the app is already in the background, as after a PIN check that
+    outlasted the trip there, with the device locked or no background task held: at once, and where
+    a call is answered or on, once that call is over.
 
   The park is the lock's close plus a one-time resume ticket (`SessionTicket`,
   `KeychainSessionTicket`): a random 32-byte key held only in the process's memory, and
