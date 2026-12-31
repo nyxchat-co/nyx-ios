@@ -207,6 +207,7 @@ private struct StubGroupCalls: GroupCallStore {
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
     AsyncStream { $0.yield(calls) }
   }
+  func markJoined(callId: String, at: Int64) async throws {}
   func end(callId: String, at: Int64) async throws -> Bool { false }
   func expire(startedBefore before: Int64, at: Int64) async throws {}
 }

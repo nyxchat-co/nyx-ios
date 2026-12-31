@@ -231,6 +231,8 @@ private actor MemoryGroupCallStore: GroupCallStore {
     AsyncStream { $0.finish() }
   }
 
+  func markJoined(callId: String, at: Int64) async throws {}
+
   func end(callId: String, at: Int64) async throws -> Bool {
     guard let index = rows.firstIndex(where: { $0.callId == callId && $0.endedAt == nil }) else {
       return false

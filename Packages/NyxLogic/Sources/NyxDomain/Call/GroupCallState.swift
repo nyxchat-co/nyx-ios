@@ -135,6 +135,9 @@ public protocol GroupCallsFacade: Sendable {
   /// the group is not callable now (`gcall/1` not offered).
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?>
 
+  /// The group's calls, live and ended, for the rows of its thread.
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]>
+
   /// Whether this device can be in a group call: only the main one can.
   func worksHere() async -> Bool
 
