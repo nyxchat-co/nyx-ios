@@ -75,6 +75,13 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
 
   public func rememberReturnLevel(_ level: PrivacyLevel) { left.withLock { $0.level = level } }
 
+  private let raises = OSAllocatedUnfairLock(initialState: [Bool]())
+
+  /// What `setRaisePending` was told, oldest first.
+  public var raisePendingCalls: [Bool] { raises.withLock { $0 } }
+
+  public func setRaisePending(_ pending: Bool) { raises.withLock { $0.append(pending) } }
+
   public var privacyLevel: PrivacyLevel { choice.value }
 
   public var isTorForAll: Bool { choice.value.torForAll }

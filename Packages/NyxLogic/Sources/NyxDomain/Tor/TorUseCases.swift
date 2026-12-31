@@ -220,6 +220,12 @@ public final class SetPrivacyLevelUseCase: Sendable {
   {
     let from = routes.privacyLevel
     if from == target { return .applied }
+    // Before a raise moves the level, the mediator is told to take no dismiss from here any more,
+    // and nothing of this phone posts one from now on
+    let isRaise = target > from
+    if isRaise { routes.setRaisePending(true) }
+    defer { if isRaise { routes.setRaisePending(false) } }
+    if isRaise { await push.withdrawRingDismiss() }
     let stored = await routes.setPrivacyLevel(target, leaving: leaving)
     // An unstored raise holds for this run of the app; any other unstored change left the level as
     // it was

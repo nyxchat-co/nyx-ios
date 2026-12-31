@@ -499,7 +499,7 @@ actor GroupRings {
     case .answer(let uuid) where uuid == awaited?.uuid:
       awaited?.answered = true
       await showWait(uuid, isWarned: false, atPin: false)
-    case .end(let uuid) where uuid == awaited?.uuid:
+    case .end(let uuid, _) where uuid == awaited?.uuid:
       if let callId = stopWaiting()?.callId {
         claim(callId)
         settle(callId)
@@ -507,7 +507,7 @@ actor GroupRings {
       await ports.waitIsOver(uuid)
     case .answer(let uuid) where uuid == ringing?.system:
       await handOver(asksSystem: false)
-    case .end(let uuid) where uuid == ringing?.system:
+    case .end(let uuid, _) where uuid == ringing?.system:
       // Over on the system already, a report of it that is still on its way included
       if reporting == uuid { reporting = nil }
       if let callId = stop()?.call.callId { settle(callId) }

@@ -57,6 +57,8 @@ public struct CallMachine: Sendable {
     let deadlineMs: Int64
     /// The person's Answer was given to it: it rang as Answer was tapped.
     var answered = false
+    /// Tells apart two wakes of the same id, or of none.
+    var serial = 0
   }
 
   private static let ringFactCapacity = 64
@@ -113,6 +115,10 @@ public struct CallMachine: Sendable {
   /// The pushes this ring answers for, until it ends or their call is known not to ring. A ring
   /// that holds no offer lasts to the latest deadline among them.
   private var wakes: [Wake] = []
+  /// The dismiss token of the wake that started the ring, while a Decline may still post it
+  /// (`keepDismissable`).
+  private var dismissable: (token: DismissToken, serial: Int)?
+  private var nextSerial = 1
   private var ringTimes: [String: [Int64]] = [:]
   /// The relay of our `renegotiate` that is still on its way.
   private var renegotiationToken: Int?
@@ -156,6 +162,9 @@ public struct CallMachine: Sendable {
     case .answerTapped: answerTapped(now, &effects)
     case .answerPending(let callID): answerPending(callID, now, &effects)
     case .decline: decline(busy: false, now, &effects)
+    case .declineTapped: declineTapped(now, &effects)
+    case .systemEnded: systemEnded(now, &effects)
+    case .ringDismissed(let callID): ringDismissed(callID, now, &effects)
     case .declineBusy: decline(busy: true, now, &effects)
     case .hangUp: hangUp(now, &effects)
     case .endAndAnswerWaiting(let callID): endAndAnswerWaiting(callID, now, &effects)
@@ -163,7 +172,8 @@ public struct CallMachine: Sendable {
     case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
     case .pinSucceeded: pinSucceeded(&effects)
     case .appInFront: appInFront(now, &effects)
-    case .ringWake(let deadline, let id): ringWake(deadline, id, now, &effects)
+    case .ringWake(let deadline, let id, let dismiss):
+      ringWake(deadline, id, dismiss, now, &effects)
     case .ringCancelled(let id): ringCancelled(id, now, &effects)
     case .ringTaken: ringTaken(now, &effects)
     case .ringRead(let id, let missed):
@@ -193,6 +203,7 @@ public struct CallMachine: Sendable {
     case .turnServersRejected: refreshFailed(&effects)
     }
     if state.phase == .ended { ringWaiting(now, &effects) }
+    keepDismissable(now)
     return effects
   }
 
@@ -393,6 +404,46 @@ public struct CallMachine: Sendable {
     }
   }
 
+  private mutating func declineTapped(_ now: Int64, _ fx: inout [CallEffect]) {
+    if let token = dismissable?.token {
+      dismissable = nil
+      fx.append(.dismissRing(token))
+    }
+    hangUp(now, &fx)
+  }
+
+  /// Nothing says the person ended it, so a ring tells its caller nothing.
+  private mutating func systemEnded(_ now: Int64, _ fx: inout [CallEffect]) {
+    switch state.phase {
+    case .ringing, .pendingUnlock, .unlocking, .fetching:
+      end(.missed, reason: nil, send: nil, now, &fx, notify: true)
+    default:
+      hangUp(now, &fx)
+    }
+  }
+
+  private mutating func ringDismissed(_ callID: String, _ now: Int64, _ fx: inout [CallEffect]) {
+    guard state.phase == .offered, state.callID == callID else { return }
+    end(.missed, reason: .timeout, send: .timeout, now, &fx)
+  }
+
+  /// Wipes the token once no Decline may post it: its wake is not behind a generic ring any more,
+  /// the person answered, or its caller gave up.
+  private mutating func keepDismissable(_ now: Int64) {
+    guard let kept = dismissable else { return }
+    if ringsGenerically, let wake = wakes.first(where: { $0.serial == kept.serial }),
+      !wake.answered, !hasGivenUp(wake.id, now)
+    {
+      return
+    }
+    dropDismissable()
+  }
+
+  private mutating func dropDismissable() {
+    dismissable?.token.wipe()
+    dismissable = nil
+  }
+
   private mutating func hangUp(_ now: Int64, _ fx: inout [CallEffect]) {
     switch state.phase {
     case .preparing:
@@ -439,9 +490,15 @@ public struct CallMachine: Sendable {
   // MARK: - System
 
   private mutating func ringWake(
-    _ deadlineMs: Int64, _ id: String?, _ now: Int64, _ fx: inout [CallEffect]
+    _ deadlineMs: Int64, _ id: String?, _ dismiss: DismissToken?, _ now: Int64,
+    _ fx: inout [CallEffect]
   ) {
-    let wake = Wake(id: id, atMs: now, deadlineMs: now + deadlineMs)
+    var wake = Wake(id: id, atMs: now, deadlineMs: now + deadlineMs)
+    wake.serial = nextSerial
+    nextSerial += 1
+    // Only the wake that starts a ring keeps its token
+    var starting = false
+    defer { if !starting { dismiss?.wipe() } }
     if holding != nil {
       releaseHold(now, &fx)
       wakes.append(wake)
@@ -468,6 +525,8 @@ public struct CallMachine: Sendable {
     }
     reset()
     wakes = [wake]
+    starting = true
+    if let dismiss { dismissable = (dismiss, wake.serial) }
     state.phase = .pendingUnlock
     state.direction = .incoming
     state.isNamed = false
@@ -543,6 +602,7 @@ public struct CallMachine: Sendable {
 
   /// The account is signed out or erased: what is known of its rings goes with it.
   public mutating func forgetRings() {
+    dropDismissable()
     ringFacts = []
     endedUnread = []
     forgetFiledOffer()
@@ -1592,6 +1652,7 @@ public struct CallMachine: Sendable {
   private mutating func reset() {
     state = CallState()
     wakes = []
+    dropDismissable()
     clearCallContext()
     held = nil
     waitingHeld = nil

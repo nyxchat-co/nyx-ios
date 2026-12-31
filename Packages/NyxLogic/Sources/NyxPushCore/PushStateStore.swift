@@ -240,6 +240,7 @@ private struct StoredPushState: Codable {
   var soleChat: String?
   var cancelledRings: [RingMark]?
   var finishedRings: [RingMark]?
+  var dismissHeld: Bool?
 
   enum CodingKeys: String, CodingKey {
     case token
@@ -257,6 +258,7 @@ private struct StoredPushState: Codable {
     case soleChat = "sole_chat"
     case cancelledRings = "cancelled_rings"
     case finishedRings = "finished_rings"
+    case dismissHeld = "dismiss_held"
   }
 
   init(_ state: PushState) {
@@ -275,6 +277,7 @@ private struct StoredPushState: Codable {
     soleChat = state.soleChat
     cancelledRings = state.cancelledRings
     finishedRings = state.finishedRings
+    dismissHeld = state.dismissHeld
   }
 
   /// With no record of it, a token that was registered may have one: under the current key, or with
@@ -309,7 +312,8 @@ private struct StoredPushState: Codable {
       quietUntilMs: quietUntil ?? 0,
       soleChat: soleChat,
       cancelledRings: cancelledRings ?? [],
-      finishedRings: finishedRings ?? []
+      finishedRings: finishedRings ?? [],
+      dismissHeld: dismissHeld ?? false
     )
   }
 }

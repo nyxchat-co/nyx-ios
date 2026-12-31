@@ -493,7 +493,7 @@ struct GroupCallScreenTests {
       let other = await rings.take("other")
       let taken = await rings.take("c")
       #expect(other == nil && taken == uuid)
-    case .decline: await rings.systemEvent(.end(uuid))
+    case .decline: await rings.systemEvent(.end(uuid, .person))
     }
     let joinsHere = pick == .answerOnTheSystem || pick == .joinInTheApp
     await waitUntil { !joinsHere || !facade.joins.isEmpty }

@@ -66,7 +66,7 @@ extension AppContainer {
           hangUp: { [unowned self] uuid in
             await callKitSystem.requestEnd(uuid: uuid)
             // The system tells it too, unless it has let go of the call already
-            await groupRings.systemEvent(.end(uuid))
+            await groupRings.systemEvent(.end(uuid, .system))
           },
           leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
           isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
@@ -301,7 +301,7 @@ extension AppContainer {
         await controller.setOtherSystemEvents { [unowned self] event in
           await groupRings.systemEvent(event)
           switch event {
-          case .end(let uuid):
+          case .end(let uuid, _):
             await answer.systemEnded(uuid)
             // The end goes out to the group, and the events of the next call do not wait for it
             Task { await manager.systemEnded(uuid) }

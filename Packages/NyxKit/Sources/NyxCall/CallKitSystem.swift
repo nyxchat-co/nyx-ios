@@ -28,6 +28,12 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   /// voice call that says "Nyx".
   public static let lockedRingOpensApp = true
   private let openingRingName: @Sendable () -> String
+  private let watchMayBePaired: @Sendable () -> Bool
+  private let outputs: @Sendable () -> [AVAudioSession.Port]
+  private let nowMs: @Sendable () -> Int64
+  /// When each incoming call was reported, and whether another call was on then.
+  private let reported = OSAllocatedUnfairLock(
+    initialState: [UUID: (atMs: Int64, otherCallOn: Bool)]())
 
   public static func configuration() -> CXProviderConfiguration {
     let configuration = CXProviderConfiguration()
@@ -42,9 +48,19 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
   public init(
     provider: CXProvider = CXProvider(configuration: configuration()),
     controller: CXCallController = CXCallController(),
-    openingRingName: @escaping @Sendable () -> String = { "Nyx" }
+    openingRingName: @escaping @Sendable () -> String = { "Nyx" },
+    watchMayBePaired: @escaping @Sendable () -> Bool,
+    outputs: @escaping @Sendable () -> [AVAudioSession.Port] = {
+      AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+    },
+    nowMs: @escaping @Sendable () -> Int64 = {
+      Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000)
+    }
   ) {
     self.openingRingName = openingRingName
+    self.watchMayBePaired = watchMayBePaired
+    self.outputs = outputs
+    self.nowMs = nowMs
     self.provider = provider
     self.controller = controller
     (events, sink) = AsyncStream.makeStream(of: CallSystemEvent.self)
@@ -103,7 +119,28 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     configureAudioSession()
   }
 
+  private func isAnotherCallOn(than uuid: UUID) -> Bool {
+    controller.callObserver.calls.contains { $0.uuid != uuid && !$0.hasEnded }
+  }
+
+  private func noteReported(_ uuid: UUID) {
+    let entry = (atMs: nowMs(), otherCallOn: isAnotherCallOn(than: uuid))
+    // A UUID reported twice keeps its first ring
+    reported.withLock { $0[uuid] = $0[uuid] ?? entry }
+  }
+
+  /// Who ended the call `uuid`, as far as this phone can tell.
+  private func endSource(of uuid: UUID) -> CallSystemEndSource {
+    let ring = reported.withLock { $0.removeValue(forKey: uuid) }
+    return CallEndFacts(
+      otherCallOn: ring?.otherCallOn == true || isAnotherCallOn(than: uuid),
+      ringAgeMs: ring.map { nowMs() - $0.atMs }, outputs: outputs(),
+      watchMayBePaired: watchMayBePaired()
+    ).source
+  }
+
   private func reportIncoming(uuid: UUID, update: CXCallUpdate) async throws {
+    noteReported(uuid)
     do {
       try await provider.reportNewIncomingCall(with: uuid, update: update)
     } catch let error as CXErrorCodeIncomingCallError {
@@ -175,6 +212,7 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
 
   public func reportEnded(uuid: UUID, reason: CallSystemEndReason) async {
     outgoing.withLock { _ = $0.remove(uuid) }
+    reported.withLock { _ = $0.removeValue(forKey: uuid) }
     forgetLoudspeaker(uuid)
     let cx: CXCallEndedReason =
       switch reason {
@@ -216,6 +254,7 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
     uuid: UUID, opensApp: Bool, completion: @escaping @Sendable (Bool) -> Void
   ) {
     let update = opensApp ? openingUpdate : Self.update(hasVideo: false)
+    noteReported(uuid)
     provider.reportNewIncomingCall(with: uuid, update: update) { error in completion(error == nil) }
   }
 
@@ -223,6 +262,7 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
 
   public func providerDidReset(_ provider: CXProvider) {
     outgoing.withLock { $0.removeAll() }
+    reported.withLock { $0.removeAll() }
     loudspeaker.withLock { $0.removeAll() }
     CallAudioSession.choose(loudspeaker: false)
     audioActive.withLock { $0 = false }
@@ -244,9 +284,10 @@ public final class CallKitSystem: NSObject, CallSystem, CXProviderDelegate, @unc
 
   public func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     let uuid = action.callUUID
+    let source = endSource(of: uuid)
     outgoing.withLock { _ = $0.remove(uuid) }
     forgetLoudspeaker(uuid)
-    sink.yield(.end(uuid))
+    sink.yield(.end(uuid, source))
     action.fulfill()
   }
 

@@ -21,6 +21,11 @@ public protocol PushRegistrationRepository: Sendable {
   /// - Throws: when what is owed could not be recorded.
   func pushAllowanceChanged(to allowed: Bool) async throws
 
+  /// Before the privacy level is raised: takes `dismiss: true` off the registration, waiting at most
+  /// 3 s for the mediator's answer, with no wait on a connection that lists no push. What could not
+  /// be told stays owed to the next sync. Never throws, and the raise goes on either way.
+  func withdrawRingDismiss() async
+
   /// Yields once each time push comes back after a level without it, to every stream of it taken by
   /// then; nothing is replayed. The re-advertise pass of an authenticated connection iterates it,
   /// so the wake types the level took away come back without waiting for the next connection

@@ -160,7 +160,10 @@ extension AppContainer {
   /// would erase once more, and a launch on a locked phone, whose Keychain refuses that, would not
   /// start.
   var wipedLeftovers: [URL] {
-    ["notifications", "diag", FilePushAllowedMirror.fileName].map {
+    [
+      "notifications", "diag", FilePushAllowedMirror.fileName,
+      FilePushAllowedMirror.directFileName,
+    ].map {
       platform.applicationSupportDirectory.appending(path: $0)
     } + [platform.pushStateStore.installMarkerURL]
   }
