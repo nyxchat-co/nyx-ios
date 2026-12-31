@@ -322,7 +322,7 @@ public final class DidRebindRepositoryImpl: DidRebindRepository {
   {
     let collision = try await conversationStore.findAnyConversationCandidates(did)
       .filter { !KotlinText.equals($0.id, conversationId) }
-      .contains { ConversationMapper.hasParticipant($0, did) }
+      .contains { ConversationMapper.claimsDid($0, did) }
     if collision { return true }
     guard let row = try await groupMemberStore.findMemberByGroupDid(did) else { return false }
     return !(sameMember && row.groupId == conversationId && row.leftAt == nil)

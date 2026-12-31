@@ -155,6 +155,23 @@ struct DidRebindRepositoryImplTests {
     #expect(contact.formerUntil == 1_700_000_000_000)
   }
 
+  @Test("a contact cannot move to a DID another contact moved away from")
+  func refusesAFormerDidOfAnotherChat() async throws {
+    try await givenDirectChat()
+    var other = participant("did:peer:2.EzBranko", "Branko", isCurrentUser: false)
+    other.formerDid = Self.newDid
+    try await storage.insert(
+      conversationRecord(
+        id: "direct-2",
+        participants: [participant("did:peer:2.EzOurOther", "", isCurrentUser: true), other]))
+
+    try await repository.applyDidRebind(
+      messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+
+    #expect(rebindCalls().isEmpty)
+    #expect(try await peerDid() == Self.oldDid)
+  }
+
   private func rebindCalls() -> [FakeNaviaRepository.Call] {
     navia.calls.filter { if case .rebindRatchetPeer = $0 { true } else { false } }
   }
