@@ -135,6 +135,7 @@ extension AppContainer {
         database: session().database, navia: naviaManager, argon2: argon2Kdf,
         fileStore: attachmentFileStore, preferences: securePreferences,
         themeMode: themeModeStore, privacyLevel: mediatorRouteStore,
+        raisingLevel: { [unowned self] in await setPrivacyLevel.raising($0) },
         userRepository: userRepository, onboarding: onboardingRepository,
         deviceEpoch: deviceEpochRepository, history: restoredHistory,
         stagingRoot: platform.applicationSupportDirectory.appending(

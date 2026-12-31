@@ -18,6 +18,81 @@ struct SubscriptionStatusTests {
       lastBought: lastBought)
   }
 
+  /// What a phone holds in a month whose activations are used up.
+  struct UsedUp: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var monthUsedUp = true
+    var lapsed = false
+    var plan: SubscriptionPlan?
+    var tokens = 0
+    var hadBatch = false
+    var isLinked = false
+    var hasActivation = true
+    var autoRenews: Bool?
+    var storeEnds: String?
+    var codeEnds: String?
+    let tier: SubscriptionTier
+    let isTold: Bool
+  }
+
+  @Test(
+    "a month whose activations are used up says when they work again, and ends nothing",
+    arguments: [
+      UsedUp(testDescription: "a code on a new install", tier: .free, isTold: true),
+      UsedUp(testDescription: "a code, an old batch", hadBatch: true, tier: .free, isTold: true),
+      UsedUp(testDescription: "a store plan", plan: .yearly, tier: .active, isTold: true),
+      UsedUp(testDescription: "lapsed", lapsed: true, tier: .ended, isTold: false),
+      UsedUp(testDescription: "tokens left", tokens: 3, tier: .active, isTold: false),
+      UsedUp(testDescription: "a linked device", isLinked: true, tier: .free, isTold: false),
+      UsedUp(
+        testDescription: "not used up", monthUsedUp: false, hadBatch: true, tier: .ended,
+        isTold: false),
+      UsedUp(
+        testDescription: "no credential left", hadBatch: true, hasActivation: false,
+        tier: .ended, isTold: false),
+      UsedUp(
+        testDescription: "a plan that ends this month", plan: .yearly, hasActivation: false,
+        autoRenews: false, storeEnds: "2026-12-28", tier: .active, isTold: false),
+      UsedUp(
+        testDescription: "a plan that ends on the first", plan: .yearly, hasActivation: false,
+        autoRenews: false, storeEnds: "2027-01-01", tier: .active, isTold: false),
+      UsedUp(
+        testDescription: "cancelled, paid into next year", plan: .yearly, hasActivation: false,
+        autoRenews: false, storeEnds: "2027-05-01", tier: .active, isTold: true),
+      UsedUp(
+        testDescription: "a code paid to the first", codeEnds: "2027-01-01", tier: .free,
+        isTold: false),
+      UsedUp(testDescription: "paid past it", codeEnds: "2027-01-02", tier: .free, isTold: true),
+      UsedUp(testDescription: "an old day", codeEnds: "2026-12-01", tier: .free, isTold: true),
+    ])
+  func usedUp(_ row: UsedUp) {
+    let status = SubscriptionStatus.resolve(
+      enforced: true, lapsed: row.lapsed, plan: row.plan, hasActivation: row.hasActivation,
+      hadBatch: row.hadBatch, autoRenews: row.autoRenews, tokensLeft: row.tokens, canBuy: true,
+      isLinked: row.isLinked, storeExpiresAt: row.storeEnds.map { day($0) },
+      paidThrough: row.codeEnds.map { day($0) }, monthUsedUp: row.monthUsedUp,
+      now: Date(timeIntervalSince1970: 1_797_336_000))
+
+    #expect(status.tier == row.tier)
+    #expect(status.monthUsedUpUntil == (row.isTold ? day("2027-01-01") : nil))
+  }
+
+  @Test(
+    "a send refused for want of a token opens the paywall when gated or used up",
+    arguments: [
+      (SubscriptionStatus(enforced: true, tier: .free), true),
+      (SubscriptionStatus(enforced: true, tier: .active, plan: .yearly), false),
+      (
+        SubscriptionStatus(
+          enforced: true, tier: .active, plan: .yearly,
+          monthUsedUpUntil: Date(timeIntervalSince1970: 1_798_761_600)), true
+      ),
+      (SubscriptionStatus(enforced: false, tier: .free), false),
+    ])
+  func answersRefusal(status: SubscriptionStatus, opens: Bool) {
+    #expect(status.answersRefusal == opens)
+  }
+
   @Test(
     "the tier follows what is paid for",
     arguments: [

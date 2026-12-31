@@ -21,6 +21,11 @@ struct SubscriptionSection: View {
           .settingsTextStyle(NyxTypography.bodyMedium)
           .foregroundStyle(theme.colorScheme.onBackground)
       }
+      if let usedUp = SubscriptionCopy.monthUsedUp(status, locale: locale) {
+        Text(usedUp)
+          .settingsTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colorScheme.onBackground)
+      }
       SettingsSection(title: L10n.string(.subscriptionSection)) {
         ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
           if index > 0 { SettingsSectionDivider() }

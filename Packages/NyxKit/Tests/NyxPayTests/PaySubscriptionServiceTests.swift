@@ -192,6 +192,37 @@ struct PaySubscriptionServiceTests {
     #expect(await service.restore() == expected)
   }
 
+  @Test("a month the issuer signs no more of is told until a batch comes")
+  func monthUsedUp() async {
+    let route = ScriptedRoute([.respond(409, #"{"error":"already_issued"}"#), Self.issued])
+    let (service, engine) = service(route: route)
+    billing.state.withLock { $0.entitlement = StoreEntitlement(plan: .yearly, autoRenews: true) }
+
+    await engine.sessionOpened()
+    #expect(await service.status().monthUsedUpUntil == Date(timeIntervalSince1970: 1_798_761_600))
+
+    await engine.resume()
+    #expect(await service.status().monthUsedUpUntil == nil)
+  }
+
+  @Test("a typed code answered already_issued tells the open screens")
+  func usedUpCodeSignals() async {
+    let route = ScriptedRoute([.respond(409, #"{"error":"already_issued"}"#)])
+    let (service, _) = service(route: route)
+    var changes = service.changes().makeAsyncIterator()
+    let told = OSAllocatedUnfairLock(initialState: false)
+    let reader = Task {
+      _ = await changes.next()
+      told.withLock { $0 = true }
+    }
+
+    #expect(await service.redeem(code: "FAM-1", kind: .family) == .alreadyIssued)
+
+    for _ in 0..<1000 where !told.withLock({ $0 }) { await Task.yield() }
+    #expect(told.withLock { $0 })
+    reader.cancel()
+  }
+
   @Test("payment counts as enforced until a session says otherwise")
   func enforcedFlag() async {
     let (service, engine) = service(route: ScriptedRoute([]), enforce: true)

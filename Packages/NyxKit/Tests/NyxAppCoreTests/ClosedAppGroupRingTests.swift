@@ -40,10 +40,7 @@ struct ClosedAppGroupRingTests {
     try await anEarlierProcess()
     let harness = try ContainerHarness()
     let container = harness.container
-    // The Keychain of an unsigned test host refuses every item, and a join mark that cannot be read
-    // holds the connection, so the preferences are over a store of memory
-    let keychain = MemoryKeychain()
-    _ = container.singles.value("securePreferences") { SecurePreferences(keychain: keychain) }
+    keepPreferencesInMemory(of: container)
     mediator.serve(container)
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
@@ -122,6 +119,7 @@ struct ClosedAppGroupRingTests {
     try await anEarlierProcess()
     let harness = try ContainerHarness()
     let container = harness.container
+    keepPreferencesInMemory(of: container)
     mediator.serve(container)
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
@@ -452,6 +450,13 @@ struct ClosedAppGroupRingTests {
           leavesTor: { false }, isAppActive: { true },
           showConfirmNeeded: { _ in }, nowMs: { 0 }))
     }
+  }
+
+  /// The Keychain of an unsigned test host refuses every item, and a join mark that cannot be read
+  /// holds the session's work, so what waits for that work to end needs preferences it can read.
+  private func keepPreferencesInMemory(of container: AppContainer) {
+    let keychain = MemoryKeychain()
+    _ = container.singles.value("securePreferences") { SecurePreferences(keychain: keychain) }
   }
 
   /// The app comes to the front and the PIN is entered.

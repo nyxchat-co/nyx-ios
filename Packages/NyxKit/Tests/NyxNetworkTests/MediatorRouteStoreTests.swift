@@ -374,6 +374,69 @@ struct MediatorRouteStorePushTests {
     func save(_ allowed: Bool) { saved.withLock { $0 = allowed } }
   }
 
+  @Test("Standard is known only once it was read and chosen")
+  func knownDirect() {
+    #expect(!MediatorRouteStore(preferences: Self.locked(), pushMirror: Mirror(true)).knownDirect)
+
+    // Nothing chosen yet is read as Maximum, and a locked Keychain says nothing of Standard
+    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences())
+    #expect(!store.knownDirect)
+    #expect(store.chooseInitialLevel(.standard))
+    #expect(store.knownDirect)
+
+    for level in [PrivacyLevel.tor, .maximum] {
+      #expect(store.setLevel(level))
+      #expect(!store.knownDirect, "\(level)")
+      #expect(store.setLevel(.standard))
+      #expect(store.knownDirect, "\(level)")
+    }
+
+    store.reset()
+    #expect(!store.knownDirect)
+  }
+
+  @Test("a raise that is under way is not Standard any more, and one not stored leaves Standard")
+  func raisePending() async {
+    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences())
+    #expect(store.chooseInitialLevel(.standard))
+    let sent = OSAllocatedUnfairLock(initialState: 0)
+
+    store.setRaisePending(true)
+    #expect(!store.knownDirect)
+    await store.whileDirect { sent.withLock { $0 += 1 } }
+    #expect(sent.withLock { $0 } == 0)
+
+    store.setRaisePending(false)
+    #expect(store.knownDirect)
+    await store.whileDirect { sent.withLock { $0 += 1 } }
+    #expect(sent.withLock { $0 } == 1)
+  }
+
+  @Test("a raise that starts cancels a request that only Standard allows")
+  func raiseCancelsDirect() async {
+    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences())
+    #expect(store.chooseInitialLevel(.standard))
+    let (started, start) = AsyncStream.makeStream(of: Void.self)
+    let (release, releasing) = AsyncStream.makeStream(of: Void.self)
+    let cancelled = OSAllocatedUnfairLock(initialState: false)
+    let send = Task {
+      await store.whileDirect {
+        start.yield()
+        // Ends with the cancel, or with the release below where none came
+        for await _ in release { break }
+        cancelled.withLock { $0 = Task.isCancelled }
+      }
+    }
+    var starts = started.makeAsyncIterator()
+    await starts.next()
+
+    store.setRaisePending(true)
+    releasing.finish()
+    await send.value
+
+    #expect(cancelled.withLock { $0 })
+  }
+
   private static func locked() -> FlakyAutoDownloadPreferences {
     let preferences = FlakyAutoDownloadPreferences()
     preferences.unreadable(MediatorRouteStore.keyPrivacyLevel)
