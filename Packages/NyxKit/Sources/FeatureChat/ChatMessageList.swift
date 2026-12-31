@@ -127,6 +127,10 @@ struct ChatMessageList: View {
   var selection: MessageSelectionViewModel?
   /// The calls with this contact, drawn among the messages by their start time.
   var calls: [CallLogEntry] = []
+  /// A group's calls, drawn the same way, the one of them that is on and a tap on its row.
+  var groupCalls: [GroupCall] = []
+  var liveCallID: String?
+  var onJoinCall: (String) -> Void = { _ in }
   /// The local ids of the pinned messages, and a tap on the line that tells of a pin, with the
   /// id of the message it names.
   var pinnedIds: Set<String> = []
@@ -168,7 +172,8 @@ struct ChatMessageList: View {
       isWhistle: state.isWhistle, olderQuoted: state.olderQuoted,
       showsEncryptionNotice: state.showsEncryptionNotice, unreadAnchor: state.unreadAnchor,
       mentionableDids: state.mentionableDids,
-      hidingExpiredAt: nowMillis, calls: calls)
+      hidingExpiredAt: nowMillis, calls: calls, groupCalls: groupCalls, liveCallID: liveCallID,
+      hasOlderMessages: state.hasOlderMessages)
     let scrollTargetId = state.scrollToMessageId
     let scrollTicket = state.scrollJumpTicket
     let targetIndex = ChatListScrolling.targetIndex(rows, messageId: scrollTargetId)
@@ -336,7 +341,7 @@ struct ChatMessageList: View {
       DateSeparator(date: date.date)
 
     case .call(let call):
-      CallRowView(row: call, time: formatMessageTime(call.timestamp))
+      CallRowView(row: call, time: formatMessageTime(call.timestamp)) { onJoinCall(call.id) }
 
     case .system(let system):
       if let line = system.line {

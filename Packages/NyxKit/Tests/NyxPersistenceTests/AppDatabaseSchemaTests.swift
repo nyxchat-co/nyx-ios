@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import NyxDomain
@@ -138,10 +139,12 @@ struct AppDatabaseSchemaTests {
     let current = AppDatabaseSchema.version
     // The second rebuilds a table that messages refer to, as a changed column needs
     let migrations = [
-      AppDatabaseSchema.Migration(from: current - 2, to: current - 1) { db in
+      AppDatabaseSchema.Migration(from: current - 2, to: current - 1, rebuilds: []) { db in
         try db.execute(sql: "UPDATE conversations SET display_name = 'migrated'")
       },
-      AppDatabaseSchema.Migration(from: current - 1, to: current) { db in
+      AppDatabaseSchema.Migration(
+        from: current - 1, to: current, rebuilds: ["conversations", "messages"]
+      ) { db in
         let sql = try #require(
           try String.fetchOne(
             db, sql: "SELECT sql FROM sqlite_master WHERE name = 'conversations'"))
@@ -182,7 +185,7 @@ struct AppDatabaseSchemaTests {
         try AppDatabaseSchema.apply(
           to: $0,
           migrations: [
-            .init(from: older, to: older + 1) { db in
+            .init(from: older, to: older + 1, rebuilds: []) { db in
               try db.execute(sql: "DELETE FROM conversations")
               throw TestFailure("step")
             }
@@ -206,6 +209,130 @@ struct AppDatabaseSchemaTests {
     }
 
     #expect(try contents(of: directory.databaseURL) == before)
+  }
+
+  /// `group_calls` as 1.0.2 shipped it, the only table changed since.
+  private static let shippedGroupCalls = """
+    CREATE TABLE IF NOT EXISTS `group_calls` (`call_id` TEXT NOT NULL, `group_id` TEXT NOT NULL, \
+    `starter_did` TEXT NOT NULL, `secret` TEXT, `video` INTEGER NOT NULL, `started_at` INTEGER NOT \
+    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, PRIMARY KEY(`call_id`), FOREIGN \
+    KEY(`group_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+    """
+
+  @Test("a 1.0.2 database keeps its group calls, and none of them reads as missed")
+  func shippedDatabaseLearnsTheJoin() async throws {
+    let directory = try TestDirectory()
+    try plantShipped(in: directory)
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    #expect(try await database.read { db in try userVersion(db) } == AppDatabaseSchema.version)
+    let rows = try await database.read { db in
+      try Row.fetchAll(db, sql: "SELECT * FROM group_calls ORDER BY started_at")
+        .map { row -> String in
+          [
+            row["call_id"] as String, String(row["video"] as Int),
+            String(row["ended_at"] as Int64? ?? 0), String(row["own"] as Int),
+            (row["joined_at"] as Int64?).map(String.init) ?? "NULL",
+          ].joined(separator: " ")
+        }
+    }
+    let notKept = String(GroupCall.joinNotKept)
+    #expect(
+      rows == [
+        "ours 0 3000 1 \(notKept)", "theirs 1 5000 0 \(notKept)", "on 0 0 0 \(notKept)",
+      ])
+  }
+
+  /// A file as 1.0.2 left it, with a group and three calls of it.
+  private func plantShipped(in directory: TestDirectory) throws {
+    let shipped = [
+      AppDatabaseSchema.statements, AppDatabaseSchema.callStatements,
+      AppDatabaseSchema.payStatements, AppDatabaseSchema.mailboxStatements,
+      AppDatabaseSchema.deviceStatements, AppDatabaseSchema.diagStatements,
+    ].flatMap { $0 }.map {
+      $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
+    }
+    // Byte for byte what a build at 41 ran
+    let digest = SHA256.hash(data: Data(shipped.joined(separator: "\n").utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    #expect(digest == SchemaParityTests.statementDigests[41])
+
+    try plant(
+      Planted(
+        name: "a 1.0.2 file", version: 41,
+        sql: shipped + [
+          """
+          INSERT INTO conversations (id, display_name, participants, unread_count, is_pinned, \
+          timestamp, type, status) VALUES ('g1', 'g1', '[]', 0, 0, 1000, 'GROUP', 'ACTIVE')
+          """,
+          """
+          INSERT INTO group_calls VALUES \
+          ('ours', 'g1', 'did:me', NULL, 0, 2000, 3000, 1), \
+          ('theirs', 'g1', 'did:a', NULL, 1, 4000, 5000, 0), \
+          ('on', 'g1', 'did:a', 'secret', 0, 6000, NULL, 0)
+          """,
+        ]), in: directory)
+  }
+
+  @Test(
+    "a 1.0.2 database with a damaged page still opens, and the rest reads",
+    arguments: ["messages", "group_calls"])
+  func shippedDatabaseWithADamagedPageOpens(table: String) async throws {
+    let directory = try TestDirectory()
+    try plantShipped(in: directory)
+    let page = try withFile(of: directory) { queue in
+      try queue.write { db in
+        for i in 0..<40 { try insertMessage(db, id: "message-\(i)", conversationId: "g1") }
+        return try #require(
+          try Int.fetchOne(
+            db, sql: "SELECT rootpage FROM sqlite_master WHERE name = ?", arguments: [table]))
+      }
+    }
+    let file = try FileHandle(forWritingTo: directory.databaseURL)
+    try file.seek(toOffset: UInt64((page - 1) * 4_096 + 2_000))
+    try file.write(contentsOf: Data(repeating: 0xA5, count: 64))
+    try file.close()
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    #expect(try await database.read { db in try userVersion(db) } == AppDatabaseSchema.version)
+    #expect(try await database.read { db in try count(db, "conversations") } == 1)
+    // The page that was overwritten is the table's
+    await #expect(throws: ChatsDamagedError()) {
+      try await database.read { db in
+        try Row.fetchAll(db, sql: "SELECT * FROM \(table.quotedDatabaseIdentifier)").count
+      }
+    }
+  }
+
+  @Test("a step that leaves a table it names referring to nothing is rolled back")
+  func rebuiltTablesAreChecked() async throws {
+    let directory = try TestDirectory()
+    let older = AppDatabaseSchema.version - 1
+    let first = try openDatabase(in: directory)
+    try await first.write { db in
+      try insertConversation(db, id: "conversation-1")
+      try insertMessage(db, id: "message-1", conversationId: "conversation-1")
+      try db.execute(sql: "PRAGMA user_version = \(older)")
+    }
+    try first.close()
+
+    #expect(throws: DatabaseError.self) {
+      try openDatabase(in: directory) {
+        try AppDatabaseSchema.apply(
+          to: $0,
+          migrations: [
+            .init(from: older, to: older + 1, rebuilds: ["messages"]) { db in
+              try db.execute(sql: "DELETE FROM conversations")
+            }
+          ])
+      }
+    }
+
+    #expect(try storedVersion(in: directory) == older)
   }
 
   /// The indices of `table` that Room's schema declares, which a connection reads through its own
