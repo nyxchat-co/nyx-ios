@@ -114,7 +114,7 @@ public final class SubscriptionViewModel: BaseViewModel {
         return
       }
       apply(status: status, offers: offers)
-      if !state.isDone && offers.isEmpty && !status.isLinked {
+      if !state.isDone && offers.isEmpty && !status.isLinked && !sellsNone(status) {
         state.notice = .unavailable
         askForOffersAgain()
       }
@@ -281,7 +281,7 @@ public final class SubscriptionViewModel: BaseViewModel {
         guard let (status, offers) = loaded else { continue }
         self.apply(status: status, offers: offers)
         if self.state.isDone { return }
-        if status.isLinked {
+        if status.isLinked || self.sellsNone(status) {
           self.state.notice = nil
           return
         }
@@ -311,15 +311,23 @@ public final class SubscriptionViewModel: BaseViewModel {
   private func apply(status: SubscriptionStatus, offers: [SubscriptionOffer]) {
     state.status = status
     let isChange = reason == .change
-    let holds = status.tier == .active && !status.canSubscribe
+    // A used up month keeps the paywall open, as only it says why a call or a chat is refused
+    let holds =
+      status.tier == .active && !status.canSubscribe && status.monthUsedUpUntil == nil
     // The setup step and the arrival offer exist for a person with nothing; once something is
     // held, or the account ended, they have nothing to say
     let nothingToOffer = (reason == .setup || reason == .arrival) && !status.wantsOffer
     if isChange ? !status.canChangePlan : (holds || nothingToOffer) { state.isDone = true }
     let offers = isChange ? offers.filter { $0.plan != status.plan } : offers
-    state.offers = offers
     if !offers.isEmpty && state.notice == .unavailable { state.notice = nil }
+    state.offers = sellsNone(status) ? [] : offers
     // The yearly plan, the first of the list, is the one the screen starts on
-    if state.selectedOffer == nil { state.selectedOfferId = offers.first?.id }
+    if state.selectedOffer == nil { state.selectedOfferId = state.offers.first?.id }
+  }
+
+  /// A store plan whose month is used up: the issuer knows every plan of the group as the same
+  /// credential, so buying another would give no batch. Changing the plan stays offered.
+  private func sellsNone(_ status: SubscriptionStatus) -> Bool {
+    reason != .change && status.monthUsedUpUntil != nil && !status.canSubscribe
   }
 }

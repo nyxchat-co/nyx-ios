@@ -138,7 +138,7 @@ struct MainTabView: View {
       guard shell.isSessionOpen else { return }
       var shown = false
       for await reason in shell.container.paywallRequests.requests() {
-        guard !shown, await shell.container.subscription.status().isGated else { continue }
+        guard !shown, await shell.container.subscription.status().answersRefusal else { continue }
         shown = true
         shell.container.openPaywall(reason)
       }
