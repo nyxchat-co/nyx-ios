@@ -74,17 +74,24 @@ public actor RootRequests {
     self.ops = ops
   }
 
-  /// Whether neither device may act on `op` now. A level that cannot be read is Maximum.
-  private func isMainOnly(_ op: String) -> Bool {
-    anonymity.isOn && Self.mainOnlyAtMaximum.contains(op)
+  /// On a linked device: whether the main device has said it runs at Maximum, where it keeps `op`
+  /// to itself. Its level decides, not ours, which never comes down. Until it has said, it is asked
+  /// and decides. A level that cannot be read is Maximum.
+  private func mainKeeps(_ op: String) async -> Bool {
+    guard Self.mainOnlyAtMaximum.contains(op) else { return false }
+    do {
+      return try await store.mainLevel() == PrivacyLevel.allCases.firstIndex(of: .maximum)
+    } catch {
+      return true
+    }
   }
 
   /// Asks the main device to run `op` with `args`, and waits up to `timeout` for its answer. What
-  /// the main device keeps to itself at Maximum is answered here, and nothing is sent.
+  /// the main device keeps to itself at its Maximum is answered here, and nothing is sent.
   public func ask(
     _ op: String, args: JSONObject = JSONObject(), timeout: Duration = RootRequests.timeout
   ) async -> Reply {
-    if isMainOnly(op) { return .failed(Self.errorMainOnly) }
+    if await mainKeeps(op) { return .failed(Self.errorMainOnly) }
     guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
       return .noMainDevice
     }
@@ -100,7 +107,7 @@ public actor RootRequests {
   public func askOnce(
     _ op: String, args: JSONObject, timeout: Duration = RootRequests.timeout
   ) async -> Reply {
-    if isMainOnly(op) { return .failed(Self.errorMainOnly) }
+    if await mainKeeps(op) { return .failed(Self.errorMainOnly) }
     guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
       return .noMainDevice
     }
@@ -190,8 +197,11 @@ public actor RootRequests {
   }
 
   private func run(_ ask: Ask) async -> Answer {
-    // A linked device that does not know the rule, or a level raised while its ask was under way
-    if isMainOnly(ask.op) { return failed(ask.id, Self.errorMainOnly) }
+    // Our own level, on the main device: a linked device may not know it, or not the rule, and a
+    // level that cannot be read is Maximum
+    if anonymity.isOn, Self.mainOnlyAtMaximum.contains(ask.op) {
+      return failed(ask.id, Self.errorMainOnly)
+    }
     switch ask.op {
     case Ask.showCode:
       guard let code = await ops.showCode() else { return failed(ask.id, Self.errorFailed) }

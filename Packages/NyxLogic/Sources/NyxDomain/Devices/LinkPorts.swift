@@ -183,7 +183,8 @@ public protocol ContactRowSource: Sendable {
   func contactRow(of conversationId: String) async -> ContactRow?
 
   /// Files each chat of `rows` this device does not hold yet; a chat it holds, or whose rows are
-  /// not the shape of its kind, is left as it is. The ids of the chats it filed.
+  /// not the shape of its kind, is left as it is. The invites that wait here to a group of `rows`
+  /// that we are a member of are answered. The ids of the chats it filed.
   func file(_ rows: [ContactRow]) async -> [String]
 }
 

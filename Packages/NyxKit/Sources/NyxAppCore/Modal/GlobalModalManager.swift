@@ -654,16 +654,14 @@ public final class GlobalModalManager: BaseViewModel {
     let next = invites.first {
       !KotlinText.isBlank($0.id) && !handledInvites.contains(HandledInvite($0))
     }
-    guard let next else {
-      // Nothing left to act on: close a sheet whose invite is gone.
-      if groupInviteModalState.isVisible,
-        !invites.contains(where: { $0.id == groupInviteModalState.inviteId })
-      {
-        hideGroupInviteModal()
-      }
-      return
+    // The sheet's invite was answered elsewhere, or is gone: it closes, and the next one shows. A
+    // join of its own that runs ends it by itself, unless there is nothing left to show.
+    if groupInviteModalState.isVisible, next == nil || !groupInviteModalState.isLoading,
+      !invites.contains(where: { $0.id == groupInviteModalState.inviteId })
+    {
+      hideGroupInviteModal()
     }
-    if !groupInviteModalState.isVisible {
+    if let next, !groupInviteModalState.isVisible {
       showGroupInviteModal(next)
     }
   }

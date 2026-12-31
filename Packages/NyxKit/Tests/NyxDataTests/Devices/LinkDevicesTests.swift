@@ -349,26 +349,39 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 1 && wire.sent[0].envelope.contains("main-only"))
   }
 
-  @Test("at Maximum a linked device queues no ask for what only the main device does")
-  func linkedSendsNoAskAtMaximum() async throws {
+  @Test(
+    "a linked device asks by the level its main device last said, whatever its own is",
+    arguments: [false, true])
+  func linkedAsksByTheMainLevel(ownAtMaximum: Bool) async throws {
     try await store.putOwnDevice(
       OwnDeviceRecord(
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
         linkPeerDid: "p"))
-    let requests = requests(anonymity: true)
+    let requests = requests(anonymity: ownAtMaximum)
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
 
+    // Not said yet: asked, and the main device decides
+    #expect(await requests.ask(Ask.showCode, timeout: .milliseconds(50)) == .timedOut)
+    #expect(wire.sent.count == 1)
+
+    try await store.noteMainLevel(maximum, rev: 1)
     for op in Self.mainOnlyOps {
       #expect(await requests.ask(op, timeout: .milliseconds(50)) == .failed("main-only"))
       #expect(
         await requests.askOnce(op, args: JSONObject(), timeout: .milliseconds(50))
           == .failed("main-only"))
     }
-    #expect(wire.sent.isEmpty)
+    #expect(wire.sent.count == 1)
     #expect(try await SyncStore(database: storage.database).pending(deviceId: "main").isEmpty)
 
     // What makes no DID at the main device still goes
     _ = await requests.ask(Ask.history, timeout: .milliseconds(50))
-    #expect(wire.sent.count == 1)
+    #expect(wire.sent.count == 2)
+
+    // The main device has left Maximum
+    try await store.noteMainLevel(0, rev: 2)
+    #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .timedOut)
+    #expect(wire.sent.count == 3)
   }
 
   @Test("the main device answers an ask from a linked device with its own use case")

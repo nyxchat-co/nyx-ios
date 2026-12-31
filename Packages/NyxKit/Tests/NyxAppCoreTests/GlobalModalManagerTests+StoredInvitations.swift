@@ -4,6 +4,7 @@ import NyxDomain
 import NyxFoundation
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxAppCore
 
@@ -209,6 +210,34 @@ extension GlobalModalManagerTests {
       })
     #expect(navigation.navigatedRoutes == ["chat/\(Self.groupId)"])
     #expect(!pending.groupInviteModalState.isVisible)
+  }
+
+  @Test("an open invite sheet leaves its invite once it is answered elsewhere")
+  func inviteSheetFollowsItsInvite() async {
+    // Each watch gets a stream of its own; the list is fed to the one open now
+    let watch = OSAllocatedUnfairLock<
+      AsyncThrowingStream<[IncomingGroupInvite], any Error>.Continuation?
+    >(initialState: nil)
+    groups.stub {
+      $0.getPendingIncomingInvites = {
+        AsyncThrowingStream { feed in watch.withLock { $0 = feed } }
+      }
+    }
+    func list(_ invites: [IncomingGroupInvite]) {
+      _ = watch.withLock { $0?.yield(invites) }
+    }
+    let pending = startedManager(FakeSessionState(authenticated: true, setupCompleted: true))
+    let first = Self.incomingInvite(id: "first", receivedAt: 2)
+    let second = Self.incomingInvite(id: "second", receivedAt: 1)
+    #expect(await waitUntil { watch.withLock { $0 != nil } })
+    list([first, second])
+    #expect(await waitUntil { pending.groupInviteModalState.inviteId == "first" })
+
+    list([second])
+    #expect(await waitUntil { pending.groupInviteModalState.inviteId == "second" })
+
+    list([])
+    #expect(await waitUntil { !pending.groupInviteModalState.isVisible })
   }
 
   @Test("should show a localized error and stay open when accepting an invite fails")
