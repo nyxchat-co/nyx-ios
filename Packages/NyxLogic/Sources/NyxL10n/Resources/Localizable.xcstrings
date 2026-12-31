@@ -39426,79 +39426,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أنت وحدك ترى هذا الاسم"
+            "value" : "أنت وحدك ترى هذا الاسم وهذه الصورة"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nur du siehst diesen Namen"
+            "value" : "Nur du siehst diesen Namen und dieses Bild"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Only you see this name"
+            "value" : "Only you see this name and picture"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solo tú ves este nombre"
+            "value" : "Solo tú ves este nombre y esta foto"
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "فقط شما این نام را می‌بینید"
+            "value" : "فقط شما این نام و تصویر را می‌بینید"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous seul voyez ce nom"
+            "value" : "Vous seul voyez ce nom et cette photo"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solo tu vedi questo nome"
+            "value" : "Solo tu vedi questo nome e questa foto"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この名前はあなただけに表示されます"
+            "value" : "この名前と写真はあなただけに表示されます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 이름은 나만 볼 수 있어요"
+            "value" : "이 이름과 사진은 나만 볼 수 있어요"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Só você vê este nome"
+            "value" : "Só você vê este nome e esta foto"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это имя видите только вы"
+            "value" : "Это имя и фото видите только вы"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Samo ti vidiš ovo ime"
+            "value" : "Samo ti vidiš ovo ime i sliku"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有你能看到这个名称"
+            "value" : "只有你能看到这个名称和头像"
           }
         }
       }

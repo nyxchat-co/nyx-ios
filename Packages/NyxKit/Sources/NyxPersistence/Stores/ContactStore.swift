@@ -41,6 +41,18 @@ public struct ContactStore: Sendable {
     }
   }
 
+  /// Gives the contact `contactId` the nickname of the contact `from`, unless it has its own.
+  public func takeNickname(from: String, contactId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE contacts SET nickname = (SELECT nickname FROM contacts WHERE id = :from) \
+          WHERE id = :contactId AND nickname IS NULL
+          """,
+        arguments: ["from": from, "contactId": contactId])
+    }
+  }
+
   /// Sets the name the contact with `did` chose for itself.
   public func setDisplayNameByDid(_ did: String, displayName: String) async throws {
     try await database.write { db in

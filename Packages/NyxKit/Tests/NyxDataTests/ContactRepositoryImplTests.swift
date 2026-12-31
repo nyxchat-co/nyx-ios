@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -455,7 +456,7 @@ struct ContactRepositoryImplTests {
   private func listed() async throws -> Conversation {
     for try await rows in database.conversations.getActiveConversationsWithNicknames() {
       let row = try #require(rows.first)
-      return ConversationMapper.toDomainModel(row.record, nickname: row.nickname)
+      return ConversationMapper.toDomainModel(row.record, local: row.local)
     }
     throw CancellationError()
   }
@@ -505,6 +506,27 @@ struct ContactRepositoryImplTests {
 
     #expect(try await database.contacts.getContactById(Self.conversationId)?.nickname == nil)
     #expect(try await listed().peerName == "Bob")
+  }
+
+  @Test("a picture put on a contact is the one the chat and the contacts show, until removed")
+  func ownPictureOfAContact() async throws {
+    try await database.insert(directConversation())
+    let repository = repository()
+    try await repository.syncContactsFromConversations()
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 1])
+
+    try await repository.setPicture(conversationId: Self.conversationId, jpeg: jpeg)
+
+    let chat = try await listed()
+    #expect(chat.pictureRef?.part == .localAvatar)
+    #expect(
+      try await repository.getAllContactsGrouped().flatMap(\.contacts).map(\.picture) == [
+        chat.pictureRef
+      ])
+
+    try await repository.setPicture(conversationId: Self.conversationId, jpeg: nil)
+
+    #expect(try await listed().pictureRef == nil)
   }
 
   @Test("the contact search finds a nickname by either name")

@@ -2,7 +2,8 @@ import GRDB
 import NyxDomain
 
 /// The contact of a direct chat as this phone shows them: the id of the chat, which colours a
-/// generated avatar, their DID in it, the picture they set and the nickname the user gave them.
+/// generated avatar, their DID in it, the picture they are drawn with and the nickname the user
+/// gave them.
 ///
 /// The contact of a hidden chat is never one: outside its own screens nothing may tell that the
 /// chat exists.
@@ -69,8 +70,9 @@ extension ConversationStore {
       db,
       sql: """
         SELECT conversations.id, conversations.participants, conversations.has_avatar, \
-        conversations.avatar_rev, contacts.nickname FROM conversations \
-        LEFT JOIN contacts ON contacts.id = conversations.id \
+        conversations.avatar_rev, contacts.nickname, contact_pictures.rev AS picture_rev \
+        FROM conversations LEFT JOIN contacts ON contacts.id = conversations.id \
+        LEFT JOIN contact_pictures ON contact_pictures.conversation_id = conversations.id \
         WHERE conversations.type = 'DIRECT' AND conversations.is_hidden = 0
         """)
     var contacts: [String: KnownContact] = [:]
@@ -79,7 +81,9 @@ extension ConversationStore {
       for did in ConversationMapper.peerIds(row["participants"]) {
         contacts[did] = KnownContact(
           chatId: chatId, pairwiseDid: did,
-          picture: row["has_avatar"] ? .avatar(of: chatId, rev: row["avatar_rev"]) : nil,
+          picture: .contactAvatar(
+            of: chatId, localRev: row["picture_rev"], hasAvatar: row["has_avatar"],
+            avatarRev: row["avatar_rev"]),
           nickname: row["nickname"])
       }
     }

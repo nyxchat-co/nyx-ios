@@ -296,7 +296,9 @@ public final class ContactVerificationRepositoryImpl: ContactVerificationReposit
       theirName: contact?.displayName ?? sides.peerName, verified: chat.verifiedVia != nil,
       digits: ContactFingerprint.digits(sides.ours, sides.peer),
       link: VerifyLinkCodec.encode(mine: sides.ours, theirs: sides.peer),
-      picture: ConversationMapper.toDomainModel(chat).pictureRef)
+      picture: ConversationMapper.toDomainModel(
+        chat, local: try await conversationStore.contactLocal(of: conversationId)
+      ).pictureRef)
   }
 
   public func resolveLink(_ link: VerifyLink) async throws -> LinkMatch {

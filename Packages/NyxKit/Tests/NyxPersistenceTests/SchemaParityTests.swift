@@ -6,8 +6,8 @@ import Testing
 
 @testable import NyxPersistence
 
-/// The app's schema against nyx-android's Room export of `AppDatabase` at version 35
-/// (`room_35.json`, a byte-for-byte copy: the oracle is Android's own file, not the iOS statements):
+/// The app's schema against nyx-android's Room export of `AppDatabase` at version 36
+/// (`room_36.json`, a byte-for-byte copy: the oracle is Android's own file, not the iOS statements):
 /// each table, column, primary key, index and foreign key Room declares, read back from what SQLite
 /// reports of a new database (`sqlite_master`, `PRAGMA table_info`, `index_list`, `index_xinfo`,
 /// `foreign_key_list`), and nothing else. nyx-android keeps no migrations, so there is none to
@@ -78,21 +78,21 @@ struct SchemaParityTests {
   private let schema: RoomSchema
 
   init() throws {
-    schema = try RoomSchema(data: Fixtures.data("room_35.json"))
+    schema = try RoomSchema(data: Fixtures.data("room_36.json"))
   }
 
-  @Test("room_35.json is the fixture PROVENANCE.md pins, at the version the statements mirror")
+  @Test("room_36.json is the fixture PROVENANCE.md pins, at the version the statements mirror")
   func fixtureIsPinned() throws {
     let provenance = String(decoding: try Fixtures.data("PROVENANCE.md"), as: UTF8.self)
     let row = try #require(
-      provenance.split(separator: "\n").first { $0.hasPrefix("| `room_35.json` |") })
+      provenance.split(separator: "\n").first { $0.hasPrefix("| `room_36.json` |") })
     let pinned = try #require(row.split(separator: "`").dropLast().last)
-    let digest = SHA256.hash(data: try Fixtures.data("room_35.json"))
+    let digest = SHA256.hash(data: try Fixtures.data("room_36.json"))
       .map { String(format: "%02x", $0) }.joined()
 
     #expect(digest == String(pinned))
     #expect(schema.version == AppDatabaseSchema.androidVersion)
-    #expect(schema.entities.count == 51)
+    #expect(schema.entities.count == 52)
   }
 
   /// The sha256 of `AppDatabaseSchema.statements`, joined by a line feed, at each schema version
@@ -139,6 +139,7 @@ struct SchemaParityTests {
     40: "73b6a14533061936639b0cb62257e8ba63d80d46bc723951e1851a433f32d5c7",
     41: "952d34d2faf2a9c87ee0eabd8302d8a157d74a1ed5d613117faf45740ae4fa43",
     42: "12da3b9455316dbe268a782a0e39f9738edaa77da6989dd9b263f61bd0ba2bba",
+    43: "0b5f5a704958827492f98aa6adccfc21dc7e7cfaf2f7844ee68a75892d315e13",
   ]
 
   /// What is wrong with the statements of `version` having `digest`, given the `known` digests of
@@ -377,7 +378,7 @@ struct SchemaParityTests {
       #expect(Set(found) == Set(expected), "\(name)")
       #expect(found.count == expected.count, "\(name)")
     }
-    #expect(compared.reduce(0) { $0 + $1.foreignKeys.count } == 14)
+    #expect(compared.reduce(0) { $0 + $1.foreignKeys.count } == 15)
   }
 
   @Test("each table and index is created by Room's createSql, as Room's migrations copy it")

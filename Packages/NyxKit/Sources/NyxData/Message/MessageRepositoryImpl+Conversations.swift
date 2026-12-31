@@ -59,7 +59,7 @@ extension MessageRepositoryImpl {
     guard let entity = try await conversationStore.getConversationById(conversationId) else {
       return nil
     }
-    return try await withLastMessage(entity, nickname: conversationStore.nicknameOf(entity.id))
+    return try await withLastMessage(entity, local: conversationStore.contactLocal(of: entity.id))
   }
 
   public func findConversationByParticipantDid(_ participantDid: String) async throws
@@ -77,13 +77,13 @@ extension MessageRepositoryImpl {
       matching.first { !KotlinText.equals($0.status, ConversationStatus.pending.rawValue) }
       ?? matching.first
     guard let entity else { return nil }
-    return try await withLastMessage(entity, nickname: conversationStore.nicknameOf(entity.id))
+    return try await withLastMessage(entity, local: conversationStore.contactLocal(of: entity.id))
   }
 
   /// The conversation `entity` holds, with its latest message, and its newest reaction when that
   /// is newer than the message. A removed reaction is no row of the query, so the preview falls back
   /// to the next newer one, or to the message. `nickname` is the one the user gave the contact.
-  func withLastMessage(_ entity: ConversationRecord, nickname: String?) async throws
+  func withLastMessage(_ entity: ConversationRecord, local: ContactLocal?) async throws
     -> Conversation
   {
     let lastMessage = try await messageStore.getLatestMessageForConversation(entity.id)
@@ -95,7 +95,7 @@ extension MessageRepositoryImpl {
             reactorDid: reaction.reactorDid, emoji: reaction.emoji, at: reaction.at) : nil
       }
     return ConversationMapper.toDomainModel(
-      entity, lastMessage: lastMessage, lastReaction: lastReaction, nickname: nickname)
+      entity, lastMessage: lastMessage, lastReaction: lastReaction, local: local)
   }
 
   public func findPendingDirectConversations(peerDid: String) async throws -> [Conversation] {
@@ -269,6 +269,9 @@ extension MessageRepositoryImpl {
         try await conversationStore.addMovedMessageActivity(
           conversationId: keptId, unreadCount: entity.unreadCount, timestamp: entity.timestamp)
       }
+      // What we named and drew them with goes to the row that stays, where that has neither
+      try await contactStore.takeNickname(from: conversationId, contactId: keptId)
+      try await conversationStore.takeContactPicture(from: conversationId, conversationId: keptId)
       try await contactStore.deleteContactById(conversationId)
       try await conversationStore.deleteConversationById(conversationId)
       return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?

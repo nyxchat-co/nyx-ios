@@ -51,6 +51,7 @@ public final class FakeContactRepository: ContactRepository {
     case upsertDirectContact(conversationId: String, peerDid: String, displayName: String)
     case syncContactsFromConversations
     case setNickname(conversationId: String, nickname: String?)
+    case setPicture(conversationId: String, jpeg: Data?)
   }
 
   public struct Stubs: Sendable {
@@ -67,6 +68,9 @@ public final class FakeContactRepository: ContactRepository {
     public var syncContactsFromConversations: @Sendable () async throws -> Void = {}
     public var setNickname:
       @Sendable (_ conversationId: String, _ nickname: String?) async throws ->
+        Void = { _, _ in }
+    public var setPicture:
+      @Sendable (_ conversationId: String, _ jpeg: Data?) async throws ->
         Void = { _, _ in }
 
     public init() {}
@@ -118,6 +122,11 @@ public final class FakeContactRepository: ContactRepository {
     try await state.record(
       .setNickname(conversationId: conversationId, nickname: nickname), \.setNickname)(
         conversationId, nickname)
+  }
+
+  public func setPicture(conversationId: String, jpeg: Data?) async throws {
+    try await state.record(.setPicture(conversationId: conversationId, jpeg: jpeg), \.setPicture)(
+      conversationId, jpeg)
   }
 }
 

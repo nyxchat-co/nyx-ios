@@ -205,6 +205,8 @@ struct MovedChatRestoreTests {
       DeviceRecord(
         rootDid: Self.moved, deviceDid: "did:peer:2.EzAliceLaptop", ik: Data([1]),
         thisDevice: false, retiredAt: nil, ownerDeviceId: nil, provisional: false))
+    try await storage.conversations.setContactPicture(
+      conversationId: "c-alice", jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 1)
 
     #expect(try await initFrom() == .acceptedFormerDid)
 
@@ -214,6 +216,7 @@ struct MovedChatRestoreTests {
     #expect(try await sessions(with: Self.moved) == 0)
     #expect(try await sessions(with: Self.former) == 1)
     #expect(try await storage.contacts.getContactById("c-alice")?.did == Self.former)
+    #expect(try await storage.conversations.contactPictureJpeg(conversationId: "c-alice") != nil)
     // The group member stays tied to the contact
     #expect(
       try await invites.getIncomingInviteById("i-1")?.inviterPairwiseDid == Self.former)
