@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxProtocol
 import Observation
 
 /// What the contact sheet of a direct chat shows: the contact's verified mark and, once the user
@@ -49,6 +50,8 @@ public final class ContactInfoViewModel: BaseViewModel {
   private let makeAvatar: AvatarMaking
   /// The last write of the name, which the next one waits for.
   private var nameWrite: Task<Void, Never>?
+  /// A picked photo is being made into the picture and stored.
+  private var isStoringPicture = false
   private let getPictureSharing: GetContactPictureSharingUseCase?
   private let setPictureSharing: SetContactPictureSharingUseCase?
 
@@ -126,12 +129,14 @@ public final class ContactInfoViewModel: BaseViewModel {
     state.nicknameDraft = String(text.prefix(AppConstants.Validation.maxNicknameLength))
   }
 
-  /// Done, leaving the field or closing the sheet: the text is stored as the nickname, and a blank
-  /// one or the contact's own name as none. Text that changes nothing writes nothing.
+  /// Done, leaving the field, leaving the app or closing the sheet: the text is stored as the
+  /// nickname, and a blank one or the contact's own name as none. Text that changes nothing writes
+  /// nothing.
   public func onNicknameSaved() {
     guard var security = state.security else { return }
-    let typed = KotlinText.trim(state.nicknameDraft)
-    let nickname = typed.isEmpty || typed == security.theirName ? nil : typed
+    let typed = Self.asStored(state.nicknameDraft)
+    // Their name can be longer than a nickname may be, so it is compared as it would be stored
+    let nickname = typed.isEmpty || typed == Self.asStored(security.theirName) ? nil : typed
     state.nicknameDraft = nickname ?? security.theirName
     guard nickname != security.nickname else { return }
     security.nickname = nickname
@@ -147,13 +152,30 @@ public final class ContactInfoViewModel: BaseViewModel {
     onNicknameSaved()
   }
 
-  /// A photo was picked for the contact: it is made into a picture and stored at once.
-  public func onPicturePicked(_ photo: Data) {
-    guard !state.isMakingPicture else { return }
+  /// A photo was picked and is being loaded, which can take as long as a download from iCloud.
+  public func onPictureLoading() {
     state.isMakingPicture = true
     state.pictureFailed = false
-    launchWithErrorHandling { [self] in
-      defer { state.isMakingPicture = false }
+  }
+
+  /// The photo that was picked could not be loaded.
+  public func onPictureLoadFailed() {
+    state.isMakingPicture = false
+    state.pictureFailed = true
+  }
+
+  /// The picked photo's bytes: they are made into a picture and stored at once.
+  public func onPicturePicked(_ photo: Data) {
+    guard !isStoringPicture else { return }
+    isStoringPicture = true
+    state.isMakingPicture = true
+    state.pictureFailed = false
+    // Not a job of this view model: a chat left meanwhile must not drop what was picked
+    Task { [self] in
+      defer {
+        isStoringPicture = false
+        state.isMakingPicture = false
+      }
       guard let jpeg = await makeAvatar(photo) else {
         state.pictureFailed = true
         return
@@ -167,7 +189,7 @@ public final class ContactInfoViewModel: BaseViewModel {
     guard !state.isMakingPicture else { return }
     state.isMakingPicture = true
     state.pictureFailed = false
-    launchWithErrorHandling { [self] in
+    Task { [self] in
       defer { state.isMakingPicture = false }
       await writePicture(nil)
     }
@@ -185,16 +207,25 @@ public final class ContactInfoViewModel: BaseViewModel {
 
   private func writeNickname(_ nickname: String?) {
     let previous = nameWrite
-    nameWrite = launchWithErrorHandling { [self] in
+    // Not a job of this view model: the sheet can go after the chat has, with the name unsaved
+    nameWrite = Task { [self] in
       await previous?.value
       do {
         try await setNickname(conversationId: conversationId, nickname: nickname)
       } catch {
+        log.warning("A nickname could not be stored: \(errorTypeName(error))")
         // The sheet shows what is stored again
         await refresh().value
-        throw error
       }
     }
+  }
+
+  /// A name as `ContactRepository.setNickname` keeps it: trimmed, and cut to the length of a
+  /// nickname.
+  private static func asStored(_ name: String) -> String {
+    KotlinText.trim(
+      AndroidText.prefix(
+        KotlinText.trim(name), utf16Units: AppConstants.Validation.maxNicknameLength))
   }
 
   private static func shownName(_ security: ContactSecurity) -> String {

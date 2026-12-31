@@ -247,6 +247,60 @@ struct ContactInfoViewModelTests {
     await waitUntil { viewModel.state.pictureFailed && !viewModel.state.isMakingPicture }
     #expect(contacts.calls.isEmpty)
   }
+
+  @Test(
+    "their own name cut to the length of a nickname is no nickname",
+    arguments: [
+      String(repeating: "x", count: 64), String(repeating: "\u{1F600}", count: 30),
+      String(repeating: "x", count: 49) + " yz",
+    ])
+  func longNameIsNoNickname(theirs: String) async {
+    let viewModel = await opened(
+      shows: ContactSecurity(
+        contactName: theirs, theirName: theirs, verified: false, digits: digits, link: "l"))
+
+    // The field gives back what it shows, held to its length
+    viewModel.onNicknameDraftChanged(theirs)
+    viewModel.onNicknameSaved()
+
+    #expect(viewModel.state.security?.nickname == nil)
+    #expect(viewModel.runningJobCount == 0)
+    #expect(contacts.calls.isEmpty)
+  }
+
+  @Test("a name typed, and a photo loaded, after the chat was left are still stored")
+  func storedAfterTheChatIsLeft() async {
+    let viewModel = await opened(makeAvatar: { $0 })
+    viewModel.onNicknameDraftChanged("Brale")
+
+    // The chat left the stack, which ends the view model's jobs before the sheet goes
+    viewModel.clear()
+    viewModel.onNicknameSaved()
+    viewModel.onPicturePicked(Data([1]))
+
+    await waitUntil { contacts.calls.count == 2 }
+    #expect(
+      contacts.calls.contains(.setNickname(conversationId: "chat", nickname: "Brale")))
+    #expect(contacts.calls.contains(.setPicture(conversationId: "chat", jpeg: Data([1]))))
+  }
+
+  @Test("a photo still loading holds the picture, and one that cannot be loaded is told")
+  func photoIsLoaded() async {
+    let viewModel = await opened(makeAvatar: { $0 })
+
+    viewModel.onPictureLoading()
+    viewModel.onPictureRemoved()
+    #expect(viewModel.state.isMakingPicture)
+    viewModel.onPictureLoadFailed()
+    #expect(viewModel.state.pictureFailed && !viewModel.state.isMakingPicture)
+    #expect(contacts.calls.isEmpty)
+
+    viewModel.onPictureLoading()
+    #expect(!viewModel.state.pictureFailed)
+    viewModel.onPicturePicked(Data([1]))
+    await waitUntil { !viewModel.state.isMakingPicture }
+    #expect(contacts.calls == [.setPicture(conversationId: "chat", jpeg: Data([1]))])
+  }
 }
 
 private struct TestFailure: Error {}

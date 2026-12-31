@@ -14,6 +14,8 @@ public struct PictureEditor: View {
   private let contentDescription: String?
   private let canRemove: Bool
   private let isMaking: Bool
+  private let onLoading: () -> Void
+  private let onLoadFailed: () -> Void
   private let onChosen: (Data) -> Void
   private let onRemoved: () -> Void
 
@@ -23,6 +25,7 @@ public struct PictureEditor: View {
   public init(
     name: String, seed: String, imageURL: URL? = nil, picture: AttachmentImageRef?,
     pictureData: Data? = nil, contentDescription: String? = nil, canRemove: Bool, isMaking: Bool,
+    onLoading: @escaping () -> Void, onLoadFailed: @escaping () -> Void,
     onChosen: @escaping (Data) -> Void, onRemoved: @escaping () -> Void
   ) {
     self.name = name
@@ -33,6 +36,8 @@ public struct PictureEditor: View {
     self.contentDescription = contentDescription
     self.canRemove = canRemove
     self.isMaking = isMaking
+    self.onLoading = onLoading
+    self.onLoadFailed = onLoadFailed
     self.onChosen = onChosen
     self.onRemoved = onRemoved
   }
@@ -66,8 +71,12 @@ public struct PictureEditor: View {
     .onChange(of: photo) { _, item in
       guard let item else { return }
       photo = nil
+      onLoading()
       Task {
-        if let bytes = try? await item.loadTransferable(type: Data.self) { onChosen(bytes) }
+        guard let bytes = try? await item.loadTransferable(type: Data.self) else {
+          return onLoadFailed()
+        }
+        onChosen(bytes)
       }
     }
   }

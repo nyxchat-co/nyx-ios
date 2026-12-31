@@ -19,6 +19,8 @@ struct DisplayNameModal: View {
   let picture: AttachmentImageRef?
   let pictureDraft: PictureDraft?
   let isMakingPicture: Bool
+  let onPictureLoading: () -> Void
+  let onPictureLoadFailed: () -> Void
   let onPictureChosen: (Data) -> Void
   let onPictureRemoved: () -> Void
 
@@ -60,7 +62,8 @@ struct DisplayNameModal: View {
         picture: pictureDraft == nil ? picture : nil, pictureData: chosenPicture,
         contentDescription: L10n.string(.settingsProfileAvatarDescription),
         canRemove: pictureDraft == nil ? picture != nil : chosenPicture != nil,
-        isMaking: isMakingPicture, onChosen: onPictureChosen, onRemoved: onPictureRemoved
+        isMaking: isMakingPicture, onLoading: onPictureLoading, onLoadFailed: onPictureLoadFailed,
+        onChosen: onPictureChosen, onRemoved: onPictureRemoved
       )
       .disabled(isSaving || isMakingPicture)
       .padding(.top, .ui(20))
@@ -99,7 +102,8 @@ struct DisplayNameModal: View {
     DisplayNameModal(
       currentName: "Mark Anderson", draft: "Mark Anderson", isSaving: false, errorMessage: nil,
       onDraftChange: { _ in }, onSave: {}, onCancel: {}, avatarUrl: nil, picture: nil,
-      pictureDraft: nil, isMakingPicture: false, onPictureChosen: { _ in }, onPictureRemoved: {})
+      pictureDraft: nil, isMakingPicture: false, onPictureLoading: {}, onPictureLoadFailed: {},
+      onPictureChosen: { _ in }, onPictureRemoved: {})
   }
   .nyxTheme()
 }

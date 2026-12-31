@@ -21,6 +21,7 @@ public struct ContactInfoSheet: View {
 
   @Environment(\.nyxTheme) private var theme
   @State private var isSharingLink = false
+  @Environment(\.scenePhase) private var scenePhase
   @FocusState private var isNicknameFocused: Bool
 
   public init(viewModel: ContactInfoViewModel, onDismiss: @escaping () -> Void) {
@@ -45,8 +46,12 @@ public struct ContactInfoSheet: View {
     }
     // The view model outlives the sheet, so each opening reads the chat again
     .onAppear { viewModel.onOpened() }
-    // Closing the sheet keeps the name that was typed
+    // Closing the sheet keeps the name that was typed, and so does leaving the app, which may lock
+    // before the sheet is closed
     .onDisappear { viewModel.onNicknameSaved() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase != .active { viewModel.onNicknameSaved() }
+    }
     .sheet(isPresented: $isSharingLink) {
       ActivitySheet(
         items: viewModel.state.security.map { [Self.shareText(forLink: $0.link)] } ?? []
@@ -63,6 +68,7 @@ public struct ContactInfoSheet: View {
       PictureEditor(
         name: security.contactName, seed: viewModel.conversationId, picture: security.picture,
         canRemove: security.picture?.part == .localAvatar, isMaking: state.isMakingPicture,
+        onLoading: viewModel.onPictureLoading, onLoadFailed: viewModel.onPictureLoadFailed,
         onChosen: viewModel.onPicturePicked, onRemoved: viewModel.onPictureRemoved
       )
       .disabled(state.isMakingPicture)
