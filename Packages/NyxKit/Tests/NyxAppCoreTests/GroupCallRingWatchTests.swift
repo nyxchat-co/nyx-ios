@@ -335,7 +335,7 @@ struct GroupRingsWatchTests {
     default: break
     }
     await rings.untilOffer(isUp: false)
-    await waitUntil { released.count == 1 }
+    await waitUntil { released.count == 1 && sessionHolds.withLock { $0 } == 0 }
 
     #expect(held.count == 1)
     #expect(sessionHolds.withLock { $0 } == 0)

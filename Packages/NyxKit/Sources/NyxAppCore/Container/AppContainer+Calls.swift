@@ -103,7 +103,17 @@ extension AppContainer {
           incomingTitle: { L10n.string(.notificationIncomingCall) },
           confirmTitle: { L10n.string(.callConfirmNeeded) },
           clock: { SystemClock().currentTimeMillis },
-          ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) }),
+          ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) },
+          tellTurnedDown: { [unowned self] word, conversationId, ourDid, ageMs in
+            await tellCallHandled(
+              word, conversationId: conversationId, ourDid: ourDid, ageMs: ageMs)
+          },
+          postMissed: { [notifier = incomingNotifier] in
+            notifier.postMissed(.missedCall, callID: $0, post: $1)
+          },
+          clearMissed: { [notifier = incomingNotifier] in
+            notifier.withdrawMissed(.missedCall, callID: $0)
+          }),
         clock: ContinuousCallClock(),
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
         answerNeedsApp: ringOpensApp,

@@ -43,6 +43,14 @@ public struct SyncEffects: Sendable {
   public var noteToSelf: @Sendable () async throws -> String
   /// Says, without a sound, that something of `kind` arrived late.
   public var quietNotice: @Sendable (NotificationKind) async -> Void
+  /// Another device of ours turned down, or joined, a call of the chat: nothing rings for it here.
+  public var callHandled:
+    @Sendable (_ conversationId: String, _ word: CallHandledBody) async -> Void
+  /// Passes that word of the linked device `deviceId` on to the other linked devices.
+  public var passOnCallWord:
+    @Sendable (
+      _ inner: JSONObject, _ conversationId: String, _ ourDid: String, _ deviceId: String
+    ) async -> Void
 
   public init(
     readvertise: @escaping @Sendable (String) async throws -> Void,
@@ -64,8 +72,14 @@ public struct SyncEffects: Sendable {
       },
     readElsewhere: @escaping @Sendable () async -> Void = {},
     noteToSelf: @escaping @Sendable () async throws -> String = { throw CancellationError() },
-    quietNotice: @escaping @Sendable (NotificationKind) async -> Void
+    quietNotice: @escaping @Sendable (NotificationKind) async -> Void,
+    callHandled: @escaping @Sendable (String, CallHandledBody) async -> Void = { _, _ in },
+    passOnCallWord: @escaping @Sendable (JSONObject, String, String, String) async -> Void = {
+      _, _, _, _ in
+    }
   ) {
+    self.callHandled = callHandled
+    self.passOnCallWord = passOnCallWord
     self.readvertise = readvertise
     self.inbound = inbound
     self.applySettings = applySettings
@@ -271,6 +285,12 @@ public final class SyncApplier: SyncFramesRepository {
     }
     if !sender.main, Self.isRoster(item) {
       log.warning("A member list of a linked device was dropped")
+      return nil
+    }
+    if case .sent(let conv, let inner) = item,
+      inner.optString("type") == DIDCommType.gcallHandled.rawValue
+    {
+      try await takeCallWord(inner, conv: conv, from: sender)
       return nil
     }
     if case .settings(let state) = item {
@@ -680,5 +700,37 @@ public final class SyncApplier: SyncFramesRepository {
       self.to = to
       body = json.opt("body")
     }
+  }
+}
+
+// MARK: - Calls handled on another device
+
+extension SyncApplier {
+  /// A word of another device about a call of the chat `conv`. It is read here, on a link pair,
+  /// and nowhere else: on a chat's mailboxes, or from a peer, the type is one nothing applies. The
+  /// main device passes a linked device's word on to the other linked ones.
+  private func takeCallWord(_ inner: JSONObject, conv: String, from sender: OwnDeviceRecord)
+    async throws
+  {
+    guard let record = try await conversations.getConversationById(conv),
+      let ourDid = try await ourDid(in: record), let text = SyncInner.text(of: inner),
+      let word = CallHandledBody.decode(InboundMessageJson.bodyValue(text))
+    else {
+      log.debug("A word about a call of a chat this device does not hold dropped")
+      return
+    }
+    // A group call is named with its group, a one-to-one call with its direct chat alone
+    let isOfChat =
+      if let group = word.groupId {
+        record.type == ConversationType.group.rawValue && group.utf8.elementsEqual(conv.utf8)
+      } else {
+        record.type == ConversationType.direct.rawValue
+      }
+    guard isOfChat else {
+      log.debug("A word about a call that does not fit its chat dropped")
+      return
+    }
+    await effects.callHandled(conv, word)
+    if !sender.main { await effects.passOnCallWord(inner, conv, ourDid, sender.id) }
   }
 }
