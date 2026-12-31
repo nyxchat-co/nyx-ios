@@ -788,7 +788,7 @@ struct RatchetServiceTests {
     let sessions = RatchetSessionsImpl(
       service: { alice.service }, messages: { FakeMessageRepository() },
       directory: alice.directory, initSender: { fatalError("unused") },
-      control: { FakeControlOutboxRepository() })
+      control: { FakeControlOutboxRepository() }, ownRootNaming: { _ in nil })
 
     await sessions.announceRestored()
 
@@ -806,7 +806,7 @@ struct RatchetServiceTests {
     await RatchetSessionsImpl(
       service: { alice.service }, messages: { FakeMessageRepository() },
       directory: alice.directory, initSender: { fatalError("unused") },
-      control: { FakeControlOutboxRepository() }, clock: clock
+      control: { FakeControlOutboxRepository() }, clock: clock, ownRootNaming: { _ in nil }
     ).announceRestored()
     return alice.initSender.all.count - before
   }

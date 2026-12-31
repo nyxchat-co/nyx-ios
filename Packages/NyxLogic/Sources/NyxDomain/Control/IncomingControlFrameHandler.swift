@@ -221,7 +221,9 @@ public final class IncomingControlFrameHandler: Sendable {
         let applied = try await repository.applyReaction(
           conversationId: resolved.conversation.id, reactorDid: from, body: reaction,
           payload: payload(of: json))
-        if applied == .applied { notifyReaction(reaction, resolved) }
+        if applied == .applied && !json.optBoolean(InboundMessageJson.fieldLate) {
+          notifyReaction(reaction, resolved)
+        }
         outcome = applied.rawValue
       case .pin(let pin):
         outcome = try await repository.applyPin(

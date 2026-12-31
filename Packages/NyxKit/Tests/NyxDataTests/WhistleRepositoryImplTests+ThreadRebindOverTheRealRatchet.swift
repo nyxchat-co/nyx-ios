@@ -203,7 +203,8 @@ extension WhistleRepositoryImplTests {
     let flushing = Task {
       await RatchetSessionsImpl(
         service: { scene.service }, messages: { messages }, directory: scene.directory,
-        initSender: { hello }, control: { FakeControlOutboxRepository() }
+        initSender: { hello }, control: { FakeControlOutboxRepository() },
+        ownRootNaming: { _ in nil }
       ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))
@@ -256,7 +257,8 @@ extension WhistleRepositoryImplTests {
     let flushing = Task {
       await RatchetSessionsImpl(
         service: { scene.service }, messages: { messages }, directory: scene.directory,
-        initSender: { hello }, control: { FakeControlOutboxRepository() }
+        initSender: { hello }, control: { FakeControlOutboxRepository() },
+        ownRootNaming: { _ in nil }
       ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))

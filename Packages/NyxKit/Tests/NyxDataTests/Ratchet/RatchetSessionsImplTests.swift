@@ -57,12 +57,12 @@ struct RatchetSessionsImplTests {
     _ peer: RatchetPeer, messages: FakeMessageRepository, hello: StubHelloSender,
     control: FakeControlOutboxRepository = FakeControlOutboxRepository(),
     sleeper: TestClock = TestClock(), isMain: Bool = true,
-    isolated: any IsolatedMailboxes = NoIsolatedMailboxes()
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(), rootNaming: [String: String] = [:]
   ) -> RatchetSessionsImpl {
     RatchetSessionsImpl(
       service: { peer.service }, messages: { messages }, directory: peer.directory,
       initSender: { hello }, control: { control }, isMain: { isMain }, isolated: isolated,
-      clock: clock, sleeper: sleeper)
+      clock: clock, sleeper: sleeper, ownRootNaming: { rootNaming[$0] })
   }
 
   /// Every one of `dids` is a mailbox of its own.
@@ -141,6 +141,34 @@ struct RatchetSessionsImplTests {
     _ = await held.serveMailbox(alice.did)
     #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
     #expect(alice.initSender.all.first?.reason == .restored)
+  }
+
+  @Test("a linked device asks its root for a session when the DID its list names is reached")
+  func aNamedDidAsksItsRoot() async throws {
+    let (alice, bob) = try peers()
+    let held = sessions(
+      alice, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
+      isolated: Mailboxes(dids: [alice.did, "did:peer:2.EzUnnamed"]),
+      rootNaming: [alice.did: bob.did])
+
+    _ = await held.serveMailbox("did:peer:2.EzUnnamed")
+    #expect(alice.initSender.all.isEmpty)
+
+    _ = await held.serveMailbox(alice.did)
+    #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
+    #expect(alice.initSender.all.first?.reason == .new)
+  }
+
+  @Test("a DID that has a session with its root asks for none")
+  func aSessionIsAskedForOnce() async throws {
+    let (alice, bob) = try await accepted(.new)
+    let held = sessions(
+      bob, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
+      isolated: Mailboxes(dids: [bob.did]), rootNaming: [bob.did: alice.did])
+
+    _ = await held.serveMailbox(bob.did)
+
+    #expect(bob.initSender.all.isEmpty)
   }
 
   /// Whether `bob` owes nothing to `peerDid` within five seconds.
@@ -227,7 +255,7 @@ struct RatchetSessionsImplTests {
     let sessions = RatchetSessionsImpl(
       service: { bob.service }, messages: { messages }, directory: bob.directory,
       initSender: { StubHelloSender() }, control: { FakeControlOutboxRepository() },
-      parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock)
+      parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock, ownRootNaming: { _ in nil })
     let swept = OSAllocatedUnfairLock(initialState: 0)
     let flush = Task { await sessions.flushUntilCancelled { swept.withLock { $0 += 1 } } }
     defer { flush.cancel() }

@@ -100,7 +100,8 @@ public struct MailboxStore: Sendable {
           SELECT EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = :did) \
           OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = :did) \
           OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = :did) \
-          OR EXISTS (SELECT 1 FROM sync_outbox WHERE json_extract(body, '$.kept_our_did') = :did)
+          OR EXISTS (SELECT 1 FROM sync_outbox WHERE kind = 'sent' \
+          AND json_extract(body, '$.kept_our_did') = :did)
           """,
         arguments: ["did": did]) ?? false
     }
@@ -128,7 +129,8 @@ public struct MailboxStore: Sendable {
   /// Whether a queued copy for another device of ours leaves from the mailbox `m` and from no
   /// other, its chat being gone: the item keeps the mailbox it was queued on.
   private static let copyLeavesFrom =
-    "SELECT 1 FROM sync_outbox s WHERE json_extract(s.body, '$.kept_our_did') = m.did"
+    "SELECT 1 FROM sync_outbox s WHERE s.kind = 'sent' "
+    + "AND json_extract(s.body, '$.kept_our_did') = m.did"
 
   /// The mailboxes the sweep dials: every one that is not closed, and a closed one with a
   /// `chat-delete`, a `group-leave`, a `group-remove` or a copy for another device still queued
