@@ -13,33 +13,42 @@ struct FilterRevealList<Filters: View, Content: View>: View {
   @ViewBuilder let filters: Filters
   @ViewBuilder let content: Content
 
+  /// The tab's header, which lies over this list where there is one.
+  private let header = TabHeaderTopSpace()
   @State private var rowHeight: CGFloat = 0
 
   private enum Part: Hashable { case row, list }
 
   var body: some View {
+    let collapse = header.collapse
     GeometryReader { container in
       ScrollViewReader { scroll in
         ScrollView(.vertical) {
           VStack(spacing: 0) {
             VStack(spacing: 0) { filters }
               .frame(maxWidth: .infinity)
-              .background(theme.colors.background.color)
+              // A point higher than the row, so no seam shows under the header it is pinned to
+              .background(theme.colors.background.color.padding(.top, -1))
               .onGeometryChange(for: CGFloat.self, of: \.size.height) { rowHeight = $0 }
               .visualEffect { [isPinned] row, geometry in
                 row.offset(
-                  y: isPinned ? max(0, -geometry.frame(in: .scrollView).minY) : 0)
+                  y: isPinned ? max(0, -geometry.frame(in: .scrollView).minY - collapse) : 0)
               }
               .zIndex(1)
               .id(Part.row)
-            // As tall as the screen at least, or a short list could not scroll the row away
+            // As tall as the screen at least, or a short list could not scroll the row away; with
+            // the row pinned there is nothing to scroll away, and the row takes its share
             content
               .frame(
-                maxWidth: .infinity, minHeight: container.size.height, alignment: .top
+                maxWidth: .infinity,
+                minHeight: max(0, container.size.height - header.top - (isPinned ? rowHeight : 0)),
+                alignment: .top
               )
               .id(Part.list)
           }
+          .reportsTabScroll(lead: isPinned ? 0 : rowHeight)
         }
+        .underTabHeader()
         .scrollTargetBehavior(FilterRowRest(rowHeight: rowHeight, isPinned: isPinned))
         .onAppear { scroll.scrollTo(isPinned ? Part.row : .list, anchor: .top) }
         .onChange(of: rowHeight) {

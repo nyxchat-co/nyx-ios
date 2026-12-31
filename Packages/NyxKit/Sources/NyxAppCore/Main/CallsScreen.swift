@@ -124,10 +124,6 @@ extension CallsFacade {
 /// the empty Whistles tab: a phone, a title and what the tab is for.
 struct CallsScreen: View {
   @Environment(\.nyxTheme) private var theme
-  /// The title: Bricolage Grotesque 36 sp, -1.8 sp, over `bodyLarge`.
-  static let titleStyle = NyxTypography.ambient.merging(
-    fontFamily: .bricolageGrotesque, fontWeight: .normal, fontSize: .ui(36),
-    letterSpacing: .ui(-1.8))
   /// "Coming soon" and what is coming: the empty Whistles tab's styles, Bricolage Grotesque 24 sp
   /// tracked -1.2 and Inter 16 sp.
   static let comingSoonTitleStyle = NyxTypography.ambient.merging(
@@ -164,9 +160,17 @@ struct CallsScreen: View {
     let isModalUp =
       showsMenu || viewModel.confirmation != nil || viewModel.ipCall.pending != nil
     ZStack {
-      VStack(spacing: 0) {
-        if viewModel.selection.isSelecting { selectionBar } else { header }
-        if viewModel.rows.isEmpty { empty } else { log }
+      TabHeaderScaffold(
+        title: L10n.string(.callsTitle),
+        titleColor: theme.colors.content,
+        background: theme.colors.background,
+        isSelecting: viewModel.selection.isSelecting
+      ) {
+        headerButton
+      } selection: {
+        selectionBar
+      } content: {
+        if viewModel.rows.isEmpty { empty.belowTabHeader() } else { log }
       }
       .modalBlur(isModalUp)
       overlays
@@ -185,27 +189,18 @@ struct CallsScreen: View {
     .background(theme.colors.background.color.ignoresSafeArea())
   }
 
-  private var header: some View {
-    HStack {
-      Text(L10n.string(.callsTitle))
-        .nyxTextStyleInLineBox(Self.titleStyle)
+  @ViewBuilder private var headerButton: some View {
+    if viewModel.rows.isEmpty {
+      NyxIconButtonSpace()
+    } else {
+      NyxIconButton(action: openMenu) {
+        NyxIconView(
+          icon: .dotsVertical, size: NyxDimensions.iconSizeMedium,
+          label: L10n.string(.chatMoreOptions)
+        )
         .foregroundStyle(theme.colors.content)
-        .accessibilityAddTraits(.isHeader)
-      Spacer(minLength: 0)
-      if viewModel.rows.isEmpty {
-        NyxIconButtonSpace()
-      } else {
-        NyxIconButton(action: { showsMenu = true }) {
-          NyxIconView(
-            icon: .dotsVertical, size: NyxDimensions.iconSizeMedium,
-            label: L10n.string(.chatMoreOptions)
-          )
-          .foregroundStyle(theme.colors.content)
-        }
       }
     }
-    .padding(.horizontal, .ui(20))
-    .padding(.vertical, .ui(20))
   }
 
   private var selectionBar: some View {
@@ -223,6 +218,7 @@ struct CallsScreen: View {
     }
   }
 
+  private func openMenu() { showsMenu = true }
   private func closeMenu() { showsMenu = false }
 
   @ViewBuilder private var overlays: some View {
@@ -286,7 +282,9 @@ struct CallsScreen: View {
         ForEach(viewModel.rows) { logRow($0) }
       }
       .padding(.bottom, bottomContentPadding)
+      .reportsTabScroll()
     }
+    .underTabHeader()
   }
 
   private func logRow(_ row: CallLogRow) -> some View {

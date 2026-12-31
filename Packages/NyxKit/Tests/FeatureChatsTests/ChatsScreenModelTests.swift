@@ -196,8 +196,6 @@ struct ChatsScreenModelTests {
     #expect(ChatsTextStyles.compactTitle.fontFamily == .bricolageGrotesque)
     #expect(ChatsTextStyles.compactTitle.fontSize == .ui(24))
     #expect(ChatsTextStyles.compactTitle.letterSpacing == .ui(-1.2))
-    #expect(ChatsTextStyles.title.fontSize == .ui(36))
-    #expect(ChatsTextStyles.title.letterSpacing == .ui(-1.8))
     #expect(ChatsTextStyles.emptyTitle == ChatsTextStyles.compactTitle)
     #expect(ChatsTextStyles.emptySubtitle == NyxTypography.ambient.merging(fontSize: .ui(16)))
     #expect(ChatsTextStyles.all.allSatisfy { $0.style.lineHeight == .ui(24) })
@@ -208,13 +206,11 @@ struct ChatsScreenModelTests {
     let tight = ChatsTextStyles.all.filter { entry in
       entry.style.lineHeight < NyxFont.uiFont(for: entry.style).lineHeight - 0.5
     }
-    #expect(Set(tight.map(\.name)) == ["compactTitle", "title", "emptyTitle"])
+    #expect(Set(tight.map(\.name)) == ["compactTitle", "emptyTitle"])
   }
 
-  @Test("the header is padded 10 points over a list and 20 otherwise")
-  func headerPadding() {
-    #expect(ChatsLayout.headerVerticalPadding(isCompact: true) == 10)
-    #expect(ChatsLayout.headerVerticalPadding(isCompact: false) == 20)
+  @Test("the new chat button has its identifier")
+  func newChatIdentifier() {
     #expect(ChatsLayout.newConversationFabIdentifier == "fab_new_conversation")
   }
 

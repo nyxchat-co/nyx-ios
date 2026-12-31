@@ -170,12 +170,6 @@ public struct ChatsUiState: Hashable, Sendable {
       && !messageSearchResults.isEmpty
   }
 
-  /// Whether the title is the compact one, smaller and higher, over a list of conversations.
-  public var shouldShowCompactHeader: Bool {
-    (!hasNoConversationsAtAll && !isLoadingConversations && !showLoadFailedState)
-      && !isSearchActive
-  }
-
   /// Whether the chat filters show: when the user has both direct chats and groups, or a chat to
   /// read, and while the Unread filter is on, so it can be left.
   public var shouldShowFilters: Bool {
