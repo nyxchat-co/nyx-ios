@@ -113,7 +113,7 @@ struct GroupRingsWatchTests {
 
   enum Over: CaseIterable {
     /// A join is told twice: as it takes the ring, and by the state of the call.
-    case time, emptyRoom, callEnd, appLock, signOut, ringTaken, joined
+    case time, emptyRoom, callEnd, appLock, appPark, signOut, ringTaken, joined
   }
 
   @Test(
@@ -143,6 +143,8 @@ struct GroupRingsWatchTests {
         releaseRoute: { _ in released.count += 1 },
         holdSession: { held in sessionHolds.withLock { $0 += held ? 1 : -1 } },
         monotonicMs: { time.withLock { $0 } }, watchPeriodMs: { 5 }))
+    let (locks, lock) = AsyncStream<SessionLock>.makeStream()
+    rings.follow(locks: locks)
     await rings.started(start())
     await waitUntil { peeks.count >= 1 }
 
@@ -162,6 +164,7 @@ struct GroupRingsWatchTests {
     case .emptyRoom: empty.withLock { $0 = true }
     case .callEnd: await rings.callEnded("c")
     case .appLock: await rings.appLocked()
+    case .appPark: lock.yield(.parked)
     case .signOut: await rings.forget()
     case .ringTaken: _ = await rings.take("c")
     case .joined: await rings.joined("c")
@@ -171,6 +174,76 @@ struct GroupRingsWatchTests {
     #expect(released.count == 1)
     #expect(sessionHolds.withLock { $0 } == 0)
     #expect(posted.withLock { $0 }.isEmpty)
+  }
+
+  /// What ends the watch of a ring nobody touched, besides its own end and the lock.
+  enum Replaced: CaseIterable {
+    case newerRing, oneToOneAnswered
+  }
+
+  @Test(
+    "a declined ring's watch ends for a newer ring and for an answered one-to-one ring",
+    arguments: Replaced.allCases)
+  func declinedWatchGivesWay(by: Replaced) async {
+    let released = OSAllocatedUnfairLock(initialState: [String]())
+    let peeks = PeekScript([])
+    let rings = GroupRings(
+      ports: .fake(
+        peek: { _ in
+          peeks.count += 1
+          return GroupCallPeek(count: 2)
+        },
+        releaseRoute: { call in released.withLock { $0.append(call.callId) } },
+        watchPeriodMs: { 5 }))
+    await rings.started(start())
+    await waitUntil { peeks.count >= 1 }
+    await rings.dismiss("c")
+
+    switch by {
+    case .newerRing: await rings.started(start("d"))
+    case .oneToOneAnswered: await rings.missRinging()
+    }
+
+    await waitUntil { !released.withLock { $0 }.isEmpty }
+    #expect(released.withLock { $0 } == ["c"])
+    await rings.appLocked()
+  }
+
+  @Test(
+    "a ring declined while the session is closed holds nothing", arguments: [true, false])
+  func declinedWhileParked(notNow: Bool) async throws {
+    let open = OSAllocatedUnfairLock(initialState: true)
+    let rung = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+    let sessionHolds = OSAllocatedUnfairLock(initialState: 0)
+    let released = PeekScript([])
+    let peeks = PeekScript([])
+    let rings = GroupRings(
+      ports: .fake(
+        isSessionOpen: { open.withLock { $0 } },
+        report: { uuid, _ in
+          rung.withLock { $0 = uuid }
+          return true
+        },
+        peek: { _ in
+          peeks.count += 1
+          return GroupCallPeek(count: 2)
+        },
+        releaseRoute: { _ in released.count += 1 },
+        holdSession: { held in sessionHolds.withLock { $0 += held ? 1 : -1 } },
+        watchPeriodMs: { 5 }))
+    await rings.started(start())
+    await waitUntil { peeks.count >= 1 }
+    open.withLock { $0 = false }
+
+    if notNow {
+      await rings.dismiss("c")
+    } else {
+      await rings.systemEvent(.end(try #require(rung.withLock { $0 }), .unattributed))
+    }
+
+    #expect(sessionHolds.withLock { $0 } == 0)
+    await waitUntil { released.count == 1 }
+    #expect(released.count == 1)
   }
 
   struct StartRow: Sendable, CustomTestStringConvertible {

@@ -112,6 +112,39 @@ struct ClosedAppGroupRingTests {
     try await end(harness)
   }
 
+  @Test("a declined group ring holds the app's session only while it is open")
+  func declinedRingHoldsAnOpenSession() async throws {
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
+    let container = harness.container
+    mediator.serve(container)
+    _ = container.singles.value("callKitSystem") {
+      CallKitSystem(
+        provider: QuietProvider(configuration: CallKitSystem.configuration()),
+        controller: QuietCallController())
+    }
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    container.startCalls()
+    try await unlock(harness)
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    await container.groupRings.started(
+      IncomingGroupCall(
+        call: GroupCall(
+          callId: "c", groupId: Self.groupId, starterDid: Self.member, secret: nil, video: false,
+          startedAt: now, endedAt: nil, own: false),
+        memberCount: 3, silenced: false, receivedAt: now))
+    await container.groupRings.dismiss("c")
+    #expect(container.backupWorkHold.isActive)
+
+    let manager = container.authenticationStateManager
+    #expect(manager.onLocked(closeAfter: container.backupWorkHold))
+
+    #expect(await waitUntil { !container.backupWorkHold.isActive })
+    try #require(await waitUntil { !manager.isAuthenticated })
+    try container.session().database.close()
+  }
+
   @Test("an answered one-to-one push ring ends the group ring that sounds")
   func answeredPushRingMissesTheGroupRing() async throws {
     let container = try ContainerHarness().container

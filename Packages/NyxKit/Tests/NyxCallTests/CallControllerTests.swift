@@ -1221,6 +1221,57 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
   }
 
+  @Test("two callers declined in turn each keep their link")
+  func declinedRingsKeepTheirLinks() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(
+      recorder, mailboxes: [peer.ourDid, otherChat.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
+    await controller.handle(.decline)
+    let second = CallSignal(
+      callId: "00000000-0000-4000-8000-000000000002", seq: 1,
+      payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+    await controller.handle(.offerReceived(peer: otherChat, signal: second, ageMs: 0))
+    await controller.handle(.decline)
+
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(holds.all == ["hold:\(peer.ourDid)", "hold:\(otherChat.ourDid)"])
+  }
+
+  @Test("a ring declined under a lock holds no link")
+  func declinedUnderALockHoldsNoLink() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let controller = makeController(recorder, mailboxes: [peer.ourDid], holds: holds)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
+    await controller.handle(.sessionUsable(false))
+
+    await controller.handle(.decline)
+
+    #expect(await eventually { holds.all == ["hold:\(peer.ourDid)", "release:\(peer.ourDid)"] })
+  }
+
+  @Test("a call back that takes their offer asks about the IP address once")
+  func callBackAsksOnce() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+    let theirs = CallSignal(
+      callId: "00000000-0000-4000-8000-000000000000", seq: 1,
+      payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+    await controller.handle(.offerReceived(peer: peer, signal: theirs, ageMs: 0))
+    await controller.handle(.decline)
+
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+
+    #expect(await controller.state.callID == theirs.callId)
+    #expect(await eventually { await recorder.grantsAsked == [peer.ourDid] })
+    #expect(await controller.state.question == nil)
+  }
+
   @Test("a call on a main-socket DID holds no mailbox link")
   func mainSocketCallHoldsNothing() async {
     let recorder = Recorder()

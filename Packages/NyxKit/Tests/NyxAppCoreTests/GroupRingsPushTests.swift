@@ -407,6 +407,23 @@ struct GroupRingsPushTests {
     await push.systemEvent(.end(Self.uuid, .unattributed))
   }
 
+  @Test("an answered push ring ends the watch of a declined ring")
+  func answeredPushRingEndsADeclinedWatch() async {
+    let record = Record()
+    let rings = ring(generic: .init(uuid: Self.uuid, answered: true), record: record)
+    await rings.started(
+      IncomingGroupCall(
+        call: Self.call("other", endedAt: nil), memberCount: 3, silenced: false,
+        receivedAt: 100_000))
+    await rings.dismiss("other")
+    #expect(record.sessionHolds.withLock { $0 } == 1)
+
+    await rings.received(delivery)
+
+    await waitUntil { record.holds.withLock { $0 } == 0 }
+    #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
   @Test("a ring answered behind the PIN is handed over as the group call once the start is read")
   func answeredBehindThePin() async {
     let record = Record()

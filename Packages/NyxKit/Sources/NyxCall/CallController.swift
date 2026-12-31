@@ -566,7 +566,9 @@ public actor CallController {
       microphoneMuted = false
     }
     // The confirmation given with a start belongs to the call that start made, if it made one
-    if startWarned, case .start = event, machine.state.callID != callBefore,
+    // A call back that takes their offer has that call's id, which may be the one before
+    if startWarned, case .start = event, wasOver,
+      machine.state.phase == .preparing || machine.state.phase == .accepting,
       let callID = machine.state.callID
     {
       consents.insert(callID)
@@ -649,7 +651,7 @@ public actor CallController {
   private var wantedLinkDids: Set<String> {
     let state = machine.state
     let live = state.isNonTerminal ? [state.peer?.ourDid, state.waiting?.peer.ourDid] : []
-    return Set((live + [machine.keptOfferDid]).compactMap { $0 })
+    return Set(live.compactMap { $0 }).union(machine.keptOfferDids)
   }
 
   /// A call on a mailbox DID, running or waiting, holds that mailbox's link while it is not over.
