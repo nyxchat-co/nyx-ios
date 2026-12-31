@@ -121,6 +121,14 @@ struct MovedRootTests {
     #expect(tablet.released.isEmpty)
   }
 
+  @Test("a later move from the same root replaces the note of an earlier one")
+  func laterMoveReplaces() async throws {
+    try await db.deviceStore.noteMovedRoot(from: Self.first, to: Self.second)
+    try await db.deviceStore.noteMovedRoot(from: Self.first, to: Self.third)
+
+    #expect(try await db.deviceStore.movedRoot(from: Self.first) == Self.third)
+  }
+
   @Test("a report for a root that no move leads from is dropped")
   func unknownRootDropped() async throws {
     try await chat(from: Self.third)

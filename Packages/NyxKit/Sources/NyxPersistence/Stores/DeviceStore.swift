@@ -281,8 +281,12 @@ public struct DeviceStore: Sendable {
 
   public func noteMovedRoot(from old: String, to new: String) async throws {
     try await database.write { db in
+      // One note a root: an earlier move from it, one the other side never answered, is void
       try db.execute(
-        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
+        arguments: ["prefix": "\(Self.movedRootPrefix)\(old) "])
+      try db.execute(
+        sql: "INSERT INTO sync_revs (key, rev) VALUES (?, 1)",
         arguments: ["\(Self.movedRootPrefix)\(old) \(new)"])
     }
   }
