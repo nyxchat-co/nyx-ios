@@ -191,6 +191,7 @@ private final class RowStore: GroupCallStore {
     watchers.withLock { $0.append(watcher) }
     return stream
   }
+  func markJoined(callId: String, at: Int64) async throws {}
   func end(callId: String, at: Int64) async throws -> Bool { false }
   func expire(startedBefore before: Int64, at: Int64) async throws {}
 }

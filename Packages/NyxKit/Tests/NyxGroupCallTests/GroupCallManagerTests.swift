@@ -451,6 +451,37 @@ struct GroupCallManagerTests {
     await manager.hangUp()
   }
 
+  @Test("every join that gets in is kept with its time, a rejoin too, and one that does not is not")
+  func keepsEveryJoin() async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    var joins: [String] { log.withLock { $0.filter { $0.hasPrefix("joined ") } } }
+
+    clock.withLock { $0 = Self.now + 5 }
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { await manager.observe().first { _ in true }?.phase == .active }
+    #expect(joins == ["joined c 5"])
+
+    await manager.hangUp()
+    await waitUntil { await !manager.isInCall }
+    clock.withLock { $0 = Self.now + 9 }
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { joins.count == 2 }
+    #expect(joins == ["joined c 5", "joined c 9"])
+    await manager.hangUp()
+  }
+
+  @Test("a call that never got into its room is not kept as joined")
+  func refusedJoinIsNotKept() async {
+    let (manager, _) = manager(
+      blockConnect: false, joinable: Self.videoCall,
+      joinAnswers: .success(GroupCallJoinReply(status: 404, body: Data())))
+
+    _ = await manager.join(callId: "c", warned: false)
+
+    #expect(await manager.observe().first { _ in true }?.failure == .gone)
+    #expect(log.withLock { !$0.contains { $0.hasPrefix("joined ") } })
+  }
+
   @Test(
     "a refusal ends a join at once",
     arguments: [(404, GroupCallFailure.gone), (429, GroupCallFailure.rateLimited)])
@@ -1418,6 +1449,9 @@ private struct StubStore: GroupCallStore {
   }
   func live(groupId: String) async throws -> [GroupCall] { before.withLock { $0 } }
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { rows.read() }
+  func markJoined(callId: String, at: Int64) async throws {
+    log.withLock { $0.append("joined \(callId) \(at - 1_800_000_000_000)") }
+  }
   func end(callId: String, at: Int64) async throws -> Bool {
     log.withLock { $0.append("end") }
     return true
