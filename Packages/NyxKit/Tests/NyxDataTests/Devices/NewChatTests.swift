@@ -86,6 +86,15 @@ struct NewChatTests {
         thisDevice: true))
   }
 
+  /// The main device's list for the root of `id` names this device's DID.
+  private func nameDevice(of id: String) async throws {
+    let root = "did:peer:2.EzMe\(id)"
+    try await db.deviceStore.putList(
+      DeviceListRecord(
+        rootDid: root, own: true, version: 1, tag: "tag",
+        blob: FakeDeviceVerifier.blob(root: root, version: 1, devices: ["did:mb:\(id)"])))
+  }
+
   @Test("at Maximum only the chats made after the link get a mailbox, one a pass, the latest first")
   func maximumMakesNewChatsOnly() async throws {
     try await linkTo(main: true)
@@ -175,6 +184,7 @@ struct NewChatTests {
     var pending = false
     var marked = false
     var made = false
+    var named = false
     var shows: ChatSetup?
 
     var testDescription: String { name }
@@ -185,7 +195,8 @@ struct NewChatTests {
     Line(name: "a chat made after it", marked: true, shows: .beingSetUp),
     Line(name: "a group we are in", group: true, shows: .notSetUp),
     Line(name: "a new group", group: true, marked: true, shows: .beingSetUp),
-    Line(name: "a chat with its DID", marked: true, made: true, shows: nil),
+    Line(name: "a chat whose new DID the list does not name", made: true, shows: .beingSetUp),
+    Line(name: "a chat the list names", made: true, named: true, shows: nil),
     Line(name: "below Maximum", maximum: false, shows: nil),
     Line(name: "the main device", linked: false, shows: nil),
     Line(name: "a group we left", group: true, left: true, shows: nil),
@@ -204,6 +215,7 @@ struct NewChatTests {
     }
     if line.marked { try await markNew("c1") }
     if line.made { try await fileDevice(of: "c1") }
+    if line.named { try await nameDevice(of: "c1") }
     let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: line.maximum))
 
     let first = await setups.observe("c1").first { _ in true }
@@ -211,7 +223,7 @@ struct NewChatTests {
     #expect(first == .some(line.shows))
   }
 
-  @Test("the chats not set up are one list, which a DID leaves")
+  @Test("the chats not set up are one list, which a chat leaves once its DID is named")
   func notReady() async throws {
     try await linkTo(main: true)
     try await chat("c1")
@@ -223,6 +235,8 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("waiting")))
 
     try await fileDevice(of: "c1")
+    #expect(await setups.isNotReady("c1"))
+    try await nameDevice(of: "c1")
 
     #expect(await values.next() == [])
     #expect(!(await setups.isNotReady("c1")))
@@ -238,7 +252,7 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("c1")))
   }
 
-  @Test("the line goes by itself once the chat has its DID")
+  @Test("the line says the chat is being set up with its DID, and goes once the DID is named")
   func goesWithTheDid() async throws {
     try await linkTo(main: true)
     try await chat("c1")
@@ -247,6 +261,8 @@ struct NewChatTests {
     #expect(await values.next() == .some(.notSetUp))
 
     try await fileDevice(of: "c1")
+    #expect(await values.next() == .some(.beingSetUp))
+    try await nameDevice(of: "c1")
 
     #expect(await values.next() == .some(nil))
   }

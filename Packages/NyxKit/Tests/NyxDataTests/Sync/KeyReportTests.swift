@@ -126,6 +126,8 @@ struct KeyReportTests {
 
     #expect(reports.count == 1)
     #expect(!reports.joined().contains("kept_report_at"))
+    // Filled to one size, which the frame around it only adds to
+    #expect(reports.joined().utf8.count > LinkItems.reportBytes)
   }
 
   @Test(

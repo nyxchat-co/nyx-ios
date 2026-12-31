@@ -1,8 +1,8 @@
-/// Why a linked device at Maximum cannot write in a chat: it has no DID of its own there.
+/// Why a linked device at Maximum cannot write in a chat: the chat does not work on it yet.
 public enum ChatSetup: Sendable, Equatable {
   /// A chat the link brought: it gets no DID by itself.
   case notSetUp
-  /// A chat made after the link, which waits for its turn.
+  /// A chat that waits for its turn, or for the main device to name its new DID.
   case beingSetUp
 }
 

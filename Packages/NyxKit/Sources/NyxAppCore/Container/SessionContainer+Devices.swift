@@ -174,7 +174,7 @@ extension SessionContainer {
           let delete = DeleteConversationUseCase(
             messageRepository: messageRepository, groupRepository: groupRepository,
             whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
-            flush: flushControlOutboxUseCase)
+            flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
         sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
@@ -201,7 +201,7 @@ extension SessionContainer {
           let delete = DeleteConversationUseCase(
             messageRepository: messageRepository, groupRepository: groupRepository,
             whistleRepository: whistleRepository, messageDeletion: messageDeletionRepository,
-            flush: flushControlOutboxUseCase)
+            flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
         sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))

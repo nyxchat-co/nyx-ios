@@ -552,7 +552,7 @@ extension AppShell {
       messageRepository: session.messageRepository, groupRepository: session.groupRepository,
       whistleRepository: session.whistleRepository,
       messageDeletion: session.messageDeletionRepository,
-      flush: session.flushControlOutboxUseCase)
+      flush: session.flushControlOutboxUseCase, setups: session.chatSetups)
   }
 }
 

@@ -225,6 +225,13 @@ public enum LinkItems {
       bundles.put(.object(entry))
     }
     body.put("bundles", bundles)
+    return .linking(.deviceKeys, body)
+  }
+
+  /// `report`, a `device-keys` item, filled to `reportBytes`; a larger one, and any other item,
+  /// as it is.
+  public static func filled(_ report: SyncItem) -> SyncItem {
+    guard case .linking(.deviceKeys, let body) = report else { return report }
     return .linking(.deviceKeys, padded(body))
   }
 

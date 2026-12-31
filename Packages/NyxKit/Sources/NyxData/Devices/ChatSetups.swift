@@ -5,7 +5,7 @@ import NyxPersistence
 import os
 
 /// Which chat of a linked device cannot be written in yet: at Maximum, one the device has no DID of
-/// its own in. nyx-android's `RoomChatSetups`.
+/// its own in, or one the main device's list does not name yet. nyx-android's `RoomChatSetups`.
 public struct ChatSetups: ChatSetupDirectory {
   private let store: DeviceStore
   private let anonymity: any MaximumAnonymityRepository

@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import NyxDomain
+import NyxProtocol
 
 /// What `DeviceStore.apply(_:devices:now:)` did with a signed list.
 public enum DeviceListOutcome: Sendable, Hashable {
@@ -25,9 +26,11 @@ public struct DeviceSeatFacts: Sendable, Equatable, CustomStringConvertible {
   }
 }
 
-/// A chat a linked device has no DID of its own in: an active direct chat or a group we are in.
+/// A chat that does not work on a linked device yet: an active direct chat or a group we are in,
+/// where it has no DID of its own, or one the main device's list does not name.
 public struct ChatWithoutDevice: Sendable, Equatable {
-  /// It came after the link and waits for its mailbox (`DeviceStore.newChats()`).
+  /// It is being set up: it has its DID, or it came after the link and waits for its mailbox
+  /// (`DeviceStore.newChats()`).
   public let queued: Bool
 
   public init(queued: Bool) {
@@ -279,6 +282,31 @@ public struct DeviceStore: Sendable {
   /// stays on this device.
   public static let movedRootPrefix = "moved-root:"
 
+  /// Drops the notes of the chats that are gone: a note stays while a chat or a group speaks from
+  /// the root it leads to, or a note that stays leads on from there.
+  public func pruneMovedRoots() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          WITH RECURSIVE pairs(key, rest) AS (
+            SELECT key, substr(key, length(:prefix) + 1) FROM sync_revs \
+            WHERE substr(key, 1, length(:prefix)) = :prefix
+          ), notes(key, old, new) AS (
+            SELECT key, substr(rest, 1, instr(rest, ' ') - 1), substr(rest, instr(rest, ' ') + 1) \
+            FROM pairs
+          ), live(key, old) AS (
+            SELECT key, old FROM notes \
+            WHERE EXISTS (SELECT 1 FROM conversations WHERE instr(participants, '"' || new || '"') > 0) \
+            OR EXISTS (SELECT 1 FROM group_members WHERE is_self = 1 AND group_did = new)
+            UNION
+            SELECT notes.key, notes.old FROM notes JOIN live ON notes.new = live.old
+          )
+          DELETE FROM sync_revs WHERE key IN (SELECT key FROM notes) \
+          AND key NOT IN (SELECT key FROM live)
+          """, arguments: ["prefix": Self.movedRootPrefix])
+    }
+  }
+
   public func noteMovedRoot(from old: String, to new: String) async throws {
     try await database.write { db in
       // One note a root: an earlier move from it, one the other side never answered, is void
@@ -323,15 +351,15 @@ public struct DeviceStore: Sendable {
     }
   }
 
-  /// The chat `conversation` while this is a linked device with no DID of its own in it, the current
-  /// answer first, then after any change. Nil on the main device and for a chat nobody writes to.
+  /// The chat `conversation` while it does not work on this linked device, the current answer first,
+  /// then after any change. Nil on the main device and for a chat nobody writes to.
   public func observeChatWithoutDevice(conversation: String)
     -> AsyncThrowingStream<ChatWithoutDevice?, any Error>
   {
     database.observe { db in
       guard try Self.isLinkedDevice(db),
         let chat = try ConversationRecord.fetchOne(db, key: conversation),
-        try Self.lacksDevice(chat, db)
+        let missing = try Self.standing(of: chat, db)
       else { return nil }
       let marked =
         try Bool.fetchOne(
@@ -339,7 +367,8 @@ public struct DeviceStore: Sendable {
           arguments: [Self.newChatPrefix + conversation]) == true
       // A hidden direct chat is in no queue (`OwnRoots`)
       return ChatWithoutDevice(
-        queued: marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
+        queued: missing == .unnamed
+          || marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
     }
   }
 
@@ -351,7 +380,7 @@ public struct DeviceStore: Sendable {
       let chats = try ConversationRecord.fetchAll(
         db, sql: "SELECT * FROM conversations WHERE status = ?",
         arguments: [ConversationStatus.active.rawValue])
-      return try Set(chats.filter { try Self.lacksDevice($0, db) }.map(\.id))
+      return try Set(chats.filter { try Self.standing(of: $0, db) != nil }.map(\.id))
     }
   }
 
@@ -361,7 +390,7 @@ public struct DeviceStore: Sendable {
       guard try Self.isLinkedDevice(db),
         let chat = try ConversationRecord.fetchOne(db, key: conversation)
       else { return false }
-      return try Self.lacksDevice(chat, db)
+      return try Self.standing(of: chat, db) != nil
     }
   }
 
@@ -369,9 +398,16 @@ public struct DeviceStore: Sendable {
     try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE main = 1)") == true
   }
 
-  /// Whether `chat` is one somebody writes to and this device has no DID of its own in it.
-  private static func lacksDevice(_ chat: ConversationRecord, _ db: Database) throws -> Bool {
-    guard chat.status == ConversationStatus.active.rawValue else { return false }
+  private enum Missing {
+    /// No DID of this device under the root.
+    case did
+    /// One the main device's list does not name yet: the other side does not know it.
+    case unnamed
+  }
+
+  /// What a chat somebody writes to still lacks on this device; nil when it works.
+  private static func standing(of chat: ConversationRecord, _ db: Database) throws -> Missing? {
+    guard chat.status == ConversationStatus.active.rawValue else { return nil }
     let root: String?
     switch chat.type {
     case ConversationType.group.rawValue:
@@ -391,14 +427,20 @@ public struct DeviceStore: Sendable {
     default:
       root = nil
     }
-    guard let root else { return false }
-    return try Bool.fetchOne(
-      db,
-      sql: """
-        SELECT EXISTS (SELECT 1 FROM devices WHERE root_did = ? AND this_device = 1 \
-        AND retired_at IS NULL)
-        """,
-      arguments: [root]) == false
+    guard let root else { return nil }
+    guard
+      let own = try String.fetchOne(
+        db,
+        sql: """
+          SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
+          AND retired_at IS NULL
+          """,
+        arguments: [root])
+    else { return .did }
+    let list = try DeviceListRecord.fetchOne(
+      db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
+    let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
+    return named.contains { $0.utf8.elementsEqual(own.utf8) } ? nil : .unnamed
   }
 
   // MARK: - Spares

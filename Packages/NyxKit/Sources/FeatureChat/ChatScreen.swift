@@ -1150,8 +1150,9 @@ public struct ChatScreen: View {
 
     DeleteConfirmationModal(
       isVisible: state.showDeleteConfirmation,
+      // A group not set up here is not left: its delete is of the copy on this device
       itemType: DeleteConfirmationType(
-        conversationType: state.conversation?.type, status: state.conversation?.status),
+        conversationType: state.conversation?.type, status: state.actingConversation?.status),
       // Deleted here only, where the other side cannot be told yet
       alsoDelete: state.actingConversation.flatMap {
         DeleteReach.isOffered(for: $0)

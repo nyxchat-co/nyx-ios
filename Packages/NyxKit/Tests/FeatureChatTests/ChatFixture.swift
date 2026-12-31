@@ -225,7 +225,8 @@ final class ChatFixture {
       deleteConversationUseCase: DeleteConversationUseCase(
         messageRepository: messageRepository, groupRepository: groupRepository,
         whistleRepository: whistleRepository, messageDeletion: FakeMessageDeletionRepository(),
-        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+        setups: StubChatSetups()),
       setConversationMutedUseCase: SetConversationMutedUseCase(
         messageRepository: messageRepository),
       setConversationBlockedUseCase: SetConversationBlockedUseCase(

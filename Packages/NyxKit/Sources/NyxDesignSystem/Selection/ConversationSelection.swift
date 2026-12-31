@@ -440,13 +440,15 @@ public final class ConversationSelection {
     state.actions = ConversationActions.available(selection: selected, inHiddenList: inHiddenList)
     state.fromSheet = fromSheet
     state.soleType = selected.count == 1 ? selected[0].type : nil
-    state.soleStatus = selected.count == 1 ? selected[0].status : nil
     state.soleName = selected.count == 1 ? selected[0].displayName : nil
     publishReach()
     followUnready()
   }
 
   private func publishReach() {
+    // A group not set up here words its delete as one of the copy on this device
+    state.soleStatus =
+      selected.count == 1 && !unready.contains(selected[0].id) ? selected[0].status : nil
     state.deleteReachesOtherSide = selected.contains {
       !unready.contains($0.id) && DeleteReach.isOffered(for: $0)
     }

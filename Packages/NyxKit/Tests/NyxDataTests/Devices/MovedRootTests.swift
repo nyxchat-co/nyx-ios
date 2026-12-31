@@ -1,13 +1,13 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// The main device's book of lists over a test database, with a linked tablet that reports the DID
 /// it made under a root.
@@ -127,6 +127,22 @@ struct MovedRootTests {
     try await db.deviceStore.noteMovedRoot(from: Self.first, to: Self.third)
 
     #expect(try await db.deviceStore.movedRoot(from: Self.first) == Self.third)
+  }
+
+  @Test("the notes of a chain stay while its chat does, and go with it")
+  func notesGoWithTheirChat() async throws {
+    try await chat(from: Self.third)
+    try await db.deviceStore.noteMovedRoot(from: Self.first, to: Self.second)
+    try await db.deviceStore.noteMovedRoot(from: Self.second, to: Self.third)
+
+    try await db.deviceStore.pruneMovedRoots()
+    #expect(try await db.deviceStore.movedRoot(from: Self.first) == Self.second)
+    #expect(try await db.deviceStore.movedRoot(from: Self.second) == Self.third)
+
+    try await db.database.write { try $0.execute(sql: "DELETE FROM conversations") }
+    try await db.deviceStore.pruneMovedRoots()
+    #expect(try await db.deviceStore.movedRoot(from: Self.first) == nil)
+    #expect(try await db.deviceStore.movedRoot(from: Self.second) == nil)
   }
 
   @Test("a report for a root that no move leads from is dropped")

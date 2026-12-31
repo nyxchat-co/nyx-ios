@@ -738,6 +738,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     do {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
       try await devices.pruneNewChats()
+      try await devices.pruneMovedRoots()
     } catch {
       log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
     }
@@ -1045,18 +1046,24 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         undecodable.append(id)
         continue
       }
-      // A report's time stays on this phone
+      var bytes = row.body.utf8.count
+      // A report's time stays on this phone. One that keeps the rules of a mailbox is filled to one
+      // size: its own would tell how many members a group has
       if case .linking(.deviceKeys, var report) = item {
         report.remove(Self.keptReportAt)
         item = .linking(.deviceKeys, report)
+        if await isTimed(row) {
+          item = LinkItems.filled(item)
+          bytes = LinkItems.reportBytes
+        }
       }
-      if !current.items.isEmpty && current.bytes + row.body.utf8.count > Self.maxFrameBytes {
+      if !current.items.isEmpty && current.bytes + bytes > Self.maxFrameBytes {
         frames.append((current.ids, current.items))
         current = ([], [], 0)
       }
       current.ids.append(id)
       current.items.append(item)
-      current.bytes += row.body.utf8.count
+      current.bytes += bytes
     }
     if !current.items.isEmpty { frames.append((current.ids, current.items)) }
     try? await store.remove(ids: undecodable)
