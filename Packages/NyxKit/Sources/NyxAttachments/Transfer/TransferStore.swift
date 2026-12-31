@@ -224,23 +224,91 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
   public func update(
     _ item: AttachmentRecord, from: String, preview: AttachmentPreviewRecord? = nil
   ) async throws -> Bool {
-    let attachmentStore = attachmentStore
-    let messageStore = messageStore
-    return try await transaction {
-      guard let row = try await attachmentStore.getAttachment(item.id) else { return false }
-      let status = try await messageStore.getMessageById(row.messageId)?.status
-      guard KotlinText.equals(row.transferState, from),
-        let status, Self.writableMessageStates.contains(where: { KotlinText.equals($0, status) })
-      else { return false }
-      var write = item
-      write.peerFetchState = row.peerFetchState
-      write.peerDeleteState = row.peerDeleteState
-      write.conversationId = row.conversationId
-      write.messageTimestamp = row.messageTimestamp
-      if try await attachmentStore.updateAttachment(write) == 0 { return false }
-      if let preview { try await attachmentStore.insertPreview(preview) }
-      return true
+    try await transaction { try await self.write(item, from: from, preview: preview) }
+  }
+
+  /// `update(_:from:preview:)` inside a transaction of the caller's.
+  private func write(
+    _ item: AttachmentRecord, from: String, preview: AttachmentPreviewRecord?
+  ) async throws -> Bool {
+    guard let row = try await attachmentStore.getAttachment(item.id) else { return false }
+    let status = try await messageStore.getMessageById(row.messageId)?.status
+    guard KotlinText.equals(row.transferState, from),
+      let status, Self.writableMessageStates.contains(where: { KotlinText.equals($0, status) })
+    else { return false }
+    var write = item
+    write.peerFetchState = row.peerFetchState
+    write.peerDeleteState = row.peerDeleteState
+    write.conversationId = row.conversationId
+    write.messageTimestamp = row.messageTimestamp
+    if try await attachmentStore.updateAttachment(write) == 0 { return false }
+    if let preview { try await attachmentStore.insertPreview(preview) }
+    return true
+  }
+
+  /// The other `PREPARING` items that are to read the picked source of `item`, of the same kind and
+  /// in chats with people: one share sent to several chats. A copy of `item`'s ciphertext stands in
+  /// for the source in each (`encrypted(_:preview:source:copies:)`). None for a whistle thread's
+  /// item, on either side: it is prepared to a geometry of its own. `item`'s own message may be
+  /// gone by now, deleted while it was prepared: the others still take their copy.
+  public func sameSource(as item: AttachmentRecord) async throws -> [String] {
+    guard let source = Self.pickedSourceOf(item),
+      try await conversationTypeOf(item.messageId) != .whistle
+    else { return [] }
+    var others: [String] = []
+    for other in try await attachmentStore.getPreparingFrom(source, kind: item.kind)
+    where !KotlinText.equals(other.id, item.id) {
+      if let type = try await conversationTypeOf(other.messageId), type != .whistle {
+        others.append(other.id)
+      }
     }
+    return others
+  }
+
+  /// `item` as its preparation left it, stored as `update(_:from:preview:)` does from `PREPARING`,
+  /// and in the same transaction each of `copies`, a copy of its file by the id of an item
+  /// `sameSource(as:)` named, takes the place of `source` in that item: the copy's name, `item`'s
+  /// key and padded size, which read it, what the preparation found of the content, and `preview`.
+  /// The copies are given whether or not `item` itself is still wanted, so a message cancelled or
+  /// deleted while it was prepared takes nothing from the others.
+  ///
+  /// - Returns: whether `item` itself moved, and the copies no item took.
+  public func encrypted(
+    _ item: AttachmentRecord, preview: AttachmentPreviewRecord?, source: String?,
+    copies: [String: String]
+  ) async throws -> (stored: Bool, unused: [String]) {
+    try await transaction {
+      let stored = try await self.write(
+        item, from: TransferState.preparing.rawValue, preview: preview)
+      var unused: [String] = []
+      for (itemId, copy) in copies {
+        guard var row = try await self.attachmentStore.getAttachment(itemId),
+          row.sourceUri == source
+        else {
+          unused.append(copy)
+          continue
+        }
+        row.mediaType = item.mediaType
+        row.size = item.size
+        row.paddedSize = item.paddedSize
+        row.width = item.width
+        row.height = item.height
+        row.durationMs = item.durationMs
+        row.blobKey = item.blobKey
+        row.sourceUri = copy
+        var theirs = preview
+        theirs?.attachmentId = itemId
+        if try await !self.write(row, from: TransferState.preparing.rawValue, preview: theirs) {
+          unused.append(copy)
+        }
+      }
+      return (stored, unused)
+    }
+  }
+
+  /// Whether an item is still to be read from the picked source `uri`, so its copy has to stay.
+  public func isSourceNamed(_ uri: String) async throws -> Bool {
+    try await attachmentStore.isSourceNamed(uri)
   }
 
   /// A permanent failure: the message moves `SENDING → FAILED` by

@@ -6149,6 +6149,15 @@ Each entry: what Android does, what iOS does instead, and why.
     conversation does not come in 3 seconds, hands the copies back and shows
     `attachment_error_not_available`; clearing the view model hands them back as well (an addition
     to what Android's hook has, since the copies are the app's).
+  - **Several chats.** As Android's (`ShareToChatsUseCase`), with these differences. The copy in
+    `PickedFiles` goes at a lock or the next start, so an item not yet prepared then fails in its
+    chat as "Source no longer available", as a composer send does; a chat that got its copy of the
+    ciphertext is not affected. VoiceOver offers no "Select" past ten chats, where Android's action
+    reports failure. The system's back gesture leaves the picker and drops the share even with a
+    selection on; the arrow of the search bar leaves the selection first. Two passes can prepare
+    side by side (a chat with a mailbox has a lane and locks of its own), so `ItemPreparer` holds a
+    picked source under a lock of its own from the read of the row to the release, where Android
+    settles the two with `nameFile` and another try.
   - **Links.** A shared web link arrives as `public.url` and becomes text, a `file://` URL is
     refused (the extension takes bytes only from a provider's file representation, never from a URL
     it names), and a text file that Files hands over (it registers a text type and its file URL) is

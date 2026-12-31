@@ -347,6 +347,36 @@ extension TransferRunnerTests {
     #expect(try await stateOf("whistle-item-2") == TransferState.encrypted.rawValue)
   }
 
+  @Test("should keep the order of the queue in a pass given one conversation")
+  func conversationPassHoldsNoUploadBack() async throws {
+    // Given - an encrypted message, and a newer one still to prepare
+    try await givenWhistleItem(
+      "whistle-1", messageId: "whistle-message-1", itemId: "whistle-item-1")
+    try await db.messages.insertMessage(
+      testMessage("whistle-message-2", timestamp: 2_000, conversationId: "whistle-1"))
+    sources.add(Self.source, [UInt8](repeating: 3, count: 5_000))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "whistle-item-2", "whistle-message-2", .preparing, size: 5_000, sourceUri: Self.source,
+        conversationId: "whistle-1")
+    ])
+    let lane = TestLane()
+    for blobId in [testBlobID, "iy7Z1u_E9jHEhjwiMU7tpg"] {
+      lane.grants.grant(blobId: blobId)
+      lane.uploads.answerPut(.complete)
+    }
+    let (phases, onPhase) = phaseRecorder()
+
+    // When
+    _ = try await runner(
+      lane: .whistle, whistleLanes: lanesOf(["whistle-1": lane]), whistles: takingFiles("whistle-1")
+    ).run([.prepare, .upload], conversationId: "whistle-1", onPhase: onPhase)
+
+    // Then - the older one did not wait for the preparation
+    #expect(Self.turns(phases.withLock { $0 }) == [.upload, .prepare, .upload])
+    #expect(dispatch.dispatched == ["whistle-message-1", "whistle-message-2"])
+  }
+
   @Test("should download only the tapped items of the conversation a pass is given")
   func conversationPassDownloadsOnlyItsOwn() async throws {
     // Given - a tapped download in each of two whistle threads

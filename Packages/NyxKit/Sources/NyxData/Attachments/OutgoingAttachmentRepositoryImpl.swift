@@ -95,6 +95,46 @@ public final class OutgoingAttachmentRepositoryImpl: OutgoingAttachmentRepositor
     return sending
   }
 
+  public func createMessages(
+    _ messages: [Message], items: [OutgoingAttachment], names: OutgoingNames
+  ) async throws -> [Message] {
+    var sending: [Message] = []
+    for message in messages { sending.append(try await stored(message)) }
+    // Each source is described once, for the first chat's rows; the others' are copies of them
+    var first: [AttachmentRecord] = []
+    for (index, item) in items.enumerated() {
+      guard let message = sending.first else { return [] }
+      first.append(await rowOf(message: message, index: index, item: item, names: names))
+    }
+    let chats = sending.enumerated().map { position, message in
+      (
+        message,
+        position == 0
+          ? first
+          : first.map { row in
+            var copy = row
+            copy.id = UUID().uuidString.lowercased()
+            copy.messageId = message.id
+            copy.conversationId = message.conversationId
+            copy.messageTimestamp = message.timestamp
+            return copy
+          }
+      )
+    }
+    try await transaction {
+      for (message, rows) in chats {
+        try await messageStore.insertMessage(MessageMapper.toEntity(message))
+        if message.status == .sending {
+          try await conversationStore.updateTimestamp(
+            conversationId: message.conversationId, timestamp: message.timestamp,
+            now: clock.currentTimeMillis)
+        }
+        try await attachmentStore.insertAttachments(rows)
+      }
+    }
+    return sending
+  }
+
   public func paddedSizeOf(_ item: OutgoingAttachment) async throws -> Int64? {
     // A photo's size is its re-encoded output's
     if item.kind != .file { return nil }

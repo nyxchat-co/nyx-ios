@@ -1403,6 +1403,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case shareNotificationOpenToFinish = "share_notification_open_to_finish"
   case shareTargetEmptySubtitle = "share_target_empty_subtitle"
   case shareTargetEmptyTitle = "share_target_empty_title"
+  case shareTargetSelect = "share_target_select"
   case shareTargetTitle = "share_target_title"
   case siteLanguage = "site_language"
   case storageActionsTitle = "storage_actions_title"
