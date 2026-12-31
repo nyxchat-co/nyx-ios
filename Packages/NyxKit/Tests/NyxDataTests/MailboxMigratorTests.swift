@@ -52,7 +52,8 @@ struct MailboxMigratorTests {
   private func migrator(
     on: Bool = true, lists: any RebindLists = NoRebindLists(),
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
-    mintDevice: @escaping @Sendable () async -> Void = {}, isMain: Bool = true,
+    mintDevice: @escaping @Sendable () async -> Void = {},
+    mintDevices: @escaping @Sendable () async -> Int = { 0 }, isMain: Bool = true,
     linkedDevices: @escaping @Sendable (String) async -> [String] = { _ in [] },
     oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     times: MailboxMoveTimes = .passed()
@@ -66,7 +67,7 @@ struct MailboxMigratorTests {
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
       devicesPending: devicesPending,
-      mintDevice: mintDevice, isMain: { isMain },
+      mintDevice: mintDevice, mintDevices: mintDevices, isMain: { isMain },
       backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } },
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
@@ -142,6 +143,29 @@ struct MailboxMigratorTests {
     advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
     await migrator.run()
     #expect(channel.rotations.count == 2)
+  }
+
+  @Test(
+    "below Maximum the DIDs a join left are made at once, and a try that makes none waits longer")
+  func joinLeftoversAreMintedAtOnce() async throws {
+    let tries = OSAllocatedUnfairLock(initialState: 0)
+    let migrator = migrator(
+      on: false, devicesPending: { 1 },
+      mintDevices: {
+        tries.withLock { $0 += 1 }
+        return 0
+      })
+    func tried(after seconds: Int64) async -> Int {
+      advance(seconds * 1_000)
+      await migrator.run()
+      return tries.withLock { $0 }
+    }
+
+    #expect(await tried(after: 0) == 1)
+    #expect(await tried(after: 29) == 1)
+    #expect(await tried(after: 1) == 2)
+    #expect(await tried(after: 59) == 2)
+    #expect(await tried(after: 1) == 3)
   }
 
   @Test("a linked device's DIDs are made one at a time on the same spread as the chat moves")
