@@ -129,20 +129,33 @@ struct CallsTabHeaderTests {
 
 private actor DeletedCalls {
   var ids: [String] = []
+  var started: [StartedCall] = []
   func add(_ new: [String]) { ids += new }
+  func add(_ call: StartedCall) { started.append(call) }
+}
+
+struct StartedCall: Equatable {
+  let media: Set<CallMedia>
+  let warned: Bool
 }
 
 struct RecordingCalls: CallsFacade {
   var log: [CallLogRow] = []
+  /// What a call button does, for a test that places a call.
+  var availability: CallAvailability?
   private let recorder = DeletedCalls()
   var deleted: [String] { get async { await recorder.ids.sorted() } }
+  var started: [StartedCall] { get async { await recorder.started } }
 
   func deleteCalls(callIDs: [String]) async throws { await recorder.add(callIDs) }
   func deleteLog(conversationID: String) async throws {}
   func clearLog() async throws {}
   func observeState() -> AsyncStream<CallState> { AsyncStream { $0.finish() } }
   func observeCallable(conversationID: String) -> AsyncStream<CallAvailability> {
-    AsyncStream { $0.finish() }
+    AsyncStream {
+      if let availability { $0.yield(availability) }
+      $0.finish()
+    }
   }
   func observeLog() -> AsyncStream<[CallLogRow]> {
     AsyncStream {
@@ -153,7 +166,9 @@ struct RecordingCalls: CallsFacade {
   func observeConversationLog(conversationID: String) -> AsyncStream<[CallLogEntry]> {
     AsyncStream { $0.finish() }
   }
-  func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {}
+  func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {
+    await recorder.add(StartedCall(media: media, warned: warned))
+  }
   func isMailboxChat(conversationID: String) async -> Bool { false }
   func confirmMailboxWarning(callID: String?) async {}
   func setMailboxChatOpen(conversationID: String, open: Bool) async {}
