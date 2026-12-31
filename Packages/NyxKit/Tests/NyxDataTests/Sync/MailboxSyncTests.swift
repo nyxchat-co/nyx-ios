@@ -344,7 +344,7 @@ struct MailboxSyncTests {
     #expect(wire.sent.isEmpty)
 
     // A link-up right after the DID was made would tie the report to the new mailbox
-    clock.advance(by: SyncOutbox.reportDelay - .milliseconds(1))
+    clock.advance(by: .seconds(3 * 60 * 60) - .milliseconds(1))
     await outbox.flush(mailbox: "did:mb:link", authenticatedAt: clock.currentTimeMillis)
     #expect(wire.sent.isEmpty)
 
