@@ -70,9 +70,16 @@ public final class IncomingSyncHandler: Sendable {
   private let repository: any SyncFramesRepository
   private let links: (any LinkFrameHandler)?
 
-  public init(repository: any SyncFramesRepository, links: (any LinkFrameHandler)? = nil) {
+  private let heard: @Sendable () async -> Void
+
+  /// - Parameter heard: told once a frame of a link pair is taken.
+  public init(
+    repository: any SyncFramesRepository, links: (any LinkFrameHandler)? = nil,
+    heard: @escaping @Sendable () async -> Void = {}
+  ) {
     self.repository = repository
     self.links = links
+    self.heard = heard
   }
 
   public func handleMessage(_ message: String) async throws {
@@ -80,6 +87,7 @@ public final class IncomingSyncHandler: Sendable {
     let type = json.optString("type", fallback: "")
     if type.isSameText(as: DIDCommType.sync.rawValue) {
       try await repository.applySync(messageJson: message)
+      await heard()
     } else if type.isSameText(as: DIDCommType.link.rawValue)
       || type.isSameText(as: DIDCommType.linkAccept.rawValue)
       || type.isSameText(as: DIDCommType.linkRefused.rawValue)
@@ -89,6 +97,7 @@ public final class IncomingSyncHandler: Sendable {
         let to = json.optJSONArray("to")?.optNonEmptyString(0)
       else { return }
       try await links?.take(type: type, from: from, to: to, body: json.opt("body"))
+      await heard()
     } else {
       try await repository.checkStaleList(messageJson: message)
     }

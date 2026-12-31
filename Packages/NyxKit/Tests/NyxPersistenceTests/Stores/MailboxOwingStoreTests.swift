@@ -64,6 +64,21 @@ struct MailboxOwingStoreTests {
     #expect(try await store.owing(now: 1_000) == [Self.box])
   }
 
+  @Test("a report queued for a link pair leaves the pair's turn in the sweep where it was")
+  func linkPairKeepsItsTurn() async throws {
+    let link = "did:peer:2.EzLink"
+    try await store.insert(
+      MailboxRecord(
+        did: link, conversation: nil, wakeKey: Data(repeating: 3, count: 32), state: .active))
+    try await write(
+      """
+      INSERT INTO own_devices VALUES ('d1', 'Laptop', 'ios', 0, '\(link)', 'did:peer:2.EzPeer')
+      """)
+    try await write("INSERT INTO sync_outbox VALUES (1, 'd1', 'device-keys', NULL, '{}', 150)")
+
+    #expect(try await store.owing(now: 1_000) == [])
+  }
+
   @Test("an act dated after now, as after a clock set back, makes no mailbox owe")
   func futureOwesNothing() async throws {
     try await write(Self.acts[0](150))

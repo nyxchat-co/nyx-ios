@@ -652,7 +652,9 @@ public final class SessionContainer: Sendable {
         groupCalls: groupCallRepository, ringKeys: groupRingKeys,
         devices: IncomingDevicesHandler(repository: deviceFramesRepository),
         spare: IncomingSpareHandler(repository: deviceFramesRepository),
-        sync: IncomingSyncHandler(repository: syncApplier, links: linkFrameTaker),
+        sync: IncomingSyncHandler(
+          repository: syncApplier, links: linkFrameTaker,
+          heard: { [unowned self] in await syncOutbox.linkPairHeard() }),
         pendingFrames: pendingGroupFrames)
     }
   }

@@ -493,6 +493,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   // MARK: - Sending
 
+  /// A frame of a link pair was taken. Where it arrived on that pair's mailbox, what the pair owes
+  /// leaves on it: that one mailbox, and nothing is dialled.
+  public func linkPairHeard() async {
+    guard let did = MailboxReach.current?.mailbox,
+      await ownDevices().contains(where: { $0.linkOurDid.utf8.elementsEqual(did.utf8) })
+    else { return }
+    await flush(mailbox: did, authenticatedAt: clock.currentTimeMillis)
+  }
+
   /// A frame the person wrote went to `peerDid`: the items owed to the other devices go behind it,
   /// and at Maximum only those of the chat the frame belongs to. The frames to our own devices are
   /// no such frame.
@@ -596,7 +605,17 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       if grouped[key] == nil { scopes.append(key) }
       grouped[key, default: []].append(row)
     }
-    for key in scopes where Self.admits(allowed, key: key) {
+    // What else a link pair's mailbox owes goes behind a note to self, so the note goes first
+    let note = "conv:\(Conversation.noteToSelfSyncId)"
+    let behindNote: Bool =
+      if case .conversation(let id) = allowed {
+        id == Conversation.noteToSelfSyncId
+      } else {
+        false
+      }
+    if behindNote { scopes = scopes.filter { $0 == note } + scopes.filter { $0 != note } }
+    for key in scopes
+    where Self.admits(allowed, key: key) || (behindNote && !key.hasPrefix("conv:")) {
       var group = grouped[key] ?? []
       var route = (our: device.linkOurDid, peer: device.linkPeerDid)
       // The note is no chat's mailbox: its items go on the link pair, behind a frame of their own
@@ -618,7 +637,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       var dial = false
       switch allowed {
       // The note is the person's own message, on the link pair
-      case .conversation(let id): dial = id == Conversation.noteToSelfSyncId
+      case .conversation:
+        dial = behindNote && key == note
+        if behindNote && key != note && !isolated { continue }
       case .leaving, .linking: dial = true
       case .all, .unaskedLinking:
         if isolated { continue }
