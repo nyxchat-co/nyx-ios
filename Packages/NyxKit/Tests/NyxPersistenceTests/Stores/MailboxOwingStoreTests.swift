@@ -20,8 +20,9 @@ struct MailboxOwingStoreTests {
       try await storage.conversations.insertConversation(
         ConversationRecord(
           id: id, displayName: "",
-          participants: id == "chat-1" ? #"[{"userId":"did:peer:2.EzAna\u003d"}]"# : "[]", timestamp: 1,
-          type: "DIRECT"))
+          // Gson, which writes this column, escapes `=`
+          participants: id == "chat-1" ? #"[{"userId":"did:peer:2.EzAna\u003d"}]"# : "[]",
+          timestamp: 1, type: "DIRECT"))
       try await store.insert(
         MailboxRecord(
           did: did, conversation: id, wakeKey: Data(repeating: 2, count: 32), state: .active))

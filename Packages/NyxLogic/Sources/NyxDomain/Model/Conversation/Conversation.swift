@@ -334,6 +334,11 @@ public struct Participant: Sendable, Hashable {
   public var role: ParticipantRole
   public var joinedAt: Int64
   public var isCurrentUser: Bool
+  /// The DID the contact of a direct chat had before its last move (`did-rebind`), and when it moved
+  /// (epoch ms). Its device may be restored from a backup older than the move, and then speaks as
+  /// this DID again.
+  public var formerDid: String?
+  public var formerUntil: Int64?
 
   public init(
     userId: String,
@@ -341,7 +346,9 @@ public struct Participant: Sendable, Hashable {
     avatarUrl: String?,
     role: ParticipantRole,
     joinedAt: Int64,
-    isCurrentUser: Bool
+    isCurrentUser: Bool,
+    formerDid: String? = nil,
+    formerUntil: Int64? = nil
   ) {
     self.userId = userId
     self.displayName = displayName
@@ -349,6 +356,8 @@ public struct Participant: Sendable, Hashable {
     self.role = role
     self.joinedAt = joinedAt
     self.isCurrentUser = isCurrentUser
+    self.formerDid = formerDid
+    self.formerUntil = formerUntil
   }
 }
 

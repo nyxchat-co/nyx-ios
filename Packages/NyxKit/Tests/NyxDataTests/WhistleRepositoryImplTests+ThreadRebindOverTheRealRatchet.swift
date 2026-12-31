@@ -557,7 +557,9 @@ extension WhistleRepositoryImplTests {
     let asks = RecordingInitSender()
     let directory = StoreRatchetPeerDirectory(
       conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
-      messageStore: MessageStore(database: storage.database), history: FixedRestoredHistory(nil),
+      groupInviteStore: GroupInviteStore(database: storage.database),
+      messageStore: MessageStore(database: storage.database), contactStore: storage.contacts,
+      deviceStore: storage.deviceStore, history: FixedRestoredHistory(nil),
       devices: storage.devices)
     let service = RatchetService(
       store: storage.ratchet,

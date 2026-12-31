@@ -475,15 +475,16 @@ public final class GroupRepositoryImpl: GroupRepository {
   /// Inbound group traffic is routed by its `from` DID alone, so a group DID has to name exactly
   /// one group and nothing else. It is spoken for when:
   /// - another group has a row for it, our own self rows included;
-  /// - a conversation other than this group's names it as a participant: a contact's pairwise
-  ///   DID, one of our own, a whistle thread DID, or a member of another group;
+  /// - a conversation other than this group's holds it (`ConversationMapper.claimsDid(_:_:)`): a
+  ///   contact's pairwise DID or the one they moved away from, one of our own, a whistle thread
+  ///   DID, or a member of another group;
   /// - it is the mediator's DID.
   ///
   /// Modelled on `WhistleRepositoryImpl.isDidAlreadyInUse`, for the paths that check one DID (an
   /// invite, an accept). The conversation lookup is a plain substring match over the participants
   /// JSON, so `%` and `_` in a peer's DID match only themselves. That JSON also carries
   /// peer-chosen display names, so every candidate is confirmed with
-  /// `ConversationMapper.hasParticipant(_:_:)`. A roster checks its entries against
+  /// `ConversationMapper.claimsDid(_:_:)`. A roster checks its entries against
   /// `didsClaimedOutside` instead, which reads the same three sources; the two have to stay in
   /// step.
   func isDidClaimedElsewhere(_ did: String, groupId: String) async throws -> Bool {
@@ -492,14 +493,14 @@ public final class GroupRepositoryImpl: GroupRepository {
     }
 
     let inAnotherConversation = try await conversationStore.findAnyConversationCandidates(did)
-      .contains { !KotlinText.equals($0.id, groupId) && ConversationMapper.hasParticipant($0, did) }
+      .contains { !KotlinText.equals($0.id, groupId) && ConversationMapper.claimsDid($0, did) }
 
     return inAnotherConversation || KotlinText.equals(did, mediatorDID)
   }
 
   /// Every DID that is spoken for on this device outside `groupId`, by the rules of
   /// `isDidClaimedElsewhere`: the group DIDs of every other group (our own self rows included),
-  /// the participants of every other conversation, and the mediator's DID.
+  /// what every other conversation holds, and the mediator's DID.
   ///
   /// Two reads and one parse of each other conversation's participants, however many DIDs are
   /// then checked against the result. Call it inside the transaction that writes the members it
@@ -509,7 +510,7 @@ public final class GroupRepositoryImpl: GroupRepository {
       try await groupMemberStore.getGroupDidsOutside(groupId: groupId).map(CodeUnitKey.init))
     for participantsJson in try await conversationStore.getParticipantsOfOtherConversations(groupId)
     {
-      claimed.formUnion(ConversationMapper.participantIds(participantsJson).map(CodeUnitKey.init))
+      claimed.formUnion(ConversationMapper.claimedIds(participantsJson).map(CodeUnitKey.init))
     }
     claimed.insert(CodeUnitKey(mediatorDID))
     return claimed
