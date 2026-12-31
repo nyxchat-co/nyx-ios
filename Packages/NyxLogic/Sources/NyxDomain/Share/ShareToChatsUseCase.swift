@@ -53,7 +53,8 @@ public struct ShareToChatsResult: Sendable, Hashable, CustomStringConvertible,
 /// (`SendAttachmentsUseCase.toSeveral`, `MessageRepository.storeForSending`), so a closed or locked
 /// app loses none of them, and each item is prepared once while every chat gets a file and a key of
 /// its own. The chats and their number are those a forward takes (`ForwardRules`); no link preview
-/// is fetched.
+/// is fetched. The chats are told of first (`spread`), so that at Maximum their mailboxes are
+/// written one after a gap of the other.
 ///
 /// Everything is checked before anything is sent, and a refusal is an `AppError.validationError`
 /// whose `field` says what was refused; after one, or after a failure to read or to store, the
@@ -79,6 +80,7 @@ public struct ShareToChatsUseCase: UseCase {
   private let sendAttachments: SendAttachmentsUseCase
   private let pendingShare: PendingShareStore
   private let clock: any NyxClock
+  private let spread: @Sendable ([String]) async -> Void
   private let log: NyxLog
 
   public init(
@@ -87,7 +89,8 @@ public struct ShareToChatsUseCase: UseCase {
     classifyPicked: ClassifyPickedAttachmentsUseCase,
     sendAttachments: SendAttachmentsUseCase,
     pendingShare: PendingShareStore,
-    clock: any NyxClock = SystemClock()
+    clock: any NyxClock = SystemClock(),
+    spread: @escaping @Sendable ([String]) async -> Void = { _ in }
   ) {
     self.messageRepository = messageRepository
     self.groupRepository = groupRepository
@@ -95,6 +98,7 @@ public struct ShareToChatsUseCase: UseCase {
     self.sendAttachments = sendAttachments
     self.pendingShare = pendingShare
     self.clock = clock
+    self.spread = spread
     self.log = NyxLog(.chat)
   }
 
@@ -123,6 +127,8 @@ public struct ShareToChatsUseCase: UseCase {
       try refuse(Self.fieldText)
     }
 
+    // Told before any of it is stored: at Maximum their mailboxes then take turns
+    await spread(targets.map(\.conversationId))
     // Nothing suspends between taking the share and starting its sends, so no lock or cancel can
     // lose it
     guard let ticket = pendingShare.take(params.content) else { return nil }
@@ -181,10 +187,7 @@ public struct ShareToChatsUseCase: UseCase {
           conversationId: $0.conversationId, senderId: $0.ourDid, content: text, clock: clock)
       })
     Task {
-      for message in stored {
-        // The wait between one chat and the next at Maximum goes here
-        Task { await send(message.id) }
-      }
+      for message in stored { Task { await send(message.id) } }
     }
   }
 

@@ -17,6 +17,18 @@ struct ScanVerificationUseCasesTests {
       log: NyxLog(.contacts, sink: RecordingLogSink(), debugLevelsEnabled: true))
   }
 
+  @Test("a confirm in person names its chat as what the person acted in")
+  func confirmNamesTheChat() async throws {
+    let outbox = FakeControlOutboxRepository()
+    let confirm = ConfirmInPersonUseCase(
+      verification: verification, flushControlOutbox: FlushControlOutboxUseCase(repository: outbox))
+
+    #expect(try await confirm(conversationId: "chat", codeDid: "did:key:zCode", nonce: "nonce"))
+
+    #expect(await waitUntil { outbox.flushCount == 1 })
+    #expect(outbox.calls == [.flushActedIn("chat")])
+  }
+
   private var recognise: RecogniseCodeUseCase {
     RecogniseCodeUseCase(
       verification: verification, inviteRepository: invites,

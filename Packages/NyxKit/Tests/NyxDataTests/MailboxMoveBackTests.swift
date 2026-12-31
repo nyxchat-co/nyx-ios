@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxProtocol
 import NyxTestSupport
 import Testing
@@ -96,7 +97,7 @@ struct MailboxMoveBackTests {
     let store = store
     let inCall = inCall
     return MailboxMigrator(
-      anonymity: level, store: store, conversationStore: storage.conversations,
+      anonymity: level, store: store, times: .passed(), conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: store), naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } },
       closeDid: { did in
@@ -252,10 +253,15 @@ struct MailboxMoveBackTests {
     await migrator.run()
     #expect(channel.rotations.count == 1)
 
-    // A pass at Maximum ends the wait drawn for the way back, so the next chat goes at once
+    // A pass at Maximum ends the wait drawn for the way back: a gap is drawn anew after it
+    let past = AppConstants.Mailbox.moveBackGapMax.wholeMilliseconds + 1
+    advance(past)
     level.isOn = true
     await migrator.run()
     level.isOn = false
+    await migrator.run()
+    #expect(Set(channel.rotations.map(\.mailboxDid)).count == 1)
+    advance(past)
     await migrator.run()
     #expect(Set(channel.rotations.map(\.mailboxDid)).count == 2)
   }
@@ -323,7 +329,7 @@ struct MailboxMoveBackTests {
     let answered = answered
     let store = store
     let migrator = MailboxMigrator(
-      anonymity: level, store: store, conversationStore: storage.conversations,
+      anonymity: level, store: store, times: .passed(), conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: store), naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       owesFrames: { _ in owes.withLock { $0 } },
@@ -420,6 +426,10 @@ struct MailboxMoveBackTests {
       (true, true, nil, .drop),
       (true, true, 34, .wait),
       (true, true, 35, .drop),
+      // Sent "ahead" of the clock, which was set back since
+      (false, true, -3, .send),
+      (false, true, -1, .wait),
+      (false, false, -3, .wait),
     ] as [(Bool, Bool, Int64?, MailboxMigrator.Fate)])
   func fate(isBack: Bool, atMaximum: Bool, sentDaysAgo: Int64?, expected: MailboxMigrator.Fate) {
     let now = 100 * Self.day

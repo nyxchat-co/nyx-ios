@@ -29,6 +29,13 @@ public final class FlushControlOutboxUseCase: Sendable {
     try await run { try await $0.flush() }
   }
 
+  /// The pass behind what the person just did in the chat `key`: a conversation id, or our DID of
+  /// a chat that is gone (`ControlOutboxRepository.flush(actedIn:)`).
+  @discardableResult
+  public func callAsFunction(actedIn key: String) async throws -> ControlFlushSummary {
+    try await run { try await $0.flush(actedIn: key) }
+  }
+
   /// The pass of a connection that has just come up, which also sends what is owed to the
   /// account's other devices, and tells a removed device again to leave.
   @discardableResult
@@ -38,11 +45,20 @@ public final class FlushControlOutboxUseCase: Sendable {
     return summary
   }
 
-  /// The pass of the mailbox `did`, whose link has just come up: what is owed from it goes on that
-  /// link, and no sync item does.
+  /// The pass of the mailbox `did`, whose link authenticated at `authenticatedAt` (epoch ms): what
+  /// was owed from it by then goes on that link, and behind it the sync items of the same link.
   @discardableResult
-  public func fromMailbox(_ did: String) async throws -> ControlFlushSummary {
-    try await run { try await $0.flush(from: did) }
+  public func fromMailbox(_ did: String, authenticatedAt: Int64) async throws
+    -> ControlFlushSummary
+  {
+    try await run { try await $0.flush(from: did, authenticatedAt: authenticatedAt) }
+  }
+
+  /// The pass of a session that arrived on a mailbox of its own: what waited for it goes on that
+  /// mailbox's link.
+  @discardableResult
+  public func sessionReady(_ pair: RatchetPair) async throws -> ControlFlushSummary {
+    try await run { try await $0.flush(sessionOf: pair) }
   }
 
   private func run(_ pass: (any ControlOutboxRepository) async throws -> ControlFlushSummary)

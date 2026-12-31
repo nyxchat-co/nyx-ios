@@ -289,14 +289,16 @@ public struct MessageStore: Sendable {
   }
 
   /// The blob ids of the items of our own messages in `conversationId` (a message of ours travels
-  /// under its local id), the blobs a delete of the conversation asks the mediator to drop.
+  /// under its local id), the blobs a delete of the conversation asks the mediator to drop: those
+  /// the account the chat runs on may ask for (`AttachmentStore.deletableBlob`).
   public func getOwnBlobIds(conversationId: String) async throws -> [String] {
     try await database.read { db in
       try String.fetchAll(
         db,
         sql: """
-          SELECT blob_id FROM attachments WHERE blob_id IS NOT NULL AND message_id IN \
-          (SELECT id FROM messages WHERE conversation_id = :conversationId AND wire_id = id)
+          SELECT blob_id FROM attachments WHERE message_id IN \
+          (SELECT id FROM messages WHERE conversation_id = :conversationId AND wire_id = id) \
+          AND \(AttachmentStore.deletableBlob)
           """,
         arguments: ["conversationId": conversationId])
     }
@@ -484,9 +486,12 @@ public struct MessageStore: Sendable {
 
   /// Deletes every message of `conversationId`, when the conversation is deleted.
   public func deleteMessagesForConversation(_ conversationId: String) async throws {
-    try await execute(
-      "DELETE FROM messages WHERE conversation_id = :conversationId",
-      ["conversationId": conversationId])
+    try await database.write { db in
+      try SyncOutboxPurge.chat(conversationId, db)
+      try db.execute(
+        sql: "DELETE FROM messages WHERE conversation_id = :conversationId",
+        arguments: ["conversationId": conversationId])
+    }
   }
 
   /// Files every message of `fromConversationId` under `toConversationId`.

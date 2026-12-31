@@ -485,6 +485,17 @@ public protocol GroupRepository: Sendable {
   func resendPendingLeave(groupId: String, from ourDid: String?) async
     -> AppResult<GroupFanOutResult>
 
+  /// Stores an invite as waiting for its turn for each of `invites`, a contact's pairwise DID and
+  /// the name we know them by, in one transaction and before any of them is sent: an app that is
+  /// closed part way through a round sends the rest later.
+  func queueGroupInvites(
+    groupId: String, invites: [(contactPairwiseDid: String, contactName: String)]
+  ) async
+
+  /// Sends the invites that still wait for their turn: with `ourDid` nil those that go on the main
+  /// account, otherwise those of the chat whose mailbox it is, once its link has authenticated.
+  func sendQueuedInvites(from ourDid: String?) async
+
   /// Sends the group's current roster to every member the roster outbox holds for `groupId`.
   ///
   /// `markInviteAccepted` queues the roster for every other member in the same transaction that
@@ -502,7 +513,10 @@ public protocol GroupRepository: Sendable {
   /// Carries out each leave the user confirmed and the app died in: where the other devices of the
   /// account are told before the group is left, one of them may have left it on this device's word,
   /// or will. A leave that is running is not touched, nor is a group we joined after the leave.
-  func finishLeaves() async
+  ///
+  /// A group whose DID of ours is an isolated mailbox (`IsolatedMailboxes`) is finished when that
+  /// mailbox's link has authenticated, `ourDid` being its DID; with nil, every other group is.
+  func finishLeaves(from ourDid: String?) async
 
   /// Groups whose roster is still queued for at least one recipient, oldest queue first.
   func getGroupsWithPendingRoster() async throws -> [String]

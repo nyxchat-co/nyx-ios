@@ -178,6 +178,12 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
     return TransferLane.of(try await conversationTypeOf(messageId), mailbox: mailbox)
   }
 
+  /// The blobs of `messageId` the account its chat runs on may ask the mediator to delete
+  /// (`AttachmentStore.deletableBlob`).
+  public func deletableBlobIds(_ messageId: String) async throws -> [String] {
+    try await attachmentStore.getDeletableBlobIds(messageId: messageId)
+  }
+
   public func message(_ messageId: String) async throws -> MessageRecord? {
     try await messageStore.getMessageById(messageId)
   }

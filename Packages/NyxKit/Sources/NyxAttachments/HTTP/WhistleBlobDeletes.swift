@@ -74,7 +74,7 @@ extension AttachmentStore: BlobDeleteQueue {
 /// them. Its passes run in tasks of its own, from the first `wake()` until it is released. No
 /// blob id reaches a log, and no error does: a storage failure is logged as such.
 public final class WhistleBlobDeletes: Sendable {
-  private enum Outcome {
+  enum Outcome {
     case done
     case later
     case nextConnection
@@ -231,7 +231,7 @@ public final class WhistleBlobDeletes: Sendable {
     }
   }
 
-  private static func outcomeOf(_ failure: BlobControlFailure) -> Outcome {
+  static func outcomeOf(_ failure: BlobControlFailure) -> Outcome {
     switch failure {
     case .refused(code: .gone, _), .refused(code: .forbidden, _), .refused(code: .invalid, _):
       return .done

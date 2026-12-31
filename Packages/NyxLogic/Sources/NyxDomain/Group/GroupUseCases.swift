@@ -69,6 +69,18 @@ public struct SendGroupInviteUseCase: Sendable {
     self.relay = relay
   }
 
+  /// Stores a round of invites to several contacts before the first is sent
+  /// (`GroupRepository.queueGroupInvites`): at Maximum they go a gap apart, and the app may be
+  /// closed meanwhile. Below it, or on a linked device, whose invites the main device sends,
+  /// nothing is stored.
+  public func queue(
+    groupId: String, invites: [(contactPairwiseDid: String, contactName: String)]
+  ) async {
+    if !requireConnection.isMaximum || invites.count < 2 { return }
+    if let relay, await relay.isLinked() { return }
+    await groupRepository.queueGroupInvites(groupId: groupId, invites: invites)
+  }
+
   /// - Returns: the invite, or `AppError.validationError` for a blank group id or contact DID,
   ///   which reaches no repository.
   public func callAsFunction(groupId: String, contactPairwiseDid: String, contactName: String) async
@@ -307,7 +319,7 @@ public struct LeaveGroupUseCase: Sendable {
       return .error(.validationError(message: "Group ID cannot be empty"))
     }
     await withTaskGroup(of: Void.self) { [flushControlOutbox, flushTimeout] group in
-      group.addTask { _ = try? await flushControlOutbox() }
+      group.addTask { _ = try? await flushControlOutbox(actedIn: groupId) }
       group.addTask { try? await Task.sleep(for: flushTimeout) }
       await group.next()
       group.cancelAll()

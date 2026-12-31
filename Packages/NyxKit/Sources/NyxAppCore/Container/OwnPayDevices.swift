@@ -17,6 +17,6 @@ struct OwnPayDevices: PayDevices {
   }
 
   func send(to deviceId: String, _ items: [SyncItem]) async {
-    await outbox().queueFor(deviceId: deviceId, items: items)
+    await outbox().queueFor(deviceId: deviceId, items: items, send: .unasked)
   }
 }

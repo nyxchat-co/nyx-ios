@@ -22,6 +22,7 @@ struct DeleteMessagesUseCaseTests {
 
     #expect(deleted == 2)
     #expect(await waitUntil { outbox.flushCount == 1 })
+    #expect(outbox.calls == [.flushActedIn("c")])
   }
 
   @Test("flushes nothing when the repository refused, and for a delete for me")

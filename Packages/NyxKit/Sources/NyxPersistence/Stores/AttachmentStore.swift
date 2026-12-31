@@ -49,6 +49,31 @@ public struct AttachmentStore: Sendable {
     }
   }
 
+  /// Whether the account a chat runs on now may ask the mediator to delete an item's blob: not one
+  /// another account uploaded, before the chat moved onto its mailbox or back off one
+  /// (`MailboxStore` marks those `DONE`; the time of the move also tells them for a move made
+  /// before there was a mark).
+  static let deletableBlob = """
+    attachments.blob_id IS NOT NULL AND attachments.peer_delete_state IS NOT 'DONE' \
+    AND attachments.message_timestamp > IFNULL((SELECT MAX(confirmed_at) FROM mailboxes \
+    WHERE mailboxes.conversation = attachments.conversation_id AND mailboxes.state = 'active' \
+    AND mailboxes.moves_to IS NULL), 0)
+    """
+
+  /// The blobs of `messageId`'s items that the account its chat runs on may ask to delete
+  /// (`deletableBlob`), in item order.
+  public func getDeletableBlobIds(messageId: String) async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT blob_id FROM attachments WHERE message_id = :messageId \
+          AND \(Self.deletableBlob) ORDER BY item_index ASC
+          """,
+        arguments: ["messageId": messageId])
+    }
+  }
+
   /// The preview of `attachmentId`, or nil when it has none.
   public func getPreview(_ attachmentId: String) async throws -> AttachmentPreviewRecord? {
     try await database.read { db in

@@ -145,6 +145,18 @@ struct ConversationSelectionTests {
     #expect(!selection.state.isSelecting)
   }
 
+  @Test("a delete of several chats tells of them all before the first is deleted")
+  func deleteSpreads() async {
+    let selection = rig.selection()
+    selection.onLongPress(row("a"))
+    selection.onRowTap(row("b"))
+    selection.onAction(.delete)
+    selection.onConfirm(alsoOnOtherSide: true)
+    await selection.idle()
+
+    #expect(rig.told.withLock { $0 } == [["a", "b"]])
+  }
+
   @Test("a mixed selection of muted and unmuted rows offers Mute, and a muted one Unmute")
   func mixedMute() async {
     let selection = rig.selection()

@@ -374,6 +374,29 @@ extension TransferManagerTests {
     #expect(!Self.exists(pending))
   }
 
+  @Test("a cancel asks for no blob uploaded before the chat moved to its mailbox")
+  func cancelLeavesBlobsFromBeforeTheMove() async throws {
+    try await message()
+    try ciphertextFile(attachmentsDir, "a.nyxb", 100)
+    try await db.attachments.insertAttachments([
+      testItem(
+        "uploaded", Self.messageID, .uploaded, localFile: "a.nyxb", blobId: testBlobID,
+        uploadedAt: Self.now)
+    ])
+    let chat = try #require(try await db.messages.getMessageById(Self.messageID)).conversationId
+    let mailboxes = MailboxStore(database: db.database)
+    try await mailboxes.insert(MailboxRecord(did: "mbx", wakeKey: Data(count: 32)))
+    try await mailboxes.bindRotation(did: "mbx", conversation: chat, oldDid: "old")
+    try await mailboxes.confirmRotation(did: "mbx", closeOldAt: Int64.max, confirmedAt: Self.now)
+
+    let cancelled = try await manager().cancel(messageId: Self.messageID)
+
+    // Neither account is asked: the mailbox must not name it, and it expires
+    #expect(cancelled)
+    #expect(grants.deleted.isEmpty)
+    #expect(whistleGrants.deleted.isEmpty)
+  }
+
   @Test("should cancel a whistle message's blobs on its own lane, and stop its pass")
   func cancelsWhistleBlobsOnItsLane() async throws {
     // Given - an uploaded item of a message in a whistle thread

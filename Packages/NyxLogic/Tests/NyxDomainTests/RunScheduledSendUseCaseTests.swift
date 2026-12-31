@@ -28,7 +28,7 @@ struct RunScheduledSendUseCaseTests {
       session: session ?? self.session, usable: usable, scheduled: load,
       sendDue: SendDueScheduledMessagesUseCase(
         session: usable, scheduled: load,
-        clock: wall),
+        clock: wall, spread: { _ in }),
       visibility: visibility, clock: wall, sleeper: sleeper, log: sink.log(.chat))
     return Task { try await work() }
   }

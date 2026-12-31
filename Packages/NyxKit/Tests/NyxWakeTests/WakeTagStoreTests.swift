@@ -106,8 +106,7 @@ struct WakeTagStoreTests {
 
     try store.sync([WakeKey(key: key(1))])
 
-    #expect(try store.takePending() == [kept])
-    #expect(try store.takePending().isEmpty)
+    #expect(store.read().pending == [kept])
   }
 
   @Test("the padding is the same at every rebuild, and only a new seed changes it")

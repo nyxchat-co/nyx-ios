@@ -79,7 +79,9 @@ public final class SessionContainer: Sendable {
   func single<Value: Sendable>(_ key: String = #function, _ make: () throws -> Value) rethrows
     -> Value
   {
-    try singles.value(key, make)
+    // What is built once may start work that lasts: none of it takes on the reach of whatever
+    // happened to ask for it first (`MailboxReach`)
+    try MailboxReach.$current.withValue(nil) { try singles.value(key, make) }
   }
 
   // MARK: - Repositories
@@ -170,6 +172,7 @@ public final class SessionContainer: Sendable {
         parkSpare: { [unowned self] ours, peer in
           try? await spareParker.parkIfNone(ourDid: ours, peerDid: peer)
         }, isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
+        isolated: syncRoutes,
         movedBack: { [unowned self] ours in
           // The contact's `call_auth` is derived from both DIDs
           app.mediatorAuthAdvertiser.advertiseLater(ours)
@@ -234,7 +237,7 @@ public final class SessionContainer: Sendable {
         webSocketRepository: app.webSocketRepository, userRepository: app.userRepository,
         mediatorAuthAdvertiser: app.mediatorAuthAdvertiser,
         mediatorDID: app.mediatorDID, mediatorOrigin: app.mediatorOrigin,
-        controlOutbox: { [unowned self] in controlOutboxRepository },
+        controlOutbox: { [unowned self] in controlOutboxRepository }, isolated: syncRoutes,
         receiveDids: receiveDidFactory, mailboxWire: app.accountLinks, payFunding: pay.funder,
         mailboxCloser: mailboxCloser,
         groupMoves: { [unowned self] in mailboxMigrator }, devices: deviceDirectory,
@@ -295,12 +298,31 @@ public final class SessionContainer: Sendable {
     single {
       SyncOutbox(
         store: syncStore, devices: deviceStore, conversations: conversationStore,
-        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock)
+        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock,
+        spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) })
     }
   }
   var syncRoutes: MailboxSyncRoutes {
     single {
-      MailboxSyncRoutes(anonymity: app.maximumAnonymity, store: deviceStore, roots: ownRoots)
+      MailboxSyncRoutes(
+        anonymity: app.maximumAnonymity, store: deviceStore, roots: ownRoots,
+        wire: app.accountLinks)
+    }
+  }
+  /// Told the chats of one act on several before it writes any (`MailboxLinks.spread`).
+  var spreadChats: @Sendable ([String]) async -> Void {
+    { [routes = syncRoutes, links = app.mailboxLinks] conversationIds in
+      var mailboxes: [String] = []
+      // A chat with no DID of its own, or one the store cannot tell of, is the main account's
+      var main = false
+      for id in conversationIds {
+        if let did = try? await routes.isolatedDid(ofConversation: id) {
+          mailboxes.append(did)
+        } else {
+          main = true
+        }
+      }
+      links.spread(mailboxes, besideMain: main)
     }
   }
   var staleListRelay: StaleListRelay {
@@ -649,7 +671,9 @@ public final class SessionContainer: Sendable {
         groupCalls: groupCallRepository, ringKeys: groupRingKeys,
         devices: IncomingDevicesHandler(repository: deviceFramesRepository),
         spare: IncomingSpareHandler(repository: deviceFramesRepository),
-        sync: IncomingSyncHandler(repository: syncApplier, links: linkFrameTaker),
+        sync: IncomingSyncHandler(
+          repository: syncApplier, links: linkFrameTaker,
+          heard: { [unowned self] in await syncOutbox.linkPairHeard() }),
         pendingFrames: pendingGroupFrames)
     }
   }
@@ -690,7 +714,8 @@ public final class SessionContainer: Sendable {
         exports: { [unowned app] in app.exportDirectory },
         navia: { [unowned app] in app.naviaManager },
         grants: { [unowned app] in app.blobControl },
-        whistleLanes: { [unowned app] in app.whistleBlobLanes },
+        whistleLanes: { [unowned app] in app.whistleBlobLanes }, mailboxStore: mailboxStore,
+        mailboxLinkUps: { [unowned app] in app.accountLinks.authentications() },
         clearer: { [unowned app] in app.incomingNotifier })
       repository.setSyncRecorder(syncOutbox)
       return repository
@@ -780,7 +805,7 @@ public final class SessionContainer: Sendable {
         outboxStore: messageControlOutboxStore, groupMemberStore: groupMemberStore,
         accountStore: accountStore, chatDeletes: ChatDeleteOutboxStore(database: database),
         transaction: transaction, wire: controlWire, devices: deviceDirectory,
-        navia: { [unowned app] in app.naviaManager }, clock: app.systemClock)
+        isolated: syncRoutes, navia: { [unowned app] in app.naviaManager }, clock: app.systemClock)
       repository.setSyncRecorder(syncOutbox)
       repository.setGroupRingKeys(groupRingKeyStore)
       repository.setGroupStartRings(groupStartRings)
@@ -870,7 +895,7 @@ public final class SessionContainer: Sendable {
         messageRepository: messageRepository,
         resendMessageUseCase: ResendMessageUseCase(messageRepository: messageRepository),
         webSocketRepository: app.webSocketRepository, transfers: app.transferManager,
-        visibility: app.platform.visibility)
+        visibility: app.platform.visibility, isolated: syncRoutes)
     }
   }
   var retryPendingGroupFramesUseCase: RetryPendingGroupFramesUseCase {
@@ -976,7 +1001,13 @@ public final class SessionContainer: Sendable {
   var mailboxMigrator: MailboxMigrator {
     single {
       let migrator = MailboxMigrator(
-        anonymity: app.maximumAnonymity, store: mailboxStore, conversationStore: conversationStore,
+        anonymity: app.maximumAnonymity, store: mailboxStore,
+        times: MailboxMoveTimes(
+          due: { [unowned self] key in
+            try app.securePreferences.getLong(key, defaultValue: 0)
+          },
+          keep: { [unowned self] key, at in try app.securePreferences.saveLong(key, at) }),
+        conversationStore: conversationStore,
         receiveDids: receiveDidFactory, naviaRepository: app.naviaRepository,
         channel: app.mailboxLinks,
         hasSession: { [unowned self] ours, peer in
@@ -993,12 +1024,8 @@ public final class SessionContainer: Sendable {
           try? await PayStore(database: database).forgetFunded(did: did)
         },
         owesFrames: { [unowned self] did in
-          // A group leave or removal that still has to leave from the old DID needs it open
-          let leaves = try? await GroupLeaveOutboxStore(database: database).hasQueuedFrom(
-            ourGroupDid: did)
-          let removes = try? await GroupRemoveOutboxStore(database: database).hasQueuedFrom(
-            ourGroupDid: did)
-          return leaves != false || removes != false
+          // What still has to leave from the old DID needs it open
+          (try? await MailboxStore(database: database).owesFrames(from: did)) != false
         },
         moveMarks: { [unowned self] peer, old, new in
           try? await PayStore(database: database).moveFunded(peer: peer, oldOwn: old, via: new)

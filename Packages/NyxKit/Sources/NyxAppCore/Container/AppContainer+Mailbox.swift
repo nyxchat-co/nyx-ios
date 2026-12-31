@@ -63,10 +63,22 @@ extension AppContainer {
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
         retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
         replayOutbox: { [unowned self] did in
-          let session = session()
-          try? await session.resumeUnconfirmedInviteAcceptsUseCase(from: did)
-          try? await session.retryPendingGroupFramesUseCase.fromMailbox(did)
-          _ = try? await session.flushControlOutboxUseCase.fromMailbox(did)
+          // A link that came up is something of this mailbox: nothing here writes another
+          await MailboxReach.$current.withValue(MailboxReach(mailbox: did)) {
+            // Read first: what is queued by now was queued as the link authenticated
+            let authenticatedAt = systemClock.currentTimeMillis
+            let session = session()
+            let served = await session.ratchetSessions.serveMailbox(did)
+            try? await session.resumeUnconfirmedInviteAcceptsUseCase(from: did)
+            try? await session.retryPendingGroupFramesUseCase.fromMailbox(did)
+            try? await session.retryFailedMessagesUseCase.fromMailbox(did)
+            _ = try? await session.flushControlOutboxUseCase.fromMailbox(
+              did, authenticatedAt: authenticatedAt)
+            // What serving its sessions queued waited for no more than them
+            for pair in served {
+              _ = try? await session.flushControlOutboxUseCase.sessionReady(pair)
+            }
+          }
         },
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
@@ -380,18 +392,9 @@ final class MailboxMaintenance: WhistleSession {
       await scheduler.start()
       // Picked before the migrator makes any mailbox, so a new one is never taken for a leftover
       await closeOrphans()
-      // The mailboxes the wake log hit while the app was closed are caught up now
-      if let hit = try? wake.store.takePending(), !hit.isEmpty {
-        // What the catch-up did not reach, a lock that closed the session included, is owed again
-        let owed = await scheduler.hits(hit)
-        if !owed.isEmpty {
-          try? wake.store.update {
-            var next = $0
-            next.pending.formUnion(owed)
-            return next
-          }
-        }
-      }
+      // The mailboxes the wake log hit while the app was closed are caught up now; what the
+      // catch-up does not reach stays pending
+      await wake.store.catchUpPending { await scheduler.hits($0) }
       await migrator().start()
     }
   }

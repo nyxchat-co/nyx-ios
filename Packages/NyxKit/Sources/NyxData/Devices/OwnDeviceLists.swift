@@ -161,7 +161,7 @@ public struct OwnDeviceLists: RebindLists {
         deviceId: device.id,
         items: LinkItems.lists(
           chunked: OwnLists(lists: [OwnList(root: new, blob: list.blob)], spares: [])),
-        flushNow: false)
+        send: .later)
     }
   }
 

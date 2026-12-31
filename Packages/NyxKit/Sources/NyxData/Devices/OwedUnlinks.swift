@@ -9,34 +9,47 @@ import NyxProtocol
 public actor OwedUnlinks: UnlinkRetry {
   private let store: DeviceStore
   private let transport: any DeviceLinkTransport
+  private let isolated: any IsolatedMailboxes
 
-  public init(store: DeviceStore, transport: any DeviceLinkTransport) {
+  public init(
+    store: DeviceStore, transport: any DeviceLinkTransport, isolated: any IsolatedMailboxes
+  ) {
     self.store = store
     self.transport = transport
+    self.isolated = isolated
   }
 
-  /// A link mailbox authenticated: the `unlink` owed over it goes now. At Maximum no main socket may
-  /// come up to carry the retry of a connection, so the mailbox that holds the pair does.
+  /// A link mailbox authenticated: the `unlink` owed over it goes now, and no other pair's. At
+  /// Maximum no main socket may come up to carry the retry of a connection, so the mailbox that
+  /// holds the pair does.
   public func run(onLink did: String) async {
-    guard ((try? await store.owedUnlinks()) ?? []).contains(where: { $0.linkOurDid == did }) else {
-      return
+    for device in await owed() where device.linkOurDid.utf8.elementsEqual(did.utf8) {
+      await NoMailboxDial.$active.withValue(true) { await tell(device) }
     }
-    await run()
   }
 
+  /// The retry of a main connection. A pair on a mailbox of its own waits for its link.
   public func run() async {
-    for device in (try? await store.owedUnlinks()) ?? [] {
-      let frame = SyncBody.frameOf(
-        [LinkItems.bare(.unlink)], from: device.linkOurDid, to: device.linkPeerDid)
-      switch await transport.send(
-        envelope: frame, ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
-      {
-      case .acked, .refused:
-        try? await store.settleUnlink(id: device.id)
-        await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
-      default:
-        break
-      }
+    for device in await owed() where !(await isolated.isIsolated(device.linkOurDid)) {
+      await tell(device)
+    }
+  }
+
+  private func owed() async -> [OwnDeviceRecord] {
+    (try? await store.owedUnlinks()) ?? []
+  }
+
+  private func tell(_ device: OwnDeviceRecord) async {
+    let frame = SyncBody.frameOf(
+      [LinkItems.bare(.unlink)], from: device.linkOurDid, to: device.linkPeerDid)
+    switch await transport.send(
+      envelope: frame, ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
+    {
+    case .acked, .refused:
+      try? await store.settleUnlink(id: device.id)
+      await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
+    default:
+      break
     }
   }
 }

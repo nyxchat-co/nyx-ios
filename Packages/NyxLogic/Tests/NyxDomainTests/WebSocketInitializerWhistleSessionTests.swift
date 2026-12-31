@@ -48,6 +48,18 @@ final class WebSocketInitializerWhistleSessionTests {
     #expect(!calls.contains(.connect))
   }
 
+  @Test("reads the sessions of mailboxes for the life of the session, not of a connection")
+  func readsMailboxSessions() async throws {
+    let sessions = fixture.fakes.ratchetSessions
+    try await fixture.fakes.signIn()
+    initializer.start()
+    // No connection of the main socket ever authenticates here
+    try await fixture.waitFor("no reader") { sessions.mailboxReaders == 1 }
+
+    try await fixture.fakes.signOut()
+    try await fixture.waitFor("the reader did not end") { sessions.mailboxReaders == 0 }
+  }
+
   @Test("should end the whistle links before it disconnects and before it removes a handler")
   func endsTheLinksBeforeTheDisconnect() async throws {
     // Given an open session, and a close that notes what the socket had been told by then

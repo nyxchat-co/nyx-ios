@@ -85,6 +85,7 @@ public final class GroupRepositoryImpl: GroupRepository {
   let receiveDids: (any ReceiveDidFactory)?
   /// Writes a mailbox DID's frames on its own link; nil sends everything on the main socket.
   let mailboxWire: (any WhistleWire)?
+  let isolated: any IsolatedMailboxes
   /// Forgets the pay marks of a group we left or a member we removed.
   let payFunding: (any PayFunding)?
   /// Closes the mailbox of a group we left or were removed from; nil closes none.
@@ -153,6 +154,7 @@ public final class GroupRepositoryImpl: GroupRepository {
     mediatorDID: String,
     mediatorOrigin: MediatorOriginConfig,
     controlOutbox: @escaping @Sendable () -> any ControlOutboxRepository,
+    isolated: any IsolatedMailboxes,
     receiveDids: (any ReceiveDidFactory)? = nil,
     mailboxWire: (any WhistleWire)? = nil,
     payFunding: (any PayFunding)? = nil,
@@ -169,9 +171,10 @@ public final class GroupRepositoryImpl: GroupRepository {
       userRepository: userRepository, transaction: GRDBTransactionRunner(database: database),
       mediatorAuthAdvertiser: mediatorAuthAdvertiser,
       mediatorDID: mediatorDID, mediatorOrigin: mediatorOrigin, clock: SystemClock(),
-      log: NyxLog(.groups), controlOutbox: controlOutbox, receiveDids: receiveDids,
-      mailboxWire: mailboxWire, payFunding: payFunding, mailboxCloser: mailboxCloser,
-      groupMoves: groupMoves, devices: devices, newChat: newChat, catchUps: catchUps,
+      log: NyxLog(.groups), controlOutbox: controlOutbox, isolated: isolated,
+      receiveDids: receiveDids, mailboxWire: mailboxWire, payFunding: payFunding,
+      mailboxCloser: mailboxCloser, groupMoves: groupMoves, devices: devices, newChat: newChat,
+      catchUps: catchUps,
       rosterLock: rosterLock)
   }
 
@@ -188,6 +191,7 @@ public final class GroupRepositoryImpl: GroupRepository {
     clock: any NyxClock,
     log: NyxLog,
     controlOutbox: (@Sendable () -> any ControlOutboxRepository)? = nil,
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
     receiveDids: (any ReceiveDidFactory)? = nil,
     mailboxWire: (any WhistleWire)? = nil,
     payFunding: (any PayFunding)? = nil,
@@ -204,6 +208,7 @@ public final class GroupRepositoryImpl: GroupRepository {
     self.groupMoves = groupMoves
     self.rosterLock = rosterLock
     self.receiveDids = receiveDids
+    self.isolated = isolated
     self.mailboxWire = mailboxWire
     self.payFunding = payFunding
     self.mailboxCloser = mailboxCloser
@@ -232,6 +237,14 @@ public final class GroupRepositoryImpl: GroupRepository {
   }
 
   // MARK: - Frames on a mailbox's own link
+
+  /// Whether the sweep of a connection (`sweeping`) must leave what goes from `ourDid`: it is an
+  /// isolated mailbox (`IsolatedMailboxes`), written only once its own link is up or for what the
+  /// person does in its group.
+  func leftToItsMailbox(_ ourDid: String, sweeping: Bool) async -> Bool {
+    guard sweeping else { return false }
+    return await isolated.isIsolated(ourDid)
+  }
 
   /// Whether `did` is not a mailbox, so its frames go on the main socket. A closed Navia cannot
   /// tell, and reads as the main socket.

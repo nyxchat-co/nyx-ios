@@ -108,11 +108,27 @@ extension MessageStore {
       ["messageId": messageId])
   }
 
+  /// Drops the copies of the messages `messageIds` that wait for another device, in one pass over
+  /// that queue: what a removal of several does first, passing `purgingCopies: false` for each.
+  public func purgeQueuedCopies(messageIds: [String]) async throws {
+    try await database.write { db in
+      for start in stride(from: 0, to: messageIds.count, by: 500) {
+        let list = SQLListParameter(
+          "messageId", Array(messageIds[start..<min(start + 500, messageIds.count)]))
+        try SyncOutboxPurge.messages(where: "id IN (\(list.placeholders))", list.arguments, db)
+      }
+    }
+  }
+
   /// Deletes the row of `messageId`; its items, previews, recipients, thumbnail and reactions go
   /// with it by foreign key.
   @discardableResult
-  public func deleteMessageById(_ messageId: String) async throws -> Int {
+  public func deleteMessageById(_ messageId: String, purgingCopies: Bool = true) async throws -> Int
+  {
     try await database.write { db in
+      if purgingCopies {
+        try SyncOutboxPurge.messages(where: "id = :messageId", ["messageId": messageId], db)
+      }
       try db.execute(
         sql: "DELETE FROM messages WHERE id = :messageId", arguments: ["messageId": messageId])
       return db.changesCount
@@ -141,14 +157,22 @@ extension MessageStore {
   ///
   /// - Returns: 1 when this call erased the row, 0 when it is gone or was erased before.
   @discardableResult
-  public func markErased(messageId: String, deletedAt: Int64) async throws -> Int {
-    try await change(
-      """
-      UPDATE messages SET content = '', deleted_at = :deletedAt, link_preview = NULL, \
-      mentions = NULL, reply_quote = NULL, reply_to_message_id = NULL, attachment_references = NULL \
-      WHERE id = :messageId AND deleted_at IS NULL
-      """,
-      ["messageId": messageId, "deletedAt": deletedAt])
+  public func markErased(messageId: String, deletedAt: Int64, purgingCopies: Bool = true)
+    async throws -> Int
+  {
+    try await database.write { db in
+      if purgingCopies {
+        try SyncOutboxPurge.messages(where: "id = :messageId", ["messageId": messageId], db)
+      }
+      try db.execute(
+        sql: """
+          UPDATE messages SET content = '', deleted_at = :deletedAt, link_preview = NULL, \
+          mentions = NULL, reply_quote = NULL, reply_to_message_id = NULL, \
+          attachment_references = NULL WHERE id = :messageId AND deleted_at IS NULL
+          """,
+        arguments: ["messageId": messageId, "deletedAt": deletedAt])
+      return db.changesCount
+    }
   }
 
   /// The rows of `conversationId` with one of `messageIds`, in no particular order; an id with no

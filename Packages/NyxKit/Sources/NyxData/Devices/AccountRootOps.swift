@@ -17,14 +17,17 @@ public struct AccountRootOps: RootOps {
   private let requestWithCode: RequestWithCodeUseCase
   private let requestWithScan: RequestWithScanUseCase?
   private let historyServer: HistoryServer
+  private let spread: @Sendable ([String]) async -> Void
   private let log = NyxLog(.chat)
 
   public init(
     invites: any InviteRepository, users: any UserRepository, createGroup: CreateGroupUseCase,
     sendInvite: SendGroupInviteUseCase, acceptInvite: AcceptGroupInviteUseCase,
     messages: any MessageRepository, requestWithCode: RequestWithCodeUseCase,
-    requestWithScan: RequestWithScanUseCase? = nil, historyServer: HistoryServer
+    requestWithScan: RequestWithScanUseCase? = nil, historyServer: HistoryServer,
+    spread: @escaping @Sendable ([String]) async -> Void
   ) {
+    self.spread = spread
     self.requestWithScan = requestWithScan
     self.invites = invites
     self.users = users
@@ -63,6 +66,7 @@ public struct AccountRootOps: RootOps {
   }
 
   public func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
+    await storeAndSpread(groupId, members: members)
     var all = true
     for member in members {
       let result: AppResult<GroupInvite>
@@ -70,7 +74,7 @@ public struct AccountRootOps: RootOps {
         // Whom the picker does not list here is answered as a stranger, so a request finds out no
         // hidden chat
         if let chat = try await messages.findConversationByParticipantDid(member),
-          chat.type == .direct, chat.status == .active, !chat.isHidden
+          Self.listed(chat)
         {
           result = await sendInvite(
             groupId: groupId, contactPairwiseDid: member, contactName: chat.name ?? "")
@@ -87,6 +91,28 @@ public struct AccountRootOps: RootOps {
       all = false
     }
     return all
+  }
+
+  /// Whether the invite picker offers `chat`.
+  private static func listed(_ chat: Conversation) -> Bool {
+    chat.type == .direct && chat.status == .active && !chat.isHidden
+  }
+
+  /// A round to several chats is stored whole before its first invite, and their mailboxes are
+  /// told of, as the invite picker does it.
+  private func storeAndSpread(_ groupId: String, members: [String]) async {
+    var round: [(contactPairwiseDid: String, contactName: String)] = []
+    var chats: [String] = []
+    for member in members {
+      guard let chat = try? await messages.findConversationByParticipantDid(member),
+        Self.listed(chat)
+      else { continue }
+      round.append((member, chat.name ?? ""))
+      chats.append(chat.id)
+    }
+    if chats.count < 2 { return }
+    await sendInvite.queue(groupId: groupId, invites: round)
+    await spread(chats)
   }
 
   public func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async

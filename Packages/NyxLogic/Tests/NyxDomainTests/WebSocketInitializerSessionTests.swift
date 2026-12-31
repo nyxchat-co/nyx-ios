@@ -110,7 +110,8 @@ final class WebSocketInitializerSessionTests {
     try await fixture.fakes.signIn()
     initializer.start()
     try await waitForConnect()
-    try await waitForAuthCollectorToEnd()
+    // The reader of the mailboxes' sessions stays with the session
+    try await waitForAuthCollectorToEnd(mailboxReader: true)
 
     // When the user is no longer authenticated
     try await fixture.fakes.signOut()
@@ -163,13 +164,13 @@ final class WebSocketInitializerSessionTests {
     initializer.start()
     try await waitForConnect()
     #expect(fixture.registeredIds.count == InitializerFixture.handlerIds.count)
-    #expect(fixture.resolved.events == [], "registering resolved a handler")
+    #expect(fixture.resolvedAtFrames == [], "registering resolved a handler")
 
     // When - a frame reaches the chat handler
     try await deliver("{}", to: "chat_message_handler")
 
     // Then
-    #expect(fixture.resolved.events == ["incomingChatMessageHandler"])
+    #expect(fixture.resolvedAtFrames == ["incomingChatMessageHandler"])
   }
 
   @Test("should resolve the attachment handlers only when a frame reaches each")
@@ -179,7 +180,7 @@ final class WebSocketInitializerSessionTests {
     initializer.start()
     try await waitForConnect()
     #expect(fixture.registeredIds.count == InitializerFixture.handlerIds.count)
-    #expect(fixture.resolved.events == [], "registering resolved a handler")
+    #expect(fixture.resolvedAtFrames == [], "registering resolved a handler")
 
     // When - a frame reaches the descriptor handler, then the fetch-status handler
     try await deliver("{}", to: "attachment_message_handler")
@@ -187,7 +188,9 @@ final class WebSocketInitializerSessionTests {
 
     // Then - each was built by its own frame, and the transfer layer behind them by neither
     #expect(
-      fixture.resolved.events == ["incomingAttachmentMessageHandler", "incomingFetchStatusHandler"])
+      fixture.resolvedAtFrames == [
+        "incomingAttachmentMessageHandler", "incomingFetchStatusHandler",
+      ])
   }
 
   @Test("should resolve the control frame handler only when a frame reaches it")
@@ -197,13 +200,13 @@ final class WebSocketInitializerSessionTests {
     initializer.start()
     try await waitForConnect()
     #expect(fixture.registeredIds.contains("control_frame_handler"))
-    #expect(fixture.resolved.events == [], "registering resolved a handler")
+    #expect(fixture.resolvedAtFrames == [], "registering resolved a handler")
 
     // When - a frame reaches the control frame handler
     try await deliver("{}", to: "control_frame_handler")
 
     // Then - it was built by that frame alone
-    #expect(fixture.resolved.events == ["incomingControlFrameHandler"])
+    #expect(fixture.resolvedAtFrames == ["incomingControlFrameHandler"])
   }
 
   // MARK: - iOS: the KeyGate, the app lock and cleanup
@@ -259,7 +262,7 @@ final class WebSocketInitializerSessionTests {
     try await fixture.fakes.signIn()
     initializer.start()
     try await waitForConnect()
-    #expect(initializer.runningJobCount == 5)
+    #expect(initializer.runningJobCount == 6)
 
     // When
     initializer.cleanup()
@@ -271,7 +274,7 @@ final class WebSocketInitializerSessionTests {
     // And a later start runs them afresh, and connects again
     initializer.start()
     try await fixture.waitFor("no second connect") { fixture.socketCalls(.connect) == 2 }
-    #expect(initializer.runningJobCount == 5)
+    #expect(initializer.runningJobCount == 6)
   }
 
   // MARK: - Fixtures
@@ -290,11 +293,11 @@ final class WebSocketInitializerSessionTests {
 
   /// Waits until the authentication observer has ended, the four connection observers still
   /// running.
-  private func waitForAuthCollectorToEnd(sourceLocation: SourceLocation = #_sourceLocation)
-    async throws
-  {
+  private func waitForAuthCollectorToEnd(
+    mailboxReader: Bool = false, sourceLocation: SourceLocation = #_sourceLocation
+  ) async throws {
     try await fixture.waitFor("the auth collector still runs", sourceLocation: sourceLocation) {
-      initializer.runningJobCount == 4
+      initializer.runningJobCount == (mailboxReader ? 5 : 4)
     }
   }
 
