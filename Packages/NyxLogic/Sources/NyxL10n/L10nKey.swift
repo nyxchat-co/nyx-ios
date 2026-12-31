@@ -1523,6 +1523,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case subscriptionMainDevice = "subscription_main_device"
   case subscriptionManage = "subscription_manage"
   case subscriptionManagedOn = "subscription_managed_on"
+  case subscriptionMonthUsedUp = "subscription_month_used_up"
   case subscriptionNothingToRestore = "subscription_nothing_to_restore"
   case subscriptionNothingToRestoreTitle = "subscription_nothing_to_restore_title"
   case subscriptionPaidBy = "subscription_paid_by"

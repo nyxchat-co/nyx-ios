@@ -1,14 +1,10 @@
-import AVFoundation
 import CallKit
-import WatchConnectivity
 import os
 
-/// Who ended a call the system says has ended. CallKit's end action carries no source, and it is
-/// the same whether the person declined, ended this call to answer another one, or used a headset,
-/// a car or a watch.
+/// What a call the system says has ended was ended by. CallKit's end action carries no source, and
+/// it is the same whether the person declined, ended this call to answer another one, or used a
+/// headset, a car or a watch.
 public enum CallSystemEndSource: Sendable, Equatable {
-  /// Surely the person, on this phone's own screen or buttons.
-  case person
   /// The person or an accessory: nothing tells them apart.
   case unattributed
   /// Taken as not the person: another call was seen while the ring was on, and the system ends
@@ -59,57 +55,4 @@ final class ObservedCalls: NSObject, PhoneCalls, CXCallObserverDelegate, @unchec
   private static func call(_ call: CXCall) -> PhoneCall {
     PhoneCall(uuid: call.uuid, hasEnded: call.hasEnded)
   }
-}
-
-/// What is known of a system call as its end action arrives.
-struct CallEndFacts: Equatable {
-  /// A call that is not Nyx's was on the phone at some time since this ring was reported.
-  var otherCallSeen: Bool
-  /// How long ago this ring was reported, nil for a call this process did not report.
-  var ringAgeMs: Int64?
-  /// Where the phone plays.
-  var outputs: [AVAudioSession.Port]
-  var watchMayBePaired: Bool
-
-  /// Sooner than this after its ring begins, an end is not surely the person's: it declines as a
-  /// hang-up does, and dismisses nothing.
-  static let personDeclinesAfterMs: Int64 = 2_000
-
-  var source: CallSystemEndSource {
-    if otherCallSeen { return .system }
-    guard let ringAgeMs, ringAgeMs >= Self.personDeclinesAfterMs else { return .unattributed }
-    let builtIn: [AVAudioSession.Port] = [.builtInReceiver, .builtInSpeaker]
-    guard !watchMayBePaired, !outputs.isEmpty, outputs.allSatisfy(builtIn.contains) else {
-      return .unattributed
-    }
-    return .person
-  }
-}
-
-/// Whether a watch may be paired, which can end a call from the wrist. True until the system has
-/// said otherwise; a device that takes no watch has none.
-public final class PairedWatch: NSObject, WCSessionDelegate, Sendable {
-  private let supported = WCSession.isSupported()
-
-  public override init() {
-    super.init()
-    guard supported else { return }
-    WCSession.default.delegate = self
-    WCSession.default.activate()
-  }
-
-  public var mayBePaired: Bool {
-    guard supported else { return false }
-    let session = WCSession.default
-    return session.activationState != .activated || session.isPaired
-  }
-
-  public func session(
-    _ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
-    error: (any Error)?
-  ) {}
-
-  public func sessionDidBecomeInactive(_ session: WCSession) {}
-
-  public func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 }

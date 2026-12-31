@@ -241,14 +241,13 @@ public final class SetPrivacyLevelUseCase: Sendable {
   }
 
   /// A raise made past the change above: a restore takes its file's level, and never puts it back,
-  /// which a change does when the push cannot follow. The ring dismiss is taken back first, as for
-  /// any raise; `raise` writes the level, cancelled or not.
+  /// which a change does when the push cannot follow. It is announced as any raise is; `raise`
+  /// writes the level, cancelled or not.
   public func raising(_ raise: () -> Void) async {
     let locked = (try? await lock.lock()) != nil
     defer { if locked { lock.unlock() } }
     routes.setRaisePending(true)
     defer { routes.setRaisePending(false) }
-    await push.withdrawRingDismiss()
     raise()
   }
 
@@ -316,22 +315,17 @@ public final class SetPrivacyLevelUseCase: Sendable {
   {
     let from = routes.privacyLevel
     if from == target { return .applied }
-    // Before a raise moves the level, the mediator is told to take no dismiss from here any more,
-    // and nothing of this phone posts one from now on
+    // A raise is announced before the level moves
     let isRaise = target > from
     if isRaise { routes.setRaisePending(true) }
     defer { if isRaise { routes.setRaisePending(false) } }
-    if isRaise { await push.withdrawRingDismiss() }
     let stored = await routes.setPrivacyLevel(target, leaving: leaving)
     // An unstored raise holds for this run of the app; any other unstored change left the level as
     // it was
     if !stored, routes.privacyLevel != target { return .notChanged }
     if await carryAlong(from: from, to: target) { return stored ? .applied : .notSaved }
     // The way back from a lowering is a raise too
-    if from > target {
-      routes.setRaisePending(true)
-      await push.withdrawRingDismiss()
-    }
+    if from > target { routes.setRaisePending(true) }
     _ = await routes.setPrivacyLevel(from)
     if from > target { routes.setRaisePending(false) }
     return .failed

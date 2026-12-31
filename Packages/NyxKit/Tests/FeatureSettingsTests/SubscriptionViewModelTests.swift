@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxL10n
 import NyxTestSupport
@@ -16,6 +17,41 @@ struct SubscriptionViewModelTests {
     enforced: true, tier: .free, canBuy: true)
   private nonisolated static let active = SubscriptionStatus(
     enforced: true, tier: .active, plan: .yearly, autoRenews: true, tokensLeft: 40, canBuy: true)
+
+  private nonisolated static let used = Date(timeIntervalSince1970: 1_798_761_600)
+
+  @Test(
+    "a store plan with the month used up keeps the paywall open and is sold nothing",
+    arguments: [PaywallReason.call, .contact, .settings])
+  func usedUpStorePlan(reason: PaywallReason) async {
+    let status = SubscriptionStatus(
+      enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+      monthUsedUpUntil: Self.used)
+    let service = FakeSubscriptionService(status: status, offers: [Self.yearly, Self.monthly])
+    let viewModel = SubscriptionViewModel(service: service, reason: reason)
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(!viewModel.state.isDone)
+    #expect(viewModel.state.offers.isEmpty)
+    #expect(viewModel.state.notice == nil)
+  }
+
+  @Test("a code holder with the month used up may still buy")
+  func usedUpCodeHolder() async {
+    let status = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, canSubscribe: true,
+      monthUsedUpUntil: Self.used)
+    let service = FakeSubscriptionService(status: status, offers: [Self.yearly])
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(!viewModel.state.isDone)
+    #expect(viewModel.state.offers == [Self.yearly])
+  }
 
   private func makeViewModel() -> (SubscriptionViewModel, FakeSubscriptionService) {
     let service = FakeSubscriptionService(status: Self.free, offers: [Self.yearly, Self.monthly])
@@ -346,10 +382,27 @@ struct SubscriptionCopyTests {
       (SubscriptionPlan.monthly as SubscriptionPlan?, L10nKey.subscriptionPlanSolo),
       (.yearly, .subscriptionPlanSolo), (.family, .subscriptionPlanFamily),
       (.familyMember, .subscriptionPlanFamily), (.activation, .subscriptionPlanSolo),
-      (.lifetime, .subscriptionPlanLifetime), (nil, .subscriptionPlanFree),
+      (.lifetime, .subscriptionPlanSolo), (nil, .subscriptionPlanFree),
     ])
   func planName(plan: SubscriptionPlan?, expected: L10nKey) {
     #expect(SubscriptionCopy.planName(plan) == L10n.string(expected))
+  }
+
+  @Test("a used up month reads with the day it works again, and only then")
+  func monthUsedUpLine() throws {
+    let day = try #require(SubscriptionDates.parse("2027-01-01"))
+    let locale = Locale(identifier: "en_US")
+    let used = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, monthUsedUpUntil: day)
+
+    let line = SubscriptionCopy.monthUsedUp(used, locale: locale)
+
+    #expect(
+      line
+        == L10n.string(.subscriptionMonthUsedUp, SubscriptionCopy.day(day, locale: locale)))
+    #expect(
+      SubscriptionCopy.monthUsedUp(
+        SubscriptionStatus(enforced: true, tier: .active, canBuy: true), locale: locale) == nil)
   }
 
   @Test(

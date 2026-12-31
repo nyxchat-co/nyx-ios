@@ -40,13 +40,12 @@ func sealAsMediator(key: [UInt8], nonce: [UInt8], plaintext: [UInt8]) throws -> 
 }
 
 /// A version 1 wake's custom keys, `p` sealed under `key` as the mediator seals it, with `kinds`
-/// `format`, the `ringId` of a ring or a cancel and the dismiss `secret` of a ring.
+/// `format` and the `ringId` of a ring or a cancel.
 func wake(
   key: [UInt8], kinds: UInt8, format: UInt8 = 0x01,
-  ringId: [UInt8] = [UInt8](repeating: 0, count: 8),
-  secret: [UInt8] = [UInt8](repeating: 0, count: 8)
+  ringId: [UInt8] = [UInt8](repeating: 0, count: 8)
 ) throws -> [String: String] {
-  let plaintext = [format, kinds] + ringId + secret
+  let plaintext = [format, kinds] + ringId + [UInt8](repeating: 0, count: 8)
   let sealed = try sealAsMediator(
     key: key, nonce: (0..<12).map { UInt8(truncatingIfNeeded: $0 * 7) }, plaintext: plaintext)
   return ["v": "1", "p": Base64Url.encode(sealed)]

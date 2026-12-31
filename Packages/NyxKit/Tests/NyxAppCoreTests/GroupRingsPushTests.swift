@@ -159,7 +159,8 @@ struct GroupRingsPushTests {
   @Test("a ring declined while the system shows it as the group call leaves nothing behind")
   func declinedAsItIsShown() async throws {
     let record = Record()
-    let push = ring(record: record, onRing: { await $0.systemEvent(.end(Self.uuid, .person)) })
+    let push = ring(
+      record: record, onRing: { await $0.systemEvent(.end(Self.uuid, .unattributed)) })
 
     await push.received(delivery)
     // A watch of the ring would hold the room's circuit by now
@@ -184,7 +185,7 @@ struct GroupRingsPushTests {
     await push.received(delivery)
 
     #expect(record.all.prefix(2) == ["taking true", "ring true"])
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
   }
 
   @Test(
@@ -216,7 +217,7 @@ struct GroupRingsPushTests {
     let push = ring(
       second: second, record: record,
       onWait: {
-        await $0.systemEvent(.end(Self.uuid, .person))
+        await $0.systemEvent(.end(Self.uuid, .unattributed))
         await $0.received(other)
       })
 
@@ -237,7 +238,7 @@ struct GroupRingsPushTests {
       startAt: nil, record: record,
       onWait: { push in
         if declined {
-          await push.systemEvent(.end(Self.uuid, .person))
+          await push.systemEvent(.end(Self.uuid, .unattributed))
         } else {
           await push.appLocked()
         }
@@ -259,7 +260,7 @@ struct GroupRingsPushTests {
     await push.received(delivery(from: Self.memberLaptop))
 
     #expect(record.all == ["ring true", "clear"])
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
   }
 
   /// How a ring that comes to nothing ends.
@@ -342,7 +343,7 @@ struct GroupRingsPushTests {
 
     let declined = Record()
     await ring(
-      busy: true, record: declined, onWait: { await $0.systemEvent(.end(Self.uuid, .person)) }
+      busy: true, record: declined, onWait: { await $0.systemEvent(.end(Self.uuid, .unattributed)) }
     ).received(delivery)
     #expect(declined.all.isEmpty)
   }
@@ -391,7 +392,7 @@ struct GroupRingsPushTests {
 
     #expect(record.all == ["ring true", "clear"])
     #expect(record.read.withLock { $0 }.isEmpty)
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
   }
 
   @Test("a declined ring read while another waits for its start still claims its call")
@@ -403,7 +404,24 @@ struct GroupRingsPushTests {
     await push.received(delivery)
 
     #expect(await push.handled.contains("other"))
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
+  }
+
+  @Test("an answered push ring ends the watch of a declined ring")
+  func answeredPushRingEndsADeclinedWatch() async {
+    let record = Record()
+    let rings = ring(generic: .init(uuid: Self.uuid, answered: true), record: record)
+    await rings.started(
+      IncomingGroupCall(
+        call: Self.call("other", endedAt: nil), memberCount: 3, silenced: false,
+        receivedAt: 100_000))
+    await rings.dismiss("other")
+    #expect(record.sessionHolds.withLock { $0 } == 1)
+
+    await rings.received(delivery)
+
+    await waitUntil { record.holds.withLock { $0 } == 0 }
+    #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
   @Test("a ring answered behind the PIN is handed over as the group call once the start is read")
@@ -423,7 +441,8 @@ struct GroupRingsPushTests {
     let push = ring(
       record: record,
       onWait: { push in
-        await push.systemEvent(action == "answer" ? .answer(Self.uuid) : .end(Self.uuid, .person))
+        await push.systemEvent(
+          action == "answer" ? .answer(Self.uuid) : .end(Self.uuid, .unattributed))
       })
 
     await push.received(delivery)
@@ -585,7 +604,7 @@ struct GroupRingsPushTests {
       if row.before == .itsStart {
         await push.dismiss(Self.callId)
       } else {
-        await push.systemEvent(.end(earlier, .person))
+        await push.systemEvent(.end(earlier, .unattributed))
       }
     case .joined:
       _ = await push.take(Self.callId)
@@ -669,7 +688,7 @@ struct GroupRingsPushTests {
 
     #expect(record.all == ["ring true", "clear"])
     #expect(await push.currentOffer == nil)
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
     #expect(await !push.isEngaged)
   }
 
@@ -744,7 +763,7 @@ struct GroupRingsPushTests {
         "in-app ring", "clear", "end false unanswered", "notify missedGroupCall", "ring true",
         "clear",
       ])
-    await push.systemEvent(.end(Self.uuid, .person))
+    await push.systemEvent(.end(Self.uuid, .unattributed))
   }
 
   @Test(

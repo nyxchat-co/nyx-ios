@@ -273,8 +273,6 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     initialState: nil)
   let callDropHandler = OSAllocatedUnfairLock<(@Sendable (CallLaneDrop) async -> Void)?>(
     initialState: nil)
-  let ringDismissedHandler = OSAllocatedUnfairLock<(@Sendable (Int, String) -> Void)?>(
-    initialState: nil)
   let decodedMessages: AsyncStream<DecodedMessage>.Continuation
   let pendingAcks: AsyncStream<PendingAck>.Continuation
   let stages = OSAllocatedUnfairLock(initialState: [Task<Void, Never>]())
