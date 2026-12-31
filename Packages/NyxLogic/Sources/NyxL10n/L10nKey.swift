@@ -959,6 +959,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case maxAnonymityProgressNext = "max_anonymity_progress_next"
   case maxAnonymityProgressQuiet = "max_anonymity_progress_quiet"
   case maxAnonymityProgressWaiting = "max_anonymity_progress_waiting"
+  case maximumFromMainDevice = "maximum_from_main_device"
   case mediaActionCopyLink = "media_action_copy_link"
   case mediaActionOpenLink = "media_action_open_link"
   case mediaCellPhoto = "media_cell_photo"

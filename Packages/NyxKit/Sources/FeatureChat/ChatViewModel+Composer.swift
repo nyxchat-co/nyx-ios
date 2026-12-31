@@ -225,7 +225,10 @@ extension ChatViewModel {
         try await clock.sleep(for: Self.draftDebounce)
         try Task.checkCancellation()
       }
-      await write(draft)
+      // What the composer holds now: the text may have been sent before it was ever stored
+      let current = composerDraft
+      guard current != storedDraft else { return }
+      await write(current)
     }
   }
 

@@ -168,6 +168,11 @@ public final class QrGenerateViewModel: BaseViewModel {
             state.isGeneratingQrCode = false
             state.isGeneratingCode = false
             qrErrorProvider.showQrError(.resource(.errorNeedsConnection))
+          case .mainOnly:
+            state.isLoading = false
+            state.isGeneratingQrCode = false
+            state.isGeneratingCode = false
+            qrErrorProvider.showQrError(.resource(.maximumFromMainDevice))
           case .error(_, let attemptsUsed):
             state.isLoading = false
             state.isGeneratingQrCode = false

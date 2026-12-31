@@ -83111,6 +83111,89 @@
         }
       }
     },
+    "maximum_from_main_device" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في مستوى «أقصى»، قم بذلك من جهازك الرئيسي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf der Stufe Maximum machst du das auf deinem Hauptgerät."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "At Maximum, do this on your main device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el nivel Máximo, haz esto en tu dispositivo principal."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در سطح بیشینه، این کار را از دستگاه اصلی خود انجام دهید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Au niveau Maximum, fais cela depuis ton appareil principal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al livello Massimo, fallo dal tuo dispositivo principale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最大」では、この操作はメインデバイスから行ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최대 수준에서는 주 기기에서 하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No nível Máximo, faz isto no teu dispositivo principal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На максимальном уровне делайте это с основного устройства."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na maksimalnom nivou uradi ovo na glavnom uređaju."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“最高”级别下，请在主设备上操作。"
+          }
+        }
+      }
+    },
     "media_action_copy_link" : {
       "extractionState" : "manual",
       "localizations" : {

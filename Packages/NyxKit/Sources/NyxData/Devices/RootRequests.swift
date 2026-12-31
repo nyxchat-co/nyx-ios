@@ -39,6 +39,11 @@ public actor RootRequests {
   public static let errorStale = "stale"
   private static let maxMembers = 100
   private static let askMaxAgeMs: Int64 = 10 * 60 * 1_000
+  /// What the main device alone does at Maximum: an ask on the link pair, and the DID or the invite
+  /// the main device makes right after it, would tie the two for the mediator.
+  private static let mainOnlyAtMaximum: Set<String> = [
+    Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup, Ask.inviteGroup,
+  ]
 
   private let store: DeviceStore
   private let directory: DeviceDirectory
@@ -69,10 +74,24 @@ public actor RootRequests {
     self.ops = ops
   }
 
-  /// Asks the main device to run `op` with `args`, and waits up to `timeout` for its answer.
+  /// On a linked device: whether the main device has said it runs at Maximum, where it keeps `op`
+  /// to itself. Its level decides, not ours, which never comes down. Until it has said, it is asked
+  /// and decides. A level that cannot be read is Maximum.
+  private func mainKeeps(_ op: String) async -> Bool {
+    guard Self.mainOnlyAtMaximum.contains(op) else { return false }
+    do {
+      return try await store.mainLevel() == PrivacyLevel.allCases.firstIndex(of: .maximum)
+    } catch {
+      return true
+    }
+  }
+
+  /// Asks the main device to run `op` with `args`, and waits up to `timeout` for its answer. What
+  /// the main device keeps to itself at its Maximum is answered here, and nothing is sent.
   public func ask(
     _ op: String, args: JSONObject = JSONObject(), timeout: Duration = RootRequests.timeout
   ) async -> Reply {
+    if await mainKeeps(op) { return .failed(Self.errorMainOnly) }
     guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
       return .noMainDevice
     }
@@ -88,6 +107,7 @@ public actor RootRequests {
   public func askOnce(
     _ op: String, args: JSONObject, timeout: Duration = RootRequests.timeout
   ) async -> Reply {
+    if await mainKeeps(op) { return .failed(Self.errorMainOnly) }
     guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
       return .noMainDevice
     }
@@ -177,6 +197,11 @@ public actor RootRequests {
   }
 
   private func run(_ ask: Ask) async -> Answer {
+    // Our own level, on the main device: a linked device may not know it, or not the rule, and a
+    // level that cannot be read is Maximum
+    if anonymity.isOn, Self.mainOnlyAtMaximum.contains(ask.op) {
+      return failed(ask.id, Self.errorMainOnly)
+    }
     switch ask.op {
     case Ask.showCode:
       guard let code = await ops.showCode() else { return failed(ask.id, Self.errorFailed) }
@@ -194,17 +219,11 @@ public actor RootRequests {
     case Ask.createGroup:
       // 1.0 sends no time with this ask
       if ask.args.has("at"), isStale(ask) { return failed(ask.id, Self.errorStale) }
-      // Nobody is invited on a request at Maximum, for the reason given at the invite below: the
-      // group is made empty
-      let invited = anonymity.isOn ? [] : members(of: ask.args)
       guard let name = ask.args.optNonEmptyString("name"),
-        let groupId = await ops.createGroup(name: name, members: invited)
+        let groupId = await ops.createGroup(name: name, members: members(of: ask.args))
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["group_id": .string(groupId)]))
     case Ask.inviteGroup:
-      // The request on the link pair and the invite on the contact's mailbox would tie the two for
-      // the mediator
-      if anonymity.isOn { return failed(ask.id, Self.errorMainOnly) }
       if isStale(ask) { return failed(ask.id, Self.errorStale) }
       let invited = members(of: ask.args)
       guard let groupId = ask.args.optNonEmptyString("group_id"), !invited.isEmpty,
@@ -212,7 +231,11 @@ public actor RootRequests {
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject())
     case Ask.acceptGroup:
-      guard let groupId = ask.args.optNonEmptyString("group_id"), await ops.acceptGroup(groupId)
+      // `group_id` is the asker's row of the invite, the only thing a 1.0 device sends
+      guard let inviteId = ask.args.optNonEmptyString("group_id"),
+        await ops.acceptGroup(
+          inviteId: inviteId, groupId: ask.args.optNonEmptyString("group"),
+          inviterGroupDid: ask.args.optNonEmptyString("inviter"))
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject())
     case Ask.history:
