@@ -115,6 +115,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
+  /// The gate of the words about calls (`sendingCallWords`).
+  private let callWordGate = OSAllocatedUnfairLock<CallWordGate?>(initialState: nil)
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -755,6 +757,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private func pass(_ scope: Scope) async {
+    guard await dropCallWords() else { return }
     do {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
       try await devices.pruneNewChats()
@@ -1126,5 +1129,89 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
     }
     return .moveOn
+  }
+}
+
+// MARK: - Calls handled on this device
+
+/// Whether a word about a call may leave this device. At a level that uses Tor, and for a call on a
+/// mailbox, none is queued or sent: a frame of the account as the person turns a call down or joins
+/// it would tie the two.
+public struct CallWordGate: Sendable {
+  /// Whether the level uses Tor. A level that cannot be read counts as one that does.
+  public var usesTor: @Sendable () -> Bool
+  /// Whether `did` of ours, the one the call is on, is a mailbox. A registry that cannot tell
+  /// counts it as one.
+  public var isMailbox: @Sendable (_ did: String) async -> Bool
+
+  public init(
+    usesTor: @escaping @Sendable () -> Bool,
+    isMailbox: @escaping @Sendable (String) async -> Bool
+  ) {
+    self.usesTor = usesTor
+    self.isMailbox = isMailbox
+  }
+}
+
+extension SyncOutbox {
+  /// How long after a call began the other devices may still ring for it.
+  static let callWordMaxAgeMs: Int64 = 45_000
+
+  /// Opens the words about calls, which none leaves without.
+  public func sendingCallWords(_ gate: CallWordGate) -> SyncOutbox {
+    callWordGate.withLock { $0 = gate }
+    return self
+  }
+
+  /// Tells the other devices that the person turned down, or joined, the call of `word`, on the
+  /// chat `conversationId` where we are `ourDid`, so they stop ringing for it. Nothing is told of a
+  /// call that began `ageMs` ago where that is longer than the others still ring.
+  public func callHandled(
+    _ word: CallHandledBody, conversationId: String, ourDid: String, ageMs: Int64
+  ) async {
+    guard ageMs <= Self.callWordMaxAgeMs, await maySendCallWord(ourDid: ourDid),
+      let body = word.encoded().serialized()
+    else { return }
+    let inner = SyncInner.inner(
+      id: WireLimits.newID(), type: DIDCommType.gcallHandled.rawValue, body: body,
+      createdTime: clock.currentTimeMillis)
+    await queueLinking(.sent(conv: conversationId, inner: inner))
+  }
+
+  /// The main device passes the word of a linked device on to its other linked devices, which have
+  /// no pair with it.
+  public func passOnCallWord(
+    _ inner: JSONObject, conversationId: String, ourDid: String, except deviceId: String
+  ) async {
+    guard await maySendCallWord(ourDid: ourDid) else { return }
+    for device in await ownDevices() where device.id != deviceId && !device.main {
+      await queueFor(deviceId: device.id, items: [.sent(conv: conversationId, inner: inner)])
+    }
+  }
+
+  private func maySendCallWord(ourDid: String) async -> Bool {
+    guard let gate = callWordGate.withLock({ $0 }), !gate.usesTor() else { return false }
+    return !(await gate.isMailbox(ourDid))
+  }
+
+  /// While Tor is in use no word about a call leaves: one that was queued before it is dropped.
+  /// False where that could not be done, and then nothing of the queue is to be sent.
+  private func dropCallWords() async -> Bool {
+    guard callWordGate.withLock({ $0 })?.usesTor() == true else { return true }
+    do {
+      for device in try await devices.ownDevices() {
+        let words = try await store.pending(deviceId: device.id).filter(isCallWord)
+        try await store.remove(ids: words.compactMap(\.id))
+      }
+      return true
+    } catch {
+      log.warning("A word about a call was not dropped: \(errorTypeName(error))")
+      return false
+    }
+  }
+
+  private func isCallWord(_ row: SyncOutboxRecord) -> Bool {
+    guard case .sent(_, let inner) = decode(row) else { return false }
+    return inner.optString("type") == DIDCommType.gcallHandled.rawValue
   }
 }

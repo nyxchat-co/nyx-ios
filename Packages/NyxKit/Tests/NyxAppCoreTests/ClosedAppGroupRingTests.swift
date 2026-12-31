@@ -4,7 +4,6 @@ import NyxData
 import NyxDomain
 import NyxFoundation
 import NyxL10n
-import NyxNavia
 import NyxPay
 import NyxPersistence
 import NyxProtocol
@@ -19,6 +18,7 @@ import os
 @testable import NyxCall
 @testable import NyxCallProtocol
 @testable import NyxGroupCall
+@testable import NyxNavia
 @testable import NyxNetwork
 
 /// A group ring that wakes a closed app, through the app's own container: the app delegate's start
@@ -146,6 +146,38 @@ struct ClosedAppGroupRingTests {
     #expect(await waitUntil { !container.backupWorkHold.isActive })
     try #require(await waitUntil { !manager.isAuthenticated })
     try container.session().database.close()
+  }
+
+  @Test("a call is on a mailbox when this device's own DID of the chat is one")
+  func mailboxSeat() async throws {
+    try await anEarlierProcess()
+    let harness = try ContainerHarness()
+    let container = harness.container
+    mediator.serve(container)
+    // Navia over a store of the test's own: a registry that cannot be read answers "mailbox"
+    let folder = TemporaryFolder("MailboxSeat")
+    let navia = container.singles.value("naviaManager") {
+      NaviaManager(
+        keyGate: container.keyGate, mediatorOrigin: container.mediatorOrigin,
+        storage: NaviaStorage(directory: folder.url))
+    }
+    container.authenticationStateManager.setSetupCompletedState(true)
+    container.startProcess()
+    try await unlock(harness)
+    try await navia.initialize()
+    let session = container.session()
+    // The database of a test host outlives a run
+    let (root, seat) = ("did:peer:2.EzRoot\(UUID())", "did:peer:2.EzSeat\(UUID())")
+    try await session.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: root, deviceDid: seat, ik: Data(repeating: 1, count: 32), thisDevice: true))
+    #expect(await !container.isCallOnMailbox(root: root))
+
+    try await session.mailboxStore.insert(
+      MailboxRecord(did: seat, wakeKey: Data(repeating: 2, count: 32)))
+
+    #expect(await container.isCallOnMailbox(root: root))
+    try await end(harness)
   }
 
   @Test("an answered one-to-one push ring ends the group ring that sounds")
