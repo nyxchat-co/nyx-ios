@@ -238,6 +238,12 @@ public struct AcceptGroupInviteUseCase: Sendable {
     self.requireConnection = requireConnection
   }
 
+  /// What this device holds of the invite to `groupId` from `inviterGroupDid`, as a linked device
+  /// of ours names it.
+  public func invite(to groupId: String, from inviterGroupDid: String) async throws -> NamedInvite {
+    try await groupRepository.incomingInvite(groupId: groupId, inviterGroupDid: inviterGroupDid)
+  }
+
   /// - Parameter inviteId: the id of the incoming invite to accept.
   /// - Returns: the group conversation id (equal to the protocol `group_id`), or
   ///   `AppError.validationError` for a blank invite id, which reaches no repository.

@@ -17,11 +17,14 @@ public struct GenerateInviteQrCodeWithRetryUseCase: Sendable {
     /// The socket is not authenticated: nothing was generated, and a retry would wait for the same
     /// thing.
     case needsConnection
+    /// A linked device at Maximum: the main device makes a code only when the person asks it there.
+    case mainOnly
 
     public var description: String {
       switch self {
       case .success: "Success"
       case .needsConnection: "NeedsConnection"
+      case .mainOnly: "MainOnly"
       case .error(let errorType, let attemptsUsed):
         "Error(errorType: \(errorType), attemptsUsed: \(attemptsUsed))"
       }
@@ -94,7 +97,9 @@ public struct GenerateInviteQrCodeWithRetryUseCase: Sendable {
 
     // A linked device holds no root key: the main device makes the code
     if let relay, await relay.isLinked() {
-      guard let qrData = await relay.showCode(),
+      let shown = await relay.showCode()
+      if shown == .mainOnly { return .mainOnly }
+      guard case .code(let qrData) = shown,
         let qrCode = try? qrCodeRenderer.render(content: qrData, sizePixels: Self.qrSizePixels)
       else { return .error(errorType: Self.unknownError, attemptsUsed: 1) }
       return .success(qrCode: qrCode, qrData: qrData)

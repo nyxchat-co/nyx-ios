@@ -277,6 +277,20 @@ public struct GroupInviteStore: Sendable {
     }
   }
 
+  /// The row of the invite to `groupId` from the group DID `inviterGroupDid`: one that waits
+  /// first, the newest of those, then the newest of any.
+  public func incomingInviteId(groupId: String, inviterGroupDid: String) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql: """
+          SELECT id FROM incoming_group_invites WHERE group_id = :groupId AND inviter_group_did = :did \
+          ORDER BY status IN ('PENDING', 'REVIVED') DESC, received_at DESC LIMIT 1
+          """,
+        arguments: ["groupId": groupId, "did": inviterGroupDid])
+    }
+  }
+
   /// The invites to a group that we accepted: the one we joined through, and every later invite to
   /// the same group, which is stored as accepted on arrival. Each names its inviter's pairwise DID
   /// and the group DID they invited us from.

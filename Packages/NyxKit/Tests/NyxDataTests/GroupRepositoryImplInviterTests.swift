@@ -102,6 +102,36 @@ struct GroupRepositoryImplInviterTests {
     #expect(inviters.isEmpty)
   }
 
+  @Test("should name the invite a linked device asks for, a waiting one first")
+  func namesTheInviteALinkedDeviceAsksFor() async throws {
+    func row(_ id: String, _ status: String, at: Int64, from: String = "did:inviter")
+      -> IncomingGroupInviteRecord
+    {
+      IncomingGroupInviteRecord(
+        id: id, groupId: Self.g1, inviterGroupDid: from,
+        inviterPairwiseDid: Self.bobPairwiseDid, inviterName: "Bob", nonce: "nonce-\(id)",
+        receivedAt: at, status: status, rk: testInviterRk)
+    }
+    func named(_ inviter: String = "did:inviter") async throws -> NamedInvite {
+      try await harness.repository.incomingInvite(groupId: Self.g1, inviterGroupDid: inviter)
+    }
+    try await harness.invites.insertIncomingInvite(row("waiting", "PENDING", at: 1_000))
+    try await harness.invites.insertIncomingInvite(row("later", "ACCEPTED", at: 2_000))
+    try await harness.invites.insertIncomingInvite(
+      row("other", "PENDING", at: 3_000, from: "did:other"))
+    #expect(try await named() == .invite("waiting"))
+
+    try await harness.invites.insertIncomingInvite(row("waiting", "REJECTED", at: 1_000))
+    #expect(try await named() == .invite("later"))
+
+    #expect(try await named("did:nobody") == .unknown)
+    try await harness.members.insertMember(
+      GroupMemberRecord(
+        groupId: Self.g1, groupDid: Self.ourG1Did, displayName: "Me", isSelf: true,
+        addedAt: 2_000))
+    #expect(try await named("did:nobody") == .member)
+  }
+
   // MARK: - An invite to a group we are already in
 
   @Test(

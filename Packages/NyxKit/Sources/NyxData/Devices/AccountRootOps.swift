@@ -115,8 +115,24 @@ public struct AccountRootOps: RootOps {
     await spread(chats)
   }
 
-  public func acceptGroup(_ groupId: String) async -> Bool {
-    guard let result = try? await acceptInvite(inviteId: groupId), case .success = result else {
+  public func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async
+    -> Bool
+  {
+    var own = inviteId
+    // The row of an invite is each device's own: what both hold is the group and the inviter
+    if let groupId, let inviterGroupDid {
+      do {
+        switch try await acceptInvite.invite(to: groupId, from: inviterGroupDid) {
+        case .invite(let id): own = id
+        case .member: return true
+        case .unknown: break
+        }
+      } catch {
+        log.warning("The invite a linked device named could not be read: \(errorTypeName(error))")
+        return false
+      }
+    }
+    guard let result = try? await acceptInvite(inviteId: own), case .success = result else {
       return false
     }
     return true

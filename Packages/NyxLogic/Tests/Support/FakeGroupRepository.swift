@@ -34,6 +34,7 @@ public final class FakeGroupRepository: GroupRepository {
     case getGroupsWithPendingInviteAnswer
     case resendPendingInviteAnswer(groupId: String)
     case getPendingIncomingInvites
+    case incomingInvite(groupId: String, inviterGroupDid: String)
     case acceptIncomingInvite(inviteId: String, ourDisplayName: String)
     case rejectIncomingInvite(inviteId: String)
     case updateGroupMembers(groupId: String, senderGroupDid: String, members: [GroupMember])
@@ -121,6 +122,10 @@ public final class FakeGroupRepository: GroupRepository {
       }
     public var getPendingIncomingInvites:
       @Sendable () -> AsyncThrowingStream<[IncomingGroupInvite], any Error> = { TestStreams.of() }
+    public var incomingInvite:
+      @Sendable (_ groupId: String, _ inviterGroupDid: String) async throws -> NamedInvite = {
+        _, _ in .unknown
+      }
     public var acceptIncomingInvite:
       @Sendable (_ inviteId: String, _ ourDisplayName: String) async -> AppResult<String> = {
         _, _ in notStubbed("acceptIncomingInvite")
@@ -304,6 +309,14 @@ public final class FakeGroupRepository: GroupRepository {
 
   public func getPendingIncomingInvites() -> AsyncThrowingStream<[IncomingGroupInvite], any Error> {
     record(.getPendingIncomingInvites, \.getPendingIncomingInvites)()
+  }
+
+  public func incomingInvite(groupId: String, inviterGroupDid: String) async throws
+    -> NamedInvite
+  {
+    try await record(
+      .incomingInvite(groupId: groupId, inviterGroupDid: inviterGroupDid), \.incomingInvite)(
+        groupId, inviterGroupDid)
   }
 
   public func acceptIncomingInvite(inviteId: String, ourDisplayName: String) async

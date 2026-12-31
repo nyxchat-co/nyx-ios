@@ -249,6 +249,14 @@ public final class SyncApplier: SyncFramesRepository {
       log.warning("A member list of a linked device was dropped")
       return
     }
+    // Apart from the level this device takes, which never comes down: the level the main device
+    // runs at decides whether it is asked at all (`RootRequests`)
+    if case .settings(let state) = item, sender.main,
+      let level = state.level.flatMap(PrivacyLevel.init(backupName:)),
+      let index = PrivacyLevel.allCases.firstIndex(of: level)
+    {
+      try await devices.noteMainLevel(index, rev: state.rev)
+    }
     try await applyItem(item)
   }
 

@@ -252,6 +252,10 @@ public protocol GroupRepository: Sendable {
   /// until the caller stops iterating.
   func getPendingIncomingInvites() -> AsyncThrowingStream<[IncomingGroupInvite], any Error>
 
+  /// The invite to `groupId` that came from the group DID `inviterGroupDid`, as a linked device of
+  /// ours names one: a row of ours that waits first, the newest of those, then the newest of any.
+  func incomingInvite(groupId: String, inviterGroupDid: String) async throws -> NamedInvite
+
   /// Accepts an incoming group invite.
   ///
   /// Creates our group DID, registers it with the mediator, sends the accept message to the
@@ -611,4 +615,13 @@ extension GroupRepository {
   public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
     await resendPendingLeave(groupId: groupId, from: nil)
   }
+}
+
+/// What this device holds of an invite a linked one names (`GroupRepository.incomingInvite`).
+public enum NamedInvite: Sendable, Equatable {
+  /// Its row here.
+  case invite(String)
+  /// We hold no such invite, and are in the group already.
+  case member
+  case unknown
 }
