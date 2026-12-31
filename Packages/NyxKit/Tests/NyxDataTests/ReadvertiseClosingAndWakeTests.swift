@@ -54,7 +54,7 @@ struct ReadvertiseClosingAndWakeTests {
       control: SilentPushControl(), store: store,
       keys: DevicePushKeys(store: InMemoryPushKeyStore()),
       tokens: PushTokens(client: UnusedPushTokenClient(), store: store),
-      wakeNotifier: ShowingWakeNotifier(), pushAllowed: push.read)
+      wakeNotifier: ShowingWakeNotifier(), pushAllowed: push.read, dismissAllowed: { false })
     mediator = FakeMediator(correlator: correlator)
     let storage = storage
     advertiser = MediatorAuthAdvertiser(

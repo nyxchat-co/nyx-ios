@@ -159,8 +159,8 @@ public enum CallSystemReportError: Error, Equatable {
 public enum CallSystemEvent: Sendable, Equatable {
   /// The user answered on the system surface.
   case answer(UUID)
-  /// The user ended or declined on the system surface.
-  case end(UUID)
+  /// The call was ended on the system: by the person there, or not (`CallSystemEndSource`).
+  case end(UUID, CallSystemEndSource)
   case mute(UUID, Bool)
   /// The system activated or deactivated the audio session: media may start or must stop.
   case audioSession(active: Bool)

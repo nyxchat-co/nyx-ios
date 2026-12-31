@@ -30,13 +30,13 @@ extension AppContainer {
     single {
       let useCase = SetPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
       useCase.setSyncRecorder(SessionSyncRecorder { [unowned self] in session().syncOutbox })
-      useCase.setFloor { [unowned self] in
+      useCase.setRole { [unowned self] in
         let session = session()
-        guard (try? await session.deviceDirectory.isMain()) == false,
-          let index = try? await session.deviceStore.levelFloor(),
-          PrivacyLevel.allCases.indices.contains(index)
-        else { return nil }
-        return PrivacyLevel.allCases[index]
+        if try await session.deviceDirectory.isMain() { return .main }
+        let index = try await session.deviceStore.mainLevel()
+        return .linked(
+          mainLevel: PrivacyLevel.allCases.indices.contains(index ?? -1)
+            ? index.map { PrivacyLevel.allCases[$0] } : nil)
       }
       return useCase
     }
@@ -52,7 +52,24 @@ extension AppContainer {
   var callPathMonitor: NWPathMonitor { single { NWPathMonitor() } }
 
   var callKitSystem: CallKitSystem {
-    single { CallKitSystem(openingRingName: { L10n.string(.callIncomingCameraOff) }) }
+    single {
+      // Asked from launch: a Decline is not the person's own while nothing has said there is no watch
+      let watch = PairedWatch()
+      return CallKitSystem(
+        openingRingName: { L10n.string(.callIncomingCameraOff) },
+        watchMayBePaired: { watch.mayBePaired })
+    }
+  }
+
+  /// The post of a declined ring. It reads the level and the push state only, so it works on a
+  /// locked phone and opens nothing.
+  var ringDismissClient: RingDismissClient {
+    single {
+      RingDismissClient(
+        route: mediatorRouteStore, store: platform.pushStateStore,
+        origin: { [unowned self] in mediatorOrigin.origin },
+        inBackgroundTime: { await withBackgroundTime(named: "nyx-ring-dismiss", $0) })
+    }
   }
 
   /// Whether the Answer to a ring reported now needs the app in front: the session is locked, or
@@ -104,7 +121,7 @@ extension AppContainer {
           confirmTitle: { L10n.string(.callConfirmNeeded) },
           clock: { SystemClock().currentTimeMillis },
           ringEnded: { [unowned self] in pushWakeHandler.ringFinished($0) }),
-        clock: ContinuousCallClock(),
+        clock: ContinuousCallClock(), dismisser: ringDismissClient,
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
         answerNeedsApp: ringOpensApp,
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
@@ -203,7 +220,9 @@ extension AppContainer {
     RingPushHandler(
       reporter: CallKitRingReporter(system: callKitSystem), opensApp: ringOpensApp,
       verdict: { [unowned self] in pushWakeHandler.ringVerdict($0) },
-      onRing: { [unowned self] in await pushRang(uuid: $0, ageMs: $1, id: $2, opensApp: $3) })
+      onRing: { [unowned self] in
+        await pushRang(uuid: $0, ageMs: $1, id: $2, dismiss: $3, opensApp: $4)
+      })
   }
 
   /// The PushKit registry; it must exist from launch for a woken process to receive its push.
@@ -220,16 +239,21 @@ extension AppContainer {
 
   /// A VoIP push `id`, `ageMs` old, whose call the system shows as `uuid`, with `opensApp` as one
   /// that opens the app. Returns whether the call rings; one that does not is the caller's to end.
-  func pushRang(uuid: UUID, ageMs: Int64?, id: String?, opensApp: Bool = false) async -> Bool {
+  func pushRang(
+    uuid: UUID, ageMs: Int64?, id: String?, dismiss: DismissToken? = nil, opensApp: Bool = false
+  ) async -> Bool {
     // Its Answer would end the joined call
-    if await isInGroupCall() { return false }
+    if await isInGroupCall() {
+      dismiss?.wipe()
+      return false
+    }
     // A resume past the deadline locks before the ring reads the session.
     _ = appLockObserver.checkLockDeadline()
     // A cancel the extension recorded for a ring that is on comes before this push, which would
     // otherwise join a ring whose caller gave up
     await endCancelledRings()
     let rings = await callController.ringWake(
-      uuid: uuid, pushAgeMs: ageMs, id: id, opensApp: opensApp)
+      uuid: uuid, pushAgeMs: ageMs, id: id, dismiss: dismiss, opensApp: opensApp)
     if rings { Task { await ringNotices.ringStarted() } }
     // A cancel may have landed between the verdict and the ring
     await endCancelledRings()
@@ -308,6 +332,12 @@ extension AppContainer {
         groupRing: { [rings = groupRings] delivery in Task { await rings.received(delivery) } })
       webSocketManager.setCallHandler(
         { await inbox.receive($0) }, dropped: { await inbox.dropped($0) })
+      webSocketManager.setRingDismissedHandler { connectionID, requestID in
+        guard
+          let callID = signaling.ringDismissed(connectionID: connectionID, requestID: requestID)
+        else { return }
+        Task { await controller.handle(.ringDismissed(callID: callID)) }
+      }
       let voip = voipPushRegistry
       // The extension cannot reach the call engine: it records a cancelled ring and posts a Darwin
       // notification, and a cancel that came while the process was away is read now.

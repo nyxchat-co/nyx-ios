@@ -35,6 +35,7 @@ struct SetPrivacyLevelUseCaseTests {
       (.standard, .tor, nil), (.standard, .maximum, false), (.tor, .maximum, false),
       (.maximum, .tor, true), (.maximum, .standard, true), (.tor, .standard, nil),
     ]
+    // Every raise takes the ring dismiss off the registration first
     for move in table {
       let routes = FakeMediatorRouteRepository(level: move.from)
       let registration = FakePushRegistrationRepository()
@@ -44,9 +45,58 @@ struct SetPrivacyLevelUseCaseTests {
 
       #expect(result == .applied, "\(move)")
       #expect(routes.calls == [move.to], "\(move)")
+      let withdrawn: [FakePushRegistrationRepository.Call] =
+        move.to > move.from ? [.withdrawRingDismiss] : []
       #expect(
-        registration.calls == (move.push.map { [.pushAllowanceChanged($0)] } ?? []), "\(move)")
+        registration.calls == withdrawn + (move.push.map { [.pushAllowanceChanged($0)] } ?? []),
+        "\(move)")
     }
+  }
+
+  @Test("a raise is marked before anything, and takes the ring dismiss off before the level moves")
+  func raiseWithdrawsFirst() async {
+    let routes = FakeMediatorRouteRepository()
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub {
+      $0.withdrawRingDismiss = {
+        seen.withLock { $0.append("\(routes.privacyLevel) \(routes.raisePendingCalls)") }
+      }
+    }
+
+    #expect(await useCase(routes)(.tor) == .applied)
+
+    #expect(seen.withLock { $0 } == ["standard [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+  }
+
+  @Test("a raise that changes nothing ends its mark, and a lowering marks none")
+  func raiseMarkEnds() async {
+    let refused = FakeMediatorRouteRepository()
+    refused.raiseFails(true)
+    #expect(await useCase(refused)(.tor) == .notChanged)
+    #expect(refused.raisePendingCalls == [true, false])
+
+    let lowered = FakeMediatorRouteRepository(level: .tor)
+    #expect(await useCase(lowered)(.standard) == .applied)
+    #expect(lowered.raisePendingCalls.isEmpty)
+  }
+
+  @Test("a raise made past the change is marked, and takes the ring dismiss off before it writes")
+  func raisingWithdrawsFirst() async {
+    let routes = FakeMediatorRouteRepository()
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub {
+      $0.withdrawRingDismiss = {
+        seen.withLock { $0.append("withdrawn \(routes.raisePendingCalls)") }
+      }
+    }
+
+    await useCase(routes).raising {
+      seen.withLock { $0.append("written \(routes.raisePendingCalls)") }
+    }
+
+    #expect(seen.withLock { $0 } == ["withdrawn [true]", "written [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
   }
 
   @Test("a push that cannot be moved puts the level back")
@@ -58,6 +108,24 @@ struct SetPrivacyLevelUseCaseTests {
 
     #expect(routes.privacyLevel == .tor)
     #expect(routes.calls == [.maximum, .tor])
+  }
+
+  @Test("a lowering put back is a raise too: marked, with the ring dismiss taken off first")
+  func loweringPutBack() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub {
+      $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") }
+      $0.withdrawRingDismiss = {
+        seen.withLock { $0.append("\(routes.privacyLevel) \(routes.raisePendingCalls)") }
+      }
+    }
+
+    #expect(await useCase(routes)(.standard) == .failed)
+
+    #expect(seen.withLock { $0 } == ["standard [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+    #expect(routes.privacyLevel == .maximum)
   }
 
   @Test("a lowering the route refuses runs nothing else")
@@ -79,19 +147,7 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(await useCase(routes)(.maximum) == .notSaved)
 
     #expect(routes.privacyLevel == .maximum)
-    #expect(registration.calls == [.pushAllowanceChanged(false)])
-  }
-
-  @Test("a linked device cannot go below the floor of its account, and can go to it or above")
-  func floor() async {
-    let routes = FakeMediatorRouteRepository(level: .maximum)
-    let useCase = useCase(routes)
-    useCase.setFloor { .tor }
-
-    #expect(await useCase(.standard) == .notChanged)
-    #expect(routes.calls.isEmpty)
-    #expect(await useCase(.tor) == .applied)
-    #expect(routes.calls == [.tor])
+    #expect(registration.calls == [.withdrawRingDismiss, .pushAllowanceChanged(false)])
   }
 
   @Test("the same level again does nothing")
@@ -144,6 +200,76 @@ struct SetPrivacyLevelUseCaseTests {
 
     #expect(sync.levels == ["medium"])
   }
+
+  private func linked(
+    _ routes: FakeMediatorRouteRepository, main: PrivacyLevel?, _ sync: LevelSyncLog
+  ) -> SetPrivacyLevelUseCase {
+    let useCase = useCase(routes)
+    useCase.setSyncRecorder(sync)
+    useCase.setRole { .linked(mainLevel: main) }
+    return useCase
+  }
+
+  @Test("a linked device goes down to the level of its main device and no lower, and tells nobody")
+  func linkedLowering() async throws {
+    let table: [(main: PrivacyLevel?, to: PrivacyLevel, result: PrivacyLevelResult)] = [
+      (.standard, .standard, .applied), (.standard, .tor, .applied), (.tor, .tor, .applied),
+      (.tor, .standard, .belowMain), (.maximum, .tor, .belowMain), (nil, .tor, .belowMain),
+    ]
+    for row in table {
+      let routes = FakeMediatorRouteRepository(level: .maximum)
+      let sync = LevelSyncLog()
+      let useCase = linked(routes, main: row.main, sync)
+
+      #expect(try await useCase.isBelowMain(row.to) == (row.result == .belowMain), "\(row)")
+      #expect(await useCase(row.to) == row.result, "\(row)")
+
+      #expect(routes.privacyLevel == (row.result == .applied ? row.to : .maximum), "\(row)")
+      #expect(sync.levels.isEmpty, "\(row)")
+    }
+  }
+
+  @Test("a linked device's raise is told, whatever it knows of its main device")
+  func linkedRaise() async {
+    let routes = FakeMediatorRouteRepository(level: .standard)
+    let sync = LevelSyncLog()
+
+    #expect(await linked(routes, main: nil, sync)(.maximum) == .applied)
+
+    #expect(sync.levels == ["maximum"])
+  }
+
+  @Test("a role that cannot be read lowers nothing and still raises")
+  func unreadRole() async {
+    let routes = FakeMediatorRouteRepository(level: .tor)
+    let useCase = useCase(routes)
+    useCase.setRole { throw TestFailure("locked") }
+
+    #expect(await useCase(.standard) == .notChanged)
+    #expect(routes.privacyLevel == .tor)
+    #expect(await useCase(.maximum) == .applied)
+  }
+
+  @Test("a takeover only raises and tells nobody; telling sends the level in force")
+  func takeOverAndTell() async {
+    let routes = FakeMediatorRouteRepository(level: .tor)
+    let sync = LevelSyncLog()
+    let useCase = linked(routes, main: nil, sync)
+
+    #expect(await useCase.takeOver(.standard) == .applied)
+    #expect(routes.privacyLevel == .tor)
+    #expect(registration.calls.isEmpty)
+    #expect(await useCase.takeOver(.maximum) == .applied)
+    #expect(routes.privacyLevel == .maximum)
+    // A raise taken over withdraws the ring dismiss like any other
+    #expect(registration.calls == [.withdrawRingDismiss, .pushAllowanceChanged(false)])
+    #expect(routes.raisePendingCalls == [true, false])
+    #expect(sync.levels.isEmpty)
+    await useCase.tellInForce()
+
+    // Said as the level in force, not as a change the person made
+    #expect(sync.levels == ["in force maximum"])
+  }
 }
 
 /// A `SyncRecording` that keeps the levels it was told.
@@ -153,6 +279,10 @@ private final class LevelSyncLog: SyncRecording {
 
   func settingsChanged(name: String?, level: String?) async {
     if let level { told.withLock { $0.append(level) } }
+  }
+
+  func tellLevel(_ level: String) async {
+    told.withLock { $0.append("in force \(level)") }
   }
 
   func sent(conversationId: String, inner: String) async {}

@@ -9,7 +9,8 @@ import NyxDomain
 /// `p` is base64url without padding of `nonce (12 bytes) ‖ AES-256-GCM ciphertext (18 bytes) ‖ tag
 /// (16 bytes)`: always 46 bytes, so always 62 characters, sealed under the registration's device
 /// push key with the AAD `nyx-push/1`. The plaintext is `format` (`0x01`) ‖ `kinds` ‖ 8 bytes of
-/// ring id ‖ 8 bytes of padding, whose value is ignored.
+/// ring id ‖ 8 bytes: the dismiss secret of a ring (`dismissToken(of:)`), and padding whose value
+/// is ignored in every other wake.
 ///
 /// `kinds` is a bitmask: `0x01` chat, `0x08` connection. `0x02` (whistle) and `0x04` (ring) count as
 /// unknown bits, so a wake that names either reads like any other wake whose kinds the app does
@@ -123,6 +124,7 @@ public enum WakePayload {
   public static let cancelBit: UInt8 = 0x10
 
   private static let idRange = 2..<10
+  private static let secretRange = 10..<18
 
   /// The ring id a sender that has none puts in a ring: eight zero bytes.
   public static let noRingId = "0000000000000000"
@@ -142,6 +144,16 @@ public enum WakePayload {
       plaintext[plaintext.startIndex + 1] == ringBit
     else { return nil }
     return hex(plaintext, idRange)
+  }
+
+  /// What dismisses the ring `plaintext` announces (`docs/protocols/calls.md`, "Ring dismiss"):
+  /// its id and secret, bytes 2 to 17. Nil for any other payload, and for a secret of zeros, which
+  /// a mediator that takes no dismiss of this ring puts there.
+  public static func dismissToken(of plaintext: Data) -> DismissToken? {
+    guard ringId(of: plaintext) != nil else { return nil }
+    let bytes = plaintext.dropFirst(idRange.lowerBound).prefix(DismissToken.length)
+    guard bytes.suffix(secretRange.count).contains(where: { $0 != 0 }) else { return nil }
+    return DismissToken(bytes)
   }
 
   /// The cancel `plaintext` announces: a format 1 payload with the cancel bit and no bit this app

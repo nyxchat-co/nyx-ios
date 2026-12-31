@@ -62,6 +62,10 @@ struct SessionSyncRecorder: SyncRecording {
     await target().settingsChanged(name: name, level: level)
   }
 
+  func tellLevel(_ level: String) async {
+    await target().tellLevel(level)
+  }
+
   func flush(mailbox did: String, authenticatedAt: Int64) async {
     await target().flush(mailbox: did, authenticatedAt: authenticatedAt)
   }

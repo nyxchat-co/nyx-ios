@@ -1155,6 +1155,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case privacyLevelTitle = "privacy_level_title"
   case privacyLevelTor = "privacy_level_tor"
   case privacyLevelTorDescription = "privacy_level_tor_description"
+  case privacyLowerOnMain = "privacy_lower_on_main"
   case privacySetupContinue = "privacy_setup_continue"
   case privacySetupSubtitle = "privacy_setup_subtitle"
   case privacySetupTitle = "privacy_setup_title"

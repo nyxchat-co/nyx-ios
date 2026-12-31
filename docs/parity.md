@@ -495,7 +495,7 @@ navigation (`AppShell+Screens.swift`, `DestinationView`; see Composition root). 
 | Biometrics | `biometrics/BiometricsViewModel.kt`, `BiometricsScreen.kt`; the drawables `tabler_icon_fingerprint` and `tabler_icon_face_id` | `BiometricsViewModel` (`BiometricsUiState`), `BiometricsScreen` with the state of its own in `BiometricsScreenModel`, in `FeatureOnboarding/Biometrics`, over NyxDesignSystem's `BiometricsDevice` (`LocalAuthenticationBiometricsDevice`), the port for Android's `BiometricManager` and `BiometricPrompt`, which the login screen shares; `TablerIcon` (`Support/OnboardingArtwork.swift`) | Done | BiometricsViewModelTest | BiometricsViewModelTests, BiometricsScreenModelTests, LocalAuthenticationBiometricsDeviceTests, OnboardingArtworkTests |
 | About you | `aboutyou/AboutYouViewModel.kt`, `AboutYouScreen.kt` | `AboutYouViewModel` (`AboutYouUiState`), `AboutYouScreen`, in `FeatureOnboarding/AboutYou` | Done | AboutYouViewModelTest | AboutYouViewModelTests, AboutYouContentTests |
 | Terms and conditions | `termsandconditions/TermsAndConditionsViewModel.kt`, `TermsAndConditionsScreen.kt` | `TermsAndConditionsViewModel` (`TermsUiState`), `TermsAndConditionsScreen`, in `FeatureOnboarding/TermsAndConditions`; `SetupCompletionHandling`, the call it makes on `AuthenticationStateManager`; a session that does not start after setup shows `sessionStartFailed` and routes to the login (`ScreenNavigation.setupSessionFailed`), where Android's retry would run in the same process and fail the same way; the terms box takes what the header, the links under it and the actions leave, all three measured (Android's `TERMS_CHROME_HEIGHT` of 476 is the first guess here, `aroundTermsGuess`) | Done | TermsAndConditionsViewModelTest | TermsAndConditionsViewModelTests, TermsScreenTests (`linksToTheFullTexts`), TermsLayoutTests, LandscapeLayoutTests (`termsFinishIsReachable`) |
-| Login (F2) | `login/LogInViewModel.kt`, `LogInScreen.kt`; the drawable `fingerprint` | `LogInViewModel` (`LogInUiState`), `LoginView` (`LoginGreeting`, `LoginBiometricPrompt`, `LoginModal`, `LoginSuccessHandoff`, `FingerprintIcon`), in `FeatureLock/Login`; `FeatureConstants` (NyxDomain), the constants of NyxFoundation the feature modules see | Done; the navigation to and from it is NyxAppCore's (see Composition root) | LogInViewModelTest | LogInViewModelTests, LoginViewTests |
+| Login (F2) | `login/LogInViewModel.kt`, `LogInScreen.kt`; the drawable `fingerprint` | `LogInViewModel` (`LogInUiState`), `LoginPads`, `LoginView` (`LoginGreeting`, `LoginBiometricPrompt`, `LoginModal`, `LoginSuccessHandoff`, `FingerprintIcon`), in `FeatureLock/Login`; `FeatureConstants` (NyxDomain), the constants of NyxFoundation the feature modules see | Done; the navigation to and from it is NyxAppCore's (see Composition root) | LogInViewModelTest | LogInViewModelTests, LoginViewTests |
 | Security warning (F2) | `security/SecurityWarningDialog.kt`; the device integrity half of `AppViewModel` (`AppContent.kt`: `securityState`, `showSecurityWarning`, `checkSecurity`, `acknowledgeSecurityRisk`, `dismissSecurityWarning`) | `SecurityWarningDialog` (`SecurityWarningContent`, over `InfoModal`), `SecurityWarningViewModel`, in `FeatureLock/Security` | Done; a high or critical finding offers only "Exit App" on Android and no button on iOS, which cannot quit itself; the rest of `AppViewModel` (the network status and the version update) is NyxAppCore's `AppBannerViewModel`, and `AppRootView` draws the dialog over the app (see Composition root) | AppViewModelTest | SecurityWarningViewModelTests, SecurityWarningContentTests |
 | Privacy cover (F2) | `MainActivity`'s `FLAG_SECURE` (`applyScreenCaptureProtection`), `security/SecureDialogWindow.kt` | `PrivacyCoverView`, `PrivacyCover`, the `privacyCover(isEnabled:)` modifier, in `FeatureLock/Security` | Done; the app's root (`AppRootView`) applies it while the "Screen security" switch is on (see Composition root); U30: a scene that resigns active covers at once and the cover comes down when the same scene is active again unless the phase or a capture says otherwise, and the share extension blanks its own view the same way (see Platform differences, Screen privacy) | | PrivacyCoverTests, ShareExtensionKeyFreeTests (`coversItselfWhenNotActive`) |
 | App-switcher cover | `MainActivity`'s `FLAG_SECURE` | `PrivacyCoverWindow` (a window per scene above alerts, shown on `willDeactivate`, held down while system UI the app opened is up or closing (`OwnSystemUIPresence`), hidden on `didActivate` unless a capture covers), `ShareViewController`'s own cover | Done; see Platform differences, Screen privacy | | PrivacyCoverWindowTests, ShareExtensionKeyFreeTests |
@@ -2376,6 +2376,7 @@ registrar, the APNs token, the switch and the local notifications. nyx-android p
 | Device push keys | `data/push/DevicePushKeys.kt` (`DevicePushKeySlot`), `PushKeystore.kt` (its device key half), `AndroidPushKeystore.kt` | `DevicePushKeys`, `DevicePushKeySlot`, `PushKeyStore`, `PushKeyKeychain` | Done | AndroidPushKeystoreTest; the slot cases of WakePayloadTest | PushKeyKeychainTests, DevicePushKeysTests, WakePayloadTests |
 | Push state | `data/push/PushState.kt` (`PushState`, `PushWakeType`), `PushStateStore.kt` | `PushState` (with `kindsShown`), `PushWakeType`, `PushStateStore` | Done | PushStateStoreTest | PushStateStoreTests |
 | Wake handling | `data/push/PushWakeHandler.kt`, `NyxMessagingService.kt` | `PushWakeHandler` (`onMessage`, `onNewToken`), `WakeAlert`; `NotificationService/NotificationService.swift` | Done | PushWakeHandlerTest (all but `should post New message when FCM dropped wakes`) | PushWakeHandlerTests |
+| Ring dismiss | `data/push/RingDismissClient.kt`, `PushRegistrar.kt` (the `dismiss` member, the withdrawal before a raise), `PushWakeHandler.kt` (the token of a ring wake), `CallMachine`'s decline, `CallTransport.kt` (`CallSignalSender`), `CallRoutes.kt`, `CallFrameHandler.kt` | `RingDismissClient`, `PushRegistrar.withdrawRingDismiss()`, `WakePayload.dismissToken(of:)` and `DismissToken`, `CallMachine`'s `declineTapped`, `systemEnded` and `ringDismissed`, `CallEndSource.swift`, `CallDeviceRoutes.swift`, `MediatorCallSignaling`, `WebSocketManager`, `FilePushAllowedMirror` (`isDirect`) | Done; the member rides on the `apns-voip` registration. A ring's only Decline on a locked iPhone is CallKit's, so an end on the system dismisses too, but only 2 s or more into the ring, on the phone's own earpiece or speaker and with no watch paired. Sooner than that, or from a car, a headset or a paired watch, it stays the plain decline, which a locked phone cannot send. With a call that is not Nyx's seen at any time during the ring it tells the caller nothing, since ending this one to answer that one is the same action. A restore raises the level through `SetPrivacyLevelUseCase.raising`, and a raise cancels a post under way | the dismiss cases of PushRegistrarTest, CallRoutesTest, CallSignalSenderTest, CallFrameHandlerTest, WebSocketManagerConnectionTest, RingDismissClientTest | CallMachineRingDismissTests, CallEndSourceTests, CallControllerTests, RingDismissClientTests, PushRegistrarTests, MediatorCallSignalingReconnectTests, LockedDeclineTests |
 | Wake texts | `ui/notification/SystemIncomingNotifier.kt` (`textRes`, `notifyWake`) | `WakeTexts`, `WakeContent`, `WakeDelivery` | Done | | WakeTextsTests, WakeDeliveryTests |
 | Key-free extension | `KeyFreeProcessStartTest`, `PrePinInjectionGraphTest` (the FCM service on a closed KeyGate) | The extension target and the manifests | Done | | NSEKeyFreeTests |
 | Registrar | `data/push/PushRegistrar.kt`, `PushControl.kt` (`PushControl`, `MediatorPushControl`) | `PushRegistrar`, `PushControl`, `MediatorPushControl` (NyxPush) | Done | PushRegistrarTest (all but `should send nothing and contact no Firebase server when Google Play services is missing`) | PushRegistrarTests, MediatorPushControlTests |
@@ -3777,8 +3778,9 @@ Each entry: what Android does, what iOS does instead, and why.
   `CircularProgressIndicator` is the system `ProgressView`, white, 20 points.
 - **Buttons.** A disabled `FlatButton` draws grey and still takes taps, on both platforms:
   `FlatButton.kt` never passes `enabled` to its Material `Button`. Compose's `CircleShape` and a
-  50 dp corner on a short control are capsules. The PIN keyboard has no biometric key on either
-  platform; the lock screen shows biometrics on its own.
+  50 dp corner on a short control are capsules. The login's PIN pad has the biometric key in the
+  keypad's empty slot on both platforms, whenever biometrics are offered; the other PIN pads have
+  none (see Login screen).
 - **Avatars.** A generated avatar's initials follow `AvatarImage.kt` code unit for code unit:
   Kotlin's `trim` and `Char.isLetter`, and Android's `\s`, which
   ICU reads as Unicode's White_Space, so a no-break or an ideographic space separates words: a
@@ -5181,7 +5183,25 @@ Each entry: what Android does, what iOS does instead, and why.
   (`forgetTypedPin`, as `LoginView` disappears) opens no session, and the pad's message and
   biometric prompt go with it. A pad that stays on screen while the app leaves is not gone: the
   session its check then opens is the app lock's to close (see the park below). One biometric
-  prompt is up at a time, the one asked for last. The inline error is `PinEntryBody`'s
+  prompt is up at a time, the one asked for last.
+  The pad's biometric key is `PinBiometryKey`: Android draws its fingerprint for every sensor,
+  iOS the Face ID or Touch ID icon under the sensor's name. A tap on it keeps the pad under the
+  prompt, where Android turns to its fingerprint screen, and lets typed digits go. Only the system
+  knows why it refused, so the second try after a passing refusal (`.unavailable(mayPass:)`:
+  anything but a lockout, no enrolled biometric, no passcode or no permission) waits for the app
+  to be active and `biometricSecondTryDelay` more, where Android waits for the keyguard, and an
+  app that is away as that ends is waited for again. A prompt the system takes down itself
+  (`LAError.systemCancel`, `appCancel`), as when the app is left while it is up, counts as
+  cancelled, like one the person dismissed, and gets no second try. The login stays mounted
+  under the call screen, whose pad has a view model of its own, so the two share `LoginPads`:
+  only the pad in front raises a prompt that nobody tapped for, and never while a PIN is under
+  way on either, over a modal or with the session open or parked. A pad
+  that was left has that try again when the app is back; iOS raises no prompt of its own at a
+  return otherwise. A refused tap says `face_id_failed_use_pin` or `biometric_failed_use_pin`,
+  where Android says to unlock the phone first: no iOS app is on screen while the phone is
+  locked. For the same reason the pad of a call has no locked state. A release build logs the
+  refusal by the system error's type alone, a debug build adds its code. The inline error is
+  `PinEntryBody`'s
   status line, in the palette's `errorText`, as on every PIN screen.
   The biometric layout shows Android's fingerprint drawable and text on every device, a Face ID
   one included, as Android shows them for every sensor; the system prompt names the sensor. The
@@ -6770,10 +6790,10 @@ chat list, the Whistles list and the hidden list select several rows at once.
 While the main device is at Maximum, a linked device asks it for no invite code to show, no scan
 or word code, no new group, no joined group and no group invite: each ask on the link pair, with
 the DID or the frame the main device makes right after it, would tie the two for the mediator.
-`RootRequests` holds it on both ends. The linked device goes by the level the main device's last
-`settings` item named (`DeviceStore.mainLevel`, which comes down too, unlike the level floor), and
-asks while it has heard none; the main device goes by its own level (a level that cannot be read
-is Maximum), also for a 1.0 linked device, and answers `main-only` before any work. The buttons
+`RootRequests` holds it on both ends. The linked device goes by the main device's level as far as
+it knows it (`DeviceStore.mainLevel`, below), and asks while it knows none; the main device goes
+by its own level (a level that cannot be read is Maximum), also for a 1.0 linked device, and
+answers `main-only` before any work. The buttons
 stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
 `group_invite_from_main_device`. A `contact` item of a group we are a member of answers the
 invites to it that wait on the linked device (`BackupImporter.fileContacts`). nyx-android makes
@@ -6783,6 +6803,23 @@ The row of an incoming invite is each device's own, so an `accept-group` ask nam
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
 the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
+
+## Privacy level of a linked device
+
+A linked device goes down to the level of its main device and no lower; picking a lower one says
+`privacy_lower_on_main`. What the main device told and what was raised on the linked device are
+held apart, each with the rev of its `settings` item (`DeviceStore.mainLevel`, in `sync_revs`,
+which no backup carries): what was told when that has the higher rev, else the higher of the two.
+A level told under a rev more than 366 days past the receiver's clock is refused. The main device
+queues its level for a device it links, ahead of the snapshot, answers a linked device's level with
+its own, applied or not, and tells it as a session opens when the one it last told is missing or
+another (`AccountLevelCatchUp`, which on a linked device takes a higher level of the main device
+over instead). What it says so by itself takes the rev it holds plus one, without the clock, so it
+outranks no change a linked device made meanwhile; a name that waits in its queue is rewritten to
+one it takes from a linked device (nyx-android's `docs/protocols/groups.md`).
+
+iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
+Android keeps it after; a level or a role that cannot be read lowers nothing.
 
 ## Before launch
 

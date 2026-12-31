@@ -7,8 +7,8 @@ public enum PinKeyboardKey: Hashable, Sendable {
   case backspace
 
   /// The keys row by row, top to bottom, as `PinKeyboard.kt` lays them out: 1 to 9 in three rows,
-  /// then an empty slot, 0 and the backspace. The empty slot (nil) is a blank space the size of a
-  /// key; the keyboard has no biometric key, which the lock screen shows on its own.
+  /// then an empty slot, 0 and the backspace. The empty slot (nil) is where a pad with a
+  /// `PinBiometryKey` draws it, and a blank space the size of a key otherwise.
   public static let rows: [[PinKeyboardKey?]] = [
     [.digit("1"), .digit("2"), .digit("3")],
     [.digit("4"), .digit("5"), .digit("6")],
@@ -32,6 +32,20 @@ public enum PinKeyboardKey: Hashable, Sendable {
     case .digit(let digit): onKeyPress(String(digit))
     case .backspace: onBackspace()
     }
+  }
+}
+
+/// The key in the keypad's empty slot that asks for Face ID or Touch ID, on the pads that offer it.
+public struct PinBiometryKey {
+  let icon: NyxIcon
+  let label: String
+  let action: () -> Void
+
+  /// `label` is what VoiceOver says for the key.
+  public init(icon: NyxIcon, label: String, action: @escaping () -> Void) {
+    self.icon = icon
+    self.label = label
+    self.action = action
   }
 }
 
@@ -99,10 +113,15 @@ public struct PinKeypadMetrics: Hashable, Sendable {
 public struct PinKeyboard: View {
   let onKeyPress: (String) -> Void
   let onBackspace: () -> Void
+  let biometryKey: PinBiometryKey?
 
-  public init(onKeyPress: @escaping (String) -> Void, onBackspace: @escaping () -> Void) {
+  public init(
+    onKeyPress: @escaping (String) -> Void, onBackspace: @escaping () -> Void,
+    biometryKey: PinBiometryKey? = nil
+  ) {
     self.onKeyPress = onKeyPress
     self.onBackspace = onBackspace
+    self.biometryKey = biometryKey
   }
 
   public var body: some View {
@@ -113,6 +132,8 @@ public struct PinKeyboard: View {
             PinKeyView(key: key) {
               key.press(onKeyPress: onKeyPress, onBackspace: onBackspace)
             }
+          } else if let biometryKey {
+            PinBiometryKeyView(key: biometryKey)
           } else {
             Color.clear
               .accessibilityHidden(true)
@@ -165,14 +186,8 @@ struct PinKeyView: View {
   let action: () -> Void
 
   var body: some View {
-    Button(action: action) {
-      label
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassFill(in: Circle())
-    }
-    // The clickable sits after `clip(CircleShape)`, so its ripple is a circle.
-    .buttonStyle(NyxPressStyle(shape: AnyShape(Circle())))
-    .accessibilityIdentifier(key.accessibilityIdentifier)
+    PinKeyShell(action: action) { label }
+      .accessibilityIdentifier(key.accessibilityIdentifier)
   }
 
   @ViewBuilder
@@ -208,4 +223,34 @@ struct PinKeyView: View {
     .frame(maxHeight: .infinity)
     .background(NyxPalette.dark.background)
     .nyxTheme()
+}
+
+/// The biometric key, drawn as the backspace is.
+struct PinBiometryKeyView: View {
+  @Environment(\.nyxTheme) private var theme
+  let key: PinBiometryKey
+
+  var body: some View {
+    PinKeyShell(action: key.action) {
+      NyxIconView(icon: key.icon, size: NyxDimensions.iconSizeMedium, label: key.label)
+        .foregroundStyle(theme.colors.content)
+    }
+    .accessibilityIdentifier(NyxTestTags.pinKeyBiometry)
+  }
+}
+
+/// The round glass of a key around its label.
+struct PinKeyShell<Label: View>: View {
+  let action: () -> Void
+  @ViewBuilder let label: Label
+
+  var body: some View {
+    Button(action: action) {
+      label
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassFill(in: Circle())
+    }
+    // The clickable sits after `clip(CircleShape)`, so its ripple is a circle.
+    .buttonStyle(NyxPressStyle(shape: AnyShape(Circle())))
+  }
 }

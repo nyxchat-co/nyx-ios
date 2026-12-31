@@ -12,8 +12,9 @@ enum BiometricPromptResult: Sendable {
   /// The user cancelled, or the prompt did not recognise a biometric.
   case cancelled
 
-  /// The prompt cannot run: no biometrics enrolled, locked out, not available.
-  case unavailable
+  /// The prompt cannot run: no biometrics enrolled, locked out, not available. Carries what the
+  /// system refused with.
+  case unavailable(any Error)
 }
 
 /// The grant of the Keychain biometric store: the `LAContext` that passed the prompt, which the
@@ -62,10 +63,10 @@ struct LocalAuthenticationPrompt: BiometricPrompting {
       case .userCancel, .userFallback, .appCancel, .systemCancel, .authenticationFailed:
         return .cancelled
       default:
-        return .unavailable
+        return .unavailable(error)
       }
     } catch {
-      return .unavailable
+      return .unavailable(error)
     }
   }
 }
@@ -124,18 +125,45 @@ public final class BiometricVaultImpl: BiometricVault {
   @concurrent
   public func prepareUnlock(reason: String, cancelTitle: String) async -> BiometricUnlockPreparation
   {
-    guard await keyVault.hasBiometricFlag() else { return .unavailable }
+    guard await keyVault.hasBiometricFlag() else { return .unavailable(mayPass: false) }
     switch store.presence() {
     case .absent: return .invalidated
     case .failed:
-      log.security("Biometric unlock could not be prepared: the item could not be asked for")
-      return .unavailable
+      // The Keychain's refusal is a status, not an error: `presence()` logs its number
+      log.security("Biometric unlock could not be prepared: OSStatus")
+      return .unavailable(mayPass: true)
     case .present: break
     }
+    // A caller that has given up raises nothing, and takes down no one else's prompt
+    if Task.isCancelled { return .cancelled }
     switch await raise(reason: reason, cancelTitle: cancelTitle) {
     case .authenticated(let grant): return .ready(grant)
     case .cancelled: return .cancelled
-    case .unavailable: return .unavailable
+    case .unavailable(let refusal):
+      // The type alone says which layer refused; the code is for a debug build
+      log.security("Biometric unlock could not be prepared: \(Self.typeName(refusal))")
+      log.debug("Biometric prompt refused with code \((refusal as NSError).code)")
+      return .unavailable(mayPass: Self.mayPass(refusal))
+    }
+  }
+
+  public func isPrompting() async -> Bool {
+    raised.withLock { $0 != nil }
+  }
+
+  /// The type of the system's error. An `LAError` kept as `any Error` is its `NSError` underneath,
+  /// which `errorTypeName(_:)` would name.
+  private static func typeName(_ refusal: any Error) -> String {
+    refusal is LAError ? "LAError" : errorTypeName(refusal)
+  }
+
+  /// Whether a prompt the system refused with `refusal` can be shown a moment later. Without
+  /// enrolled biometrics, a passcode or the app's permission, or with the sensor locked out, only
+  /// the person can change that.
+  static func mayPass(_ refusal: any Error) -> Bool {
+    switch (refusal as? LAError)?.code {
+    case .passcodeNotSet, .biometryNotAvailable, .biometryNotEnrolled, .biometryLockout: false
+    default: true
     }
   }
 

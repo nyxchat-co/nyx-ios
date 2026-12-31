@@ -19,6 +19,9 @@ public enum NyxTestTags {
   /// The backspace key of the PIN keypad.
   public static let pinKeyBackspace = "pin_key_backspace"
 
+  /// The Face ID or Touch ID key of the PIN keypad, under Android's name for its fingerprint key.
+  public static let pinKeyBiometry = "pin_key_fingerprint"
+
   /// The search field of the organisation directory, whose placeholder is localized.
   public static let orgDirectorySearch = "org_directory_search"
 

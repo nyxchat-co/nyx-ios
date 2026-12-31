@@ -265,6 +265,16 @@ extension SessionContainer {
     single { MainReplacement(store: deviceStore, leaver: accountLeaver) }
   }
 
+  var accountLevelCatchUp: AccountLevelCatchUp {
+    single {
+      AccountLevelCatchUp(
+        devices: deviceStore,
+        level: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
+        takeOver: { [unowned app] in _ = await app.setPrivacyLevel.takeOver($0) },
+        tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() })
+    }
+  }
+
   /// The ring tokens the main device gives its linked devices.
   var ringTokenSync: RingTokenSync {
     single {

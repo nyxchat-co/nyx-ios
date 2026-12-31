@@ -99693,6 +99693,89 @@
         }
       }
     },
+    "privacy_lower_on_main" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اخفض مستوى الخصوصية على جهازك الرئيسي أولاً. بعد ذلك يمكنك اختياره هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senken Sie die Datenschutzstufe zuerst auf Ihrem Hauptgerät. Danach können Sie sie hier auswählen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lower the privacy level on your main device first. You can then choose it here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baja primero el nivel de privacidad en tu dispositivo principal. Después podrás elegirlo aquí."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابتدا سطح حریم خصوصی را در دستگاه اصلی خود پایین بیاورید. سپس می‌توانید آن را اینجا انتخاب کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abaissez d'abord le niveau de confidentialité sur votre appareil principal. Vous pourrez ensuite le choisir ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abbassa prima il livello di privacy sul tuo dispositivo principale. Poi potrai sceglierlo qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先にメインデバイスでプライバシーレベルを下げてください。その後、ここで選択できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "먼저 기본 기기에서 개인정보 보호 수준을 낮추세요. 그러면 여기에서 선택할 수 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primeiro baixe o nível de privacidade no seu dispositivo principal. Depois você poderá escolhê-lo aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала понизьте уровень приватности на основном устройстве. После этого его можно выбрать здесь."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prvo spustite nivo privatnosti na glavnom uređaju. Posle toga ga možete izabrati ovde."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先在你的主设备上降低隐私级别，然后即可在此选择。"
+          }
+        }
+      }
+    },
     "privacy_setup_continue" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -343,7 +343,8 @@ let package = Package(
     testTarget(
       for: "NyxDesignSystem", dependencies: [nyxDomain, viewInspector],
       resources: [.process("Resources")]),
-    testTarget(for: "NyxSecurity"),
+    // The two login pads' tests run the view models of FeatureLock over one real biometric vault
+    testTarget(for: "NyxSecurity", dependencies: [nyxDomain, "FeatureLock"]),
     testTarget(
       for: "NyxPersistence",
       dependencies: [

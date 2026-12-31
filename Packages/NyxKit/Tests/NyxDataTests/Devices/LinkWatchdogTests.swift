@@ -118,7 +118,8 @@ struct LinkWatchdogTests {
   func snapshotStalls() async throws {
     await linkAndAccept()
     #expect(linker.stage.value == .sending)
-    #expect(await owed() == 6)
+    // The level, then the snapshot
+    #expect(await owed() == 7)
 
     await pass(100)
 
