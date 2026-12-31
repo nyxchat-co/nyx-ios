@@ -68,12 +68,16 @@ extension GroupRepositoryImpl {
 
       if try await isFull(groupId) {
         log.warning("Refusing a group invite: the group is full")
+        // The person is told: one that never left is not sent later on its own
+        if let pending { try await groupInviteStore.dropQueuedInvite(nonce: pending.nonce) }
         return .error(GroupFailure.groupFull.appError)
       }
 
+      let queued = pending?.status == GroupInviteStatus.queued.rawValue
+
       let nonce = pending?.nonce ?? Self.generateSecureNonce()
 
-      let invite =
+      var invite =
         try pending.map { try GroupMapper.toDomainModel($0) }
         ?? GroupInvite(
           id: WireLimits.newID(), groupId: groupId, inviteeContactId: contactPairwiseDid,
@@ -128,8 +132,18 @@ extension GroupRepositoryImpl {
 
       // From a mailbox the invite leaves on that mailbox's own link, which is closed while idle:
       // the person waits on this send, so the link is brought up rather than the invite failed
+      var reachable = webSocketRepository.isConnected
       if let mailboxWire, try await !usesMainSocket(ourPairwiseDid) {
-        _ = await mailboxWire.awaitUp(ourPairwiseDid, timeout: AppConstants.Mailbox.bringUpTimeout)
+        reachable = await mailboxWire.awaitUp(
+          ourPairwiseDid, timeout: AppConstants.Mailbox.bringUpTimeout)
+      }
+      // A queued invite goes on waiting while it cannot leave, and is pending just before it does
+      if queued {
+        if !reachable { return .error(GroupFailure.socketNotConnected.appError) }
+        if try await !groupInviteStore.markSending(nonce: nonce) {
+          return .error(GroupFailure.notGroupMember.appError)
+        }
+        invite.status = .pending
       }
       if let answer = try await answerOnMailbox(
         inviteMessage, from: ourPairwiseDid, to: contactPairwiseDid)
@@ -178,6 +192,57 @@ extension GroupRepositoryImpl {
     } catch {
       log.error("Failed to send group invite: \(errorTypeName(error))")
       return .error(Self.appError(error))
+    }
+  }
+
+  public func queueGroupInvites(
+    groupId: String, invites: [(contactPairwiseDid: String, contactName: String)]
+  ) async {
+    do {
+      guard let ourGroupDid = try await getOurGroupDid(groupId: groupId) else { return }
+      try await transaction {
+        let removed = try await readInviteTies(groupId: groupId).standing.removedPairwiseDids
+        var waiting = Set(
+          try await groupInviteStore.getPendingInvitesForGroup(groupId: groupId)
+            .map { CodeUnitKey($0.inviteePairwiseDid) })
+        for target in invites {
+          let key = CodeUnitKey(target.contactPairwiseDid)
+          if removed.contains(key) || !waiting.insert(key).inserted { continue }
+          try await groupInviteStore.insertGroupInvite(
+            GroupMapper.toEntity(
+              GroupInvite(
+                id: WireLimits.newID(), groupId: groupId,
+                inviteeContactId: target.contactPairwiseDid, inviterGroupDid: ourGroupDid,
+                nonce: Self.generateSecureNonce(), contactName: target.contactName,
+                createdAt: clock.currentTimeMillis, status: .queued)))
+        }
+      }
+    } catch {
+      log.warning("Invites could not be queued: \(errorTypeName(error))")
+    }
+  }
+
+  public func sendQueuedInvites(from ourDid: String?) async {
+    do {
+      for invite in try await groupInviteStore.getQueuedInvites() {
+        try Task.checkCancellation()
+        guard let pairwise = try await findOurPairwiseDid(invite.inviteePairwiseDid) else {
+          continue
+        }
+        // A mailbox of its own is written only for itself, once its link is up
+        if let ourDid {
+          guard ourDid.utf8.elementsEqual(pairwise.utf8) else { continue }
+        } else if await isolated.isIsolated(pairwise) {
+          continue
+        }
+        _ = await sendGroupInvite(
+          groupId: invite.groupId, contactPairwiseDid: invite.inviteePairwiseDid,
+          contactName: invite.contactName)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      log.warning("Queued invites were not sent: \(errorTypeName(error))")
     }
   }
 
@@ -241,7 +306,9 @@ extension GroupRepositoryImpl {
     var invited = Set<CodeUnitKey>()
     for invite in try await groupInviteStore.getAllInvitesForGroup(groupId: groupId) {
       if AndroidText.isBlank(invite.inviteePairwiseDid) { continue }
-      if invite.status == GroupInviteStatus.pending.rawValue {
+      if invite.status == GroupInviteStatus.pending.rawValue
+        || invite.status == GroupInviteStatus.queued.rawValue
+      {
         invited.insert(CodeUnitKey(invite.inviteePairwiseDid))
       }
       if let accepterGroupDid = invite.accepterGroupDid {

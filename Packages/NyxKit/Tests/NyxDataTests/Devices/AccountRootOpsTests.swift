@@ -4,6 +4,7 @@ import NyxFoundation
 import NyxLogicTestSupport
 import NyxProtocol
 import Testing
+import os
 
 @testable import NyxData
 
@@ -16,7 +17,8 @@ struct AccountRootOpsTests {
   private let groups = FakeGroupRepository()
   private let invites = FakeInviteRepository()
   private let connection = RequireConnectionUseCase(
-    webSocketRepository: FakeWebSocketRepository(connected: true))
+    webSocketRepository: FakeWebSocketRepository(connected: true), anonymity: AlwaysOn())
+  private let told = OSAllocatedUnfairLock(initialState: [[String]]())
 
   private func ops() throws -> AccountRootOps {
     AccountRootOps(
@@ -40,7 +42,8 @@ struct AccountRootOpsTests {
         sendInvite: SendInviteMessageUseCase(inviteRepository: invites)),
       historyServer: HistoryServer(
         sessions: FakeTransferSessions(), archive: EmptyLinkArchive(),
-        directory: DeviceDirectory(store: try TestDatabase().deviceStore)))
+        directory: DeviceDirectory(store: try TestDatabase().deviceStore)),
+      spread: { [told] chats in told.withLock { $0.append(chats) } })
   }
 
   @Test("a chat that is hidden or not active is answered as someone we have no chat with")
@@ -63,11 +66,29 @@ struct AccountRootOpsTests {
     #expect(groups.calls.count == 1)
   }
 
+  @Test("a round a linked device asks for is stored whole and its chats told of")
+  func spreadsTheRound() async throws {
+    let bob = "did:peer:2.EzBob"
+    let (ana, other) = (chat(), chat(id: "c2"))
+    messages.stub {
+      $0.findConversationByParticipantDid = { did in did == bob ? other : ana }
+    }
+    groups.stub {
+      $0.sendGroupInvite = { _, _, _ in .error(GroupFailure.alreadyMember.appError) }
+    }
+
+    #expect(try await ops().inviteToGroup("g1", members: [Self.ana, bob]))
+
+    #expect(groups.queuedRounds == [[Self.ana, bob, "after 0"]])
+    #expect(told.withLock { $0 } == [["c1", "c2"]])
+  }
+
   private func chat(
+    id: String = "c1",
     type: ConversationType = .direct, status: ConversationStatus = .active, hidden: Bool = false
   ) -> Conversation {
     var chat = Conversation(
-      id: "c1", name: "Ana", participants: [], lastMessage: nil, unreadCount: 0, isPinned: false,
+      id: id, name: "Ana", participants: [], lastMessage: nil, unreadCount: 0, isPinned: false,
       createdAt: 1, updatedAt: 1, type: type, status: status, avatarUrl: nil)
     chat.isHidden = hidden
     return chat

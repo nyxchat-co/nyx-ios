@@ -481,6 +481,17 @@ public protocol GroupRepository: Sendable {
   func resendPendingLeave(groupId: String, from ourDid: String?) async
     -> AppResult<GroupFanOutResult>
 
+  /// Stores an invite as waiting for its turn for each of `invites`, a contact's pairwise DID and
+  /// the name we know them by, in one transaction and before any of them is sent: an app that is
+  /// closed part way through a round sends the rest later.
+  func queueGroupInvites(
+    groupId: String, invites: [(contactPairwiseDid: String, contactName: String)]
+  ) async
+
+  /// Sends the invites that still wait for their turn: with `ourDid` nil those that go on the main
+  /// account, otherwise those of the chat whose mailbox it is, once its link has authenticated.
+  func sendQueuedInvites(from ourDid: String?) async
+
   /// Sends the group's current roster to every member the roster outbox holds for `groupId`.
   ///
   /// `markInviteAccepted` queues the roster for every other member in the same transaction that

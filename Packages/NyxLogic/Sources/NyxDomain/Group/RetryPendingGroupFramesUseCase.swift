@@ -202,6 +202,8 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   private func sweep() async throws -> Summary {
     await groupRepository.finishLeaves(from: nil)
     try Task.checkCancellation()
+    await groupRepository.sendQueuedInvites(from: nil)
+    try Task.checkCancellation()
     let summary = try await replayQueues()
     try await deleteKeysOfEndedMemberships()
     return summary
@@ -279,6 +281,7 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   public func fromMailbox(_ did: String) async throws {
     do {
       await groupRepository.finishLeaves(from: did)
+      await groupRepository.sendQueuedInvites(from: did)
       for groupId in try await groupRepository.getGroupsWithPendingRoster() {
         _ = await groupRepository.resendPendingRoster(groupId: groupId, from: did)
       }

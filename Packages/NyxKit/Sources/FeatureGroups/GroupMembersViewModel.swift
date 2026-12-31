@@ -239,6 +239,10 @@ public final class GroupMembersViewModel: BaseViewModel {
       // nothing failed
       var tooSoon: Set<String> = []
       var sentByMain = false
+      // All are stored before the first leaves: a round the app is closed in is finished later
+      await sendGroupInviteUseCase.queue(
+        groupId: groupId,
+        invites: selected.map { (contactPairwiseDid: $0.pairwiseDid, contactName: $0.ownName) })
       await spread(selected.map(\.conversationId))
       for (index, candidate) in selected.enumerated() {
         let result = await sendGroupInviteUseCase(

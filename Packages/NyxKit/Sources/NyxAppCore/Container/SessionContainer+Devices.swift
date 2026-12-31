@@ -142,7 +142,7 @@ extension SessionContainer {
             groupRepository: groupRepository, userRepository: app.userRepository,
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
-          requestWithScan: requestWithScan, historyServer: historyServer),
+          requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats),
         anonymity: app.maximumAnonymity)
     }
   }

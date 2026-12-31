@@ -155,12 +155,34 @@ struct GroupMembersViewModelTests {
         .sendGroupInvite(
           groupId: Self.groupId, contactPairwiseDid: Self.bobDid, contactName: "Bob"),
       ])
+    // Below Maximum the round goes at once, and nothing is stored ahead of it
+    #expect(groupRepository.queuedRounds == [])
     #expect(await log.waitFor(count: 1))
     #expect(log.events == [.openGroupChat(groupId: Self.groupId)])
 
     #expect(!vm.state.isInviting)
     #expect(vm.state.selectedDids.isEmpty)
     #expect(vm.state.failedDids.isEmpty)
+  }
+
+  @Test("at Maximum the whole round is stored before the first invite is sent")
+  func maximumStoresTheRound() async {
+    stubConversations([
+      Self.directConversation("c1", Self.aliceDid, "Alice"),
+      Self.directConversation("c2", Self.bobDid, "Bob"),
+    ])
+    groupRepository.stub {
+      $0.sendGroupInvite = { _, _, _ in .success(Self.groupInvite(Self.aliceDid)) }
+    }
+    let vm = await loadedViewModel(anonymity: MaximumOn())
+    vm.onCandidateToggled(Self.aliceDid)
+    vm.onCandidateToggled(Self.bobDid)
+
+    vm.onInviteClicked()
+    #expect(await advanceUntilIdle(vm))
+
+    #expect(groupRepository.queuedRounds == [[Self.aliceDid, Self.bobDid, "after 0"]])
+    #expect(invites().count == 2)
   }
 
   @Test("should still invite the others and stay on the picker when one invite fails")
@@ -609,9 +631,10 @@ struct GroupMembersViewModelTests {
 
   // MARK: Fixtures
 
-  private func makeViewModel(savedState: GroupMembersSavedState = GroupMembersSavedState())
-    -> GroupMembersViewModel
-  {
+  private func makeViewModel(
+    savedState: GroupMembersSavedState = GroupMembersSavedState(),
+    anonymity: (any MaximumAnonymityRepository)? = nil
+  ) -> GroupMembersViewModel {
     GroupMembersViewModel(
       groupId: Self.groupId,
       getConversationsUseCase: getConversations,
@@ -619,16 +642,18 @@ struct GroupMembersViewModelTests {
         groupRepository: groupRepository),
       sendGroupInviteUseCase: SendGroupInviteUseCase(
         groupRepository: groupRepository,
-        requireConnection: RequireConnectionUseCase(webSocketRepository: socket)),
+        requireConnection: RequireConnectionUseCase(
+          webSocketRepository: socket, anonymity: anonymity)),
       savedState: savedState, spread: { [told] ids in told.withLock { $0.append(ids) } })
   }
 
   /// A view model whose screen has appeared and settled: Android's `viewModel()` followed by
   /// `advanceUntilIdle()`.
-  private func loadedViewModel(savedState: GroupMembersSavedState = GroupMembersSavedState())
-    async -> GroupMembersViewModel
-  {
-    let vm = makeViewModel(savedState: savedState)
+  private func loadedViewModel(
+    savedState: GroupMembersSavedState = GroupMembersSavedState(),
+    anonymity: (any MaximumAnonymityRepository)? = nil
+  ) async -> GroupMembersViewModel {
+    let vm = makeViewModel(savedState: savedState, anonymity: anonymity)
     vm.onAppear()
     #expect(await advanceUntilIdle(vm))
     return vm
@@ -773,4 +798,9 @@ final class HotConversations: Sendable {
   func finish() {
     for subscriber in state.withLock({ Array($0.subscribers.values) }) { subscriber.finish() }
   }
+}
+
+private struct MaximumOn: MaximumAnonymityRepository {
+  var isOn: Bool { true }
+  func observe() -> AsyncStream<Bool> { AsyncStream { $0.yield(true) } }
 }
