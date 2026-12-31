@@ -6818,8 +6818,11 @@ outranks no change a linked device made meanwhile; a name that waits in its queu
 one it takes from a linked device (nyx-android's `docs/protocols/groups.md`). A linked device's
 raise the main device cannot take over is kept and tried as a session opens, until the person
 chooses a level there. The middle level is "medium" here and "tor" from an Android in a `settings`
-item; each reads both (`PrivacyLevel(deviceName:)`). The main device keeps the answers of the last
-asks, so a frame that runs again runs nothing twice (`RootRequests`).
+item; each reads both (`PrivacyLevel(deviceName:)`). A stored level the main device cannot read is
+told to nobody, as a session opens or as an answer (`MediatorRouteRepository.isLevelKnown`). The
+main device keeps the outcome of the last asks that made something (`take-code`, `create-group`,
+`invite-group`, `accept-group`), so a frame that runs again makes nothing twice; it keeps nothing of
+what they made, and no `show-code` or `history` answer (`RootRequests`).
 
 iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
 Android keeps it after; a level or a role that cannot be read lowers nothing.

@@ -92,11 +92,13 @@ struct MediatorRouteStoreTests {
       #expect(store.isTor)
       #expect(store.route == .onion)
       #expect(!store.isLevelChosen)
+      #expect(!store.isLevelKnown)
 
       preferences.readable(Self.route)
       var changes = store.observeTorForAll().makeAsyncIterator()
       #expect(await changes.next() == row.isTor)
       #expect(store.isTor == row.isTor)
+      #expect(store.isLevelKnown)
       #expect(store.isLevelChosen == (row.stored != nil))
     }
   }

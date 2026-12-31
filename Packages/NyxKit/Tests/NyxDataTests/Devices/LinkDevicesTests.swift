@@ -598,7 +598,7 @@ struct LinkDevicesTests {
     Ask(id: id, op: Ask.createGroup, args: JSONObject(["name": .string("Friends")]))
   }
 
-  @Test("an ask that comes again is answered again and run once, for the device that made it")
+  @Test("an ask that comes again is told its outcome and run once, for the device that made it")
   func askRunsOnce() async throws {
     let device = try await linkedDevice()
     let other = OwnDeviceRecord(
@@ -612,7 +612,8 @@ struct LinkDevicesTests {
 
     #expect(ops.ran == ["createGroup"])
     #expect(wire.sent.count == 2)
-    #expect(wire.sent.allSatisfy { $0.envelope.contains("group-of-0") })
+    // What was made is not kept, so only the first answer names it
+    #expect(answersSent(naming: "group-of-0") == 1)
     // The id is the asker's own: another device's ask under it is another ask
     await requests.take(from: other, Self.group("a1"))
     #expect(ops.ran == ["createGroup", "createGroup"])
@@ -649,6 +650,56 @@ struct LinkDevicesTests {
     await requests.take(from: device, Self.group("a0"))
 
     #expect(ops.ran.count == RootRequests.maxTaken + 2)
+  }
+
+  private func answersSent(naming text: String) -> Int {
+    wire.sent.reduce(0) { $0 + $1.envelope.components(separatedBy: text).count - 1 }
+  }
+
+  @Test("an ask that hands out a code or a secret is run again, and its answer is not kept")
+  func secretAnswersNotKept() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+
+    for op in [Ask.showCode, Ask.history, Ask.showCode, Ask.history] {
+      await requests.take(from: device, Ask(id: op, op: op, args: JSONObject()))
+    }
+
+    #expect(ops.ran == ["showCode", "history", "showCode", "history"])
+    #expect(await requests.keptCount == 0)
+  }
+
+  @Test("a code asked for again while it is being made is not made beside itself, and after is")
+  func secretUnderWay() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    ops.hold()
+    let requests = requests(ops: ops)
+    let ask = Ask(id: "a1", op: Ask.showCode, args: JSONObject())
+
+    let first = Task { await requests.take(from: device, ask) }
+    try await waitUntil { !ops.ran.isEmpty }
+    let second = Task { await requests.take(from: device, ask) }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(ops.ran == ["showCode"])
+    ops.release()
+    await first.value
+    await second.value
+    await requests.take(from: device, ask)
+
+    #expect(ops.ran == ["showCode", "showCode"])
+  }
+
+  @Test("the erase forgets every ask")
+  func eraseForgets() async throws {
+    let device = try await linkedDevice()
+    let requests = requests()
+    await requests.take(from: device, Self.group("a1"))
+
+    await requests.forgetAll()
+
+    #expect(await requests.keptCount == 0)
   }
 
   private func linkedDevice() async throws -> OwnDeviceRecord {
@@ -724,6 +775,7 @@ private final class FakeRootOps: RootOps {
 
   func showCode() async -> String? {
     record("showCode")
+    while held.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
     return "code"
   }
   func takeCode(_ code: String) async -> TakeCodeOutcome {
@@ -748,7 +800,10 @@ private final class FakeRootOps: RootOps {
     record("inviteToGroup")
     return groupId == "g1" && members == ["did:peer:ana"]
   }
-  func history() async -> String? { "lan-qr" }
+  func history() async -> String? {
+    record("history")
+    return "lan-qr"
+  }
 }
 
 struct NoRootMover: LinkedRootMover {

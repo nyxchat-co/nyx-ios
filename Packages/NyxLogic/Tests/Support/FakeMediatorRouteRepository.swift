@@ -23,6 +23,13 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
 
   public var isLevelChosen: Bool { chosen.withLock { $0.chosen } }
 
+  private let unread = OSAllocatedUnfairLock(initialState: false)
+
+  /// A stored level that cannot be read yet.
+  public func levelUnread() { unread.withLock { $0 = true } }
+
+  public var isLevelKnown: Bool { !unread.withLock { $0 } }
+
   /// Makes the first choice refuse, as an unwritten Keychain entry does.
   public func firstChoiceFails(_ fails: Bool) { chosen.withLock { $0.storeFails = fails } }
 

@@ -190,6 +190,12 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     level.value == .standard && state.withLock { $0.chosen }
   }
 
+  /// Whether `privacyLevel` was read or set: not while the Keychain has not handed it over.
+  public var isLevelKnown: Bool {
+    resolve()
+    return state.withLock { $0.resolved }
+  }
+
   /// Whether the person, or a restored archive, has picked a level.
   public var isLevelChosen: Bool {
     resolve()

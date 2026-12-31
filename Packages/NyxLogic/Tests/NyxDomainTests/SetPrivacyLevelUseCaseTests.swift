@@ -272,6 +272,22 @@ struct SetPrivacyLevelUseCaseTests {
   }
 }
 
+/// A level nobody could read is nobody's choice, so no linked device is told it.
+struct UnreadLevelTellTests {
+  @Test("a level that could not be read is told to nobody")
+  func unreadToldToNobody() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let useCase = SetPrivacyLevelUseCase(routes: routes, push: FakePushRegistrationRepository())
+    let sync = LevelSyncLog()
+    useCase.setSyncRecorder(sync)
+    routes.levelUnread()
+
+    await useCase.tellInForce()
+
+    #expect(sync.levels.isEmpty)
+  }
+}
+
 /// A `SyncRecording` that keeps the levels it was told.
 private final class LevelSyncLog: SyncRecording {
   private let told = OSAllocatedUnfairLock(initialState: [String]())
