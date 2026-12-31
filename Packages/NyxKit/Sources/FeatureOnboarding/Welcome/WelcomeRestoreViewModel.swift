@@ -58,8 +58,11 @@ public final class WelcomeRestoreViewModel: BaseViewModel {
       // The restart after "transfer to a new phone" or "erase Nyx from this phone" lands here. The
       // note is a file, read off the main actor.
       let notice = erasedNotice
-      if await Task.detached(operation: { notice.consume() }).value {
-        flow.fail(.phoneErased)
+      switch await Task.detached(operation: { notice.consume() }).value {
+      case .moved: flow.fail(.phoneErased)
+      case .linkUnfinished: flow.fail(.linkUnfinished)
+      case .linkNoSpace: flow.fail(.linkNoSpace)
+      case nil: break
       }
     }
     launchWithErrorHandling { [self] in

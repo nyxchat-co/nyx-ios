@@ -14,6 +14,12 @@ public enum RestoreNotice: Sendable, Equatable {
 
   /// This phone was erased after its account moved to another one; Welcome opened afterwards.
   case phoneErased
+
+  /// A join as a linked device did not finish, and this phone erased what it had of it.
+  case linkUnfinished
+
+  /// The same, because this phone had no room for the account.
+  case linkNoSpace
 }
 
 /// The restore the user picked on Welcome, carried in memory through PIN setup as

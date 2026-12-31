@@ -48,7 +48,8 @@ public actor OwedUnlinks: UnlinkRetry {
 
   private func tell(_ device: OwnDeviceRecord) async {
     let frame = SyncBody.frameOf(
-      [LinkItems.bare(device.main ? .left : .unlink)], from: device.linkOurDid, to: device.linkPeerDid)
+      [LinkItems.bare(device.main ? .left : .unlink)], from: device.linkOurDid,
+      to: device.linkPeerDid)
     switch await transport.send(
       envelope: frame, ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
     {

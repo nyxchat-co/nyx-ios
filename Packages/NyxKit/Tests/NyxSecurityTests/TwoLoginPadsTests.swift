@@ -176,7 +176,8 @@ struct TwoLoginPadsTests {
       >(.success),
       biometricVault: biometrics, authStateManager: manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: FakeRestoreRecovery()),
-      repairSetupFlag: StubNoParamsUseCase<Void>(()), pads: pads, isOverCall: isOverCall,
+      repairSetupFlag: StubNoParamsUseCase<Void>(()), isJoinPending: { false }, pads: pads,
+      isOverCall: isOverCall,
       globalErrorHandler: nil, clock: clock, untilAppIsActive: {}, isAppActive: { true })
   }
 

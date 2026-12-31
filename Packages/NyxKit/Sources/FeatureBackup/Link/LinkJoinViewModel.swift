@@ -8,6 +8,14 @@ public struct LinkJoinUiState: Sendable {
   public var step: JoinStep = .idle
   public var qr: CGImage?
   public var codeFailed = false
+  /// A join ended before it was complete, and the code on show is for the next one.
+  public var startedOver = false
+  /// Where the messages of the account are, once the join is `JoinStep.done`.
+  public var history: HistoryState?
+
+  /// Whether the person may go on without the messages: they come by themselves, and a transfer
+  /// at hand is not cut short.
+  public var canGoOn: Bool { history == .waiting || history == .receiving }
 
   public init() {}
 }
@@ -34,42 +42,91 @@ public final class LinkJoinViewModel: BaseViewModel {
   @ObservationIgnored private let qrRenderer: any QrCodeRenderer
   @ObservationIgnored private let setupCompletion: any SetupCompletionHandling
   @ObservationIgnored private let flow: RestoreFlowStore
+  @ObservationIgnored private let owed: any HistoryWatching
+  @ObservationIgnored private var historyJob: Task<Void, Never>?
+  @ObservationIgnored private var history: HistoryState?
+  @ObservationIgnored private var gone = false
   @ObservationIgnored private let prepare: @Sendable () async throws -> Void
   @ObservationIgnored private var stepJob: Task<Void, Never>?
   @ObservationIgnored private var finished = false
-  @ObservationIgnored private var sessionOpened = false
+  @ObservationIgnored private var sessionOpened: Bool
   @ObservationIgnored private var renewal: Task<Void, Never>?
   @ObservationIgnored private let sleeper: any Clock<Duration>
 
   /// - Parameter prepare: opens the session's database, which the join writes and which is not
   ///   open yet this early in onboarding.
+  /// - Parameter sessionOpen: the session is open already, as after the login that leads here
+  ///   again.
   public init(
     join: any JoinFlow, progress: JoinProgress, qrRenderer: any QrCodeRenderer,
     setupCompletion: any SetupCompletionHandling, flow: RestoreFlowStore,
-    prepare: @escaping @Sendable () async throws -> Void,
+    history: any HistoryWatching,
+    prepare: @escaping @Sendable () async throws -> Void, sessionOpen: Bool = false,
     sleeper: any Clock<Duration> = ContinuousClock(),
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.sleeper = sleeper
+    self.sessionOpened = sessionOpen
     self.join = join
     self.progress = progress
     self.qrRenderer = qrRenderer
     self.setupCompletion = setupCompletion
     self.flow = flow
+    owed = history
     self.prepare = prepare
     super.init(logCategory: .backup, globalErrorHandler: globalErrorHandler)
   }
 
   /// Starts following the join and shows the first code. Called once, when the screen appears.
   public func start() {
-    guard stepJob == nil else { return }
+    guard stepJob == nil else {
+      // Back on the screen
+      followHistory()
+      return
+    }
+    // After a restart the login leads here, past the choice on Welcome
+    if flow.mode == nil { flow.choose(.linkDevice) }
+    // A lock and its PIN bring a new screen to a join that went on meanwhile
+    let found = progress.step
     stepJob = launchWithErrorHandling { [self] in
       for await step in progress.observe() {
+        state.startedOver =
+          step == .failed || step == .startingOver || state.startedOver && !step.arriving
         state.step = step
-        if step == .done { open() }
+        followHistory()
+        switch step {
+        case .done: flow.clear()
+        // A join that failed for nothing the person can put right goes on with a new code
+        case .failed where !finished: showCode()
+        default: break
+        }
       }
     }
-    showCode()
+    historyJob = launchWithErrorHandling { [self] in
+      for await value in owed.observeHistoryState() {
+        history = value
+        followHistory()
+      }
+    }
+    if !found.arriving, found != .failed, found != .done { showCode() }
+  }
+
+  /// The screen is off display: nobody waits for the messages on it.
+  public func onScreenGone() {
+    owed.setAwaited(false)
+  }
+
+  /// Into the app without the messages; they go on coming by themselves.
+  public func onLaterClicked() {
+    goHome()
+  }
+
+  /// The join goes on to the messages by itself, and the app opens once they are here.
+  private func followHistory() {
+    let done = state.step == .done
+    state.history = done ? history : nil
+    owed.setAwaited(done && !gone)
+    if done && history == .settled { goHome() }
   }
 
   /// A new code, after a failed join or a code that could not be made.
@@ -104,18 +161,26 @@ public final class LinkJoinViewModel: BaseViewModel {
       {
         state.qr = image
       } else {
-        state.codeFailed = true
+        // A join that is being undone has no code to show, and nothing failed
+        state.codeFailed = progress.step != .startingOver
       }
     }
   }
 
   /// Gives up the join, once: a second tap would end the session of the next setup.
   public func onCancelClicked() {
-    guard !finished else { return }
+    // A join that is complete has nothing to cancel; one that is being undone needs the session,
+    // and ends in Welcome by itself
+    guard !finished, progress.step != .done, progress.step != .startingOver else { return }
     finished = true
     renewal?.cancel()
     launchWithErrorHandling { [self] in
       await join.cancel()
+      // The cancel came as the account was being filed, and is an undo now
+      if progress.step == .startingOver {
+        finished = false
+        return
+      }
       await setupCompletion.onSetupAbandoned()
       sessionOpened = false
       flow.clear()
@@ -123,9 +188,10 @@ public final class LinkJoinViewModel: BaseViewModel {
     }
   }
 
-  private func open() {
-    guard !finished else { return }
-    finished = true
+  private func goHome() {
+    guard !gone, !finished else { return }
+    gone = true
+    owed.setAwaited(false)
     flow.clear()
     events.send(.goHome)
   }

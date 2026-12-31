@@ -26,6 +26,11 @@ protocol BackupFileStore: Sendable {
   /// - Throws: `LocalFileNameError` for a name that is not a single path segment; what the file
   ///   system throws.
   func fileFor(_ localFile: String) throws -> URL
+
+  /// Keeps the sweep of the files no row names away from `localFile` until `release(_:)`.
+  func hold(_ localFile: String)
+
+  func release(_ localFile: String)
 }
 
 extension AttachmentFileStore: BackupFileStore {}

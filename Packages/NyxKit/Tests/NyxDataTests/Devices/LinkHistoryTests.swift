@@ -20,6 +20,7 @@ struct LinkHistoryTests {
 
   init() throws {
     storage = try TestDatabase()
+    historyAsker.arrival = arrival
   }
 
   private func makeLinked() async throws {
@@ -83,73 +84,154 @@ struct LinkHistoryTests {
 
   // MARK: The linked device
 
+  private let historyAsker = ScriptedHistoryAsker()
+  private let arrival = MemoryHistoryArrival()
+  private let workHold = BackupWorkHold()
+  private let clock = ManualClock(wallMillis: 10_000_000)
+  private let applied = OSAllocatedUnfairLock(initialState: 0)
+
   private func fetch() -> FetchHistoryUseCase {
-    FetchHistoryUseCase(requests: asker, sessions: sessions, archive: archive)
+    FetchHistoryUseCase(
+      requests: historyAsker, sessions: sessions, archive: archive, arrival: arrival,
+      applyParked: { [applied] in applied.withLock { $0 += 1 } }, workHold: workHold, clock: clock,
+      sleeper: TestClock())
   }
 
-  /// Fetches while the main device's user is taken to have confirmed: the fake session is paired
-  /// once it is dialled, and moves on when told.
-  private func fetching(_ receiver: FakeTransferReceiver) async -> HistoryFetchOutcome {
-    let use = fetch()
-    async let outcome = use.fetch()
+  private func attempt(_ use: FetchHistoryUseCase, byPerson: Bool = true) async
+    -> HistoryFetchOutcome
+  {
+    await use.fetch(answerWithin: .seconds(20), byPerson: byPerson, onReceiving: {})
+  }
+
+  private static let code = RootRequests.Reply.done(JSONObject(["qr": .string("lan-qr")]))
+
+  private func pairedReceiver() -> FakeTransferReceiver {
+    let receiver = FakeTransferReceiver()
+    receiver.setPairing()
+    sessions.enqueue(receiver)
+    return receiver
+  }
+
+  /// One try during which the main device's user is taken to have confirmed: the fake session is
+  /// paired once it is dialled, and moves on when told.
+  private func fetching(_ use: FetchHistoryUseCase, _ receiver: FakeTransferReceiver) async
+    -> HistoryFetchOutcome
+  {
+    async let outcome = attempt(use)
     await waitUntil { receiver.calls.contains(.connect("lan-qr")) }
     receiver.emit(.confirmed)
     return await outcome
   }
 
   @Test(
-    "the code the main device answers is dialled in link mode, the history filed and the main device told"
+    "the code the main device answers is dialled, the connection closed once all is here, the history filed and marked"
   )
   func linkedFilesTheHistory() async throws {
-    asker.reply = .done(JSONObject(["qr": .string("lan-qr")]))
-    let receiver = FakeTransferReceiver()
-    receiver.setPairing()
-    sessions.enqueue(receiver)
+    historyAsker.reply = Self.code
+    let receiver = pairedReceiver()
+    archive.onRestore = { [workHold] in (workHold.isActive, receiver.calls.contains(.cancel)) }
 
-    let outcome = await fetching(receiver)
+    let outcome = await fetching(fetch(), receiver)
 
     #expect(outcome == .done)
-    #expect(asker.asked == [Ask.history])
     #expect(sessions.skipSasCalls == [true])
-    #expect(receiver.calls.contains(.connect("lan-qr")))
-    #expect(receiver.calls.contains(.sendImported))
     #expect(archive.restored == 1)
+    #expect(archive.seen?.held == true)
+    #expect(archive.seen?.closedEarly == false)
+    #expect(receiver.calls.contains(.cancel))
+    #expect(!receiver.calls.contains(.sendImported))
+    #expect(applied.withLock { $0 } == 1)
+    #expect(try arrival.hasArrived())
+    #expect(try arrival.ask() == nil)
+    #expect(!workHold.isActive)
   }
 
-  @Test("a history that cannot be filed is not acknowledged")
-  func unfiledHistoryIsNotAcknowledged() async throws {
+  @Test("a history that cannot be filed has not arrived")
+  func unfiledHistoryHasNotArrived() async throws {
     archive.restoreResult = .failed(.io(cause: nil))
-    asker.reply = .done(JSONObject(["qr": .string("lan-qr")]))
-    let receiver = FakeTransferReceiver()
-    receiver.setPairing()
-    sessions.enqueue(receiver)
+    historyAsker.reply = Self.code
+    let receiver = pairedReceiver()
 
-    #expect(await fetching(receiver) == .failed)
-    #expect(!receiver.calls.contains(.sendImported))
+    #expect(await fetching(fetch(), receiver) == .failed)
     #expect(receiver.calls.contains(.cancel))
+    #expect(try !arrival.hasArrived())
+    #expect(!workHold.isActive)
+  }
+
+  @Test("an ask with no answer stands, for a person it is hurried, and hours later it is repeated")
+  func anAskStands() async throws {
+    historyAsker.reply = nil
+    let use = fetch()
+
+    #expect(await attempt(use, byPerson: false) == .mainAway)
+    #expect(await attempt(use, byPerson: false) == .mainAway)
+    #expect(historyAsker.asked == [false])
+    #expect(historyAsker.hurried == 0)
+
+    #expect(await attempt(use) == .mainAway)
+    #expect(historyAsker.hurried == 1)
+
+    clock.advance(by: .seconds(7 * 60 * 60))
+    #expect(await attempt(use) == .mainAway)
+    #expect(historyAsker.asked == [false, true])
+  }
+
+  @Test("a main device out of reach is dialled under the same code, with no second ask")
+  func redialsTheSameCode() async throws {
+    historyAsker.reply = Self.code
+    let unreachable = FakeTransferReceiver()
+    unreachable.failConnect(with: .unreachable)
+    sessions.enqueue(unreachable)
+    let use = fetch()
+
+    #expect(await attempt(use) == .notOnNetwork)
+    let receiver = pairedReceiver()
+    #expect(await fetching(use, receiver) == .done)
+    #expect(historyAsker.asked.count == 1)
+  }
+
+  @Test("a device on no local network asks for nothing and dials nothing")
+  func noLocalNetwork() async throws {
+    sessions.setOnNetwork(false)
+    historyAsker.reply = Self.code
+
+    #expect(await attempt(fetch()) == .notOnNetwork)
+    await fetch().askNow()
+    #expect(historyAsker.asked.isEmpty)
+    #expect(sessions.receivers.isEmpty)
   }
 
   @Test("the outcome says why no history came")
   func outcomes() async throws {
-    asker.reply = .noMainDevice
-    #expect(await fetch().fetch() == .noMainDevice)
+    historyAsker.mainDevice = false
+    #expect(await attempt(fetch()) == .noMainDevice)
 
-    asker.reply = .timedOut
-    #expect(await fetch().fetch() == .mainAway)
+    historyAsker.mainDevice = true
+    historyAsker.reply = .failed("failed")
+    #expect(await attempt(fetch()) == .notOnNetwork)
 
-    asker.reply = .failed("failed")
-    #expect(await fetch().fetch() == .notOnNetwork)
-
-    asker.reply = .done(JSONObject(["qr": .string("lan-qr")]))
-    let unreachable = FakeTransferReceiver()
-    unreachable.failConnect(with: .unreachable)
-    sessions.enqueue(unreachable)
-    #expect(await fetch().fetch() == .notOnNetwork)
-
+    historyAsker.reply = Self.code
     let broken = FakeTransferReceiver()
     broken.failConnect(with: .peerClosed)
     sessions.enqueue(broken)
-    #expect(await fetch().fetch() == .failed)
+    #expect(await attempt(fetch()) == .failed)
+  }
+
+  @Test(
+    "a try that is cancelled, as by a lock, closes the connection and holds the session no more")
+  func cancelClosesTheConnection() async throws {
+    historyAsker.reply = Self.code
+    let receiver = pairedReceiver()
+    let use = fetch()
+    let attempt = Task { await self.attempt(use) }
+    await waitUntil { receiver.calls.contains(.connect("lan-qr")) }
+
+    attempt.cancel()
+
+    #expect(await waitUntil { receiver.calls.contains(.cancel) })
+    _ = await attempt.value
+    #expect(!workHold.isActive)
+    #expect(try !arrival.hasArrived())
   }
 
   // MARK: The word code
@@ -259,10 +341,55 @@ private final class ScriptedAsker: MainDeviceAsking {
   }
 }
 
+private final class ScriptedHistoryAsker: HistoryAsking {
+  private struct State {
+    var reply: RootRequests.Reply?
+    var mainDevice = true
+    var asked: [Bool] = []
+    var hurried = 0
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+  private let kept = OSAllocatedUnfairLock<(any HistoryArrival)?>(initialState: nil)
+
+  /// What `historyAnswer` returns; nil is no answer.
+  var reply: RootRequests.Reply? {
+    get { state.withLock { $0.reply } }
+    set { state.withLock { $0.reply = newValue } }
+  }
+  var mainDevice: Bool {
+    get { state.withLock { $0.mainDevice } }
+    set { state.withLock { $0.mainDevice = newValue } }
+  }
+  /// `byPerson` of each ask that was made.
+  var asked: [Bool] { state.withLock { $0.asked } }
+  var hurried: Int { state.withLock { $0.hurried } }
+  /// Where an ask is kept, as `RootRequests` keeps it.
+  var arrival: (any HistoryArrival)? {
+    get { kept.withLock { $0 } }
+    set { kept.withLock { $0 = newValue } }
+  }
+
+  func askForHistory(byPerson: Bool, nowMs: Int64) async throws -> Bool {
+    guard mainDevice else { return false }
+    state.withLock { $0.asked.append(byPerson) }
+    try arrival?.setAsk(HistoryAsk(id: "ask", at: nowMs))
+    return true
+  }
+
+  func hurryHistory() async {
+    state.withLock { $0.hurried += 1 }
+  }
+
+  func historyAnswer(timeout: Duration) async -> RootRequests.Reply? { reply }
+}
+
 private final class RecordingLinkArchive: LinkArchive {
   private struct State {
     var created = 0
     var restored = 0
+    var seen: (held: Bool, closedEarly: Bool)?
+    var onRestore: (@Sendable () -> (Bool, Bool))?
     var restoreResult: BackupResult<BackupSummary> = .success(
       BackupSummary(records: 1, rows: 1, mediaFiles: 0, bytes: 1))
   }
@@ -271,6 +398,12 @@ private final class RecordingLinkArchive: LinkArchive {
 
   var created: Int { state.withLock { $0.created } }
   var restored: Int { state.withLock { $0.restored } }
+  var seen: (held: Bool, closedEarly: Bool)? { state.withLock { $0.seen } }
+  /// Read before all of the history is taken.
+  var onRestore: (@Sendable () -> (Bool, Bool))? {
+    get { state.withLock { $0.onRestore } }
+    set { state.withLock { $0.onRestore = newValue } }
+  }
   var restoreResult: BackupResult<BackupSummary> {
     get { state.withLock { $0.restoreResult } }
     set { state.withLock { $0.restoreResult = newValue } }
@@ -289,10 +422,17 @@ private final class RecordingLinkArchive: LinkArchive {
     return .success(BackupSummary(records: 1, rows: 1, mediaFiles: 0, bytes: 1))
   }
 
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<
     BackupSummary
   > {
-    state.withLock { $0.restored += 1 }
+    let before = onRestore?()
+    state.withLock {
+      $0.restored += 1
+      $0.seen = before.map { (held: $0.0, closedEarly: $0.1) }
+    }
+    onTaken()
     return state.withLock { $0.restoreResult }
   }
 }

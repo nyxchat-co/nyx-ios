@@ -59,6 +59,14 @@ public enum LinkCodec {
   /// before its join fails.
   public static let joinStall: Duration = .seconds(180)
 
+  /// How long the new device, the account filed, tries to have its first DID on the lists of the
+  /// main device before its join fails.
+  public static let joinConfirm: Duration = .seconds(900)
+
+  /// How long a device that gives up a join it had filed tries to tell the main device, before it
+  /// erases itself.
+  public static let leftNotice: Duration = .seconds(600)
+
   /// How long the new device may take to file the snapshot it received.
   public static let joinImport: Duration = .seconds(300)
 

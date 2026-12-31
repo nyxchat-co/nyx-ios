@@ -93,7 +93,8 @@ extension SessionContainer {
       LinkDeviceUseCase(
         env: linkEnvironment, transport: linkTransport, store: deviceStore,
         directory: deviceDirectory, snapshots: snapshotSender, outbox: syncOutbox, roots: ownRoots,
-        unlink: unlinkDeviceUseCase, pending: PreferencePendingLink(preferences: app.securePreferences),
+        unlink: unlinkDeviceUseCase,
+        pending: PreferencePendingLink(preferences: app.securePreferences),
         isolated: syncRoutes)
     }
   }
@@ -124,7 +125,31 @@ extension SessionContainer {
     }
   }
 
-  var joinProgress: JoinProgress { single { JoinProgress() } }
+  var joinProgress: JoinProgress {
+    single {
+      let stage = try? app.joinMarker.stage()
+      return JoinProgress(
+        workHold: app.backupWorkHold, startsOver: stage == .paired || stage == .filed)
+    }
+  }
+
+  var joinConfirmation: JoinConfirmation {
+    single {
+      JoinConfirmation(
+        env: linkEnvironment, store: deviceStore, roots: ownRoots, minter: deviceMinter,
+        outbox: syncOutbox)
+    }
+  }
+
+  private var unfinishedJoin: UnfinishedJoin {
+    let users = app.userRepository
+    return UnfinishedJoin(
+      store: deviceStore, transport: linkTransport, outbox: syncOutbox, owed: owedUnlinks,
+      roots: ownRoots, marker: app.joinMarker, confirmation: joinConfirmation,
+      recovery: app.backupArchiveImpl.recovery,
+      isSetupComplete: { try await users.isSetupComplete() },
+      leaver: { [unowned self] in accountLeaver })
+  }
 
   var joinAccount: JoinAccountUseCase {
     single {
@@ -136,7 +161,8 @@ extension SessionContainer {
         ratchet: { [unowned self] in ratchetService }, progress: joinProgress,
         rootMover: LinkedRootMove(
           store: deviceStore, conversations: conversationStore, messages: messageStore,
-          groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock))
+          groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock),
+        marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin)
     }
   }
 
@@ -156,7 +182,8 @@ extension SessionContainer {
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
           requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats),
-        anonymity: app.maximumAnonymity)
+        anonymity: app.maximumAnonymity,
+        arrival: app.historyArrival)
     }
   }
 
@@ -222,8 +249,18 @@ extension SessionContainer {
   var fetchHistory: FetchHistoryUseCase {
     single {
       FetchHistoryUseCase(
-        requests: rootRequests, sessions: app.transferSessions, archive: app.backupArchiveImpl)
+        requests: rootRequests, sessions: app.transferSessions, archive: app.backupArchiveImpl,
+        arrival: app.historyArrival,
+        applyParked: { [unowned self] in try await messageControlRepository.applyParked() },
+        workHold: app.backupWorkHold)
     }
+  }
+
+  /// Whether this is a linked device whose join is complete and whose history has not arrived.
+  func owesHistory() async throws -> Bool {
+    guard try !app.historyArrival.hasArrived(), try await app.userRepository.isSetupComplete()
+    else { return false }
+    return try await deviceStore.ownDevices().contains { $0.main && !$0.linkPeerDid.isEmpty }
   }
 
   /// How a linked device hands a typed word code to the main device.
@@ -251,13 +288,8 @@ extension SessionContainer {
           await unlinkDeviceUseCase.left(ownDeviceId: $0)
         },
         contacts: app.backupArchiveImpl,
-        contactsFiled: { [unowned self] in
-          // The new chats get a DID of this device each, as the chats of the snapshot did
-          let limit =
-            await linkEnvironment.level() == .maximum
-            ? DeviceMinter.chatsAtMaximum : DeviceMinter.maxPerPass
-          _ = try? await deviceMinter.mintAll(limit: limit)
-        })
+        // The new chats get a DID of this device each, as the chats of the snapshot did
+        contactsFiled: { [unowned self] in await joinAccount.mintNew() })
     }
   }
 
@@ -266,7 +298,8 @@ extension SessionContainer {
     single {
       LeaveAccount(
         delete: { [unowned self] in await deleteAccountUseCase() },
-        eraseOnly: { [retire = app.retireDevice()] in try await retire(notice: false) })
+        eraseOnly: { [retire = app.retireDevice()] in try await retire(notice: false) },
+        note: { [notice = app.erasedNoticeStore] in notice.mark($0) })
     }
   }
 

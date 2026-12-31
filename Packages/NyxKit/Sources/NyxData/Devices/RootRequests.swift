@@ -12,6 +12,16 @@ public protocol MainDeviceAsking: Sendable {
 
 extension RootRequests: MainDeviceAsking {}
 
+/// What the linked device's history is asked through: `RootRequests`, or a stand-in for a test.
+public protocol HistoryAsking: Sendable {
+  func askForHistory(byPerson: Bool, nowMs: Int64) async throws -> Bool
+  func hurryHistory() async
+  /// Nil when no answer came within `timeout`.
+  func historyAnswer(timeout: Duration) async -> RootRequests.Reply?
+}
+
+extension RootRequests: HistoryAsking {}
+
 /// How a linked device gets a new contact or group: it holds no root key and so cannot make a root,
 /// so it asks the main device (`ask`) and the main device answers (`take`) with its existing use
 /// case (navia's `docs/protocol.md`, 7.7, `ask`). The screen says "Waiting for your main device"
@@ -38,6 +48,7 @@ public actor RootRequests {
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
   private static let maxMembers = 100
+  private static let historyAnswersKept = 8
   private static let askMaxAgeMs: Int64 = 10 * 60 * 1_000
   /// What the main device alone does at Maximum: an ask on the link pair, and the DID or the invite
   /// the main device makes right after it, would tie the two for the mediator.
@@ -50,6 +61,7 @@ public actor RootRequests {
   private let outbox: SyncOutbox
   private let ops: any RootOps
   private let anonymity: any MaximumAnonymityRepository
+  private let arrival: any HistoryArrival
   private let now: @Sendable () -> ContinuousClock.Instant
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
@@ -58,14 +70,19 @@ public actor RootRequests {
   private var early: [String: (answer: Answer, at: ContinuousClock.Instant)] = [:]
   /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
   private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
+  /// The answers for `historyAnswer`: one that nobody waits for is kept for the next that does.
+  private var historyAnswers: [Answer] = []
+  private var historyWaiter: (number: Int, continuation: CheckedContinuation<Answer?, Never>)?
+  private var historyWaits = 0
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
-    anonymity: any MaximumAnonymityRepository,
+    anonymity: any MaximumAnonymityRepository, arrival: any HistoryArrival,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     clock: any NyxClock = SystemClock()
   ) {
     self.anonymity = anonymity
+    self.arrival = arrival
     self.clock = clock
     self.now = now
     self.store = store
@@ -136,6 +153,83 @@ public actor RootRequests {
     return reply
   }
 
+  /// Asks the main device for its history; false when there is none to ask. The answer is for
+  /// `historyAnswer`: the ask lies at the mediator until the main device is opened, which can be
+  /// long after this app was closed, so `HistoryArrival` keeps it.
+  ///
+  /// An ask that waits for nobody (`byPerson` false) dials no mailbox: it goes when the link of the
+  /// pair comes up by itself. At Maximum it is only queued, whatever the pair is, so that no frame
+  /// to the main device follows an unlock or a change of the network.
+  public func askForHistory(byPerson: Bool, nowMs: Int64) async throws -> Bool {
+    guard let main = try await store.ownDevices().first(where: \.main) else { return false }
+    // A code that came late is dialled before another is asked for; a refusal says nothing of now
+    if let late = historyAnswers.first(where: \.ok) {
+      historyAnswers = [late]
+      return true
+    }
+    historyAnswers = []
+    let ask = HistoryAsk(id: WireLimits.newID(), at: nowMs)
+    // Kept first: the answer can come while the ask is still being sent
+    try arrival.setAsk(ask)
+    let send: SyncOutbox.Send = byPerson ? .now : anonymity.isOn ? .later : .unasked
+    await outbox.queueFor(
+      deviceId: main.id,
+      items: [LinkItems.ask(Ask(id: ask.id, op: Ask.history, args: JSONObject()))], send: send)
+    return true
+  }
+
+  /// The person waits for an ask that is out already: where it is still queued it goes now.
+  public func hurryHistory() async {
+    guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else { return }
+    await outbox.queueFor(deviceId: main.id, items: [])
+  }
+
+  /// The answer to `askForHistory`, waited for up to `timeout`. A refusal counts only for the ask
+  /// that is out; a code to dial is taken from the answer to any ask of this device: each opens the
+  /// same transfer.
+  public func historyAnswer(timeout: Duration) async -> Reply? {
+    if !historyAnswers.isEmpty { return Self.reply(historyAnswers.removeFirst()) }
+    historyWaits += 1
+    let number = historyWaits
+    let answer: Answer? = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        endHistoryWait(historyWaiter?.number, with: nil)
+        if Task.isCancelled {
+          continuation.resume(returning: nil)
+          return
+        }
+        historyWaiter = (number, continuation)
+        Task { [weak self] in
+          try? await Task.sleep(for: timeout)
+          await self?.endHistoryWait(number, with: nil)
+        }
+      }
+    } onCancel: {
+      Task { await self.endHistoryWait(number, with: nil) }
+    }
+    return answer.map(Self.reply)
+  }
+
+  private func endHistoryWait(_ number: Int?, with answer: Answer?) {
+    guard let waiter = historyWaiter, waiter.number == number else { return }
+    historyWaiter = nil
+    waiter.continuation.resume(returning: answer)
+  }
+
+  private func takeHistory(_ answer: Answer) {
+    if let waiter = historyWaiter {
+      endHistoryWait(waiter.number, with: answer)
+      return
+    }
+    historyAnswers.append(answer)
+    if historyAnswers.count > Self.historyAnswersKept { historyAnswers.removeFirst() }
+  }
+
+  private func isHistory(_ answer: Answer) -> Bool {
+    if answer.ok && answer.result.optNonEmptyString("qr") != nil { return true }
+    return answer.id == (try? arrival.ask())?.id
+  }
+
   private func reply(to id: String, timeout: Duration) async -> Reply {
     let answer: Answer? = await withCheckedContinuation { continuation in
       if let what = unanswered.first(where: { $0.value.id == id })?.key,
@@ -171,6 +265,8 @@ public actor RootRequests {
       continuation.resume(returning: answer)
     } else if let what = unanswered.first(where: { $0.value.id == answer.id })?.key {
       unanswered[what]?.answer = answer
+    } else if isHistory(answer) {
+      takeHistory(answer)
     } else {
       // An answer for an `ask` that has not registered yet; one nobody asked for ages out
       let cutoff = now() - Self.timeout

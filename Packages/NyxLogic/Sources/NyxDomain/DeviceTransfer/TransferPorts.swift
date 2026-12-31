@@ -71,7 +71,12 @@ public protocol TransferReceiver: TransferSession {
 public protocol TransferSessions: Sendable {
   func newSender(skipSas: Bool) -> any TransferSender
 
+  /// In the link mode nobody started the dial, so it goes to an address of a network this device
+  /// is on, or nowhere.
   func newReceiver(skipSas: Bool) -> any TransferReceiver
+
+  /// Whether this device is on a network where a receiver of the link mode could reach another.
+  func hasLocalNetwork() async -> Bool
 }
 
 extension TransferSessions {
@@ -109,13 +114,23 @@ public protocol DeviceWipe: Sendable {
   func wipe() async throws
 }
 
-/// A one-shot note that survives the erase of the phone, so Welcome can say so. It sits outside
-/// everything the wipe deletes: the wipe runs first, then `mark()`.
-public protocol ErasedNoticeStore: Sendable {
-  func mark()
+/// Why this phone was erased, where Welcome says so.
+public enum ErasedNotice: String, Sendable, Equatable {
+  /// Its account moved to another phone.
+  case moved
+  /// It was joining an account as a linked device, and the join did not finish.
+  case linkUnfinished = "link_unfinished"
+  /// The same, because this phone had no room for the account.
+  case linkNoSpace = "link_no_space"
+}
 
-  /// True once after `mark()`, then false.
-  func consume() -> Bool
+/// A one-shot note that survives the erase of the phone, so Welcome can say so. It sits outside
+/// everything the wipe deletes.
+public protocol ErasedNoticeStore: Sendable {
+  func mark(_ notice: ErasedNotice)
+
+  /// The notice once after `mark`, then nil.
+  func consume() -> ErasedNotice?
 }
 
 /// Keeps the app running through a long job: a transfer session, a backup file being written or

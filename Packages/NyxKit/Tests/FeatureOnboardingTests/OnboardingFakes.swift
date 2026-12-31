@@ -5,13 +5,13 @@ import os
 
 /// An `ErasedNoticeStore` in memory, as Android's anonymous one.
 final class MemoryNotice: ErasedNoticeStore {
-  private let erased = OSAllocatedUnfairLock(initialState: false)
+  private let erased = OSAllocatedUnfairLock<ErasedNotice?>(initialState: nil)
 
-  func mark() { erased.withLock { $0 = true } }
+  func mark(_ notice: ErasedNotice) { erased.withLock { $0 = notice } }
 
-  func consume() -> Bool {
+  func consume() -> ErasedNotice? {
     erased.withLock { erased in
-      defer { erased = false }
+      defer { erased = nil }
       return erased
     }
   }

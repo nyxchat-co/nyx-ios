@@ -38,8 +38,6 @@ public struct LinkedDevicesScreen: View {
       ) {
         if state.isMain {
           if state.scanning { scanner } else { list(state) }
-        } else if viewModel.offersHistory {
-          historySection(state.history)
         }
       }
       .floatingBottomAction(isVisible: state.isMain && !state.scanning) {
@@ -116,27 +114,6 @@ public struct LinkedDevicesScreen: View {
               ? L10n.string(.linkedDevicesPending) : row.platform)
         }
       }
-    }
-  }
-
-  @ViewBuilder
-  private func historySection(_ step: HistoryStep) -> some View {
-    Text(L10n.string(.linkedDevicesHistoryNote))
-      .settingsTextStyle(NyxTypography.bodyMedium)
-      .foregroundStyle(supporting)
-    switch step {
-    case .done:
-      Text(L10n.string(.linkedDevicesHistoryDone)).settingsTextStyle(NyxTypography.bodyMedium)
-    case .running:
-      Text(L10n.string(.linkedDevicesHistoryRunning)).settingsTextStyle(NyxTypography.bodyMedium)
-    default:
-      Text(L10n.string(.linkedDevicesHistoryHint))
-        .settingsTextStyle(NyxTypography.bodyMedium)
-        .foregroundStyle(supporting)
-      if let key = step.failureKey { errorLine(L10n.string(key)) }
-      GlassButton(
-        L10n.string(.linkedDevicesHistoryAction), size: .medium, fillsWidth: true,
-        action: viewModel.onHistoryClicked)
     }
   }
 

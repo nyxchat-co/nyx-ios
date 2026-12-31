@@ -26,8 +26,15 @@ public struct LinkJoinScreen: View {
 
   static func isBusy(_ step: JoinStep) -> Bool {
     switch step {
-    case .receiving, .importing, .minting, .done: true
-    case .idle, .showingCode, .paired, .failed, .refused: false
+    case .receiving, .importing, .minting, .done, .startingOver: true
+    case .idle, .showingCode, .paired, .failed, .blocked, .refused: false
+    }
+  }
+
+  static func message(of problem: JoinProblem) -> L10nKey {
+    switch problem {
+    case .outdated: .linkJoinOutdated
+    case .noSpace: .backupErrorNoSpace
     }
   }
 
@@ -45,20 +52,31 @@ public struct LinkJoinScreen: View {
   public var body: some View {
     let state = viewModel.state
     let busy = Self.isBusy(state.step)
+    let waiting = state.history == .waiting
     BackupScaffold(
       title: L10n.string(.linkJoinTitle),
       subtitle: state.step == .showingCode ? L10n.string(.linkJoinScanHint) : nil,
       onBack: busy ? nil : { viewModel.onCancelClicked() }
     ) {
       content(state)
+      if state.step.arriving {
+        Text(L10n.string(.linkJoinKeepOpen))
+          .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+          .foregroundStyle(
+            theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha)
+          )
+          .frame(maxWidth: .infinity)
+      }
       if !busy {
         FlatButton(
           L10n.string(.backupActionCancel), size: .medium, fillsWidth: true,
           action: viewModel.onCancelClicked)
       }
     }
-    .keepScreenOn(true)
+    // The main device can be away for hours, and the messages come without this screen too
+    .keepScreenOn(!waiting)
     .onAppear { viewModel.start() }
+    .onDisappear { viewModel.onScreenGone() }
     .task {
       for await event in viewModel.events.stream {
         switch event {
@@ -71,10 +89,13 @@ public struct LinkJoinScreen: View {
 
   @ViewBuilder
   private func content(_ state: LinkJoinUiState) -> some View {
+    if state.startedOver, !Self.isBusy(state.step), !state.codeFailed, !isBlocked(state.step) {
+      ErrorLine(L10n.string(.linkJoinUnfinishedScan))
+    }
     if state.codeFailed {
       retry(L10n.string(.linkJoinCodeFailed))
-    } else if state.step == .failed {
-      retry(L10n.string(.linkJoinFailed))
+    } else if case .blocked(let problem) = state.step {
+      retry(L10n.string(Self.message(of: problem)))
     } else if case .refused(let reason) = state.step {
       retry(L10n.string(Self.message(of: reason)))
     } else {
@@ -82,8 +103,10 @@ public struct LinkJoinScreen: View {
       case .paired: ProgressPanel(message: L10n.string(.linkJoinWaitingMain))
       case .receiving: ProgressPanel(message: L10n.string(.linkJoinReceiving))
       case .importing: ProgressPanel(message: L10n.string(.linkJoinImporting))
-      case .minting, .done: ProgressPanel(message: L10n.string(.linkJoinMinting))
-      case .idle, .showingCode, .failed, .refused:
+      case .minting: ProgressPanel(message: L10n.string(.linkJoinMinting))
+      case .done: waitingForMessages(state)
+      case .startingOver: ProgressPanel(message: L10n.string(.linkJoinStartingOver))
+      case .idle, .showingCode, .failed, .blocked, .refused:
         if let qr = state.qr {
           Image(uiImage: UIImage(cgImage: qr))
             .interpolation(.none)
@@ -105,6 +128,30 @@ public struct LinkJoinScreen: View {
         }
       }
     }
+  }
+
+  @ViewBuilder
+  private func waitingForMessages(_ state: LinkJoinUiState) -> some View {
+    ProgressPanel(message: L10n.string(.linkedHistoryReceiving))
+    if state.history == .waiting {
+      let hint = L10n.string(.linkedHistoryHint)
+      Text(hint)
+        .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+        .foregroundStyle(
+          theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha)
+        )
+        .onAppear { PoliteAnnouncement.post(hint) }
+    }
+    if state.canGoOn {
+      FlatButton(
+        L10n.string(.linkedHistoryLater), size: .medium, fillsWidth: true,
+        action: viewModel.onLaterClicked)
+    }
+  }
+
+  private func isBlocked(_ step: JoinStep) -> Bool {
+    if case .blocked = step { return true }
+    return false
   }
 
   @ViewBuilder

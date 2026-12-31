@@ -36,7 +36,48 @@ public struct PreferenceJoinMarker: JoinMarker {
     if try stage() != nil { try preferences.saveString(Self.key, "") }
   }
 
-  public func finish() throws { try clear() }
+  public func finish() throws {
+    // The history of the account is owed from here on, whatever came before
+    try PreferenceHistoryArrival(preferences: preferences).forget()
+    try clear()
+  }
+}
+
+/// `HistoryArrival` in the preferences: an empty value is none.
+public struct PreferenceHistoryArrival: HistoryArrival {
+  private static let arrived = "linked_history_arrived"
+  private static let asked = "linked_history_ask"
+
+  private let preferences: SecurePreferences
+
+  public init(preferences: SecurePreferences) {
+    self.preferences = preferences
+  }
+
+  public func hasArrived() throws -> Bool {
+    try preferences.getString(Self.arrived)?.isEmpty == false
+  }
+
+  public func markArrived() throws {
+    try preferences.saveString(Self.arrived, "1")
+  }
+
+  public func ask() throws -> HistoryAsk? {
+    let parts = (try preferences.getString(Self.asked) ?? "").split(separator: " ").map(String.init)
+    guard parts.count == 2, let at = Int64(parts[0]) else { return nil }
+    return HistoryAsk(id: parts[1], at: at)
+  }
+
+  public func setAsk(_ ask: HistoryAsk?) throws {
+    try preferences.saveString(Self.asked, ask.map { "\($0.at) \($0.id)" } ?? "")
+  }
+
+  func forget() throws {
+    if try preferences.getString(Self.arrived)?.isEmpty == false {
+      try preferences.saveString(Self.arrived, "")
+    }
+    if try ask() != nil { try setAsk(nil) }
+  }
 }
 
 /// `PendingLinkStore` in the preferences: an empty value is none.

@@ -29,6 +29,10 @@ private final class SecretBox: @unchecked Sendable {
 /// transfer. Every deadline is on `clock`.
 ///
 /// `onFinished` runs once when the session is over (failed, cancelled, or after `sendImported()`).
+///
+/// With `networks`, for a dial nobody started, only an address inside one of them is dialled: one
+/// outside all of them belongs to a stranger there, or would take the dial through a tunnel. It is
+/// nil for the transfer a person scans the code of.
 final class TransferClient: TransferReceiver, @unchecked Sendable {
   static let connectTimeout: Duration = .milliseconds(3_000)
 
@@ -57,6 +61,7 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
   private let target: @Sendable (TransferEndpoint) -> TransferEndpoint
   private let pairingKeys: PairingCrypto.KeyPair?
   private let skipSas: Bool
+  private let networks: (@Sendable () async -> [LocalNetwork])?
 
   private let session: SessionState
   private let guarded = OSAllocatedUnfairLock(uncheckedState: Guarded())
@@ -80,7 +85,8 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
     onFinished: @escaping @Sendable () -> Void = {},
     target: @escaping @Sendable (TransferEndpoint) -> TransferEndpoint = { $0 },
     pairingKeys: PairingCrypto.KeyPair? = nil,
-    skipSas: Bool = false
+    skipSas: Bool = false,
+    networks: (@Sendable () async -> [LocalNetwork])? = nil
   ) {
     self.clock = clock
     self.wallClock = wallClock
@@ -92,6 +98,7 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
     self.target = target
     self.pairingKeys = pairingKeys
     self.skipSas = skipSas
+    self.networks = networks
     session = SessionState(onFinished: onFinished)
   }
 
@@ -169,7 +176,9 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
   /// Dials each address of the code in turn. A dial that the system's local network policy refused
   /// ends the attempt with `noNetwork`: the other addresses are on the same network.
   private func dial(_ payload: TransferQrPayload) async throws -> TransferConnection {
+    let near = await networks?()
     for endpoint in payload.addrs {
+      if let near, !near.contains(where: { $0.holds(endpoint.address) }) { continue }
       guard let connection = TransferConnection.dial(target(endpoint), clock: clock) else {
         continue
       }

@@ -167,16 +167,10 @@ struct RootMoveTests {
     "a list that names our device DID under another root is that root's move: the device follows")
   func listsMoveTheRoot() async throws {
     try await givenOurDirectChat()
-    let join = JoinAccountUseCase(
-      env: StillEnvironment(), transport: StillTransport(), store: db.deviceStore,
-      archive: StillArchive(),
-      minter: DeviceMinter(
-        roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-        transport: StillTransport(), store: db.deviceStore, outbox: outbox,
-        directory: db.devices),
-      signer: signer, ratchet: { fatalError("no spare to start") }, progress: JoinProgress(),
-      rootMover: linkedMove())
-
+    let join = JoinRig(
+      db: db, outbox: outbox, transport: StillTransport(), env: StillEnvironment(),
+      archive: StillArchive(), signer: signer, rootMover: linkedMove()
+    ).join
     await join.onLists(
       OwnLists(
         lists: [OwnList(root: Self.new, blob: signer.blob(root: Self.new, devices: [Self.phone]))],
@@ -289,7 +283,9 @@ private struct StillArchive: LinkArchive {
   func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
 }

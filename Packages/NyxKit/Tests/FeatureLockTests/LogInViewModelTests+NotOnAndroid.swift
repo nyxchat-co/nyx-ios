@@ -217,6 +217,21 @@ extension LogInViewModelTests {
     await session.settle()
   }
 
+  @Test("while a join is pending a PIN opens without recovering or repairing setup")
+  func pendingJoinIsLeftAlone() async {
+    let viewModel = makeViewModel(isJoinPending: { true })
+    viewModel.loadUserData()
+    await advanceUntilIdle(viewModel)
+
+    viewModel.onPinChange(Self.pin)
+    await advanceUntilIdle(viewModel)
+
+    #expect(viewModel.state.loginSuccess)
+    #expect(recovery.recoveryCount == 0, "what the join filed is the join's to undo")
+    #expect(repairSetupFlag.callCount == 0, "a half-joined install is not set up")
+    await session.settle()
+  }
+
   @Test("should count a lockout down once a second, then end it and clear the screen")
   func lockoutCountdown() async {
     // Given - fresh attempts at the start, then a lockout of 3 seconds, read on each tick
@@ -542,7 +557,8 @@ extension LogInViewModelTests {
     usesFaceID: Bool = false,
     untilAppIsActive: @escaping @MainActor () async -> Void = {},
     isAppActive: @escaping @MainActor () -> Bool = { true },
-    onUnlocked: @escaping @MainActor () -> Void = {}
+    onUnlocked: @escaping @MainActor () -> Void = {},
+    isJoinPending: @escaping @Sendable () async -> Bool = { false }
   ) -> LogInViewModel {
     let viewModel = LogInViewModel(
       getLockScreenProfileUseCase: getLockScreenProfileUseCase,
@@ -554,6 +570,7 @@ extension LogInViewModelTests {
       authStateManager: session.manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: recovery),
       repairSetupFlag: repairSetupFlag,
+      isJoinPending: isJoinPending,
       pads: pads,
       isOverCall: false,
       globalErrorHandler: errorHandler,

@@ -57,55 +57,182 @@ public actor HistoryServer {
   }
 }
 
+/// The session's `FetchHistoryUseCase`, found at each call: `OwedHistory` outlives a session.
+public struct SessionHistoryFetcher: HistoryFetcher {
+  private let resolve: @Sendable () -> any HistoryFetcher
+
+  public init(_ resolve: @escaping @Sendable () -> any HistoryFetcher) {
+    self.resolve = resolve
+  }
+
+  public func fetch(
+    answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
+  ) async -> HistoryFetchOutcome {
+    await resolve().fetch(
+      answerWithin: answerWithin, byPerson: byPerson, onReceiving: onReceiving)
+  }
+
+  public func askNow() async {
+    await resolve().askNow()
+  }
+}
+
 /// The linked device's side: asks the main device for the history, dials the code it answers and
-/// files what arrives. The device needs to be on the same private network as the main device;
-/// elsewhere it keeps its contacts and no history.
-public struct FetchHistoryUseCase: HistoryFetcher {
-  private let requests: any MainDeviceAsking
+/// files what arrives. The device needs to be on the same private network as the main device; the
+/// history goes no other way. `OwedHistory` says when to try.
+public actor FetchHistoryUseCase: HistoryFetcher {
+  /// How long an ask with no answer stands before another goes, across restarts too. Each one is a
+  /// frame on the link pair, at Maximum as well, and the main device finds all of them when it is
+  /// opened, and for the first listens on the network for two minutes.
+  static let askStandsMs: Int64 = 6 * 60 * 60 * 1_000
+
+  private let requests: any HistoryAsking
   private let sessions: any TransferSessions
   private let archive: any LinkArchive
+  private let arrival: any HistoryArrival
+  private let applyParked: @Sendable () async throws -> Void
+  private let workHold: BackupWorkHold
+  private let clock: any NyxClock
+  private let sleeper: any Clock<Duration>
+  /// An ask is made or hurried by one caller at a time, or the wish of the person would send a
+  /// second one.
+  private let asking = AsyncLock()
+  private let log = NyxLog(.chat)
 
+  /// The code of a main device that could not be reached. It listens under it until the code runs
+  /// out, so it is dialled again before another is asked for. It lapses by the time that passed
+  /// here: the clocks of the two devices may differ.
+  private var held: Code?
+  private var dialling = false
+
+  /// - Parameter applyParked: applies the ops that waited for a message the history brought.
   public init(
-    requests: any MainDeviceAsking, sessions: any TransferSessions, archive: any LinkArchive
+    requests: any HistoryAsking, sessions: any TransferSessions, archive: any LinkArchive,
+    arrival: any HistoryArrival, applyParked: @escaping @Sendable () async throws -> Void,
+    workHold: BackupWorkHold, clock: any NyxClock = SystemClock(),
+    sleeper: any Clock<Duration> = ContinuousClock()
   ) {
     self.requests = requests
     self.sessions = sessions
     self.archive = archive
+    self.arrival = arrival
+    self.applyParked = applyParked
+    self.workHold = workHold
+    self.clock = clock
+    self.sleeper = sleeper
   }
 
-  public func fetch() async -> HistoryFetchOutcome {
-    let qr: String
-    switch await requests.ask(Ask.history, args: JSONObject(), timeout: RootRequests.timeout) {
+  public func fetch(
+    answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
+  ) async -> HistoryFetchOutcome {
+    guard await sessions.hasLocalNetwork() else { return .notOnNetwork }
+    if let held { return await dial(held, onReceiving) }
+    do {
+      guard try await ask(byPerson: byPerson) else { return .noMainDevice }
+    } catch {
+      log.warning("The history was not asked for: \(errorTypeName(error))")
+      return .failed
+    }
+    guard let reply = await requests.historyAnswer(timeout: answerWithin) else { return .mainAway }
+    do {
+      try arrival.setAsk(nil)
+    } catch {
+      log.warning("The ask for the history was not cleared: \(errorTypeName(error))")
+    }
+    switch reply {
     case .done(let result):
-      guard let text = result.optNonEmptyString("qr") else { return .failed }
-      qr = text
+      guard let qr = result.optNonEmptyString("qr") else { return .failed }
+      let lapses = Task { [weak self, sleeper] in
+        guard (try? await sleeper.sleep(for: .seconds(TransferTiming.qrTtlSeconds))) != nil
+        else { return }
+        await self?.lapse(qr)
+      }
+      return await dial(Code(qr: qr, lapses: lapses), onReceiving)
     case .noMainDevice: return .noMainDevice
     case .timedOut: return .mainAway
     case .failed: return .notOnNetwork
     }
+  }
+
+  public func askNow() async {
+    guard held == nil, !dialling, await sessions.hasLocalNetwork() else { return }
+    _ = try? await ask(byPerson: true)
+  }
+
+  /// False when there is no main device to ask.
+  private func ask(byPerson: Bool) async throws -> Bool {
+    try await asking.withLock {
+      let now = clock.currentTimeMillis
+      if let asked = try arrival.ask(), (0...Self.askStandsMs).contains(now - asked.at) {
+        if byPerson { await requests.hurryHistory() }
+        return true
+      }
+      return try await requests.askForHistory(byPerson: byPerson, nowMs: now)
+    }
+  }
+
+  private struct Code {
+    let qr: String
+    /// Ends the code once nobody listens under it any more.
+    let lapses: Task<Void, Never>
+  }
+
+  private func lapse(_ qr: String) {
+    if held?.qr == qr { held = nil }
+  }
+
+  private func dial(_ code: Code, _ onReceiving: @escaping @Sendable () -> Void) async
+    -> HistoryFetchOutcome
+  {
+    held = nil
+    dialling = true
+    // The lock's close of the session waits for a transfer, and not for an ask with no answer
+    workHold.acquire()
+    defer {
+      dialling = false
+      workHold.release()
+    }
     let receiver = sessions.newReceiver(skipSas: true)
     do {
-      try await receiver.connect(qr: qr)
-      let link = try await receiver.awaitChannel()
-      defer { link.key.wipe() }
-      guard case .success = await archive.restoreHistory(input: link.stream, key: link.key) else {
+      // The stream is read with calls that a lock ends only by closing the connection under them
+      return try await withTaskCancellationHandler {
+        try await receive(receiver, code.qr, onReceiving)
+      } onCancel: {
         receiver.cancel()
-        return .failed
       }
-      try await receiver.sendImported()
-      return .done
-    } catch is CancellationError {
-      receiver.cancel()
-      return .failed
     } catch let error as DeviceTransferException {
       receiver.cancel()
       switch error.failure {
-      case .unreachable, .invalidQr: return .notOnNetwork
+      case .unreachable:
+        held = code
+        return .notOnNetwork
+      case .invalidQr, .noNetwork: return .notOnNetwork
       default: return .failed
       }
     } catch {
       receiver.cancel()
       return .failed
     }
+  }
+
+  private func receive(
+    _ receiver: any TransferReceiver, _ qr: String,
+    _ onReceiving: @escaping @Sendable () -> Void
+  ) async throws -> HistoryFetchOutcome {
+    try await receiver.connect(qr: qr)
+    let link = try await receiver.awaitChannel()
+    defer { link.key.wipe() }
+    onReceiving()
+    // The main device can serve again while this one files what it gave
+    let filed = await archive.restoreHistory(
+      input: link.stream, key: link.key, onTaken: { receiver.cancel() })
+    try Task.checkCancellation()
+    guard case .success = filed else {
+      receiver.cancel()
+      return .failed
+    }
+    try await applyParked()
+    try arrival.markArrived()
+    return .done
   }
 }

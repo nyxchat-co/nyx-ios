@@ -34,6 +34,8 @@ public struct ChatsUiState: Hashable, Sendable {
   public var mailboxChatIds: Set<String> = []
   /// How far the move of the older chats to mailboxes has got, while there is one to show.
   public var moveProgress: MailboxMigrationProgress?
+  /// Where the messages of a linked device are, while they are not all here.
+  public var history: HistoryState?
   /// How many direct chats there are, not counting archived ones.
   public var directMessageCount = 0
   /// How many groups there are, not counting archived ones.

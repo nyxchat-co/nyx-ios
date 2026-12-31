@@ -31,7 +31,9 @@ struct LinkWatchdogTests {
     func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
       BackupSummary
     > { .failed(.io(cause: nil)) }
-    func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+    func restoreHistory(
+      input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+    ) async -> BackupResult<
       BackupSummary
     > { .failed(.io(cause: nil)) }
   }
@@ -238,18 +240,13 @@ struct LinkWatchdogTests {
     #expect(try await sync.pending(deviceId: Self.nonce).count == 1)
   }
 
-  @Test("an undone link of a device that answered takes it out of the lists and owes it the unlink")
+  @Test("Cancel on a link whose device answered owes it the unlink")
   func undoOwesTheUnlink() async throws {
     try await givenAChat()
     await linkAndAccept()
-    try await storage.deviceStore.putThisDevice(
-      DeviceRecord(
-        rootDid: "did:peer:2.EzRoot", deviceDid: "did:mb:joiner", ik: Data(repeating: 4, count: 32),
-        ownerDeviceId: Self.nonce))
 
     await linker.cancel()
 
-    #expect(try await storage.deviceStore.devices(ownedBy: Self.nonce).isEmpty)
     #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) == nil)
     #expect(try await storage.deviceStore.owedUnlinks().map(\.id) == [Self.nonce])
     #expect(transport.retired.isEmpty)

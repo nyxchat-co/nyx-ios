@@ -2,11 +2,12 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 
-/// `ErasedNoticeStore` as an empty marker file.
+/// `ErasedNoticeStore` as a small marker file.
 ///
 /// The file sits in Application Support next to the install marker, outside the folders the wipe
-/// empties (`DeviceWipeImpl`), so it outlives the wipe it follows. It holds nothing: its existence
-/// is the note, and `consume()` removes it, so Welcome says it once.
+/// empties (`DeviceWipeImpl`), so it outlives the wipe it follows. It holds which notice it is and
+/// nothing about the account; an empty one, as a version before the other notices left it, says the
+/// account moved. `consume()` removes it, so Welcome says it once.
 public final class ErasedNoticeStoreImpl: ErasedNoticeStore {
   /// The marker's name in Application Support.
   public static let fileName = "phone_erased"
@@ -29,11 +30,12 @@ public final class ErasedNoticeStoreImpl: ErasedNoticeStore {
 
   /// Makes the note. A failure is logged by its type: a phone that cannot write the note is still
   /// erased, and Welcome only misses its line.
-  public func mark() {
+  public func mark(_ notice: ErasedNotice) {
     do {
       try fileManager.createDirectory(
         at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-      guard fileManager.createFile(atPath: file.path, contents: Data()) else {
+      let contents = notice == .moved ? Data() : Data(notice.rawValue.utf8)
+      guard fileManager.createFile(atPath: file.path, contents: contents) else {
         log.warning("Erased note not written")
         return
       }
@@ -42,14 +44,16 @@ public final class ErasedNoticeStoreImpl: ErasedNoticeStore {
     }
   }
 
-  /// True once after `mark()`, then false.
-  public func consume() -> Bool {
-    guard fileManager.fileExists(atPath: file.path) else { return false }
+  /// The notice once after `mark`, then nil.
+  public func consume() -> ErasedNotice? {
+    guard fileManager.fileExists(atPath: file.path) else { return nil }
+    let notice = fileManager.contents(atPath: file.path)
+      .flatMap { ErasedNotice(rawValue: String(decoding: $0, as: UTF8.self)) }
     do {
       try fileManager.removeItem(at: file)
     } catch {
       log.warning("Erased note not removed: \(errorTypeName(error))")
     }
-    return true
+    return notice ?? .moved
   }
 }

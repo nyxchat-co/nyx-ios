@@ -3,6 +3,24 @@ import Network
 import NyxNetwork
 import NyxTransferProtocol
 
+/// The IPv4 network an interface of this phone is on: its own address and the mask it shares with
+/// its neighbours.
+struct LocalNetwork: Sendable, Equatable {
+  /// A shorter prefix is no home network, and a longer one has no neighbours.
+  static let neighbours = 8...30
+
+  let address: TransferAddress
+  let netmask: TransferAddress
+
+  func holds(_ other: TransferAddress) -> Bool {
+    let bits = netmask.octets.reduce(0) { $0 + $1.nonzeroBitCount }
+    guard Self.neighbours.contains(bits) else { return false }
+    return zip(zip(address.octets, other.octets), netmask.octets).allSatisfy { pair, mask in
+      pair.0 & mask == pair.1 & mask
+    }
+  }
+}
+
 /// The IPv4 addresses of this phone's interfaces that a transfer may listen on: Android's
 /// `LocalAddresses`.
 ///
@@ -49,16 +67,33 @@ enum LocalAddresses {
     -> [TransferAddress]
   {
     var seen = Set<TransferAddress>()
-    var addresses: [TransferAddress] = []
-    for interface in interfaces {
-      guard interface.isUp, !interface.isLoopback, !interface.address.isLoopback,
-        !interface.address.isAnyLocal, !excluded.contains(interface.name),
-        !excludedPrefixes.contains(where: interface.name.hasPrefix),
-        seen.insert(interface.address).inserted
-      else { continue }
-      addresses.append(interface.address)
+    return usable(interfaces, excluding: excluded).map(\.address).filter {
+      seen.insert($0).inserted
     }
-    return addresses
+  }
+
+  /// The networks this phone has neighbours on. A tunnel or a mobile network has none, whatever
+  /// addresses it uses; nothing when `transports` cannot say which those are.
+  static func networks(
+    transports: any InterfaceTransports = NWPathInterfaceTransports(),
+    interfaces: @escaping @Sendable () -> [InterfaceAddress] = systemInterfaces
+  ) -> @Sendable () async -> [LocalNetwork] {
+    return {
+      guard let excluded = await transports.excludedNames() else { return [] }
+      return usable(interfaces(), excluding: excluded).compactMap { interface in
+        interface.netmask.map { LocalNetwork(address: interface.address, netmask: $0) }
+      }
+    }
+  }
+
+  private static func usable(_ interfaces: [InterfaceAddress], excluding excluded: Set<String>)
+    -> [InterfaceAddress]
+  {
+    interfaces.filter { interface in
+      interface.isUp && !interface.isLoopback && !interface.address.isLoopback
+        && !interface.address.isAnyLocal && !excluded.contains(interface.name)
+        && !excludedPrefixes.contains(where: interface.name.hasPrefix)
+    }
   }
 
   /// The system's interfaces: the IPv4 entries of `getifaddrs`.

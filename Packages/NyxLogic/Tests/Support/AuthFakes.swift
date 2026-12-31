@@ -649,3 +649,96 @@ public final class RecordingAppLockCleanup: AppLockCleanup {
     try await state.record(.finishAfterLock, \.finishAfterLock)()
   }
 }
+
+/// A `JoinMarker` in memory, which outlives what a test calls a process. `failsToRead` stands for
+/// a store the lock has closed.
+public final class MemoryJoinMarker: JoinMarker {
+  private struct State {
+    var stage: JoinStage?
+    var failsToRead = false
+  }
+
+  private let state: OSAllocatedUnfairLock<State>
+
+  public init(_ stage: JoinStage? = nil) {
+    state = OSAllocatedUnfairLock(initialState: State(stage: stage))
+  }
+
+  public var current: JoinStage? { state.withLock { $0.stage } }
+
+  public func failsToRead(_ fails: Bool) { state.withLock { $0.failsToRead = fails } }
+
+  public func stage() throws -> JoinStage? {
+    try state.withLock {
+      if $0.failsToRead { throw TestFailure("locked") }
+      return $0.stage
+    }
+  }
+
+  public func mark(_ stage: JoinStage) throws { state.withLock { $0.stage = stage } }
+
+  public func clear() throws { state.withLock { $0.stage = nil } }
+
+  public func finish() throws { try clear() }
+}
+
+/// A `HistoryArrival` in memory, which outlives what a test calls a process. `failsToRead` stands
+/// for a store the lock has closed.
+public final class MemoryHistoryArrival: HistoryArrival {
+  private struct State {
+    var arrived = false
+    var ask: HistoryAsk?
+    var failsToRead = false
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  public init() {}
+
+  public func failsToRead(_ fails: Bool) { state.withLock { $0.failsToRead = fails } }
+
+  public func hasArrived() throws -> Bool {
+    try state.withLock {
+      if $0.failsToRead { throw TestFailure("locked") }
+      return $0.arrived
+    }
+  }
+
+  public func markArrived() throws { state.withLock { $0.arrived = true } }
+
+  public func ask() throws -> HistoryAsk? {
+    try state.withLock {
+      if $0.failsToRead { throw TestFailure("locked") }
+      return $0.ask
+    }
+  }
+
+  public func setAsk(_ ask: HistoryAsk?) throws { state.withLock { $0.ask = ask } }
+}
+
+/// What a screen sees of the history owed to a linked device, moved by hand.
+public final class FakeHistoryWatching: HistoryWatching {
+  private struct State {
+    var awaited: [Bool] = []
+    var tries = 0
+  }
+
+  private let value = StateCell<HistoryState?>(nil)
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  public init() {}
+
+  /// Each value `setAwaited` was given.
+  public var awaited: [Bool] { state.withLock { $0.awaited } }
+  public var tries: Int { state.withLock { $0.tries } }
+
+  public func set(_ history: HistoryState?) { value.value = history }
+
+  public var historyState: HistoryState? { value.value }
+
+  public func observeHistoryState() -> AsyncStream<HistoryState?> { value.observe() }
+
+  public func setAwaited(_ awaited: Bool) { state.withLock { $0.awaited.append(awaited) } }
+
+  public func tryNow() { state.withLock { $0.tries += 1 } }
+}

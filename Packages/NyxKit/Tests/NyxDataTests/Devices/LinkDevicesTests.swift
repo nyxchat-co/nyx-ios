@@ -201,15 +201,10 @@ struct LinkDevicesTests {
 
   @Test("a refusal ends the joining device's code and keeps the reason; another code's is dropped")
   func joinerTakesTheRefusal() async throws {
-    let progress = JoinProgress()
-    let join = JoinAccountUseCase(
-      env: FakeLinkEnvironment(subscribed: true), transport: transport, store: store,
-      archive: EmptyLinkArchive(),
-      minter: DeviceMinter(
-        roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-        transport: transport, store: store, outbox: outbox, directory: directory),
-      signer: FakeLinkSigner(), ratchet: { fatalError("no session here") }, progress: progress,
-      rootMover: NoRootMover())
+    let rig = JoinRig(
+      db: storage, outbox: outbox, transport: transport,
+      env: FakeLinkEnvironment(subscribed: true), archive: EmptyLinkArchive())
+    let (progress, join) = (rig.progress, rig.join)
     try await store.putOwnDevice(
       OwnDeviceRecord(
         id: Self.nonce, name: "", platform: "", main: true, linkOurDid: "did:peer:ours",
@@ -393,7 +388,8 @@ struct LinkDevicesTests {
     let clock = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
     let requests = RootRequests(
       store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
-      anonymity: FixedAnonymity(isOn: false), now: { clock.withLock { $0 } })
+      anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
+      now: { clock.withLock { $0 } })
 
     await requests.onAnswer(Answer(id: "a1", ok: true, result: JSONObject()))
     clock.withLock { $0 += .seconds(61) }
@@ -612,6 +608,53 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 1 && wire.sent[0].envelope.contains("lan-qr"))
   }
 
+  private func mainDevice() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "Phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+  }
+
+  @Test("an ask for the history is kept, and only a person's one goes at once at Maximum")
+  func historyAskWaitsForAPerson() async throws {
+    let arrival = MemoryHistoryArrival()
+    let requests = requests(anonymity: true, arrival: arrival)
+    #expect(try await !requests.askForHistory(byPerson: true, nowMs: 5))
+    try await mainDevice()
+
+    #expect(try await requests.askForHistory(byPerson: false, nowMs: 5))
+    #expect(try arrival.ask()?.at == 5)
+    #expect(wire.sent.isEmpty)
+
+    await requests.hurryHistory()
+    #expect(wire.sent.count == 1)
+  }
+
+  @Test(
+    "a code to dial counts from any ask of this device, a refusal only from the one that is out")
+  func historyAnswers() async throws {
+    try await mainDevice()
+    let arrival = MemoryHistoryArrival()
+    let requests = requests(arrival: arrival)
+    let code = JSONObject(["qr": .string("lan-qr")])
+    let refusal = JSONObject(["error": .string("failed")])
+    #expect(try await requests.askForHistory(byPerson: true, nowMs: 1))
+    let first = try #require(try arrival.ask()?.id)
+
+    await requests.onAnswer(Answer(id: "old", ok: false, result: refusal))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == nil)
+    await requests.onAnswer(Answer(id: "old", ok: true, result: code))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .done(code))
+    await requests.onAnswer(Answer(id: first, ok: false, result: refusal))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .failed("failed"))
+
+    // One that came when nobody waited is dialled before another is asked for
+    await requests.onAnswer(Answer(id: first, ok: true, result: code))
+    #expect(try await requests.askForHistory(byPerson: true, nowMs: 2))
+    #expect(wire.sent.count == 1)
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .done(code))
+  }
+
   private func linkedDevice() async throws -> OwnDeviceRecord {
     let device = OwnDeviceRecord(
       id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "o2", linkPeerDid: "p2")
@@ -619,12 +662,13 @@ struct LinkDevicesTests {
     return device
   }
 
-  private func requests(anonymity: Bool = false, ops: FakeRootOps = FakeRootOps())
-    -> RootRequests
-  {
+  private func requests(
+    anonymity: Bool = false, ops: FakeRootOps = FakeRootOps(),
+    arrival: MemoryHistoryArrival = MemoryHistoryArrival()
+  ) -> RootRequests {
     RootRequests(
       store: store, directory: directory, outbox: outbox, ops: ops,
-      anonymity: FixedAnonymity(isOn: anonymity))
+      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival)
   }
 }
 
@@ -644,7 +688,9 @@ struct EmptyLinkArchive: LinkArchive {
   func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
 }

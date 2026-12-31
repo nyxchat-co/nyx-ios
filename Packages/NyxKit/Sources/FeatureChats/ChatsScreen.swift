@@ -234,6 +234,7 @@ struct ChatsActions {
   var onRecentContactLongPressed: (RecentContact) -> Void = { _ in }
   var onMessageSearchResultClicked: (MessageSearchResult) -> Void = { _ in }
   var onConversationClicked: (String) -> Void = { _ in }
+  var onHistoryClicked: () -> Void = {}
   var onConversationLongPressed: (Conversation) -> Void = { _ in }
   var onStartNewChat: () -> Void = {}
   var onNewChatChooserDismissed: () -> Void = {}
@@ -266,6 +267,7 @@ struct ChatsActions {
     onRecentContactLongPressed = viewModel.onRecentContactLongPressed
     onMessageSearchResultClicked = viewModel.onMessageSearchResultClicked
     onConversationClicked = viewModel.onConversationClicked
+    onHistoryClicked = viewModel.onHistoryClicked
     onConversationLongPressed = viewModel.onConversationLongPressed
     onStartNewChat = viewModel.onStartNewChat
     onNewChatChooserDismissed = viewModel.onNewChatChooserDismissed
@@ -417,8 +419,29 @@ struct ChatsStateView: View {
     if let onReturnFromStandard, !selection.isSelecting, !state.isSearchActive {
       StandardReturnRow(onDrawn: onReturnRowDrawn, onTap: onReturnFromStandard)
     }
+    if case .conversations = ChatsContentPath(state) {
+      historyStrip
+    }
     if case .conversations = ChatsContentPath(state), let move = state.moveProgress {
       WhistleBanner(message: L10n.string(Self.bannerKey(move), move.moved, move.total))
+    }
+  }
+
+  /// Where the messages of a linked device are, until those of the main device are here; while
+  /// they are waited for, a tap tries now.
+  @ViewBuilder
+  private var historyStrip: some View {
+    switch state.history {
+    case .receiving:
+      WhistleBanner(message: L10n.string(.linkedHistoryReceiving))
+    case .trying, .waiting:
+      Button(action: actions.onHistoryClicked) {
+        WhistleBanner(message: L10n.string(.linkedHistoryBanner))
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    case .settled, nil:
+      EmptyView()
     }
   }
 
