@@ -5173,7 +5173,9 @@ Each entry: what Android does, what iOS does instead, and why.
   button exiting the app, the PIN pad hidden) are decided in `LoginModal`. Hilt gives each lock a
   new `LogInViewModel`; iOS may hand a later lock the same one, so `loginSuccess` is a one-shot
   event the screen consumes as it navigates, and one left from an earlier login is dropped as the
-  screen appears, never navigated on. The inline error is `PinEntryBody`'s
+  screen appears, never navigated on. As on Android, a PIN or Face ID check that ends after its
+  screen has gone opens no session (`forgetTypedPin`, as `LoginView` disappears), and no second
+  biometric prompt is raised while one is under way. The inline error is `PinEntryBody`'s
   status line, in the palette's `errorText`, as on every PIN screen.
   The biometric layout shows Android's fingerprint drawable and text on every device, a Face ID
   one included, as Android shows them for every sensor; the system prompt names the sensor. The

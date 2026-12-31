@@ -86,6 +86,9 @@ public actor CallController {
   /// The calls whose person accepted that warning, by call ID: held in memory, used by that call
   /// only, and dropped when the call is over or another one takes its place.
   private var consents: Set<String> = []
+  /// The second callers answered without being asked (`coveredByCallOn`). That is no word of the
+  /// person's, so a third caller is asked. Each lives and goes as a consent does.
+  private var covered: Set<String> = []
   /// The warning of an answered push ring at a Tor level. The person sees it before the call is
   /// read, and what they say goes to the call the ring turns out to be, or to the group call that
   /// takes the ring over.
@@ -428,8 +431,24 @@ public actor CallController {
     askForGrant(token: parked.token, ourDid: parked.ourDid)
   }
 
-  /// Whether the call `callID`, running or waiting, shows the IP address and its warning is not
-  /// accepted yet. A ring whose offer has not arrived has no peer yet: its answer is held when the
+  /// Whether the call `callID` may show the IP address with nothing more asked.
+  private func isAccepted(_ callID: String) -> Bool {
+    consents.contains(callID) || covered.contains(callID)
+  }
+
+  /// A second caller is not asked again what the person accepted for the call that is on, where
+  /// neither chat is a mailbox. Read while that call is still on.
+  private func coveredByCallOn(_ callID: String) async -> Bool {
+    let state = machine.state
+    guard let waiting = state.waiting, waiting.callID == callID, let on = state.callID,
+      consents.contains(on), let peer = state.peer
+    else { return false }
+    guard await !isMailbox(peer.ourDid) else { return false }
+    return await !isMailbox(waiting.peer.ourDid)
+  }
+
+  /// Whether the call `callID`, running or waiting, shows the IP address and the person has still
+  /// to be asked. A ring whose offer has not arrived has no peer yet: its answer is held when the
   /// offer comes.
   func needsMailboxWarning(_ callID: String?) async -> Bool {
     let state = machine.state
@@ -437,8 +456,8 @@ public actor CallController {
     let peer =
       callID == state.callID
       ? state.peer : state.waiting?.callID == callID ? state.waiting?.peer : nil
-    guard let peer else { return false }
-    return await needsWarning(peer.ourDid) && !consents.contains(callID)
+    guard let peer, await needsWarning(peer.ourDid), !isAccepted(callID) else { return false }
+    return await !coveredByCallOn(callID)
   }
 
   /// A call whose media leaves Tor starts or is answered only once its warning is accepted, and
@@ -462,7 +481,10 @@ public actor CallController {
     default: return true
     }
     guard let peer, await needsWarning(peer.ourDid) else { return true }
-    guard let callID, consents.contains(callID) else {
+    guard let callID, isAccepted(callID) else {
+      if case .endAndAnswerWaiting(let waiting) = event, await coveredByCallOn(waiting) {
+        return true
+      }
       // The system's own Answer, from a notification or a headset, is held the same way as the
       // button: it answers with audio once the person has seen the warning
       let media: Set<CallMedia>
@@ -485,7 +507,7 @@ public actor CallController {
   /// the request is parked and the answer held, like a system answer taken at the gate. An
   /// outgoing call never gets here unwarned; if it does, it ends.
   private func holdGrantForWarning(token: Int, ourDid: String?, callID: String?) async -> Bool {
-    guard let ourDid, let callID, !consents.contains(callID) else { return false }
+    guard let ourDid, let callID, !isAccepted(callID) else { return false }
     // A question that is open is answered first, whatever the level is by now
     if ringWarning != .open, await !needsWarning(ourDid) { return false }
     let state = machine.state
@@ -504,6 +526,7 @@ public actor CallController {
   private func dropStaleConsent() {
     let live = Set([machine.state.callID, machine.state.waiting?.callID].compactMap { $0 })
     consents.formIntersection(live)
+    covered.formIntersection(live)
     if let parked = parkedGrant, parked.callID != machine.state.callID { parkedGrant = nil }
     switch question {
     case .ipWarning(let asked, _, false)
@@ -529,6 +552,11 @@ public actor CallController {
     case .accept, .answerTapped, .pinSucceeded: machine.dialsOverTor = await leavesTor()
     default: break
     }
+    // Read while the call it waits beside is still on
+    var coveredAnswer: String?
+    if case .endAndAnswerWaiting(let waiting) = event, await coveredByCallOn(waiting) {
+      coveredAnswer = waiting
+    }
     let effects = machine.handle(event, now: clock.nowMs())
     if wasFetching { reportWait(event) }
     let isReplaced = effects.contains(.systemCallReplaced)
@@ -543,6 +571,9 @@ public actor CallController {
     {
       consents.insert(callID)
     }
+    if let coveredAnswer, isReplaced, machine.state.callID == coveredAnswer {
+      covered.insert(coveredAnswer)
+    }
     if callBefore == nil, !isReplaced, ringWarning == .accepted, let callID = machine.state.callID {
       consents.insert(callID)
       ringWarning = .none
@@ -554,7 +585,10 @@ public actor CallController {
     if machine.state.phase == .ended || isReplaced {
       grantRequest?.cancel()
       grantRequest = nil
-      if !isReplaced { consents.removeAll() }
+      if !isReplaced {
+        consents.removeAll()
+        covered.removeAll()
+      }
       parkedGrant = nil
       if holdsAnswer { releaseHeld() }
       ringWarning = .none
@@ -590,6 +624,7 @@ public actor CallController {
   private func takeBackWarnings() {
     let underWay = machine.state.holdsLockClose ? machine.state.callID : nil
     consents.formIntersection([underWay].compactMap { $0 })
+    covered.formIntersection([underWay].compactMap { $0 })
     ringWarning = .none
     if underWay == nil, holdsAnswer { releaseHeld() }
     if !holdsAnswer { question = nil }

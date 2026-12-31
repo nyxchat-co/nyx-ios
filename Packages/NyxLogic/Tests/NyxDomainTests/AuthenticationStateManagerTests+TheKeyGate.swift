@@ -223,6 +223,31 @@ extension AuthenticationStateManagerTests {
     #expect(databaseLock.calls.filter { $0 == .closeForLock }.count == 1)
   }
 
+  @Test(
+    "an unlock nobody waits for leaves a session a call holds past the lock locked, with its keys")
+  func unwantedUnlockOfAHeldSession() async throws {
+    try await signIn()
+    let hold = BackupWorkHold()
+    hold.acquire()
+    manager.onLocked(closeAfter: hold)
+    await letQueuedWorkRun()
+
+    let keyGate = keyGate
+    _ = try await manager.unlockAndStartSession(
+      unlock: {
+        keyGate.load(.testKeys())
+        return true
+      },
+      opened: { $0 }, wanted: { false })
+
+    #expect(manager.isLocked)
+    #expect(manager.isAuthenticated)
+    #expect(keyGate.isOpen)
+    hold.release()
+    await settle()
+    #expect(!keyGate.isOpen)
+  }
+
   @Test("should close after a failed unlock once the unlock gives up the session")
   func failedUnlockLeavesTheClosedSession() async throws {
     // Given - a locked session

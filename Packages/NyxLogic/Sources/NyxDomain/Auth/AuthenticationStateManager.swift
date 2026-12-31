@@ -338,6 +338,10 @@ public final class AuthenticationStateManager: Sendable {
   /// the lock finishes first and the unlock then loads the keys again. A failed unlock leaves the
   /// teardown to run when it gets the lock.
   ///
+  /// `wanted` is asked once the unlock has succeeded. False, from a PIN pad that has gone
+  /// meanwhile, starts no session and leaves a locked one locked; the keys the unlock loaded are
+  /// dropped, unless a session still holds them.
+  ///
   /// Runs to its end whatever becomes of the caller, for the reason given at `onLoginSuccess()`.
   ///
   /// - Returns: what `unlock` returned.
@@ -345,9 +349,10 @@ public final class AuthenticationStateManager: Sendable {
   @MainActor
   public func unlockAndStartSession<Outcome: Sendable>(
     unlock: @escaping @MainActor @Sendable () async throws -> Outcome,
-    opened: @escaping @Sendable (Outcome) -> Bool
+    opened: @escaping @Sendable (Outcome) -> Bool,
+    wanted: @escaping @MainActor @Sendable () -> Bool = { true }
   ) async throws -> Outcome {
-    let outcome = try await underSessionLock { [self] in
+    let (outcome, started) = try await underSessionLock { [self] in
       let outcome: Outcome
       do {
         outcome = try await unlock()
@@ -355,14 +360,15 @@ public final class AuthenticationStateManager: Sendable {
         wipeKeysOfUnopenedGate()
         throw error
       }
-      if opened(outcome) {
+      let starts = opened(outcome) && wanted()
+      if starts {
         try await startSession(mustExist: true)
       } else {
         wipeKeysOfUnopenedGate()
       }
-      return outcome
+      return (outcome, starts)
     }
-    if opened(outcome) {
+    if started {
       log.debug("Login successful")
       initializeNaviaIfNeeded()
     }
