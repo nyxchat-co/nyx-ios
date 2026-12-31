@@ -47,6 +47,23 @@ public struct AppRootView: View {
     return warning == nil ? .nothing : .app
   }
 
+  /// The offer of Standard as the root draws it.
+  static func offerOnScreen(
+    _ offer: StandardOffer?, isPastOnboarding: Bool, isAuthenticated: Bool, isBlocked: Bool,
+    isCovered: Bool
+  ) -> StandardOffer? {
+    isPastOnboarding && isAuthenticated && !isBlocked && !isCovered ? offer : nil
+  }
+
+  /// Whether something lies where the offer would: a call's screens, the security warning, the IP
+  /// question of a group ring, or the cover of an app that is not active.
+  static func isOfferCovered(
+    isSceneActive: Bool, showsCall: Bool, showsGroupCall: Bool, showsWarning: Bool,
+    isAsking: Bool
+  ) -> Bool {
+    !isSceneActive || showsCall || showsGroupCall || showsWarning || isAsking
+  }
+
   /// The content reads the palette from its environment, so the theme is applied above it. The
   /// first frame takes the stored choice, and a change redraws the app in place.
   public var body: some View {
@@ -185,6 +202,20 @@ private struct AppRootContent: View {
     return showsGroupCall ? CallDisplay(groupCall.state) : CallDisplay()
   }
 
+  /// The offer of Standard to show: past onboarding and the PIN, so the sheet goes with the lock,
+  /// never over a gate that blocks the app, and only while it would be on top.
+  private var standardOffer: StandardOffer? {
+    AppRootView.offerOnScreen(
+      shell.standardOffer.offer, isPastOnboarding: shell.router.isPastOnboarding,
+      isAuthenticated: shell.isAuthenticated,
+      isBlocked: shell.superseded.isSuperseded || shell.updateRequired.showsFullScreen,
+      isCovered: AppRootView.isOfferCovered(
+        isSceneActive: scenePhase == .active, showsCall: showsCall, showsGroupCall: showsGroupCall,
+        showsWarning: shell.securityWarning.warningToShow != nil
+          && !shell.securityWarning.pendingFindings.isEmpty,
+        isAsking: groupRing.ipWarningCallId != nil))
+  }
+
   var body: some View {
     let blurred = AppRootView.blurred(
       warning: shell.securityWarning.warningToShow, askingAbout: groupRing.ipWarningCallId)
@@ -221,7 +252,16 @@ private struct AppRootContent: View {
     }
     // The app is blurred behind the warning, as behind every modal, and the warning's own scrim
     // dims it.
-    .modalBlur(blurred == .app)
+    .modalBlur(blurred == .app || standardOffer != nil)
+    .overlay {
+      if let offer = standardOffer {
+        StandardOfferSheet(
+          offer: offer, onShown: shell.standardOffer.onShown,
+          onKeepWaiting: shell.standardOffer.onKeepWaiting,
+          onSwitch: shell.standardOffer.onSwitchToStandard,
+          onOpenSettings: shell.standardOffer.onOpenSettings)
+      }
+    }
     .overlay {
       if let warning = shell.securityWarning.warningToShow,
         let finding = shell.securityWarning.pendingFindings.first
@@ -305,6 +345,8 @@ private struct AppRootContent: View {
       }
     }
     .task { await shell.banner.collectStatus() }
+    .task { await shell.standardOffer.observe() }
+    .task { await shell.standardReturn.observe() }
     .task { await shell.superseded.observe() }
     .task { await shell.updateRequired.observe() }
     .onAppear {

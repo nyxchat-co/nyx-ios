@@ -157,6 +157,19 @@ public actor TorController: TorPorts {
 
   public nonisolated func routeUpdates() -> AsyncStream<TorRoute> { routeHub.updates() }
 
+  /// Yields each time the default network is now another one, while it is read. It starts
+  /// watching the network, and no client.
+  public nonisolated func networkChanges() -> AsyncStream<Void> {
+    let events = network.events()
+    return AsyncStream { continuation in
+      let forwarding = Task {
+        for await event in events where event == .changed { continuation.yield() }
+        continuation.finish()
+      }
+      continuation.onTermination = { _ in forwarding.cancel() }
+    }
+  }
+
   /// Starts the client for the choice `choice` reads, or does nothing when it already runs and its
   /// transports and open ports still answer: the route of a running client is never touched by a
   /// start. A running client whose transport has failed or whose open port refuses a connection is
@@ -853,7 +866,8 @@ public struct TorRoute: Sendable, Equatable {
   /// The phone has no default network.
   public let offline: Bool
 
-  /// Every route has failed, and Nyx keeps trying.
+  /// A full round of routes has failed, and Nyx keeps trying. A network that was lost and came
+  /// back starts the round over (`TorNetworkEvent.changed`).
   public let unreachable: Bool
 
   public init(

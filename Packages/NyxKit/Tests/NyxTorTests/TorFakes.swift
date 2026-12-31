@@ -355,6 +355,11 @@ final class FailingPreferences: AutoDownloadPreferences, @unchecked Sendable {
     if failWrites { throw Failure() }
     try base.putString(key, value)
   }
+
+  func putStrings(_ values: [String: String]) throws {
+    if failWrites { throw Failure() }
+    try base.putStrings(values)
+  }
 }
 
 /// The route memory of a controller, in memory.
@@ -391,10 +396,16 @@ final class FakeTorNetwork: TorNetwork, @unchecked Sendable {
     return stream
   }
 
+  /// As `PathTorNetwork`: a network that comes back is also a changed one, once it has settled.
   func set(online: Bool) {
     state.withLock { state in
+      let cameBack = online && !state.online
       state.online = online
-      for subscriber in state.subscribers { subscriber.yield(.online(online)) }
+      if cameBack { state.changes += 1 }
+      for subscriber in state.subscribers {
+        subscriber.yield(.online(online))
+        if cameBack { subscriber.yield(.changed) }
+      }
     }
   }
 

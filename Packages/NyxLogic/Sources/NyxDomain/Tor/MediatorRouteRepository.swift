@@ -27,6 +27,9 @@ public protocol MediatorRouteRepository: Sendable {
   /// Without one the setting is hidden.
   var isAvailable: Bool { get }
 
+  /// `leaving` is the level the person leaves through the offer of Standard: the same write that
+  /// stores `level` keeps it as the way back (`returnLevel()`).
+  ///
   /// Moves to `level`: stores it, then moves the socket to the new route at once when the route
   /// changes. Leaving the clearnet stops every clearnet request of the app first. Chats that
   /// already have a mailbox stay on it whatever the level.
@@ -34,5 +37,20 @@ public protocol MediatorRouteRepository: Sendable {
   /// - Returns: whether the choice was stored. False leaves the level as it was for an unavailable
   ///   build (it cannot go up) and for a lowering that could not be written; a raise that could
   ///   not be written holds for this run of the app all the same, and a restart would not keep it.
-  func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool
+  func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool
+
+  /// The level the person left through the offer of Standard, while the level is still Standard,
+  /// or nil. Reads the encrypted preferences: ask only past the PIN.
+  func returnLevel() -> PrivacyLevel?
+
+  /// Remembers that the person came to Standard from `level` through the offer. Any later change
+  /// of the level forgets it.
+  func rememberReturnLevel(_ level: PrivacyLevel)
+}
+
+extension MediatorRouteRepository {
+  /// A change of the level that leaves no way back.
+  public func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool {
+    await setPrivacyLevel(level, leaving: nil)
+  }
 }

@@ -71,6 +71,8 @@ public struct TorRepositoryImpl: TorRepository {
     }
   }
 
+  public func networkChanges() -> AsyncStream<Void> { controller.networkChanges() }
+
   public func bridges() throws -> TorBridgeConfig {
     let choice: TorBridgeChoice
     do {

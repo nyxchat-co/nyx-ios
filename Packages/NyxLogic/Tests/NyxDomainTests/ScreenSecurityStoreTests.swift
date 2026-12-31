@@ -58,4 +58,5 @@ private struct Unreadable: AutoDownloadPreferences {
 
   func getString(_ key: String) throws -> String? { throw Failure() }
   func putString(_ key: String, _ value: String) throws { throw Failure() }
+  func putStrings(_ values: [String: String]) throws { throw Failure() }
 }
