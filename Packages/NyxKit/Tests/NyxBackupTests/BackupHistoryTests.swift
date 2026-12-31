@@ -3,6 +3,7 @@ import NyxArchiveFormat
 import NyxDomain
 import NyxProtocol
 import Testing
+import os
 
 @testable import NyxBackup
 
@@ -342,5 +343,249 @@ final class BackupHistoryTests {
         archive, key: .session(BackupKeySource.SessionKey([UInt8](repeating: 2, count: 32))))
     }
     #expect(try await linked.count("messages") == 0)
+  }
+
+  // MARK: A device that has been in use, or has this history already
+
+  /// A chat and its messages as a phone holds them: a received one has a row id of its own, one
+  /// the device wrote travels under its row id.
+  private func say(
+    _ kit: BackupKit, _ id: String, wire: String? = nil, from: String = Seed.bob,
+    at time: Int64, status: String = "DELIVERED", type: String = "TEXT", content: String? = nil
+  ) async throws {
+    try await kit.put(
+      "messages",
+      [
+        "id": .text(id), "wire_id": .text(wire ?? id), "conversation_id": "c-direct",
+        "sender_id": .text(from), "wire_sender_id": .text(from),
+        "content": .text(content ?? id), "timestamp": .integer(time), "status": .text(status),
+        "type": .text(type),
+      ])
+  }
+
+  private func bothChat(unread: Int64 = 0) async throws {
+    for kit in [main, linked] {
+      try await kit.put(
+        "conversations",
+        [
+          "id": "c-direct", "display_name": "Bob",
+          "participants": BackupKit.participants(Seed.me, Seed.bob),
+          "unread_count": .integer(unread), "is_pinned": false, "timestamp": 1000,
+          "type": "DIRECT", "status": "ACTIVE",
+        ])
+    }
+  }
+
+  private func value(_ kit: BackupKit, _ column: String, of id: String) async throws -> RowValue? {
+    try await kit.dump("messages").first { $0["id"] == .text(id) }?[column]
+  }
+
+  @Test("a history filed again changes nothing, not even what was deleted since")
+  func filedAgain() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    let archive = try await main.historyBackup()
+    try await linked.restoreHistory(archive)
+    try await linked.backupDatabase.write { try $0.execute("DELETE FROM messages WHERE id = 'm1'") }
+
+    try await linked.restoreHistory(archive)
+
+    #expect(try await ids(linked, "messages") == ["m2", "m3"])
+    #expect(try await ids(linked, "attachments") == ["att-1"])
+    #expect(try await linked.count("link_preview_thumbs") == 0)
+  }
+
+  @Test("what was deleted here does not come back")
+  func deletedHere() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    try await linked.put(
+      "message_tombstones",
+      [
+        "sender_did": .text(Seed.bob), "message_id": "m1", "conversation_id": "c-direct",
+        "created_at": .integer(linked.now), "purge_at": .null,
+      ])
+    // One of ours leaves no tombstone: it lies here until the main device is told
+    try await linked.put(
+      "sync_outbox",
+      [
+        "device_id": "main", "kind": "local-delete", "conversation_id": "c-direct",
+        "body": .text(#"{"t":"local-delete","conv":"c-direct","ids":["m2"]}"#),
+        "queued_at": .integer(linked.now),
+      ])
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(try await ids(linked, "messages") == ["m3"])
+  }
+
+  @Test("a message whose sender moved to a new DID on one of the two devices is held once")
+  func movedSender() async throws {
+    try await bothChat()
+    try await say(main, "main-row", wire: "w1", from: Seed.bob, at: 100, content: "hi")
+    try await say(main, "other-row", wire: "w2", from: Seed.bob, at: 200, content: "new")
+    try await say(linked, "here-row", wire: "w1", from: Seed.bobPairwise, at: 100, content: "hi")
+    // The same wire id and another text is another message
+    try await say(linked, "here-two", wire: "w2", from: Seed.bobPairwise, at: 200, content: "old")
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(try await ids(linked, "messages") == ["here-row", "here-two", "other-row"])
+  }
+
+  @Test(
+    "a line both devices wrote for one event is kept once, an older one that says the same stays")
+  func linesHeldTwice() async throws {
+    try await bothChat()
+    let far = 100 + 2 * MessageRetention.tombstoneMs
+    try await say(main, "old-line", at: 100, type: "SYSTEM", content: "Bob joined")
+    try await say(main, "main-line", at: far + 5_000, type: "SYSTEM", content: "Bob joined")
+    try await say(linked, "here-line", at: far, type: "SYSTEM", content: "Bob joined")
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(try await ids(linked, "messages") == ["old-line", "here-line"])
+  }
+
+  @Test("old messages raise no unread count and are read beyond it")
+  func readBeyondTheUnreadCount() async throws {
+    try await bothChat(unread: 1)
+    try await say(main, "r1", wire: "w1", at: 100)
+    try await say(main, "r2", wire: "w2", at: 200)
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(try await value(linked, "status", of: "r1") == .text("READ"))
+    #expect(try await value(linked, "status", of: "r2") == .text("DELIVERED"))
+    let chat = try #require(try await linked.dump("conversations").first)
+    #expect(chat["unread_count"] == .integer(1))
+  }
+
+  @Test("this device never sends what the main device sent or still owes")
+  func neverSendsForTheMainDevice() async throws {
+    try await bothChat()
+    try await say(main, "sent", from: Seed.me, at: 100, status: "SENT")
+    try await say(main, "failed", from: Seed.me, at: 200, status: "FAILED")
+    try await say(main, "got", wire: "w3", at: 300)
+    for (recipient, status) in [("did:a", "SENDING"), ("did:b", "DELIVERED")] {
+      try await main.put(
+        "message_recipients",
+        [
+          "message_id": "sent", "recipient_did": .text(recipient), "status": .text(status),
+          "updated_at": 100,
+        ])
+    }
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(try await ids(linked, "messages") == ["sent", "got"])
+    #expect(try await value(linked, "from_sync", of: "sent") == .integer(1))
+    #expect(try await value(linked, "from_sync", of: "got") == .integer(0))
+    #expect(try await ids(linked, "message_recipients", "recipient_did") == ["did:b"])
+  }
+
+  @Test("a file lost after its rows comes with the next history")
+  func bringsALostFile() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    let archive = try await main.historyBackup()
+    try await linked.restoreHistory(archive)
+    try FileManager.default.removeItem(at: try linked.files.fileFor("11111111-1111.nyxb"))
+
+    try await linked.restoreHistory(archive)
+
+    #expect(linked.attachmentFiles()["11111111-1111.nyxb"]?.count == 3000)
+  }
+
+  @Test("a history whose rows do not commit leaves no file and no staging behind")
+  func leavesNothingWhenTheRowsFail() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    try await linked.backupDatabase.write {
+      try $0.execute(
+        "CREATE TRIGGER refuse BEFORE INSERT ON attachments BEGIN SELECT RAISE(ABORT, 'no'); END")
+    }
+
+    await #expect(throws: BackupException.self) {
+      try await linked.restoreHistory(try await main.historyBackup())
+    }
+
+    #expect(try await linked.count("messages") == 0)
+    #expect(linked.attachmentFiles().isEmpty)
+    #expect(Self.staged(linked).isEmpty)
+  }
+
+  @Test("rows that do not commit take back every file placed, one a row already names too")
+  func takesBackWithoutAsking() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    // A row of this device names the file of a message the history brings, and the file is not here
+    try await say(linked, "own", at: 500)
+    let held = Seed.attachment("held", "own", 0, "AVAILABLE", localFile: "11111111-1111.nyxb")
+    try await linked.put(held.table, held.values)
+    try await linked.backupDatabase.write {
+      try $0.execute(
+        "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'no'); END")
+    }
+
+    await #expect(throws: BackupException.self) {
+      try await linked.restoreHistory(try await main.historyBackup())
+    }
+
+    #expect(linked.attachmentFiles().isEmpty)
+  }
+
+  @Test("a history there is no room for is given up before the disk is full")
+  func givesUpWithoutRoom() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    let archive = try await main.historyBackup()
+
+    await #expect(throws: BackupException.self) {
+      try await linked.importer(freeBytes: { _ in 0 }).restoreHistory(
+        input: MemorySource(archive), source: BackupKit.key(), cancel: CancelFlag(),
+        progress: { _ in })
+    }
+
+    #expect(try await linked.count("messages") == 0)
+    #expect(linked.attachmentFiles().isEmpty)
+    #expect(Self.staged(linked).isEmpty)
+  }
+
+  @Test("the history is all taken before a file is placed or a row filed")
+  func takesAllFirst() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    let archive = try await main.historyBackup()
+    let taken = OSAllocatedUnfairLock<(files: Int, staged: Int)?>(initialState: nil)
+
+    try await linked.importer().restoreHistory(
+      input: MemorySource(archive), source: BackupKit.key(), cancel: CancelFlag(),
+      onTaken: { [linked, taken] in
+        let found = (files: linked.attachmentFiles().count, staged: Self.staged(linked).count)
+        taken.withLock { $0 = found }
+      }, progress: { _ in })
+
+    #expect(taken.withLock { $0?.files } == 0)
+    #expect(taken.withLock { $0?.staged } == 1)
+    #expect(Self.staged(linked).isEmpty)
+  }
+
+  @Test("what a killed run left goes with the next one")
+  func dropsWhatAKilledRunLeft() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    let left = linked.stagingRoot.appending(path: "history-killed", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: left.appending(path: "archive"))
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    #expect(Self.staged(linked).isEmpty)
+  }
+
+  private static func staged(_ kit: BackupKit) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: kit.stagingRoot.path)) ?? [])
+      .filter { $0.hasPrefix("history-") }
   }
 }

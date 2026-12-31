@@ -23,7 +23,7 @@ enum MessageControlOps {
   static let parkedMaxPayloadBytes = 65_536
 
   /// How long a received message's tombstone gates a resend: 35 days, past the resend window.
-  static let tombstoneRetentionMs: Int64 = 35 * 24 * 60 * 60 * 1_000
+  static let tombstoneRetentionMs = MessageRetention.tombstoneMs
 
   /// The target an op may touch: a stored row that is not a system line and was not deleted. A
   /// tombstone is not needed here, since a tombstoned message has no row.
@@ -403,7 +403,18 @@ enum MessageControlOps {
   static func tombstoneReceived(messageStore: MessageStore, gone: [DeletedMessageRow], now: Int64)
     async throws
   {
-    for row in gone where !KotlinText.equals(row.wireId, row.id) {
+    try await tombstoneAll(
+      messageStore: messageStore,
+      gone: gone.filter { !KotlinText.equals($0.wireId, $0.id) }, now: now)
+  }
+
+  /// A tombstone for each message in `gone`, ours included: the history of the main device could
+  /// still bring them back.
+  static func tombstoneAll(messageStore: MessageStore, gone: [DeletedMessageRow], now: Int64)
+    async throws
+  {
+    for row in gone
+    where row.type.map({ !KotlinText.equals($0, MessageType.system.rawValue) }) ?? true {
       try await writeTombstone(
         messageStore: messageStore, conversationId: row.conversationId,
         senderDid: row.wireSenderId, wireId: row.wireId, now: now)

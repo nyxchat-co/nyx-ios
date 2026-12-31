@@ -140,6 +140,7 @@ public final class LogInViewModel: BaseViewModel {
   private let authStateManager: AuthenticationStateManager
   private let recoverInterruptedRestore: RecoverInterruptedRestoreUseCase
   private let repairSetupFlag: any NoParamsUseCase<Void>
+  private let isJoinPending: @Sendable () async -> Bool
   private let clock: any Clock<Duration>
   private let usesFaceID: @Sendable () -> Bool
   private let untilAppIsActive: @MainActor () async -> Void
@@ -225,6 +226,7 @@ public final class LogInViewModel: BaseViewModel {
     authStateManager: AuthenticationStateManager,
     recoverInterruptedRestore: RecoverInterruptedRestoreUseCase,
     repairSetupFlag: any NoParamsUseCase<Void>,
+    isJoinPending: @escaping @Sendable () async -> Bool,
     pads: LoginPads,
     isOverCall: Bool,
     globalErrorHandler: (any ErrorHandler)? = nil,
@@ -245,6 +247,7 @@ public final class LogInViewModel: BaseViewModel {
     self.authStateManager = authStateManager
     self.recoverInterruptedRestore = recoverInterruptedRestore
     self.repairSetupFlag = repairSetupFlag
+    self.isJoinPending = isJoinPending
     self.clock = clock
     self.usesFaceID = usesFaceID
     self.untilAppIsActive = untilAppIsActive
@@ -518,8 +521,7 @@ public final class LogInViewModel: BaseViewModel {
         switch result {
         case .success:
           if authStateManager.isLocked { return closedAsItStarted() }
-          // The gate is open: an interrupted restore's leftovers go before the chat list shows.
-          try await recoverInterruptedRestore()
+          _ = try await recoverUnlessJoining()
           succeed()
         case .invalidated: try await onBiometricInvalidated()
         case .error: showBiometricFailure()
@@ -645,6 +647,14 @@ public final class LogInViewModel: BaseViewModel {
     state.chatsDamaged = false
   }
 
+  /// The gate is open: an interrupted restore's leftovers go before the chat list shows. What a
+  /// join filed is the join's to undo, and it may still be running. True when one is pending.
+  private func recoverUnlessJoining() async throws -> Bool {
+    if await isJoinPending() { return true }
+    try await recoverInterruptedRestore()
+    return false
+  }
+
   private func succeed() {
     loggedInPad = padsGone
     state.loginSuccess = true
@@ -760,10 +770,9 @@ public final class LogInViewModel: BaseViewModel {
     switch unlocked {
     case .success:
       if authStateManager.isLocked { return closedAsItStarted() }
-      // The gate is open: an interrupted restore's leftovers go before the chat list shows.
-      try await recoverInterruptedRestore()
-      // And a setup flag that was lost is written again, so the profile reads next time
-      if setupFlagLost {
+      let joining = try await recoverUnlessJoining()
+      // A setup flag that was lost is written again, so the profile reads next time
+      if setupFlagLost, !joining {
         try await repairSetupFlag()
         setupFlagLost = false
       }

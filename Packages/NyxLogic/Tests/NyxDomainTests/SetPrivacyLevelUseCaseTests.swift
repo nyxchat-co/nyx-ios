@@ -49,6 +49,59 @@ struct SetPrivacyLevelUseCaseTests {
     }
   }
 
+  @Test("a raise is announced before the level moves, and until the change is over")
+  func raiseIsAnnounced() async {
+    let routes = FakeMediatorRouteRepository()
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    routes.holdBeforeLevelMoves {
+      seen.withLock { $0.append("\(routes.privacyLevel) \(routes.raisePendingCalls)") }
+    }
+
+    #expect(await useCase(routes)(.tor) == .applied)
+
+    #expect(seen.withLock { $0 } == ["standard [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+  }
+
+  @Test("a raise that changes nothing ends its mark, and a lowering marks none")
+  func raiseMarkEnds() async {
+    let refused = FakeMediatorRouteRepository()
+    refused.raiseFails(true)
+    #expect(await useCase(refused)(.tor) == .notChanged)
+    #expect(refused.raisePendingCalls == [true, false])
+
+    let lowered = FakeMediatorRouteRepository(level: .tor)
+    #expect(await useCase(lowered)(.standard) == .applied)
+    #expect(lowered.raisePendingCalls.isEmpty)
+  }
+
+  @Test("a raise made past the change is announced around the write")
+  func raisingAnnounces() async {
+    let routes = FakeMediatorRouteRepository()
+    var seen: [[Bool]] = []
+
+    await useCase(routes).raising { seen.append(routes.raisePendingCalls) }
+
+    #expect(seen == [[true]])
+    #expect(routes.raisePendingCalls == [true, false])
+  }
+
+  @Test("a lowering put back is a raise too, and is announced")
+  func loweringPutBack() async {
+    let routes = FakeMediatorRouteRepository(level: .maximum)
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub { $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") } }
+    routes.holdBeforeLevelMoves {
+      seen.withLock { $0.append("\(routes.privacyLevel) \(routes.raisePendingCalls)") }
+    }
+
+    #expect(await useCase(routes)(.standard) == .failed)
+
+    #expect(seen.withLock { $0 } == ["maximum []", "standard [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+    #expect(routes.privacyLevel == .maximum)
+  }
+
   @Test("a push that cannot be moved puts the level back")
   func failedPush() async {
     registration.stub { $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") } }
@@ -192,6 +245,8 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(routes.privacyLevel == .tor)
     #expect(await useCase.takeOver(.maximum) == .applied)
     #expect(routes.privacyLevel == .maximum)
+    // A raise taken over is announced like any other
+    #expect(routes.raisePendingCalls == [true, false])
     #expect(sync.levels.isEmpty)
     await useCase.tellInForce()
 

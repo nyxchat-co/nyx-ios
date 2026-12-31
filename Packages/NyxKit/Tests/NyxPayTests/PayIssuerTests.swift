@@ -322,9 +322,13 @@ extension PayIssuerTests {
     Precedence(
       name: "lapsed after too_early still says not yet", steps: [lapsedAnswer, tooEarly],
       outcome: .notYet),
+    // The issuer checks what is paid before it says so: that credential is paid for the month
     Precedence(
-      name: "lapsed beats already_issued", steps: [alreadyIssuedAnswer, lapsedAnswer],
-      outcome: .lapsed),
+      name: "already_issued beats lapsed", steps: [alreadyIssuedAnswer, lapsedAnswer],
+      outcome: .alreadyIssued),
+    Precedence(
+      name: "already_issued after lapsed says so", steps: [lapsedAnswer, alreadyIssuedAnswer],
+      outcome: .alreadyIssued),
     Precedence(
       name: "already_issued beats a refusal",
       steps: [.respond(400, #"{"error":"bad_request"}"#), alreadyIssuedAnswer],

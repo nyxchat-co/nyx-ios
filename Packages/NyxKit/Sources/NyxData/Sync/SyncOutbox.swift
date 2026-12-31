@@ -98,7 +98,13 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var soon: Task<Void, Never>?
     /// The mailboxes of the chats being deleted, by chat and device, read while the chats stood.
     var gone: [String: [String: (our: String, peer: String)]] = [:]
+    /// When the mailbox of a link pair was last dialled for the person, by our DID.
+    var dialledForPerson: [String: Int64] = [:]
   }
+
+  /// How long a link that comes up is taken for the one the person had dialled; over Tor that
+  /// takes a while.
+  static let personDial: Duration = .seconds(120)
 
   private let state = OSAllocatedUnfairLock(initialState: State())
   /// The gate of the words about calls (`sendingCallWords`).
@@ -423,7 +429,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// for it alone. An item the device may not take, and one already queued for it, is left out.
   /// `send` says when they go. True when every item is queued or was before.
   @discardableResult
-  public func queueFor(deviceId: String, items: [SyncItem], send: Send = .now) async -> Bool {
+  public func queueFor(
+    deviceId: String, items: [SyncItem], send: Send = .now,
+    onQueued: @Sendable () -> Void = {}
+  ) async -> Bool {
     let own = await ownDevices()
     guard let device = own.first(where: { $0.id == deviceId }) else { return false }
     let main = !own.contains { $0.main }
@@ -442,6 +451,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
       return false
     }
+    onQueued()
     switch send {
     case .now: await flush(.linking)
     case .unasked: await flush(.unaskedLinking)
@@ -468,8 +478,23 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// How many items of linking are still owed to `deviceId`. A chat's item is no part of it: at
   /// Maximum it waits for a mailbox of its chat that the device may not have made yet, and a link
   /// does not wait on that.
-  public func owedCount(deviceId: String) async -> Int {
-    (try? await store.pending(deviceId: deviceId, conversationId: nil))?.count ?? 0
+  public func owedCount(deviceId: String) async -> Int? {
+    (try? await store.pending(deviceId: deviceId, conversationId: nil))?.count
+  }
+
+  /// The erase of the phone: what is kept in memory of the account's chats and devices.
+  public func forgetAll() {
+    let soon = state.withLock { state in
+      defer {
+        state.requested = []
+        state.recorded = []
+        state.soon = nil
+        state.gone = [:]
+        state.dialledForPerson = [:]
+      }
+      return state.soon
+    }
+    soon?.cancel()
   }
 
   /// Drops what is owed to `deviceId`: a device that is going has no use for it, and it would only
@@ -766,11 +791,19 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         group =
           (try? await store.pending(deviceId: device.id, conversationId: conversation)) ?? []
       }
+      // A report of this device's keys names a mailbox just made: it goes when the link of the
+      // pair comes up by itself, and not when the person had it dialled
       switch allowed {
       case .reached, .heard: group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
+      case .leaving, .linking:
+        if isolated { noteDialledForPerson(route.our) }
+        group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
       case .mailbox(_, let authenticatedAt):
         group = group.filter { $0.queuedAt <= authenticatedAt }
-      default: break
+        if dialledForPerson(route.our) {
+          group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
+        }
+      case .all, .unaskedLinking, .conversation: break
       }
       // Behind a note to self too they wait
       if behindNote && key != note {
@@ -784,6 +817,16 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       if outcome == .held && !isolated { return .held }
     }
     return .moveOn
+  }
+
+  private func noteDialledForPerson(_ did: String) {
+    let now = clock.currentTimeMillis
+    state.withLock { $0.dialledForPerson[did] = now }
+  }
+
+  private func dialledForPerson(_ did: String) -> Bool {
+    guard let at = state.withLock({ $0.dialledForPerson[did] }) else { return false }
+    return (0...Self.personDial.wholeMilliseconds).contains(clock.currentTimeMillis - at)
   }
 
   /// What goes in frames of its own: a chat, whose rows are read once it is known they may go, or

@@ -137,6 +137,19 @@ struct MessageControlRepositoryImplReactionsAndEditsTests {
 
   // MARK: Parked
 
+  @Test("what waits for a message that was filed and not received is applied on demand")
+  func appliesWhatWaitsForAFiledMessage() async throws {
+    #expect(try await react("m1", "👍", at: 10) == .parked)
+    try await givenMessage("m1")
+    #expect(try await emoji(of: "m1") == nil)
+
+    try await repository.applyParked()
+
+    #expect(try await emoji(of: "m1") == "👍")
+    #expect(try await parked == 0)
+    #expect(try await store.getMessagesWithPendingOps().isEmpty)
+  }
+
   @Test("a reaction that outruns its message waits, and lands in the transaction that stores it")
   func reactionWaitsForItsMessage() async throws {
     #expect(try await react("m1", "👍", at: 10) == .parked)

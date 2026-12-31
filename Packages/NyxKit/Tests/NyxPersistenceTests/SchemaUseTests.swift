@@ -16,6 +16,8 @@ struct SchemaUseTests {
   /// The device wipe's call is `InstallReset.erase()`, which removes the files and keys of the
   /// install, not a database's tables.
   static let deviceWipeFile = "Packages/NyxKit/Sources/NyxData/Backup/DeviceWipeImpl.swift"
+  /// `UnfinishedJoin.erase` runs the device wipe on a linked device whose join did not finish.
+  static let joinFile = "Packages/NyxKit/Sources/NyxData/Devices/JoinAccountUseCase.swift"
   /// `PresenceCheck.erase()` runs the device wipe once the presence deadline has passed: at launch
   /// and at each later look.
   static let appDelegateFile = "Packages/NyxKit/Sources/NyxAppCore/AppDelegate.swift"
@@ -53,6 +55,7 @@ struct SchemaUseTests {
         "\(Self.appDelegateFile) -> _ = await presence.erase()",
         "\(Self.processStartFile) -> Task { await check.erase() }",
         "\(Self.deviceWipeFile) -> do { try installReset.erase() } catch { first = error }",
+        "\(Self.joinFile) -> if try await unfinished.erase(tell: tell, problem: problem) {",
       ])
   }
 

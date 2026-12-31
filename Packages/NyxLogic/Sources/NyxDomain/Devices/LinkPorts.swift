@@ -110,7 +110,8 @@ public struct NoDeviceTokenHooks: DeviceTokenHooks {
 /// Takes this install out of its account after `unlink` or `account-delete`: closes its own
 /// accounts and wipes.
 public protocol DeviceLeaver: Sendable {
-  func leave() async
+  /// `notice` is what Welcome says after the erase; a device that was told to leave has none.
+  func leave(notice: ErasedNotice?) async
 }
 
 /// Takes the `link` and `link-accept` frames of a link pair (protocol 7.6), which arrive beside the
@@ -187,25 +188,6 @@ public protocol ContactRowSource: Sendable {
   /// not the shape of its kind, is left as it is. The invites that wait here to a group of `rows`
   /// that we are a member of are answered. The ids of the chats it filed.
   func file(_ rows: [ContactRow]) async -> [String]
-}
-
-/// What a linked device's request for the history of its account led to.
-public enum HistoryFetchOutcome: Sendable, Equatable {
-  case done
-  /// This device has no main device to ask.
-  case noMainDevice
-  /// The main device did not answer.
-  case mainAway
-  /// The main device could not listen, or this device could not reach it: not on the same network.
-  case notOnNetwork
-  /// The transfer broke off, or what came could not be filed.
-  case failed
-}
-
-/// The linked device's side of the optional history transfer: asks the main device for the
-/// messages the link snapshot left out, over the LAN.
-public protocol HistoryFetcher: Sendable {
-  func fetch() async -> HistoryFetchOutcome
 }
 
 /// How a linked device takes a contact's one-time word code: it holds no root key, so the main
@@ -287,10 +269,11 @@ public protocol LinkArchive: Sendable {
   >
 
   /// Files that history into this device, which is set up already: a message it holds or one of a
-  /// chat it does not know is left out, and nothing else it holds changes.
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
-    BackupSummary
-  >
+  /// chat it does not know is left out, and nothing else it holds changes. `onTaken` is called
+  /// once every byte of the history is here, so the device that sends it can end the transfer.
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<BackupSummary>
 }
 
 /// How far a new device has got in joining an account; the "Waiting for your main device" screen
@@ -310,8 +293,46 @@ public enum JoinStep: Sendable, Equatable {
   case done
   /// The snapshot did not arrive intact or could not be filed; the join starts over from the code.
   case failed
+  /// The join failed for what would stop the next one too, until the person has put it right.
+  case blocked(JoinProblem)
   /// The main device read the code and will not link this device, for this reason.
   case refused(LinkRefusal)
+  /// A join that did not finish is being undone, in this process or after the end of the one it
+  /// ran in; the next starts from nothing.
+  case startingOver
+
+  /// A join is going on: a code is shown, the account is on its way in or is being taken back.
+  public var underway: Bool {
+    switch self {
+    case .idle, .failed, .done, .refused: false
+    default: true
+    }
+  }
+
+  /// The main device has this device's code and the account is on its way in.
+  public var arriving: Bool {
+    switch self {
+    case .paired, .receiving, .importing, .minting: true
+    default: false
+    }
+  }
+
+  var waiting: Bool { self == .paired || self == .receiving }
+
+  var ended: Bool {
+    switch self {
+    case .done, .failed, .blocked, .refused, .startingOver: true
+    default: false
+    }
+  }
+}
+
+/// What stopped a join and would stop the next one too.
+public enum JoinProblem: Sendable, Equatable {
+  /// The main device runs a newer Nyx, whose account this version cannot file.
+  case outdated
+  /// This phone has no room for the account.
+  case noSpace
 }
 
 /// What runs when the connection comes up to deliver the `unlink` of removed devices that have not
@@ -329,29 +350,49 @@ public struct NoUnlinkRetry: UnlinkRetry {
 /// The step of the join in progress, which the join writes and the screen follows. A step that
 /// does not follow in time (the main device cancelled or gave up, or the snapshot stopped) ends the
 /// join as `failed`; every `set` of a step restarts that clock, so a snapshot that keeps arriving
-/// is not cut off. The import has no clock of its own: the join bounds it.
+/// is not cut off. The hours the phone slept count: the main device has given up long since. The
+/// import has no clock of its own: the join bounds it.
 ///
-/// A join that ended (`failed`, `done` or `refused`) takes no step but a new start, `idle` or
-/// `showingCode`, and a clock that has run out fails only the step that armed it.
+/// From the moment the main device has paired until the join ends, and while one is undone, it
+/// holds `BackupWorkHold`, so the close of a session after an app lock waits for it.
+///
+/// A join that ended (`failed`, `blocked`, `done`, `refused` or `startingOver`) takes no step but a
+/// new start, `idle` or `showingCode`, and the undo, `startingOver`; so a late step cannot undo its
+/// end. A clock that has run out fails only the step that armed it.
 public final class JoinProgress: Sendable {
   private struct Arming {
     var generation = 0
     var watchdog: Task<Void, Never>?
+    var since = Duration.zero
+    var holding = false
   }
 
-  private let cell = StateCell<JoinStep>(.idle)
+  private let cell: StateCell<JoinStep>
   private let arming = OSAllocatedUnfairLock(initialState: Arming())
-  private let sleeper: any Clock<Duration>
+  private let workHold: BackupWorkHold
+  private let elapsed: @Sendable () -> Duration
+  private let sleep: @Sendable (Duration) async throws -> Void
 
-  public init(sleeper: any Clock<Duration> = ContinuousClock()) {
-    self.sleeper = sleeper
+  /// `startsOver` when a join a process before this one did not finish is still to be undone: until
+  /// it is, what is here is not an account's.
+  public init<Sleeper: Clock>(
+    workHold: BackupWorkHold, startsOver: Bool = false, sleeper: Sleeper = ContinuousClock()
+  ) where Sleeper.Duration == Duration {
+    self.workHold = workHold
+    let start = sleeper.now
+    elapsed = { start.duration(to: sleeper.now) }
+    sleep = { try await sleeper.sleep(for: $0) }
+    cell = StateCell<JoinStep>(.idle)
+    if startsOver { set(.startingOver) }
   }
 
   public var step: JoinStep { cell.value }
 
   public func observe() -> AsyncStream<JoinStep> { cell.observe() }
 
-  public func set(_ step: JoinStep) {
+  /// True when `step` was taken.
+  @discardableResult
+  public func set(_ step: JoinStep) -> Bool {
     arming.withLock { arm(step, &$0) }
   }
 
@@ -360,39 +401,59 @@ public final class JoinProgress: Sendable {
   public func advance(from step: JoinStep, to next: JoinStep) -> Bool {
     arming.withLock { arming in
       guard cell.value == step else { return false }
-      arm(next, &arming)
-      return true
+      return arm(next, &arming)
     }
   }
 
-  private func arm(_ step: JoinStep, _ arming: inout Arming) {
-    switch cell.value {
-    case .failed, .done, .refused:
-      guard step == .idle || step == .showingCode else { return }
-    default: break
+  /// Ends the join, unless it has ended already. `problem` is what would stop the next one too.
+  public func fail(_ problem: JoinProblem? = nil) {
+    arming.withLock { arming in
+      guard !cell.value.ended else { return }
+      _ = arm(problem.map { JoinStep.blocked($0) } ?? .failed, &arming)
     }
+  }
+
+  /// The join that was being undone turned out to be complete, or to be none of this install's.
+  public func settle() {
+    set(.idle)
+    set(.done)
+  }
+
+  /// Fails a join whose main device has been quiet for too long, for a chunk that comes before the
+  /// clock of a phone that slept has fired.
+  public func failIfStalled() {
+    arming.withLock { arming in
+      guard cell.value.waiting, elapsed() - arming.since >= LinkCodec.joinStall else { return }
+      _ = arm(.failed, &arming)
+    }
+  }
+
+  private func arm(_ step: JoinStep, _ arming: inout Arming) -> Bool {
+    if cell.value.ended {
+      guard step == .idle || step == .showingCode || step == .startingOver else { return false }
+    }
+    let hold = step.arriving || step == .startingOver
+    if hold && !arming.holding { workHold.acquire() }
+    if !hold && arming.holding { workHold.release() }
+    arming.holding = hold
     cell.value = step
+    arming.since = elapsed()
     arming.generation += 1
     arming.watchdog?.cancel()
-    let limit: Duration? =
-      switch step {
-      case .paired, .receiving: LinkCodec.joinStall
-      default: nil
-      }
     let generation = arming.generation
-    arming.watchdog = limit.map { limit in
-      Task { [weak self, sleeper] in
-        guard (try? await sleeper.sleep(for: limit)) != nil else { return }
+    arming.watchdog =
+      step.waiting
+      ? Task { [weak self, sleep] in
+        guard (try? await sleep(LinkCodec.joinStall)) != nil else { return }
         self?.expire(generation)
-      }
-    }
+      } : nil
+    return true
   }
 
   private func expire(_ generation: Int) {
     arming.withLock { arming in
       guard arming.generation == generation else { return }
-      cell.value = .failed
-      arming.watchdog = nil
+      _ = arm(.failed, &arming)
     }
   }
 }
@@ -422,6 +483,9 @@ public protocol JoinFlow: Sendable {
 
   /// Gives up the join: nothing of the code is left to answer.
   func cancel() async
+
+  /// After a login: whether a join is still to be finished or undone here.
+  func isPending() async -> Bool
 }
 
 /// One linked device in the list. `pending` is a device that has been scanned and has not answered

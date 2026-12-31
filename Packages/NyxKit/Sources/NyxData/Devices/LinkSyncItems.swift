@@ -75,10 +75,10 @@ public struct LinkSyncItems: Sendable {
         await contactsFiled()
       }
     case .unlink:
-      if await join().resetOnUnlink() { return }
-      await leaver.leave()
+      if try await join().resetBeforeDone() { return }
+      await leaver.leave(notice: nil)
     case .accountDelete:
-      await leaver.leave()
+      await leaver.leave(notice: nil)
     case .left:
       await left(device.id)
     default:
@@ -122,19 +122,24 @@ public struct LinkFrameTaker: LinkFrameHandler {
 public struct LeaveAccount: DeviceLeaver {
   private let delete: @Sendable () async -> DeleteAccountUseCase.Outcome
   private let eraseOnly: @Sendable () async throws -> Void
+  private let note: @Sendable (ErasedNotice) -> Void
   private let log = NyxLog(.chat)
 
   public init(
     delete: @escaping @Sendable () async -> DeleteAccountUseCase.Outcome,
-    eraseOnly: @escaping @Sendable () async throws -> Void
+    eraseOnly: @escaping @Sendable () async throws -> Void,
+    note: @escaping @Sendable (ErasedNotice) -> Void
   ) {
     self.delete = delete
     self.eraseOnly = eraseOnly
+    self.note = note
   }
 
-  public func leave() async {
-    guard await delete() == .failed else { return }
-    log.warning("The account was not closed on leaving; erasing only")
+  public func leave(notice: ErasedNotice?) async {
+    // Written first: it sits outside the wipe, which opens Welcome as soon as it is done
+    if let notice { note(notice) }
+    guard await delete() != .deleted else { return }
+    log.warning("The account was not closed and erased on leaving; erasing only")
     try? await eraseOnly()
   }
 }

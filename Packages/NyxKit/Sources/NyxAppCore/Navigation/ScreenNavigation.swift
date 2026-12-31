@@ -65,6 +65,10 @@ enum ScreenNavigation {
   /// The PIN or biometrics unlocked the app: `navigateAndClearStack(HOME)`.
   static let loginSucceeded = NavigationEvent.navigateAndClearStack(route: Destinations.home)
 
+  /// The PIN opened an install whose join to an account did not finish: it goes on to the join,
+  /// not to the chats.
+  static let joinPending = NavigationEvent.navigateAndClearStack(route: Destinations.linkJoin)
+
   /// The app locked: `AppLockObserver`'s `navigateAndClearStack(LOGIN)`.
   static let locked = NavigationEvent.navigateAndClearStack(route: Destinations.login)
 

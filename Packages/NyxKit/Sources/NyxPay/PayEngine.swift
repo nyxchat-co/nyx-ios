@@ -50,6 +50,7 @@ public final class PayEngine: Sendable {
   private let funder: PayFunder
   private let renewal: PayMailboxRenewal?
   private let notBefore: PayNotBefore
+  private let paidThrough: PayPaidThrough
   private let hold: PayMarkHold
   private let nowMillis: @Sendable () -> Int64
   private let sleep: @Sendable (Duration) async throws -> Void
@@ -92,6 +93,7 @@ public final class PayEngine: Sendable {
     self.lapse = lapse
     self.funder = funder
     notBefore = PayNotBefore(preferences: preferences)
+    paidThrough = PayPaidThrough(preferences: preferences)
     hold = PayMarkHold(preferences: preferences, nowMillis: nowMillis)
     enforce = PayEnforce(preferences: preferences)
     self.nowMillis = nowMillis
@@ -134,22 +136,26 @@ public final class PayEngine: Sendable {
     // A lapse spoke of the credentials before this one, and would stop the retry of a lost answer
     let wasLapsed = lapse.isLapsed
     lapse.set(false)
+    // Nor do the batches used up under the others say anything of this code
+    let current = month
+    let wasUsedUp = paidThrough.isUsedUp(current.id)
+    forgetUsedUp(current)
     guard let session = currentSession(), session.features.contains(.pay) else { return .unknown }
     do {
       let outcome = try await issue(
-        epoch: month, only: PayCredential(kind: kind.rawValue, value: trimmed))
+        epoch: current, only: PayCredential(kind: kind.rawValue, value: trimmed))
       switch outcome {
       case .issued:
         await sessionOpened(immediate: true)
         return .accepted
       case .lapsed:
         lapse.set(wasLapsed)
+        paidThrough.setUsedUp(wasUsedUp, epoch: current.id)
         try await store.dropCode(trimmed, kind: kind.rawValue)
         return .refused
       case .notYet:
         return .notYet
       case .alreadyIssued:
-        lapse.set(wasLapsed)
         return .alreadyIssued
       case .later, .retry, .noCredential, nil:
         return .unknown
@@ -170,7 +176,16 @@ public final class PayEngine: Sendable {
     notBefore.clear(key: current.id)
     notBefore.clear(key: current.next.id)
     notBefore.clear(key: Self.unpaidKey(current.next))
+    forgetUsedUp(current)
     await sessionOpened(immediate: true)
+  }
+
+  /// A new credential may give a batch where the others had theirs.
+  private func forgetUsedUp(_ current: PayEpoch) {
+    for epoch in [current, current.next] {
+      paidThrough.setUsedUp(false, epoch: epoch.id)
+      notBefore.clear(key: Self.usedUpKey(epoch))
+    }
   }
 
   /// One pass for the connection that is up: the batches the wallet lacks, each asked for after its
@@ -375,15 +390,20 @@ public final class PayEngine: Sendable {
       let batched = epochs(try await store.epochsWithBatch())
       let pending = epochs(Set(try await store.pending().map(\.epoch)))
       // A linked device holds no credential: the main device's batch is given to it
-      // A month no credential is paid into is not asked again before it starts, nor waited for
+      // A month no credential is paid into is not asked again before it starts, nor waited for, and
+      // one whose batches are used up once a day
       let steps =
         await devices.isMain()
         ? PayIssuePlanner.steps(
           now: now, window: window, batched: batched, pending: pending,
           renewal: try await store.hasEverHeldBatch(), jitter: jitter
         ).filter {
-          $0.epoch == current
-            || notBefore.waitMillis(key: Self.unpaidKey($0.epoch), delayMillis: 0, now: now) == 0
+          // More than a day away is a clock that was set back
+          let usedUp = notBefore.waitMillis(
+            key: Self.usedUpKey($0.epoch), delayMillis: 0, now: now)
+          return !(1...Self.day).contains(usedUp)
+            && ($0.epoch == current
+              || notBefore.waitMillis(key: Self.unpaidKey($0.epoch), delayMillis: 0, now: now) == 0)
         }
         : []
       for step in steps {
@@ -408,7 +428,9 @@ public final class PayEngine: Sendable {
           notBefore.hold(
             key: step.epoch.id,
             untilMillis: nowMillis() + PayIssuePlanner.notYetDelay(jitter: jitter))
-        case .later, .retry, .alreadyIssued, .noCredential, nil: continue
+        case .alreadyIssued:
+          notBefore.hold(key: Self.usedUpKey(step.epoch), untilMillis: nowMillis() + Self.day)
+        case .later, .retry, .noCredential, nil: continue
         }
       }
       if !immediate {
@@ -433,8 +455,11 @@ public final class PayEngine: Sendable {
       guard await devices.isMain(), !(1...Self.day).contains(held) else { return false }
       switch try await issue(epoch: epoch, lapsed: true) {
       case .issued: catchUp()
+      // Paid, though this month's batches are used up
+      case .alreadyIssued:
+        notBefore.hold(key: Self.usedUpKey(epoch), untilMillis: now + Self.day)
       case .noCredential, nil: return false
-      case .lapsed, .later, .notYet, .alreadyIssued, .retry:
+      case .lapsed, .later, .notYet, .retry:
         notBefore.hold(key: Self.lapseAskedKey, untilMillis: now + Self.day)
         return false
       }
@@ -598,4 +623,6 @@ public final class PayEngine: Sendable {
   private static let lapseAskedKey = "lapse-asked"
 
   private static func unpaidKey(_ epoch: PayEpoch) -> String { "unpaid-" + epoch.id }
+
+  private static func usedUpKey(_ epoch: PayEpoch) -> String { "used-up-" + epoch.id }
 }

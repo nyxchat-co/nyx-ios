@@ -44,8 +44,8 @@ struct RetireDeviceUseCaseTests {
 
   private struct Notice: ErasedNoticeStore {
     let timeline: Timeline
-    func mark() { timeline.record("notice") }
-    func consume() -> Bool { false }
+    func mark(_ notice: ErasedNotice) { timeline.record("notice") }
+    func consume() -> ErasedNotice? { nil }
   }
 
   private struct Routing: ErasedPhoneRouting {

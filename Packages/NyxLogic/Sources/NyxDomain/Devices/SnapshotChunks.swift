@@ -45,7 +45,8 @@ public struct SnapshotAssembler: Sendable {
   }
 
   public mutating func take(_ chunk: SnapshotChunk) -> SnapshotStep {
-    if chunk.seq == 0 {
+    // The first chunk of the same snapshot again is a repeat, and drops nothing
+    if chunk.seq == 0 && chunk.id != id {
       reset()
       id = chunk.id
     } else if chunk.id != id || chunk.seq != next {

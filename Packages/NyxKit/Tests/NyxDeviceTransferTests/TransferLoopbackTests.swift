@@ -70,6 +70,27 @@ struct TransferLoopbackTests {
     server.cancel()
   }
 
+  @Test(
+    "a dial nobody started goes only to an address on a network of this phone",
+    arguments: [true, false])
+  func dialStaysOnItsNetworks(onNetwork: Bool) async throws {
+    let server = rig.server(skipSas: true)
+    let network = LocalNetwork(
+      address: onNetwork ? loopback : TransferAddress(192, 168, 1, 20),
+      netmask: TransferAddress(255, 0, 0, 0))
+    let client = rig.client(skipSas: true, networks: { [network] })
+    let qr = try await server.open()
+
+    if onNetwork {
+      try await client.connect(qr: qr)
+      #expect(isPaired(client.state))
+    } else {
+      #expect(await failure { try await client.connect(qr: qr) } == .unreachable)
+    }
+    client.cancel()
+    server.cancel()
+  }
+
   @Test("should not count the archive as imported when no acknowledgement arrives")
   func noAckMeansNotImported() async throws {
     let server = rig.server()

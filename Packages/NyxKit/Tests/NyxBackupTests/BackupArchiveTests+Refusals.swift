@@ -69,6 +69,66 @@ extension BackupArchiveTests {
     #expect(target.onboarding.pin == "pin-record")
   }
 
+  @Test(
+    "a link is restored with no PIN beside it, and leaves the generation of a mailbox as it was")
+  func linkAfterARestartNeedsNoPin() async throws {
+    // The mailbox of the link pair, which this device made for itself
+    try await target.put(
+      "mailboxes", ["did": "did:peer:mailbox", "wake_key": .blob([1]), "state": "LIVE", "gen": 3])
+    let snapshot = try await linkSnapshot()
+    target.onboarding.pin = nil
+
+    _ = try await target.importer().restore(
+      input: MemorySource(snapshot), source: BackupKit.key(), link: true, cancel: CancelFlag(),
+      progress: { _ in })
+
+    #expect(try await target.dump("mailboxes").map { $0["gen"] } == [.integer(3)])
+  }
+
+  @Test("what a broken off link left goes before the next one, and the link pair stays")
+  func interruptedLinkKeepsThePair() async throws {
+    try await target.put(
+      "own_devices",
+      [
+        "id": "main", "name": "Phone", "platform": "ios", "main": true, "link_our_did": "o",
+        "link_peer_did": "p",
+      ])
+    try await target.put(
+      "contacts", ["id": "half", "display_name": "Half", "did": "did:peer:half"])
+    try target.marker.set()
+
+    _ = try await target.importer().restore(
+      input: MemorySource(try await linkSnapshot()), source: BackupKit.key(), link: true,
+      cancel: CancelFlag(), progress: { _ in })
+
+    #expect(try await target.count("own_devices") == 1)
+    #expect(try await target.dump("contacts").map { $0["id"] } == [.text("contact-bob")])
+  }
+
+  @Test("a restore that a launch finds cut off takes the link pair with the rest")
+  func interruptedRestoreAtLaunchTakesEverything() async throws {
+    try await target.put(
+      "own_devices",
+      [
+        "id": "main", "name": "Phone", "platform": "ios", "main": true, "link_our_did": "o",
+        "link_peer_did": "p",
+      ])
+    try target.marker.set()
+
+    try await target.importer().recoverInterruptedRestore()
+
+    #expect(try await target.count("own_devices") == 0)
+  }
+
+  private func linkSnapshot() async throws -> [UInt8] {
+    try await Seed.populate(source, whistle: false)
+    let snapshot = MemorySink()
+    _ = try await source.exporter().export(
+      output: snapshot, source: BackupKit.key(), includeMedia: false, link: true,
+      cancel: CancelFlag(), progress: { _ in })
+    return snapshot.bytes
+  }
+
   @Test("should fail a flipped byte in the middle of the stream")
   func flippedByteInTheMiddle() async throws {
     try await Seed.populate(source, whistle: false)

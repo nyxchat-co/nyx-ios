@@ -100,7 +100,8 @@ public final class AppShell {
     let authentication = container.authenticationStateManager
     navigationViewModel = NavigationViewModel(
       getStartDestination: GetStartDestinationUseCase(
-        userRepository: container.userRepository, pinProtector: container.keyVault),
+        userRepository: container.userRepository, pinProtector: container.keyVault,
+        joinMarker: container.joinMarker),
       protectedData: container.platform.protectedData,
       setSetupCompletedState: { authentication.setSetupCompletedState($0) })
     globalModalManager = GlobalModalManager(

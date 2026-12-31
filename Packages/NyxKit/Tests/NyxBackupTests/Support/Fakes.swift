@@ -478,6 +478,10 @@ final class DirectoryFileStore: BackupFileStore {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     return directory.appending(path: localFile, directoryHint: .notDirectory)
   }
+
+  func hold(_ localFile: String) {}
+
+  func release(_ localFile: String) {}
 }
 
 // MARK: - Streams

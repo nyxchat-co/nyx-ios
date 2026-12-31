@@ -178,7 +178,8 @@ extension MessageStore {
   /// under one `limit`: what a peer that lost its sessions may have missed. The two halves have
   /// their own bounds because a row not yet delivered is owed whatever its age (within `after`),
   /// while a delivered one is owed only past what the peer says it holds. A deleted message and a
-  /// view-once message whose item was consumed have nothing left to send and are not among them.
+  /// view-once message whose item was consumed have nothing left to send and are not among them,
+  /// and neither is one another device of the account sent: that device repeats it.
   public func getRecipientRowsSince(
     recipientDid: String, statuses: [String], after: Int64, leftAfter: Int64,
     heldStatuses: [String], heldAfter: Int64, limit: Int
@@ -190,7 +191,7 @@ extension MessageStore {
         db,
         sql: """
           SELECT r.* FROM message_recipients r JOIN messages m ON m.id = r.message_id \
-          WHERE r.recipient_did = :recipientDid \
+          WHERE r.recipient_did = :recipientDid AND m.from_sync = 0 \
           AND ((r.status IN (\(list.placeholders)) AND m.timestamp > :after \
           AND COALESCE(r.sent_at, m.timestamp) > :leftAfter) \
           OR (r.status IN (\(held.placeholders)) \

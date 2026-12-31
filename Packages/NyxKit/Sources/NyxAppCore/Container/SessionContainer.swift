@@ -864,7 +864,9 @@ public final class SessionContainer: Sendable {
     }
   }
   var flushControlOutboxUseCase: FlushControlOutboxUseCase {
-    single { FlushControlOutboxUseCase(repository: controlOutboxRepository, unlinks: owedUnlinks) }
+    single {
+      FlushControlOutboxUseCase(repository: controlOutboxRepository, unlinks: linkPairUpkeep)
+    }
   }
   var owePeerProfileUseCase: OwePeerProfileUseCase {
     single {
@@ -1081,6 +1083,7 @@ public final class SessionContainer: Sendable {
         lists: ownDeviceLists,
         devicesPending: { [unowned self] in (try? await deviceMinter.pending()) ?? 0 },
         mintDevice: { [unowned self] in _ = try? await deviceMinter.mintAll(limit: 1) },
+        mintDevices: { [unowned self] in (try? await deviceMinter.mintAll()) ?? 0 },
         isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
         backupOutdated: { [unowned self] in app.markBackupOutdated() },
         groupMemberStore: groupMemberStore, messageStore: messageStore,

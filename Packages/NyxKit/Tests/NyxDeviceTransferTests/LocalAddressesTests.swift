@@ -98,6 +98,40 @@ struct LocalAddressesTests {
     #expect(await source() == [wifi])
   }
 
+  @Test(
+    "a network holds the addresses its mask shares, and none at all when the mask is no home one",
+    arguments: [
+      ([255, 255, 255, 0], [192, 168, 1, 99], true),
+      ([255, 255, 255, 0], [192, 168, 2, 99], false),
+      ([255, 255, 240, 0], [192, 168, 15, 99], true),
+      ([255, 0, 0, 0], [192, 9, 9, 9], true),
+      ([255, 255, 255, 252], [192, 168, 1, 21], true),
+      ([254, 0, 0, 0], [193, 1, 1, 1], false),
+      ([255, 255, 255, 255], [192, 168, 1, 20], false),
+      ([0, 0, 0, 0], [8, 8, 8, 8], false),
+    ] as [([UInt8], [UInt8], Bool)])
+  func neighbours(mask: [UInt8], other: [UInt8], held: Bool) {
+    let network = LocalNetwork(address: wifi, netmask: TransferAddress(octets: mask))
+
+    #expect(network.holds(TransferAddress(octets: other)) == held)
+  }
+
+  @Test("a tunnel, a mobile network and an unread path give no neighbours")
+  func networksOfThePath() async {
+    var tunnel = interface("en7", TransferAddress(10, 8, 0, 2))
+    tunnel.netmask = TransferAddress(255, 255, 255, 0)
+    var home = interface("en0", wifi)
+    home.netmask = TransferAddress(255, 255, 255, 0)
+    let interfaces = [home, tunnel, interface("en1", TransferAddress(192, 168, 7, 7))]
+
+    let read = LocalAddresses.networks(
+      transports: FixedPath(names: ["en7"]), interfaces: { interfaces })
+    let unread = LocalAddresses.networks(transports: UnreadablePath(), interfaces: { interfaces })
+
+    #expect(await read() == [LocalNetwork(address: wifi, netmask: home.netmask ?? wifi)])
+    #expect(await unread().isEmpty)
+  }
+
   @Test("should read the system's interfaces, none of them loopback once filtered")
   func systemInterfaces() {
     let all = LocalAddresses.ipv4(LocalAddresses.systemInterfaces(), excluding: [])

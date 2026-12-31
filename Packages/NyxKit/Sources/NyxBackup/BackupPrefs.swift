@@ -91,11 +91,15 @@ struct UserBackupPrefsStore: BackupPrefsStore {
   private let themeMode: ThemeModeStore
   /// The level is applied through the app's route store, which the network follows.
   private let level: any PrivacyLevelHolder
+  /// Every raise of a chosen level goes through it (`SetPrivacyLevelUseCase.raising`).
+  private let raisingLevel: @Sendable (@Sendable () -> Void) async -> Void
 
   init(
     preferences: SecurePreferences, account: AccountStore, themeMode: ThemeModeStore,
-    level: any PrivacyLevelHolder
+    level: any PrivacyLevelHolder,
+    raisingLevel: @escaping @Sendable (@Sendable () -> Void) async -> Void
   ) {
+    self.raisingLevel = raisingLevel
     self.preferences = preferences
     self.account = account
     self.themeMode = themeMode
@@ -158,7 +162,7 @@ struct UserBackupPrefsStore: BackupPrefsStore {
         if !level.isLevelChosen {
           level.chooseInitialLevel(archived)
         } else if archived > level.privacyLevel {
-          level.setLevel(archived)
+          await raisingLevel { [level] in level.setLevel(archived) }
         }
       } else {
         try preferences.saveString(key, value)

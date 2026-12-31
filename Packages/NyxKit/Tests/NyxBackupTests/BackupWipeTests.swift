@@ -34,6 +34,10 @@ final class BackupWipeTests {
       onLookup()
       return try base.fileFor(localFile)
     }
+
+    func hold(_ localFile: String) { base.hold(localFile) }
+
+    func release(_ localFile: String) { base.release(localFile) }
   }
 
   @Test("the export zeroes the navia values once the records are written, before the media")
