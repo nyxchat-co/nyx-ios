@@ -35,7 +35,8 @@ extension AppShell {
           classifyPicked: ClassifyPickedAttachmentsUseCase(
             pickedSources: app.pickedSourceInspector),
           sendAttachments: sendAttachments(session),
-          pendingShare: app.pendingShareStore),
+          pendingShare: app.pendingShareStore,
+          spread: session.spreadChats),
         selection: selection(session),
         pendingShare: app.pendingShareStore,
         notifier: notifier,
