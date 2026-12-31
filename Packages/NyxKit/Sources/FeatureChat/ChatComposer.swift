@@ -243,9 +243,15 @@ struct ChatComposer: View {
         }
       }
 
+      // The "+" sits in the middle of a button wider than its glyph: this much before it and
+      // after it puts the glyph as far from the text as from the edge of the field
+      let attachMargin =
+        NyxDimensions.composerAttachInset
+        - (NyxDimensions.minTouchTarget - NyxDimensions.iconSizeMedium) / 2
+
       // Bottom, so the send slot stays level with the last line when the field grows
       HStack(alignment: .bottom, spacing: .ui(10)) {
-        HStack(spacing: .ui(10)) {
+        HStack(spacing: showsAttach && !isRecording ? attachMargin : .ui(10)) {
           if isRecording, let elapsedMs = state.voiceRecordingMs {
             VoiceRecordingIndicator(
               elapsedMs: elapsedMs, slideProgress: voiceSlide, locked: voiceLocked
@@ -291,11 +297,7 @@ struct ChatComposer: View {
         .opacity(holdHintShown ? 0 : 1)
         .animation(holdHintAnimation, value: holdHintShown)
         .padding(
-          .leading,
-          showsAttach && !isRecording
-            ? NyxDimensions.composerAttachInset
-              - (NyxDimensions.minTouchTarget - NyxDimensions.iconSizeMedium) / 2
-            : NyxDimensions.paddingMedium
+          .leading, showsAttach && !isRecording ? attachMargin : NyxDimensions.paddingMedium
         )
         .padding(.trailing, .ui(14))
         .frame(minHeight: NyxDimensions.composerControlSize)
