@@ -59,8 +59,9 @@ public protocol SyncFramesRepository: Sendable {
   func applySync(messageJson: String) async throws
 
   /// Looks at the peer message `messageJson` for a stale device list (`dl`), and relays it to the
-  /// devices of ours the sender missed. Only the main device does.
-  func checkStaleList(messageJson: String) async throws
+  /// devices of ours the sender missed. Only the main device does. `newCall` says that the message
+  /// started a group call not known here, which is when the sender's list may not wait.
+  func checkStaleList(messageJson: String, newCall: Bool) async throws
 }
 
 /// Hands the `navia/1.0/sync` frames to `SyncFramesRepository`, the `link`, `link-accept` and `link-refused` frames
@@ -98,8 +99,14 @@ public final class IncomingSyncHandler: Sendable {
       else { return }
       try await links?.take(type: type, from: from, to: to, body: json.opt("body"))
       await heard()
-    } else {
-      try await repository.checkStaleList(messageJson: message)
+    } else if !type.isSameText(as: DIDCommType.gcallStart.rawValue) {
+      // A call start waits for `callStart`, which knows whether its call is new
+      try await repository.checkStaleList(messageJson: message, newCall: false)
     }
+  }
+
+  /// The stale-list check of a `gcall-start` that was applied; `newCall` when it recorded a call.
+  public func callStart(_ message: String, newCall: Bool) async throws {
+    try await repository.checkStaleList(messageJson: message, newCall: newCall)
   }
 }

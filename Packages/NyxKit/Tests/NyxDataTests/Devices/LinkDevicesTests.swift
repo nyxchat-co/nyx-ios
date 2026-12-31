@@ -244,8 +244,10 @@ struct LinkDevicesTests {
     #expect(try await store.owedUnlinks().map(\.id) == ["second"])
   }
 
-  @Test("a peer with no spare to hand over gets the list at once, and a removed device's list too")
-  func noSpareReleasesTheList() async throws {
+  @Test(
+    "a peer gets the list of a new device at once, with a spare handed over or none, and a removed device's list too",
+    arguments: [false, true])
+  func listReleasedAtOnce(hasSpare: Bool) async throws {
     let root = "did:peer:2.EzRoot"
     let peer = "did:peer:2.EzAna"
     try await storage.insert(
@@ -262,7 +264,14 @@ struct LinkDevicesTests {
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
-      spares: { _, _ in nil }, usedLocally: { _ in false },
+      spares: { root, peer in
+        hasSpare
+          ? SpareHandOver(
+            root: root, peer: peer, ik: Data(repeating: 3, count: 32),
+            spare: SpareBundle(
+              otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0))
+          : nil
+      }, usedLocally: { _ in false },
       release: { _, recipient in released.withLock { $0.append(recipient) } })
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)

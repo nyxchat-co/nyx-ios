@@ -142,6 +142,20 @@ struct ControlOutboxQuietTests {
     #expect(rows.first?.payload == DevicesBody(list: Data([9]), bundles: []).encoded().serialized())
   }
 
+  @Test("a list owed for a stale tag does not take the place of the row already queued")
+  func queuedListStays() async throws {
+    try await direct("d1", peer: Self.ana)
+    try await repository.oweDevicesUnlessQueued(
+      conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    try await repository.oweDevicesUnlessQueued(
+      conversationId: "d1", recipient: Self.ana,
+      body: DevicesBody(list: Data([9]), bundles: []))
+
+    let rows = try await MessageControlOutboxStore(database: db.database).getAll()
+
+    #expect(rows.map(\.payload) == [devicesBody.encoded().serialized()])
+  }
+
   @Test("a device list queued for a device of the peer is sent to that device DID")
   func listGoesToTheDevice() async throws {
     let device = "did:peer:2.EzAnaPhone"

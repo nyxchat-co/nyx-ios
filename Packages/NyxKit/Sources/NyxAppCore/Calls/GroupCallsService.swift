@@ -222,7 +222,6 @@ struct GroupCallsService: GroupCallsFacade {
   /// call while one is on, whichever entry asked.
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     let request = requests.next()
-    guard await worksHere() else { return .failed(.mainDeviceOnly) }
     // Before the look for an open call: somebody may start one while the question is open
     if await manager.engagedCall(groupId: groupId) == nil, await !microphone() {
       return .microphoneRefused
@@ -231,6 +230,8 @@ struct GroupCallsService: GroupCallsFacade {
       if await manager.isIn(callId: open) { return .started(callId: open) }
       return await enter(open, warned: warned, from: .callButton(video: video), request: request)
     }
+    // Only the main device starts one; a linked one has joined what was on
+    guard await worksHere() else { return .failed(.mainDeviceOnly) }
     // A refused camera starts the call with audio only
     var camera = false
     if video { camera = await CallCameraAccess.granted() }

@@ -192,7 +192,8 @@ final class RatchetPeer: Sendable {
   /// With `verifier`, the device is one of an account with device lists: its service takes them in.
   init(
     did: String, clock: ManualClock, storage: TestDatabase? = nil, seed: UInt8 = 7,
-    verifier: FakeDeviceVerifier? = nil
+    verifier: FakeDeviceVerifier? = nil,
+    holdSleep: @escaping @Sendable (Duration) async -> Void = { _ in }
   ) throws {
     self.did = did
     self.clock = clock
@@ -213,7 +214,7 @@ final class RatchetPeer: Sendable {
       store: storage.ratchet, journal: journal,
       transaction: GRDBTransactionRunner(database: storage.database), cryptoProvider: provider,
       directory: directory, deviceStore: verifier == nil ? nil : storage.deviceStore,
-      deviceIntake: intake, initSender: { initSender }, clock: clock)
+      deviceIntake: intake, initSender: { initSender }, clock: clock, holdSleep: holdSleep)
   }
 
   /// The same device after a process death: new objects over the same database.

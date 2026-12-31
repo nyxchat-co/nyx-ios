@@ -123,4 +123,52 @@ struct GroupRingKeyRepositoryTests {
 
     #expect(pass.nextExpiry == Self.now + 1_000)
   }
+
+  @Test("a session made in the room owes the seat our ring key again")
+  func heldSessionOwesTheRingKey() async throws {
+    let me = "did:peer:2.EzMe"
+    let outboxStore = MessageControlOutboxStore(database: db.database)
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages, outboxStore: outboxStore,
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox, transaction: GRDBTransactionRunner(database: db.database),
+      wire: ScriptedControlWire(), removePacked: { _ in },
+      clock: ManualClock(wallMillis: Self.now), log: RecordingLogSink().log(.chat))
+    outbox.setGroupRingKeys(keys)
+    let (ready, sessions) = AsyncStream.makeStream(of: SessionReady.self)
+    let repository = GroupRingKeyRepository(
+      store: keys, groupMembers: db.groupMembers, mailboxes: MailboxStore(database: db.database),
+      devices: nil, outbox: { outbox }, sessionsReady: { ready }, readvertise: { _ in },
+      clock: ManualClock(wallMillis: Self.now))
+    try await db.insert(
+      conversationRecord(
+        id: "g2", type: .group, name: "Work",
+        participants: [
+          participant(me, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.ana, "Ana", isCurrentUser: false),
+        ]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: me, displayName: "Me", isSelf: true, addedAt: 1))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: Self.ana, displayName: "Ana", addedAt: 1))
+    func owed() async throws -> Int64? {
+      try await keys.rows(groupId: "g2").first { $0.did == Self.ana }?.sentN
+    }
+    func waitUntilSent() async throws {
+      let deadline = ContinuousClock.now + .seconds(10)
+      while try await owed() == nil, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      #expect(try await owed() != nil)
+    }
+    repository.start()
+    try await waitUntilSent()
+    // As the write that made the session did
+    #expect(try await keys.clearSent(did: Self.ana))
+
+    sessions.yield(SessionReady(ourDid: me, peerDid: Self.ana, wasHeld: true))
+
+    try await waitUntilSent()
+    sessions.finish()
+  }
 }

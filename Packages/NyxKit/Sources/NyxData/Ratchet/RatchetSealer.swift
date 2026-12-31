@@ -50,8 +50,10 @@ public struct RatchetSealer: RatchetPacking {
       dl: try await devices().listTag(forPeer: to))
     let ct: Data
     do {
-      ct = try await ratchet.encrypt(ourDid: from, peerDid: to, plaintext: plaintext)
+      ct = try await ratchet.encryptUnlessHeld(ourDid: from, peerDid: to, plaintext: plaintext)
     } catch let error as RatchetNoSessionError {
+      // A held pair has its session: no spare is spent and no `init` asked for
+      if ratchet.isHeld(ourDid: from, peerDid: to) { throw error }
       // A device that parked a spare is reached from it, so no `init` has to leave for it
       guard try await startFromSpare(ratchet, from: from, to: to) else {
         if try await mayAskForSession(from: from, to: to) {
@@ -59,7 +61,7 @@ public struct RatchetSealer: RatchetPacking {
         }
         throw error
       }
-      ct = try await ratchet.encrypt(ourDid: from, peerDid: to, plaintext: plaintext)
+      ct = try await ratchet.encryptUnlessHeld(ourDid: from, peerDid: to, plaintext: plaintext)
     }
     return RatchetOutbound(
       id: newID(), type: RatchetWire.typeMsg,
@@ -97,7 +99,10 @@ public struct RatchetSealer: RatchetPacking {
   }
 
   public func awaits(from: String, to: String) async throws -> Bool {
-    try await !service().hasSession(ourDid: devices().ourDeviceDid(from), peerDid: to)
+    let ratchet = service()
+    let ours = try await devices().ourDeviceDid(from)
+    if ratchet.isHeld(ourDid: ours, peerDid: to) { return true }
+    return try await !ratchet.hasSession(ourDid: ours, peerDid: to)
   }
 
   public func forget(did: String) async throws {

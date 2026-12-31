@@ -28,6 +28,9 @@ import Foundation
 ///   along: the `need` proves us to it, and a 1.0 joiner asks the unproven twice at most.
 /// - After a reconnection our key and a `need` go to every proven pid, and a `need` to every other,
 ///   whose blind sends are counted anew.
+/// - A seat of our own account gets cover packets only, one as it appears and one after a join
+///   batch, as many as another participant gets messages. It counts as having held our key, so its
+///   leave rotates it: the media node sees one pair like every other.
 struct GroupCallKeyPlan: Sendable {
   static let ringSize = 16
   /// The sender cryptor stays at this key index; a rotation replaces the key in place.
@@ -48,6 +51,8 @@ struct GroupCallKeyPlan: Sendable {
     /// Joined while we were in the room.
     case peerJoined(String, member: String, now: Int64)
     case peerLeft(String, now: Int64)
+    /// A seat of our own account, new in the room or now known as one.
+    case own(String, now: Int64)
     /// A message of the pid opened in the ratchet session of its member.
     case proved(String, member: String, now: Int64)
     case keyReceived(from: String)
@@ -93,6 +98,8 @@ struct GroupCallKeyPlan: Sendable {
     var holdsKey = false
     /// A joiner that is owed the ratchet step of a welcome.
     var awaitsWelcome = false
+    /// When the second cover to a seat of our own goes.
+    var coverDue: Int64?
   }
 
   var activeIndex: Int { Self.keyIndex }
@@ -118,6 +125,7 @@ struct GroupCallKeyPlan: Sendable {
     if let joinDue { due.append(joinDue) }
     if let leaveDue { due.append(leaveDue) }
     if let pendingActivation { due.append(pendingActivation) }
+    due += peers.values.compactMap(\.coverDue)
     for peer in peers.values where !peer.hasKey {
       due.append((peer.lastNeed.map { $0 + Self.needRepeatMs }) ?? (peer.since + Self.missingKeyMs))
     }
@@ -160,6 +168,14 @@ struct GroupCallKeyPlan: Sendable {
         leaveLast = now
       }
       return [.dropKeys(of: pid)]
+    case .own(let pid, let now):
+      var peer = peers[pid] ?? Peer(since: now)
+      // Nothing is ever asked of it: its key would open nothing here
+      peer.hasKey = true
+      peer.holdsKey = true
+      peer.coverDue = now + Self.joinBatchMs
+      peers[pid] = peer
+      return [.cover(to: [pid])]
     case .proved(let pid, let member, let now):
       guard var peer = peers[pid] else {
         parked[pid] = (member, parked[pid]?.hasKey ?? false)
@@ -292,6 +308,10 @@ struct GroupCallKeyPlan: Sendable {
           effects.append(.ratchetAndSend(to: recipients, index: Self.keyIndex))
         }
       }
+    }
+    for pid in peers.keys.sorted() where peers[pid]?.coverDue.map({ now >= $0 }) == true {
+      peers[pid]?.coverDue = nil
+      effects.append(.cover(to: [pid]))
     }
     for pid in peers.keys.sorted() {
       guard var peer = peers[pid], !peer.hasKey else { continue }

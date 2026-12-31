@@ -225,10 +225,52 @@ struct LinkedDeviceStartTests {
     #expect(try await fixture.queued.isEmpty)
     #expect(fixture.owed.withLock { $0 }.isEmpty)
   }
+
+  struct Start: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var dl: String? = "stale"
+    var newCalls = [true]
+    var isAlone = false
+    var asLinked = false
+    let relayed: Int
+    let owed: Int
+    let released: Int
+  }
+
+  static let starts: [Start] = [
+    Start(testDescription: "a new call", relayed: 1, owed: 1, released: 1),
+    Start(testDescription: "no other device left", isAlone: true, relayed: 0, owed: 1, released: 1),
+    Start(
+      testDescription: "a call known already", newCalls: [false], relayed: 1, owed: 1,
+      released: 0),
+    Start(
+      testDescription: "two calls on one stale list", newCalls: [true, true], relayed: 2,
+      owed: 2, released: 1),
+    Start(testDescription: "the current list", dl: "tag1", relayed: 0, owed: 0, released: 0),
+    Start(testDescription: "on a linked device", asLinked: true, relayed: 0, owed: 0, released: 0),
+  ]
+
+  @Test(
+    "a call start with a stale list reaches our devices, and the list goes back at once",
+    arguments: starts)
+  func staleCallStart(row: Start) async throws {
+    let fixture = try await RelayFixture(isAlone: row.isAlone)
+
+    for newCall in row.newCalls {
+      try await fixture.check(
+        dl: row.dl, type: DIDCommType.gcallStart.rawValue, asLinked: row.asLinked,
+        newCall: newCall)
+    }
+
+    let rows = row.isAlone ? [] : try await fixture.queued
+    #expect(rows.count == row.relayed)
+    #expect(fixture.owed.withLock { $0.count } == row.owed)
+    #expect(fixture.released.withLock { $0.count } == row.released)
+  }
 }
 
-/// The main device of an account with one linked device, a chat with a peer, and the list of our
-/// root at tag `tag1`.
+/// The main device of an account with one linked device, unless it is made alone, a chat with a
+/// peer, and the list of our root at tag `tag1`.
 private struct RelayFixture {
   static let ours = "did:peer:2.EzOurs"
   static let peer = "did:peer:2.EzPeer"
@@ -237,8 +279,9 @@ private struct RelayFixture {
   let store: SyncStore
   let relay: StaleListRelay
   let owed = OSAllocatedUnfairLock(initialState: [String]())
+  let released = OSAllocatedUnfairLock(initialState: [String]())
 
-  init() async throws {
+  init(isAlone: Bool = false) async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
     let clock = ManualClock(wallMillis: 10_000)
@@ -246,11 +289,15 @@ private struct RelayFixture {
       store: store, devices: db.deviceStore, conversations: db.conversations,
       contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
     let owed = owed
+    let released = released
     relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox,
       oweList: { conversation, recipient, list in
         owed.withLock { $0.append("\(conversation) \(recipient) \(list.list.count)") }
+      },
+      release: { conversation, recipient in
+        released.withLock { $0.append("\(conversation) \(recipient)") }
       }, clock: clock)
     try await db.insert(
       conversationRecord(
@@ -263,6 +310,7 @@ private struct RelayFixture {
       DeviceListRecord(
         rootDid: Self.ours, own: true, version: 1, tag: "tag1", blob: Data([1, 2])),
       devices: [], now: 1)
+    if isAlone { return }
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "l-ours",
@@ -277,7 +325,7 @@ private struct RelayFixture {
   /// with `asLinked`, on a device that is linked (the account's main device is another one).
   func check(
     dl: String?, type: String, asLinked: Bool = false, innerCreated: Int64? = nil,
-    via: String? = nil
+    via: String? = nil, newCall: Bool = false
   ) async throws {
     if asLinked {
       try await db.deviceStore.putOwnDevice(
@@ -288,6 +336,6 @@ private struct RelayFixture {
     let document = InboundMessageJson.build(
       id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi", receivedAt: 900,
       channel: InboundChannel.ratchet, via: via, dl: dl, innerCreated: innerCreated)
-    try await relay.check(messageJson: InboundMessageJson.render(document))
+    try await relay.check(messageJson: InboundMessageJson.render(document), newCall: newCall)
   }
 }

@@ -123,6 +123,21 @@ struct GroupCallRequestTests {
   }
 
   @Test(
+    "a linked device's call button joins the call that is on, and starts none",
+    arguments: [true, false])
+  func linkedCallButton(isOn: Bool) async throws {
+    let calls = isOn ? [GroupCallStripTests.call("c")] : []
+    let service = GroupCallsService(
+      manager: try Self.manager(answering: #"{"n":1}"#, calls: calls, linked: true),
+      store: { StubGroupCalls(calls: calls) }, offered: { true }, nowMs: { 60_000 })
+
+    let entry = await service.start(groupId: "g", video: false, warned: false)
+
+    // The store of this manager has no row to join, so a join that reaches it ends as gone
+    #expect(entry == .failed(isOn ? .gone : .mainDeviceOnly))
+  }
+
+  @Test(
     "the strip of an empty room goes although the circuit it began with gives no answer",
     .timeLimit(.minutes(1)))
   func stripOnADeadCircuit() async throws {
@@ -142,17 +157,18 @@ struct GroupCallRequestTests {
 
   /// A manager that is only asked to peek, and is answered `body`, or not at all. The first
   /// `deadCircuits` circuits answer nothing.
-  private static func manager(answering body: String?, deadCircuits: Int = 0) throws
-    -> GroupCallManager
-  {
+  private static func manager(
+    answering body: String?, deadCircuits: Int = 0, calls: [GroupCall] = [], linked: Bool = false
+  ) throws -> GroupCallManager {
     let route = FixedRoute(body: body, deadCircuits: deadCircuits)
     return GroupCallManager(
       gate: GroupCallGate(
         client: try ContainerHarness().container.mediatorControlClient, clearnet: route,
         onion: route),
-      store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
+      store: StubGroupCalls(calls: calls), outbox: NoOutbox(), context: { _ in nil },
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
-      makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
+      makeChannel: { _ in NoChannel() }, system: NoSystem(), seats: RootSeats(),
+      isOnMailbox: { _ in false }, keepPairsHeld: {}, releasePairs: {}, isLinked: { linked },
       leavesTor: { true }, isLocked: { false })
   }
 }
@@ -187,8 +203,20 @@ struct NoOutbox: GroupCallOutbox {
 }
 
 private struct NoChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { nil }
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { nil }
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? { nil }
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? { nil }
+}
+
+/// Every member sits under its root, as on an account of one device.
+struct RootSeats: GroupCallSeats {
+  func ours(root: String) async -> String? { root }
+  func of(roots: [String]) async -> [String: String] {
+    Dictionary(uniqueKeysWithValues: roots.map { ($0, $0) })
+  }
+  func siblings(root: String, ours: String) async -> Set<String> { [] }
+  func changes(ours: String) -> AsyncStream<[String: Data]> { AsyncStream { $0.finish() } }
 }
 
 struct NoSystem: GroupCallSystem {

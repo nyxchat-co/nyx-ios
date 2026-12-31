@@ -120,7 +120,8 @@ struct GroupCallStripRunTests {
         rooms.withLock { $0.append(room) }
         return room
       },
-      makeChannel: { _ in OpenChannel() }, system: NoSystem(), isLinked: { false },
+      makeChannel: { _ in OpenChannel() }, system: NoSystem(), seats: RootSeats(),
+      isOnMailbox: { _ in false }, keepPairsHeld: {}, releasePairs: {}, isLinked: { false },
       leavesTor: { true }, isLocked: { false }, nowMs: nowMs)
   }
 }
@@ -164,8 +165,12 @@ private struct AckingControl: WhistleControl {
 }
 
 private struct OpenChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { plaintext }
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { ciphertext }
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? { plaintext }
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? {
+    accept(ciphertext) ? ciphertext : nil
+  }
 }
 
 private final class RowStore: GroupCallStore {

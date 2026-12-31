@@ -12,6 +12,18 @@ public enum DeviceListOutcome: Sendable, Hashable {
   case refused
 }
 
+/// What the seats of a group call are read from.
+public struct DeviceSeatFacts: Sendable, Equatable, CustomStringConvertible {
+  /// Every device row and list, as one line each.
+  public let devices: [String]
+  /// The identity keys pinned for our DID, by peer DID.
+  public let peerKeys: [String: Data]
+
+  public var description: String {
+    "DeviceSeatFacts(devices: \(devices.count), peers: \(peerKeys.count))"
+  }
+}
+
 /// The device tables (`device_lists`, `devices`, `spares_in`, `spares_out`, `own_devices`): what a
 /// device knows of the devices of each root, its own account's included.
 public struct DeviceStore: Sendable {
@@ -148,6 +160,29 @@ public struct DeviceStore: Sendable {
   }
 
   // MARK: - Devices
+
+  /// `DeviceSeatFacts` of our DID `ourDid`, the current ones first, then after any of them changed.
+  public func observeSeats(ourDid: String) -> AsyncThrowingStream<DeviceSeatFacts, any Error> {
+    database.observe { db in
+      let devices = try String.fetchAll(
+        db,
+        sql: """
+          SELECT root_did || ' ' || device_did || ' ' || IFNULL(retired_at, '') FROM devices \
+          UNION ALL SELECT root_did || ' ' || version FROM device_lists ORDER BY 1
+          """)
+      let peers = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT peer_did, peer_ik FROM ratchet_peers WHERE our_did = ? AND peer_ik IS NOT NULL
+          """,
+        arguments: [ourDid])
+      return DeviceSeatFacts(
+        devices: devices,
+        peerKeys: Dictionary(
+          peers.map { ($0["peer_did"] as String, $0["peer_ik"] as Data) },
+          uniquingKeysWith: { first, _ in first }))
+    }
+  }
 
   /// The devices the root's list names and has not retired, oldest first.
   public func devices(root: String) async throws -> [DeviceRecord] {

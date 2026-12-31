@@ -173,12 +173,14 @@ public enum GroupCallKeyWire {
 
 /// A message between participants through the SFU's data channel, inside the ratchet ciphertext
 /// (`docs/protocols/group-calls.md`, "Inside the room"): our key for the receiver, or a request for
-/// its key. `call` and `pid` bind it to this call and this join of the sender.
+/// its key. `call` and `pid` bind it to this call and this join of the sender. A sender that sits
+/// under a device DID names its account's root DID in the group as well, as `root`.
 public enum GroupCallDataMessage: Sendable, Equatable {
   case key(call: String, pid: String, index: Int, key: Data)
   case need(call: String, pid: String)
 
-  public func encoded() -> Data {
+  /// - Parameter root: the sender's root, where it is not the DID its seat goes by.
+  public func encoded(root: String? = nil) -> Data {
     var json = JSONObject()
     switch self {
     case .key(let call, let pid, let index, let key):
@@ -192,7 +194,19 @@ public enum GroupCallDataMessage: Sendable, Equatable {
       json.put("call", call)
       json.put("pid", pid)
     }
+    if let root { json.put("root", root) }
     return Data((json.serialized() ?? "{}").utf8)
+  }
+
+  /// Whether `data` is a message object of the call `call` from the pseudonym `pid`, whatever it
+  /// asks, and names `root` as its sender's root when one is required.
+  public static func isMessage(_ data: Data, call: String, pid: String, root: String?) -> Bool {
+    guard let text = String(data: data, encoding: .utf8),
+      let json = try? JSONObject(parsing: text),
+      json.optString("call").utf8.elementsEqual(call.utf8),
+      json.optString("pid").utf8.elementsEqual(pid.utf8)
+    else { return false }
+    return root.map { json.optString("root").utf8.elementsEqual($0.utf8) } ?? true
   }
 
   /// The message in `data`, or nil for anything else, including a key that is not 32 bytes or an
