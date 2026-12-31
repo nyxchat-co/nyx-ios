@@ -75898,79 +75898,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يجري إعداد هذه الدردشة على هذا الجهاز. يستغرق ذلك من يوم إلى ثلاثة أيام. حتى ذلك الحين، استخدم جهازك الرئيسي."
+            "value" : "يجري إعداد هذه الدردشة على هذا الجهاز. يستغرق ذلك عادةً من يوم إلى ثلاثة أيام. حتى ذلك الحين، استخدم جهازك الرئيسي."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser Chat wird auf diesem Gerät eingerichtet. Das dauert ein bis drei Tage. Nimm bis dahin dein Hauptgerät."
+            "value" : "Dieser Chat wird auf diesem Gerät eingerichtet. Das dauert meist ein bis drei Tage. Nimm bis dahin dein Hauptgerät."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This chat is being set up on this device. It takes one to three days. Until then, use your main device."
+            "value" : "This chat is being set up on this device. It usually takes one to three days. Until then, use your main device."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este chat se está preparando en este dispositivo. Tarda de uno a tres días. Mientras tanto, usa tu dispositivo principal."
+            "value" : "Este chat se está preparando en este dispositivo. Suele tardar de uno a tres días. Mientras tanto, usa tu dispositivo principal."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "این چت در حال راه‌اندازی در این دستگاه است. این کار یک تا سه روز طول می‌کشد. تا آن زمان از دستگاه اصلی خود استفاده کنید."
+            "value" : "این چت در حال راه‌اندازی در این دستگاه است. این کار معمولاً یک تا سه روز طول می‌کشد. تا آن زمان از دستگاه اصلی خود استفاده کنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce chat est en cours de configuration sur cet appareil. Cela prend un à trois jours. D'ici là, utilise ton appareil principal."
+            "value" : "Ce chat est en cours de configuration sur cet appareil. Cela prend généralement un à trois jours. D'ici là, utilise ton appareil principal."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questa chat si sta configurando su questo dispositivo. Ci vogliono da uno a tre giorni. Nel frattempo usa il dispositivo principale."
+            "value" : "Questa chat si sta configurando su questo dispositivo. Di solito ci vogliono da uno a tre giorni. Nel frattempo usa il dispositivo principale."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このデバイスでこのチャットを設定しています。1〜3日かかります。それまではメインデバイスを使ってください。"
+            "value" : "このデバイスでこのチャットを設定しています。通常は1〜3日かかります。それまではメインデバイスを使ってください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 기기에서 이 채팅을 설정하는 중입니다. 1~3일이 걸립니다. 그때까지는 주 기기를 사용하세요."
+            "value" : "이 기기에서 이 채팅을 설정하는 중입니다. 보통 1~3일이 걸립니다. 그때까지는 주 기기를 사용하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta conversa está sendo configurada neste dispositivo. Leva de um a três dias. Até lá, use o seu dispositivo principal."
+            "value" : "Esta conversa está sendo configurada neste dispositivo. Geralmente leva de um a três dias. Até lá, use o seu dispositivo principal."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Этот чат настраивается на этом устройстве. Это занимает от одного до трёх дней. А пока пиши с основного устройства."
+            "value" : "Этот чат настраивается на этом устройстве. Обычно это занимает от одного до трёх дней. А пока пиши с основного устройства."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ovaj čet se priprema na ovom uređaju. To traje jedan do tri dana. Do tada piši sa glavnog uređaja."
+            "value" : "Ovaj čet se priprema na ovom uređaju. To obično traje jedan do tri dana. Do tada piši sa glavnog uređaja."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在本设备上设置此聊天。需要一到三天。在此之前请使用主设备。"
+            "value" : "正在本设备上设置此聊天。通常需要一到三天。在此之前请使用主设备。"
           }
         }
       }
