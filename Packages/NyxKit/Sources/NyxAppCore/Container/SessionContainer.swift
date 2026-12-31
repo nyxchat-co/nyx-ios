@@ -854,7 +854,7 @@ public final class SessionContainer: Sendable {
     }
   }
   var flushControlOutboxUseCase: FlushControlOutboxUseCase {
-    single { FlushControlOutboxUseCase(repository: controlOutboxRepository, unlinks: owedUnlinks) }
+    single { FlushControlOutboxUseCase(repository: controlOutboxRepository, unlinks: linkPairUpkeep) }
   }
   var owePeerProfileUseCase: OwePeerProfileUseCase {
     single {

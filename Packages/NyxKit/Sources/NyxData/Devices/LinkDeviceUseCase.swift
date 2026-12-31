@@ -28,6 +28,8 @@ public actor LinkDeviceUseCase {
   private let outbox: SyncOutbox
   private let roots: OwnRoots
   private let unlink: UnlinkDeviceUseCase
+  private let pending: any PendingLinkStore
+  private let isolated: any IsolatedMailboxes
   private let sleeper: any Clock<Duration>
   private let log = NyxLog(.chat)
 
@@ -43,9 +45,12 @@ public actor LinkDeviceUseCase {
   public init(
     env: any LinkEnvironment, transport: any DeviceLinkTransport, store: DeviceStore,
     directory: DeviceDirectory, snapshots: SnapshotSender, outbox: SyncOutbox, roots: OwnRoots,
-    unlink: UnlinkDeviceUseCase, sleeper: any Clock<Duration> = ContinuousClock()
+    unlink: UnlinkDeviceUseCase, pending: any PendingLinkStore,
+    isolated: any IsolatedMailboxes, sleeper: any Clock<Duration> = ContinuousClock()
   ) {
     self.unlink = unlink
+    self.pending = pending
+    self.isolated = isolated
     self.env = env
     self.transport = transport
     self.store = store
@@ -78,9 +83,15 @@ public actor LinkDeviceUseCase {
     let device = OwnDeviceRecord(
       id: code.nonce, name: "", platform: code.platform, main: false, linkOurDid: ourDid,
       linkPeerDid: code.did)
+    joinerAtMaximum = code.level == .maximum
+    do {
+      try mark(device, sent: false)
+    } catch {
+      await transport.retire(ourDid: ourDid, peerDid: code.did)
+      return .failed
+    }
     current = device
     reported = nil
-    joinerAtMaximum = code.level == .maximum
     stage.value = .waiting
     do {
       try await store.putOwnDevice(device)
@@ -107,11 +118,53 @@ public actor LinkDeviceUseCase {
   }
 
   /// Ends the link by hand: the snapshot stops, the pair is dropped and the screen is back to its
-  /// start.
+  /// start. A device that is on a list is linked, and stays.
   public func cancel() async {
     guard let device = current else { return }
     watch?.cancel()
-    await undo(device, then: .idle)
+    if await isOnTheAccount(device) {
+      finish(device)
+    } else {
+      await undo(device, then: .idle)
+    }
+  }
+
+  /// Takes up a link that nothing follows any more, since the process ended or its session closed:
+  /// a device that is on a list is linked, a snapshot that was not queued whole can never be filed,
+  /// and any other is watched to its end. `did` is the mailbox whose link came up, nil for the main
+  /// connection: ending a link writes on its pair, which a mailbox allows on its own link only.
+  public func resume(onLink did: String? = nil) async {
+    guard current == nil, let mark = try? pending.get(),
+      let own = try? await store.ownDevices()
+    else { return }
+    guard let device = own.first(where: { !$0.main && mark.isOf($0.id) }) else {
+      // Not the mark of a link that began while the rows were read
+      if current == nil, (try? pending.get()) == mark { try? pending.clear() }
+      return
+    }
+    if let did {
+      guard device.linkOurDid.utf8.elementsEqual(did.utf8) else { return }
+    } else if await isolated.isIsolated(device.linkOurDid) {
+      return
+    }
+    guard current == nil else { return }
+    current = device
+    joinerAtMaximum = mark.atMaximum
+    if await isOnTheAccount(device) { return finish(device) }
+    guard mark.sent else { return await fail(device) }
+    guard current?.id == device.id else { return }
+    stage.value = .sending
+    watch = Task { await supervise(device) }
+  }
+
+  /// The linked device `deviceId` left. The link it was made by is over, where that is still the
+  /// one under way.
+  public func left(deviceId: String) {
+    guard current?.id == deviceId else { return }
+    current = nil
+    watch?.cancel()
+    try? pending.clear()
+    stage.value = .failed
   }
 
   /// The screen showed the failure.
@@ -154,7 +207,14 @@ public actor LinkDeviceUseCase {
     // The new device may lower no further than this one, so it is told the level. Queued first:
     // the snapshot's send takes it along
     await outbox.tellLevel((await env.level()).backupName)
-    guard await snapshots.send(deviceId: device.id) else {
+    // A mark that stays as it was only costs the link when the process ends before the device is
+    // on a list
+    let onQueued: @Sendable () -> Void = { [pending, atMaximum = joinerAtMaximum, id = device.id] in
+      guard (try? pending.get())?.isOf(id) == true else { return }
+      try? pending.put(
+        PendingLink(deviceMark: PendingLink.mark(of: id), atMaximum: atMaximum, sent: true))
+    }
+    guard await snapshots.send(deviceId: device.id, onQueued: onQueued) else {
       log.warning("The snapshot of a new device could not be made")
       if let current { await undo(current, then: .failed) }
       return
@@ -175,6 +235,7 @@ public actor LinkDeviceUseCase {
         at = now
         quiet = .zero
       }
+      if now != .waiting, await isOnTheAccount(device) { return finish(device) }
       switch now {
       case .waiting:
         if quiet >= LinkCodec.acceptTimeout { return await fail(device) }
@@ -189,24 +250,37 @@ public actor LinkDeviceUseCase {
           return await fail(device)
         }
       case .settling:
-        if await isReady(device) {
-          current = nil
-          stage.value = .idle
-          return
-        }
+        if await hasNothingToReport() { return finish(device) }
         if quiet >= LinkCodec.readyTimeout { return await fail(device) }
       default: break
       }
     }
   }
 
-  /// The new device reported its first DID, or there is nothing for it to report: the device is at
-  /// Maximum, where DIDs are made slowly and only the latest chat gets one at join, or the account has
-  /// no chat.
-  private func isReady(_ device: OwnDeviceRecord) async -> Bool {
+  /// The new device told of a DID of its own, or a list we signed names one.
+  private func isOnTheAccount(_ device: OwnDeviceRecord) async -> Bool {
     if reported == device.id { return true }
+    return ((try? await store.devices(ownedBy: device.id)) ?? []).isEmpty == false
+  }
+
+  /// The new device has nothing to report: it is at Maximum, where DIDs are made slowly, or the
+  /// account has no chat.
+  private func hasNothingToReport() async -> Bool {
     if joinerAtMaximum { return true }
-    return ((try? await roots.all()) ?? []).isEmpty
+    return (try? await roots.all())?.isEmpty == true
+  }
+
+  private func finish(_ device: OwnDeviceRecord) {
+    guard current?.id == device.id else { return }
+    current = nil
+    try? pending.clear()
+    stage.value = .idle
+  }
+
+  private func mark(_ device: OwnDeviceRecord, sent: Bool) throws {
+    try pending.put(
+      PendingLink(
+        deviceMark: PendingLink.mark(of: device.id), atMaximum: joinerAtMaximum, sent: sent))
   }
 
   private func fail(_ device: OwnDeviceRecord) async {
@@ -225,10 +299,18 @@ public actor LinkDeviceUseCase {
     let answered = (try? await store.ownDevice(id: device.id))?.name.isEmpty == false
     var outcome = UnlinkOutcome.refused
     if answered { outcome = await unlink(device.id) }
+    var removed = outcome != .refused
     if outcome == .refused {
-      try? await store.deleteOwnDevice(id: device.id)
+      do {
+        try await store.deleteOwnDevice(id: device.id)
+        removed = true
+      } catch {
+        log.warning("A link was not undone: \(errorTypeName(error))")
+      }
       await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
     }
+    // What a closed database kept is left for the next session to take up
+    if removed, (try? pending.get())?.isOf(device.id) == true { try? pending.clear() }
     if current == nil { stage.value = next }
   }
 
@@ -305,15 +387,16 @@ public struct SnapshotSender: Sendable {
     self.outbox = outbox
   }
 
-  /// False when the archive could not be written. `deviceId` is the link nonce, which keys the
-  /// archive.
-  public func send(deviceId: String) async -> Bool {
+  /// False when the archive could not be written or queued. `deviceId` is the link nonce, which
+  /// keys the archive. `onQueued` runs once all of it is queued and before any of it is sent, which
+  /// can take long: from there on it leaves in the next process too.
+  public func send(deviceId: String, onQueued: @escaping @Sendable () -> Void) async -> Bool {
     var key = LinkKeys.snapshotKey(nonce: deviceId)
     defer { key.wipeBytes() }
     guard case .success(let data) = await archive.createLink(key: key) else { return false }
     let chunks = SnapshotChunker.split(id: UUID().uuidString, archive: data)
-    await outbox.queueFor(deviceId: deviceId, items: chunks.map { LinkItems.snapshot($0) })
-    return true
+    return await outbox.queueFor(
+      deviceId: deviceId, items: chunks.map { LinkItems.snapshot($0) }, onQueued: onQueued)
   }
 }
 

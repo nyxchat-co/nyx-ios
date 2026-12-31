@@ -413,7 +413,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// for it alone. An item the device may not take, and one already queued for it, is left out.
   /// `send` says when they go. True when every item is queued or was before.
   @discardableResult
-  public func queueFor(deviceId: String, items: [SyncItem], send: Send = .now) async -> Bool {
+  public func queueFor(
+    deviceId: String, items: [SyncItem], send: Send = .now,
+    onQueued: @Sendable () -> Void = {}
+  ) async -> Bool {
     let own = await ownDevices()
     guard let device = own.first(where: { $0.id == deviceId }) else { return false }
     let main = !own.contains { $0.main }
@@ -432,6 +435,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
       return false
     }
+    onQueued()
     switch send {
     case .now: await flush(.linking)
     case .unasked: await flush(.unaskedLinking)

@@ -4,8 +4,9 @@ import NyxProtocol
 
 /// Keeps telling a removed device to leave until the mediator takes the `unlink` (navia's
 /// `docs/protocol.md`, 7.6, "Removing a device"). The device is gone from the account at once, but
-/// one that was offline would keep the account's data if the item died with its row. The pair stays
-/// open until the item is taken; then it is retired.
+/// one that was offline would keep the account's data if the item died with its row. In the same way
+/// the main device is told `left` by a device whose join did not finish, which it would go on
+/// listing. The pair stays open until the item is taken; then it is retired.
 public actor OwedUnlinks: UnlinkRetry {
   private let store: DeviceStore
   private let transport: any DeviceLinkTransport
@@ -35,18 +36,24 @@ public actor OwedUnlinks: UnlinkRetry {
     }
   }
 
+  /// The main devices this one left, told now: the person is giving up a join, so a pair that is
+  /// a mailbox is dialled.
+  func tellMain() async {
+    for device in await owed() where device.main { await tell(device) }
+  }
+
   private func owed() async -> [OwnDeviceRecord] {
     (try? await store.owedUnlinks()) ?? []
   }
 
   private func tell(_ device: OwnDeviceRecord) async {
     let frame = SyncBody.frameOf(
-      [LinkItems.bare(.unlink)], from: device.linkOurDid, to: device.linkPeerDid)
+      [LinkItems.bare(device.main ? .left : .unlink)], from: device.linkOurDid, to: device.linkPeerDid)
     switch await transport.send(
       envelope: frame, ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
     {
     case .acked, .refused:
-      try? await store.settleUnlink(id: device.id)
+      try? await store.settleUnlink(device)
       await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
     default:
       break

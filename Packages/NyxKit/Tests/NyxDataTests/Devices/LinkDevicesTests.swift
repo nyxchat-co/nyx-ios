@@ -46,7 +46,25 @@ struct LinkDevicesTests {
       directory: directory, snapshots: SnapshotSender(archive: EmptyLinkArchive(), outbox: outbox),
       outbox: outbox,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport))
+      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
+      pending: MemoryPendingLink(), isolated: LinkPairSyncRoutes())
+  }
+
+  @Test("a main device this one left is told so over their pair, once")
+  func owesTheMainDeviceALeft() async throws {
+    try await store.oweUnlink(
+      OwnDeviceRecord(
+        id: "n1", name: "phone", platform: "android", main: true, linkOurDid: "l-ours",
+        linkPeerDid: "l-main"))
+    let owed = OwedUnlinks(store: store, transport: transport, isolated: LinkPairSyncRoutes())
+
+    await owed.run()
+    await owed.run()
+
+    #expect(transport.sentEnvelopes.count == 1)
+    #expect(transport.sentEnvelopes.first?.contains(#""t":"left""#) == true)
+    #expect(try await store.owedUnlinks().isEmpty)
+    #expect(transport.retired == ["l-main"])
   }
 
   @Test("a link code is refused without a subscription and no pair is stored for it")
@@ -749,4 +767,15 @@ func unlinkUseCase(
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport)
+}
+
+/// `PendingLinkStore` in memory.
+final class MemoryPendingLink: PendingLinkStore {
+  private let link = OSAllocatedUnfairLock<PendingLink?>(initialState: nil)
+
+  func get() throws -> PendingLink? { link.withLock { $0 } }
+
+  func put(_ new: PendingLink) throws { link.withLock { $0 = new } }
+
+  func clear() throws { link.withLock { $0 = nil } }
 }

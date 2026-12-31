@@ -93,7 +93,8 @@ extension SessionContainer {
       LinkDeviceUseCase(
         env: linkEnvironment, transport: linkTransport, store: deviceStore,
         directory: deviceDirectory, snapshots: snapshotSender, outbox: syncOutbox, roots: ownRoots,
-        unlink: unlinkDeviceUseCase)
+        unlink: unlinkDeviceUseCase, pending: PreferencePendingLink(preferences: app.securePreferences),
+        isolated: syncRoutes)
     }
   }
 
@@ -107,6 +108,12 @@ extension SessionContainer {
 
   var owedUnlinks: OwedUnlinks {
     single { OwedUnlinks(store: deviceStore, transport: linkTransport, isolated: syncRoutes) }
+  }
+
+  var linkPairUpkeep: LinkPairUpkeep {
+    single {
+      LinkPairUpkeep(owed: owedUnlinks, link: { [unowned self] in linkDeviceUseCase })
+    }
   }
 
   var linkedDevices: LinkedDevicesServiceImpl {
@@ -239,7 +246,10 @@ extension SessionContainer {
           await pay.engine.giveToDevices()
         },
         deviceReady: { [unowned self] in await linkDeviceUseCase.deviceReady($0) },
-        left: { [unowned self] in await unlinkDeviceUseCase.left(ownDeviceId: $0) },
+        left: { [unowned self] in
+          await linkDeviceUseCase.left(deviceId: $0)
+          await unlinkDeviceUseCase.left(ownDeviceId: $0)
+        },
         contacts: app.backupArchiveImpl,
         contactsFiled: { [unowned self] in
           // The new chats get a DID of this device each, as the chats of the snapshot did
