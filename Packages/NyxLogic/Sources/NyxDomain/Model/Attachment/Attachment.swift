@@ -169,6 +169,9 @@ public struct AttachmentImageRef: Sendable, Hashable {
     /// A profile or group picture: `attachmentId` holds the picture's revision, a colon and the
     /// id of the conversation that holds it, empty for our own (`avatar(of:rev:)`).
     case avatar = "AVATAR"
+
+    /// The picture the user put on a contact, named as `avatar` names theirs, by its own revision.
+    case localAvatar = "LOCAL_AVATAR"
   }
 
   /// The picture at revision `rev` of the conversation `conversationId`, or our own when that is
@@ -177,10 +180,23 @@ public struct AttachmentImageRef: Sendable, Hashable {
     AttachmentImageRef(attachmentId: "\(rev):\(conversationId ?? "")", part: .avatar)
   }
 
-  /// The conversation id an `avatar` reference names, nil for our own picture or a reference that
-  /// is no avatar's.
+  /// The picture a direct chat's contact is drawn with: the one the user put on them, else the one
+  /// they set, else none. The only way to a contact's picture.
+  public static func contactAvatar(
+    of conversationId: String, localRev: Int64?, hasAvatar: Bool, avatarRev: Int64
+  ) -> AttachmentImageRef? {
+    if let localRev {
+      return AttachmentImageRef(
+        attachmentId: "\(localRev):\(conversationId)", part: .localAvatar)
+    }
+    return hasAvatar ? .avatar(of: conversationId, rev: avatarRev) : nil
+  }
+
+  /// The conversation id an `avatar` or `localAvatar` reference names, nil for our own picture or
+  /// a reference that is neither.
   public var avatarConversationId: String? {
-    guard part == .avatar, let colon = attachmentId.firstIndex(of: ":") else { return nil }
+    guard part == .avatar || part == .localAvatar, let colon = attachmentId.firstIndex(of: ":")
+    else { return nil }
     let id = attachmentId[attachmentId.index(after: colon)...]
     return id.isEmpty ? nil : String(id)
   }

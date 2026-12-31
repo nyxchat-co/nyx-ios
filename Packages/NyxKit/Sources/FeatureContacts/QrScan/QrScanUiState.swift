@@ -72,6 +72,8 @@ public enum QrScanError: String, Sendable, Hashable, CaseIterable {
   case mainDeviceAway = "MAIN_DEVICE_AWAY"
   /// The main device has a chat with the code's owner already.
   case alreadyContact = "ALREADY_CONTACT"
+  /// A linked device at Maximum: the main device takes a code only when the person scans it there.
+  case mainOnly = "MAIN_ONLY"
 }
 
 extension QrScanError {
@@ -97,6 +99,7 @@ extension QrScanError {
     case .codeNoLongerValid: .inviteErrorNoLongerValid
     case .mainDeviceAway: .wordCodeErrorMainDevice
     case .alreadyContact: .qrScanErrorAlreadyContact
+    case .mainOnly: .maximumFromMainDevice
     }
   }
 }
@@ -122,6 +125,8 @@ public enum CodeEntryProblem: Sendable, Hashable {
   case failed
   /// A linked device's request waits for the main device, which did not answer in time.
   case mainDeviceAway
+  /// A linked device at Maximum: the code is entered on the main device.
+  case mainOnly
 }
 
 /// The state of the code entry sheet.

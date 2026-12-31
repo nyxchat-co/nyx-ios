@@ -29,10 +29,27 @@ extension AppShell {
           messageRepository: session.messageRepository),
         filterShareTargetsUseCase: FilterShareTargetsUseCase(),
         openNoteToSelfUseCase: OpenNoteToSelfUseCase(messageRepository: session.messageRepository),
+        shareToChatsUseCase: ShareToChatsUseCase(
+          messageRepository: session.messageRepository,
+          groupRepository: session.groupRepository,
+          classifyPicked: ClassifyPickedAttachmentsUseCase(
+            pickedSources: app.pickedSourceInspector),
+          sendAttachments: sendAttachments(session),
+          pendingShare: app.pendingShareStore),
         selection: selection(session),
         pendingShare: app.pendingShareStore,
+        notifier: notifier,
         globalErrorHandler: app.errorHandler)
     }
+  }
+
+  private func sendAttachments(_ session: SessionContainer) -> SendAttachmentsUseCase {
+    SendAttachmentsUseCase(
+      messageRepository: session.messageRepository,
+      outgoingAttachments: session.outgoingAttachmentRepository,
+      whistleAttachments: session.whistleAttachmentsRepository,
+      transfers: app.transferManager,
+      requestNotificationPermission: app.requestNotificationPermission)
   }
 
   func chatViewModel(_ entry: BackStackEntry, conversationId: String) -> ChatViewModel? {
@@ -68,12 +85,7 @@ extension AppShell {
         observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase(groupRepository: groups),
         getGroupsWeWereRemovedFromUseCase: GetGroupsWeWereRemovedFromUseCase(
           groupRepository: groups),
-        sendAttachmentsUseCase: SendAttachmentsUseCase(
-          messageRepository: messages,
-          outgoingAttachments: session.outgoingAttachmentRepository,
-          whistleAttachments: session.whistleAttachmentsRepository,
-          transfers: transfers,
-          requestNotificationPermission: app.requestNotificationPermission),
+        sendAttachmentsUseCase: sendAttachments(session),
         observeWhistleAttachmentSupportUseCase: ObserveWhistleAttachmentSupportUseCase(
           whistleAttachments: session.whistleAttachmentsRepository),
         hasSentWhistleImageUseCase: HasSentWhistleImageUseCase(
@@ -230,6 +242,10 @@ extension AppShell {
             clearVerification: ClearContactVerificationUseCase(
               verification: session.contactVerificationRepository),
             setNickname: SetContactNicknameUseCase(contactRepository: session.contactRepository),
+            setPicture: SetContactPictureUseCase(contactRepository: session.contactRepository),
+            makeAvatar: { photo in
+              await Task.detached { AvatarMaker().avatar(of: photo) }.value
+            },
             getPictureSharing: GetContactPictureSharingUseCase(
               messages: session.messageRepository, users: app.userRepository),
             setPictureSharing: SetContactPictureSharingUseCase(

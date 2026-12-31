@@ -7,7 +7,10 @@ public final class FlakyAutoDownloadPreferences: AutoDownloadPreferences {
   public struct Unreadable: Error {}
 
   private let state = OSAllocatedUnfairLock(
-    initialState: (values: [String: String](), unreadable: Set<String>(), writable: true))
+    initialState: (
+      values: [String: String](), unreadable: Set<String>(), writable: true,
+      writes: [[String: String]]()
+    ))
 
   public init() {}
 
@@ -15,6 +18,9 @@ public final class FlakyAutoDownloadPreferences: AutoDownloadPreferences {
     get { state.withLock { $0.values } }
     set { state.withLock { $0.values = newValue } }
   }
+
+  /// What each write stored, oldest first.
+  public var writes: [[String: String]] { state.withLock { $0.writes } }
 
   /// From now on, reading `key` throws.
   public func unreadable(_ key: String) { state.withLock { _ = $0.unreadable.insert(key) } }
@@ -33,9 +39,14 @@ public final class FlakyAutoDownloadPreferences: AutoDownloadPreferences {
   }
 
   public func putString(_ key: String, _ value: String) throws {
+    try putStrings([key: value])
+  }
+
+  public func putStrings(_ values: [String: String]) throws {
     try state.withLock { state in
       guard state.writable else { throw Unreadable() }
-      state.values[key] = value
+      state.values.merge(values) { _, new in new }
+      state.writes.append(values)
     }
   }
 }

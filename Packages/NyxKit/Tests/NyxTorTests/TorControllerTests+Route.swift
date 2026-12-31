@@ -155,6 +155,21 @@ extension TorControllerTests {
     #expect(engine.started.count == 1)
   }
 
+  @Test("a round the network dropped out of starts over, and is not counted as failed")
+  func interruptedRoundIsNoFailedRound() async throws {
+    let controller = controller()
+    try await stalled(controller, seconds: 41)
+    network.set(online: false)
+    #expect(await waitUntil { controller.route.offline })
+
+    network.set(online: true)
+
+    // A new round, from the top
+    #expect(await waitUntil { controller.route.via == TorBridgeSetting.none })
+    #expect(engine.started.count == 3)
+    #expect(!controller.route.unreachable)
+  }
+
   @Test("a bridge that works is left only by a network change or a cold start, never on a timer")
   func workingBridgeStays() async throws {
     let controller = controller()

@@ -117,6 +117,24 @@ struct SettingsViewModelTests {
     #expect(fixture.updateDisplayName.calls.isEmpty)
   }
 
+  @Test("a profile photo still loading holds Save, and one that cannot be loaded is told")
+  func profilePhotoIsLoaded() async {
+    let vm = fixture.makeViewModel()
+    vm.onAppear()
+    await advanceUntilIdle(vm)
+    vm.onEditDisplayNameClicked()
+
+    vm.onPictureLoading()
+    #expect(vm.state.isSavingPicture)
+    vm.onPictureLoadFailed()
+    #expect(vm.state.pictureFailed && !vm.state.isSavingPicture)
+
+    vm.onPictureLoading()
+    vm.onPictureChosen(Data([1]))
+    await advanceUntilIdle(vm)
+    #expect(vm.state.pictureDraft == .chosen(Data([1])) && !vm.state.isSavingPicture)
+  }
+
   @Test("should close the editor without saving when the trimmed name is unchanged")
   func unchangedNameClosesEditor() async {
     // Given

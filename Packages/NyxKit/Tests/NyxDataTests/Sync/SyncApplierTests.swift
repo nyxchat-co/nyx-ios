@@ -316,6 +316,37 @@ struct SyncApplierTests {
     #expect(effects.events == ["settings Ana maximum", "settings Bo -"])
   }
 
+  @Test("a linked device remembers the level its main device says, also one that comes down")
+  func mainLevel() async throws {
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
+    let medium = try #require(PrivacyLevel.allCases.firstIndex(of: .tor))
+    // What a linked device of ours says is not the main device's level
+    try await apply([.settings(SyncSettingsState(rev: 1, level: "maximum"))])
+    #expect(try await db.deviceStore.mainLevel() == nil)
+
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "phone", platform: "android", main: true, linkOurDid: Self.linkOurs,
+        linkPeerDid: Self.linkPeer))
+    try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+    #expect(try await db.deviceStore.mainLevel() == maximum)
+
+    try await apply([.settings(SyncSettingsState(rev: 5, level: "medium"))])
+    #expect(try await db.deviceStore.mainLevel() == medium)
+    #expect(try await db.deviceStore.levelFloor() == maximum)
+    // One that comes late, and a change of the name alone, say nothing new
+    try await apply([.settings(SyncSettingsState(rev: 4, level: "maximum"))])
+    try await apply([.settings(SyncSettingsState(rev: 6, name: "Bo"))])
+    #expect(try await db.deviceStore.mainLevel() == medium)
+
+    // A replaced main device has said nothing yet
+    #expect(
+      try await db.deviceStore.markMainReplaced(
+        ourLinkDid: Self.linkOurs, mainLinkDid: Self.linkPeer))
+    try await db.deviceStore.confirmMainReplaced(ownDeviceId: "d2")
+    #expect(try await db.deviceStore.mainLevel() == nil)
+  }
+
   @Test("local-delete removes the messages here and nothing else")
   func localDelete() async throws {
     try await db.store(

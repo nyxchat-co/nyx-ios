@@ -71,28 +71,57 @@ import Testing
   }
 
   @Test(
-    "only a GCM track of a proven pid is received",
+    "only a published GCM track of a proven pid is received",
     arguments: [
-      (EncryptionType.gcm, true, true), (.gcm, false, false), (.none, true, false),
-      (.none, false, false), (.custom, true, false),
+      (EncryptionType.gcm, true, true, true), (.gcm, false, true, false),
+      (.none, true, true, false), (.none, false, true, false), (.custom, true, true, false),
+      (.gcm, true, false, false),
     ])
-  func receives(encryption: EncryptionType, proven: Bool, received: Bool) {
-    #expect(LiveKitGroupCallMedia.mayReceive(encryption: encryption, proven: proven) == received)
+  func receives(encryption: EncryptionType, proven: Bool, published: Bool, received: Bool) {
+    let may = LiveKitGroupCallMedia.mayReceive(
+      encryption: encryption, proven: proven, published: published)
+
+    #expect(may == received)
   }
 
   @Test(
-    "a tile draws only a camera or screen the rule allows",
+    "a tile draws only a camera or screen the rule allows, unmuted and subscribed",
     arguments: [Track.Source.camera, .screenShareVideo],
     [
-      (EncryptionType.none, true, false), (.gcm, false, false), (.gcm, true, true),
+      TileCase(encryption: .none, shown: false),
+      TileCase(proven: false, shown: false),
+      TileCase(muted: true, shown: false),
+      TileCase(subscribed: false, shown: false),
+      TileCase(shown: true),
     ])
-  func tiles(source: Track.Source, rule: (EncryptionType, Bool, Bool)) {
-    let (encryption, proven, shown) = rule
-    let publication = FakePublication(source: source, encryption: encryption)
+  func tiles(source: Track.Source, tile: TileCase) {
+    let publication = FakePublication(
+      source: source, encryption: tile.encryption, muted: tile.muted,
+      subscribed: tile.subscribed)
 
-    let drawn = LiveKitGroupCallMedia.shown(source, of: [publication], proven: proven)
+    let drawn = LiveKitGroupCallMedia.shown(source, of: [publication], proven: tile.proven)
 
-    #expect((drawn != nil) == shown)
+    #expect((drawn != nil) == tile.shown)
+  }
+
+  @Test("the camera and screen a tile is given come through the rule")
+  func videoGoesThroughTheRule() async {
+    let media = LiveKitGroupCallMedia()
+    let track = await LocalVideoTrack.createBufferTrack()
+    media.videoPublications = { pid in
+      [Track.Source.camera, .screenShareVideo].map {
+        FakePublication(source: $0, encryption: pid == "open" ? .none : .gcm, track: track)
+      }
+    }
+
+    await media.setProven(["member", "open"])
+
+    #expect(media.cameraTrack(of: "member") != nil)
+    #expect(media.screenTrack(of: "member") != nil)
+    for pid in ["open", "stranger"] {
+      #expect(media.cameraTrack(of: pid) == nil)
+      #expect(media.screenTrack(of: pid) == nil)
+    }
   }
 
   @Test(
@@ -117,17 +146,28 @@ import Testing
   @Test(
     "a proof that changes while the room is asked is applied too",
     arguments: [
-      (true, ["subscribe", "start", "stop", "unsubscribe"]),
-      (false, ["stop", "unsubscribe", "subscribe", "start"]),
+      (true, false, ["subscribe", "start", "stop", "unsubscribe"]),
+      (false, false, ["stop", "unsubscribe", "subscribe", "start"]),
+      (false, true, ["stop", "unsubscribe", "subscribe", "start"]),
     ])
-  func followsAChangedProof(proven: Bool, calls: [String]) async throws {
-    let publication = FakePublication()
+  func followsAChangedProof(proven: Bool, unsubscribeFails: Bool, calls: [String]) async throws {
+    let publication = FakePublication(unsubscribeFails: unsubscribeFails)
     publication.proven = proven
     publication.changesProofOnce = true
 
-    try await LiveKitGroupCallMedia.settle(publication) { publication.proven }
+    try? await LiveKitGroupCallMedia.settle(publication) { publication.proven }
 
     #expect(publication.calls == calls)
+  }
+
+  @Test func theTrackStartedIsStoppedWhenThePublicationLetsGoOfIt() async throws {
+    let publication = FakePublication()
+    publication.proven = true
+    publication.withdrawsAtStart = true
+
+    try await LiveKitGroupCallMedia.settle(publication) { publication.proven }
+
+    #expect(publication.calls == ["subscribe", "start", "stop", "unsubscribe"])
   }
 
   @Test(
@@ -141,13 +181,26 @@ import Testing
   }
 }
 
+struct TileCase: Sendable {
+  var encryption = EncryptionType.gcm
+  var proven = true
+  var muted = false
+  var subscribed = true
+  let shown: Bool
+}
+
 /// A publication and its track in one, recording what is asked of them.
 private final class FakePublication: GroupCallPublication, GroupCallTrack, @unchecked Sendable {
   let source: Track.Source
   let encryptionType: EncryptionType
-  let isMuted = false
-  let isSubscribed = true
-  var media: (any GroupCallTrack)? { self }
+  let isMuted: Bool
+  let isSubscribed: Bool
+  var media: (any GroupCallTrack)? { released ? nil : track ?? self }
+  private let track: (any GroupCallTrack)?
+  private var released = false
+  private var stopped = false
+  /// The proof is withdrawn as the track starts, and the publication lets go of the track.
+  var withdrawsAtStart = false
   private(set) var calls: [String] = []
   var proven = false
   /// The proof flips at the first subscription change, as one that lands during it.
@@ -156,10 +209,14 @@ private final class FakePublication: GroupCallPublication, GroupCallTrack, @unch
 
   init(
     source: Track.Source = .microphone, encryption: EncryptionType = .gcm,
+    muted: Bool = false, subscribed: Bool = true, track: (any GroupCallTrack)? = nil,
     unsubscribeFails: Bool = false
   ) {
     self.source = source
     encryptionType = encryption
+    isMuted = muted
+    isSubscribed = subscribed
+    self.track = track
     self.unsubscribeFails = unsubscribeFails
   }
 
@@ -172,6 +229,19 @@ private final class FakePublication: GroupCallPublication, GroupCallTrack, @unch
     if !subscribed, unsubscribeFails { throw CancellationError() }
   }
 
-  func start() async throws { calls.append("start") }
-  func stop() async throws { calls.append("stop") }
+  func start() async throws {
+    calls.append("start")
+    stopped = false
+    if withdrawsAtStart {
+      proven = false
+      released = true
+    }
+  }
+
+  /// A stopped track ignores a second stop, as the SDK's does.
+  func stop() async throws {
+    guard !stopped else { return }
+    stopped = true
+    calls.append("stop")
+  }
 }

@@ -37,8 +37,9 @@ extension RemoteTrackPublication: GroupCallPublication {
 ///   frame whose key has not arrived is dropped, not shown or played.
 /// - Nothing is subscribed by itself: a track is received only while its participant's pid is
 ///   proven and the track is frame-encrypted with GCM. The SDK would play a track published
-///   without encryption, from anyone in the room. The track of a publication outside that rule is
-///   also stopped on this phone, and only a publication inside it is drawn.
+///   without encryption, from anyone in the room. When the rule says no to a publication, the
+///   track it holds is stopped on this phone as well as unsubscribed, and only a publication inside
+///   the rule is drawn.
 /// - The SDK keys remote participants by identity and may swap a participant's session in place
 ///   when a pid joins again. A new session of a pid is reported as a leave and a join.
 /// - The audio session belongs to CallKit: LiveKit's automatic configuration is off, so it neither
@@ -53,6 +54,8 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
   private let sink: AsyncStream<GroupCallMediaEvent>.Continuation
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let log = NyxLog(.app)
+  /// The video publications of a pid as the tiles read them, in place of the room's in the tests.
+  nonisolated(unsafe) var videoPublications: ((String) -> [any GroupCallPublication])?
 
   private struct State: @unchecked Sendable {
     var room: Room?
@@ -155,9 +158,11 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
 
   private func remoteVideoTrack(_ source: Track.Source, of pid: String) -> VideoTrack? {
     let (room, proven) = state.withLock { ($0.room, $0.proven.contains(pid)) }
-    let publications = room?.remoteParticipants[Participant.Identity(from: pid)]?.videoTracks
-      .compactMap { $0 as? RemoteTrackPublication }
-    return Self.shown(source, of: publications ?? [], proven: proven)?.track as? VideoTrack
+    let publications =
+      videoPublications?(pid)
+      ?? room?.remoteParticipants[Participant.Identity(from: pid)]?.videoTracks
+      .compactMap { $0 as? RemoteTrackPublication } ?? []
+    return Self.shown(source, of: publications, proven: proven)?.media as? VideoTrack
   }
 
   public func disconnect() async {
@@ -276,36 +281,41 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
     }
   }
 
-  /// Whether a remote track may be received: frame-encrypted with GCM, from a proven pid.
-  static func mayReceive(encryption: EncryptionType, proven: Bool) -> Bool {
-    encryption == .gcm && proven
+  /// Whether a remote track may be received: still published, frame-encrypted with GCM and from a
+  /// proven pid.
+  static func mayReceive(encryption: EncryptionType, proven: Bool, published: Bool) -> Bool {
+    published && encryption == .gcm && proven
   }
 
-  /// Brings a remote publication in line with the rule. A track that may not be received is
-  /// stopped before it is unsubscribed, so it is silent and blank whether or not the unsubscribe
-  /// does anything; a track that may be received again is started. The rule is read again at the
-  /// end, so a proof that changed while the room was asked is applied too.
+  /// Brings a remote publication in line with the rule. The track of one that may not be received
+  /// is stopped before the unsubscribe, which may do nothing or fail; a track that may be received
+  /// again is started. The rule is read again at the end, so a proof that changed while the room
+  /// was asked is applied too.
   static func settle(_ publication: some GroupCallPublication, allowed: () -> Bool) async throws {
     var wanted: Bool
+    var started: (any GroupCallTrack)?
     repeat {
       wanted = allowed()
       if wanted {
         try await publication.set(subscribed: true)
-        try await publication.media?.start()
+        started = publication.media
+        try await started?.start()
       } else {
+        // The publication may have let go of the track started above
+        try? await started?.stop()
         try? await publication.media?.stop()
-        try await publication.set(subscribed: false)
+        try? await publication.set(subscribed: false)
       }
     } while wanted != allowed()
   }
 
   /// The publication of `source` a tile may draw: subscribed, not muted and inside the rule.
-  static func shown<Publication: GroupCallPublication>(
-    _ source: Track.Source, of publications: [Publication], proven: Bool
-  ) -> Publication? {
+  static func shown(
+    _ source: Track.Source, of publications: [any GroupCallPublication], proven: Bool
+  ) -> (any GroupCallPublication)? {
     publications.first {
       $0.source == source && !$0.isMuted && $0.isSubscribed
-        && mayReceive(encryption: $0.encryptionType, proven: proven)
+        && mayReceive(encryption: $0.encryptionType, proven: proven, published: true)
     }
   }
 
@@ -457,7 +467,9 @@ public final class LiveKitGroupCallMedia: NSObject, GroupCallMedia, RoomDelegate
   {
     guard let pid = participant.identity?.stringValue else { return false }
     let proven = state.withLock { $0.proven.contains(pid) }
-    return Self.mayReceive(encryption: publication.encryptionType, proven: proven)
+    return Self.mayReceive(
+      encryption: publication.encryptionType, proven: proven,
+      published: participant.trackPublications[publication.sid] != nil)
   }
 
   private func subscribe(_ publication: RemoteTrackPublication, of participant: RemoteParticipant)

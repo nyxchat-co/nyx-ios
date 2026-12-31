@@ -65,10 +65,13 @@ public final class MediatorRouteController: Sendable {
 
   /// Turns the route back to the clearnet.
   ///
+  /// `leaving` is the level the person leaves through the offer of Standard, stored as the way
+  /// back before anything of Tor is given up.
+  ///
   /// - Returns: whether the route is now the clearnet; false when the choice could not be written
   ///   and Tor stays on.
-  public func turnOff() async -> Bool {
-    guard store.setLevel(.standard) else {
+  public func turnOff(leaving: PrivacyLevel? = nil) async -> Bool {
+    guard store.setLevel(.standard, leaving: leaving) else {
       log.warning("The route was not turned off: the choice could not be stored")
       return false
     }

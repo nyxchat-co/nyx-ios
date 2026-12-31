@@ -626,6 +626,12 @@ struct ContactVerificationRepositoryImplTests {
     #expect(onA.digitGroups.count == 12)
     #expect(onA.digitGroups.joined() == onA.digits)
     #expect(!onA.verified)
+
+    // The sheet shows the picture we put on the contact, which is what offers to remove it
+    try await phoneA.db.conversations.setContactPicture(
+      conversationId: "chat", jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 5)
+    let drawn = try await phoneA.repository.securityOf(conversationId: "chat")?.picture
+    #expect(drawn?.part == .localAvatar)
   }
 
   @Test(

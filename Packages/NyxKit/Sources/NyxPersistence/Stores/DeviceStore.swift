@@ -537,6 +537,33 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  // MARK: - Main device's level
+
+  private static let mainLevelKey = "main-level"
+  private static let mainLevelRevKey = "main-level-rev"
+
+  /// On a linked device, the privacy level the main device last said it runs at, as the index of
+  /// the level in `PrivacyLevel.allCases`; nil until it has said. Unlike the floor it comes down
+  /// too. Kept in `sync_revs`, as the floor is.
+  public func mainLevel() async throws -> Int? {
+    try await database.read { db in
+      try Int.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.mainLevelKey])
+    }
+  }
+
+  /// Keeps what the main device said at `rev`, unless it has said something later.
+  public func noteMainLevel(_ index: Int, rev: Int64) async throws {
+    try await database.write { db in
+      let said = try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.mainLevelRevKey])
+      if let said, said >= rev { return }
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?), (?, ?)",
+        arguments: [Self.mainLevelRevKey, rev, Self.mainLevelKey, index])
+    }
+  }
+
   // MARK: - Main device replaced
 
   private static let replacedPrefix = "main-replaced:"
@@ -586,11 +613,15 @@ public struct DeviceStore: Sendable {
     }
   }
 
-  /// The person confirmed on this device that the main device was replaced on purpose.
+  /// The person confirmed on this device that the main device was replaced on purpose. The new one
+  /// has not said its level yet.
   public func confirmMainReplaced(ownDeviceId: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.replacedPrefix + ownDeviceId])
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?)",
+        arguments: [
+          Self.replacedPrefix + ownDeviceId, Self.mainLevelKey, Self.mainLevelRevKey,
+        ])
     }
   }
 

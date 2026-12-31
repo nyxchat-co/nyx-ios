@@ -342,7 +342,7 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
       }
       var conversations: [Conversation] = []
       for row in entities {
-        var conversation = try await withLastMessage(row.record, nickname: row.nickname)
+        var conversation = try await withLastMessage(row.record, local: row.local)
         if conversation.type == .group { conversation.memberNicknames = memberNicknames }
         conversations.append(conversation)
       }

@@ -172,4 +172,7 @@ final class MemoryPreferences: AutoDownloadPreferences {
 
   func getString(_ key: String) -> String? { stored.withLock { $0[key] } }
   func putString(_ key: String, _ value: String) { stored.withLock { $0[key] = value } }
+  func putStrings(_ values: [String: String]) {
+    stored.withLock { $0.merge(values) { _, new in new } }
+  }
 }

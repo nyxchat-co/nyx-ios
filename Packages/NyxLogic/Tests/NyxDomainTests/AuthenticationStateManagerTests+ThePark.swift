@@ -69,6 +69,25 @@ extension AuthenticationStateManagerTests {
     #expect(manager.isLocked && !manager.isParked)
   }
 
+  @Test("should call the session locked before the PIN, parked until the resume opened it")
+  func sessionForWhatOnlyASessionCounts() async throws {
+    var sessions = manager.observeSession().makeAsyncIterator()
+    #expect(await sessions.next() == .locked)
+
+    try await signIn()
+    #expect(await sessions.next() == .open)
+
+    // Never `.locked` on the way through a park and back
+    manager.park(closeAfter: nil)
+    #expect(await sessions.next() == .parked)
+    await settle()
+    _ = try await manager.resumeParked()
+    #expect(await sessions.next() == .open)
+
+    manager.onLocked()
+    #expect(await sessions.next() == .locked)
+  }
+
   // MARK: - The resume
 
   @Test("should reopen the session from the ticket and spend it")

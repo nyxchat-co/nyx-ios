@@ -33,7 +33,7 @@ struct CallStoreTests {
   }
 
   @Test(
-    "should name a contact by nickname in the log and on the call, and mark a hidden chat's call")
+    "should name and draw a contact as we do in the log and on the call, and mark a hidden chat's")
   func nicknamedPeer() async throws {
     for (id, hidden) in [("shown", false), ("hidden", true)] {
       try await storage.conversations.insertConversation(
@@ -44,6 +44,8 @@ struct CallStoreTests {
           timestamp: 1_000, type: "DIRECT", isHidden: hidden))
       try await storage.contacts.insertContact(
         ContactRecord(id: id, displayName: "Ana", did: "peer-\(id)", nickname: "Mum"))
+      try await storage.conversations.setContactPicture(
+        conversationId: id, jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 7)
       // Writing the chat again took its calls with it
       try await storage.calls.file(
         CallLogEntry(
@@ -52,10 +54,15 @@ struct CallStoreTests {
     }
 
     var rows = storage.calls.observeLogRows().makeAsyncIterator()
-    #expect(await rows.next()?.map(\.displayName) == ["Mum"])
+    let logged = await rows.next()
+    #expect(logged?.map(\.displayName) == ["Mum"])
+    let ours = AttachmentImageRef.contactAvatar(
+      of: "shown", localRev: 7, hasAvatar: false, avatarRev: 0)
+    #expect(logged?.map(\.picture) == [ours])
     let outgoing = try #require(try await storage.calls.callPeer(conversationID: "shown"))
     let incoming = try #require(try await storage.calls.peer(from: "peer-shown", to: "us"))
     #expect([outgoing, incoming].map(\.displayName) == ["Mum", "Mum"])
+    #expect([outgoing, incoming].map(\.picture) == [ours, ours])
     #expect(!outgoing.isHidden && !incoming.isHidden)
     #expect(try await storage.calls.callPeer(conversationID: "hidden")?.isHidden == true)
     #expect(try await storage.calls.peer(from: "peer-hidden", to: "us")?.isHidden == true)

@@ -41,6 +41,7 @@ final class ExportScopeTests {
     let names = Set(scope.tables.map(\.name))
 
     #expect(names.contains("contacts") && names.contains("conversations"))
+    #expect(names.contains("contact_pictures"))
     #expect(!names.contains("messages") && !names.contains("attachments"))
     #expect(scope.tables.first { $0.name == "own_devices" }?.condition == "0 = 1")
     #expect(!scope.keepSecret("any-secret"))
@@ -79,7 +80,7 @@ final class ExportScopeTests {
     // The exported schema of the newest version is what the database builds, so a new entity shows
     // up here
     let root = try JSONObject(
-      parsing: String(decoding: Fixtures.data("room_35.json"), as: UTF8.self))
+      parsing: String(decoding: Fixtures.data("room_36.json"), as: UTF8.self))
     let entities = try #require(root.optJSONObject("database")?.optJSONArray("entities"))
     let inSchema = Set(
       try (0..<entities.count).map { index in
@@ -122,6 +123,7 @@ final class ExportScopeTests {
         "\(parent) before \(child)")
     }
     before("conversations", "messages")
+    before("conversations", "contact_pictures")
     before("messages", "message_reactions")
     before("conversations", "message_control_outbox")
     before("conversations", "message_tombstones")
@@ -154,12 +156,16 @@ final class ExportScopeTests {
         ["conversation_id": .text(id), "jpeg": .blob([0xFF, 0xD8, 0xFF, 1])])
     }
     try await kit.put("account_avatar", ["id": 0, "jpeg": .blob([0xFF, 0xD8, 0xFF, 2])])
+    try await kit.put(
+      "contact_pictures",
+      ["conversation_id": "c-whistle", "jpeg": .blob([0xFF, 0xD8, 0xFF, 4]), "rev": 1])
 
     #expect(
       try await texts(rowsKept("conversation_avatars"), "conversation_id").sorted() == [
         "c-direct", "c-group",
       ])
     #expect(try await rowsKept("account_avatar").count == 1)
+    #expect(try await texts(rowsKept("contact_pictures"), "conversation_id") == ["c-direct"])
   }
 
   @Test("should leave out the contact of a whistle DID")
@@ -632,7 +638,13 @@ final class ExportScopeTests {
   func tablesMatchAndroid() throws {
     let fixture = try scopeFixture()
     let tables = try #require(fixture.optJSONArray("tables"))
-    let carried = ExportScope.tables
+    // `contact_pictures` is newer than the fixture's Android, where it stands at the same place,
+    // after `conversation_avatars` and under its condition
+    let added = try #require(ExportScope.tables.firstIndex { $0.name == "contact_pictures" })
+    #expect(ExportScope.tables[added - 1].name == "conversation_avatars")
+    #expect(ExportScope.tables[added].condition == ExportScope.tables[added - 1].condition)
+    var carried = ExportScope.tables
+    carried.remove(at: added)
     #expect(tables.count == carried.count)
     for index in 0..<tables.count {
       let expected = try #require(tables.optJSONObject(index))

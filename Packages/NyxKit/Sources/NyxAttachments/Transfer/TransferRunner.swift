@@ -481,7 +481,9 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let sending = phases.contains(.prepare) || phases.contains(.upload)
     var pendingPreparation = false
     let queue = sending ? try await loggedRead({ try await queueOf(phases, run) }) : []
-    for (messageId, messagePhases) in queue {
+    for (messageId, messagePhases) in try await ordered(queue, phases, run) {
+      // The wait between one chat's upload and the next at Maximum goes here for the chats this
+      // queue holds; a chat with a mailbox has passes of its own, which `WhistleTransfers` starts
       if run.deferred.contains(CodeUnitKey(messageId)) { continue }
       try Task.checkCancellation()
       if !session.checkSessionUsable() { return .ended(.end(.noSession)) }
@@ -511,6 +513,30 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let waitsForPreparation =
       pendingPreparation && !phases.contains(.prepare) && preparations.value > 0
     return waitsForPreparation ? .preparationPending : .ended(.done)
+  }
+
+  /// The order one pass works through `queue` in. A pass over the whole lane that both prepares
+  /// and uploads sends what waits for no preparation first, then prepares all the rest before the
+  /// first of it uploads: a picked source is read while its grant holds, and one source in several
+  /// chats is read once for all of them, however long an upload takes. A pass of one conversation
+  /// never holds two chats of a share and keeps the order of the queue.
+  private func ordered(
+    _ queue: [(String, Set<TransferPhase>)], _ phases: Set<TransferPhase>, _ run: Run
+  ) async throws -> [(String, Set<TransferPhase>)] {
+    if run.conversationId != nil || !phases.contains(.prepare) || !phases.contains(.upload) {
+      return queue
+    }
+    var ready: [(String, Set<TransferPhase>)] = []
+    var unprepared: [(String, Set<TransferPhase>)] = []
+    for entry in queue {
+      let items = try await loggedRead { try await store().items(entry.0) }
+      if items.contains(where: { $0.isIn(.preparing) }) {
+        unprepared.append(entry)
+      } else {
+        ready.append(entry)
+      }
+    }
+    return ready + unprepared.map { ($0.0, $0.1.subtracting([.upload])) } + unprepared
   }
 
   /// The messages one read of the queue gives `phases`, each with the phases that work on it: the

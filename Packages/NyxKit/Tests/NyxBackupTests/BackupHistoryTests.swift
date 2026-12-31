@@ -96,6 +96,10 @@ final class BackupHistoryTests {
     let chat = try await linked.dump("conversations").first { $0["id"] == .text("c-direct") }
     #expect(chat?["pair_secret"] == RowValue.null && chat?["draft_text"] == RowValue.null)
     #expect(try await linked.count("group_members") == 0)
+    // The picture we put on a contact is no part of the item: a 1.0.x device drops an item with a
+    // table it does not know
+    #expect(!direct.data.contains { $0.contains("contact_pictures") })
+    #expect(try await linked.count("contact_pictures") == 0)
   }
 
   /// The group g1 as its item carries it: joined at `joinedAt` under `did`, with Bob in it.
@@ -126,6 +130,40 @@ final class BackupHistoryTests {
         as: UTF8.self)
     }
     return ContactRow(conv: "g1", kind: ContactRow.group, name: "Team", data: data)
+  }
+
+  @Test("a contact item of a group we are in answers the invites to it that wait here")
+  func answersTheInvitesOfAFiledGroup() async throws {
+    func invite(_ id: String, group: String, status: String) async throws {
+      try await linked.put(
+        "incoming_group_invites",
+        [
+          "id": .text(id), "group_id": .text(group), "inviter_group_did": "did:inviter",
+          "inviter_pairwise_did": "did:ana", "inviter_name": "Ana", "nonce": .text(id),
+          "received_at": 1, "status": .text(status),
+        ])
+    }
+    func statuses() async throws -> [String] {
+      try await linked.dump("incoming_group_invites").sorted {
+        "\($0["id"] ?? .null)" < "\($1["id"] ?? .null)"
+      }.map { if case .text(let status)? = $0["status"] { status } else { "" } }
+    }
+    try await invite("a", group: "g1", status: "PENDING")
+    try await invite("b", group: "g1", status: "REVIVED")
+    try await invite("c", group: "g1", status: "REJECTED")
+    try await invite("d", group: "g2", status: "PENDING")
+    let item = try membership("did:me-1", joinedAt: 100)
+
+    #expect(try await linked.importer().fileContacts([item]) == ["g1"])
+    #expect(try await statuses() == ["ACCEPTED", "ACCEPTED", "REJECTED", "PENDING"])
+
+    // We left the group: an item of that membership answers no invite back into it
+    try await linked.backupDatabase.write { session in
+      try session.execute("UPDATE group_members SET left_at = 200 WHERE is_self = 1")
+      try session.execute("UPDATE incoming_group_invites SET status = 'PENDING' WHERE id = 'a'")
+    }
+    #expect(try await linked.importer().fileContacts([item]).isEmpty)
+    #expect(try await statuses().first == "PENDING")
   }
 
   private func groupNow() async throws -> (status: RowValue?, ourDid: RowValue?) {

@@ -120,6 +120,7 @@ private struct UnreadablePreferences: AutoDownloadPreferences {
 
   func getString(_ key: String) throws -> String? { throw Failure() }
   func putString(_ key: String, _ value: String) throws { throw Failure() }
+  func putStrings(_ values: [String: String]) throws { throw Failure() }
 }
 
 /// Preferences whose first read throws, as a Keychain item does while the phone is locked.
@@ -139,4 +140,5 @@ private final class FailsOnce: AutoDownloadPreferences {
   }
 
   func putString(_ key: String, _ value: String) throws {}
+  func putStrings(_ values: [String: String]) throws {}
 }

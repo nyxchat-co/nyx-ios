@@ -20,6 +20,7 @@ final class FakeViewStore: Sendable {
     var thumbnails: [String: Data] = [:]
     var linkPreviewThumbs: [String: Data] = [:]
     var avatars: [String: Data] = [:]
+    var contactPictures: [String: Data] = [:]
     var reads = 0
   }
 
@@ -58,6 +59,12 @@ final class FakeViewStore: Sendable {
           return state.avatars[id ?? ""]
         }
       },
+      readContactPicture: { id in
+        state.withLock { state in
+          state.reads += 1
+          return state.contactPictures[id]
+        }
+      },
       fileStore: { files },
       session: session)
   }
@@ -86,6 +93,11 @@ final class FakeViewStore: Sendable {
   /// The picture of `conversationId`, ours when it is empty.
   func setAvatar(_ conversationId: String, _ jpeg: [UInt8]?) {
     state.withLock { $0.avatars[conversationId] = jpeg.map { Data($0) } }
+  }
+
+  /// The picture we put on the contact of `conversationId`.
+  func setContactPicture(_ conversationId: String, _ jpeg: [UInt8]?) {
+    state.withLock { $0.contactPictures[conversationId] = jpeg.map { Data($0) } }
   }
 
   /// Seals `content` into `id`'s file and stores its row in `state`.

@@ -137,6 +137,17 @@ struct QrGenerateViewModelTests {
       fixture.qrErrors.messages == [.resource(.inviteErrorQrGenerationFailed, formatArgs: [3])])
   }
 
+  @Test("a linked device at Maximum is sent to the main device instead of shown a code")
+  func mainOnlyCode() async {
+    fixture.generateInviteQrCode.stub(.mainOnly)
+
+    let viewModel = await fixture.appearedViewModel()
+
+    #expect(!viewModel.state.isLoading)
+    #expect(viewModel.state.wordCode.isEmpty && !viewModel.state.isGeneratingCode)
+    #expect(fixture.qrErrors.messages == [.resource(.maximumFromMainDevice)])
+  }
+
   @Test("generateDidAndQrCode says it needs a connection when the socket drops before the code")
   func needsConnectionWhenGenerationRefused() async {
     fixture.generateInviteQrCode.stub(.needsConnection)
