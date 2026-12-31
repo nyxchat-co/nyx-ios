@@ -73,7 +73,7 @@ struct SyncApplierTests {
           log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
         },
         readElsewhere: { log.add("readElsewhere") },
-        noteToSelf: { "note-1" }),
+        noteToSelf: { "note-1" }, quietNotice: { log.add("notice \($0)") }),
       relay: relay, clock: clock)
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(

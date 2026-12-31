@@ -123,6 +123,13 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     jobs.yield(.wake(kinds, passively: isInForeground()))
   }
 
+  /// Posts the notification of `kind` without a sound, for what arrived long after it was sent;
+  /// nothing while the app is in the foreground.
+  public func notifyQuietly(_ kind: NotificationKind) {
+    guard !isInForeground() else { return }
+    jobs.yield(.wake([kind], passively: true))
+  }
+
   /// Posts the notification of `kind` again, without a sound, for one that was taken off the screen
   /// and is owed after all. Returns once it is posted.
   public func putBack(_ kind: NotificationKind) async {

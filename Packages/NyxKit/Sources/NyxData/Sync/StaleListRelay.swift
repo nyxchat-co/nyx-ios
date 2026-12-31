@@ -15,6 +15,10 @@ import os
 /// where the handlers dedupe it with the copy a device already got, and the sender is owed the
 /// current list as a quiet `devices` row, which goes behind the next frame to it.
 ///
+/// A device with no DID under that root got no copy whatever the sender named, so it is relayed
+/// to as well. At Maximum a device makes its DID in a chat some time after it is linked, and what
+/// is relayed waits for it (`SyncOutbox`).
+///
 /// A linked device relays nothing, an account with one device has no list, and a type that is not
 /// a message between two people (a receipt, a roster) is not relayed.
 ///
@@ -67,11 +71,24 @@ public final class StaleListRelay: Sendable {
     else { return }
     let callStart = type == DIDCommType.gcallStart.rawValue
     let own = try await devices.ownDevices()
-    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }),
-      let list = try await devices.list(root: ourRoot), list.own,
-      json.optNonEmptyString(InboundMessageJson.fieldDl) != list.tag,
-      let conversationId = try await conversation(of: from)
-    else { return }
+    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }) else { return }
+    let list = try await devices.list(root: ourRoot).flatMap { $0.own ? $0 : nil }
+    // The list the sender missed, when it named another than ours
+    let missed = list.flatMap {
+      json.optNonEmptyString(InboundMessageJson.fieldDl) == $0.tag ? nil : $0
+    }
+    var owed = own
+    if missed == nil {
+      owed = []
+      for device in own {
+        let filed = try await devices.devices(ownedBy: device.id)
+        if !filed.contains(where: { $0.rootDid.utf8.elementsEqual(ourRoot.utf8) }) {
+          owed.append(device)
+        }
+      }
+      if owed.isEmpty { return }
+    }
+    guard let conversationId = try await conversation(of: from) else { return }
 
     let receivedAt =
       json.has(InboundReceivedAt.fieldReceivedAt)
@@ -82,7 +99,9 @@ public final class StaleListRelay: Sendable {
       ? json.optLong(InboundMessageJson.fieldInnerCreated) : receivedAt
     let inner = SyncInner.inner(id: id, type: type, body: text, createdTime: created)
     try await outbox.relay(
-      conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner)
+      conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner,
+      to: owed)
+    guard let list = missed else { return }
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
     // Only a call new here, and once for each recipient and list: a start sent again and again

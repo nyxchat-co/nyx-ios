@@ -180,7 +180,8 @@ public final class SessionContainer: Sendable {
         forgetMarks: { [unowned self] did in
           try? await PayStore(database: database).forgetFunded(did: did)
         },
-        clock: app.systemClock)
+        clock: app.systemClock,
+        ownRootNaming: { [unowned self] did in try? await deviceDirectory.rootNaming(did) })
     }
   }
   var receiveDidAttributesReader: ReceiveDidAttributesReader {
@@ -395,7 +396,8 @@ public final class SessionContainer: Sendable {
             if stored == .stored { app.transferManager.onDescriptorStored(messageId: localId) }
           },
           readElsewhere: { [unowned self] in await app.clearReadChatNotice() },
-          noteToSelf: { [unowned self] in try await messageRepository.getOrCreateNoteToSelf().id }),
+          noteToSelf: { [unowned self] in try await messageRepository.getOrCreateNoteToSelf().id },
+          quietNotice: { [unowned app] in app.incomingNotifier.notifyQuietly($0) }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
   }

@@ -226,6 +226,47 @@ struct LinkedDeviceStartTests {
     #expect(fixture.owed.withLock { $0 }.isEmpty)
   }
 
+  struct Unfiled: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var hasList = true
+    var dl: String? = "tag1"
+    /// Whether the sender is owed the list: only where there is one it did not name.
+    var owed = 0
+  }
+
+  static let unfiled: [Unfiled] = [
+    Unfiled(testDescription: "the current list"),
+    Unfiled(testDescription: "no list yet", hasList: false, dl: nil),
+    Unfiled(testDescription: "a stale list", dl: "stale", owed: 1),
+  ]
+
+  @Test(
+    "a linked device with no DID under the root is relayed to, whatever list the sender named",
+    arguments: unfiled)
+  func relaysToADeviceWithoutADid(row: Unfiled) async throws {
+    let fixture = try await RelayFixture(filed: false, hasList: row.hasList)
+
+    try await fixture.check(dl: row.dl, type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.map(\.kind) == ["recv"])
+    #expect(fixture.owed.withLock { $0.count } == row.owed)
+  }
+
+  @Test("with the current list only the device that has no DID is relayed to")
+  func relaysToTheOtherDeviceOnly() async throws {
+    let fixture = try await RelayFixture()
+    try await fixture.db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d3", name: "laptop", platform: "ios", main: false, linkOurDid: "l3-ours",
+        linkPeerDid: "l3-peer"))
+
+    try await fixture.check(dl: "tag1", type: DIDCommType.basicMessage.rawValue)
+
+    #expect(try await fixture.queued.isEmpty)
+    #expect(try await fixture.store.pending(deviceId: "d3").map(\.kind) == ["recv"])
+    #expect(fixture.owed.withLock { $0 }.isEmpty)
+  }
+
   struct Start: Sendable, CustomTestStringConvertible {
     let testDescription: String
     var dl: String? = "stale"
@@ -270,7 +311,8 @@ struct LinkedDeviceStartTests {
 }
 
 /// The main device of an account with one linked device, unless it is made alone, a chat with a
-/// peer, and the list of our root at tag `tag1`.
+/// peer, the list of our root at tag `tag1` unless there is none, and the linked device's DID under
+/// it unless it is not filed yet.
 private struct RelayFixture {
   static let ours = "did:peer:2.EzOurs"
   static let peer = "did:peer:2.EzPeer"
@@ -281,7 +323,7 @@ private struct RelayFixture {
   let owed = OSAllocatedUnfairLock(initialState: [String]())
   let released = OSAllocatedUnfairLock(initialState: [String]())
 
-  init(isAlone: Bool = false) async throws {
+  init(isAlone: Bool = false, filed: Bool = true, hasList: Bool = true) async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
     let clock = ManualClock(wallMillis: 10_000)
@@ -306,15 +348,22 @@ private struct RelayFixture {
           participant(Self.ours, "Me", isCurrentUser: true),
           participant(Self.peer, "Ana", isCurrentUser: false),
         ]))
-    _ = try await db.deviceStore.apply(
-      DeviceListRecord(
-        rootDid: Self.ours, own: true, version: 1, tag: "tag1", blob: Data([1, 2])),
-      devices: [], now: 1)
+    if hasList {
+      _ = try await db.deviceStore.apply(
+        DeviceListRecord(
+          rootDid: Self.ours, own: true, version: 1, tag: "tag1", blob: Data([1, 2])),
+        devices: [], now: 1)
+    }
     if isAlone { return }
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "l-ours",
         linkPeerDid: "l-peer"))
+    if !filed { return }
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.ours, deviceDid: "did:peer:2.EzTablet", ik: Data(repeating: 1, count: 32),
+        ownerDeviceId: "d2"))
   }
 
   var queued: [SyncOutboxRecord] {

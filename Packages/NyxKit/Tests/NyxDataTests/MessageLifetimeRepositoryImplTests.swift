@@ -98,6 +98,20 @@ struct MessageLifetimeRepositoryImplTests {
     #expect(try await !db.messages.isTombstoned(senderDid: Self.ours, wireId: "o1", now: Self.now))
   }
 
+  @Test("a message that expires takes the copy that waits for our other device along")
+  func expiryTakesTheQueuedCopy() async throws {
+    try await db.messages.insertNewMessage(received("r1", expiresAt: Self.now - 1))
+    let sync = SyncStore(database: db.database)
+    try await sync.enqueue(
+      deviceId: "device", kind: "recv", conversationId: Self.chat,
+      body: #"{"t":"recv","conv":"chat-1","inner":{"id":"wire-r1","type":"t","body":"hi"}}"#,
+      now: 1_000, replacing: false)
+
+    _ = try await repository.expireDue()
+
+    #expect(try await sync.pending(deviceId: "device").isEmpty)
+  }
+
   @Test("the tombstone of an expired message gates for 35 days")
   func tombstoneRetention() async throws {
     try await db.messages.insertNewMessage(received("r1", expiresAt: Self.now - 1))

@@ -187,7 +187,7 @@ struct SyncOutboxTests {
     try await link("d2")
     try await outbox.relay(
       conversationId: Self.conversation, from: "did:peer:2.Ezpeer", receivedAt: 3,
-      inner: try JSONObject(parsing: Self.inner))
+      inner: try JSONObject(parsing: Self.inner), to: try await storage.deviceStore.ownDevices())
     try await Task.sleep(for: .milliseconds(100))
 
     #expect(wire.sent.isEmpty)

@@ -80,6 +80,11 @@ public enum InboundMessageJson {
   /// (`RatchetWire.Inner.createdTime`): what a message relayed to our other devices keeps.
   public static let fieldInnerCreated = "inner_created"
 
+  /// Set on a message our main device handed over long after it was sent: it is stored like any
+  /// other and notifies nobody. Only the sync applier writes it, into a document it builds itself;
+  /// `build` never does, so nothing a peer sends can claim it.
+  public static let fieldLate = "sync_late"
+
   /// What the handlers get in place of a document org.json cannot write back: it names no type, so
   /// no handler claims it.
   public static let emptyDocument = "{}"

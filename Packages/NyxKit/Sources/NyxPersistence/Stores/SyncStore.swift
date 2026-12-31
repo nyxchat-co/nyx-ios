@@ -14,12 +14,15 @@ public struct SyncStore: Sendable {
 
   /// Queues `body`, one `kind` item about `conversationId`, for `deviceId`. A `read`, `conv` or
   /// `settings` item replaces the one of the same chat still queued for that device, since only the
-  /// last state matters; any other kind is appended.
+  /// last state matters; any other kind is appended. A `recv` of a message that is gone here
+  /// already is not queued. With `capped`, the chat's oldest copies make room past the limits of
+  /// `SyncOutboxPurge`.
   public func enqueue(
     deviceId: String, kind: String, conversationId: String?, body: String, now: Int64,
-    replacing: Bool
+    replacing: Bool, capped: Bool = false
   ) async throws {
     try await database.write { db in
+      if kind == "recv", try SyncOutboxPurge.isOfGoneMessage(body, now: now, db) { return }
       if replacing {
         try db.execute(
           sql: """
@@ -31,6 +34,9 @@ public struct SyncStore: Sendable {
       var row = SyncOutboxRecord(
         deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
       try row.insert(db)
+      if capped, let conversationId {
+        try SyncOutboxPurge.cap(deviceId: deviceId, conversationId: conversationId, db)
+      }
     }
   }
 
@@ -65,6 +71,58 @@ public struct SyncStore: Sendable {
       try SyncOutboxRecord.fetchAll(
         db, sql: "SELECT * FROM sync_outbox WHERE device_id = :device ORDER BY id",
         arguments: ["device": deviceId])
+    }
+  }
+
+  /// What `deviceId` has rows queued about: each chat, and nil for the rows of no chat.
+  public struct Waiting: Sendable, Hashable {
+    public let conversationId: String?
+    /// The id of the oldest row of it.
+    public let oldestId: Int64
+  }
+
+  /// What `deviceId` has rows queued about, in the order their oldest rows were queued.
+  public func waiting(deviceId: String) async throws -> [Waiting] {
+    try await database.read { db in
+      try Row.fetchAll(
+        db,
+        sql: """
+          SELECT conversation_id, MIN(id) AS oldest FROM sync_outbox WHERE device_id = :device \
+          GROUP BY conversation_id ORDER BY oldest
+          """,
+        arguments: ["device": deviceId]
+      ).map { Waiting(conversationId: $0["conversation_id"], oldestId: $0["oldest"]) }
+    }
+  }
+
+  /// The rows queued for `deviceId` about `conversationId`, or about no chat, oldest first.
+  public func pending(deviceId: String, conversationId: String?) async throws
+    -> [SyncOutboxRecord]
+  {
+    try await database.read { db in
+      try SyncOutboxRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM sync_outbox WHERE device_id = :device \
+          AND conversation_id IS :conversation ORDER BY id
+          """,
+        arguments: ["device": deviceId, "conversation": conversationId])
+    }
+  }
+
+  /// A row of the chat that keeps the mailboxes it goes on, the chat being gone.
+  public func keptRouteRow(deviceId: String, conversationId: String) async throws
+    -> SyncOutboxRecord?
+  {
+    try await database.read { db in
+      try SyncOutboxRecord.fetchOne(
+        db,
+        sql: """
+          SELECT * FROM sync_outbox WHERE device_id = :device \
+          AND conversation_id = :conversation \
+          AND json_extract(body, '$.kept_our_did') IS NOT NULL ORDER BY id LIMIT 1
+          """,
+        arguments: ["device": deviceId, "conversation": conversationId])
     }
   }
 

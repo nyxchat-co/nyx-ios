@@ -386,6 +386,25 @@ final class SystemIncomingNotifierTests {
     #expect(!notification.alerts)
   }
 
+  @Test("should post a late arrival without a sound, and nothing while the app is in front")
+  func quietly() async throws {
+    // Given
+    inForeground = true
+    notifier.notifyQuietly(.chat)
+    await notifier.idle()
+    #expect(center.onScreen.isEmpty)
+
+    // When
+    inForeground = false
+    notifier.notifyQuietly(.chat)
+    await notifier.idle()
+
+    // Then
+    let notification = try posted()
+    #expect(notification.body == "New message")
+    #expect(!notification.alerts)
+  }
+
   @Test("should post New message, naming its kind for the chat list")
   func newMessage() async throws {
     // When

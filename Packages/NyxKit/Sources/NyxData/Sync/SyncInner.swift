@@ -36,16 +36,18 @@ enum SyncInner {
     return json
   }
 
-  /// The handler document of `inner` as a frame from `from` to `to`, received at `receivedAt`.
+  /// The handler document of `inner` as a frame from `from` to `to`, received at `receivedAt`;
+  /// `late` marks it as one that notifies nobody (`InboundMessageJson.fieldLate`).
   static func document(
-    _ inner: JSONObject, from: String, to: [String], receivedAt: Int64
+    _ inner: JSONObject, from: String, to: [String], receivedAt: Int64, late: Bool = false
   ) -> String? {
     guard let id = inner.optNonEmptyString("id"), let type = inner.optNonEmptyString("type"),
       let body = text(of: inner)
     else { return nil }
-    let document = InboundMessageJson.build(
+    var document = InboundMessageJson.build(
       id: id, type: type, from: from, to: to, body: body, receivedAt: receivedAt,
       channel: InboundChannel.ratchet)
+    if late { document.put(InboundMessageJson.fieldLate, true) }
     return InboundMessageJson.render(document)
   }
 

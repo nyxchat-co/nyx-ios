@@ -40,15 +40,64 @@ enum SyncOutboxPurge {
     return rows.compactMap { row in
       let item = try? JSONObject(parsing: row["body"])
       guard case .object(let inner) = item?.opt("inner") else { return nil }
-      let type = inner.optString("type")
-      if owed.contains(type) { return nil }
-      var ids = [inner.optNonEmptyString("id")]
-      if aboutAnother.contains(type) {
-        ids.append((try? JSONObject(parsing: inner.optString("body")))?.optNonEmptyString("id"))
-      }
+      if owed.contains(inner.optString("type")) { return nil }
       return Copy(
-        row: row["id"], conversationId: row["conversation_id"], messageIds: ids.compactMap(\.self))
+        row: row["id"], conversationId: row["conversation_id"], messageIds: messageIds(of: inner))
     }
+  }
+
+  /// The message an inner message is, and the one it says something about.
+  private static func messageIds(of inner: JSONObject) -> [String] {
+    var ids = [inner.optNonEmptyString("id")]
+    if aboutAnother.contains(inner.optString("type")) {
+      ids.append((try? JSONObject(parsing: inner.optString("body")))?.optNonEmptyString("id"))
+    }
+    return ids.compactMap(\.self)
+  }
+
+  /// Whether the item `body` is a copy of, or about, a message of its chat that is gone here:
+  /// deleted, expired or looked at once before the copy came to be queued, so nothing would take it
+  /// out later. What asks for a delete is no copy.
+  static func isOfGoneMessage(_ body: String, now: Int64, _ db: Database) throws -> Bool {
+    guard let item = try? JSONObject(parsing: body), case .object(let inner) = item.opt("inner"),
+      !owed.contains(inner.optString("type"))
+    else { return false }
+    let conversation = item.optString("conv")
+    return try messageIds(of: inner).contains { id in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM message_tombstones WHERE conversation_id = :conversation \
+          AND message_id = :id AND (purge_at IS NULL OR purge_at > :now)) \
+          OR EXISTS (SELECT 1 FROM messages WHERE conversation_id = :conversation \
+          AND wire_id = :id AND (deleted_at IS NOT NULL \
+          OR (view_once = 1 AND viewed_at IS NOT NULL)))
+          """,
+        arguments: ["conversation": conversation, "id": id, "now": now]) ?? false
+    }
+  }
+
+  /// How many copies of one chat wait for one device, and how many bytes of them.
+  static let maxCopiesPerChat = 1_000
+  static let maxBytesPerChat = 2 * 1_024 * 1_024
+
+  /// Drops the oldest copies of `conversationId` queued for `deviceId` past either limit.
+  static func cap(deviceId: String, conversationId: String, _ db: Database) throws {
+    let list = SQLListParameter("owed", Array(owed))
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, \
+        ROW_NUMBER() OVER newest AS copies, \
+        SUM(LENGTH(CAST(body AS BLOB))) OVER newest AS bytes FROM sync_outbox \
+        WHERE device_id = :device AND conversation_id = :conversation \
+        AND kind IN ('sent', 'recv') \
+        AND IFNULL(json_extract(body, '$.inner.type'), '') NOT IN (\(list.placeholders)) \
+        WINDOW newest AS (ORDER BY id DESC)) WHERE copies > :copies OR bytes > :bytes)
+        """,
+      arguments: [
+        "device": deviceId, "conversation": conversationId, "copies": maxCopiesPerChat,
+        "bytes": maxBytesPerChat,
+      ] &+ list.arguments)
   }
 
   private static func remove(_ copies: [Copy], _ db: Database) throws {

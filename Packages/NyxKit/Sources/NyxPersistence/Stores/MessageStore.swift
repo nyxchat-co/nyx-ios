@@ -515,6 +515,16 @@ public struct MessageStore: Sendable {
         arguments: [
           "fromConversationId": fromConversationId, "toConversationId": toConversationId,
         ])
+      // Their queued copies move with them, so that a later delete still finds them
+      try db.execute(
+        sql: """
+          UPDATE sync_outbox SET conversation_id = :toConversationId, \
+          body = json_set(body, '$.conv', :toConversationId) \
+          WHERE conversation_id = :fromConversationId AND kind IN ('sent', 'recv')
+          """,
+        arguments: [
+          "fromConversationId": fromConversationId, "toConversationId": toConversationId,
+        ])
       try db.execute(
         sql: """
           UPDATE messages SET conversation_id = :toConversationId \
