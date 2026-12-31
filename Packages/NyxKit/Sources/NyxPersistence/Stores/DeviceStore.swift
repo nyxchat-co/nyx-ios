@@ -248,6 +248,34 @@ public struct DeviceStore: Sendable {
     try await database.write { db in try device.insert(db, onConflict: .replace) }
   }
 
+  // MARK: - Moved roots
+
+  /// The `sync_revs` key prefix of a root that moved: `moved-root:<old> <new>`. The main device
+  /// keeps it, so a report of a device DID made under the old root is taken under the new one. It
+  /// stays on this device.
+  public static let movedRootPrefix = "moved-root:"
+
+  public func noteMovedRoot(from old: String, to new: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: ["\(Self.movedRootPrefix)\(old) \(new)"])
+    }
+  }
+
+  /// The root `old` moved to, as noted; nil when none is.
+  public func movedRoot(from old: String) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql: """
+          SELECT substr(key, length(:prefix) + 1) FROM sync_revs \
+          WHERE substr(key, 1, length(:prefix)) = :prefix LIMIT 1
+          """,
+        arguments: ["prefix": "\(Self.movedRootPrefix)\(old) "])
+    }
+  }
+
   // MARK: - New chats
 
   /// The `sync_revs` key prefix of a chat filed from a `contact` item, one made after the link. It

@@ -190,7 +190,31 @@ struct MailboxMigratorTests {
     answered.withLock { _ = $0.insert(rotation.mailboxDid) }
     await migrator.run()
 
-    #expect(lists.moves.withLock { $0 } == ["\(rotation.oldDid) \(rotation.mailboxDid)"])
+    #expect(
+      lists.moves.withLock { $0 } == [
+        "\(rotation.oldDid) \(rotation.mailboxDid)", "settled \(rotation.mailboxDid)",
+      ])
+  }
+
+  @Test(
+    "a tablet's DID is taken under the mailbox the chat moved to, made after the move or while it waited",
+    arguments: [false, true])
+  func reportAroundAMoveOntoAMailbox(whileAwaited: Bool) async throws {
+    let tablet = try await LinkedTablet.link(to: storage)
+    let migrator = migrator(lists: tablet.lists)
+    await migrator.run()
+    let rotation = try #require(channel.rotations.first)
+    let peer = rotation.oldDid == Self.ourOne ? Self.peerOfOne : Self.peerOfTwo
+
+    if whileAwaited { try await tablet.report(root: rotation.oldDid, peer: peer) }
+    answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    await migrator.run()
+    if !whileAwaited { try await tablet.report(root: rotation.oldDid, peer: peer) }
+
+    #expect(try await tablet.devices(of: rotation.mailboxDid) == [LinkedTablet.did])
+    #expect(try await tablet.isSentList(of: rotation.mailboxDid))
+    #expect(tablet.owed.last == peer)
+    if !whileAwaited { #expect(tablet.released.isEmpty) }
   }
 
   @Test("a linked device moves no chat")
@@ -558,6 +582,10 @@ final class RecordingRebindLists: RebindLists {
 
   func moved(old: String, new: String) async throws {
     moves.withLock { $0.append("\(old) \(new)") }
+  }
+
+  func settle(new: String) async throws {
+    moves.withLock { $0.append("settled \(new)") }
   }
 
   func dropped(new: String) async throws {}

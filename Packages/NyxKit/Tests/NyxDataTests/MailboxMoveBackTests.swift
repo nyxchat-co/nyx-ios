@@ -144,6 +144,26 @@ struct MailboxMoveBackTests {
     return try #require(try await store.all().compactMap(\.movesTo).first)
   }
 
+  // MARK: A linked device
+
+  @Test("a tablet's DID made under the mailbox is taken under the root the chat moved back to")
+  func reportAfterTheMoveBack() async throws {
+    let tablet = try await LinkedTablet.link(to: storage)
+    let migrator = migrator(lists: tablet.lists)
+    let newDid = try await startOne(migrator)
+    let old = try #require(channel.rotations.first).mailboxDid
+    let peer = old == Self.boxOne ? Self.peerOne : Self.peerTwo
+    answered.withLock { _ = $0.insert(newDid) }
+    await migrator.run()
+
+    try await tablet.report(root: old, peer: peer)
+
+    #expect(try await tablet.devices(of: newDid) == [LinkedTablet.did])
+    #expect(try await tablet.isSentList(of: newDid))
+    #expect(tablet.owed == [peer])
+    #expect(tablet.released.isEmpty)
+  }
+
   // MARK: Starting
 
   @Test(

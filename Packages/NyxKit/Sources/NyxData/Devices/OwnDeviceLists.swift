@@ -14,7 +14,8 @@ import NyxProtocol
 /// signs the next version without it and owes the peers that, quietly, the same way.
 ///
 /// A root that moves to a new DID with `did-rebind` gets a fresh list under the new root
-/// (`listFor`), and the devices follow it once the chat has moved (`moved`).
+/// (`listFor`), and the devices follow it once the chat has moved (`moved`, `settle`). The move is
+/// noted, so a device DID reported under the old root later is filed under the new one.
 ///
 /// Only the main device calls this: it is the one device that holds the keys of the roots.
 public struct OwnDeviceLists: RebindLists {
@@ -61,26 +62,31 @@ public struct OwnDeviceLists: RebindLists {
     self.clock = clock
   }
 
+  /// The most moves of one root that are followed from a report.
+  static let maxMoves = 32
+
   /// Takes what the linked device `device` reports of the DID it minted under `keys.root`: the DID
   /// is filed, the list is signed anew, the peers named by the bundles are owed it, and the device
-  /// gets its copy with the spares.
+  /// gets its copy with the spares. A root that has moved since is followed, and the peers' copy
+  /// then waits for a frame of the chat: nothing leaves from the chat because a report came in.
   public func takeKeys(from device: OwnDeviceRecord, _ keys: DeviceKeys) async throws {
-    guard let chat = try await roots.of(keys.root) else {
+    guard let chat = try await chat(of: keys.root) else {
       log.debug("Device keys for a root that no chat has dropped")
       return
     }
+    let root = chat.root
+    let moved = !KotlinText.equals(root, keys.root)
     let known = try await store.device(keys.did)
-    var list = try await store.list(root: keys.root).flatMap { $0.own ? $0 : nil }
+    var list = try await store.list(root: root).flatMap { $0.own ? $0 : nil }
     if known == nil {
-      let linked = try await store.linkedDevices(of: keys.root)
+      let linked = try await store.linkedDevices(of: root)
       if try await usedLocally(keys.did) || linked.count >= LinkRules.maxLinked {
         log.debug("Device keys refused: the DID is in use or the list is full")
         return
       }
       try await store.putThisDevice(
-        DeviceRecord(
-          rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
-    } else if known?.rootDid != keys.root || known?.ownerDeviceId != device.id {
+        DeviceRecord(rootDid: root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
+    } else if known?.rootDid != root || known?.ownerDeviceId != device.id {
       log.debug("Device keys refused: the DID belongs to another")
       return
     }
@@ -88,7 +94,7 @@ public struct OwnDeviceLists: RebindLists {
     // filed and stopped before it could sign
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
     if known?.retiredAt == nil, !named.contains(where: { KotlinText.equals($0, keys.did) }) {
-      guard let signed = try await sign(root: keys.root) else { return }
+      guard let signed = try await sign(root: root) else { return }
       list = signed
       var handed: [SpareHandOver] = []
       for peer in chat.peers {
@@ -97,7 +103,7 @@ public struct OwnDeviceLists: RebindLists {
       await outbox.queueFor(
         deviceId: device.id,
         items: LinkItems.lists(
-          chunked: OwnLists(lists: [OwnList(root: keys.root, blob: signed.blob)], spares: handed)))
+          chunked: OwnLists(lists: [OwnList(root: root, blob: signed.blob)], spares: handed)))
     }
     guard let blob = list?.blob else { return }
     for bundle in keys.bundles where chat.peers.contains(bundle.peer) {
@@ -107,7 +113,7 @@ public struct OwnDeviceLists: RebindLists {
           DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]))
         // At once, as at a removal: a contact that does not know the new device takes it for an
         // app too old to hear it in a call, and drops its first message
-        await release(chat.conversationId, recipient)
+        if !moved { await release(chat.conversationId, recipient) }
       }
     }
   }
@@ -166,15 +172,52 @@ public struct OwnDeviceLists: RebindLists {
   }
 
   public func moved(old: String, new: String) async throws {
-    guard let list = try await store.list(root: new), list.own else { return }
+    if try await !store.ownDevices().isEmpty {
+      try await store.noteMovedRoot(from: old, to: new)
+    }
+    let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
+    // With no list under `new`, a device reported while the answer was awaited still follows
+    let filed = try await store.linkedDevices(of: old)
+    guard list != nil || !filed.isEmpty else { return }
     try await store.moveRoot(from: old, to: new)
-    for device in try await store.ownDevices() {
+    if let list { await queueToOwnDevices(root: new, blob: list.blob) }
+  }
+
+  public func settle(new: String) async throws {
+    let linked = try await store.linkedDevices(of: new)
+    let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
+    let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
+    let unnamed = linked.contains { device in
+      !named.contains { KotlinText.equals($0, device.deviceDid) }
+    }
+    guard unnamed, let signed = try await sign(root: new) else { return }
+    await queueToOwnDevices(root: new, blob: signed.blob)
+    guard let chat = try await roots.of(new) else { return }
+    for recipient in try await recipients(of: chat.peers) {
+      try await oweList(
+        chat.conversationId, recipient, DevicesBody(list: signed.blob, bundles: []))
+    }
+  }
+
+  private func queueToOwnDevices(root: String, blob: Data) async {
+    for device in (try? await store.ownDevices()) ?? [] {
       await outbox.queueFor(
         deviceId: device.id,
         items: LinkItems.lists(
-          chunked: OwnLists(lists: [OwnList(root: new, blob: list.blob)], spares: [])),
+          chunked: OwnLists(lists: [OwnList(root: root, blob: blob)], spares: [])),
         send: .later)
     }
+  }
+
+  /// The chat of `root`, or of the root it has moved to since.
+  private func chat(of root: String) async throws -> OwnRootChat? {
+    var current = root
+    for _ in 0...Self.maxMoves {
+      if let chat = try await roots.of(current) { return chat }
+      guard let next = try await store.movedRoot(from: current) else { return nil }
+      current = next
+    }
+    return nil
   }
 
   public func dropped(new: String) async throws {

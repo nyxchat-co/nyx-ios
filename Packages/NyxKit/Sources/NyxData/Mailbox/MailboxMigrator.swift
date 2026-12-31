@@ -680,6 +680,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           await moveMarks(chat.peerDid, move.old, move.isBack ? nil : move.new)
           await oweResend(move.new, chat.peerDid)
         }
+        await settleLists(move.new)
         // The move can no longer be given up, so the contact's linked devices follow it now, while
         // the old DID still has its sessions
         if devicesNow {
@@ -694,6 +695,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       }
     } catch {
       log.warning("A moved chat was not recorded yet: \(errorTypeName(error))")
+    }
+  }
+
+  /// Outside the transaction of the move: a list is signed by the keys, not by the database.
+  private func settleLists(_ new: String) async {
+    do {
+      try await lists.settle(new: new)
+    } catch {
+      log.warning("The list of a moved root was not signed: \(errorTypeName(error))")
     }
   }
 
@@ -1101,6 +1111,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           try await confirm(move, closeOldAt: now() + delay)
         }
       }
+      await settleLists(move.new)
     } catch {
       log.warning("A moved group was not recorded yet: \(errorTypeName(error))")
     }
