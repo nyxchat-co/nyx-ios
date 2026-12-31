@@ -105,6 +105,23 @@ struct NewChatTests {
     #expect(try await minter.pending() == 0)
   }
 
+  @Test("a DID whose report could not be queued is not kept, so a later pass makes the chat again")
+  func didAndReportTogether() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await db.database.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER no_report BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT, 'no'); END
+          """)
+    }
+
+    await #expect(throws: (any Error).self) { try await minter(maximum: false).mintAll() }
+
+    #expect(try await db.deviceStore.thisDevices().isEmpty)
+    #expect(try await minter(maximum: false).pending() == 1)
+  }
+
   @Test(
     "a filed chat gets its DID at once below Maximum, and at Maximum none",
     arguments: [(true, [String]()), (false, ["c1"])])

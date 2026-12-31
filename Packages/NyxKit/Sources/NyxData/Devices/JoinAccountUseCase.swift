@@ -79,19 +79,19 @@ public struct DeviceMinter: Sendable {
       var identity = bundles.first?.bundle.ik
       if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
       guard let ik = identity else { continue }
-      try await store.putThisDevice(
-        DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true))
       let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
         Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
       }
-      for part in parts.isEmpty ? [[]] : parts {
-        let items = part.map {
-          DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
-        }
-        await outbox.queueLinking(
-          LinkItems.deviceKeys(DeviceKeys(root: chat.root, did: did, ik: ik, bundles: items)),
-          send: .atLinkUp)
+      let reports = (parts.isEmpty ? [[]] : parts).map { part in
+        DeviceKeys(
+          root: chat.root, did: did, ik: ik,
+          bundles: part.map {
+            DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
+          })
       }
+      try await outbox.keep(
+        DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
+        reports: reports)
       count += 1
     }
     return count

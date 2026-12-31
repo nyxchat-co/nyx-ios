@@ -244,8 +244,13 @@ public struct DeviceStore: Sendable {
 
   /// Marks `did` as this device's own under `root` (a linked device stores it from the snapshot
   /// and its own minting).
-  public func putThisDevice(_ device: DeviceRecord) async throws {
-    try await database.write { db in try device.insert(db, onConflict: .replace) }
+  public func putThisDevice(_ device: DeviceRecord, telling rows: [SyncOutboxRecord] = [])
+    async throws
+  {
+    try await database.write { db in
+      try device.insert(db, onConflict: .replace)
+      for var row in rows { try row.insert(db) }
+    }
   }
 
   // MARK: - Moved roots

@@ -74,11 +74,18 @@ struct KeyReportTests {
         linkPeerDid: Self.peerLink))
   }
 
-  private func report(_ name: String, mailbox: Bool = true) -> SyncItem {
-    LinkItems.deviceKeys(
-      DeviceKeys(
-        root: "did:peer:\(name)", did: mailbox ? "did:mb:\(name)" : "did:peer:\(name)-device",
-        ik: Data([4]), bundles: []))
+  private func report(_ name: String, mailbox: Bool = true) -> DeviceKeys {
+    DeviceKeys(
+      root: "did:peer:\(name)", did: mailbox ? "did:mb:\(name)" : "did:peer:\(name)-device",
+      ik: Data([4]), bundles: [])
+  }
+
+  /// What the minter does with a DID it made.
+  private func keep(_ name: String, mailbox: Bool = true, in outbox: SyncOutbox) async throws {
+    let keys = report(name, mailbox: mailbox)
+    try await outbox.keep(
+      DeviceRecord(rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, thisDevice: true),
+      reports: [keys])
   }
 
   private func linkUp(_ outbox: SyncOutbox) async {
@@ -96,7 +103,7 @@ struct KeyReportTests {
     try await pair()
     let outbox = outbox(draw: draw)
     await linkUp(outbox)
-    for name in names { await outbox.queueLinking(report(name), send: .atLinkUp) }
+    for name in names { try await keep(name, in: outbox) }
     return outbox
   }
 
@@ -229,7 +236,7 @@ struct KeyReportTests {
   func pairThatIsNoMailbox() async throws {
     try await pair(Self.plainLink)
     let outbox = outbox()
-    await outbox.queueLinking(report("r1"), send: .atLinkUp)
+    try await keep("r1", in: outbox)
     clock.advance(by: hours(3))
 
     await outbox.flush(.linking)
@@ -246,7 +253,7 @@ struct KeyReportTests {
   func loweredLevel() async throws {
     try await pair()
     let outbox = outbox()
-    for name in ["r1", "r2"] { await outbox.queueLinking(report(name), send: .atLinkUp) }
+    for name in ["r1", "r2"] { try await keep(name, in: outbox) }
     routes.maximum.withLock { $0 = false }
 
     await outbox.flush()
@@ -267,10 +274,8 @@ struct KeyReportTests {
     try await pair()
     routes.maximum.withLock { $0 = false }
     let outbox = outbox()
-    await outbox.queueLinking(report("r1", mailbox: false), send: .later)
-    await outbox.queueLinking(report("r2"), send: .later)
-
-    await outbox.flush()
+    try await keep("r1", mailbox: false, in: outbox)
+    try await keep("r2", in: outbox)
 
     #expect(reports.count == 1)
     #expect(reports.joined().contains("did:peer:r1-device"))
@@ -282,7 +287,7 @@ struct KeyReportTests {
     arguments: [nil, Int64(100 * 24 * 60 * 60 * 1_000)])
   func timeIsDrawnOnRead(beyond: Int64?) async throws {
     let outbox = try await waiting([])
-    var body = report("r1").encoded()
+    var body = LinkItems.deviceKeys(report("r1")).encoded()
     if let beyond { body.put("kept_report_at", Self.start + beyond) }
     try await store.enqueue(
       deviceId: "d1", kind: SyncKind.deviceKeys.rawValue, conversationId: nil,
@@ -294,15 +299,6 @@ struct KeyReportTests {
     clock.advance(by: hours(3))
     await linkUp(outbox)
     #expect(reports.count == 1)
-  }
-
-  @Test("a report already queued is not queued again, though it holds a time by then")
-  func queuedOnce() async throws {
-    let outbox = try await waiting(["r1"])
-
-    await outbox.queueLinking(report("r1"), send: .atLinkUp)
-
-    #expect(try await store.pending(deviceId: "d1").count == 1)
   }
 
   @Test("a report still waiting does not hold a sign-out or a link")

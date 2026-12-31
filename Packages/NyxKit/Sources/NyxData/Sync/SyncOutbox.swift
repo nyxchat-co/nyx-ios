@@ -104,9 +104,6 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case unasked
     /// With the next pass: the caller is inside a transaction or a receive.
     case later
-    /// Now below Maximum. At Maximum at a time of its own when the link pair comes up by itself:
-    /// the report would otherwise follow the mailbox it names in the mediator's eyes.
-    case atLinkUp
   }
 
   private struct State: Sendable {
@@ -455,15 +452,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     let now = clock.currentTimeMillis
     do {
       for item in await pieces(of: items) {
-        var json = item.encoded()
         guard SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: device.main),
-          var body = json.serialized(),
-          try await !isQueued(body, kind: item.kind, deviceId: device.id)
+          let body = item.encoded().serialized(),
+          try await !store.holds(deviceId: device.id, body: body)
         else { continue }
-        if case .linking(.deviceKeys, let keys) = item, await namesMailbox(keys) {
-          json.put(Self.keptReportAt, now + draw(Self.reportDelay))
-          body = json.serialized() ?? body
-        }
         try await store.enqueue(
           deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
           body: body, now: now, replacing: false)
@@ -476,27 +468,38 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case .now: await flush(.linking)
     case .unasked: await flush(.unaskedLinking)
     case .later: break
-    case .atLinkUp:
-      if !(await routes.perConversation()) { await flush(.linking) }
     }
     return true
   }
 
-  private func isQueued(_ body: String, kind: SyncKind, deviceId: String) async throws -> Bool {
-    guard kind == .deviceKeys else {
-      return try await store.holds(deviceId: deviceId, body: body)
+  /// Stores the DID this linked device made together with the reports that tell the main device of
+  /// it, in one transaction: a DID no report names would leave its chat not set up for good. Below
+  /// Maximum the reports go at once. One that names a mailbox gets a time of its own, and waits for
+  /// the link pair to come up by itself: it would otherwise follow the mailbox in the mediator's eyes.
+  func keep(_ device: DeviceRecord, reports: [DeviceKeys]) async throws {
+    let now = clock.currentTimeMillis
+    var rows: [SyncOutboxRecord] = []
+    for main in try await devices.ownDevices() where main.main {
+      for keys in reports {
+        var json = LinkItems.deviceKeys(keys).encoded()
+        if await namesMailbox(keys.did) {
+          json.put(Self.keptReportAt, now + draw(Self.reportDelay))
+        }
+        guard let body = json.serialized() else { continue }
+        rows.append(
+          SyncOutboxRecord(
+            deviceId: main.id, kind: SyncKind.deviceKeys.rawValue, conversationId: nil, body: body,
+            queuedAt: now))
+      }
     }
-    return try await store.pending(deviceId: deviceId, conversationId: nil).contains { row in
-      guard var queued = try? JSONObject(parsing: row.body) else { return false }
-      queued.remove(Self.keptReportAt)
-      return queued.serialized() == body
-    }
+    try await devices.putThisDevice(device, telling: rows)
+    if !(await routes.perConversation()) { await flush(.linking) }
   }
 
-  /// Whether a report names a mailbox: it then keeps a time of its own at every level.
-  private func namesMailbox(_ report: JSONObject) async -> Bool {
+  /// Whether a report of `did` names a mailbox: it then keeps a time of its own at every level.
+  private func namesMailbox(_ did: String) async -> Bool {
     if await routes.perConversation() { return true }
-    return await routes.isMailbox(report.optString("did"))
+    return await routes.isMailbox(did)
   }
 
   /// At Maximum a `lists` item is cut into one per root, so no frame names two chats.
@@ -885,7 +888,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       let body = try? JSONObject(parsing: row.body)
     else { return false }
     if body.has(Self.keptReportAt) { return true }
-    return await namesMailbox(body)
+    return await namesMailbox(body.optString("did"))
   }
 
   /// One of `reports` whose time has come by `latest`, drawn so that their order tells nothing, on a
