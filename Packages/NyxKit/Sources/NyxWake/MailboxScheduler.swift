@@ -150,6 +150,10 @@ public actor MailboxScheduler {
   /// cancelled, and those whose dial failed.
   @discardableResult
   public func catchUp(_ dids: Set<String>) async -> Set<String> {
+    // No turn is taken while Tor is down: links kept waiting would all dial in the second it
+    // returned
+    await dialer.awaitReady()
+    if Task.isCancelled { return dids }
     var owed = Set<String>()
     if let pinned, dids.contains(pinned), await !bringUp(pinned) { owed.insert(pinned) }
     var first = true
@@ -180,6 +184,7 @@ public actor MailboxScheduler {
 
   /// Dials the next mailbox of the sweep, or none when none is due. Returns its DID.
   public func sweepOnce() async -> String? {
+    guard await dialer.isReady() else { return nil }
     let boxes = await dialer.mailboxes()
     sweptOwing.formIntersection(boxes.filter(\.owes).map(\.did))
     guard
@@ -211,6 +216,8 @@ public actor MailboxScheduler {
     let up = await dial.value
     dialing[did] = nil
     if !up {
+      // Or the link would go on waiting, and dial beside every other that waited with it
+      await dialer.giveUp(did)
       forget(did)
     } else if lastFrameAt[did] != nil {
       lastFrameAt[did] = now()

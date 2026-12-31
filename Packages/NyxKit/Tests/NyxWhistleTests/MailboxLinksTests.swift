@@ -423,6 +423,28 @@ struct MailboxLinksTests {
     #expect(rig.sockets.sockets.isEmpty)
   }
 
+  @Test("links that waited for Tor dial a gap of their own after it, and the one on screen at once")
+  func spreadAfterTor() async throws {
+    let rig = Self()
+    rig.tor.set(.off)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.pin(Self.didB)
+    #expect(await waitUntil { rig.tor.calls.contains { $0.hasPrefix("start") } })
+    try await Task.sleep(for: .milliseconds(100))
+
+    rig.tor.set(.ready)
+    #expect(await waitUntil { rig.sockets.sockets.count == 1 })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.map(\.whistleDid) == [Self.didB])
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.count == 2
+      })
+  }
+
   @Test("below Maximum, work caused elsewhere brings a mailbox up as before")
   func belowMaximumNoReach() async {
     let rig = Self(maximum: false)

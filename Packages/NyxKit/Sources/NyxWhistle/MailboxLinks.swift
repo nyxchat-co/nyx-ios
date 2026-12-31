@@ -282,6 +282,38 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     }
   }
 
+  // MARK: Tor, for the scheduler
+
+  /// Whether Tor is up, so that a link can be dialled; it is asked to start when not.
+  public func torReady() -> Bool {
+    if tor.status == .ready { return true }
+    askTor()
+    return false
+  }
+
+  /// Returns once `torReady()`, or when cancelled.
+  public func awaitTor() async {
+    while !Task.isCancelled && !torReady() {
+      let updates = tor.statusUpdates()
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask {
+          for await status in updates where status == .ready { return }
+        }
+        group.addTask { [clock] in
+          try? await clock.sleep(for: AppConstants.Whistle.torStartRepeat)
+        }
+        await group.next()
+        group.cancelAll()
+      }
+    }
+  }
+
+  /// Drops what asks for the link of `mailboxDid` to be dialled: what it owes stays queued for a
+  /// later dial.
+  public func giveUp(_ mailboxDid: String) {
+    state.withLock { $0.links[mailboxDid] }?.giveUp()
+  }
+
   // MARK: Links
 
   private func linkFor(_ mailboxDid: String) -> WhistleLink {

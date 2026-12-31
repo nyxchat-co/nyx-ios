@@ -15,6 +15,8 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
     var up: Set<String> = []
     var held: Set<String> = []
     var clock: Int64 = 0
+    var torDown = false
+    var givenUp: [String] = []
   }
 
   let state = OSAllocatedUnfairLock(initialState: State())
@@ -26,6 +28,14 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
   }
 
   func mailboxes() async -> [MailboxActivity] { state.withLock { $0.boxes } }
+
+  func isReady() async -> Bool { !state.withLock { $0.torDown } }
+
+  func awaitReady() async {
+    while state.withLock({ $0.torDown }) { await Task.yield() }
+  }
+
+  func giveUp(_ did: String) async { state.withLock { $0.givenUp.append(did) } }
 
   func mailbox(of slot: String) async -> String? { owners[slot] }
 
@@ -172,6 +182,35 @@ struct MailboxSchedulerTests {
 
     #expect(await scheduler.send("a") == false)
     #expect(await scheduler.hot.isEmpty)
+  }
+
+  @Test("no turn of the sweep or of a catch-up is taken while Tor is down")
+  func nothingWhileTorIsDown() async {
+    dialer.state.withLock {
+      $0.torDown = true
+      $0.boxes = [MailboxActivity(did: "a", lastConnectedAtMs: 0, lastTrafficAtMs: 0, owes: true)]
+    }
+    let scheduler = scheduler()
+
+    #expect(await scheduler.sweepOnce() == nil)
+    let caughtUp = Task { await scheduler.catchUp(["a"]) }
+    try? await Task.sleep(for: .milliseconds(100))
+    #expect(dialer.state.withLock { $0.dials }.isEmpty)
+
+    dialer.state.withLock { $0.torDown = false }
+    #expect(await caughtUp.value.isEmpty)
+    #expect(dialer.state.withLock { $0.dials.map(\.did) } == ["a"])
+  }
+
+  @Test("a dial that did not come up is given up")
+  func failedDialIsGivenUp() async {
+    dialer.state.withLock { $0.fails = ["a"] }
+    let scheduler = scheduler()
+
+    _ = await scheduler.send("a")
+    _ = await scheduler.send("b")
+
+    #expect(dialer.state.withLock { $0.givenUp } == ["a"])
   }
 
   @Test("a link with no frame for two minutes closes, and the pinned one does not")

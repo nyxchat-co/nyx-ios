@@ -39,4 +39,10 @@ struct MailboxLinksDialer: MailboxDialer {
   func closeNextDue() async -> Bool { await closeDue() }
 
   func isUp(_ did: String) async -> Bool { links.isUp(did) }
+
+  func isReady() async -> Bool { links.torReady() }
+
+  func awaitReady() async { await links.awaitTor() }
+
+  func giveUp(_ did: String) async { links.giveUp(did) }
 }

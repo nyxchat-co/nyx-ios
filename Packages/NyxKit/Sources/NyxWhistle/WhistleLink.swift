@@ -263,6 +263,13 @@ final class WhistleLink: Sendable {
     if !ignored { ring() }
   }
 
+  /// The dial that was asked for did not come up in time: it is no longer owed. A pin and a hold
+  /// stay.
+  func giveUp() {
+    flags.withLock { $0.demand = false }
+    bell.ring()
+  }
+
   /// One foreground check for replies: connect, take what is queued, close when idle.
   func poll() {
     let ignored = flags.withLock { flags in
@@ -540,6 +547,7 @@ final class WhistleLink: Sendable {
       if isDraining || Task.isCancelled { break }
       if torStatus() != .ready {
         await awaitTor()
+        if kind == .mailbox { await spreadAfterTor() }
         continue
       }
       flags.withLock { $0.pollOnce = false }
@@ -626,6 +634,25 @@ final class WhistleLink: Sendable {
     }
     linkState.set(.idle)
   }
+
+  /// Mailbox links that waited for Tor together do not dial together: each takes a gap of its own,
+  /// unless its chat is on screen or a call holds it.
+  private func spreadAfterTor() async {
+    guard hasReason, !isDraining, !isHeld, torStatus() == .ready else { return }
+    let gap = AppConstants.Mailbox.catchUpGap(
+      raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000
+        * Foundation.log(1 - randomUnit()))
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { [clock] in try? await clock.sleep(for: gap) }
+      group.addTask { [weak self, bell] in
+        while let self, !self.isHeld, !self.isDraining, !Task.isCancelled { await bell.wait() }
+      }
+      await group.next()
+      group.cancelAll()
+    }
+  }
+
+  private var isHeld: Bool { flags.withLock { $0.pins > 0 || $0.holds > 0 } }
 
   private func finish() {
     let call = flags.withLock { flags in
