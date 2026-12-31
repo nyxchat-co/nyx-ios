@@ -259,10 +259,6 @@ public actor JoinAccountUseCase: JoinFlow {
       progress.advance(from: .importing, to: .failed)
       return
     }
-    // The level this device joined at is the lowest it keeps: the main device refused a lower one
-    if let index = PrivacyLevel.allCases.firstIndex(of: await env.level()) {
-      try? await store.raiseLevelFloor(to: index)
-    }
     guard progress.advance(from: .importing, to: .minting) else { return }
     do {
       // At Maximum each DID is a mailbox: the most recent chat gets its own now, so the device is

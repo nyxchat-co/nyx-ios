@@ -355,14 +355,19 @@ public final class SessionContainer: Sendable {
             try await incomingGroupMessageHandler.handleMessage(document)
             try await incomingControlFrameHandler.handleMessage(document)
           },
-          currentLevel: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
           applySettings: { [unowned self] name, level in
             if let name {
               try await accountStore.setDisplayName(name)
               try await groupMemberStore.setOurName(name)
             }
-            if let level { _ = await app.setPrivacyLevel(level) }
+            guard let level else { return }
+            switch await app.setPrivacyLevel.takeOver(level) {
+            case .applied: break
+            // Unacknowledged, so the frame comes again: one not stored is taken again after a kill
+            case .notSaved, .notChanged, .failed, .belowMain: throw PrivacyLevelNotTakenError()
+            }
           },
+          tellLevel: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
           linking: { [unowned self] item, device in try await linkSyncItems.take(item, from: device)
           },
           deleteChat: { [unowned self] conversationId in
@@ -1089,3 +1094,6 @@ public final class SessionContainer: Sendable {
       isDraining: { [dial = app.dailyMainDial] in dial.isDraining })
   }
 }
+
+/// A level another device of the account told could not be taken over.
+private struct PrivacyLevelNotTakenError: Error {}
