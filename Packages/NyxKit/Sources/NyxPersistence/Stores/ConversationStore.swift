@@ -250,6 +250,15 @@ public struct ConversationStore: Sendable {
     }
   }
 
+  /// Moves the picture put on the contact of the chat `from` to the chat `conversationId`, unless
+  /// that one has its own, which stays.
+  public func takeContactPicture(from: String, conversationId: String) async throws {
+    try await execute(
+      "UPDATE OR IGNORE contact_pictures SET conversation_id = :conversationId "
+        + "WHERE conversation_id = :from",
+      ["from": from, "conversationId": conversationId])
+  }
+
   /// Sets whether our picture goes to the peer of the direct chat `conversationId`.
   public func setShareAvatar(conversationId: String, share: Bool) async throws {
     try await execute(

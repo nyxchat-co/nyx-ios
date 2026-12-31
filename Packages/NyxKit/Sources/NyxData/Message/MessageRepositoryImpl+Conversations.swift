@@ -269,6 +269,9 @@ extension MessageRepositoryImpl {
         try await conversationStore.addMovedMessageActivity(
           conversationId: keptId, unreadCount: entity.unreadCount, timestamp: entity.timestamp)
       }
+      // What we named and drew them with goes to the row that stays, where that has neither
+      try await contactStore.takeNickname(from: conversationId, contactId: keptId)
+      try await conversationStore.takeContactPicture(from: conversationId, conversationId: keptId)
       try await contactStore.deleteContactById(conversationId)
       try await conversationStore.deleteConversationById(conversationId)
       return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?
