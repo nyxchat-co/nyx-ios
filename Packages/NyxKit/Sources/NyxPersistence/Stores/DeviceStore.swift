@@ -520,6 +520,7 @@ public struct DeviceStore: Sendable {
   private static let toldKeys = (level: "main-level", rev: "main-level-rev")
   private static let raisedKeys = (level: "raised-level", rev: "raised-level-rev")
   private static let sentLevelKey = "sent-level"
+  private static let untakenLevelKey = "untaken-level"
 
   private struct LevelEntry {
     let index: Int
@@ -587,6 +588,32 @@ public struct DeviceStore: Sendable {
       try db.execute(
         sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
         arguments: [Self.sentLevelKey, index])
+    }
+  }
+
+  /// On the main device, the highest level a linked device raised to that could not be taken over
+  /// here; nil when there is none.
+  public func untakenLevel() async throws -> Int? {
+    try await database.read { db in
+      try Int.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.untakenLevelKey])
+    }
+  }
+
+  public func noteUntakenLevel(_ index: Int) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO sync_revs (key, rev) VALUES (?, ?) \
+          ON CONFLICT (key) DO UPDATE SET rev = max(rev, excluded.rev)
+          """,
+        arguments: [Self.untakenLevelKey, index])
+    }
+  }
+
+  public func forgetUntakenLevel() async throws {
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.untakenLevelKey])
     }
   }
 
@@ -670,8 +697,11 @@ public struct DeviceStore: Sendable {
 
   private static func forgetLevels(_ db: Database) throws {
     try db.execute(
-      sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?)",
-      arguments: [toldKeys.level, toldKeys.rev, raisedKeys.level, raisedKeys.rev, sentLevelKey])
+      sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?, ?)",
+      arguments: [
+        toldKeys.level, toldKeys.rev, raisedKeys.level, raisedKeys.rev, sentLevelKey,
+        untakenLevelKey,
+      ])
   }
 
   /// The removed devices whose `unlink` is still owed, each with the pair it is owed over.

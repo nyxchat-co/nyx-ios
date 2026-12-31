@@ -594,6 +594,63 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 1 && wire.sent[0].envelope.contains("lan-qr"))
   }
 
+  private static func group(_ id: String) -> Ask {
+    Ask(id: id, op: Ask.createGroup, args: JSONObject(["name": .string("Friends")]))
+  }
+
+  @Test("an ask that comes again is answered again and run once, for the device that made it")
+  func askRunsOnce() async throws {
+    let device = try await linkedDevice()
+    let other = OwnDeviceRecord(
+      id: "d3", name: "desk", platform: "mac", main: false, linkOurDid: "o3", linkPeerDid: "p3")
+    try await store.putOwnDevice(other)
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+
+    await requests.take(from: device, Self.group("a1"))
+    await requests.take(from: device, Self.group("a1"))
+
+    #expect(ops.ran == ["createGroup"])
+    #expect(wire.sent.count == 2)
+    #expect(wire.sent.allSatisfy { $0.envelope.contains("group-of-0") })
+    // The id is the asker's own: another device's ask under it is another ask
+    await requests.take(from: other, Self.group("a1"))
+    #expect(ops.ran == ["createGroup", "createGroup"])
+  }
+
+  @Test("an ask that comes again while it is being worked on is not run beside it")
+  func askUnderWayRunsOnce() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    ops.hold()
+    let requests = requests(ops: ops)
+
+    let first = Task { await requests.take(from: device, Self.group("a1")) }
+    try await waitUntil { !ops.ran.isEmpty }
+    let second = Task { await requests.take(from: device, Self.group("a1")) }
+    try await Task.sleep(for: .milliseconds(50))
+    ops.release()
+    await first.value
+    await second.value
+
+    #expect(ops.ran == ["createGroup"])
+  }
+
+  @Test("the answers kept are the last ones only")
+  func askAnswersBounded() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+
+    for index in 0...RootRequests.maxTaken {
+      await requests.take(from: device, Self.group("a\(index)"))
+    }
+    await requests.take(from: device, Self.group("a\(RootRequests.maxTaken)"))
+    await requests.take(from: device, Self.group("a0"))
+
+    #expect(ops.ran.count == RootRequests.maxTaken + 2)
+  }
+
   private func linkedDevice() async throws -> OwnDeviceRecord {
     let device = OwnDeviceRecord(
       id: "d2", name: "tablet", platform: "ios", main: false, linkOurDid: "o2", linkPeerDid: "p2")
@@ -656,6 +713,13 @@ private final class FakeRootOps: RootOps {
   /// What the main device was made to do.
   var ran: [String] { calls.withLock { $0 } }
 
+  private let held = OSAllocatedUnfairLock(initialState: false)
+
+  /// Keeps `createGroup` from ending until `release`.
+  func hold() { held.withLock { $0 = true } }
+
+  func release() { held.withLock { $0 = false } }
+
   private func record(_ call: String) { calls.withLock { $0.append(call) } }
 
   func showCode() async -> String? {
@@ -673,6 +737,7 @@ private final class FakeRootOps: RootOps {
   }
   func createGroup(name: String, members: [String]) async -> String? {
     record("createGroup")
+    while held.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
     return "group-of-\(members.count)"
   }
   func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool {

@@ -155,11 +155,16 @@ struct MainDeviceLevelTests {
     try await store.noteRaisedLevel(2, rev: 9)
     try await store.noteSentLevel(1)
     #expect(try await store.sentLevel() == 1)
+    // The highest of the raises left untaken
+    try await store.noteUntakenLevel(2)
+    try await store.noteUntakenLevel(1)
+    #expect(try await store.untakenLevel() == 2)
 
     try await store.deleteAllOwnDevices()
 
     #expect(try await store.mainLevel() == nil)
     #expect(try await store.sentLevel() == nil)
+    #expect(try await store.untakenLevel() == nil)
     withExtendedLifetime(directory) {}
   }
 }

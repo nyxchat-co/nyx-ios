@@ -38,6 +38,8 @@ public actor RootRequests {
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
   private static let maxMembers = 100
+  /// How many asks already taken are remembered with their answers.
+  static let maxTaken = 64
   private static let askMaxAgeMs: Int64 = 10 * 60 * 1_000
   /// What the main device alone does at Maximum: an ask on the link pair, and the DID or the invite
   /// the main device makes right after it, would tie the two for the mediator.
@@ -56,6 +58,9 @@ public actor RootRequests {
 
   private var waiting: [String: CheckedContinuation<Answer?, Never>] = [:]
   private var early: [String: (answer: Answer, at: ContinuousClock.Instant)] = [:]
+  /// What became of the last asks taken, by the device that asked and the ask's id, oldest first:
+  /// a frame that runs again is answered again and nothing is run twice. For this process only.
+  private var taken: [(key: String, answer: Task<Answer, Never>)] = []
   /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
   private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
 
@@ -193,8 +198,21 @@ public actor RootRequests {
   /// the main device does.
   public func take(from device: OwnDeviceRecord, _ ask: Ask) async {
     guard (try? await directory.isMain()) == true, !device.main else { return }
-    let answer = await run(ask)
+    let answer = await answerOnce(to: ask, of: device.id).value
     await outbox.queueFor(deviceId: device.id, items: [LinkItems.answer(answer)])
+  }
+
+  /// The answer of `ask`, run now unless it has been taken already, ended or not. Nothing suspends
+  /// between the look and the note.
+  private func answerOnce(to ask: Ask, of deviceId: String) -> Task<Answer, Never> {
+    let key = "\(deviceId) \(ask.id)"
+    if let known = taken.first(where: { $0.key.utf8.elementsEqual(key.utf8) }) {
+      return known.answer
+    }
+    let answer = Task { await run(ask) }
+    taken.append((key, answer))
+    if taken.count > Self.maxTaken { taken.removeFirst() }
+    return answer
   }
 
   private func run(_ ask: Ask) async -> Answer {

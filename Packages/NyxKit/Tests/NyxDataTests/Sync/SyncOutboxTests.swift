@@ -208,6 +208,25 @@ struct SyncOutboxTests {
     #expect(try await store.pending(deviceId: "d2").map(\.body) == before)
   }
 
+  @Test("a level the person chooses drops the raise left untaken; one said by itself does not")
+  func personDropsUntaken() async throws {
+    // With no device linked too, or the raise would come back with the next one linked
+    try await storage.deviceStore.noteUntakenLevel(2)
+    await outbox.settingsChanged(name: nil, level: "standard")
+    #expect(try await storage.deviceStore.untakenLevel() == nil)
+
+    try await link("d2")
+    try await storage.deviceStore.noteUntakenLevel(2)
+    await outbox.tellLevel("standard")
+    #expect(try await storage.deviceStore.untakenLevel() == 2)
+    await outbox.settingsChanged(name: "Ana", level: nil)
+    #expect(try await storage.deviceStore.untakenLevel() == 2)
+
+    await outbox.settingsChanged(name: nil, level: "standard")
+
+    #expect(try await storage.deviceStore.untakenLevel() == nil)
+  }
+
   @Test("a message relayed for a stale sender waits for a frame as well")
   func relayWaits() async throws {
     try await seedChat()

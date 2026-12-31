@@ -476,6 +476,39 @@ struct SyncApplierTests {
     #expect(row.isArchived)
   }
 
+  /// A `sync` frame as written by another app, from its literal body.
+  private func apply(literal body: String) async throws {
+    try await applier.applySync(
+      messageJson: ControlEnvelope.frame(
+        .sync, body: JSONObject(parsing: body), from: Self.linkPeer, to: Self.linkOurs))
+  }
+
+  // Android names the middle level "tor" here, this app "medium"
+  @Test(
+    "the middle level is taken under either app's name, and no other name is",
+    arguments: [("tor", PrivacyLevel.tor), ("medium", .tor), ("Tor", nil), ("onion", nil)])
+  func eitherName(name: String, level: PrivacyLevel?) async throws {
+    try await pairMain()
+
+    try await apply(literal: #"{"items":[{"t":"settings","rev":7,"level":"\#(name)"}]}"#)
+
+    let index = level.flatMap(PrivacyLevel.allCases.firstIndex(of:))
+    #expect(try await db.deviceStore.mainLevel() == index)
+    #expect(effects.events == (level == nil ? [] : ["settings - tor"]))
+  }
+
+  @Test("a raise the main device could not take is kept for the next session")
+  func untakenKept() async throws {
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
+    effects.failSettings(true)
+
+    await #expect(throws: (any Error).self) {
+      try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+    }
+
+    #expect(try await db.deviceStore.untakenLevel() == maximum)
+  }
+
   @Test("local-delete removes the messages here and nothing else")
   func localDelete() async throws {
     try await db.store(

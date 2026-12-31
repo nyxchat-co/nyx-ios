@@ -6795,7 +6795,11 @@ its own, applied or not, and tells it as a session opens when the one it last to
 another (`AccountLevelCatchUp`, which on a linked device takes a higher level of the main device
 over instead). What it says so by itself takes the rev it holds plus one, without the clock, so it
 outranks no change a linked device made meanwhile; a name that waits in its queue is rewritten to
-one it takes from a linked device (nyx-android's `docs/protocols/groups.md`).
+one it takes from a linked device (nyx-android's `docs/protocols/groups.md`). A linked device's
+raise the main device cannot take over is kept and tried as a session opens, until the person
+chooses a level there. The middle level is "medium" here and "tor" from an Android in a `settings`
+item; each reads both (`PrivacyLevel(deviceName:)`). The main device keeps the answers of the last
+asks, so a frame that runs again runs nothing twice (`RootRequests`).
 
 iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
 Android keeps it after; a level or a role that cannot be read lowers nothing.
