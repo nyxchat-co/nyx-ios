@@ -1,4 +1,3 @@
-import AVFoundation
 import CallKit
 import NyxDomain
 import Testing
@@ -6,53 +5,17 @@ import os
 
 @testable import NyxCall
 
-/// Who ended a call the system says has ended: only an end that cannot be anything but the
-/// person's own counts as theirs.
+/// What ended a call the system says has ended: an end with another call seen during the ring is
+/// the system's.
 @Suite(.timeLimit(.minutes(1)))
 struct CallEndSourceTests {
-  private static func facts(
-    otherCallSeen: Bool = false, ringAgeMs: Int64? = 2_000,
-    outputs: [AVAudioSession.Port] = [.builtInReceiver], watch: Bool = false
-  ) -> CallEndFacts {
-    CallEndFacts(
-      otherCallSeen: otherCallSeen, ringAgeMs: ringAgeMs, outputs: outputs,
-      watchMayBePaired: watch)
-  }
-
-  @Test("tells the person's own end from an accessory's and the system's")
-  func source() {
-    let table: [(String, CallEndFacts, CallSystemEndSource)] = [
-      ("the earpiece", Self.facts(), .person),
-      ("the loudspeaker", Self.facts(outputs: [.builtInSpeaker]), .person),
-      ("another call seen", Self.facts(otherCallSeen: true), .system),
-      ("another call seen, early", Self.facts(otherCallSeen: true, ringAgeMs: 100), .system),
-      ("a ring that just began", Self.facts(ringAgeMs: 1_999), .unattributed),
-      ("another call and a car", Self.facts(otherCallSeen: true, outputs: [.carAudio]), .system),
-      ("a car", Self.facts(outputs: [.carAudio]), .unattributed),
-      ("a headset", Self.facts(outputs: [.bluetoothHFP]), .unattributed),
-      ("buds", Self.facts(outputs: [.bluetoothA2DP]), .unattributed),
-      ("a wired headset", Self.facts(outputs: [.headphones]), .unattributed),
-      (
-        "a second output", Self.facts(outputs: [.builtInSpeaker, .bluetoothLE]), .unattributed
-      ),
-      ("no output to read", Self.facts(outputs: []), .unattributed),
-      ("a watch", Self.facts(watch: true), .unattributed),
-      ("a call this process did not report", Self.facts(ringAgeMs: nil), .unattributed),
-    ]
-    for (name, facts, source) in table {
-      #expect(facts.source == source, "\(name)")
-    }
-  }
-
-  @Test(
-    "yields an end with who made it, from what was read when the ring was reported",
-    arguments: [(1_000, CallSystemEndSource.unattributed), (5_000, .person)])
-  func endAction(after: Int, source: CallSystemEndSource) async {
+  @Test("an end with no other call to be seen is the person's or an accessory's")
+  func endAction() async {
     let rung = Rung()
     let uuid = UUID()
     rung.ring(uuid)
 
-    #expect(await rung.end(uuid, after: after) == source)
+    #expect(await rung.end(uuid) == .unattributed)
   }
 
   /// When another call shows against a ring, and is gone before the Decline.
@@ -78,7 +41,7 @@ struct CallEndSourceTests {
     }
     rung.calls.set([])
 
-    #expect(await rung.end(uuid, after: 5_000) == .system)
+    #expect(await rung.end(uuid) == .system)
   }
 
   /// How the Nyx call before a ring still shows on the phone.
@@ -102,7 +65,7 @@ struct CallEndSourceTests {
     rung.calls.change(PhoneCall(uuid: first, hasEnded: ended))
     rung.calls.change(PhoneCall(uuid: second, hasEnded: false))
 
-    #expect(await rung.end(second, after: 5_000) == .person)
+    #expect(await rung.end(second) == .unattributed)
   }
 
   @Test("a report the system refused leaves nothing behind", arguments: [true, false])
@@ -115,17 +78,16 @@ struct CallEndSourceTests {
       try? await rung.system.reportIncoming(uuid: uuid, hasVideo: false)
     }
 
-    // Its age is not known any more, as that of a call never reported
-    #expect(await rung.end(uuid, after: 5_000) == .unattributed)
+    // Nothing was seen of another call, then or now
+    #expect(await rung.end(uuid) == .unattributed)
   }
 }
 
-/// A `CallKitSystem` over doubles: the phone's calls, the provider and the clock are the test's.
+/// A `CallKitSystem` over doubles: the phone's calls and the provider are the test's.
 private struct Rung {
   let calls = FakePhoneCalls()
   let provider: RingProvider
   let system: CallKitSystem
-  private let clock = ManualMs()
 
   init(holdsReports: Bool = false, refuses: Bool = false) {
     let provider = RingProvider(configuration: CallKitSystem.configuration())
@@ -133,17 +95,15 @@ private struct Rung {
     provider.refuses = refuses
     self.provider = provider
     system = CallKitSystem(
-      provider: provider, controller: AcceptingCallController(), watchMayBePaired: { false },
-      outputs: { [.builtInReceiver] }, calls: calls, nowMs: { [clock] in clock.now })
+      provider: provider, controller: AcceptingCallController(), calls: calls)
   }
 
   func ring(_ uuid: UUID) {
     system.reportIncomingNow(uuid: uuid, opensApp: false) { _ in }
   }
 
-  /// Who the system says ended `uuid`, `after` milliseconds from now.
-  func end(_ uuid: UUID, after: Int) async -> CallSystemEndSource? {
-    clock.advance(Int64(after))
+  /// What the system says ended `uuid`.
+  func end(_ uuid: UUID) async -> CallSystemEndSource? {
     system.provider(provider, perform: CXEndCallAction(call: uuid))
     var events = system.events.makeAsyncIterator()
     while let event = await events.next() {
@@ -222,10 +182,4 @@ final class AcceptingCallController: CXCallController {
   ) {
     completion(nil)
   }
-}
-
-private final class ManualMs: Sendable {
-  private let value = OSAllocatedUnfairLock(initialState: Int64(10_000))
-  var now: Int64 { value.withLock { $0 } }
-  func advance(_ ms: Int64) { value.withLock { $0 += ms } }
 }

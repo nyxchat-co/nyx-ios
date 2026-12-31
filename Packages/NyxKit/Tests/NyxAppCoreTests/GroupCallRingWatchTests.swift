@@ -328,7 +328,8 @@ struct GroupRingsNoticeTests {
     switch row.event {
     case .nothing: break
     case .answered: await rings.systemEvent(.answer(try #require(rung.withLock { $0 })))
-    case .declined: await rings.systemEvent(.end(try #require(rung.withLock { $0 }), .person))
+    case .declined:
+      await rings.systemEvent(.end(try #require(rung.withLock { $0 }), .unattributed))
     case .ended: await rings.callEnded("c")
     case .locked: await rings.appLocked()
     case .answeredUnderALock:

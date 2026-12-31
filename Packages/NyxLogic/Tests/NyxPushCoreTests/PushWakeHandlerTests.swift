@@ -237,22 +237,6 @@ final class PushWakeHandlerTests {
     #expect(handler.ringVerdict(ring) == .cancelled)
   }
 
-  @Test("should hand a ring its dismiss token, and none for a ring that is over or has no secret")
-  func ringVerdictDismissToken() throws {
-    try registeredUnder(.a)
-    let secret: [UInt8] = (0xb0...0xb7).map(UInt8.init)
-    let ring = try wake(key: Self.key, kinds: 0x04, ringId: Self.ringId, secret: secret)
-
-    #expect(
-      handler.ringVerdict(ring)
-        == .ring(id: Self.ringIdHex, dismiss: DismissToken(Self.ringId + secret)))
-    #expect(
-      handler.ringVerdict(try wake(key: Self.key, kinds: 0x04, ringId: Self.ringId))
-        == .ring(id: Self.ringIdHex, dismiss: nil))
-    handler.ringFinished(Self.ringIdHex)
-    #expect(handler.ringVerdict(ring) == .cancelled)
-  }
-
   @Test("should not ring for an account whose logout clean-up is still owed")
   func ringVerdictAfterLogout() throws {
     try registeredUnder(.a)

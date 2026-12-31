@@ -69,30 +69,6 @@ struct MediatorCallSignalingReconnectTests {
     #expect(Set(relays.map { $0.optString("id") }).count == 1)
   }
 
-  @Test(
-    "an offer asks for a dismiss and is answered once by its relay id, and no other relay asks")
-  func offerAsksForDismiss() async {
-    Self.authenticate(correlator, connection: 1)
-    writer.answer { [correlator, packer] write in
-      correlator.onAck(connectionID: write.connectionID, ids: [packer.lastID])
-      return true
-    }
-    let calls = signaling()
-    let offer = Self.signal(.offer(rev: 1, media: [.audio], sdp: "v=0"))
-
-    _ = await calls.relay(offer, to: Self.peer)
-    _ = await calls.relay(Self.signal(.end(.hangup)), to: Self.peer)
-
-    let relays = packer.plaintexts.filter { $0.optString("type") == CallRelay.typeRelay }
-    #expect(relays.map { $0.optJSONObject("body")?.has("dismiss") } == [true, false])
-    #expect(relays.first?.optJSONObject("body")?.optBoolean("dismiss") == true)
-    let relayID = relays.first?.optString("id") ?? ""
-    #expect(calls.ringDismissed(connectionID: 2, requestID: relayID) == nil)
-    #expect(calls.ringDismissed(connectionID: 1, requestID: "another") == nil)
-    #expect(calls.ringDismissed(connectionID: 1, requestID: relayID) == offer.callId)
-    #expect(calls.ringDismissed(connectionID: 1, requestID: relayID) == nil)
-  }
-
   @Test("a signal that finds no connection is given up once the call may no longer reconnect")
   func waitIsBounded() async {
     let clock = TestClock()

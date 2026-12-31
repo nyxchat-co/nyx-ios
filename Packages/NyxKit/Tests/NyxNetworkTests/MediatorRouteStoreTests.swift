@@ -351,50 +351,6 @@ struct MediatorRouteStorePushTests {
     init(_ initial: Bool?) { saved.withLock { $0 = initial } }
     func current() -> Bool? { saved.withLock { $0 } }
     func save(_ allowed: Bool) { saved.withLock { $0 = allowed } }
-    private let direct = OSAllocatedUnfairLock(initialState: false)
-    func isDirect() -> Bool { direct.withLock { $0 } }
-    func saveDirect(_ value: Bool) { direct.withLock { $0 = value } }
-  }
-
-  @Test("Standard is known only once it was read, or from the mirror of an earlier read")
-  func knownDirect() {
-    #expect(!MediatorRouteStore(preferences: Self.locked(), pushMirror: Mirror(true)).knownDirect)
-    let mirrored = Mirror(true)
-    mirrored.saveDirect(true)
-    #expect(MediatorRouteStore(preferences: Self.locked(), pushMirror: mirrored).knownDirect)
-
-    // Nothing chosen yet is read as Standard, but the person did not choose it
-    let mirror = Mirror(nil)
-    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences(), pushMirror: mirror)
-    #expect(!store.knownDirect)
-    #expect(store.chooseInitialLevel(.standard))
-    #expect(store.knownDirect && mirror.isDirect())
-
-    for level in [PrivacyLevel.tor, .maximum] {
-      #expect(store.setLevel(level))
-      #expect(!store.knownDirect && !mirror.isDirect(), "\(level)")
-      #expect(store.setLevel(.standard))
-      #expect(store.knownDirect && mirror.isDirect(), "\(level)")
-    }
-
-    store.reset()
-    #expect(!store.knownDirect && !mirror.isDirect())
-  }
-
-  @Test("a raise that is under way is not Standard any more, in this process and after it")
-  func raisePending() {
-    let mirror = Mirror(nil)
-    let store = MediatorRouteStore(preferences: FlakyAutoDownloadPreferences(), pushMirror: mirror)
-    #expect(store.chooseInitialLevel(.standard))
-
-    store.setRaisePending(true)
-    #expect(!store.knownDirect && !mirror.isDirect())
-    store.decidePush()
-    #expect(!mirror.isDirect())
-
-    // A raise that was not stored leaves Standard
-    store.setRaisePending(false)
-    #expect(store.knownDirect && mirror.isDirect())
   }
 
   private static func locked() -> FlakyAutoDownloadPreferences {

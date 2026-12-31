@@ -39,10 +39,6 @@ public protocol MediatorRouteRepository: Sendable {
   ///   not be written holds for this run of the app all the same, and a restart would not keep it.
   func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool
 
-  /// A raise of the level starts (`true`) or is over, done or not. While it is on, nothing that only
-  /// Standard may do is done, whatever the level still reads as.
-  func setRaisePending(_ pending: Bool)
-
   /// The level the person left through the offer of Standard, while the level is still Standard,
   /// or nil. Reads the encrypted preferences: ask only past the PIN.
   func returnLevel() -> PrivacyLevel?

@@ -1,4 +1,3 @@
-import CallKit
 import Foundation
 import NyxCallCore
 import NyxCallProtocol
@@ -324,18 +323,6 @@ private let otherRingID = "b0b1b2b3b4b5b6b7"
 
 private struct ReportRefused: Error {}
 
-/// The dismisses the controller handed on, by the bytes of their tokens.
-private final class FakeDismisser: RingDismisser {
-  private let posted = OSAllocatedUnfairLock(initialState: [[UInt8]]())
-  var all: [[UInt8]] { posted.withLock { $0 } }
-
-  func dismiss(_ token: DismissToken) async {
-    let bytes = token.withBytes { Array($0) }
-    token.wipe()
-    if let bytes { posted.withLock { $0.append(bytes) } }
-  }
-}
-
 /// The media of the answer the system holds for the open question, nil when it holds none.
 private func heldMedia(_ controller: CallController) async -> Set<CallMedia>? {
   if case .ipWarning(_, let media, true) = await controller.state.question { media } else { nil }
@@ -345,10 +332,9 @@ private func makeController(
   _ recorder: Recorder, foreground: Foreground? = nil, reportFailure: (any Error)? = nil,
   muted: Set<String> = [], mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
-  grantGate: AsyncStream<Void>? = nil, system: (any CallSystem)? = nil, iceWaits: Bool = false,
+  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
-  isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
-  dismisser: FakeDismisser? = nil
+  isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil
 ) -> CallController {
   CallController(
     signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
@@ -357,7 +343,6 @@ private func makeController(
     store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
     environment: FakeEnvironment(recorder: recorder, takesPin: takesPin),
     clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
-    dismisser: dismisser ?? FakeDismisser(),
     isAppActive: { await foreground?.active ?? false },
     answerNeedsApp: { answerNeedsApp },
     isMailbox: { mailboxes.contains($0) },
@@ -830,36 +815,9 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.missed == 1 })
   }
 
-  private static let tokenBytes: [UInt8] = (1...16).map { $0 }
-
   @Test(
-    "an end on the system dismisses a locked ring only when it is surely the person's",
-    arguments: [CallSystemEndSource.person, .unattributed, .system])
-  func systemEndOfLockedRing(source: CallSystemEndSource) async throws {
-    let recorder = Recorder()
-    let dismisser = FakeDismisser()
-    let system = FakeSystem(recorder: recorder)
-    let controller = makeController(
-      recorder, system: system, isLocked: { true }, dismisser: dismisser)
-    await controller.bind()
-    await controller.handle(.sessionUsable(false))
-    let uuid = UUID()
-    let token = try #require(DismissToken(Self.tokenBytes))
-    _ = await controller.ringWake(uuid: uuid, pushAgeMs: nil, id: ringID, dismiss: token)
-
-    system.callKit.yield(.end(uuid, source))
-
-    #expect(await eventually { await controller.state.phase == .ended })
-    #expect(await controller.state.outcome == (source == .system ? .missed : .declined))
-    #expect(
-      await eventually { token.isWiped && dismisser.all.count == (source == .person ? 1 : 0) })
-    #expect(dismisser.all == (source == .person ? [Self.tokenBytes] : []))
-    #expect(await recorder.relayed.isEmpty)
-  }
-
-  @Test(
-    "an end on the system declines a named ring as before, unless it was not the person's",
-    arguments: [CallSystemEndSource.person, .unattributed, .system])
+    "an end on the system declines a named ring, unless it was not the person's",
+    arguments: [CallSystemEndSource.unattributed, .system])
   func systemEndOfNamedRing(source: CallSystemEndSource) async {
     let recorder = Recorder()
     let system = FakeSystem(recorder: recorder)
@@ -874,69 +832,24 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await eventually { await controller.state.phase == .ended })
     #expect(await eventually { await !recorder.filed.isEmpty })
+    #expect(await controller.state.outcome == (source == .system ? .missed : .declined))
     let told = source == .system ? [] : [CallSignal.Payload.end(.declined)]
     #expect(await eventually { await recorder.relayed.map(\.payload) == told })
   }
 
-  @Test("a Decline in the first seconds of a ring still declines on an unlocked phone")
-  func quickDecline() async {
+  @Test("the system dropping every call leaves a locked ring missed")
+  func providerReset() async {
     let recorder = Recorder()
-    let dismisser = FakeDismisser()
-    let provider = RingProvider(configuration: CallKitSystem.configuration())
-    let system = CallKitSystem(
-      provider: provider, controller: AcceptingCallController(), watchMayBePaired: { false },
-      outputs: { [.builtInReceiver] }, calls: FakePhoneCalls(), nowMs: { 10_000 })
-    let controller = makeController(recorder, system: system, dismisser: dismisser)
-    await controller.bind()
-    await controller.handle(.sessionUsable(true))
-    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
-    #expect(await eventually { provider.reported.count == 1 })
-
-    system.provider(provider, perform: CXEndCallAction(call: provider.reported[0]))
-
-    #expect(await eventually { await recorder.relayed.map(\.payload) == [.end(.declined)] })
-    #expect(await controller.state.outcome == .declined)
-    #expect(dismisser.all.isEmpty)
-  }
-
-  @Test("the app's Decline dismisses, and the system's echo of it says nothing of its own")
-  func appDecline() async throws {
-    let recorder = Recorder()
-    let dismisser = FakeDismisser()
     let system = FakeSystem(recorder: recorder)
-    let controller = makeController(
-      recorder, system: system, isLocked: { true }, dismisser: dismisser)
+    let controller = makeController(recorder, system: system, isLocked: { true })
     await controller.bind()
     await controller.handle(.sessionUsable(false))
-    let uuid = UUID()
-    let token = try #require(DismissToken(Self.tokenBytes))
-    _ = await controller.ringWake(uuid: uuid, pushAgeMs: nil, id: ringID, dismiss: token)
-
-    await controller.handle(.declineTapped)
-    #expect(await eventually { await recorder.endRequests == [uuid] })
-    system.callKit.yield(.end(uuid, .system))
-
-    #expect(await eventually { dismisser.all == [Self.tokenBytes] })
-    #expect(await controller.state.outcome == .declined)
-  }
-
-  @Test("the system dropping every call dismisses nothing")
-  func providerReset() async throws {
-    let recorder = Recorder()
-    let dismisser = FakeDismisser()
-    let system = FakeSystem(recorder: recorder)
-    let controller = makeController(
-      recorder, system: system, isLocked: { true }, dismisser: dismisser)
-    await controller.bind()
-    await controller.handle(.sessionUsable(false))
-    let token = try #require(DismissToken(Self.tokenBytes))
-    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: ringID, dismiss: token)
+    _ = await controller.ringWake(uuid: UUID(), pushAgeMs: nil, id: "a0a1a2a3a4a5a6a7")
 
     system.callKit.yield(.reset)
 
-    #expect(await eventually { token.isWiped })
-    #expect(await controller.state.outcome == .missed)
-    #expect(dismisser.all.isEmpty)
+    #expect(await eventually { await controller.state.outcome == .missed })
+    #expect(await recorder.relayed.isEmpty)
   }
 
   @Test("a push that lands while a decline waits for the system rings, and is ended by its own")
