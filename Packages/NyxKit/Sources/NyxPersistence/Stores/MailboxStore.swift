@@ -91,8 +91,8 @@ public struct MailboxStore: Sendable {
   }
 
   /// The closed mailbox whose `mailbox-close` is due by `now`, the earliest first, when no
-  /// `chat-delete`, `group-leave` or `group-remove` is still queued from its DID: those leave from
-  /// the mailbox, so it stays until they have.
+  /// `chat-delete`, `group-leave`, `group-remove` or copy for another device is still queued from
+  /// its DID: those leave from the mailbox, so it stays until they have.
   public func closeDue(now: Int64) async throws -> MailboxRecord? {
     try await database.read { db in
       try MailboxRecord.fetchOne(
@@ -102,15 +102,21 @@ public struct MailboxStore: Sendable {
           AND NOT EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = m.did) \
           AND NOT EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = m.did) \
           AND NOT EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did) \
+          AND NOT EXISTS (\(Self.copyLeavesFrom)) \
           ORDER BY m.close_at LIMIT 1
           """,
         arguments: ["now": now])
     }
   }
 
+  /// Whether a queued copy for another device of ours leaves from the mailbox `m` and from no
+  /// other, its chat being gone: the item keeps the mailbox it was queued on.
+  private static let copyLeavesFrom =
+    "SELECT 1 FROM sync_outbox s WHERE json_extract(s.body, '$.kept_our_did') = m.did"
+
   /// The mailboxes the sweep dials: every one that is not closed, and a closed one with a
-  /// `chat-delete`, a `group-leave` or a `group-remove` still queued from it, which only its own
-  /// link sends.
+  /// `chat-delete`, a `group-leave`, a `group-remove` or a copy for another device still queued
+  /// from it, which only its own link sends.
   public func sweepable() async throws -> [MailboxRecord] {
     try await database.read { db in
       try MailboxRecord.fetchAll(
@@ -119,7 +125,8 @@ public struct MailboxStore: Sendable {
           SELECT * FROM mailboxes m WHERE m.state != 'closed' OR (m.close_at > 0 AND (\
           EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = m.did) \
           OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = m.did) \
-          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did)))
+          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did) \
+          OR EXISTS (\(Self.copyLeavesFrom))))
           """)
     }
   }
@@ -130,8 +137,8 @@ public struct MailboxStore: Sendable {
 
   /// The DIDs of the mailboxes that hold something the person did which is newer than their last
   /// authentication, or still queued after `owingStuckAfterMs`: a deleted chat, a leave, a removal,
-  /// an invite or its answer, a control frame of their chat that goes alone, or a message not sent
-  /// yet. A leave that waits for its time is dated by that time. What waits for a link pair does
+  /// an invite or its answer, a control frame of their chat that goes alone, a message not sent
+  /// yet, or a copy for another device that leaves from it alone. A leave that waits for its time is dated by that time. What waits for a link pair does
   /// not count: a report queued right after a mint must not bring its mailbox up early. Nothing
   /// dated after `now` counts, since a clock set back would keep it new for good.
   public func owing(now: Int64) async throws -> [String] {
@@ -168,7 +175,8 @@ public struct MailboxStore: Sendable {
             AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
             AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \
-            AND x.deleted_at IS NULL AND \(owed("x.timestamp")))
+            AND x.deleted_at IS NULL AND \(owed("x.timestamp"))) \
+          OR EXISTS (\(Self.copyLeavesFrom) AND \(owed("s.queued_at")))
           """, arguments: ["now": now, "stuck": now - Self.owingStuckAfterMs])
     }
   }

@@ -58,7 +58,17 @@ struct MailboxOwingStoreTests {
       type, wire_sender_id) VALUES ('m', 'w', 'chat-1', 's', '', \($0), 'FAILED', 'TEXT', 's')
       """
     },
+    { copyForOurDevice(at: $0) },
   ]
+
+  /// A queued copy for another device of ours that keeps the mailbox it leaves from, its chat
+  /// being gone.
+  static func copyForOurDevice(at: Int) -> String {
+    """
+    INSERT INTO sync_outbox VALUES (7, 'd1', 'sent', 'chat-1', \
+    '{"kept_our_did":"\(box)","kept_peer_did":"peer"}', \(at))
+    """
+  }
 
   @Test(
     "an act newer than the last authentication makes its mailbox owe, an older one does not",
@@ -106,6 +116,18 @@ struct MailboxOwingStoreTests {
     try await write("INSERT INTO sync_outbox VALUES (1, 'd1', 'device-keys', NULL, '{}', 150)")
 
     #expect(try await store.owing(now: 1_000) == [])
+  }
+
+  @Test("a closed mailbox a copy for our other device leaves from is dialled, and not closed first")
+  func keptCopyHoldsTheClose() async throws {
+    for (did, closeAt) in [(Self.box, 10), (Self.other, 20)] {
+      try await write(
+        "UPDATE mailboxes SET state = 'closed', close_at = \(closeAt) WHERE did = '\(did)'")
+    }
+    try await write(Self.copyForOurDevice(at: 150))
+
+    #expect(try await store.sweepable().map(\.did) == [Self.box])
+    #expect(try await store.closeDue(now: 30)?.did == Self.other)
   }
 
   @Test("an act dated after now, as after a clock set back, makes no mailbox owe")
