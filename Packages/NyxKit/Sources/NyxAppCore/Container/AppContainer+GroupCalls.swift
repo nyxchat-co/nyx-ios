@@ -171,6 +171,10 @@ extension AppContainer {
           callEnded: { [answer = groupCallAnswer] in await answer.callEnded($0) },
           notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
           clearStray: { [unowned self] in await clearReadChatNotice() },
+          tell: { [unowned self] word, groupId, ageMs in
+            Task { await tellCallHandled(word, groupId: groupId, ageMs: ageMs) }
+          },
+          withdraw: { [notifier = incomingNotifier] in notifier.clearIncoming([$0]) },
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
           releaseRoute: { [unowned self] in await groupCallManager.releaseRoute(of: $0) },

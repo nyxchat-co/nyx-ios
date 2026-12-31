@@ -214,6 +214,11 @@ public protocol CallEnvironment: Sendable {
   func showConfirmNeeded(_ shown: Bool) async
   /// The ring `id` a push woke is over.
   func ringFinished(id: String) async
+  /// The person turned `callID`, on the chat where we are `ourDid`, down here. It began to ring
+  /// `ageMs` ago. The other devices of the account are to stop ringing for it.
+  func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async
+  /// Takes the missed-call notice off the screen.
+  func withdrawMissed() async
   /// Wall clock in milliseconds, for the log only.
   func wallClockMs() -> Int64
 }

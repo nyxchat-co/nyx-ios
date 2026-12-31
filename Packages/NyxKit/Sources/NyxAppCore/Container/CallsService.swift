@@ -8,6 +8,7 @@ import NyxDomain
 import NyxFoundation
 import NyxNetwork
 import NyxPersistence
+import NyxProtocol
 import NyxPush
 import UIKit
 import UserNotifications
@@ -275,6 +276,15 @@ struct AppCallEnvironment: CallEnvironment {
   let confirmTitle: @Sendable () -> String
   let clock: @Sendable () -> Int64
   let ringEnded: @Sendable (String) -> Void
+  let tellTurnedDown: @Sendable (CallHandledBody, String, String, Int64) async -> Void
+  let clearMissed: @Sendable () -> Void
+
+  func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async {
+    await tellTurnedDown(
+      CallHandledBody(callId: callID, how: .declined), conversationID, ourDid, ageMs)
+  }
+
+  func withdrawMissed() async { clearMissed() }
 
   func requestPin() async -> Bool {
     // The lock screen is the app's own: the answer brought the app forward, and the user

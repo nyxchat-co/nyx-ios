@@ -127,6 +127,13 @@ public struct CallMachine: Sendable {
   private var ringFacts: [(id: String, fact: RingFact, atMs: Int64)] = []
   /// The calls whose `end` was read before their offer, which is then a missed call. Oldest first.
   private var endedUnread: [String] = []
+  /// The calls another device of ours turned down before their offer was read here. Oldest first.
+  private var turnedDownElsewhere: [String] = []
+  /// The calls the missed-call notice was posted for. Oldest first.
+  private var noticed: [String] = []
+  /// It was posted for a call that was never read too, which no other device can be heard to name:
+  /// the notice then stays.
+  private var noticedUnnamed = false
   /// The pushes this ring answers for, until it ends or their call is known not to ring. A ring
   /// that holds no offer lasts to the latest deadline among them.
   private var wakes: [Wake] = []
@@ -186,6 +193,8 @@ public struct CallMachine: Sendable {
     case .systemEnded: systemEnded(now, &effects)
     case .endAndAnswerWaiting(let callID): endAndAnswerWaiting(callID, now, &effects)
     case .declineWaiting: declineWaiting(now, &effects)
+    case .declinedElsewhere(let callID, let conversationID):
+      declinedElsewhere(callID, conversationID, now, &effects)
     case .cameraToggled(let enabled): cameraToggled(enabled, &effects)
     case .pinSucceeded: pinSucceeded(&effects)
     case .appInFront: appInFront(now, &effects)
@@ -423,7 +432,10 @@ public struct CallMachine: Sendable {
     case .accepting where answerToken != nil:
       hangUp(now, &fx)
     case .pendingUnlock, .unlocking, .ringing, .fetching, .accepting:
-      if let held { keep(held, now, &fx) }
+      if let held {
+        keep(held, now, &fx)
+        tellOwnDevices(held, &fx)
+      }
       end(.declined, reason: nil, send: nil, now, &fx)
     default:
       break
@@ -480,6 +492,55 @@ public struct CallMachine: Sendable {
     seen[waiting.signal.callId] = true
     store(.markSeen(callID: waiting.signal.callId, ended: true), &fx)
     store(file(waiting, .declined), &fx)
+    tellOwnDevices(waiting, &fx)
+  }
+
+  private mutating func tellOwnDevices(_ offer: Held, _ fx: inout [CallEffect]) {
+    store(
+      .tellOwnDevices(
+        callID: offer.signal.callId, peer: offer.peer,
+        startedAtMs: offer.receivedAtMs - offer.ageMs), &fx)
+  }
+
+  /// Another device of ours turned `callID` of the chat down. Its ring here ends as declined, with
+  /// no notice, and a notice already up goes. A call the person answered here is left alone, and
+  /// one not read yet is filed as declined when it is. The offer is kept as after a decline here:
+  /// a call back from this device may cross it.
+  private mutating func declinedElsewhere(
+    _ callID: String, _ conversationID: String, _ now: Int64, _ fx: inout [CallEffect]
+  ) {
+    if let offer = holding, offer.signal.callId == callID {
+      guard offer.peer.conversationID == conversationID else { return }
+      keep(offer, now, &fx)
+      finishHold(.declined, notify: false, &fx)
+    } else if let waiting = waitingHeld, waiting.signal.callId == callID {
+      guard waiting.peer.conversationID == conversationID, !waiting.answered,
+        takeWaiting(&fx) != nil
+      else { return }
+      keep(waiting, now, &fx)
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+      store(file(waiting, .declined), &fx)
+    } else if state.callID == callID {
+      guard state.peer?.conversationID == conversationID, state.direction == .incoming,
+        !answerOnPin, held?.answered != true
+      else { return }
+      if [.ringing, .pendingUnlock, .unlocking].contains(state.phase) {
+        if let held { keep(held, now, &fx) }
+        end(.declined, reason: nil, send: nil, now, &fx)
+      }
+    } else if seen[callID] == nil {
+      turnedDownElsewhere.append(callID)
+      if turnedDownElsewhere.count > Self.endedUnreadCapacity { turnedDownElsewhere.removeFirst() }
+    }
+    guard let index = noticed.firstIndex(of: callID) else { return }
+    noticed.remove(at: index)
+    if noticed.isEmpty, !noticedUnnamed { fx.append(.withdrawMissed) }
+  }
+
+  private mutating func noteNotice(_ callID: String) {
+    noticed.append(callID)
+    if noticed.count > Self.endedUnreadCapacity { noticed.removeFirst() }
   }
 
   // MARK: - System
@@ -592,6 +653,9 @@ public struct CallMachine: Sendable {
   public mutating func forgetRings() {
     ringFacts = []
     endedUnread = []
+    turnedDownElsewhere = []
+    noticed = []
+    noticedUnnamed = false
     filedOffers = []
     endBehindAnswer = nil
     deferredStore = []
@@ -980,13 +1044,27 @@ public struct CallMachine: Sendable {
     // calling back may still be ringing, though we declined or missed them: that is glare
     let callingBack =
       [.preparing, .offered].contains(state.phase) && peer.peerDid == state.peer?.peerDid
+    // Turned down on another device before it was read here: filed so, unless the person has
+    // answered its ring here or is calling its caller back
+    if turnedDownElsewhere.contains(callID), !callingBack, !(answerOnPin && isAnswer(for: ringID)) {
+      turnedDownElsewhere.removeAll { $0 == callID }
+      seen[callID] = true
+      store(.markSeen(callID: callID, ended: true), &fx)
+      store(file(heldOffer, .declined), &fx)
+      if !endedFirst { keep(heldOffer, now, &fx) }
+      closeWake(ringID, now, &fx, as: .declined)
+      return
+    }
     if let gone, let outcome = gone.outcome,
       !callingBack || gone.cancelled || endedFirst || inGroupCall || ageMs >= answerableMs
     {
       seen[callID] = true
       store(.markSeen(callID: callID, ended: true), &fx)
       store(file(heldOffer, outcome), &fx)
-      if !gone.cancelled, !endedFirst { keep(heldOffer, now, &fx) }
+      if !gone.cancelled, !endedFirst {
+        keep(heldOffer, now, &fx)
+        if outcome == .declined { tellOwnDevices(heldOffer, &fx) }
+      }
       closeWake(ringID, now, &fx)
       return
     }
@@ -1080,7 +1158,8 @@ public struct CallMachine: Sendable {
   /// The frame of the ring `id` does not ring, so its own push rings for nobody. The generic ring
   /// goes on for the pushes of other calls, and ends with the last one.
   private mutating func closeWake(
-    _ id: String?, _ now: Int64, _ fx: inout [CallEffect], notify: Bool = false
+    _ id: String?, _ now: Int64, _ fx: inout [CallEffect], notify: Bool = false,
+    as outcome: CallOutcome = .missed
   ) {
     guard ringsGenerically, let id, let index = wakes.firstIndex(where: { $0.id == id }) else {
       return
@@ -1089,7 +1168,7 @@ public struct CallMachine: Sendable {
     finished(id, now, &fx)
     if wakes.isEmpty {
       // While the call is fetched the screen says that it ended
-      end(.missed, reason: nil, send: nil, now, &fx, notify: notify && state.phase != .fetching)
+      end(outcome, reason: nil, send: nil, now, &fx, notify: notify && state.phase != .fetching)
     } else {
       withdrawOrphanedAnswer(now, &fx)
       ringForWakes(now, &fx)
@@ -1110,6 +1189,7 @@ public struct CallMachine: Sendable {
     guard ringOnAfterAnswer(.missed, now, &fx) else {
       return end(.missed, reason: nil, send: nil, now, &fx, notify: true)
     }
+    noticedUnnamed = true
     fx.append(.notifyMissed(media: state.media, peer: nil))
   }
 
@@ -1214,7 +1294,10 @@ public struct CallMachine: Sendable {
     seen[offer.signal.callId] = true
     store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
     store(file(offer, outcome), &fx)
-    if notify { fx.append(.notifyMissed(media: offer.media, peer: offer.peer)) }
+    if notify {
+      noteNotice(offer.signal.callId)
+      fx.append(.notifyMissed(media: offer.media, peer: offer.peer))
+    }
   }
 
   private mutating func adopt(_ offer: Held) {
@@ -1620,6 +1703,7 @@ public struct CallMachine: Sendable {
         &fx)
     }
     if outcome == .missed, notify, !isForgotten {
+      if let callID { noteNotice(callID) } else { noticedUnnamed = true }
       fx.append(.notifyMissed(media: media, peer: peer))
     }
     // The call a sign-out ran into is over: what comes next is the next account's
@@ -1635,6 +1719,7 @@ public struct CallMachine: Sendable {
     seen[offer.signal.callId] = true
     store(.markSeen(callID: offer.signal.callId, ended: true), &fx)
     store(file(offer, .missed), &fx)
+    noteNotice(offer.signal.callId)
     fx.append(.notifyMissed(media: offer.media, peer: offer.peer))
   }
 

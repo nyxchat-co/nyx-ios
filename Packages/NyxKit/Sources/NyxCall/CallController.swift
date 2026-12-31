@@ -1146,6 +1146,16 @@ public actor CallController {
       }
     case .ringFinished(let id):
       Task { [environment] in await environment.ringFinished(id: id) }
+    case .tellOwnDevices(let callID, let peer, let startedAtMs):
+      let ageMs = clock.nowMs() - startedAtMs
+      beginWork()
+      Task { [environment] in
+        await environment.turnedDown(
+          callID: callID, conversationID: peer.conversationID, ourDid: peer.ourDid, ageMs: ageMs)
+        await self.endWork()
+      }
+    case .withdrawMissed:
+      Task { [environment] in await environment.withdrawMissed() }
     case .requestPin:
       Task { [environment, isAppActive] in
         if await isAppActive() { await self.handle(.appInFront) }

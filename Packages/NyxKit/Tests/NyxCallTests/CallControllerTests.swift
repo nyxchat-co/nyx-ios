@@ -39,6 +39,8 @@ private actor Recorder {
   var confirmNotices: [Bool] = []
   var connecting: [UUID] = []
   var missed = 0
+  var turnedDown: [String] = []
+  var withdrawn = 0
   var groupRingsMissed = 0
   /// The chats whose mute was looked up, in order.
   var muteChecks: [String] = []
@@ -49,6 +51,8 @@ private actor Recorder {
   func relayed(_ signal: CallSignal) { relayed.append(signal) }
   func released(_ names: [String]) { released.append(names) }
   func groupRingMissed() { groupRingsMissed += 1 }
+  func toldOfDecline(_ line: String) { turnedDown.append(line) }
+  func withdrew() { withdrawn += 1 }
   func asked(_ ourDid: String?) { grantsAsked.append(ourDid) }
   func releasedOn(_ ourDid: String?) { releasedFrom.append(ourDid) }
   func incoming(_ uuid: UUID) {
@@ -217,6 +221,10 @@ private struct FakeEnvironment: CallEnvironment {
   func notifyMissed(media: Set<CallMedia>) async { await recorder.missedPosted() }
   func showSilentIncoming(_ shown: Bool) async { await recorder.notice(shown) }
   func showConfirmNeeded(_ shown: Bool) async { await recorder.confirmNotice(shown) }
+  func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async {
+    await recorder.toldOfDecline("\(callID) \(conversationID) \(ourDid) \(ageMs)")
+  }
+  func withdrawMissed() async { await recorder.withdrew() }
   func wallClockMs() -> Int64 { 1_000_000 }
 }
 
@@ -2103,5 +2111,35 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await recorder.incoming.count == 1)
     #expect(await recorder.read.isEmpty)
+  }
+
+  @Test("a Decline here is told to the other devices, with the age of the call")
+  func declineIsTold() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true))
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(.decline)
+
+    #expect(
+      await eventually {
+        await recorder.turnedDown == ["\(ringingOffer.callId) c1 did:peer:2.ours 100"]
+      })
+  }
+
+  @Test("declined on another device, the system's ring ends as such, with no missed call")
+  func declinedElsewhere() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true))
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+
+    await controller.handle(
+      .declinedElsewhere(callID: ringingOffer.callId, conversationID: peer.conversationID))
+
+    #expect(await eventually { await recorder.ended.map(\.1) == [.declinedElsewhere] })
+    #expect(await recorder.missed == 0)
+    #expect(await recorder.turnedDown.isEmpty)
   }
 }

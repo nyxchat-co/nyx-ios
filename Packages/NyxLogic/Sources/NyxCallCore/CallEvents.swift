@@ -59,6 +59,9 @@ public enum CallEvent: Sendable {
   /// Ends the running call and answers the waiting call `callID`, no other.
   case endAndAnswerWaiting(callID: String)
   case declineWaiting
+  /// Another device of ours turned `callID`, a call of the chat `conversationID`, down
+  /// (`CallHandledBody`).
+  case declinedElsewhere(callID: String, conversationID: String)
   /// The user turned the camera on or off during the call. Turning it on in a call that does not
   /// send video yet is a `media` renegotiation, and the camera starts once it is answered.
   case cameraToggled(Bool)
@@ -155,6 +158,12 @@ public enum CallEffect: Sendable, Equatable {
   /// for it shows "Call ended" and the same push replayed rings nothing.
   case ringFinished(id: String)
   case requestPin
+  /// The person turned `callID` down here: their other devices are to stop ringing for it. It began
+  /// to ring at `startedAtMs`, on the clock of the machine's events.
+  case tellOwnDevices(callID: String, peer: CallPeer, startedAtMs: Int64)
+  /// The calls the missed-call notice was posted for were all turned down on another device: it
+  /// goes.
+  case withdrawMissed
   /// The Answer of a ring that had to wait for the PIN or its offer was taken: a group ring that
   /// still sounds beside it ends as missed.
   case missGroupRings
