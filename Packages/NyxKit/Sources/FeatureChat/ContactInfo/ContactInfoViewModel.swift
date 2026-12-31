@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxFoundation
 import Observation
@@ -13,9 +14,12 @@ public struct ContactInfoUiState: Sendable, Equatable {
   /// "They match" or "Clear verification" was tapped and its write is running: a second tap waits
   /// for it.
   public var isWriting = false
-  /// The nickname is being typed, as `nicknameDraft`.
-  public var isEditingNickname = false
+  /// The text of the name field: the nickname, else the contact's own name.
   public var nicknameDraft = ""
+  /// A picked photo is being made into the contact's picture and stored: a second pick waits.
+  public var isMakingPicture = false
+  /// The picked photo could not be made into a picture, or not stored.
+  public var pictureFailed = false
   /// Whether our picture goes to this contact; nil while we have none to show.
   public var showsMyPicture: Bool?
 
@@ -26,8 +30,9 @@ public struct ContactInfoUiState: Sendable, Equatable {
 
 /// The view model of the contact sheet of one direct chat.
 ///
-/// It reads the security of the chat when the sheet opens (`onOpened()`) and after the user
-/// confirms that the digits match. It lives as long as the chat's screen, not as long as the
+/// It reads the security of the chat when the sheet opens (`onOpened()`) and after each change the
+/// user makes. There is no Save: the name is stored on Done, on leaving the field and on closing,
+/// the picture when it is picked. It lives as long as the chat's screen, not as long as the
 /// sheet, so a chat verified in between, by a link or a `contact-confirm`, shows when the sheet
 /// opens again.
 @MainActor
@@ -40,6 +45,10 @@ public final class ContactInfoViewModel: BaseViewModel {
   private let confirmDigitsMatch: ConfirmDigitsMatchUseCase
   private let clearVerification: ClearContactVerificationUseCase
   private let setNickname: SetContactNicknameUseCase
+  private let setPicture: SetContactPictureUseCase
+  private let makeAvatar: AvatarMaking
+  /// The last write of the name, which the next one waits for.
+  private var nameWrite: Task<Void, Never>?
   private let getPictureSharing: GetContactPictureSharingUseCase?
   private let setPictureSharing: SetContactPictureSharingUseCase?
 
@@ -48,6 +57,8 @@ public final class ContactInfoViewModel: BaseViewModel {
     confirmDigitsMatch: ConfirmDigitsMatchUseCase,
     clearVerification: ClearContactVerificationUseCase,
     setNickname: SetContactNicknameUseCase,
+    setPicture: SetContactPictureUseCase,
+    makeAvatar: @escaping AvatarMaking,
     getPictureSharing: GetContactPictureSharingUseCase? = nil,
     setPictureSharing: SetContactPictureSharingUseCase? = nil
   ) {
@@ -56,6 +67,8 @@ public final class ContactInfoViewModel: BaseViewModel {
     self.confirmDigitsMatch = confirmDigitsMatch
     self.clearVerification = clearVerification
     self.setNickname = setNickname
+    self.setPicture = setPicture
+    self.makeAvatar = makeAvatar
     self.getPictureSharing = getPictureSharing
     self.setPictureSharing = setPictureSharing
     super.init(logCategory: .contacts)
@@ -65,7 +78,8 @@ public final class ContactInfoViewModel: BaseViewModel {
   /// starts closed.
   public func onOpened() {
     state.advancedOpen = false
-    state.isEditingNickname = false
+    state.pictureFailed = false
+    if let security = state.security { state.nicknameDraft = Self.shownName(security) }
     refresh()
   }
 
@@ -107,47 +121,94 @@ public final class ContactInfoViewModel: BaseViewModel {
     }
   }
 
-  /// The pencil beside the name: the field opens on the nickname there is, or empty.
-  public func onNicknameEditClicked() {
-    state.nicknameDraft = state.security?.nickname ?? ""
-    state.isEditingNickname = true
-  }
-
   /// A change of the text in the field, held to the length of a nickname.
   public func onNicknameDraftChanged(_ text: String) {
     state.nicknameDraft = String(text.prefix(AppConstants.Validation.maxNicknameLength))
   }
 
-  public func onNicknameCancelled() {
-    state.isEditingNickname = false
-  }
-
-  /// Saves the draft; a blank one takes the nickname off.
+  /// Done, leaving the field or closing the sheet: the text is stored as the nickname, and a blank
+  /// one or the contact's own name as none. Text that changes nothing writes nothing.
   public func onNicknameSaved() {
-    guard state.isEditingNickname, !state.isWriting else { return }
-    writeNickname(state.nicknameDraft)
+    guard var security = state.security else { return }
+    let typed = KotlinText.trim(state.nicknameDraft)
+    let nickname = typed.isEmpty || typed == security.theirName ? nil : typed
+    state.nicknameDraft = nickname ?? security.theirName
+    guard nickname != security.nickname else { return }
+    security.nickname = nickname
+    security.contactName = nickname ?? security.theirName
+    state.security = security
+    writeNickname(nickname)
   }
 
   /// "Remove nickname": the contact's own name shows again.
   public func onNicknameCleared() {
-    guard !state.isWriting else { return }
-    writeNickname(nil)
+    guard let security = state.security else { return }
+    state.nicknameDraft = security.theirName
+    onNicknameSaved()
+  }
+
+  /// A photo was picked for the contact: it is made into a picture and stored at once.
+  public func onPicturePicked(_ photo: Data) {
+    guard !state.isMakingPicture else { return }
+    state.isMakingPicture = true
+    state.pictureFailed = false
+    launchWithErrorHandling { [self] in
+      defer { state.isMakingPicture = false }
+      guard let jpeg = await makeAvatar(photo) else {
+        state.pictureFailed = true
+        return
+      }
+      await writePicture(jpeg)
+    }
+  }
+
+  /// "Remove picture": the contact's own picture, or their initials, show again.
+  public func onPictureRemoved() {
+    guard !state.isMakingPicture else { return }
+    state.isMakingPicture = true
+    state.pictureFailed = false
+    launchWithErrorHandling { [self] in
+      defer { state.isMakingPicture = false }
+      await writePicture(nil)
+    }
+  }
+
+  private func writePicture(_ jpeg: Data?) async {
+    do {
+      try await setPicture(conversationId: conversationId, jpeg: jpeg)
+      await refresh().value
+    } catch {
+      state.pictureFailed = true
+      log.warning("A contact picture could not be stored: \(errorTypeName(error))")
+    }
   }
 
   private func writeNickname(_ nickname: String?) {
-    state.isWriting = true
-    launchWithErrorHandling { [self] in
-      defer { state.isWriting = false }
-      try await setNickname(conversationId: conversationId, nickname: nickname)
-      state.isEditingNickname = false
-      await refresh().value
+    let previous = nameWrite
+    nameWrite = launchWithErrorHandling { [self] in
+      await previous?.value
+      do {
+        try await setNickname(conversationId: conversationId, nickname: nickname)
+      } catch {
+        // The sheet shows what is stored again
+        await refresh().value
+        throw error
+      }
     }
+  }
+
+  private static func shownName(_ security: ContactSecurity) -> String {
+    security.nickname ?? security.theirName
   }
 
   @discardableResult
   private func refresh() -> Task<Void, Never> {
     launchWithErrorHandling { [self] in
-      state.security = try await getContactSecurity(conversationId)
+      let read = try await getContactSecurity(conversationId)
+      // A name being typed is not overwritten by what is stored
+      let isUntouched = state.security.map { state.nicknameDraft == Self.shownName($0) } ?? true
+      state.security = read
+      if isUntouched { state.nicknameDraft = read.map(Self.shownName) ?? "" }
       state.showsMyPicture = try await getPictureSharing?(conversationId)
     }
   }

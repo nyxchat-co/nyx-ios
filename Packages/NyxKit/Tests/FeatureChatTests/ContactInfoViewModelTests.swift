@@ -1,6 +1,8 @@
+import Foundation
 import NyxDomain
 import NyxTestSupport
 import Testing
+import os
 
 @testable import FeatureChat
 
@@ -18,8 +20,11 @@ struct ContactInfoViewModelTests {
       link: "https://invite.nyxchat.co/v#x")
   }
 
-  private func opened(verified: Bool = false) async -> ContactInfoViewModel {
-    verification.stub { [security = security(verified: verified)] in
+  private func opened(
+    verified: Bool = false, shows: ContactSecurity? = nil,
+    makeAvatar: @escaping AvatarMaking = { _ in nil }
+  ) async -> ContactInfoViewModel {
+    verification.stub { [security = shows ?? security(verified: verified)] in
       $0.securityOf = { _ in security }
     }
     let viewModel = ContactInfoViewModel(
@@ -27,7 +32,9 @@ struct ContactInfoViewModelTests {
       getContactSecurity: GetContactSecurityUseCase(verification: verification),
       confirmDigitsMatch: ConfirmDigitsMatchUseCase(verification: verification),
       clearVerification: ClearContactVerificationUseCase(verification: verification),
-      setNickname: SetContactNicknameUseCase(contactRepository: contacts))
+      setNickname: SetContactNicknameUseCase(contactRepository: contacts),
+      setPicture: SetContactPictureUseCase(contactRepository: contacts),
+      makeAvatar: makeAvatar)
     viewModel.onOpened()
     await waitUntil { viewModel.state.security != nil }
     return viewModel
@@ -161,53 +168,83 @@ struct ContactInfoViewModelTests {
     }
   }
 
-  @Test("saving a typed nickname writes it, and a blank draft takes it off")
-  func nicknameIsSavedOrCleared() async {
+  @Test("the name field stores what differs from what shows, and their own name as no nickname")
+  func nameIsStored() async {
     let viewModel = await opened()
+    #expect(viewModel.state.nicknameDraft == "Bojana")
 
-    viewModel.onNicknameEditClicked()
-    viewModel.onNicknameDraftChanged("Brale")
     viewModel.onNicknameSaved()
-    await waitUntil { !viewModel.state.isWriting && !viewModel.state.isEditingNickname }
-
-    viewModel.onNicknameEditClicked()
-    viewModel.onNicknameDraftChanged("")
+    viewModel.onNicknameDraftChanged("  Brale ")
+    // Done, then the field losing focus, then the sheet closing
     viewModel.onNicknameSaved()
-    await waitUntil { contacts.calls.count == 2 && !viewModel.state.isWriting }
+    viewModel.onNicknameSaved()
+    viewModel.onNicknameSaved()
+    #expect(viewModel.state.security?.contactName == "Brale")
+    viewModel.onNicknameDraftChanged("Bojana")
+    viewModel.onNicknameSaved()
+    viewModel.onNicknameDraftChanged(" ")
+    viewModel.onNicknameSaved()
+    #expect(viewModel.state.nicknameDraft == "Bojana")
 
+    await waitUntil { contacts.calls.count == 2 && viewModel.runningJobCount == 0 }
     #expect(
       contacts.calls == [
         .setNickname(conversationId: "chat", nickname: "Brale"),
-        .setNickname(conversationId: "chat", nickname: ""),
+        .setNickname(conversationId: "chat", nickname: nil),
       ])
-  }
 
-  @Test("the field opens on the nickname there is, is held to 50 characters and cancels")
-  func nicknameEditing() async {
-    verification.stub {
-      [
-        nicknamed = ContactSecurity(
-          contactName: "Brale", nickname: "Brale", theirName: "Bojana", verified: false,
-          digits: digits,
-          link: "l")
-      ] in $0.securityOf = { _ in nicknamed }
-    }
-    let viewModel = ContactInfoViewModel(
-      conversationId: "chat",
-      getContactSecurity: GetContactSecurityUseCase(verification: verification),
-      confirmDigitsMatch: ConfirmDigitsMatchUseCase(verification: verification),
-      clearVerification: ClearContactVerificationUseCase(verification: verification),
-      setNickname: SetContactNicknameUseCase(contactRepository: contacts))
-    viewModel.onOpened()
-    await waitUntil { viewModel.state.security != nil }
-
-    viewModel.onNicknameEditClicked()
-    #expect(viewModel.state.nicknameDraft == "Brale")
     viewModel.onNicknameDraftChanged(String(repeating: "x", count: 60))
     #expect(viewModel.state.nicknameDraft.count == 50)
-    viewModel.onNicknameCancelled()
+  }
 
-    #expect(!viewModel.state.isEditingNickname)
+  @Test("a name that could not be stored is shown as it is stored again")
+  func failedNameWrite() async {
+    let viewModel = await opened()
+    contacts.stub { $0.setNickname = { _, _ in throw TestFailure() } }
+
+    viewModel.onNicknameDraftChanged("Brale")
+    viewModel.onNicknameSaved()
+
+    await waitUntil { viewModel.state.security?.nickname == nil }
+    #expect(viewModel.state.security?.contactName == "Bojana")
+  }
+
+  @Test("a picked photo is stored as their picture at once, and a second pick waits for it")
+  func pictureIsStored() async {
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    let made = OSAllocatedUnfairLock(initialState: [Data]())
+    let viewModel = await opened(makeAvatar: { photo in
+      made.withLock { $0.append(photo) }
+      for await _ in gate { break }
+      return photo + Data([9])
+    })
+    viewModel.onNicknameDraftChanged("Bra")
+
+    viewModel.onPicturePicked(Data([1]))
+    viewModel.onPicturePicked(Data([2]))
+    viewModel.onPictureRemoved()
+    #expect(viewModel.state.isMakingPicture)
+    release.yield()
+
+    await waitUntil { !viewModel.state.isMakingPicture }
+    #expect(made.withLock { $0 } == [Data([1])])
+    #expect(contacts.calls == [.setPicture(conversationId: "chat", jpeg: Data([1, 9]))])
+    // The name being typed is left as it is
+    #expect(viewModel.state.nicknameDraft == "Bra")
+
+    viewModel.onPictureRemoved()
+    await waitUntil { contacts.calls.count == 2 && !viewModel.state.isMakingPicture }
+    #expect(contacts.calls.last == .setPicture(conversationId: "chat", jpeg: nil))
+    #expect(!viewModel.state.pictureFailed)
+  }
+
+  @Test("a photo that makes no picture writes nothing and is told")
+  func refusedPhoto() async {
+    let viewModel = await opened()
+
+    viewModel.onPicturePicked(Data([1]))
+
+    await waitUntil { viewModel.state.pictureFailed && !viewModel.state.isMakingPicture }
     #expect(contacts.calls.isEmpty)
   }
 }
