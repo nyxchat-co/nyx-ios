@@ -34,7 +34,7 @@ public struct SyncStore: Sendable {
       var row = SyncOutboxRecord(
         deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
       try row.insert(db)
-      if capped, let conversationId {
+      if capped, kind == "sent" || kind == "recv", let conversationId {
         try SyncOutboxPurge.cap(deviceId: deviceId, conversationId: conversationId, db)
       }
     }

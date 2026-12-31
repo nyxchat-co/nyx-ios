@@ -25,10 +25,9 @@ struct SyncHeldGroupFrameTests {
       own: OwnDeviceRecord(
         id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "l-main",
         linkPeerDid: "l-linked"))
+    // Long enough after the main device filed them for both to be late
     let linked = try await Device(
-      own: OwnDeviceRecord(
-        id: "main", name: "phone", platform: "ios", main: true, linkOurDid: "l-linked",
-        linkPeerDid: "l-main"))
+      own: Self.phone, now: Self.now + SyncApplier.lateAfterMs + 1)
 
     // The newcomer's message is there before the roster: held, and nothing to relay yet
     try await main.arrives("m1", from: Self.newcomer, body: "hello")
@@ -45,6 +44,46 @@ struct SyncHeldGroupFrameTests {
     let message = try #require(try await linked.message("m1"))
     #expect(message.conversationId == Self.group)
     #expect(message.content == "hello")
+    #expect(linked.notices.events == ["chat"], "the late one is told of once it is filed")
+  }
+
+  private static let phone = OwnDeviceRecord(
+    id: "main", name: "phone", platform: "ios", main: true, linkOurDid: "l-linked",
+    linkPeerDid: "l-main")
+
+  /// A sender who is no member here, and no one a roster is waited for.
+  enum NoNewcomer: CaseIterable {
+    case leftTheGroup, peerOfADirectChat
+  }
+
+  @Test(
+    "a message of one who left, or of a direct chat's peer, is not kept for a roster",
+    arguments: NoNewcomer.allCases)
+  func notHandedOver(_ sender: NoNewcomer) async throws {
+    let linked = try await Device(own: Self.phone)
+    switch sender {
+    case .leftTheGroup:
+      var gone = Self.member(Self.newcomer, isSelf: false)
+      gone.leftAt = 2
+      try await linked.messages.db.groupMembers.insertMember(gone)
+    case .peerOfADirectChat:
+      try await linked.messages.db.insert(
+        conversationRecord(
+          id: "c1",
+          participants: [
+            participant(Self.ours, "Me", isCurrentUser: true),
+            participant(Self.newcomer, "Ana", isCurrentUser: false),
+          ]))
+    }
+
+    let item = SyncItem.recv(
+      conv: Self.group, from: Self.newcomer, receivedAt: Self.now,
+      inner: SyncInner.inner(
+        id: "m1", type: DIDCommType.basicMessage.rawValue, body: "hi", createdTime: Self.now))
+    try await linked.applier.applySync(
+      messageJson: SyncBody.frameOf([item], from: "l-main", to: "l-linked"))
+
+    #expect(linked.inbound.events.isEmpty)
   }
 
   /// One device of the account over its own database, with the real stale-list relay, hold buffer,
@@ -58,14 +97,15 @@ struct SyncHeldGroupFrameTests {
     let applier: SyncApplier
     /// The ids of the documents handed to the handlers.
     let inbound = EffectLog()
+    let notices = EffectLog()
     private let relay: StaleListRelay
     private let receive: @Sendable (String) async throws -> Void
 
-    init(own: OwnDeviceRecord) async throws {
+    init(own: OwnDeviceRecord, now: Int64 = SyncHeldGroupFrameTests.now) async throws {
       let harness = try MessageHarness()
       messages = harness
       let db = harness.db
-      let clock = ManualClock(wallMillis: SyncHeldGroupFrameTests.now)
+      let clock = ManualClock(wallMillis: now)
       let store = SyncStore(database: db.database)
       let outbox = SyncOutbox(
         store: store, devices: db.deviceStore, conversations: db.conversations,
@@ -87,6 +127,7 @@ struct SyncHeldGroupFrameTests {
         incomingNotifier: RecordingIncomingNotifier(), receipts: RecordingDeliveredReceiptQueue(),
         pendingFrames: Forwarding(target: held))
       let inbound = inbound
+      let notices = notices
       let receive: @Sendable (String) async throws -> Void = { document in
         let json = try JSONObject(parsing: document)
         inbound.add(json.optString("id"))
@@ -121,7 +162,7 @@ struct SyncHeldGroupFrameTests {
         deletion: FakeMessageDeletionRepository(),
         effects: SyncEffects(
           readvertise: { _ in }, inbound: receive, applySettings: { _, _ in }, tellLevel: {},
-          members: { _ in }, readElsewhere: {}, quietNotice: { _ in }),
+          members: { _ in }, readElsewhere: {}, quietNotice: { notices.add("\($0)") }),
         relay: relay, clock: clock)
 
       try await db.deviceStore.putOwnDevice(own)
