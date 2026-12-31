@@ -90,6 +90,22 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Whether a chat delete, a group leave or removal, or a copy for another device still has to
+  /// leave from `did` and from no other, so `did` is not closed yet.
+  public func owesFrames(from did: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = :did) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = :did) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = :did) \
+          OR EXISTS (SELECT 1 FROM sync_outbox WHERE json_extract(body, '$.kept_our_did') = :did)
+          """,
+        arguments: ["did": did]) ?? false
+    }
+  }
+
   /// The closed mailbox whose `mailbox-close` is due by `now`, the earliest first, when no
   /// `chat-delete`, `group-leave`, `group-remove` or copy for another device is still queued from
   /// its DID: those leave from the mailbox, so it stays until they have.

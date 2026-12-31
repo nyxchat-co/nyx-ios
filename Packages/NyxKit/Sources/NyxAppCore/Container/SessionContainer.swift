@@ -1021,12 +1021,8 @@ public final class SessionContainer: Sendable {
           try? await PayStore(database: database).forgetFunded(did: did)
         },
         owesFrames: { [unowned self] did in
-          // A group leave or removal that still has to leave from the old DID needs it open
-          let leaves = try? await GroupLeaveOutboxStore(database: database).hasQueuedFrom(
-            ourGroupDid: did)
-          let removes = try? await GroupRemoveOutboxStore(database: database).hasQueuedFrom(
-            ourGroupDid: did)
-          return leaves != false || removes != false
+          // What still has to leave from the old DID needs it open
+          (try? await MailboxStore(database: database).owesFrames(from: did)) != false
         },
         moveMarks: { [unowned self] peer, old, new in
           try? await PayStore(database: database).moveFunded(peer: peer, oldOwn: old, via: new)

@@ -94,6 +94,18 @@ struct MailboxOwingStoreTests {
     #expect(try await store.owing(now: 50 + stuck) == [Self.box])
   }
 
+  @Test(
+    "a DID with a chat delete, a leave, a removal or a copy still to leave from it is not closed yet",
+    arguments: [0, 1, 2, 8])
+  func queuedFrameHoldsItsDid(act: Int) async throws {
+    #expect(try await !store.owesFrames(from: Self.box))
+
+    try await write(Self.acts[act](50))
+
+    #expect(try await store.owesFrames(from: Self.box))
+    #expect(try await !store.owesFrames(from: Self.other))
+  }
+
   @Test("a leave that waits for its time makes its mailbox owe from that time")
   func delayedLeaveOwesAtItsTime() async throws {
     try await write("INSERT INTO group_leave_outbox VALUES ('g', 'peer', '\(Self.box)', 50, 0)")
