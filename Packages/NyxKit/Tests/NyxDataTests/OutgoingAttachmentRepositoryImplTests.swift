@@ -122,6 +122,28 @@ final class OutgoingAttachmentRepositoryImplTests: Sendable {
     #expect(sources.kept == [Self.first, Self.second])
   }
 
+  @Test("should write the messages of every chat of a share, each with rows of its own, at once")
+  func writesEveryChatInOneTransaction() async throws {
+    try await db.insert(testConversation("conversation-2"))
+    var other = Self.message(id: "m-2")
+    other.conversationId = "conversation-2"
+
+    let stored = try await repository.createMessages(
+      [Self.message(), other], items: [OutgoingAttachment(sourceUri: Self.first, kind: .file)],
+      names: .picked)
+
+    let writes = try await db.writes()
+    #expect(writes.first == "begin" && writes.last == "commit")
+    #expect(writes.filter { $0 == "begin" }.count == 1)
+    #expect(stored.map(\.status) == [.sending, .sending])
+    let rows = try await attachments.getAttachmentsForMessage("m-1")
+    let copies = try await attachments.getAttachmentsForMessage("m-2")
+    #expect(copies.map(\.conversationId) == ["conversation-2"])
+    #expect(copies.map(\.sourceUri) == [Self.first])
+    #expect(copies.map(\.filename) == rows.map(\.filename))
+    #expect(copies.map(\.id) != rows.map(\.id))
+  }
+
   @Test(
     "should store a scheduled message as it comes, with its time and no lifetime, and leave the conversation's time where it was"
   )

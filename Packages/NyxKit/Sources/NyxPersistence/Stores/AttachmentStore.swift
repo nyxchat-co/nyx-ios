@@ -93,7 +93,8 @@ public struct AttachmentStore: Sendable {
   }
 
   /// The picked sources the items of `conversationId` are still to be encrypted from: URIs, with a
-  /// scheme and so a `:`, unlike this device's own copy. Encryption clears `source_uri`.
+  /// scheme and so a `:`, unlike this device's own copy. Encryption clears `source_uri`. A source
+  /// an item of another chat is still to be read from, as of a share to several, is not one.
   public func getPickedSourcesForConversation(_ conversationId: String) async throws -> [String] {
     try await database.read { db in
       try String.fetchAll(
@@ -101,9 +102,38 @@ public struct AttachmentStore: Sendable {
         sql: """
           SELECT source_uri FROM attachments WHERE source_uri IS NOT NULL \
           AND source_uri LIKE '%:%' \
-          AND message_id IN (SELECT id FROM messages WHERE conversation_id = :conversationId)
+          AND message_id IN (SELECT id FROM messages WHERE conversation_id = :conversationId) \
+          AND source_uri NOT IN (SELECT source_uri FROM attachments WHERE source_uri IS NOT NULL \
+          AND message_id NOT IN (SELECT id FROM messages WHERE conversation_id = :conversationId))
           """,
         arguments: ["conversationId": conversationId])
+    }
+  }
+
+  /// The `PREPARING` items still to be read from the picked source `sourceUri` as a `kind`, of
+  /// messages that are sending or scheduled: the other chats of one share.
+  public func getPreparingFrom(_ sourceUri: String, kind: String) async throws -> [AttachmentRecord]
+  {
+    try await database.read { db in
+      try AttachmentRecord.fetchAll(
+        db,
+        sql: """
+          SELECT attachments.* FROM attachments INNER JOIN messages \
+          ON messages.id = attachments.message_id \
+          WHERE attachments.source_uri = :sourceUri AND attachments.kind = :kind \
+          AND attachments.transfer_state = 'PREPARING' AND messages.status IN ('SENDING', 'SCHEDULED') \
+          ORDER BY messages.timestamp ASC, attachments.message_id ASC
+          """,
+        arguments: ["sourceUri": sourceUri, "kind": kind])
+    }
+  }
+
+  /// Whether an item, in whatever state, is still to be read from `sourceUri`.
+  public func isSourceNamed(_ sourceUri: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS(SELECT 1 FROM attachments WHERE source_uri = :sourceUri)",
+        arguments: ["sourceUri": sourceUri]) ?? false
     }
   }
 

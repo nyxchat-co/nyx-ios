@@ -166,6 +166,85 @@ public struct SendAttachmentsUseCase: UseCase {
   ///   photo or video without a caption in a direct or group chat; nothing is stored then, and a
   ///   voice note stays the composer's. What the repositories throw otherwise.
   public func callAsFunction(_ params: SendAttachmentsParams) async throws -> Message {
+    let (conversation, message) = try await checked(params)
+    let voiceNote = params.voiceNote
+    let whistle = conversation.type == .whistle
+
+    // The rows and the hand-over finish together, whatever becomes of the caller: on a task of
+    // their own, which the caller's cancellation does not reach.
+    let outgoingAttachments = outgoingAttachments
+    let transfers = transfers
+    let items = params.items
+    let stored = try await Task {
+      let names: OutgoingNames = whistle ? .generic : .picked
+      let created =
+        if let voiceNote {
+          try await outgoingAttachments.createVoiceMessage(message, draft: voiceNote)
+        } else {
+          try await outgoingAttachments.createMessage(message, items: items, names: names)
+        }
+      try await transfers.enqueueSend(messageId: created.id)
+      return created
+    }.value
+
+    if !conversation.isNoteToSelf && params.scheduledAt == nil {
+      try await requestFirstTransferPermission(requestNotificationPermission, log: log)
+    }
+    return stored
+  }
+
+  /// One share sent to several chats at once: the same items in each, sent now, in chats with
+  /// people. Each is checked, then every row of every chat is stored in one transaction before any
+  /// message is handed to the transfer layer, so the first preparation of a source finds them all
+  /// and gives each a copy of what it read.
+  ///
+  /// - Returns: the messages as stored, `SENDING`.
+  /// - Throws: as `callAsFunction(_:)` does, and over `fieldConversation` for a whistle thread;
+  ///   nothing is stored for any chat then.
+  public func toSeveral(_ params: [SendAttachmentsParams]) async throws -> [Message] {
+    guard let items = params.first?.items,
+      params.allSatisfy({
+        $0.items == items && $0.voiceNote == nil && $0.scheduledAt == nil && !$0.viewOnce
+      })
+    else {
+      throw AppError.validationError(message: "One share, sent now", field: Self.fieldItems)
+    }
+    var checks: [(conversation: Conversation, message: Message)] = []
+    for one in params { checks.append(try await checked(one)) }
+    if checks.contains(where: { $0.conversation.type == .whistle }) {
+      throw AppError.validationError(
+        message: "A whistle thread takes a share alone", field: Self.fieldConversation)
+    }
+
+    let messages = checks.map(\.message)
+    let outgoingAttachments = outgoingAttachments
+    let transfers = transfers
+    let log = log
+    let stored = try await Task {
+      let created = try await outgoingAttachments.createMessages(
+        messages, items: items, names: .picked)
+      // The rows are stored: a hand-over that fails leaves them for the transfer layer to find
+      // after the next PIN, and fails no chat
+      for message in created {
+        do {
+          try await transfers.enqueueSend(messageId: message.id)
+        } catch {
+          log.warning("A share was not handed over: \(errorTypeName(error))")
+        }
+      }
+      return created
+    }.value
+
+    if checks.contains(where: { !$0.conversation.isNoteToSelf }) {
+      try await requestFirstTransferPermission(requestNotificationPermission, log: log)
+    }
+    return stored
+  }
+
+  /// A message that passed every check, and its conversation; nothing is stored here.
+  private func checked(_ params: SendAttachmentsParams) async throws -> (
+    conversation: Conversation, message: Message
+  ) {
     let voiceNote = params.voiceNote
     if voiceNote != nil {
       if !params.items.isEmpty {
@@ -232,27 +311,7 @@ public struct SendAttachmentsUseCase: UseCase {
       viewOnce: params.viewOnce,
       scheduledAt: params.scheduledAt)
 
-    // The rows and the hand-over finish together, whatever becomes of the caller: on a task of
-    // their own, which the caller's cancellation does not reach.
-    let outgoingAttachments = outgoingAttachments
-    let transfers = transfers
-    let items = params.items
-    let stored = try await Task {
-      let names: OutgoingNames = whistle ? .generic : .picked
-      let created =
-        if let voiceNote {
-          try await outgoingAttachments.createVoiceMessage(message, draft: voiceNote)
-        } else {
-          try await outgoingAttachments.createMessage(message, items: items, names: names)
-        }
-      try await transfers.enqueueSend(messageId: created.id)
-      return created
-    }.value
-
-    if !conversation.isNoteToSelf && params.scheduledAt == nil {
-      try await requestFirstTransferPermission(requestNotificationPermission, log: log)
-    }
-    return stored
+    return (conversation, message)
   }
 
   /// What a view-once message needs: one photo or video, no caption, no voice note, in a direct or

@@ -32,12 +32,9 @@ struct ShareTargetScreenTests {
     ShareTargetScreen, ShareTargetViewModel
   ) {
     store.offer(shared)
-    let viewModel = ShareTargetViewModel(
-      getConversationsUseCase: StubNoParamsUseCase<AsyncThrowingStream<[Conversation], any Error>>(
-        answer: { TestStreams.of(conversations) }),
-      filterShareTargetsUseCase: FilterShareTargetsUseCase(),
-      openNoteToSelfUseCase: OpenNoteToSelfUseCase(messageRepository: FakeMessageRepository()),
-      selection: SelectionTestRig().selection(), pendingShare: store)
+    let viewModel = shareTargetViewModel(
+      StubNoParamsUseCase<AsyncThrowingStream<[Conversation], any Error>>(
+        answer: { TestStreams.of(conversations) }), store: store)
     viewModel.onAppear()
     await advanceUntilIdle(viewModel)
     return (ShareTargetScreen(viewModel: viewModel, onEvent: { _ in }), viewModel)
@@ -66,6 +63,34 @@ struct ShareTargetScreenTests {
     #expect(store.claim("a") == shared, "the chat gets the share for its composer")
   }
 
+  @Test("should offer the button for the chats picked, and no tap on a whistle meanwhile")
+  func selectionShowsItsButton() async throws {
+    let (_, viewModel) = await screen(conversation("a", "Family"), conversation("b", "Work"))
+    let tree = { (state: ShareTargetUiState) in
+      try ShareTargetContent(
+        state: state, onQueryChange: { _ in }, onTargetClick: { _ in }, onCancel: {}
+      ).inspect()
+    }
+    #expect(throws: (any Error).self) { try tree(viewModel.state).find(GlassButton.self) }
+    var state = viewModel.state
+    state.targets.whistles = [
+      Conversation(
+        id: "w", name: "Org", participants: [], lastMessage: nil, unreadCount: 0, isPinned: false,
+        createdAt: 0, updatedAt: 0, type: .whistle, status: .active, avatarUrl: nil)
+    ]
+
+    state.selectedIds = ["a"]
+    _ = try tree(state).find(text: L10n.string(.contactExistsOpenChat))
+    state.selectedIds = ["a", "b"]
+    _ = try tree(state).find(text: L10n.plural(.forwardSendTo, count: 2))
+
+    let whistle = try #require(
+      try tree(state).findAll(ChatItem.self).last?.actualView())
+    #expect(whistle.onLongPress == nil, "a whistle is never picked")
+    let dimmed = try tree(state).findAll(ChatItem.self).filter { $0.isDisabled() }
+    #expect(dimmed.count == 1)
+  }
+
   @Test("should drop the share, and leave, when Back is tapped")
   func backDropsTheShare() async throws {
     let (view, viewModel) = await screen(conversation("a", "Share Target"))
@@ -81,7 +106,7 @@ struct ShareTargetScreenTests {
     try back.tap()
 
     #expect(await sent.next() == .navigateBack)
-    #expect(!store.chooseTarget("a"), "nothing waits for a target any more")
+    #expect(!store.chooseTarget(shared, "a"), "nothing waits for a target any more")
     #expect(store.claim("a") == nil)
   }
 }

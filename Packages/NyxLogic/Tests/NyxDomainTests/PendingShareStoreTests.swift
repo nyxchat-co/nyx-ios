@@ -44,7 +44,7 @@ struct PendingShareStoreTests {
   func handsOverOnce() async {
     store.offer(content)
 
-    #expect(store.chooseTarget("c1"))
+    #expect(store.chooseTarget(content, "c1"))
 
     #expect(await awaiting() == nil, "no longer awaiting a target")
     #expect(store.claim("c2") == nil, "another chat gets nothing")
@@ -68,7 +68,7 @@ struct PendingShareStoreTests {
     store.cancel()
 
     #expect(await awaiting() == nil)
-    #expect(!store.chooseTarget("c1"))
+    #expect(!store.chooseTarget(content, "c1"))
     #expect(dropped.all == [content])
   }
 
@@ -78,7 +78,7 @@ struct PendingShareStoreTests {
     store.offer(content)
 
     store.offer(newer)
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(newer, "c1")
 
     #expect(store.claim("c1") == newer)
     #expect(dropped.all == [content])
@@ -87,15 +87,15 @@ struct PendingShareStoreTests {
   @Test("should refuse a second pick of the same share")
   func refusesSecondPick() {
     store.offer(content)
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
 
-    #expect(!store.chooseTarget("c2"))
+    #expect(!store.chooseTarget(content, "c2"))
   }
 
   @Test("should forget a pick whose chat never claimed it")
   func forgetsAStalePick() {
     store.offer(content)
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
 
     clock.advance(by: .seconds(60))
 
@@ -110,7 +110,7 @@ struct PendingShareStoreTests {
 
     clock.advance(by: .seconds(601))
 
-    #expect(!store.chooseTarget("c1"))
+    #expect(!store.chooseTarget(content, "c1"))
     #expect(await awaiting() == nil)
     #expect(dropped.all == [content])
   }
@@ -121,14 +121,14 @@ struct PendingShareStoreTests {
 
     clock.advance(by: .seconds(500))
 
-    #expect(store.chooseTarget("c1"))
+    #expect(store.chooseTarget(content, "c1"))
     #expect(store.claim("c1") == content)
   }
 
   @Test("should replace an expired chosen target with a new offer")
   func replacesAnExpiredPick() async {
     store.offer(content)
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
     clock.advance(by: .seconds(60))
     let newer = SharedContent(text: "newer")
 
@@ -148,7 +148,7 @@ struct PendingShareStoreTests {
     clock.advance(by: .seconds(601))
 
     #expect(store.isAwaitingTarget, "Android's flow has no expiry on read")
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
     #expect(!store.isAwaitingTarget)
   }
 
@@ -160,7 +160,7 @@ struct PendingShareStoreTests {
     let first = await iterator.next()
     #expect(first == .some(content))
 
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
 
     let second = await iterator.next()
     #expect(second == .some(nil), "the share leaving is the next change, and nothing came between")
@@ -169,13 +169,40 @@ struct PendingShareStoreTests {
   @Test("a share that is offered, picked and cancelled hands the copies back once")
   func cancelAfterPickDropsOnce() {
     store.offer(content)
-    _ = store.chooseTarget("c1")
+    _ = store.chooseTarget(content, "c1")
 
     store.cancel()
     store.cancel()
 
     #expect(dropped.all == [content])
     #expect(store.claim("c1") == nil)
+  }
+
+  @Test("a pick is for the share the picker showed, with the text as it was left there")
+  func pickCarriesTheEditedText() {
+    store.offer(content)
+
+    #expect(!store.chooseTarget(SharedContent(text: "older"), "c1"))
+    #expect(store.chooseTarget(content, "c1", text: ""))
+
+    #expect(store.claim("c1") == SharedContent(media: content.media))
+  }
+
+  @Test("a share taken to be sent waits again only when nothing came since")
+  func takenShareIsPutBack() async throws {
+    store.offer(content)
+    let first = try #require(store.take(content))
+    #expect(store.take(content) == nil, "taken once")
+
+    store.putBack(content, ticket: first)
+    #expect(await awaiting() == content)
+
+    let second = try #require(store.take(content))
+    store.cancel()
+    store.putBack(content, ticket: second)
+
+    #expect(await awaiting() == nil, "a lock or a back since the take wins")
+    #expect(dropped.all == [content])
   }
 
   @Test("the string form carries counts only")

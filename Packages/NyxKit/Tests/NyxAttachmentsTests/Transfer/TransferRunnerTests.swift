@@ -229,6 +229,30 @@ final class TransferRunnerTests: Sendable {
     #expect(try await messageStatus() == MessageStatus.sent.rawValue)
   }
 
+  @Test("should prepare every queued message before the first upload of a pass that does both")
+  func preparesEverythingFirst() async throws {
+    let other = "content://com.example.documents/document/43"
+    try await db.messages.insertMessage(testMessage(Self.secondMessageID, timestamp: 2_000))
+    sources.add(Self.source, [UInt8](repeating: 3, count: 5_000))
+    sources.add(other, [UInt8](repeating: 4, count: 5_000))
+    try await db.attachments.insertAttachments([
+      testItem(Self.itemID, Self.messageID, .preparing, size: 5_000, sourceUri: Self.source),
+      testItem("item-2", Self.secondMessageID, .preparing, size: 5_000, sourceUri: other),
+    ])
+    grants.grant()
+    grants.grant(blobId: "iy7Z1u_E9jHEhjwiMU7tpg")
+    uploads.answerPut(.complete)
+    uploads.answerPut(.complete)
+    let (phases, onPhase) = phaseRecorder()
+
+    _ = try await runner().run([.prepare, .upload], onPhase: onPhase)
+
+    let order = phases.withLock { $0 }
+    let firstUpload = try #require(order.firstIndex(of: .upload))
+    #expect(order.prefix(firstUpload) == [.prepare, .prepare])
+    #expect(dispatch.dispatched == [Self.messageID, Self.secondMessageID])
+  }
+
   @Test("should leave an item to prepare alone in a pass that only uploads")
   func leavesPreparingToPreparation() async throws {
     // Given

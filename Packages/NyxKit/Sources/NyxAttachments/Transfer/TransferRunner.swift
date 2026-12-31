@@ -481,7 +481,14 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let sending = phases.contains(.prepare) || phases.contains(.upload)
     var pendingPreparation = false
     let queue = sending ? try await loggedRead({ try await queueOf(phases, run) }) : []
-    for (messageId, messagePhases) in queue {
+    // A pass that both prepares and uploads prepares all of it first: a source is read while its
+    // grant holds, and one source in several chats is read once for all of them, however long the
+    // first upload takes
+    let preparingFirst =
+      phases.contains(.prepare) && phases.contains(.upload)
+      ? queue.map { ($0.0, $0.1.subtracting([.upload])) } : []
+    for (messageId, messagePhases) in preparingFirst + queue {
+      // The wait between one chat's upload and the next at Maximum goes here
       if run.deferred.contains(CodeUnitKey(messageId)) { continue }
       try Task.checkCancellation()
       if !session.checkSessionUsable() { return .ended(.end(.noSession)) }
