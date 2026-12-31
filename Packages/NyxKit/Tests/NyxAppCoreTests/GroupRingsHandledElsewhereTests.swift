@@ -78,11 +78,11 @@ struct GroupRingsHandledElsewhereTests {
         end: { _, reason in record.add("end \(reason)") },
         answered: { _, _ in record.add("answered") },
         notify: { record.add("notify \($0)") },
+        notifyMissed: { record.add("missed \($0)") },
+        withdrawMissed: { record.add("withdraw \($0)") },
         tell: { word, groupId, ageMs in
           record.add("tell \(word.how.rawValue) \(word.callId) \(groupId) \(ageMs)")
-        },
-        notifyMissed: { record.add("missed \($0)") },
-        withdrawMissed: { record.add("withdraw \($0)") }))
+        }))
     box.withLock { $0 = rings }
     return rings
   }

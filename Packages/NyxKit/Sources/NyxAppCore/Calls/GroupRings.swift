@@ -151,6 +151,8 @@ actor GroupRings {
   private var isTakingRing = false
   private(set) var takeQueue: [CheckedContinuation<Void, Never>] = []
   private var holdsSession = false
+  /// The words about a call that have not left yet.
+  private var telling = 0 { didSet { updateHold() } }
   private var observers: [UUID: AsyncStream<GroupCallRingModel.Offer?>.Continuation] = [:]
 
   init(ports: Ports) {
@@ -623,12 +625,13 @@ actor GroupRings {
       ageMs: ports.nowMs() - call.startedAt, groupId: call.groupId)
   }
 
-  /// The session is held until the word has left, as the ring that held it is over.
+  /// An open session is held until the word has left, as the ring that held it is over.
   private func tell(_ word: CallHandledBody, ageMs: Int64, groupId: String) {
-    ports.holdSession(true)
-    Task { [ports] in
+    let holds = ports.isSessionOpen()
+    if holds { telling += 1 }
+    Task {
       await ports.tell(word, groupId, ageMs)
-      ports.holdSession(false)
+      if holds { telling -= 1 }
     }
   }
 
@@ -793,7 +796,7 @@ actor GroupRings {
   }
 
   private func updateHold() {
-    let holds = awaited != nil || ringing != nil || !declined.isEmpty
+    let holds = awaited != nil || ringing != nil || !declined.isEmpty || telling > 0
     guard holds != holdsSession else { return }
     holdsSession = holds
     ports.holdSession(holds)

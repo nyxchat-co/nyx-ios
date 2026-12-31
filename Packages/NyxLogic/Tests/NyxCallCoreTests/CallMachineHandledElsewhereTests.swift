@@ -138,14 +138,15 @@ struct CallMachineHandledElsewhereTests {
     let fx = Self.elsewhere(
       &rig, conversation: answered ? Self.alice.conversationID : Self.bob.conversationID)
 
-    #expect(fx.isEmpty)
+    // A notice of the call is taken back all the same; an answered call has none
+    #expect(fx == (answered ? [.withdrawMissed(callID: Self.call)] : []))
     #expect(rig.phase == phase)
   }
 
   @Test("told before its offer is read, the call never rings and is filed declined")
   func beforeItsOffer() {
     var rig = Rig()
-    #expect(Self.elsewhere(&rig).isEmpty)
+    #expect(Self.elsewhere(&rig) == [.withdrawMissed(callID: Self.call)])
 
     let fx = Self.offer(&rig)
 

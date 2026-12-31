@@ -226,6 +226,8 @@ struct GroupRingsPushTests {
     #expect(record.all == ["ring false", "clear"])
     await push.appLocked()
     #expect(record.all.suffix(2) == ["end false remoteEnded", "notify missedGroupCall"])
+    // A decline's word holds the session until it has left
+    await waitUntil { record.sessionHolds.withLock { $0 } == 0 }
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
@@ -249,6 +251,8 @@ struct GroupRingsPushTests {
 
     #expect(record.all == (declined ? [] : ["end true remoteEnded"]) + ["engaged false"])
     #expect(await push.handled.contains(Self.callId) == declined)
+    // A decline's word holds the session until it has left
+    await waitUntil { record.sessionHolds.withLock { $0 } == 0 }
     #expect(record.sessionHolds.withLock { $0 } == 0)
   }
 
