@@ -75,6 +75,18 @@ public protocol WhistleTransferDriver: Sendable {
 
 /// What `WhistleTransfers` asks of the runner of the whistle lane: `TransferRunner`, or a test's
 /// fake.
+/// What the passes over one chat have done: how many steps went through, and how many messages
+/// failed for good.
+public struct PassTally: Sendable, Equatable {
+  public var moved: Int
+  public var failed: Int
+
+  public init(moved: Int = 0, failed: Int = 0) {
+    self.moved = moved
+    self.failed = failed
+  }
+}
+
 public protocol WhistleLanePasses: Sendable {
   /// One pass over `phases` of the messages of `conversationId`.
   func run(
@@ -88,6 +100,9 @@ public protocol WhistleLanePasses: Sendable {
   /// Whether a pass over `conversationId` would reach the network now: an item to upload, a
   /// descriptor to send or a tapped download. Preparation alone reaches nothing.
   func needsNetwork(conversationId: String) async throws -> Bool
+
+  /// What the passes over `conversationId` have done so far, to tell how one turn went.
+  func tally(conversationId: String) -> PassTally
 
   /// Stops the pass working on `messageId`, or the passes in flight when it is nil.
   func cancelRunning(messageId: String?)

@@ -161,7 +161,8 @@ final class WhistleLink: Sendable {
   private let restoreCount: @Sendable () async -> Int?
   private let onFrame: @Sendable () -> Void
   private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
-  /// Whether a mailbox link takes a gap of its own after waiting for Tor: at Maximum only.
+  /// Whether the link takes a gap of its own after waiting for Tor: a whistle's always, a
+  /// mailbox's at Maximum.
   private let spreads: @Sendable () -> Bool
   private let spreadLine: SpreadLine
   private let randomUnit: @Sendable () -> Double
@@ -175,6 +176,10 @@ final class WhistleLink: Sendable {
 
   private struct Flags {
     var demand = false
+
+    /// A dial a turn of the transfers asked for, apart from `demand`, so that giving it up takes
+    /// nothing else with it.
+    var turnDemand = false
     var pollOnce = false
     var pins = 0
     var holds = 0
@@ -260,20 +265,27 @@ final class WhistleLink: Sendable {
 
   // MARK: What the owner and the wire ask of the link
 
-  /// Something is owed on this account: connect at once and stay until it is done.
-  func wake() {
+  /// Something is owed on this account: connect at once and stay until it is done. `forTurn` is a
+  /// turn of the transfers asking: its demand is its own to give up, and is not kept over a time in
+  /// the background, so that no turn left waiting dials at the return.
+  func wake(forTurn: Bool = false) {
     let ignored = flags.withLock { flags in
       if flags.draining { return true }
-      flags.demand = true
+      if !forTurn {
+        flags.demand = true
+        return false
+      }
+      if flags.suspended { return true }
+      flags.turnDemand = true
       return false
     }
     if !ignored { ring() }
   }
 
-  /// The dial that was asked for did not come up in time: it is no longer owed. A pin and a hold
-  /// stay.
+  /// The dial a turn asked for did not come up in time: it is no longer owed. A pin, a hold and
+  /// what anything else asked for stay.
   func giveUp() {
-    flags.withLock { $0.demand = false }
+    flags.withLock { $0.turnDemand = false }
     bell.ring()
   }
 
@@ -320,6 +332,7 @@ final class WhistleLink: Sendable {
       flags.retireRequested = true
       flags.draining = true
       flags.demand = false
+      flags.turnDemand = false
       flags.pollOnce = false
       let live = flags.session
       return (
@@ -345,6 +358,7 @@ final class WhistleLink: Sendable {
       flags.suspended = true
       flags.pollOnce = false
       flags.demand = false
+      flags.turnDemand = false
       return flags.session
     }
     session?.stop()
@@ -370,6 +384,7 @@ final class WhistleLink: Sendable {
     let (session, runner) = flags.withLock { flags in
       flags.draining = true
       flags.demand = false
+      flags.turnDemand = false
       flags.pollOnce = false
       return (flags.session, flags.runner)
     }
@@ -534,7 +549,8 @@ final class WhistleLink: Sendable {
   private var hasReason: Bool {
     flags.withLock { flags in
       !flags.suspended && !flags.superseded
-        && (flags.demand || flags.pollOnce || flags.pins > 0 || flags.holds > 0)
+        && (flags.demand || flags.turnDemand || flags.pollOnce || flags.pins > 0
+          || flags.holds > 0)
     }
   }
 
@@ -554,7 +570,7 @@ final class WhistleLink: Sendable {
       if isDraining || Task.isCancelled { break }
       if torStatus() != .ready {
         await awaitTor()
-        if kind == .mailbox && spreads() { await spreadAfterTor() }
+        if spreads() { await spreadAfterTor() }
         continue
       }
       flags.withLock { $0.pollOnce = false }
@@ -582,6 +598,7 @@ final class WhistleLink: Sendable {
           flags.superseded = true
           flags.supersededGen = gen
           flags.demand = false
+          flags.turnDemand = false
           flags.pollOnce = false
         }
         failures = 0
@@ -854,7 +871,10 @@ final class WhistleLink: Sendable {
         }
         if handled && !live.isAuthenticated {
           live.markAuthenticated(at: wallClock.currentTimeMillis)
-          flags.withLock { $0.demand = false }
+          flags.withLock { flags in
+            flags.demand = false
+            flags.turnDemand = false
+          }
           linkState.set(isDraining ? .draining : .authenticated)
           do {
             try await navia.setLinkEstablished(whistleDid, kind: kind, established: true)
@@ -990,7 +1010,8 @@ final class WhistleLink: Sendable {
   private func hasStayReason(inHand: Bool) -> Bool {
     inHand
       || flags.withLock { flags in
-        !flags.draining && (flags.pins > 0 || flags.holds > 0 || flags.demand)
+        !flags.draining
+          && (flags.pins > 0 || flags.holds > 0 || flags.demand || flags.turnDemand)
       }
   }
 
@@ -1009,9 +1030,14 @@ final class WhistleLink: Sendable {
 
 /// One line for the links that waited for Tor together: the gap of each begins when the one before
 /// it has ended, so no two are drawn to the same moment.
-final class SpreadLine: Sendable {
+public final class SpreadLine: Sendable {
   private let clock: any Clock<Duration>
   private let last = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+  /// The line of a process, which the whistle and the mailbox links share.
+  public convenience init() {
+    self.init(clock: ContinuousClock())
+  }
 
   init(clock: any Clock<Duration>) {
     self.clock = clock
@@ -1022,11 +1048,17 @@ final class SpreadLine: Sendable {
     let (turn, done) = AsyncStream<Void>.makeStream()
     last.withLock { last in
       let before = last
-      last = Task.detached { [clock] in
+      let wait = Task.detached { [clock] in
         await before?.value
+        // Cancelled, the sleep ends at once
         _ = try? await clock.sleep(for: gap)
         done.finish()
       }
+      // A link that stopped waiting, because its chat came on screen or a call took it, withdraws
+      done.onTermination = { reason in
+        if case .cancelled = reason { wait.cancel() }
+      }
+      last = wait
     }
     return turn
   }

@@ -46,6 +46,18 @@ public final class AccountLinks: WhistleWire, WhistleSession, WhistleControl, Se
     return await whistles.awaitUp(whistleDid, timeout: timeout)
   }
 
+  /// `awaitUp(_:timeout:)` for a turn of the transfers, whose dial `giveUp(_:)` then drops.
+  public func awaitUpForTurn(_ did: String, timeout: Duration) async -> Bool {
+    do {
+      if try await mailboxes.carries(did) {
+        return await mailboxes.awaitUpForTurn(did, timeout: timeout)
+      }
+    } catch {
+      return false
+    }
+    return await whistles.awaitUpForTurn(did, timeout: timeout)
+  }
+
   public func wake(_ whistleDid: String) {
     whistles.wake(whistleDid)
   }

@@ -426,6 +426,7 @@ final class FakeAttachmentDispatch: AttachmentDispatch {
   private struct State {
     var dispatched: [String] = []
     var onDispatch: @Sendable (String) async throws -> Void = { _ in }
+    var waiting: Set<String> = []
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -436,6 +437,15 @@ final class FakeAttachmentDispatch: AttachmentDispatch {
   /// What each dispatch does once it is recorded, such as settle the message.
   func onDispatch(_ onDispatch: @escaping @Sendable (String) async throws -> Void) {
     state.withLock { $0.onDispatch = onDispatch }
+  }
+
+  /// The messages that wait for the other side, as the repository answers.
+  func waits(_ messageId: String) {
+    state.withLock { _ = $0.waiting.insert(messageId) }
+  }
+
+  func waitsForPeer(_ messageId: String) async throws -> Bool {
+    state.withLock { $0.waiting.contains(messageId) }
   }
 
   func dispatchUploaded(_ messageId: String) async throws -> Message? {

@@ -71,6 +71,8 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
   private let clock: any Clock<Duration>
   private let wallClock: any NyxClock
   private let randomUnit: @Sendable () -> Double
+  /// Where the links that waited for Tor together take their gaps.
+  private let spreadLine: SpreadLine
   private let log: NyxLog
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -94,13 +96,14 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
     visibility: any WhistleVisibility,
     whistles: @escaping @Sendable () -> any WhistleRepository,
     receipts: any DeliveredReceiptQueue,
-    mediatorDID: String
+    mediatorDID: String,
+    spreadLine: SpreadLine
   ) {
     self.init(
       tor: tor, bridges: bridges, sockets: sockets, pow: UniffiPowSolver(), navia: navia,
       deliveries: deliveries, visibility: visibility, whistles: whistles, receipts: receipts,
       mediatorDID: mediatorDID, clock: ContinuousClock(), wallClock: SystemClock(),
-      randomUnit: { Double.random(in: 0...1) }, log: NyxLog(.whistles))
+      randomUnit: { Double.random(in: 0...1) }, log: NyxLog(.whistles), spreadLine: spreadLine)
   }
 
   init(
@@ -117,8 +120,10 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
     clock: any Clock<Duration>,
     wallClock: any NyxClock,
     randomUnit: @escaping @Sendable () -> Double,
-    log: NyxLog
+    log: NyxLog,
+    spreadLine: SpreadLine? = nil
   ) {
+    self.spreadLine = spreadLine ?? SpreadLine(clock: clock)
     self.tor = tor
     self.bridges = bridges
     self.sockets = sockets
@@ -273,7 +278,9 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
         requestTor: { [weak self] in self?.askTor() },
         onAuthenticated: { [weak self] did in try await self?.onAuthenticated(did) },
         onDrained: { [weak self] link in self?.onDrained(link) },
-        clock: clock, wallClock: wallClock, randomUnit: randomUnit,
+        clock: clock, wallClock: wallClock,
+        // A whistle account is apart from the others at every level, so its link spreads always
+        spreads: { true }, spreadLine: spreadLine, randomUnit: randomUnit,
         log: log)
       state.links[whistleDid] = link
       return (link, true)
@@ -339,16 +346,27 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
   }
 
   /// Drops what asks for the link of `whistleDid` to be dialled: what it owes stays queued for a
-  /// later dial.
+  /// later dial. Only what a turn asked for is dropped (`awaitUpForTurn(_:timeout:)`).
   public func giveUp(_ whistleDid: String) {
     state.withLock { $0.links[whistleDid] }?.giveUp()
   }
 
   public func awaitUp(_ whistleDid: String, timeout: Duration) async -> Bool {
+    await awaitUp(whistleDid, timeout: timeout, forTurn: false)
+  }
+
+  /// `awaitUp(_:timeout:)` for a turn of the transfers: the dial it asks for is one `giveUp(_:)`
+  /// drops, and none is asked for while the app is in the background.
+  public func awaitUpForTurn(_ whistleDid: String, timeout: Duration) async -> Bool {
+    await awaitUp(whistleDid, timeout: timeout, forTurn: true)
+  }
+
+  private func awaitUp(_ whistleDid: String, timeout: Duration, forTurn: Bool) async -> Bool {
     if isUp(whistleDid) { return true }
     guard state.withLock({ $0.sessionOpen }) else { return false }
-    wake(whistleDid)
+    askTor()
     let link = linkFor(whistleDid)
+    link.wake(forTurn: forTurn)
     return await withTaskGroup(of: Bool.self) { group in
       group.addTask {
         for await value in link.stateUpdates() where value == .authenticated { return true }

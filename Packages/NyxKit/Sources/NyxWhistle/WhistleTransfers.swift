@@ -45,8 +45,8 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   /// The longest a turn, or a send by hand, waits for its link.
   public static let linkWait: Duration = .seconds(90)
 
-  /// How long after a turn that left work the chat comes again, doubled each time.
-  static let firstAgain: Duration = .seconds(30)
+  /// How often one turn brings its link up again, when it closed under the passes.
+  static let turnRounds = 3
 
   /// The longest a turn waits for the main account's upload, and how often it looks.
   static let mainWait: Duration = .seconds(10 * 60)
@@ -99,8 +99,13 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     /// Chats in which something the person just did has not left yet.
     var byHand: Set<CodeUnitKey> = []
 
-    /// The chats whose turn left work: the wait before each comes again, and how long it was.
-    var again: [CodeUnitKey: (wait: Duration, task: Task<Void, Never>?)] = [:]
+    /// The chats whose turn left work: how many times in a row, and the wait before each comes
+    /// again.
+    var again: [CodeUnitKey: (attempt: Int, task: Task<Void, Never>?)] = [:]
+
+    /// The main account's upload did not end in the time a turn waits for it: no turn waits for it
+    /// again until it has nothing to send.
+    var mainStuck = false
 
     var enabled = true
     var started = false
@@ -110,7 +115,9 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   private let session: any SessionUsableCheck
   private let visibility: any WhistleVisibility
   private let authentications: @Sendable () -> AsyncStream<String>
+  private let isUp: @Sendable (String) -> Bool
   private let awaitUp: @Sendable (String) async -> Bool
+  private let awaitUpInTurn: @Sendable (String) async -> Bool
   private let giveUp: @Sendable (String) -> Void
   private let thread: @Sendable (String) async throws -> WhistleThread?
   private let maximum: @Sendable () -> Bool
@@ -125,14 +132,17 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   public convenience init(
     runner: @escaping @Sendable () throws -> any WhistleLanePasses, session: any SessionUsableCheck,
     visibility: any WhistleVisibility, control: any WhistleControl,
+    isUp: @escaping @Sendable (String) -> Bool,
     awaitUp: @escaping @Sendable (String) async -> Bool,
+    awaitUpInTurn: @escaping @Sendable (String) async -> Bool,
     giveUp: @escaping @Sendable (String) -> Void, threads: any WhistleThreads,
     maximum: @escaping @Sendable () -> Bool, mainSending: @escaping @Sendable () async -> Bool,
     turns: ChatTurns, tor: any WhistleTor
   ) {
     self.init(
       runner: runner, session: session, visibility: visibility,
-      authentications: { control.authentications() }, awaitUp: awaitUp, giveUp: giveUp,
+      authentications: { control.authentications() }, isUp: isUp, awaitUp: awaitUp,
+      awaitUpInTurn: awaitUpInTurn, giveUp: giveUp,
       thread: { try await threads.thread(conversationId: $0) }, maximum: maximum,
       mainSending: mainSending, turns: turns, tor: tor, clock: ContinuousClock())
   }
@@ -141,7 +151,9 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     runner: @escaping @Sendable () throws -> any WhistleLanePasses, session: any SessionUsableCheck,
     visibility: any WhistleVisibility,
     authentications: @escaping @Sendable () -> AsyncStream<String>,
+    isUp: @escaping @Sendable (String) -> Bool,
     awaitUp: @escaping @Sendable (String) async -> Bool,
+    awaitUpInTurn: @escaping @Sendable (String) async -> Bool,
     giveUp: @escaping @Sendable (String) -> Void,
     thread: @escaping @Sendable (String) async throws -> WhistleThread?,
     maximum: @escaping @Sendable () -> Bool, mainSending: @escaping @Sendable () async -> Bool,
@@ -151,7 +163,9 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     self.session = session
     self.visibility = visibility
     self.authentications = authentications
+    self.isUp = isUp
     self.awaitUp = awaitUp
+    self.awaitUpInTurn = awaitUpInTurn
     self.giveUp = giveUp
     self.thread = thread
     self.maximum = maximum
@@ -194,8 +208,8 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
       state.withLock { _ = $0.byHand.insert(key) }
       runAtOnce(loops.download)
     case .queued:
-      // What nobody just did in this chat takes its turn, with whatever else the chat has waiting
-      state.withLock { _ = $0.byHand.remove(key) }
+      // What nobody just did in this chat takes its turn, with whatever else the chat has waiting.
+      // What the person did there before and has not left yet still goes at once
       loops.prepare.wake.yield()
       track { [weak self] in await self?.offer(conversationId) }
     }
@@ -236,7 +250,6 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
       guard let thread = try? await thread(conversationId),
         KotlinText.equals(thread.whistleDid, did)
       else { continue }
-      forgetAgain(conversationId)
       await offer(conversationId)
     }
   }
@@ -317,7 +330,7 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
       let id = state.nextPassing
       state.passing[id] = turns.take(
         ready: { [weak self] in await self?.turnIsDue(conversationId, id) ?? false },
-        { [weak self] in await self?.turn(conversationId, id) ?? false })
+        { [weak self] in await self?.turn(conversationId, id) ?? .idle })
     }
   }
 
@@ -330,18 +343,33 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   private func turnIsDue(_ conversationId: String, _ id: UInt64) async -> Bool {
     var due = await needsNetwork(conversationId)
     if due, let thread = try? await thread(conversationId), thread.isMailbox {
-      var waited: Duration = .zero
-      while due, await mainSending(), waited < Self.mainWait {
-        due = (try? await clock.sleep(for: Self.mainLook)) != nil
-        waited += Self.mainLook
-      }
-      if waited > .zero { turns.owe() }
+      due = await mainIsDone()
+      // What the main account last did, even just now, is not followed at once by a mailbox
+      turns.owe()
     }
     if !due {
       leaveLine(conversationId)
       forget(id)
     }
     return due
+  }
+
+  /// Waits while the main account's lane has something to send, at most `mainWait`, and once for
+  /// an upload that does not end; false when the turn was given up meanwhile.
+  private func mainIsDone() async -> Bool {
+    guard await mainSending() else {
+      state.withLock { $0.mainStuck = false }
+      return true
+    }
+    if state.withLock({ $0.mainStuck }) { return true }
+    var waited: Duration = .zero
+    while waited < Self.mainWait {
+      guard (try? await clock.sleep(for: Self.mainLook)) != nil else { return false }
+      waited += Self.mainLook
+      guard await mainSending() else { return true }
+    }
+    state.withLock { $0.mainStuck = true }
+    return true
   }
 
   private func needsNetwork(_ conversationId: String) async -> Bool {
@@ -354,51 +382,87 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     }
   }
 
-  /// One turn: the chat's link, then its upload, then its download, each to its end. Returns true:
-  /// it dialled the chat's account.
-  private func turn(_ conversationId: String, _ id: UInt64) async -> Bool {
+  /// One turn: the chat's link, then its upload, then its download, each to its end. The turn is
+  /// this chat's from its dial to the end of its network work: a link that closes under the passes
+  /// is brought up again within it.
+  private func turn(_ conversationId: String, _ id: UInt64) async -> ChatTurns.Outcome {
     defer { forget(id) }
     // From here on, new work of the chat takes a turn of its own
     leaveLine(conversationId)
-    guard alive, !Task.isCancelled else { return false }
-    if let thread = try? await thread(conversationId), isHeld(thread) {
-      guard await awaitUp(thread.whistleDid) else {
+    // The waits before the turn may have taken long: what asked for it may have left since
+    guard alive, !Task.isCancelled, await needsNetwork(conversationId) else { return .idle }
+    var held: String?
+    if let thread = try? await thread(conversationId), isHeld(thread) { held = thread.whistleDid }
+    if let held {
+      guard await awaitUpInTurn(held) else {
         // A link left dialling through an outage would come up with every other one as Tor returns
-        if tor.status != .ready { giveUp(thread.whistleDid) }
+        if tor.status != .ready { giveUp(held) }
+        // A turn given up says nothing about its link: no rest, and no return of its own
+        guard alive, !Task.isCancelled else { return .idle }
         comeAgain(conversationId)
-        return true
+        return .stalled
+      }
+      // And the wait for the link may have: it authenticating can have sent what was left
+      guard alive, !Task.isCancelled else { return .idle }
+      guard await needsNetwork(conversationId) else {
+        forgetAgain(conversationId)
+        return .moved
       }
     }
+    let before = tally(conversationId)
+    let retried = await passes(conversationId, held: held)
+    guard alive, !Task.isCancelled else { return .idle }
+    let left = await needsNetwork(conversationId)
+    let after = tally(conversationId)
+    let moved = after.moved > before.moved
+    // Progress starts the chat's returns over
+    if moved || !left { forgetAgain(conversationId) }
+    if left { comeAgain(conversationId) }
+    let failed =
+      retried || after.failed > before.failed || (left && held.map { !isUp($0) } == true)
+    if !failed && (moved || !left) { return .moved }
+    return moved ? .partly : .stalled
+  }
+
+  /// The passes of one turn over `conversationId`; true when one of them asked to be run again
+  /// later.
+  private func passes(_ conversationId: String, held: String?) async -> Bool {
     let loops = loopsOf(conversationId)
-    for loop in [loops.send, loops.download] {
-      guard alive, !Task.isCancelled else { return true }
-      _ = await runPass(loop)
+    var retried = false
+    for _ in 0..<Self.turnRounds {
+      for loop in [loops.send, loops.download] {
+        guard alive, !Task.isCancelled else { return retried }
+        if await runPass(loop) == .retry { retried = true }
+      }
+      guard !retried, let held, !isUp(held), await needsNetwork(conversationId),
+        await awaitUpInTurn(held)
+      else { break }
     }
-    if await needsNetwork(conversationId) {
-      comeAgain(conversationId)
-    } else {
-      forgetAgain(conversationId)
-    }
-    return true
+    return retried
+  }
+
+  private func tally(_ conversationId: String) -> PassTally {
+    (try? runner().tally(conversationId: conversationId)) ?? PassTally()
   }
 
   private func leaveLine(_ conversationId: String) {
     state.withLock { _ = $0.queued.remove(CodeUnitKey(conversationId)) }
   }
 
-  /// Takes `conversationId` up once more, later each time.
+  /// Takes `conversationId` up once more, later each time, at a moment drawn at random.
   private func comeAgain(_ conversationId: String) {
     let key = CodeUnitKey(conversationId)
     state.withLock { state in
       guard state.enabled else { return }
       let before = state.again[key]
       before?.task?.cancel()
-      let wait = before.map { min($0.wait * 2, Self.maxRetry) } ?? Self.firstAgain
+      let attempt = (before?.attempt ?? 0) + 1
+      let wait = turns.comeBack(after: attempt)
       let task = Task.detached { [weak self, clock] in
         guard (try? await clock.sleep(for: wait)) != nil else { return }
         await self?.offer(conversationId)
       }
-      state.again[key] = (wait, task)
+      state.again[key] = (attempt, task)
     }
   }
 
@@ -474,8 +538,9 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     guard case .retry(let afterMs) = result else {
       return result == .stopped || Task.isCancelled ? .cancelled : .done
     }
-    let wait = min(max(.milliseconds(afterMs), Self.minRetry), Self.maxRetry)
-    let waiting = Task.detached { [weak self, clock, tor] in
+    // The wait asked for, or up to twice that: the mediator does not name the moment of the return
+    let wait = turns.spread(min(max(.milliseconds(afterMs), Self.minRetry), Self.maxRetry))
+    let waiting = Task.detached { [weak self, clock, tor, turns] in
       try? await clock.sleep(for: wait)
       if Task.isCancelled { return }
       if loop.phases == Self.preparePhases {
@@ -484,7 +549,14 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
       }
       // Not before Tor is ready: a retry that ran while it was not would spend the item's passes on
       // the outage
-      for await status in tor.statusUpdates() where status == .ready {
+      var waited = false
+      for await status in tor.statusUpdates() {
+        guard status == .ready else {
+          waited = true
+          continue
+        }
+        // What waited for Tor does not go the moment it is back
+        if waited { turns.owe() }
         await self?.offer(loop.conversationId, on: [loop])
         return
       }
@@ -507,7 +579,18 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     let starts = visibility.starts
     let authentications = authentications()
     let stops = visibility.stops
+    let torStatuses = tor.statusUpdates()
+    let torReady = tor.status == .ready
     let tasks = [
+      Task.detached { [turns] in
+        var wasReady = torReady
+        for await status in torStatuses {
+          let ready = status == .ready
+          // Tor is back: the links that waited for it connect now, and no turn follows at once
+          if ready && !wasReady { turns.owe() }
+          wasReady = ready
+        }
+      },
       Task.detached { [weak self] in for await _ in starts { self?.takeAll() } },
       Task.detached { [weak self] in
         for await did in authentications { await self?.authenticated(did) }
@@ -525,6 +608,7 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
       state.queued = []
       state.byHand = []
       state.again = [:]
+      state.mainStuck = false
       return passing
     }
     for task in passing { task.cancel() }

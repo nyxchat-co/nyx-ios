@@ -40,8 +40,9 @@ struct WhistleTransfersTests {
     transfers = Box(
       WhistleTransfers(
         runner: { passes }, session: session, visibility: visibility,
-        authentications: { accounts.authentications() },
-        awaitUp: { await accounts.awaitUp($0) }, giveUp: { accounts.drop($0) },
+        authentications: { accounts.authentications() }, isUp: { accounts.isUp($0) },
+        awaitUp: { await accounts.awaitUp($0) }, awaitUpInTurn: { await accounts.awaitUp($0) },
+        giveUp: { accounts.drop($0) },
         thread: { accounts.thread($0) },
         maximum: { maximum.withLock { $0 } }, mainSending: { mainSending.withLock { $0 } },
         turns: ChatTurns(clock: gaps, randomUnit: { 0.5 }), tor: tor, clock: clock))
@@ -234,13 +235,16 @@ struct WhistleTransfersTests {
     // When - the wait runs out
     accounts.giveUp(Self.did("mail-1"))
 
-    // Then - nothing went; the next chat has its turn
+    // Then - nothing went; the next chat has its turn once the line has rested
+    #expect(await gaps.waitForSleepers(2))
+    gaps.advance(by: .seconds(75))
     passes.working = ["mail-2"]
     accounts.up(Self.did("mail-2"))
     driver.kick(conversationId: "mail-2", for: .queued)
     await passGap()
     #expect(await ran("mail-2:send"))
     #expect(count("mail-1:send") == 0)
+    await passGap()
 
     // When - the first link authenticates later
     passes.working = ["mail-1"]
@@ -283,9 +287,10 @@ struct WhistleTransfersTests {
     #expect(await dialled(1) == [Self.did("mail-1")])
     accounts.giveUp(Self.did("mail-1"))
 
-    // When - the first wait passes
+    // When - the first wait passes, and the line's rest
     #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .seconds(30))
+    gaps.advance(by: .seconds(120))
+    clock.advance(by: .seconds(75))
     await passGap()
 
     // Then
@@ -294,13 +299,14 @@ struct WhistleTransfersTests {
     // When - it finds none again
     accounts.giveUp(Self.did("mail-1"))
     #expect(await clock.waitForSleepers(1))
-    clock.advance(by: .seconds(59))
-    gaps.advance(by: .seconds(120))
+    clock.advance(by: .seconds(149))
+    gaps.advance(by: .seconds(600))
     try await settle()
 
     // Then - the second wait is twice as long
     #expect(accounts.dialled.count == 2)
     clock.advance(by: .seconds(1))
+    await passGap()
     #expect(await dialled(3).count == 3)
   }
 
@@ -358,6 +364,127 @@ struct WhistleTransfersTests {
     clock.advance(by: .seconds(1))
     await passGap()
     #expect(await ran("mail-1:send"))
+  }
+
+  @Test("should wait once for a main upload that does not end, not before every mailbox")
+  func stuckMainLaneIsWaitedForOnce() async throws {
+    // Given - two mailboxes, and a main upload that never ends
+    mainSending.withLock { $0 = true }
+    for chat in Self.mailboxes { accounts.up(Self.did(chat)) }
+    let passes = passes
+    passes.script = { conversation, phases in
+      if phases == WhistleTransfers.sendPhases { passes.idle.insert(conversation) }
+      return .done
+    }
+    passes.working = Set(Self.mailboxes)
+    for chat in Self.mailboxes { driver.kick(conversationId: chat, for: .queued) }
+
+    // When - the first turn has waited as long as it may
+    for _ in 0..<Int(WhistleTransfers.mainWait.components.seconds) {
+      #expect(await clock.waitForSleepers(1))
+      clock.advance(by: .seconds(1))
+    }
+    await passGap()
+    #expect(await waitUntil { sends.count == 1 })
+    let slept = clock.sleepRequestCount
+
+    // Then - the second goes a gap after it, with no wait for the main lane
+    await passGap()
+    #expect(await waitUntil { sends.count == 2 })
+    #expect(clock.sleepRequestCount == slept)
+  }
+
+  @Test("should keep a send by hand ahead of the turns when an automatic one queues behind it")
+  func queuedDoesNotTakeAHandSendsPlace() async throws {
+    // Given - sent by hand, still being prepared, and a resend nobody asked for queued behind it
+    let prepared = TestGate()
+    passes.script = { _, phases in
+      if phases == WhistleTransfers.preparePhases { try await prepared.wait() }
+      return .done
+    }
+    passes.working = ["mail-1"]
+    driver.kick(conversationId: "mail-1", for: .sentByHand)
+    #expect(await ran("mail-1:send"))
+    driver.kick(conversationId: "mail-1", for: .queued)
+    try await settle()
+    let before = count("mail-1:send")
+
+    // When - the preparation ends
+    prepared.open()
+
+    // Then - what it made goes at once, in no turn
+    #expect(await ran("mail-1:send", before + 1))
+    #expect(gaps.sleepRequestCount == 0)
+  }
+
+  @Test("should look again, after the link came up, for what there is still to send")
+  func nothingLeftAfterTheLink() async throws {
+    // Given - a turn that waits for its link
+    passes.working = ["mail-1"]
+    driver.kick(conversationId: "mail-1", for: .queued)
+    await passGap()
+    #expect(await dialled(1) == [Self.did("mail-1")])
+
+    // When - what it came for left another way while the link came up
+    passes.idle = ["mail-1"]
+    accounts.up(Self.did("mail-1"))
+    try await settle()
+
+    // Then
+    #expect(sends.isEmpty)
+  }
+
+  @Test("should wait a gap once Tor is back, though the last one has long passed")
+  func torBackOwesAGap() async throws {
+    // Given - a turn that ran, and its gap over. Whistle accounts: a mailbox owes a gap anyway
+    accounts.up(Self.did("whistle-1"))
+    accounts.up(Self.did("whistle-2"))
+    passes.working = ["whistle-1"]
+    driver.kick(conversationId: "whistle-1", for: .queued)
+    await passGap()
+    #expect(await ran("whistle-1:send"))
+    await passGap()
+
+    // When - Tor goes and comes back, and another chat has work
+    tor.set(.off)
+    try await settle()
+    tor.set(.ready)
+    try await settle()
+    passes.working = ["whistle-2"]
+    let slept = gaps.sleepRequestCount
+    driver.kick(conversationId: "whistle-2", for: .queued)
+
+    // Then - it waits a gap of its own
+    #expect(await waitUntil { gaps.sleepRequestCount > slept })
+    try await settle()
+    #expect(count("whistle-2:send") == 0)
+    gaps.advance(by: .seconds(30))
+    #expect(await ran("whistle-2:send"))
+  }
+
+  @Test("should come again later each time, however often its link authenticates meanwhile")
+  func authenticationDoesNotResetTheReturns() async throws {
+    // Given - a turn that left its work behind
+    passes.working = ["mail-1"]
+    passes.script = { _, _ in .retry(afterMs: 1_000) }
+    accounts.up(Self.did("mail-1"))
+    driver.kick(conversationId: "mail-1", for: .queued)
+    await passGap()
+    #expect(await ran("mail-1:send"))
+    try await settle()
+
+    // When - the link authenticates, and the turn it asks for leaves the work again
+    accounts.bringUp(Self.did("mail-1"))
+    #expect(
+      await waitUntil {
+        gaps.advance(by: .seconds(30))
+        return count("mail-1:send") >= 2
+      })
+    try await settle()
+
+    // Then - the chat's return is the second one, twice as far off as the first
+    #expect(clock.deadlines.contains(.at(.seconds(150))))
+    #expect(!clock.deadlines.contains(.at(.seconds(75))))
   }
 
   @Test("should run a send by hand at once, and again once the link it woke is up")
@@ -538,7 +665,7 @@ struct WhistleTransfersTests {
     await retrying(afterMs: 10_000)
     #expect(await clock.waitForSleepers(1))
 
-    clock.advance(by: .seconds(10))
+    clock.advance(by: .seconds(15))
     try await settle()
     #expect(count("mail-1:send") == 1)
 
@@ -548,8 +675,8 @@ struct WhistleTransfersTests {
   }
 
   @Test(
-    "should wait a retry between 5 and 300 seconds, whatever the pass asked",
-    arguments: [(1, 5), (60_000, 60), (900_000, 300)])
+    "should wait a retry between 5 and 300 seconds, or up to twice that, whatever the pass asked",
+    arguments: [(1, 8), (60_000, 90), (900_000, 450)])
   func retryWaitIsClamped(afterMs: Int64, seconds: Int) async throws {
     await retrying(afterMs: afterMs)
     #expect(await clock.waitForSleepers(1))
@@ -561,6 +688,26 @@ struct WhistleTransfersTests {
     clock.advance(by: .seconds(1))
 
     #expect(await ran("mail-1:send", 2))
+  }
+
+  @Test("should rest nothing for a turn the lock gave up while it waited for its link")
+  func givenUpTurnRestsNothing() async throws {
+    // Given - a turn that waits for its link
+    passes.working = ["mail-1"]
+    driver.kick(conversationId: "mail-1", for: .queued)
+    await passGap()
+    #expect(await dialled(1) == [Self.did("mail-1")])
+
+    // When
+    driver.stop()
+    try await settle()
+    passes.working = ["mail-2"]
+    accounts.up(Self.did("mail-2"))
+    driver.resume()
+    await passGap()
+
+    // Then - the next chat waits its gap and no more
+    #expect(await ran("mail-2:send"))
   }
 
   @Test("should hold the lane at the app lock and run it again after the PIN")
@@ -653,6 +800,13 @@ final class FakeAccounts: Sendable {
     return stream
   }
 
+  func isUp(_ did: String) -> Bool { state.withLock { $0.up.contains(did) } }
+
+  /// The link of `did` closes.
+  func close(_ did: String) {
+    state.withLock { _ = $0.up.remove(did) }
+  }
+
   /// The link of `did` is up, with nothing announced.
   func up(_ did: String) {
     let waiting = state.withLock { state in
@@ -696,6 +850,7 @@ final class FakePasses: WhistleLanePasses {
   private struct State {
     var working: Set<String> = []
     var idle: Set<String> = []
+    var tallies: [String: PassTally] = [:]
     var runs: [String] = []
     var finished: [String] = []
     var cancelled: [String?] = []
@@ -758,7 +913,11 @@ final class FakePasses: WhistleLanePasses {
     }
     defer { state.withLock { $0.running[label, default: 1] -= 1 } }
     let result = try await script(conversationId ?? "", phases)
-    state.withLock { $0.finished.append(label) }
+    state.withLock { state in
+      state.finished.append(label)
+      // A pass that ends is one that moved something
+      if result == .done { state.tallies[conversationId ?? "", default: PassTally()].moved += 1 }
+    }
     return result
   }
 
@@ -771,6 +930,10 @@ final class FakePasses: WhistleLanePasses {
 
   func needsNetwork(conversationId: String) async throws -> Bool {
     state.withLock { !$0.idle.contains(conversationId) }
+  }
+
+  func tally(conversationId: String) -> PassTally {
+    state.withLock { $0.tallies[conversationId] ?? PassTally() }
   }
 
   func cancelRunning(messageId: String?) {

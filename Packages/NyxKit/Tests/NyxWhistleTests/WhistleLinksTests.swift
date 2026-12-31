@@ -103,15 +103,103 @@ struct WhistleLinksTests {
     #expect(await waitUntil { rig.tor.calls.contains("start") })
   }
 
+  @Test("giving up a turn's dial leaves what a message of the person asked for")
+  func givingUpKeepsTheSendsDemand() async throws {
+    // Given - a text waits for Tor, and a turn asks for the same link
+    let rig = Self(torStatus: .off)
+    let states = rig.record(Self.conversation)
+    rig.links.onSessionOpen()
+    _ = try await rig.links.send(
+      whistleDid: Self.did, to: "did:peer:2.thread", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    let turn = Task { await rig.links.awaitUpForTurn(Self.did, timeout: .seconds(90)) }
+    #expect(await waitUntil { states.values.contains { Self.isWaiting($0) } })
+    // The turn has asked for its dial by now
+    try await Task.sleep(for: .milliseconds(100))
+
+    // When - the turn gives its dial up
+    turn.cancel()
+    rig.links.giveUp(Self.did)
+    try await Task.sleep(for: .milliseconds(100))
+    rig.tor.set(.ready)
+
+    // Then - the link dials for the text all the same, a gap after Tor came back and well before
+    // its foreground poll
+    await rig.passSpread()
+    #expect(await waitUntil { rig.sockets.opened.count == 1 })
+  }
+
+  @Test("a turn that asks for a link in the background leaves nothing to dial at the return")
+  func turnAsksNothingInTheBackground() async throws {
+    // Given - a link that is parked by the background
+    let rig = Self()
+    rig.links.onSessionOpen()
+    rig.visibility.background()
+    try await Task.sleep(for: .milliseconds(100))
+    let turn = Task { await rig.links.awaitUpForTurn(Self.did, timeout: .seconds(90)) }
+    try await Task.sleep(for: .milliseconds(100))
+
+    // When - the app returns
+    turn.cancel()
+    rig.visibility.foreground()
+
+    // Then - no socket is opened for the turn
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(rig.sockets.opened.isEmpty)
+  }
+
+  @Test("whistle links that waited for Tor together dial a gap apart")
+  func whistleLinksSpreadAfterTor() async throws {
+    let rig = Self(torStatus: .off)
+    let states = rig.record(Self.conversation)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    #expect(await waitUntil { states.values.contains { Self.isWaiting($0) } })
+    try await Task.sleep(for: .milliseconds(100))
+    let gap = AppConstants.Mailbox.catchUpGap(
+      raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000 * log(0.5))
+
+    rig.tor.set(.ready)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.isEmpty)
+    rig.clock.advance(by: gap)
+
+    #expect(await waitUntil { rig.sockets.opened.count == 1 })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.count == 1)
+    rig.clock.advance(by: gap)
+    #expect(await waitUntil { rig.sockets.opened.count == 2 })
+  }
+
+  @Test("a wait withdrawn from the line costs those behind it nothing")
+  func withdrawnWaitIsSkipped() async {
+    let clock = TestClock()
+    let line = SpreadLine(clock: clock)
+    let first = line.wait(.seconds(10))
+    let second = line.wait(.seconds(10))
+    let gaveUp = Task { for await _ in first {} }
+    #expect(await clock.waitForSleepers(1))
+
+    gaveUp.cancel()
+    await gaveUp.value
+    let done = Task { for await _ in second {} }
+    #expect(await clock.waitForSleepers(1))
+    #expect(clock.nextDeadline == .at(.seconds(10)))
+    clock.advance(by: .seconds(10))
+
+    await done.value
+  }
+
   @Test("a dial given up while Tor is down is not made once Tor returns")
   func givenUpDialIsNotMade() async throws {
     let rig = Self(torStatus: .off)
     let states = rig.record(Self.conversation)
     rig.links.onSessionOpen()
-    rig.links.wake(Self.did)
+    let turn = Task { await rig.links.awaitUpForTurn(Self.did, timeout: .seconds(90)) }
     #expect(await waitUntil { states.values.contains { Self.isWaiting($0) } })
 
     rig.links.giveUp(Self.did)
+    turn.cancel()
     try await Task.sleep(for: .milliseconds(100))
     rig.tor.set(.ready)
 
@@ -128,6 +216,7 @@ struct WhistleLinksTests {
     #expect(rig.sockets.opened.isEmpty)
 
     rig.tor.set(.ready)
+    await rig.passSpread()
 
     #expect(await waitUntil { rig.sockets.opened.count == 1 })
     #expect(rig.sockets.opened[0].whistleDid == Self.did)
@@ -150,6 +239,7 @@ struct WhistleLinksTests {
 
     rig.tor.set(.ready)
     let comesUp = Task { await links.awaitUp(Self.did, timeout: .seconds(60)) }
+    await rig.passSpread()
     #expect(await waitUntil { rig.sockets.opened.count >= 1 })
     try await rig.acknowledgeAuth(rig.sockets.sockets[0])
     #expect(await comesUp.value)
@@ -591,6 +681,14 @@ struct WhistleLinksTests {
     }
     socket.push(
       mediatorAck(for: auth.optString("id"), to: auth.optString("from"), extra: session ?? ""))
+  }
+
+  /// Lets the gap a link takes once Tor is back pass.
+  func passSpread() async {
+    try? await Task.sleep(for: .milliseconds(100))
+    clock.advance(
+      by: AppConstants.Mailbox.catchUpGap(
+        raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000 * log(0.5)))
   }
 
   /// Wakes the link of `did` and takes it to authenticated; returns its socket. The AUTH ACK

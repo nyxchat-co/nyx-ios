@@ -60,14 +60,15 @@ extension AttachmentStore: BlobDeleteQueue {
 /// items for this pass: the pass goes on with the other whistle accounts', each of which has a link
 /// of its own. A whistle that is closed, or gone, has nothing asked of its link
 /// (`WhistleBlobControl`) and its item is `DONE`.
-/// - **When.** A pass over every account runs on `wake()` (the fetch-status write and the PIN);
-///   a wake during a pass makes it go once more. An account that must not be seen with another (a
+/// - **When.** A pass over every account runs on `wake()`, the PIN; a wake during a pass makes it
+///   go once more. A fetch report (`fetched(messageId:)`) and a link that authenticates have a
+///   pass for that one account. An account that must not be seen with another (a
 ///   whistle account at every level, a mailbox at Maximum) is reached in its turn (`ChatTurns`, the
-///   line of the transfers): after a gap, its link brought up, then its deletes. An authentication
-///   of a link asks that account alone, at once, on the link that is up. Requests go one at a
-///   time. Each pass, and each item in it, first checks that the session is usable. A request is
-///   written only on an account's link that is up; with none it wakes the link, which dials only
-///   while the app is in the foreground, and the next authentication asks again.
+///   line of the transfers): after a gap, its link brought up, then its deletes. An account whose
+///   link is up already is asked at once. Requests go one at a time. Each pass, and each item in it, first checks that the session is usable. A request is
+///   written only on an account's link that is up; with none it wakes the link, and the next
+///   authentication asks again. A pass runs in the foreground only: leaving gives up every turn,
+///   and what it was for is asked at that account's next authentication or the next PIN.
 /// - **What stays.** The item's row and this device's encrypted copy of it: the source still sees
 ///   what it sent.
 ///
@@ -86,6 +87,10 @@ public final class WhistleBlobDeletes: Sendable {
     var tasks: [Task<Void, Never>] = []
     var started = false
     var passes = 0
+
+    /// The turns taken or waited for, which leaving the app gives up.
+    var turns: [UInt64: Task<Void, Never>] = [:]
+    var nextTurn: UInt64 = 0
   }
 
   private let session: any SessionUsableCheck
@@ -93,10 +98,13 @@ public final class WhistleBlobDeletes: Sendable {
   private let lanes: @Sendable () -> any WhistleBlobLanes
   private let connections: @Sendable () -> AsyncStream<String>
   private let thread: @Sendable (String) async throws -> WhistleThread?
+  private let isUp: @Sendable (String) -> Bool
   private let awaitUp: @Sendable (String) async -> Bool
   private let giveUp: @Sendable (String) -> Void
   private let maximum: @Sendable () -> Bool
   private let turns: ChatTurns
+  private let visible: @Sendable () -> Bool
+  private let stops: @Sendable () -> AsyncStream<Void>
   private let log: NyxLog
 
   /// The requests of a pass over every account and of an authentication's go one at a time.
@@ -105,26 +113,34 @@ public final class WhistleBlobDeletes: Sendable {
   /// Asks for a pass; a request that comes during one is taken once it ends.
   private let wakeUps: AsyncStream<Void>
   private let wakeUp: AsyncStream<Void>.Continuation
+  /// The messages a fetch was reported for, one pass each.
+  private let reports: AsyncStream<String>
+  private let report: AsyncStream<String>.Continuation
   private let state = OSAllocatedUnfairLock(initialState: State())
 
   /// The deletes of `store`'s items on the lanes of `lanes`, while `session` is usable, run on a
-  /// wake and on each authentication of a link `control` announces after the first wake.
+  /// wake, on a fetch report and on each authentication of a link `control` announces after the
+  /// first of these.
   public convenience init(
     session: any SessionUsableCheck,
     store: @escaping @Sendable () throws -> any BlobDeleteQueue,
     lanes: @escaping @Sendable () -> any WhistleBlobLanes,
     control: any WhistleControl,
     threads: any WhistleThreads,
+    isUp: @escaping @Sendable (String) -> Bool,
     awaitUp: @escaping @Sendable (String) async -> Bool,
     giveUp: @escaping @Sendable (String) -> Void,
     maximum: @escaping @Sendable () -> Bool,
-    turns: ChatTurns
+    turns: ChatTurns,
+    visible: @escaping @Sendable () -> Bool,
+    stops: @escaping @Sendable () -> AsyncStream<Void>
   ) {
     self.init(
       session: session, store: store, lanes: lanes,
       connections: { control.authentications() },
-      thread: { try await threads.thread(conversationId: $0) }, awaitUp: awaitUp, giveUp: giveUp,
-      maximum: maximum, turns: turns, log: NyxLog(.attachments))
+      thread: { try await threads.thread(conversationId: $0) }, isUp: isUp, awaitUp: awaitUp,
+      giveUp: giveUp, maximum: maximum, turns: turns, visible: visible, stops: stops,
+      log: NyxLog(.attachments))
   }
 
   /// The deletes with `connections`, a stream made when the first wake comes, in place of the
@@ -135,10 +151,13 @@ public final class WhistleBlobDeletes: Sendable {
     lanes: @escaping @Sendable () -> any WhistleBlobLanes,
     connections: @escaping @Sendable () -> AsyncStream<String>,
     thread: @escaping @Sendable (String) async throws -> WhistleThread?,
+    isUp: @escaping @Sendable (String) -> Bool,
     awaitUp: @escaping @Sendable (String) async -> Bool,
     giveUp: @escaping @Sendable (String) -> Void,
     maximum: @escaping @Sendable () -> Bool,
     turns: ChatTurns,
+    visible: @escaping @Sendable () -> Bool = { true },
+    stops: @escaping @Sendable () -> AsyncStream<Void> = { AsyncStream { $0.finish() } },
     log: NyxLog
   ) {
     self.session = session
@@ -146,27 +165,40 @@ public final class WhistleBlobDeletes: Sendable {
     self.lanes = lanes
     self.connections = connections
     self.thread = thread
+    self.isUp = isUp
     self.awaitUp = awaitUp
     self.giveUp = giveUp
     self.maximum = maximum
     self.turns = turns
+    self.visible = visible
+    self.stops = stops
     self.log = log
     (wakeUps, wakeUp) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    (reports, report) = AsyncStream.makeStream()
   }
 
   deinit {
     wakeUp.finish()
-    for task in state.withLock({ $0.tasks }) { task.cancel() }
+    report.finish()
+    let tasks = state.withLock { $0.tasks + Array($0.turns.values) }
+    for task in tasks { task.cancel() }
   }
 
   /// How many passes have ended, for tests, which wait for one.
   var passCount: Int { state.withLock { $0.passes } }
 
-  /// Something may be owed: an item was marked, or a PIN made the session usable. Only asks for a
-  /// pass.
+  /// Something may be owed: a PIN made the session usable. Only asks for a pass over every
+  /// account.
   public func wake() {
     start()
     wakeUp.yield()
+  }
+
+  /// A fetch was reported for an item of `messageId`. Only asks for a pass over the account of
+  /// that message's thread, and no other's.
+  public func fetched(messageId: String) {
+    start()
+    report.yield(messageId)
   }
 
   private func start() {
@@ -189,7 +221,25 @@ public final class WhistleBlobDeletes: Sendable {
         await run { try await self.pass() }
       }
     }
-    state.withLock { $0.tasks = [authenticated, passing] }
+    let reports = reports
+    let reported = Task { [weak self] in
+      for await messageId in reports {
+        guard let self else { return }
+        await run { try await self.pass(reported: messageId) }
+      }
+    }
+    let stops = stops()
+    let leaving = Task { [weak self] in
+      for await _ in stops { self?.pause() }
+    }
+    state.withLock { $0.tasks = [authenticated, passing, reported, leaving] }
+  }
+
+  /// The background or the app lock: no turn is left to dial at the return.
+  private func pause() {
+    let waiting = state.withLock { Array($0.turns.values) }
+    for turn in waiting { turn.cancel() }
+    turns.owe()
   }
 
   private func run(_ pass: () async throws -> Int) async {
@@ -204,31 +254,36 @@ public final class WhistleBlobDeletes: Sendable {
     state.withLock { $0.passes += 1 }
   }
 
-  /// One pass over every item still owed a delete, or over those of the account `did` alone;
-  /// returns how many it settled.
+  /// One pass over every item still owed a delete, over those of the account `did` alone, or over
+  /// those of the thread of the message `reported`; returns how many it settled. In the foreground only, as the lane's transfers.
   ///
   /// - Throws: `CancellationError`, or what the store throws.
-  func pass(of did: String? = nil) async throws -> Int {
-    guard session.checkSessionUsable() else { return 0 }
+  func pass(of did: String? = nil, reported: String? = nil) async throws -> Int {
+    guard session.checkSessionUsable(), visible() else { return 0 }
     let store = try store()
     var chats: [String] = []
     var seen = Set<CodeUnitKey>()
     for item in try await store.pendingBlobDeletes()
-    where seen.insert(CodeUnitKey(item.conversationId)).inserted {
+    where reported.map({ KotlinText.equals(item.messageId, $0) }) ?? true
+      && seen.insert(CodeUnitKey(item.conversationId)).inserted
+    {
       chats.append(item.conversationId)
     }
     var settled = 0
     for chat in chats {
-      guard session.checkSessionUsable() else { break }
+      guard session.checkSessionUsable(), visible() else { break }
       let thread = try await thread(chat)
       if let did {
         // The link of this account is up: its own deletes, and no other's
         guard let thread, KotlinText.equals(thread.whistleDid, did) else { continue }
-        settled += try await ask(chat, store)
-      } else if let thread, thread.isOpen, !thread.isMailbox || maximum() {
+        settled += try await ask(chat, store).settled
+      } else if let thread, thread.isOpen, !thread.isMailbox || maximum(),
+        !isUp(thread.whistleDid)
+      {
         settled += try await inTurn(chat, thread.whistleDid, store)
       } else {
-        settled += try await ask(chat, store)
+        // A link that is up already is asked at once: nothing is dialled
+        settled += try await ask(chat, store).settled
       }
     }
     // A count only: blob ids are the metadata this app keeps out of logs
@@ -242,35 +297,61 @@ public final class WhistleBlobDeletes: Sendable {
   {
     let result = OSAllocatedUnfairLock<Result<Int, any Error>>(initialState: .success(0))
     let turn = turns.take(
-      ready: { [session] in session.checkSessionUsable() },
+      ready: { [weak self] in await self?.stillOwes(chat, store) ?? false },
       { [weak self] in
-        guard let self else { return false }
+        guard let self, visible(), !Task.isCancelled else { return .idle }
         // A link that does not come up is asked at its next authentication
-        if await awaitUp(did) {
-          do {
-            let settled = try await ask(chat, store)
-            result.withLock { $0 = .success(settled) }
-          } catch {
-            result.withLock { $0 = .failure(error) }
-          }
-        } else {
+        guard await awaitUp(did) else {
+          if Task.isCancelled { return .idle }
           giveUp(did)
+          return .stalled
         }
-        return true
+        guard visible(), !Task.isCancelled else { return .idle }
+        do {
+          let asked = try await ask(chat, store)
+          result.withLock { $0 = .success(asked.settled) }
+          if !asked.left { return .moved }
+          return asked.settled > 0 ? .partly : .stalled
+        } catch {
+          result.withLock { $0 = .failure(error) }
+          return Task.isCancelled ? .idle : .stalled
+        }
       })
+    let id = state.withLock { state in
+      state.nextTurn &+= 1
+      state.turns[state.nextTurn] = turn
+      return state.nextTurn
+    }
+    defer { state.withLock { $0.turns[id] = nil } }
     await withTaskCancellationHandler {
       await turn.value
     } onCancel: {
       turn.cancel()
     }
     try Task.checkCancellation()
-    return try result.withLock { $0 }.get()
+    do {
+      return try result.withLock { $0 }.get()
+    } catch is CancellationError {
+      // The turn was given up, not the pass
+      return 0
+    }
+  }
+
+  /// Whether a turn for `chat` still has something to ask: the app on screen, and a delete owed.
+  private func stillOwes(_ chat: String, _ store: any BlobDeleteQueue) async -> Bool {
+    guard session.checkSessionUsable(), visible(),
+      let items = try? await store.pendingBlobDeletes()
+    else { return false }
+    return items.contains { KotlinText.equals($0.conversationId, chat) }
   }
 
   /// Asks the deletes of `chat`, oldest message first, until its connection is gone.
-  private func ask(_ chat: String, _ store: any BlobDeleteQueue) async throws -> Int {
+  private func ask(_ chat: String, _ store: any BlobDeleteQueue) async throws
+    -> (settled: Int, left: Bool)
+  {
     try await asking.withLock {
       var settled = 0
+      var left = false
       // Read here: the pass before may have settled some
       for item in try await store.pendingBlobDeletes()
       where KotlinText.equals(item.conversationId, chat) {
@@ -279,12 +360,12 @@ public final class WhistleBlobDeletes: Sendable {
         case .done:
           if try await store.blobDeleteDone(itemId: item.id) { settled += 1 }
         case .later:
-          continue
+          left = true
         case .nextConnection:
-          return settled
+          return (settled, true)
         }
       }
-      return settled
+      return (settled, left)
     }
   }
 

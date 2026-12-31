@@ -66,7 +66,9 @@ final class TransferRunnerTests: Sendable {
   func runner(
     lane: TransferLane = .main, whistleLanes: any WhistleBlobLanes = NoWhistleBlobLanes(),
     whistles: FakeWhistleAttachmentsRepository = FakeWhistleAttachmentsRepository(),
-    networkReady: @escaping @Sendable () -> Bool = { true }
+    networkReady: @escaping @Sendable () -> Bool = { true },
+    linkReady: @escaping @Sendable (String) async -> Bool = { _ in true },
+    usedNetwork: @escaping @Sendable () -> Void = {}
   ) -> TransferRunner {
     let files = testFileStore(noBackupDir)
     let store = store
@@ -119,7 +121,8 @@ final class TransferRunnerTests: Sendable {
       },
       tapped: tapped, failures: failures,
       sleep: { ms in sleeps.withLock { $0.append(ms) } },
-      clock: preparationClock, lane: lane, networkReady: networkReady)
+      clock: preparationClock, lane: lane, networkReady: networkReady, linkReady: linkReady,
+      usedNetwork: usedNetwork)
   }
 
   var attachmentsDir: URL { noBackupDir.appending(path: "attachments") }
@@ -224,9 +227,11 @@ final class TransferRunnerTests: Sendable {
     grants.grant()
     uploads.answerPut(.complete)
     let (phases, onPhase) = phaseRecorder()
+    let used = OSAllocatedUnfairLock(initialState: 0)
 
     // When - the iOS 17 to 25 job, which does both
-    let result = try await runner().run([.prepare, .upload], onPhase: onPhase)
+    let result = try await runner(usedNetwork: { used.withLock { $0 += 1 } })
+      .run([.prepare, .upload], onPhase: onPhase)
 
     // Then
     #expect(result == .done)
@@ -234,6 +239,8 @@ final class TransferRunnerTests: Sendable {
     #expect(try await itemState() == TransferState.uploaded.rawValue)
     #expect(dispatch.dispatched == [Self.messageID])
     #expect(try await messageStatus() == MessageStatus.sent.rawValue)
+    // The line of turns is told of the upload and of the descriptor
+    #expect(used.withLock { $0 } == 2)
   }
 
   @Test(

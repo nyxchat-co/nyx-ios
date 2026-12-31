@@ -165,4 +165,9 @@ public protocol AttachmentDispatch: Sendable {
   ///   message that is no longer `sending`, or that another send holds, as it is; nil when it is
   ///   gone.
   func dispatchUploaded(_ messageId: String) async throws -> Message?
+
+  /// Whether `messageId` is still `sending` for a reason no transfer can end: a session not there
+  /// yet, an invitee who has not joined, a missing payment token or a build held for an update.
+  /// Whatever ends the wait sends it, so no link is dialled for it meanwhile.
+  func waitsForPeer(_ messageId: String) async throws -> Bool
 }

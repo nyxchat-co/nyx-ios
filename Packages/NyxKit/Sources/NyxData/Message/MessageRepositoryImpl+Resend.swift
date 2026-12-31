@@ -356,6 +356,16 @@ extension MessageRepositoryImpl {
     return try await navia.awaitsRatchetSession(from: own, to: other)
   }
 
+  public func waitsForPeer(_ messageId: String) async throws -> Bool {
+    guard let entity = try await messageStore.getMessageById(messageId),
+      KotlinText.equals(entity.status, MessageStatus.sending.rawValue)
+    else { return false }
+    if heldForUpdate() || (isHeldHere(messageId) && isParked(entity.conversationId)) { return true }
+    if try await messageStore.countAwaitingRecipients(messageId) > 0 { return true }
+    if try await awaitsSession(entity) { return true }
+    return try await awaitsFirstMember(entity)
+  }
+
   /// `message` as its sender sees it. One that waits only for the other side, for the keys of a
   /// session or for an invitee to join, reads `sent`: this phone has done its part, and a bubble
   /// that stayed dimmed would tell that the contact is not there. The row itself stays `sending`. A
