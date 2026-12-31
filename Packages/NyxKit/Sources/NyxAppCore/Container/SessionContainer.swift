@@ -174,6 +174,9 @@ public final class SessionContainer: Sendable {
           // The contact's `call_auth` is derived from both DIDs
           app.mediatorAuthAdvertiser.advertiseLater(ours)
         }, backupOutdated: { [unowned self] in app.markBackupOutdated() },
+        forgetMarks: { [unowned self] did in
+          try? await PayStore(database: database).forgetFunded(did: did)
+        },
         clock: app.systemClock)
     }
   }

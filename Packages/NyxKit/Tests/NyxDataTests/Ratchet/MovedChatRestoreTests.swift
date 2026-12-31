@@ -33,6 +33,8 @@ struct MovedChatRestoreTests {
   private let backupMarks = OSAllocatedUnfairLock(initialState: [Bool]())
   /// The DIDs of ours that were to be advertised again after a move back.
   private let advertised = OSAllocatedUnfairLock(initialState: [String]())
+  /// The DIDs whose marks were to be forgotten, and whether that was inside a transaction.
+  private let forgotten = OSAllocatedUnfairLock(initialState: [(did: String, inside: Bool)]())
   /// Alice's phone; each account in it has keys of its own.
   private let alice: RatchetPeer
 
@@ -104,6 +106,10 @@ struct MovedChatRestoreTests {
       movedBack: { [advertised] ours in advertised.withLock { $0.append(ours) } },
       backupOutdated: { [backupMarks] in
         backupMarks.withLock { $0.append(TransactionSession.current != nil) }
+      },
+      forgetMarks: { [forgotten] did in
+        let inside = TransactionSession.current != nil
+        forgotten.withLock { $0.append((did, inside)) }
       }, clock: clock)
     pipeline.manager.addMessageHandler(id: "moves") { json in
       if try JSONObject(parsing: json).optString("type") == DIDCommType.didRebind.rawValue {
@@ -271,6 +277,18 @@ struct MovedChatRestoreTests {
     // The mark is made with the move back, so a crash cannot lose it
     #expect(backupMarks.withLock { $0 } == [true])
     #expect(advertised.withLock { $0 } == [Self.bob])
+  }
+
+  @Test("the DID the contact leaves takes no more marks, once the move back is committed")
+  func forgetsTheMarksOfTheLeftDid() async throws {
+    try await move(by: alice)
+
+    let body = try await initBody(of: alice).serialized() ?? ""
+    try await deliver(
+      "init", type: RatchetWire.typeInit, body: body, createdAt: Self.movedAt + 60_000)
+
+    #expect(forgotten.withLock { $0.map(\.did) } == [Self.moved])
+    #expect(forgotten.withLock { $0.map(\.inside) } == [false])
   }
 
   @Test(
