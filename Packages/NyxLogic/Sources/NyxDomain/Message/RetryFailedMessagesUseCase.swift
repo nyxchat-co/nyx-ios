@@ -122,6 +122,8 @@ public final class RetryFailedMessagesUseCase: Sendable {
   /// its age: nothing in a fresh process is sending one, and a message held offline by the process
   /// before it (its hold lived in memory) would otherwise wait for `staleSendingTimeoutMs`.
   private let firstSweep = OSAllocatedUnfairLock(initialState: true)
+  /// The mailboxes that had a pass of their own.
+  private let sweptMailboxes = OSAllocatedUnfairLock(initialState: Set<CodeUnitKey>())
 
   /// A sweep is running or waiting for its turn: another request for one is a no-op.
   private let sweepRequested = OSAllocatedUnfairLock(initialState: false)
@@ -195,12 +197,18 @@ public final class RetryFailedMessagesUseCase: Sendable {
   }
 
   /// Replays what is in the outbox of the chat of the mailbox `did`, whose link has just come up:
-  /// a sweep leaves the chats with an isolated mailbox alone (`IsolatedMailboxes`).
+  /// a sweep leaves the chats with an isolated mailbox alone (`IsolatedMailboxes`). The first pass
+  /// of a mailbox in this process settles its chat's rows whatever their age, as the first sweep
+  /// does: a row a dead process left is sent by the same pass.
   ///
   /// - Throws: `CancellationError` only.
   public func fromMailbox(_ did: String) async throws {
     _ = try await sweepLock.withLock {
-      try await guarded { try await sweep(onlyDeferred: false, mailbox: did) }
+      let first = sweptMailboxes.withLock { $0.insert(CodeUnitKey(did)).inserted }
+      let staleAfterMs = first ? 0 : Self.staleSendingTimeoutMs
+      return try await guarded {
+        try await sweep(onlyDeferred: false, mailbox: did, staleAfterMs: staleAfterMs)
+      }
     }
   }
 
@@ -290,13 +298,12 @@ public final class RetryFailedMessagesUseCase: Sendable {
     var recovered = 0
     if !onlyDeferred {
       do {
-        // A mailbox's pass settles its own chat's: an account whose every chat has a mailbox has
-        // no other pass
+        // A mailbox's pass settles its own chat's, and a sweep those of no mailbox: what waits
+        // for a mailbox is not stranded by the main account's connect
         recovered = try await messageRepository.failStaleSendingMessages(
           olderThan: clock.currentTimeMillis - staleAfterMs
         ) { [isolated] conversationId in
-          guard let mailbox else { return true }
-          return try await isolated.isolatedDid(ofConversation: conversationId) == mailbox
+          try await isolated.isolatedDid(ofConversation: conversationId) == mailbox
         }
       } catch let cancellation as CancellationError {
         throw cancellation

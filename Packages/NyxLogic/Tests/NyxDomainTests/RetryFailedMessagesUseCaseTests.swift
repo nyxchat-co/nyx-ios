@@ -315,6 +315,33 @@ struct RetryFailedMessagesUseCaseTests {
     #expect(resendIds == [Self.oldestId, Self.newestId])
   }
 
+  @Test("a sweep settles no row of a chat that waits for its mailbox")
+  func sweepLeavesMailboxRows() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    _ = try await useCase()
+
+    let chats = try #require(messageRepository.staleChats)
+    #expect(try await chats("conversation-uuid-1"))
+    #expect(try await !chats("conversation-uuid-2"))
+  }
+
+  @Test("the first pass of a mailbox settles its chat's rows whatever their age")
+  func firstMailboxPassSettlesAnyAge() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    let before = Int64(Date().timeIntervalSince1970 * 1_000)
+    try await useCase.fromMailbox("did:mb:2")
+    try await useCase.fromMailbox("did:mb:2")
+
+    let bounds = messageRepository.calls.compactMap { call -> Int64? in
+      if case .failStaleSendingMessages(let olderThan) = call { olderThan } else { nil }
+    }
+    #expect(bounds.count == 2)
+    #expect(bounds[0] >= before)
+    #expect(bounds[1] <= before - RetryFailedMessagesUseCase.staleSendingTimeoutMs + 5_000)
+  }
+
   @Test("a mailbox's pass settles what a dead process left in its own chat, and in no other")
   func mailboxPassSettlesItsOwnChat() async throws {
     let useCase = useCase(isolated: SecondChatIsolated())
