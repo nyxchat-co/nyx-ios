@@ -54,11 +54,16 @@ public struct Conversation: Sendable, Hashable {
   /// Whether our own picture goes to the peer of this direct chat.
   public var shareAvatar: Bool
 
-  /// The reference of the picture a direct chat's peer, or a group's creator, set; nil when there
-  /// is none or the chat is another kind.
+  /// The reference of the picture a direct chat is drawn with (`contactAvatar`), or of the one a
+  /// group's creator set; nil when there is none or the chat is another kind.
   public var pictureRef: AttachmentImageRef? {
-    guard hasAvatar, type == .direct || type == .group else { return nil }
-    return .avatar(of: id, rev: avatarRev)
+    switch type {
+    case .direct:
+      .contactAvatar(
+        of: id, localRev: localPictureRev, hasAvatar: hasAvatar, avatarRev: avatarRev)
+    case .group: hasAvatar ? .avatar(of: id, rev: avatarRev) : nil
+    default: nil
+    }
   }
   /// How the contact was verified (a method name), nil while it is not.
   public var verifiedVia: String?
@@ -94,6 +99,9 @@ public struct Conversation: Sendable, Hashable {
   /// What the user calls the other person of a direct chat, kept on the contact and read with the
   /// chat; nil when they gave none.
   public var nickname: String?
+  /// The revision of the picture the user put on the other person of a direct chat, read with
+  /// `nickname`; nil while there is none.
+  public var localPictureRev: Int64?
   /// What the user calls the members of a group who are contacts of theirs, by group DID. The lists
   /// of conversations fill it. It stays on this phone.
   public var memberNicknames: [String: String]

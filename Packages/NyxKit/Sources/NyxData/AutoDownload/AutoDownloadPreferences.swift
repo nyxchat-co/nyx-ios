@@ -18,4 +18,8 @@ public struct UserAutoDownloadPreferences: AutoDownloadPreferences {
   public func putString(_ key: String, _ value: String) throws {
     try preferences.saveString(key, value)
   }
+
+  public func putStrings(_ values: [String: String]) throws {
+    try preferences.saveStrings(values)
+  }
 }

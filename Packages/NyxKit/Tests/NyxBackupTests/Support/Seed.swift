@@ -104,6 +104,9 @@ enum Seed {
         "is_self": true, "added_at": 5, "added_by_did": nil, "left_at": nil, "left_reason": nil,
         "admin_did": "did:peer:me-g",
       ])
+    try await kit.put(
+      "contact_pictures",
+      ["conversation_id": "c-direct", "jpeg": .blob([0xFF, 0xD8, 0xFF, 3]), "rev": 7])
     // An invite to a group we have no conversation for yet must survive.
     try await kit.put(
       "incoming_group_invites",

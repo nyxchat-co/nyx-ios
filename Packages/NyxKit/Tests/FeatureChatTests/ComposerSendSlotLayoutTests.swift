@@ -6,8 +6,8 @@ import UIKit
 
 @testable import FeatureChat
 
-/// The send button stays level with the field's last line as it grows, and the field takes no caption
-/// for a view-once photo.
+/// The send button stays level with the field's last line as it grows, the "+" stands as far from
+/// the text as from the edge, and the field takes no caption for a view-once photo.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ComposerSendSlotLayoutTests {
@@ -19,6 +19,7 @@ struct ComposerSendSlotLayoutTests {
   private struct Probe: View {
     let state: ChatUiState
     let onSendSlotFrame: (CGRect) -> Void
+    var direction = LayoutDirection.leftToRight
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -37,6 +38,7 @@ struct ComposerSendSlotLayoutTests {
       )
       .nyxTheme()
       .frame(maxHeight: .infinity, alignment: .bottom)
+      .environment(\.layoutDirection, direction)
     }
   }
 
@@ -52,12 +54,13 @@ struct ComposerSendSlotLayoutTests {
 
   /// What `read` finds in the field of a composer on screen with `state`.
   private static func shown<Value>(
-    _ state: ChatUiState, onSendSlotFrame: @escaping (CGRect) -> Void = { _ in },
+    _ state: ChatUiState, direction: LayoutDirection = .leftToRight,
+    onSendSlotFrame: @escaping (CGRect) -> Void = { _ in },
     read: (UITextView) -> Value
   ) -> Value {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let controller = UIHostingController(
-      rootView: Probe(state: state, onSendSlotFrame: onSendSlotFrame))
+      rootView: Probe(state: state, onSendSlotFrame: onSendSlotFrame, direction: direction))
     window.rootViewController = controller
     window.makeKeyAndVisible()
     for _ in 0..<8 {
@@ -86,6 +89,30 @@ struct ComposerSendSlotLayoutTests {
     #expect(many.send.minY > many.field.midY)
     // One line looks as it did: the button is centred on the field
     #expect(abs(one.send.midY - one.field.midY) < 1)
+  }
+
+  @Test(
+    "the + stands as far from the text as from the edge of the field",
+    arguments: [LayoutDirection.leftToRight, .rightToLeft])
+  func attachGapsAreEqual(direction: LayoutDirection) {
+    /// How far the text field starts from the edge of the screen the row starts at.
+    func textStart(withAttach: Bool) -> CGFloat {
+      var state = ChatUiState()
+      state.conversation = ChatFixture.testConversation()
+      // An edit has no "+"
+      if !withAttach { state.editing = EditingMessage(messageId: "message", original: "old") }
+      let field = Self.shown(state, direction: direction) { $0.convert($0.bounds, to: nil) }
+      return direction == .leftToRight ? field.minX : 390 - field.maxX
+    }
+
+    // Without the "+" the text stands `paddingMedium` inside the field, which gives its edge
+    let edge = textStart(withAttach: false) - NyxDimensions.paddingMedium
+    // The glyph sits in the middle of its button, which starts where it puts the glyph
+    // `composerAttachInset` from the edge
+    let glyphEnd = edge + NyxDimensions.composerAttachInset + NyxDimensions.iconSizeMedium
+
+    #expect(
+      abs(textStart(withAttach: true) - glyphEnd - NyxDimensions.composerAttachInset) < 0.5)
   }
 
   @Test("the field takes no caption while view once is on, but lets go of a text and of an edit")

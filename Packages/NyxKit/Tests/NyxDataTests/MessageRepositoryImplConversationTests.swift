@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import NyxDomain
 import NyxPersistence
@@ -413,6 +414,43 @@ struct MessageRepositoryImplConversationTests {
     #expect(try await db.messages.getMessageById("caught-1")?.conversationId == Self.siblingId)
     #expect(try await db.contacts.getContactById(Self.siblingId) != nil)
     #expect(try await db.conversations.getConversationById(Self.siblingId) != nil)
+  }
+
+  @Test(
+    "a fold keeps our picture and nickname of the chat that goes, unless the kept one has its own",
+    arguments: [false, true])
+  func foldKeepsOurOwn(keptHasItsOwn: Bool) async throws {
+    // A second pairing: two live chats with one person, each on its own DIDs
+    try await db.insert(
+      directRow(Self.siblingId, .active, self: Self.selfDid, peer: Self.peerDid),
+      directRow(Self.liveId, .active, self: Self.otherSelfDid, peer: Self.memberDid))
+    try await db.contacts.insertContact(
+      ContactRecord(
+        id: Self.siblingId, displayName: "Bojana", did: Self.peerDid, nickname: "Boki"))
+    try await db.contacts.insertContact(
+      ContactRecord(
+        id: Self.liveId, displayName: "Bojana", did: Self.memberDid,
+        nickname: keptHasItsOwn ? "Bo" : nil))
+    let going = Data([0xFF, 0xD8, 0xFF, 1])
+    let staying = Data([0xFF, 0xD8, 0xFF, 2])
+    try await db.conversations.setContactPicture(
+      conversationId: Self.siblingId, jpeg: going, now: 1)
+    if keptHasItsOwn {
+      try await db.conversations.setContactPicture(
+        conversationId: Self.liveId, jpeg: staying, now: 2)
+    }
+
+    #expect(
+      try await repository.foldDirectConversation(Self.siblingId, into: Self.liveId))
+
+    #expect(
+      try await db.conversations.contactPictureJpeg(conversationId: Self.liveId)
+        == (keptHasItsOwn ? staying : going))
+    #expect(
+      try await db.contacts.getContactById(Self.liveId)?.nickname
+        == (keptHasItsOwn ? "Bo" : "Boki"))
+    #expect(
+      try await db.conversations.contactPictureJpeg(conversationId: Self.siblingId) == nil)
   }
 
   @Test("should not fold a row into a conversation with another peer")

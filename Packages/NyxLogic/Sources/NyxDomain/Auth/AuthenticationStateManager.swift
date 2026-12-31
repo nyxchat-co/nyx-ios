@@ -174,7 +174,7 @@ public final class AuthenticationStateManager: Sendable {
   /// Whether a PIN holds the session open and nothing has locked it since, as it is, then each
   /// change. `observeIsAuthenticated()` stays true after a lock whose close waits for a backup.
   public func observeIsUnlocked() -> AsyncStream<Bool> {
-    observeBoth(authenticated, locked) { [authenticated, locked] in
+    observeAll([authenticated, locked]) { [authenticated, locked] in
       authenticated.value && !locked.value
     }
   }
@@ -207,21 +207,29 @@ public final class AuthenticationStateManager: Sendable {
   /// The lock and the park as one state: as it is, then each change. A ring outlives a park and
   /// not a lock.
   public func observeSessionLock() -> AsyncStream<SessionLock> {
-    observeBoth(locked, parked) { [locked, parked] in
+    observeAll([locked, parked]) { [locked, parked] in
       Self.lockState(locked: locked, parked: parked)
     }
   }
 
-  /// `combined` as it is, then each time a change of either cell changes it.
-  private func observeBoth<Value: Sendable & Equatable>(
-    _ first: StateCell<Bool>, _ second: StateCell<Bool>,
-    _ combined: @escaping @Sendable () -> Value
+  /// `observeSessionLock()` with the PIN in it, for what only a session may count: `.open` while
+  /// a PIN holds it open, `.parked` while a park does, through its resume, and `.locked` for every
+  /// other state, the one before the first PIN too.
+  public func observeSession() -> AsyncStream<SessionLock> {
+    observeAll([authenticated, locked, parked]) { [authenticated, locked, parked] in
+      authenticated.value && !locked.value ? .open : parked.value ? .parked : .locked
+    }
+  }
+
+  /// `combined` as it is, then each time a change of one of the cells changes it.
+  private func observeAll<Value: Sendable & Equatable>(
+    _ cells: [StateCell<Bool>], _ combined: @escaping @Sendable () -> Value
   ) -> AsyncStream<Value> {
     let (stream, continuation) = AsyncStream.makeStream(of: Value.self)
     let (changes, changed) = AsyncStream.makeStream(of: Void.self)
     let task = Task {
       await withTaskGroup(of: Void.self) { group in
-        for values in [first.observe(), second.observe()] {
+        for values in cells.map({ $0.observe() }) {
           group.addTask { for await _ in values { changed.yield() } }
         }
         var last: Value?

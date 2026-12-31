@@ -8,9 +8,9 @@ import os
 /// survives the PIN, which is the point: a share that is parked while the app is locked waits here
 /// until the picker can open.
 ///
-/// Two stages. A share is *awaiting a target* from `offer(_:)` until `chooseTarget(_:)`; the shell
-/// opens the picker whenever one is. After `chooseTarget(_:)` the chat of that conversation takes
-/// it once with `claim(_:)`, which also drops it; a claim that comes late (see
+/// Two stages. A share is *awaiting a target* from `offer(_:)` until `chooseTarget` or `take`; the
+/// shell opens the picker whenever one is. A send to several chats takes it at once with `take`.
+/// After `chooseTarget` the chat of that conversation takes it once with `claim(_:)`, which also drops it; a claim that comes late (see
 /// `targetTimeToLive`) finds nothing, so a conversation opened by hand much later never receives
 /// an old share. A share nobody places within `awaitingTimeToLive` is dropped at the next pick; a
 /// newer `offer(_:)` replaces it at once.
@@ -42,6 +42,8 @@ public final class PendingShareStore: Sendable {
     var pending: Pending?
     var readers: [Int: Reader] = [:]
     var nextReader = 0
+    /// Moves on at each `offer` and `cancel`, so a share taken before one is not put back after it.
+    var generation = 0
   }
 
   private let clock: any NyxClock
@@ -88,39 +90,84 @@ public final class PendingShareStore: Sendable {
     state.withLock { Self.awaiting($0.pending) != nil }
   }
 
+  /// The share that waits for a target now, read at once, or nil.
+  public var awaitingContent: SharedContent? {
+    state.withLock { Self.awaiting($0.pending) }
+  }
+
   /// Replaces whatever waited with `content`.
   public func offer(_ content: SharedContent) {
     let replaced = state.withLock { state -> SharedContent? in
       let replaced = state.pending?.content
       state.pending = Pending(content: content, offeredAt: clock.monotonicNow)
+      state.generation += 1
       publish(&state)
       return replaced
     }
     if let replaced { onDropped(replaced) }
   }
 
-  /// The user picked `conversationId`; its chat claims the share next. False when none waits, the
-  /// share was picked already, or it waited more than `awaitingTimeToLive`.
-  public func chooseTarget(_ conversationId: String) -> Bool {
+  /// The user picked `conversationId` for `content`; its chat claims the share next, with `text` in
+  /// place of the shared one when the user edited it on the picker (empty: no text). False, changing
+  /// nothing, when `content` is no longer the one waiting, was picked already, or waited more than
+  /// `awaitingTimeToLive`.
+  public func chooseTarget(
+    _ content: SharedContent, _ conversationId: String, text: String? = nil
+  ) -> Bool {
     let (chosen, expired) = state.withLock { state -> (Bool, SharedContent?) in
-      guard var current = state.pending, current.targetConversationId == nil else {
-        return (false, nil)
-      }
-      let now = clock.monotonicNow
-      if now - current.offeredAt > Self.awaitingTimeToLive {
-        // Waited too long for a pick: forgotten, like a share that never came
-        state.pending = nil
-        publish(&state)
-        return (false, current.content)
-      }
+      let (waiting, expired) = waiting(&state)
+      guard var current = waiting, current.content == content else { return (false, expired) }
+      if let text { current.content.text = text.isEmpty ? nil : text }
       current.targetConversationId = conversationId
-      current.chosenAt = now
+      current.chosenAt = clock.monotonicNow
       state.pending = current
       publish(&state)
       return (true, nil)
     }
     if let expired { onDropped(expired) }
     return chosen
+  }
+
+  /// Takes the share the picker shows, to send it to several chats: once, and only while `content`
+  /// is still the one waiting. Its copies are the caller's from then on.
+  ///
+  /// - Returns: what `putBack` needs, or nil when the share no longer waits.
+  public func take(_ content: SharedContent) -> Int? {
+    let (ticket, expired) = state.withLock { state -> (Int?, SharedContent?) in
+      let (waiting, expired) = waiting(&state)
+      guard waiting?.content == content else { return (nil, expired) }
+      state.pending = nil
+      publish(&state)
+      return (state.generation, nil)
+    }
+    if let expired { onDropped(expired) }
+    return ticket
+  }
+
+  /// `content`, taken by a send that then stored nothing, waits again. After a newer share or a
+  /// `cancel`, the app lock's too, it is dropped instead.
+  public func putBack(_ content: SharedContent, ticket: Int) {
+    let restored = state.withLock { state in
+      guard state.generation == ticket, state.pending == nil else { return false }
+      state.pending = Pending(content: content, offeredAt: clock.monotonicNow)
+      publish(&state)
+      return true
+    }
+    if !restored { onDropped(content) }
+  }
+
+  /// The share that still waits for a pick. One that waited too long is forgotten here, like a
+  /// share that never came, and returned second, for the caller to drop outside the lock.
+  private func waiting(_ state: inout State) -> (Pending?, SharedContent?) {
+    guard let current = state.pending, current.targetConversationId == nil else {
+      return (nil, nil)
+    }
+    if clock.monotonicNow - current.offeredAt > Self.awaitingTimeToLive {
+      state.pending = nil
+      publish(&state)
+      return (nil, current.content)
+    }
+    return (current, nil)
   }
 
   /// The share `chooseTarget(_:)` aimed at `conversationId`, handed over once; nil for any other
@@ -145,6 +192,7 @@ public final class PendingShareStore: Sendable {
     let dropped = state.withLock { state -> SharedContent? in
       let dropped = state.pending?.content
       state.pending = nil
+      state.generation += 1
       publish(&state)
       return dropped
     }

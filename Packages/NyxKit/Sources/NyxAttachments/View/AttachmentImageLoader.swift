@@ -128,6 +128,7 @@ public final class AttachmentImageLoader: AttachmentImageLoading {
     if ref.part == .linkPreview { return "nyx-link-preview:\(ref.attachmentId)" }
     // A picture is keyed by its revision and its conversation, so a changed one is a new key
     if ref.part == .avatar { return "nyx-avatar:\(ref.attachmentId)" }
+    if ref.part == .localAvatar { return "nyx-contact-picture:\(ref.attachmentId)" }
     return "nyx-attachment:\(ref.part.rawValue):\(ref.attachmentId)"
   }
 

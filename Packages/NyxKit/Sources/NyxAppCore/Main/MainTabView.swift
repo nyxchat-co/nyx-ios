@@ -205,6 +205,7 @@ struct MainTabView: View {
       if let viewModel = shell.chatsViewModel(entry) {
         ChatsScreen(
           viewModel: viewModel,
+          standardReturn: shell.standardReturn,
           bottomContentPadding: barHeight,
           onModalStateChanged: onModalStateChanged,
           onOpenChat: { send(ScreenNavigation.openChat($0)) },

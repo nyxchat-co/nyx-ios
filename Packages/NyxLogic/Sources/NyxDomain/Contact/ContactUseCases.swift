@@ -1,3 +1,4 @@
+import Foundation
 /// Every contact, grouped alphabetically for the New Contact screen: nyx-android's
 /// `GetAllContactsGroupedUseCase`.
 public struct GetAllContactsGroupedUseCase: UseCase {
@@ -115,6 +116,27 @@ public struct SetContactNicknameUseCase: Sendable {
   }
 
   public func callAsFunction(conversationId: String, nickname: String?) async throws {
-    try await contactRepository.setNickname(conversationId: conversationId, nickname: nickname)
+    // In a task of its own, so a screen that goes away meanwhile does not cut the write short
+    try await Task { [contactRepository] in
+      try await contactRepository.setNickname(conversationId: conversationId, nickname: nickname)
+    }.value
+  }
+}
+
+/// Puts a picture of the user's own on a contact, or takes it off: it shows in the place of the
+/// contact's picture everywhere on this phone and is never sent.
+public struct SetContactPictureUseCase: Sendable {
+  private let contactRepository: any ContactRepository
+
+  public init(contactRepository: any ContactRepository) {
+    self.contactRepository = contactRepository
+  }
+
+  /// - Parameter jpeg: the picture `AvatarMaker` made, or nil to remove the user's.
+  public func callAsFunction(conversationId: String, jpeg: Data?) async throws {
+    // In a task of its own, so a screen that goes away meanwhile does not cut the write short
+    try await Task { [contactRepository] in
+      try await contactRepository.setPicture(conversationId: conversationId, jpeg: jpeg)
+    }.value
   }
 }

@@ -1,4 +1,6 @@
+import Foundation
 import GRDB
+import NyxDomain
 import NyxTestSupport
 import Testing
 
@@ -324,5 +326,54 @@ extension ConversationStoreTests {
 
     let row = try #require(try await conversationDao.getConversationById("plain"))
     #expect(!row.isHidden && !row.markedUnread)
+  }
+
+  @Test("a contact's picture is kept for a direct chat only, with a revision that only grows")
+  func contactPicture() async throws {
+    try await conversationDao.insertConversations([
+      createTestConversation(id: "direct"), createTestConversation(id: "group", type: "GROUP"),
+    ])
+    let first = Data([0xFF, 0xD8, 0xFF, 1])
+    let second = Data([0xFF, 0xD8, 0xFF, 2])
+    func rev() async throws -> Int64? {
+      try await storage.database.read { db in
+        try Int64.fetchOne(db, sql: "SELECT rev FROM contact_pictures")
+      }
+    }
+
+    try await conversationDao.setContactPicture(conversationId: "direct", jpeg: first, now: 100)
+    try await conversationDao.setContactPicture(conversationId: "group", jpeg: first, now: 100)
+    try await conversationDao.setContactPicture(conversationId: "gone", jpeg: first, now: 100)
+    #expect(try await storage.database.read { db in try count(db, "contact_pictures") } == 1)
+
+    // A clock that went back still gives the new picture a new identity
+    try await conversationDao.setContactPicture(conversationId: "direct", jpeg: second, now: 40)
+    #expect(try await rev() == 101)
+    #expect(try await conversationDao.contactPictureJpeg(conversationId: "direct") == second)
+
+    try await conversationDao.setContactPicture(conversationId: "direct", jpeg: nil, now: 200)
+    #expect(try await conversationDao.contactPictureJpeg(conversationId: "direct") == nil)
+  }
+
+  @Test("every read of a chat gives our picture of the contact, over one of theirs that arrives")
+  func contactPictureIsShown() async throws {
+    try await conversationDao.insertConversation(
+      createTestConversation(id: "direct", participants: participantsWith("peer_did")))
+    try await conversationDao.setContactPicture(
+      conversationId: "direct", jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 100)
+    // A profile frame of theirs lands after it
+    try await conversationDao.setAvatar(
+      conversationId: "direct", jpeg: Data([0xFF, 0xD8, 0xFF, 2]), rev: 500)
+
+    let rows = try await first(conversationDao.getVisibleConversationsWithNicknames())
+    let listed = try #require(rows?.first)
+    #expect(listed.local == ContactLocal(pictureRev: 100))
+    #expect(try await conversationDao.contactLocal(of: "direct") == listed.local)
+    #expect(try await conversationDao.getKnownContacts()["peer_did"]?.picture?.part == .localAvatar)
+
+    try await conversationDao.setContactPicture(conversationId: "direct", jpeg: nil, now: 600)
+    #expect(
+      try await conversationDao.getKnownContacts()["peer_did"]?.picture
+        == .avatar(of: "direct", rev: 500))
   }
 }

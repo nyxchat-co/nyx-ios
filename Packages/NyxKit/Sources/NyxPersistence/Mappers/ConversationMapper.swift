@@ -23,11 +23,12 @@ public enum ConversationMapper {
   /// has an avatar, its logo on the mediator origin; direct and group avatars are drawn locally.
   public static func toDomainModel(
     _ entity: ConversationRecord, lastMessage: Message? = nil,
-    lastReaction: ConversationReaction? = nil, nickname: String? = nil
+    lastReaction: ConversationReaction? = nil, local: ContactLocal? = nil
   ) -> Conversation {
     var conversation = toDomainModel(entity, lastMessage: lastMessage, log: log)
     conversation.lastReaction = lastReaction
-    conversation.nickname = nickname
+    conversation.nickname = local?.nickname
+    conversation.localPictureRev = local?.pictureRev
     return conversation
   }
 

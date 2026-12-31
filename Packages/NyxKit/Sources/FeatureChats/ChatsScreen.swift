@@ -23,12 +23,14 @@ import SwiftUI
 /// the tab's: `AppTopBars` draws them above every screen.
 public struct ChatsScreen: View {
   @State private var viewModel: ChatsViewModel
+  private let standardReturn: StandardReturnViewModel?
   private let router: ChatsEventRouter
   private let bottomContentPadding: CGFloat
   private let onModalStateChanged: ((Bool) -> Void)?
 
   public init(
     viewModel: ChatsViewModel,
+    standardReturn: StandardReturnViewModel? = nil,
     bottomContentPadding: CGFloat = NyxDimensions.bottomNavHeight,
     onModalStateChanged: ((Bool) -> Void)? = nil,
     onOpenChat: @escaping (_ conversationId: String) -> Void,
@@ -40,6 +42,7 @@ public struct ChatsScreen: View {
     onOpenArchivedChats: @escaping () -> Void = {}
   ) {
     _viewModel = State(initialValue: viewModel)
+    self.standardReturn = standardReturn
     router = ChatsEventRouter(
       onOpenChat: onOpenChat,
       onOpenChatAtMessage: onOpenChatAtMessage,
@@ -53,12 +56,19 @@ public struct ChatsScreen: View {
     self.onModalStateChanged = onModalStateChanged
   }
 
+  private var goBack: (() -> Void)? {
+    guard let standardReturn, standardReturn.isShown else { return nil }
+    return standardReturn.onGoBack
+  }
+
   public var body: some View {
     ChatsStateView(
       state: viewModel.state,
       selection: viewModel.selection.state,
       bottomContentPadding: bottomContentPadding,
-      actions: ChatsActions(viewModel: viewModel)
+      actions: ChatsActions(viewModel: viewModel),
+      onReturnFromStandard: goBack,
+      onReturnRowDrawn: { standardReturn?.onRowDrawn() }
     )
     .conversationSelectionDialogs(viewModel.selection)
     .onAppear {
@@ -284,6 +294,9 @@ struct ChatsStateView: View {
   var selection = ConversationSelectionState()
   let bottomContentPadding: CGFloat
   let actions: ChatsActions
+  /// The tap on the way back from Standard, or nil while there is no row.
+  var onReturnFromStandard: (() -> Void)?
+  var onReturnRowDrawn: () -> Void = {}
 
   /// A chosen filter keeps its row in sight, and so does VoiceOver, where the pull that brings the
   /// row in cannot be found.
@@ -400,6 +413,9 @@ struct ChatsStateView: View {
     // The right secret code is typed: the one row that opens the hidden list
     if state.isSearchActive && state.showHiddenChatsRow && !selection.isSelecting {
       HiddenChatsRow(onClick: actions.onHiddenChatsRowClicked)
+    }
+    if let onReturnFromStandard, !selection.isSelecting, !state.isSearchActive {
+      StandardReturnRow(onDrawn: onReturnRowDrawn, onTap: onReturnFromStandard)
     }
     if case .conversations = ChatsContentPath(state), let move = state.moveProgress {
       WhistleBanner(message: L10n.string(Self.bannerKey(move), move.moved, move.total))

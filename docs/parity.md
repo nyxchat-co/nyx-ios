@@ -1290,7 +1290,7 @@ paths are under `app/src/main/java/com/nyx/nyxchat/data/local`.
 | Area | Android | iOS | Status | Android tests | iOS tests |
 |---|---|---|---|---|---|
 | Database | `database/AppDatabase.kt` (Room, `@Database(version = 25)`, 31 entities), `di/DatabaseModule.kt` | `NyxDatabase`, a stable handle (`openForSession()`, `closeForLock()`, `close()`, `fileName`, `defaultDirectory()`, `observe(_:)`), `NyxDatabaseError`, `DatabasePassphrase`, `ObservationRegistry` | Done; the DAOs of the chat, group and feature tables below; the handle opens its pool with the key gate's passphrase at the PIN and closes it at the lock (see below) | SessionOpenHelperTest, SessionOpenHelperRoomTest, DaoFlowEndOnLockTest | CipherTests, PassphraseLifetimeTests, DatabaseLocationTests, ReaderConnectionsTests, NyxDatabaseLockTests, DaoFlowEndOnLockTests |
-| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/35.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 42 on iOS, Room's 35 (`room_35.json`, 51 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
+| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/36.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 43 on iOS, Room's 36 (`room_36.json`, 52 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
 | Transactions | `database/transaction/DatabaseTransactionRunner.kt` (`DatabaseTransactionRunner`, `RoomTransactionRunner`) | `DatabaseTransactionRunner`, `GRDBTransactionRunner` | Done | | TransactionRunnerTests |
 | Licences | | `DatabaseLicenses` (`Resources/Licenses`), `THIRD_PARTY_NOTICES.md` | Done | | DatabaseLicensesTests |
 | Contacts | `database/dao/ContactDao.kt`, `entity/ContactEntity.kt`, `mapper/ContactMapper.kt` | `ContactStore`, `ContactRecord`, `ContactMapper` | Done | ContactDaoTest | ContactStoreTests, ContactMapperTests, RecordColumnsTests |
@@ -1334,14 +1334,15 @@ GRDB's `ValueObservation` is named in `StoreObservation.swift` alone (`DaoFlowEn
 which registers every stream with the lock, as Android exposes each DAO `Flow` through
 `endOnLock()`.
 
-`AppDatabaseSchema` is Room's schema 35 as iOS's schema version 42, with Room's own
+`AppDatabaseSchema` is Room's schema 36 as iOS's schema version 43, with Room's own
 `createSql` for each table and index, in Room's order. The first public release shipped iOS's 41
 and Room's 35, and `scripts/ci-hygiene.sh schema` fails for a later version that has no migration
 from it. 41 to 42 adds `group_calls.joined_at`, which Android's table had from its first release;
 a call stored before it reads as not known to have been joined or not, so its row says neither
-for a member's call and never "Missed call".
+for a member's call and never "Missed call". 42 to 43 adds `contact_pictures`, the picture the
+user puts on a contact, which goes with its chat.
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
-reads Room's export (`room_35.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
+reads Room's export (`room_36.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each
 table, its columns (type, `NOT NULL`, default, primary key position), its `AUTOINCREMENT`, its
 indices (name, uniqueness, columns, order) and its foreign keys (columns, `ON UPDATE`,
@@ -1422,7 +1423,7 @@ with the record's key, does nothing when there is none (`updateRow`), and fails 
 method that returns a row count returns `changesCount`. A list parameter expands into one named
 placeholder per element (`SQLListParameter`), as Room expands it into one `?` per element, and an
 empty list matches nothing.
-`GroupAndFeaturesRecordTests` holds each record to `room_35.json`, its properties to the entity's
+`GroupAndFeaturesRecordTests` holds each record to `room_36.json`, its properties to the entity's
 fields and its columns to their column names, in order, and sends every column through a database
 and back, stored under its affinity and NULL only in a nullable column. nyx-android has no
 DAO test for the remove outbox, the ended memberships and the whistle features, and no test of
@@ -1579,6 +1580,8 @@ onion listener, with no clearnet fallback. nyx-android paths are under
 | Link previews | `linkpreview/RoutedLinkPreviewSource.kt` | `RoutedLinkPreviewSource` returns nothing while on, `GatedLinkTransport` ends a fetch in flight at its next request | Done | RoutedLinkPreviewSourceTest, LinkPreviewFetcherTest | RoutedLinkPreviewSourceTests, LinkPreviewFetcherTests |
 | Directory and push | the directory over Tor, the push registration re-synced once a day while the socket holds | the directory already goes over Tor on iOS; the push registration goes over the main socket, so it follows the route, and `WebSocketInitializer` syncs it again once a day while the socket holds | Done | WebSocketInitializerPushRegistrationTest | WebSocketInitializerPushRegistrationTests (`syncsDaily`) |
 | Notice | `ObserveMainTorNoticeUseCase` and the connection strip: nothing for the first 20 s of waiting (30 s on the first connect of a session), then connecting, and stalled at 90 s; waiting grows while dialling, is paid back while connected, stands still in the background and offline, and a lock forgets it | `ObserveMainTorNoticeUseCase` over `MainTorWait` (`NyxDomain/Tor`), worded by `ConnectionStrip` of `AppBannerViewModel`; `.quiet` hides the strip, and the stalled strip opens the Tor settings | Done | ObserveMainTorNoticeUseCaseTest, ObserveConnectionIndicatorUseCaseTest | ObserveMainTorNoticeUseCaseTests (`MainTorWaitTests` too), BannerTests |
+| Offer of Standard | `ObserveStandardOfferUseCase` (3 minutes of waiting once a full round of routes has failed, 5 otherwise, counted apart from the strip's), `StandardOfferSheet`, `SwitchToStandardUseCase` | `ObserveStandardOfferUseCase` with `OfferWait`, `StandardOfferSheet` of `NyxAppCore` over the root view (not over onboarding, a lock or a blocking gate), `SwitchToStandardUseCase`; no database, one Keychain key `privacy_level_return`, written with the level in one edit; a parked session keeps the wait and only a lock starts it over; no sheet while a call screen, the security warning, the IP question of a ring or an inactive app covers it, and it takes no touch for the first second each time it comes to the front, after a system sheet or picker too; only Tor not being connected is waited on (a silent server is the strip's to say), and a network Tor finds none in is not, so a sign-in portal offers nothing; after the second Keep waiting in a process nothing more is offered; the level the tap was offered at is compared in turn with the other changes; the way back keeps the level's name alone; nothing switches without a tap | Done | ObserveStandardOfferUseCaseTest, StandardReturnTest | ObserveStandardOfferUseCaseTests (`OfferWaitTests` too), StandardReturnTests, StandardOfferViewTests |
+| Way back from Standard | `ObserveStandardReturnUseCase`, `StandardReturnRow` above the chat list, `ReturnFromStandardUseCase` | the same names; the row is in `ChatsScreen`, hidden while selecting and searching; only for a person who left through the offer; the day is counted from when the list drew the row | Done | StandardReturnTest | StandardReturnTests, StandardReturnRowTests, StandardSwitchWriteTests |
 | Settings | `TorSettingsScreen.kt`: the switch in the privacy section, sheets with the notifications option | `TorSettingsScreen` privacy section, hidden when the build has no onion host; the enable sheet has three actions, the disable confirmation two; a change that is not stored is said in red | Done | TorSettingsViewModelTest, TorSettingsScreenTest | TorSettingsViewModelTests, TorSettingsScreenTests, SettingsScreenTests |
 | Strings | 21 keys in `strings_tor.xml` in 11 locales, three texts reworded | the same keys in `Localizable.xcstrings` (`tor_for_all_enable_notifications` says Apple, in `ios_overrides.json`); `tor_for_all_enable_files`, "Files are sent only while Nyx is open.", is iOS only (`ios_additions.json`) | Done | | CatalogCompletenessTests |
 
@@ -1890,7 +1893,7 @@ compiles `ArchiveHeader`, `ArchiveWriter`, `ArchiveReader`, `RowCodec`, `ExportS
 `BackupPrefs`, `RestoreMarker`, `Argon2Params`, `RecoveryPhrase`, `backupFileName` and `ThemeMode`
 (nyx-android `ed92f704`) and runs them against Tink's own `AesGcmHkdfStreaming`; nothing in
 `backup_archive_fixture.json` is edited by hand. `recovery_phrase_fixture.json` and
-`room_35.json` are nyx-android's own files, copied. `ios_archive_fixture.bin` is the one file the
+`room_36.json` are nyx-android's own files, copied. `ios_archive_fixture.bin` is the one file the
 Swift code writes (`BackupArchiveFixtureTests`, with fixed salts); `generate.sh --check` opens it
 with nyx-android's `ArchiveHeader`, Tink and `ArchiveReader` and holds its records to the ones the
 fixture lists, so a build that writes bytes Android cannot read stops there
@@ -6149,6 +6152,15 @@ Each entry: what Android does, what iOS does instead, and why.
     conversation does not come in 3 seconds, hands the copies back and shows
     `attachment_error_not_available`; clearing the view model hands them back as well (an addition
     to what Android's hook has, since the copies are the app's).
+  - **Several chats.** As Android's (`ShareToChatsUseCase`), with these differences. The copy in
+    `PickedFiles` goes at a lock or the next start, so an item not yet prepared then fails in its
+    chat as "Source no longer available", as a composer send does; a chat that got its copy of the
+    ciphertext is not affected. VoiceOver offers no "Select" past ten chats, where Android's action
+    reports failure. The system's back gesture leaves the picker and drops the share even with a
+    selection on; the arrow of the search bar leaves the selection first. Two passes can prepare
+    side by side (a chat with a mailbox has a lane and locks of its own), so `ItemPreparer` holds a
+    picked source under a lock of its own from the read of the row to the release, where Android
+    settles the two with `nameFile` and another try.
   - **Links.** A shared web link arrives as `public.url` and becomes text, a `file://` URL is
     refused (the extension takes bytes only from a provider's file representation, never from a URL
     it names), and a text file that Files hands over (it registers a text type and its file URL) is
@@ -6738,7 +6750,7 @@ chat list, the Whistles list and the hidden list select several rows at once.
   on this install (a restored archive) it asks the PIN and the sheet that sets a code instead, then
   opens (`NewConversationChoicesTests`, `MessageRepositoryImplNoteToSelfTests`).
 - **Schema.** The three changes of Android's schema 22 that these features need (`is_hidden`,
-  `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 35 (`room_35.json`).
+  `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 36 (`room_36.json`).
   `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
   `scope` section of the backup fixture, written by Android's own `ExportScope`, says.
 - **Differences.** The note to self (see Platform differences, Note to self) is kept out of the
@@ -7787,6 +7799,7 @@ The tests of nyx-android's `e7b37cf`, `705fc12`, `0575d3f` and `95cbb51` that ha
 | Other | NoticeControllerTest | test | InAppNotifierTests |
 | Other | NyxIconsTest | test | MISSING |
 | Other | ObserveMainTorNoticeUseCaseTest | test | ObserveMainTorNoticeUseCaseTests |
+| Other | ObserveStandardOfferUseCaseTest | test | ObserveStandardOfferUseCaseTests |
 | Other | OldInstallProbeImplTest | test | not portable: iOS has no probe of an old install's Keystore aliases, as nothing is installed from before the vault; `InstallReset` runs before the container (see Keys, Uninstall). |
 | Other | OneNoticeSurfaceTest | test | OneNoticeSurfaceTests |
 | Other | OnionHostsTest | test | OnionHostsTests, Sha3256Tests |
@@ -7859,6 +7872,7 @@ The tests of nyx-android's `e7b37cf`, `705fc12`, `0575d3f` and `95cbb51` that ha
 | Other | SetPrivacyLevelUseCaseTest | test | SetPrivacyLevelUseCaseTests |
 | Other | SocketHoldImplTest | test | MISSING |
 | Other | SplitStateStaysPrivateTest | test | MISSING |
+| Other | StandardReturnTest | test | StandardReturnTests |
 | Other | StatsMapperTest | test | not portable: calls are out of scope on iOS |
 | Other | StorageTextTest | test | MISSING |
 | Other | StorageViewModelTest | test | StorageViewModelTests |

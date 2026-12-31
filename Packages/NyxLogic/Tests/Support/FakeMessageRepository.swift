@@ -23,6 +23,8 @@ public final class FakeMessageRepository: MessageRepository {
     case getMessage(messageId: String)
     case findMessage(senderDid: String, wireId: String)
     case sendMessage(Message)
+    case storeForSending([Message])
+    case sendStored(messageId: String)
     case saveIncomingMessage(Message)
     case adoptedTimer(ChatTimer)
     case isTombstoned(senderDid: String, wireId: String)
@@ -108,6 +110,8 @@ public final class FakeMessageRepository: MessageRepository {
     public var findMessage:
       @Sendable (_ senderDid: String, _ wireId: String) async throws -> Message? = { _, _ in nil }
     public var sendMessage: @Sendable (Message) async throws -> Message = { $0 }
+    public var storeForSending: @Sendable ([Message]) async throws -> [Message] = { $0 }
+    public var sendStored: @Sendable (_ messageId: String) async throws -> Message? = { _ in nil }
     /// Whether the message was new; unstubbed, it is.
     public var saveIncomingMessage: @Sendable (Message) async throws -> IncomingSave = { _ in
       IncomingSave(stored: true)
@@ -312,6 +316,15 @@ public final class FakeMessageRepository: MessageRepository {
 
   public func sendMessage(_ message: Message) async throws -> Message {
     try await record(.sendMessage(message), \.sendMessage)(message)
+  }
+
+  public func storeForSending(_ messages: [Message]) async throws -> [Message] {
+    try await record(.storeForSending(messages), \.storeForSending)(messages)
+  }
+
+  @discardableResult
+  public func sendStored(messageId: String) async throws -> Message? {
+    try await record(.sendStored(messageId: messageId), \.sendStored)(messageId)
   }
 
   @discardableResult

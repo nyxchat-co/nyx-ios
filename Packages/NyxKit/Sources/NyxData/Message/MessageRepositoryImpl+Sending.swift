@@ -30,50 +30,93 @@ extension MessageRepositoryImpl {
     return note
   }
 
+  public func storeForSending(_ messages: [Message]) async throws -> [Message] {
+    var rows: [(row: Message, isNote: Bool)] = []
+    for message in messages {
+      if try await isNoteToSelf(message.conversationId) {
+        rows.append((message.with(status: .sent), true))
+      } else {
+        rows.append((try await asSending(message), false))
+      }
+    }
+    let chosen = rows
+    let stored = try await transaction {
+      var stored: [(row: Message, isNote: Bool)] = []
+      for (row, isNote) in chosen {
+        stored.append((try await storeMessage(row), isNote))
+        try await conversationStore.updateTimestamp(
+          conversationId: row.conversationId, timestamp: row.timestamp,
+          now: clock.currentTimeMillis)
+      }
+      return stored
+    }
+    for (note, isNote) in stored where isNote { await recordSent(note) }
+    return stored.map(\.row)
+  }
+
+  @discardableResult
+  public func sendStored(messageId: String) async throws -> Message? {
+    try await tracked(messageId) { holders in
+      // Another holder is sending it already: a resend the user tapped, or the sweep's
+      guard holders == 1, let row = try await getMessage(messageId: messageId),
+        row.status == .sending
+      else { return nil }
+      return try await sendRow(row, movingConversation: false)
+    }
+  }
+
   private func isNoteToSelf(_ conversationId: String) async throws -> Bool {
     let entity = try await conversationStore.getConversationById(conversationId)
     return entity.map { KotlinText.equals($0.type, ConversationType.noteToSelf.rawValue) } ?? false
   }
 
+  /// `message` as a send stores it: `sending`, under the lifetime the chat has now, whose clock
+  /// starts when the mediator takes it.
+  private func asSending(_ message: Message) async throws -> Message {
+    var sending = message.with(status: .sending)
+    if sending.ttlSecs == nil {
+      sending.ttlSecs = MessageControlOps.lifetimeOf(
+        try await conversationStore.getConversationById(message.conversationId))
+    }
+    return sending
+  }
+
   private func sendToConversation(_ message: Message) async throws -> Message {
     try await tracked(message.id) { _ in
-      // Store message locally with SENDING status, under the lifetime the chat has now: its clock
-      // starts when the mediator takes it
       // What is stored is what is sent: a whistle's message has no preview in either
-      var sending = message.with(status: .sending)
-      if sending.ttlSecs == nil {
-        sending.ttlSecs = MessageControlOps.lifetimeOf(
-          try await conversationStore.getConversationById(message.conversationId))
-      }
-      let messageWithSendingStatus = try await storeMessage(sending)
+      let stored = try await storeMessage(try await asSending(message))
+      return try await sendRow(stored, movingConversation: true)
+    }
+  }
 
-      // The row exists from here on, so a failure settles it instead of reaching the caller, who
-      // would take the message for one that was never stored and send it again
-      do {
+  /// Sends a message whose `sending` row exists, so a failure settles it instead of reaching the
+  /// caller, who would take the message for one that was never stored and send it again.
+  private func sendRow(_ message: Message, movingConversation: Bool) async throws -> Message {
+    do {
+      if movingConversation {
         try await conversationStore.updateTimestamp(
           conversationId: message.conversationId, timestamp: message.timestamp,
           now: clock.currentTimeMillis)
-
-        // A whistle that is still PENDING has the opener DID as its only recipient, and nothing
-        // but the open is ever packed to it. The row stays queued as it is and goes out after the
-        // accept (`flushWhistleQueue(conversationId:)`).
-        if try await isPendingWhistle(message.conversationId) {
-          log.info("Message queued: the whistle is still pending")
-          return messageWithSendingStatus
-        }
-
-        let key = CodeUnitKey(message.id)
-        firstSends.withLock { _ = $0.insert(key) }
-        defer { firstSends.withLock { _ = $0.remove(key) } }
-        return try await dispatch(messageWithSendingStatus)
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        log.error("Message stored but its send failed: \(errorTypeName(error))")
-        // A row that cannot be settled stays as it is, and the caller still gets the message back
-        return (try? await markFailed(messageWithSendingStatus))
-          ?? messageWithSendingStatus.with(status: .failed)
       }
+
+      // A whistle that is still PENDING has the opener DID as its only recipient, and nothing
+      // but the open is ever packed to it. The row stays queued as it is and goes out after the
+      // accept (`flushWhistleQueue(conversationId:)`).
+      if try await isPendingWhistle(message.conversationId) {
+        log.info("Message queued: the whistle is still pending")
+        return message
+      }
+
+      let key = CodeUnitKey(message.id)
+      firstSends.withLock { _ = $0.insert(key) }
+      defer { firstSends.withLock { _ = $0.remove(key) } }
+      return try await dispatch(message)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      log.error("Message stored but its send failed: \(errorTypeName(error))")
+      // A row that cannot be settled stays as it is, and the caller still gets the message back
+      return (try? await markFailed(message)) ?? message.with(status: .failed)
     }
   }
 

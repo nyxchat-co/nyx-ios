@@ -15,6 +15,13 @@ public protocol OutgoingAttachmentRepository: Sendable {
   func createMessage(_ message: Message, items: [OutgoingAttachment], names: OutgoingNames)
     async throws -> Message
 
+  /// Stores each of `messages` as `createMessage` does, each with rows of its own for `items`, all
+  /// in one transaction: the same share in several chats. Each source is read and described once.
+  ///
+  /// - Returns: the messages as stored.
+  func createMessages(_ messages: [Message], items: [OutgoingAttachment], names: OutgoingNames)
+    async throws -> [Message]
+
   /// The `padded_size` `item`'s blob will have, from the size its provider names, or nil when that
   /// is not known before it is prepared: a provider that names no size, or a photo, whose size is
   /// its re-encoded output's.

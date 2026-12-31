@@ -7,7 +7,8 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
   private let choice: StateCell<PrivacyLevel>
   private let state = OSAllocatedUnfairLock(
     initialState: (
-      calls: [PrivacyLevel](), lowerFails: false, raiseUnstored: false, raiseFails: false
+      calls: [PrivacyLevel](), leavings: [PrivacyLevel?](), lowerFails: false,
+      raiseUnstored: false, raiseFails: false
     ))
 
   public let isAvailable: Bool
@@ -35,6 +36,9 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
   /// What `setPrivacyLevel` was asked, oldest first.
   public var calls: [PrivacyLevel] { state.withLock { $0.calls } }
 
+  /// The level each call of `setPrivacyLevel` said was left through the offer, oldest first.
+  public var leavings: [PrivacyLevel?] { state.withLock { $0.leavings } }
+
   /// Makes a lowering refuse, as an unwritten one does in the real store.
   public func lowerFails(_ fails: Bool) { state.withLock { $0.lowerFails = fails } }
 
@@ -43,6 +47,33 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
 
   /// Makes a raise take effect but answer that it was not stored.
   public func raiseUnstored(_ unstored: Bool) { state.withLock { $0.raiseUnstored = unstored } }
+
+  private let held = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  /// Every change from now on waits for `hold` once the level has moved, as one does whose rest
+  /// still runs.
+  public func holdAfterLevelMoves(_ hold: @escaping @Sendable () async -> Void) {
+    held.withLock { $0 = hold }
+  }
+
+  private let left = OSAllocatedUnfairLock(
+    initialState: (level: PrivacyLevel?.none, reads: 0))
+
+  /// The level stored as left through the offer of Standard, whatever the level is now.
+  public var storedReturnLevel: PrivacyLevel? { left.withLock { $0.level } }
+
+  /// How often the stored level was asked for.
+  public var returnReads: Int { left.withLock { $0.reads } }
+
+  public func returnLevel() -> PrivacyLevel? {
+    let stored = left.withLock { state in
+      state.reads += 1
+      return state.level
+    }
+    return choice.value == .standard ? stored : nil
+  }
+
+  public func rememberReturnLevel(_ level: PrivacyLevel) { left.withLock { $0.level = level } }
 
   public var privacyLevel: PrivacyLevel { choice.value }
 
@@ -61,15 +92,20 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     }
   }
 
-  public func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool {
+  public func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool {
     let (lowerFails, raiseUnstored, raiseFails) = state.withLock { state in
       state.calls.append(level)
+      state.leavings.append(leaving)
       return (state.lowerFails, state.raiseUnstored, state.raiseFails)
     }
     let raising = level > choice.value
     if !raising, lowerFails { return false }
     if raising, raiseFails { return false }
+    // As the real store, in one step before the level is seen to move: the way back that is left,
+    // or none for a level that moves any other way
+    if leaving != nil || level != choice.value { left.withLock { $0.level = leaving } }
     choice.value = level
+    await held.withLock { $0 }?()
     return !(raising && raiseUnstored)
   }
 }
