@@ -66,6 +66,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case linking
     /// The items of no chat that nobody asked for just now: none on an isolated link pair.
     case unaskedLinking
+    /// The items of no chat, for work a mailbox caused: on a link pair only where that pair is the
+    /// mailbox or is no mailbox, and no link is brought up for them.
+    case reached(String?)
     /// What was queued for one mailbox when its link authenticated.
     case mailbox(String, authenticatedAt: Int64)
   }
@@ -178,10 +181,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       createdTime: clock.currentTimeMillis)
     // Deleting the chat is the person's act in it: the mailboxes read for it may be brought up,
     // as nothing will name them for a later pass once the app is restarted
-    let routed = state.withLock { $0.gone[conversationId] != nil }
-    await queue(
-      .sent(conv: conversationId, inner: inner), replacing: false,
-      sends: routed ? .leaving(conversationId) : .conversation(conversationId))
+    let gone = state.withLock { $0.gone[conversationId] }
+    do {
+      try await queue(
+        .sent(conv: conversationId, inner: inner), for: await ownDevices(), replacing: false,
+        sends: gone == nil ? .conversation(conversationId) : .leaving(conversationId),
+        keeping: gone ?? [:])
+    } catch {
+      log.warning("A sync item could not be queued: \(errorTypeName(error))")
+    }
   }
 
   public func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
@@ -410,15 +418,22 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// `keeping` holds, by device, the mailboxes of a chat that is gone: kept with the queued item,
+  /// since a restart would leave nothing that names them.
   private func queue(
-    _ item: SyncItem, for targets: [OwnDeviceRecord], replacing: Bool, sends: Scope?
+    _ item: SyncItem, for targets: [OwnDeviceRecord], replacing: Bool, sends: Scope?,
+    keeping routes: [String: (our: String, peer: String)] = [:]
   ) async throws {
     if targets.isEmpty { return }
     let now = clock.currentTimeMillis
     for device in targets {
-      guard let merged = try await merged(item, for: device),
-        let body = merged.encoded().serialized()
-      else { continue }
+      guard let merged = try await merged(item, for: device) else { continue }
+      var json = merged.encoded()
+      if let route = routes[device.id] {
+        json.put(Self.keptOurDid, route.our)
+        json.put(Self.keptPeerDid, route.peer)
+      }
+      guard let body = json.serialized() else { continue }
       try await store.enqueue(
         deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
         body: body, now: now, replacing: replacing)
@@ -511,13 +526,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Sends what is queued to each device within `scope`. A pass that finds another running leaves
   /// its request to that one.
   func flush(_ requested: Scope) async {
-    // Only the person's own leave brings a link up: one carried out for what arrived does not
-    let scope: Scope
-    if MailboxReach.current != nil, case .leaving(let id) = requested {
-      scope = .conversation(id)
-    } else {
-      scope = requested
-    }
+    // Only the person's own leave or act in linking brings a link up: one carried out for what
+    // arrived does not
+    let scope: Scope =
+      switch (requested, MailboxReach.current) {
+      case (.leaving(let id), .some): .conversation(id)
+      case (.linking, .some(let reach)): .reached(reach.mailbox)
+      default: requested
+      }
     let mine = state.withLock { state -> Bool in
       if state.running {
         state.requested.insert(scope)
@@ -588,7 +604,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         conversation != Conversation.noteToSelfSyncId
       {
         let standing = try? await routes.pair(of: device, conversationId: conversation)
-        guard let pair = standing ?? state.withLock({ $0.gone[conversation]?[device.id] }) else {
+        let gone = state.withLock { $0.gone[conversation]?[device.id] }
+        guard let pair = standing ?? gone ?? keptRoute(in: group) else {
           // A message a stale sender missed is not relayed before the chat's mailbox exists; the
           // rest waits for it
           let relayed = group.filter { $0.kind == SyncKind.recv.rawValue }.compactMap(\.id)
@@ -605,6 +622,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       case .leaving, .linking: dial = true
       case .all, .unaskedLinking:
         if isolated { continue }
+      case .reached(let did):
+        if isolated && !(did.map { $0.utf8.elementsEqual(route.our.utf8) } ?? false) { continue }
       case .mailbox(let did, let authenticatedAt):
         if !isolated || !route.our.utf8.elementsEqual(did.utf8) { continue }
         group = group.filter { $0.queuedAt <= authenticatedAt }
@@ -619,13 +638,29 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     return .moveOn
   }
 
+  /// Members of a queued item that stay on this phone: a frame carries an item's own members and
+  /// no other.
+  private static let keptOurDid = "kept_our_did"
+  private static let keptPeerDid = "kept_peer_did"
+
+  private func keptRoute(in rows: [SyncOutboxRecord]) -> (our: String, peer: String)? {
+    for row in rows {
+      guard let body = try? JSONObject(parsing: row.body),
+        let our = body.optNonEmptyString(Self.keptOurDid),
+        let peer = body.optNonEmptyString(Self.keptPeerDid)
+      else { continue }
+      return (our, peer)
+    }
+    return nil
+  }
+
   /// Whether a pass of `scope` may send the rows under `key`: any of them, those of the one chat,
   /// or those of linking. `deliver` narrows it further by the mailbox they would go on.
   private static func admits(_ scope: Scope, key: String) -> Bool {
     switch scope {
     case .all, .mailbox: true
     case .conversation(let id), .leaving(let id): key == "conv:\(id)"
-    case .linking, .unaskedLinking: !key.hasPrefix("conv:")
+    case .linking, .unaskedLinking, .reached: !key.hasPrefix("conv:")
     }
   }
 

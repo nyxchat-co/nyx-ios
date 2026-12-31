@@ -136,11 +136,13 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       let removal = try await transaction { [self] in
         var names: [String] = []
         var hadItems = false
+        try await messageStore.purgeQueuedCopies(messageIds: due.map(\.id))
         for row in due {
           let items = try await attachmentStore.getAttachmentsForMessage(row.id)
           if !items.isEmpty { hadItems = true }
           names += items.flatMap(TransferStore.filesOf)
-          try await MessageControlOps.removeRow(messageStore: messageStore, row: row, now: now)
+          try await MessageControlOps.removeRow(
+            messageStore: messageStore, row: row, now: now, purgingCopies: false)
         }
         var seen = Set<CodeUnitKey>()
         for row in due where seen.insert(CodeUnitKey(row.conversationId)).inserted {
@@ -214,6 +216,8 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
       _ = try await attachmentStore.deletePreviewsForMessage(messageId)
       _ = try await attachmentStore.deleteForMessage(messageId)
       _ = try await messageStore.clearViewOnceContent(messageId)
+      // Looked at once: its copy does not wait for another device
+      try await messageStore.purgeQueuedCopies(messageIds: [messageId])
       return names
     }
     // The rows are gone: the files go whatever happens to the caller

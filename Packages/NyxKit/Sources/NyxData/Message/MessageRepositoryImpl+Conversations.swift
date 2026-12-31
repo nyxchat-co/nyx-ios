@@ -414,6 +414,9 @@ extension MessageRepositoryImpl {
     try await conversationStore.setBlocked(conversationId: conversationId, blocked: blocked)
     try await readvertiseOurDidIn(conversationId)
     await recordConversations([conversationId])
+    // A block is the person's act in this chat: the other devices are told now, on a link that is
+    // up, and none is brought up for it
+    await syncRecorder.withLock { $0 }?.flushChat(conversationId)
   }
 
   /// Asks the advertise writer to advertise our DID in `conversationId` again, as the app stores

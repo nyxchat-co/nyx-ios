@@ -5,6 +5,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 
@@ -223,6 +224,54 @@ struct MailboxSyncTests {
 
     await settled { wire.sent.count == 1 }
     #expect(wire.sent.map(\.from) == ["did:mb:ours"])
+  }
+
+  @Test("a chat deletion that did not go is still sent after a restart, without the kept mailboxes")
+  func chatDeleteOutlivesARestart() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    var routes = Routes(pairs: ["c1": ("did:mb:ours", "did:mb:theirs")])
+    routes.standing = { [db] id in
+      (try? await db.conversations.getConversationById(id)) != nil
+    }
+    let outbox = outbox(routes)
+    wire.answer(.held)
+    await outbox.chatDeleting(conversationId: "c1")
+    try await db.conversations.deleteConversationById("c1")
+    await outbox.chatDeleted(conversationId: "c1")
+    await settled { wire.sent.count == 1 }
+    #expect(try await store.pending(deviceId: "d1").count == 1)
+
+    wire.answer(.acked)
+    await self.outbox(routes).flush(mailbox: "did:mb:ours", authenticatedAt: 10_000)
+
+    #expect(wire.sent.map(\.from) == ["did:mb:ours", "did:mb:ours"])
+    #expect(wire.sent.allSatisfy { !$0.envelope.contains("kept_") })
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("work caused on a mailbox sends an item of linking on that link pair only, and dials none")
+  func linkingUnderAReach() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let dials = OSAllocatedUnfairLock(initialState: [Bool]())
+    wire.onSend { dials.withLock { $0.append(!NoMailboxDial.active) } }
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:other")) {
+      _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])])
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(wire.sent.isEmpty)
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
+      await outbox.flush(.linking)
+    }
+
+    #expect(wire.sent.count == 1)
+    #expect(dials.withLock { $0 } == [false])
   }
 
   @Test("an item of linking leaves the waiting items of the chats where they are")

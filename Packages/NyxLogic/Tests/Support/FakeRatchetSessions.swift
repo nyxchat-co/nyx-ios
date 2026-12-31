@@ -10,7 +10,9 @@ public final class FakeRatchetSessions: RatchetSessions {
     var inits: [String] = []
     var flushes = 0
     var announcements = 0
-    var onSessionReady: (@Sendable (RatchetPair?) async -> Void)?
+    var onSessionReady: (@Sendable () async -> Void)?
+    var onMailboxSession: (@Sendable (RatchetPair) async -> Void)?
+    var mailboxReaders = 0
     var served: [String] = []
   }
 
@@ -27,10 +29,30 @@ public final class FakeRatchetSessions: RatchetSessions {
   /// How many times `announceRestored()` was called.
   public var announcements: Int { state.withLock { $0.announcements } }
 
-  /// Runs the callback of the flush that is parked, as a session becoming ready would.
+  /// Runs the callback of the flush that is parked, as a session becoming ready would, or the
+  /// mailboxes' reader's when `pair` is one of a mailbox.
   public func sessionReady(_ pair: RatchetPair? = nil) async {
-    let callback = state.withLock { $0.onSessionReady }
-    await callback?(pair)
+    if let pair {
+      let callback = state.withLock { $0.onMailboxSession }
+      await callback?(pair)
+    } else {
+      let callback = state.withLock { $0.onSessionReady }
+      await callback?()
+    }
+  }
+
+  /// How many readers of the mailboxes' sessions run now.
+  public var mailboxReaders: Int { state.withLock { $0.mailboxReaders } }
+
+  public func mailboxSessions(
+    onSessionReady: @escaping @Sendable (RatchetPair) async -> Void
+  ) -> @Sendable () async -> Void {
+    state.withLock { $0.onMailboxSession = onSessionReady }
+    return { [state] in
+      state.withLock { $0.mailboxReaders += 1 }
+      while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+      state.withLock { $0.mailboxReaders -= 1 }
+    }
   }
 
   /// The mailboxes `serveMailbox(_:)` was called for, in order.
@@ -46,7 +68,7 @@ public final class FakeRatchetSessions: RatchetSessions {
   }
 
   public func flushUntilCancelled(
-    onSessionReady: @escaping @Sendable (RatchetPair?) async -> Void
+    onSessionReady: @escaping @Sendable () async -> Void
   ) async {
     state.withLock {
       $0.flushes += 1

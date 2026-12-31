@@ -121,8 +121,11 @@ public final class MailboxRepositoryImpl: MailboxRegistry, MailboxDirectory {
   }
 
   public func activities() async throws -> [MailboxActivityRow] {
-    try await store.sweepable()
-      .map { MailboxActivityRow(did: $0.did, lastAuthAtMs: $0.lastAuthAt) }
+    let owing = Set(try await store.owing(now: clock.currentTimeMillis).map(CodeUnitKey.init))
+    return try await store.sweepable().map {
+      MailboxActivityRow(
+        did: $0.did, lastAuthAtMs: $0.lastAuthAt, owes: owing.contains(CodeUnitKey($0.did)))
+    }
   }
 
   public func wakeKeyOwners() async throws -> [(wakeKey: Data, did: String)] {

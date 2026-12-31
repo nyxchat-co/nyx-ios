@@ -30,12 +30,19 @@ public protocol RatchetSessions: Sendable {
   /// current timer is owed to the peer as a control frame (`ControlOutboxRepository.owePeerTimer`).
   /// `onSessionReady` runs after each, for the group and
   /// the chat-timer outboxes, whose frames wait in their queues for a session the same way. A pair
-  /// on an isolated mailbox (`IsolatedMailboxes`) is left to `serveMailbox(_:)` by the pass over
-  /// the sessions that exist; when a session of it arrives, what it owes goes on that mailbox's
-  /// link if it is up, and `onSessionReady` is given the pair, so that the other outboxes send
-  /// what waited for it the same way. Never returns except by cancellation.
-  func flushUntilCancelled(
-    onSessionReady: @escaping @Sendable (RatchetPair?) async -> Void) async
+  /// on an isolated mailbox (`IsolatedMailboxes`) is left to `serveMailbox(_:)` and to
+  /// `mailboxSessions(onSessionReady:)`. Never returns except by cancellation.
+  func flushUntilCancelled(onSessionReady: @escaping @Sendable () async -> Void) async
+
+  /// The sessions of pairs on an isolated mailbox that arrive from now on: what each owes goes on
+  /// that mailbox's link if it is up, and `onSessionReady` is given the pair, so that the other
+  /// outboxes send what waited for it the same way. A mailbox's link stands with or without the
+  /// main socket, which an account whose every DID is a mailbox never opens, so this is read for
+  /// the life of the session and not of a connection. The subscription is made at once; what is
+  /// returned reads it until cancelled.
+  func mailboxSessions(
+    onSessionReady: @escaping @Sendable (RatchetPair) async -> Void
+  ) -> @Sendable () async -> Void
 
   /// Sends an `init {restored}` to every direct peer and group member this device has no session
   /// with, which is what a restore leaves it with: the conversation tables come back from the

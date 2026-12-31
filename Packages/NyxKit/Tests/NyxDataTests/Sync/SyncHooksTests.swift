@@ -140,6 +140,13 @@ struct SyncHooksTests {
     #expect(sync.calls == ["conv \(Self.chat)", "conv \(Self.chat)"])
   }
 
+  @Test("a block sends what the chat owes without waiting for a frame of it")
+  func blockIsSent() async throws {
+    try await harness.repository.setConversationBlocked(conversationId: Self.chat, blocked: true)
+
+    #expect(sync.calls == ["conv \(Self.chat)", "flush \(Self.chat)"])
+  }
+
   @Test("a plain delete of a chat tells the other devices nothing")
   func plainChatDelete() async throws {
     try await harness.repository.deleteConversation(Self.chat, forEveryone: false)

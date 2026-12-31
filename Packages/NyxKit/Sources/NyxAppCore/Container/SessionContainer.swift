@@ -299,6 +299,16 @@ public final class SessionContainer: Sendable {
         wire: app.accountLinks)
     }
   }
+  /// Told the chats of one act on several before it writes any (`MailboxLinks.spread`).
+  var spreadChats: @Sendable ([String]) async -> Void {
+    { [routes = syncRoutes, links = app.mailboxLinks] conversationIds in
+      var mailboxes: [String] = []
+      for id in conversationIds {
+        if let did = try? await routes.isolatedDid(ofConversation: id) { mailboxes.append(did) }
+      }
+      links.spread(mailboxes)
+    }
+  }
   var staleListRelay: StaleListRelay {
     single {
       StaleListRelay(
@@ -969,7 +979,8 @@ public final class SessionContainer: Sendable {
   var mailboxMigrator: MailboxMigrator {
     single {
       let migrator = MailboxMigrator(
-        anonymity: app.maximumAnonymity, store: mailboxStore, conversationStore: conversationStore,
+        anonymity: app.maximumAnonymity, store: mailboxStore,
+        conversationStore: conversationStore,
         receiveDids: receiveDidFactory, naviaRepository: app.naviaRepository,
         channel: app.mailboxLinks,
         hasSession: { [unowned self] ours, peer in

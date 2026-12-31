@@ -78,6 +78,26 @@ struct DeliveredReceiptBatcherTests {
 
   // MARK: - The hold
 
+  @Test("sends a receipt under no mailbox reach, whatever frame began its hold")
+  func holdRunsWithNoReach() async throws {
+    let reaches = OSAllocatedUnfairLock(initialState: [MailboxReach?]())
+    repository.stub { stubs in
+      stubs.sendDeliveredReceipt = { _, _, _ in
+        reaches.withLock { $0.append(MailboxReach.current) }
+      }
+    }
+    let batcher = batcher()
+
+    MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:other")) {
+      batcher.enqueue(conversationId: Self.conversation, senderDid: Self.peer, id: "a")
+    }
+    await clock.waitForSleepers(1)
+    clock.advance(by: .seconds(8))
+
+    #expect(await waitUntil { reaches.withLock { !$0.isEmpty } })
+    #expect(reaches.withLock { $0.map { $0 == nil } } == [true])
+  }
+
   @Test("should hold a receipt for a random time of 2 to 8 seconds")
   func holdRange() {
     let batcher = batcher()

@@ -218,8 +218,12 @@ public protocol MessageRepository: Sendable {
   /// A row held for a connection (`heldOfflineMessages()`) is not stranded: it is left to its
   /// replay, so a message written offline never reads `failed`.
   ///
+  /// Only the rows of the chats `chats` says yes to are settled.
+  ///
   /// - Returns: how many rows were settled.
-  func failStaleSendingMessages(olderThan: Int64) async throws -> Int
+  func failStaleSendingMessages(
+    olderThan: Int64, in chats: @escaping @Sendable (_ conversationId: String) async throws -> Bool
+  ) async throws -> Int
 
   /// The messages written while the socket was down and left `sending` for a connection (a first
   /// send that found none), oldest first, that nothing is sending now. They are read from memory:
@@ -478,5 +482,12 @@ extension MessageRepository {
   /// A replay: it carries the time the message was written.
   public func resendToFailedRecipients(messageId: String) async throws -> Bool? {
     try await resendToFailedRecipients(messageId: messageId, byUser: false)
+  }
+}
+
+extension MessageRepository {
+  /// `failStaleSendingMessages(olderThan:in:)` of every chat.
+  public func failStaleSendingMessages(olderThan: Int64) async throws -> Int {
+    try await failStaleSendingMessages(olderThan: olderThan) { _ in true }
   }
 }

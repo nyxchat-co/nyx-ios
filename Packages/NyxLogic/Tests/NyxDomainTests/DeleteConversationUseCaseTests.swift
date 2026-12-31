@@ -254,6 +254,28 @@ struct DeleteConversationUseCaseTests {
     #expect(whistleRepository.calls.isEmpty)
   }
 
+  @Test("a direct chat deleted for everyone names our DID in it as what the person acted in")
+  func deleteForEveryoneNamesTheChat() async throws {
+    let outbox = FakeControlOutboxRepository()
+    var chat = conversation(.direct, .active)
+    chat.participants = [
+      Participant(
+        userId: "did:key:zOurs", displayName: "", avatarUrl: nil, role: .member, joinedAt: 0,
+        isCurrentUser: true)
+    ]
+    let found = chat
+    messageRepository.stub { stubs in stubs.getConversationById = { _ in found } }
+    let useCase = DeleteConversationUseCase(
+      messageRepository: messageRepository, groupRepository: groupRepository,
+      whistleRepository: whistleRepository, messageDeletion: messageDeletion,
+      flush: FlushControlOutboxUseCase(repository: outbox))
+
+    _ = try await useCase("c-1", forEveryone: true)
+
+    #expect(await waitUntil { outbox.flushCount == 1 })
+    #expect(outbox.calls == [.flushActedIn("did:key:zOurs")])
+  }
+
   @Test("should delete a direct chat for this phone only when the person did not tick the box")
   func localDeleteAsksNobody() async throws {
     givenConversation(.direct, .active)

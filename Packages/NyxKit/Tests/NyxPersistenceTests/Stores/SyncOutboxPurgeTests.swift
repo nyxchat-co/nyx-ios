@@ -101,6 +101,63 @@ struct SyncOutboxPurgeTests {
     #expect(try await left() == ["delete-one", "delete-chat", "read", "conv", "local-delete"])
   }
 
+  @Test("the copies of several messages go in one call")
+  func batch() async throws {
+    try await start()
+
+    try await storage.messages.purgeQueuedCopies(messageIds: ["row-one", "row-two"])
+
+    #expect(try await left() == ["delete-one", "delete-chat"])
+  }
+
+  @Test(
+    "a queued edit takes the old text out of what waits for the device",
+    arguments: [
+      (basic, #""before""#),
+      (
+        "https://didcomm.org/navia-media/1.0/attachment",
+        #"{"text":"before","link_preview":{"url":"u"},"timer":{"secs":5}}"#
+      ),
+    ])
+  func editReplacesTheText(type: String, body: String) async throws {
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"one","type":"\#(type)","body":\#(body)}}"#
+    )
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"e1","type":"\#(Self.edit)","body":{"id":"one","at":1,"text":"between"}}}"#
+    )
+    try await queue(
+      "sent",
+      #"{"t":"sent","conv":"chat","inner":{"id":"e2","type":"\#(Self.edit)","body":{"id":"one","at":2,"text":"after"}}}"#
+    )
+
+    let rows = try await sync.pending(deviceId: Self.device)
+    #expect(try await left() == ["one", "e2"])
+    #expect(rows.allSatisfy { !$0.body.contains("before") && !$0.body.contains("between") })
+    #expect(rows.first?.body.contains("after") == true)
+    #expect(rows.first?.body.contains("link_preview") == false)
+  }
+
+  @Test("how a gone chat stands and was read is dropped after 30 days, a standing one's is kept")
+  func staleStateOfAGoneChat() async throws {
+    try await storage.conversations.insertConversation(
+      ConversationRecord(
+        id: Self.chat, displayName: "Chat", participants: "[]", timestamp: 1_000,
+        type: "DIRECT", status: "ACTIVE"))
+    try await queue("read", #"{"t":"read","conv":"chat","until":1}"#)
+    try await sync.enqueue(
+      deviceId: Self.device, kind: "conv", conversationId: "gone",
+      body: #"{"t":"conv","conv":"gone","rev":1}"#, now: 1_000, replacing: false)
+
+    try await storage.database.write { db in
+      try SyncOutboxPurge.copies(queuedBefore: 2_000, db)
+    }
+
+    #expect(try await sync.pending(deviceId: Self.device).map(\.kind) == ["read"])
+  }
+
   @Test("a copy queued for more than 30 days is dropped, and no delete")
   func stale() async throws {
     let now = SyncOutboxPurge.maxAgeMs + 10_000
@@ -111,6 +168,6 @@ struct SyncOutboxPurgeTests {
 
     try await sync.dropStaleCopies(now: now)
 
-    #expect(try await left() == ["delete", "local-delete", "young"])
+    #expect(try await left() == ["delete", "young"])
   }
 }

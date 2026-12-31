@@ -67,6 +67,9 @@ public final class GroupMembersViewModel: BaseViewModel {
   /// Live collection of the conversation list; cancelled and replaced on every retry.
   @ObservationIgnored private var candidatesJob: Task<Void, Never>?
 
+  /// Told the chats the invites go to before any is sent.
+  @ObservationIgnored private let spread: @Sendable ([String]) async -> Void
+
   /// Whether the screen has appeared, so the candidates have started loading.
   @ObservationIgnored private var hasAppeared = false
 
@@ -77,13 +80,15 @@ public final class GroupMembersViewModel: BaseViewModel {
     getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase,
     sendGroupInviteUseCase: SendGroupInviteUseCase,
     savedState: GroupMembersSavedState = GroupMembersSavedState(),
-    globalErrorHandler: (any ErrorHandler)? = nil
+    globalErrorHandler: (any ErrorHandler)? = nil,
+    spread: @escaping @Sendable ([String]) async -> Void = { _ in }
   ) {
     self.groupId = groupId
     self.getConversationsUseCase = getConversationsUseCase
     self.getGroupInviteStandingUseCase = getGroupInviteStandingUseCase
     self.sendGroupInviteUseCase = sendGroupInviteUseCase
     self.savedState = savedState
+    self.spread = spread
     state = GroupMembersUiState(
       groupId: groupId,
       searchQuery: savedState.searchQuery ?? "",
@@ -234,6 +239,7 @@ public final class GroupMembersViewModel: BaseViewModel {
       // nothing failed
       var tooSoon: Set<String> = []
       var sentByMain = false
+      await spread(selected.map(\.conversationId))
       for (index, candidate) in selected.enumerated() {
         let result = await sendGroupInviteUseCase(
           groupId: groupId, contactPairwiseDid: candidate.pairwiseDid,

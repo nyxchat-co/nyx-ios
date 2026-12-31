@@ -509,7 +509,10 @@ final class WhistleLink: Sendable {
       return true
     }
     if start {
-      let runner = Task<Void, Never> { [weak self] in await self?.run() }
+      // The link outlives the work that first rang it, whose reach it must not run under
+      let runner = MailboxReach.$current.withValue(nil) {
+        Task<Void, Never> { [weak self] in await self?.run() }
+      }
       flags.withLock { $0.runner = runner }
     }
   }

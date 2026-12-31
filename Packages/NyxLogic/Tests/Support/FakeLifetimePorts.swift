@@ -22,6 +22,7 @@ public final class FakeControlOutboxRepository: ControlOutboxRepository {
     case setPin(messageId: String, until: Int64?)
     case editMessage(messageId: String, text: String)
     case flush
+    case flushActedIn(String)
   }
 
   /// What each member answers.
@@ -64,8 +65,12 @@ public final class FakeControlOutboxRepository: ControlOutboxRepository {
   /// Every call so far, in the order it was made.
   public var calls: [Call] { state.withLock { $0.calls } }
 
-  /// How many times `flush()` was called.
-  public var flushCount: Int { calls.filter { $0 == .flush }.count }
+  /// How many passes were asked for, with a cause or without one.
+  public var flushCount: Int {
+    calls.filter { call in
+      if case .flushActedIn = call { true } else { call == .flush }
+    }.count
+  }
 
   /// Changes the stubs; calls made from then on answer with the new ones.
   public func stub(_ update: (inout Stubs) -> Void) {
@@ -140,6 +145,10 @@ public final class FakeControlOutboxRepository: ControlOutboxRepository {
 
   public func flush() async throws -> ControlFlushSummary {
     try await record(.flush, \.flush)()
+  }
+
+  public func flush(actedIn key: String) async throws -> ControlFlushSummary {
+    try await record(.flushActedIn(key), \.flush)()
   }
 
   public func flush(from ourDid: String, authenticatedAt: Int64) async throws

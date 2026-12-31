@@ -15,7 +15,8 @@ struct MailboxLinksDialer: MailboxDialer {
     let rows = (try? await directory().activities()) ?? []
     return rows.map {
       MailboxActivity(
-        did: $0.did, lastConnectedAtMs: $0.lastAuthAtMs, lastTrafficAtMs: $0.lastAuthAtMs)
+        did: $0.did, lastConnectedAtMs: $0.lastAuthAtMs, lastTrafficAtMs: $0.lastAuthAtMs,
+        owes: $0.owes)
     }
   }
 

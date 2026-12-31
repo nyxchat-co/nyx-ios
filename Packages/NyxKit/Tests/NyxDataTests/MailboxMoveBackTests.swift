@@ -6,8 +6,7 @@ import Testing
 import os
 
 @testable import NyxData
-@testable import NyxFoundation
-@testable import NyxPersistence
+@testable @testable import NyxPersistence
 
 /// A level the test can raise and lower while a migrator runs.
 final class FlippableAnonymity: MaximumAnonymityRepository {

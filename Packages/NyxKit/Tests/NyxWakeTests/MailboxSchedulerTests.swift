@@ -38,7 +38,8 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
       state.boxes = state.boxes.map {
         $0.did == did
           ? MailboxActivity(
-            did: did, lastConnectedAtMs: state.clock, lastTrafficAtMs: $0.lastTrafficAtMs) : $0
+            did: did, lastConnectedAtMs: state.clock, lastTrafficAtMs: $0.lastTrafficAtMs,
+            owes: state.fails.contains(did) && $0.owes) : $0
       }
       return !state.fails.contains(did)
     }
@@ -376,6 +377,21 @@ struct MailboxSchedulerTests {
 
     #expect(MailboxScheduler.nextSweep(boxes, hot: ["a"], now: now, chance: .system) == nil)
     #expect(MailboxScheduler.nextSweep([], hot: [], now: now, chance: .system) == nil)
+  }
+
+  @Test("a mailbox that owes something the person did is swept first, once, however recent")
+  func owingGoesFirst() async {
+    let dialer = FakeDialer(boxes: [
+      MailboxActivity(did: "old", lastConnectedAtMs: -10 * day, lastTrafficAtMs: -10 * day),
+      MailboxActivity(did: "owing", lastConnectedAtMs: 0, lastTrafficAtMs: 0, owes: true),
+    ])
+    dialer.state.withLock { $0.fails = ["owing"] }
+    let scheduler = scheduler(dialer)
+
+    _ = await scheduler.sweepOnce()
+    _ = await scheduler.sweepOnce()
+
+    #expect(dialer.dials == ["owing", "old"])
   }
 
   @Test("sweepOnce dials one due mailbox and no other")

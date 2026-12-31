@@ -86,6 +86,7 @@ public struct ForwardMessagesUseCase: Sendable {
   private let transfers: any AttachmentTransferRepository
   private let requestNotificationPermission: RequestNotificationPermissionUseCase
   private let clock: any NyxClock
+  private let spread: @Sendable ([String]) async -> Void
   private let log: NyxLog
 
   public init(
@@ -95,13 +96,14 @@ public struct ForwardMessagesUseCase: Sendable {
     forwardAttachments: any ForwardAttachmentRepository,
     transfers: any AttachmentTransferRepository,
     requestNotificationPermission: RequestNotificationPermissionUseCase,
-    clock: any NyxClock = SystemClock()
+    clock: any NyxClock = SystemClock(),
+    spread: @escaping @Sendable ([String]) async -> Void = { _ in }
   ) {
     self.init(
       messageRepository: messageRepository, groupRepository: groupRepository,
       sendMessage: sendMessage, forwardAttachments: forwardAttachments, transfers: transfers,
       requestNotificationPermission: requestNotificationPermission, clock: clock,
-      log: NyxLog(.chat))
+      spread: spread, log: NyxLog(.chat))
   }
 
   init(
@@ -112,6 +114,7 @@ public struct ForwardMessagesUseCase: Sendable {
     transfers: any AttachmentTransferRepository,
     requestNotificationPermission: RequestNotificationPermissionUseCase,
     clock: any NyxClock,
+    spread: @escaping @Sendable ([String]) async -> Void = { _ in },
     log: NyxLog
   ) {
     self.messageRepository = messageRepository
@@ -121,6 +124,7 @@ public struct ForwardMessagesUseCase: Sendable {
     self.transfers = transfers
     self.requestNotificationPermission = requestNotificationPermission
     self.clock = clock
+    self.spread = spread
     self.log = log
   }
 
@@ -178,6 +182,7 @@ public struct ForwardMessagesUseCase: Sendable {
         message: "None of the chats takes a forward", field: Self.fieldTargets)
     }
 
+    await spread(targets.map(\.id))
     for target in targets {
       guard let ourDid = try await ourDid(in: target) else { continue }
       Task { await forward(inOrder, comment: comment, into: target, as: ourDid) }

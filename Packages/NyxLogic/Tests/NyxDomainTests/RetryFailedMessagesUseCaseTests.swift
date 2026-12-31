@@ -315,6 +315,17 @@ struct RetryFailedMessagesUseCaseTests {
     #expect(resendIds == [Self.oldestId, Self.newestId])
   }
 
+  @Test("a mailbox's pass settles what a dead process left in its own chat, and in no other")
+  func mailboxPassSettlesItsOwnChat() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    try await useCase.fromMailbox("did:mb:2")
+
+    let chats = try #require(messageRepository.staleChats)
+    #expect(try await chats("conversation-uuid-2"))
+    #expect(try await !chats("conversation-uuid-1"))
+  }
+
   @Test("should settle rows stranded in SENDING before reading the outbox")
   func settlesStranded() async throws {
     // A row abandoned mid-send by a process death; nothing else ever revisits it.

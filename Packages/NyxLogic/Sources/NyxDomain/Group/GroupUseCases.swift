@@ -301,7 +301,7 @@ public struct LeaveGroupUseCase: Sendable {
       return .error(.validationError(message: "Group ID cannot be empty"))
     }
     await withTaskGroup(of: Void.self) { [flushControlOutbox, flushTimeout] group in
-      group.addTask { _ = try? await flushControlOutbox() }
+      group.addTask { _ = try? await flushControlOutbox(actedIn: groupId) }
       group.addTask { try? await Task.sleep(for: flushTimeout) }
       await group.next()
       group.cancelAll()

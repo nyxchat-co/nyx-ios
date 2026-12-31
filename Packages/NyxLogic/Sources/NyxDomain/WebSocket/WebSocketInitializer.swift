@@ -70,6 +70,7 @@ public final class WebSocketInitializer: Sendable {
   private enum Job: Sendable, Hashable {
     case authStateCollection
     case outboxSweep
+    case mailboxSessions
     case readvertise
     case pushRegistration
     case notificationGrant
@@ -394,15 +395,10 @@ public final class WebSocketInitializer: Sendable {
       try await withThrowingTaskGroup(of: Void.self) { work in
         work.addTask { await sessions.announceRestored() }
         work.addTask { [retryPendingGroupFramesUseCase, flushControlOutboxUseCase] in
-          await sessions.flushUntilCancelled { mailboxPair in
+          await sessions.flushUntilCancelled {
             _ = try? await retryPendingGroupFramesUseCase()()
             // A control frame that found no session waits for this one
             _ = try? await flushControlOutboxUseCase()()
-            // Both passes leave the isolated mailboxes alone: what waited on the pair's own goes
-            // on its link
-            guard let mailboxPair else { return }
-            try? await retryPendingGroupFramesUseCase().fromMailbox(mailboxPair.ourDid)
-            _ = try? await flushControlOutboxUseCase().sessionReady(mailboxPair)
           }
         }
         try await work.waitForAll()
@@ -412,6 +408,22 @@ public final class WebSocketInitializer: Sendable {
     } catch {
       // The type only: an error's message can carry identifiers.
       log.error("Ratchet pass ended: \(errorTypeName(error))")
+    }
+  }
+
+  /// The sessions of mailboxes, for as long as the session is open (`RatchetSessions`): the two
+  /// outboxes' frames that waited for one go on its mailbox's link, which both passes above leave
+  /// alone.
+  private func readMailboxSessions() {
+    do {
+      let reading = try ratchetSessions().mailboxSessions {
+        [retryPendingGroupFramesUseCase, flushControlOutboxUseCase] pair in
+        try? await retryPendingGroupFramesUseCase().fromMailbox(pair.ourDid)
+        _ = try? await flushControlOutboxUseCase().sessionReady(pair)
+      }
+      launch(.mailboxSessions, reading)
+    } catch {
+      log.error("Sessions of mailboxes not read: \(errorTypeName(error))")
     }
   }
 
@@ -651,6 +663,10 @@ public final class WebSocketInitializer: Sendable {
         webSocketRepository.addMessageHandler(id: handler.id, handler: handler.handle)
       }
 
+      // Subscribed before any frame can make one: a mailbox's sessions are served with no
+      // connection of the main socket
+      readMailboxSessions()
+
       // Frames a previous session took in and did not finish run before the first frame of this
       // connection. A failure leaves the rows PENDING for the next session.
       log.debug("Replaying pending inbound messages")
@@ -712,6 +728,7 @@ public final class WebSocketInitializer: Sendable {
         defer { state.linksOpened = false }
         return state.linksOpened
       }
+      state.withLock { $0.jobs.removeValue(forKey: .mailboxSessions) }?.cancel()
       if opened { await whistleSession.onSessionClosed() }
 
       log.debug("Attempting WebSocket disconnection...")

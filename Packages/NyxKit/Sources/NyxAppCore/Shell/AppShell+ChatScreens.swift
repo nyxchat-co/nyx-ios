@@ -164,7 +164,8 @@ extension AppShell {
           messageRepository: messages, groupRepository: session.groupRepository,
           sendMessage: SendMessageUseCase(messageRepository: messages),
           forwardAttachments: session.forwardAttachmentRepository, transfers: app.transferManager,
-          requestNotificationPermission: app.requestNotificationPermission),
+          requestNotificationPermission: app.requestNotificationPermission,
+          spread: session.spreadChats),
         openNoteToSelf: OpenNoteToSelfUseCase(messageRepository: messages),
         selection: selection(session))
     }
@@ -509,7 +510,7 @@ extension AppShell {
           groupRepository: session.groupRepository, requireConnection: app.requireConnection,
           relay: session.codeRelay),
         savedState: screen(entry) { GroupMembersSavedState() },
-        globalErrorHandler: app.errorHandler)
+        globalErrorHandler: app.errorHandler, spread: session.spreadChats)
     }
   }
 

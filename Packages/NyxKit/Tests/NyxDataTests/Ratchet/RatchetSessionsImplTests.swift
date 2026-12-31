@@ -81,7 +81,7 @@ struct RatchetSessionsImplTests {
     let held = sessions(
       bob, messages: messages, hello: hello, isolated: Mailboxes(dids: [bob.did]))
 
-    let connect = Task { await held.flushUntilCancelled { _ in } }
+    let connect = Task { await held.flushUntilCancelled {} }
     try await Task.sleep(for: .milliseconds(200))
     connect.cancel()
     #expect(hello.asks.isEmpty)
@@ -96,23 +96,22 @@ struct RatchetSessionsImplTests {
     #expect(try await bob.service.owedOf(ourDid: bob.did, peerDid: alice.did) == nil)
   }
 
-  @Test("a session that arrives for a mailbox is served on it, and its pair is handed on")
+  @Test(
+    "a session that arrives for a mailbox is served on it, with no connection of the main socket")
   func mailboxSessionThatArrivesIsServed() async throws {
     let (alice, bob) = try peers()
     bob.directory.know(bob.did, alice.did)
     let messages = FakeMessageRepository()
-    let handed = OSAllocatedUnfairLock(initialState: [RatchetPair?]())
+    let handed = OSAllocatedUnfairLock(initialState: [RatchetPair]())
     let reaches = OSAllocatedUnfairLock(initialState: [MailboxReach?]())
     let held = sessions(
       bob, messages: messages, hello: StubHelloSender(), isolated: Mailboxes(dids: [bob.did]))
-    let connect = Task {
-      await held.flushUntilCancelled { pair in
+    let reading = Task(
+      operation: held.mailboxSessions { pair in
         handed.withLock { $0.append(pair) }
         reaches.withLock { $0.append(MailboxReach.current) }
-      }
-    }
-    defer { connect.cancel() }
-    try await Task.sleep(for: .milliseconds(100))
+      })
+    defer { reading.cancel() }
 
     let envelope = try #require(
       try await alice.service.buildInit(ourDid: alice.did, peerDid: bob.did, reason: .new))
@@ -176,7 +175,7 @@ struct RatchetSessionsImplTests {
   private func runFlush(
     _ sessions: RatchetSessionsImpl, until done: @escaping @Sendable () -> Bool
   ) async throws {
-    let task = Task { await sessions.flushUntilCancelled { _ in } }
+    let task = Task { await sessions.flushUntilCancelled {} }
     let deadline = ContinuousClock.now + .seconds(20)
     while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
     task.cancel()
@@ -241,7 +240,7 @@ struct RatchetSessionsImplTests {
 
     // No session yet: the sweep leaves the pair to the session's arrival
     let waiting = Task {
-      await sessions(alice, messages: messages, hello: hello).flushUntilCancelled { _ in }
+      await sessions(alice, messages: messages, hello: hello).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(300))
     #expect(flushes() == 0)
@@ -270,7 +269,7 @@ struct RatchetSessionsImplTests {
     let sleeper = TestClock()
     let flushing = Task {
       await sessions(bob, messages: messages, hello: hello, control: control, sleeper: sleeper)
-        .flushUntilCancelled { _ in }
+        .flushUntilCancelled {}
     }
     defer { flushing.cancel() }
     // Each init is from the same restored phone, asking again: the key is the one we hold. A new
@@ -321,7 +320,7 @@ struct RatchetSessionsImplTests {
     let sleeper = TestClock()
     let flushing = Task {
       await sessions(bob, messages: messages, hello: StubHelloSender(), sleeper: sleeper)
-        .flushUntilCancelled { _ in }
+        .flushUntilCancelled {}
     }
     defer { flushing.cancel() }
     var seen: [String] = []
@@ -352,7 +351,7 @@ struct RatchetSessionsImplTests {
     let sleeper = TestClock()
     let sessions = sessions(
       bob, messages: messages, hello: StubHelloSender(), control: control, sleeper: sleeper)
-    let flushing = Task { await sessions.flushUntilCancelled { _ in } }
+    let flushing = Task { await sessions.flushUntilCancelled {} }
 
     #expect(await waitUntil { resends(messages) == 1 })
     flushing.cancel()
@@ -361,7 +360,7 @@ struct RatchetSessionsImplTests {
     #expect(try await bob.service.owedOf(ourDid: bob.did, peerDid: alice.did)?.resend == true)
 
     // The next connection's sweep comes at once: the failed try counts as one, so it waits
-    let next = Task { await sessions.flushUntilCancelled { _ in } }
+    let next = Task { await sessions.flushUntilCancelled {} }
     defer { next.cancel() }
     #expect(await sleeper.waitForSleepers(1))
     #expect(resends(messages) == 1)
@@ -380,7 +379,7 @@ struct RatchetSessionsImplTests {
     let messages = FakeMessageRepository()
     let sleeper = TestClock()
     let sessions = sessions(bob, messages: messages, hello: StubHelloSender(), sleeper: sleeper)
-    let flushing = Task { await sessions.flushUntilCancelled { _ in } }
+    let flushing = Task { await sessions.flushUntilCancelled {} }
     let restored = try RatchetPeer(did: alice, clock: clock, seed: 30)
     let (body, created) = try await restoredInit(from: restored, to: bob, createdAfter: 1)
     _ = try await bob.service.acceptInit(
@@ -402,7 +401,7 @@ struct RatchetSessionsImplTests {
 
     // The next connection's sweep: the interval is up, so it is sent
     clock.advance(by: .seconds(10 * 60))
-    let next = Task { await sessions.flushUntilCancelled { _ in } }
+    let next = Task { await sessions.flushUntilCancelled {} }
     defer { next.cancel() }
     #expect(await waitUntil { resends(messages) == 2 })
   }

@@ -124,6 +124,39 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// The DIDs of the mailboxes that hold something the person did which is newer than their last
+  /// authentication: a deleted chat, a leave, a removal, an invite or its answer, a control frame of
+  /// their chat that goes alone, or a message not sent yet. What waits for a link pair does not
+  /// count: a report queued right after a mint must not bring its mailbox up early. One dated after
+  /// `now` does not count, since a clock set back would keep it new for good.
+  public func owing(now: Int64) async throws -> [String] {
+    let alone: [ControlOutboxKind] = [.timer, .reaction, .pin, .edit, .confirm, .merge, .delete]
+    let kinds = alone.map { "'\($0.rawValue)'" }.joined(separator: ", ")
+    return try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT m.did FROM mailboxes m WHERE \
+          EXISTS (SELECT 1 FROM chat_delete_outbox o \
+            WHERE o.our_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox o \
+            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox o \
+            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM group_invite_answer_outbox o \
+            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM group_roster_outbox o \
+            WHERE o.group_id = m.conversation AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM message_control_outbox o \
+            WHERE o.conversation_id = m.conversation AND o.kind IN (\(kinds)) \
+            AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+          OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
+            AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \
+            AND x.deleted_at IS NULL AND x.timestamp > m.last_auth_at AND x.timestamp <= :now)
+          """, arguments: ["now": now])
+    }
+  }
+
   /// Sets when the `mailbox-close` of the closed mailbox `did` is due; 0 when the mediator has
   /// confirmed it, after which nothing dials the DID again.
   @discardableResult

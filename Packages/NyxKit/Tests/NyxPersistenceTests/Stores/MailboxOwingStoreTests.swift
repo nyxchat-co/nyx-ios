@@ -1,0 +1,83 @@
+import Foundation
+import GRDB
+import NyxDomain
+import Testing
+
+@testable import NyxPersistence
+
+/// The mailboxes the sweep dials first: those with something the person did that is newer than the
+/// mailbox's last authentication.
+@Suite(.timeLimit(.minutes(1)))
+struct MailboxOwingStoreTests {
+  static let box = "did:peer:2.EzBox"
+  private static let other = "did:peer:2.EzOtherBox"
+
+  private let storage: StoreDatabase
+
+  init() async throws {
+    storage = try StoreDatabase()
+    for (id, did) in [("chat-1", Self.box), ("chat-2", Self.other)] {
+      try await storage.conversations.insertConversation(
+        ConversationRecord(
+          id: id, displayName: "", participants: "[]", timestamp: 1, type: "DIRECT"))
+      try await store.insert(
+        MailboxRecord(
+          did: did, conversation: id, wakeKey: Data(repeating: 2, count: 32), state: .active))
+    }
+    try await write("UPDATE mailboxes SET last_auth_at = 100")
+  }
+
+  private var store: MailboxStore { MailboxStore(database: storage.database) }
+
+  private func write(_ sql: String) async throws {
+    try await storage.database.write { db in try db.execute(sql: sql) }
+  }
+
+  /// What the person did at `at`, in the chat of the first mailbox or from its DID.
+  static let acts: [@Sendable (_ at: Int) -> String] = [
+    { "INSERT INTO chat_delete_outbox VALUES ('\(box)', 'peer', \($0))" },
+    { "INSERT INTO group_leave_outbox VALUES ('g', 'peer', '\(box)', \($0), 0)" },
+    { "INSERT INTO group_remove_outbox VALUES ('g', 'gone', 'peer', '\(box)', \($0))" },
+    { "INSERT INTO group_invite_answer_outbox VALUES ('g', 'n', 'inviter', '\(box)', 'p', \($0))" },
+    { "INSERT INTO group_roster_outbox VALUES ('chat-1', 'peer', \($0))" },
+    {
+      "INSERT INTO message_control_outbox VALUES ('DELETE', 'chat-1', 's', 'w', 'peer', \($0), NULL)"
+    },
+    {
+      """
+      INSERT INTO messages (id, wire_id, conversation_id, sender_id, content, timestamp, status, \
+      type, wire_sender_id) VALUES ('m', 'w', 'chat-1', 's', '', \($0), 'FAILED', 'TEXT', 's')
+      """
+    },
+  ]
+
+  @Test(
+    "an act newer than the last authentication makes its mailbox owe, an older one does not",
+    arguments: acts.indices)
+  func newerActOwes(act: Int) async throws {
+    try await write(Self.acts[act](50))
+    #expect(try await store.owing(now: 1_000) == [])
+
+    try await write(
+      Self.acts[act](150).replacingOccurrences(of: "INSERT", with: "INSERT OR REPLACE"))
+
+    #expect(try await store.owing(now: 1_000) == [Self.box])
+  }
+
+  @Test("an act dated after now, as after a clock set back, makes no mailbox owe")
+  func futureOwesNothing() async throws {
+    try await write(Self.acts[0](150))
+
+    #expect(try await store.owing(now: 149) == [])
+    #expect(try await store.owing(now: 150) == [Self.box])
+  }
+
+  @Test("what every chat is owed at once, such as a new name, makes no mailbox owe")
+  func nameOwesNothing() async throws {
+    try await write(
+      "INSERT INTO message_control_outbox VALUES ('PROFILE_NAME', 'chat-1', '', '', 'peer', 150, NULL)"
+    )
+
+    #expect(try await store.owing(now: 1_000) == [])
+  }
+}

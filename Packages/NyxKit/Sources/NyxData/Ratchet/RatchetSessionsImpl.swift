@@ -91,7 +91,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   }
 
   public func flushUntilCancelled(
-    onSessionReady: @escaping @Sendable (RatchetPair?) async -> Void
+    onSessionReady: @escaping @Sendable () async -> Void
   ) async {
     let ratchet = service()
     let later = Deferrals(owner: self, ratchet: ratchet, onSessionReady: onSessionReady)
@@ -105,21 +105,45 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
       if Task.isCancelled { return }
       do {
         let pair = RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid)
-        let own = await isolated.isIsolated(pair.ourDid)
-        // The session of a mailbox of its own is something of that mailbox: it writes no other
-        try await MailboxReach.$current.withValue(own ? MailboxReach(mailbox: pair.ourDid) : nil) {
-          let wait = try await serve(ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid)
-          // No timer writes an isolated mailbox: a resend put off waits for its next link-up
-          if !own { later.after(pair, wait) }
-          // A device of ours linked later starts its session to the peer from this spare
-          await parkSpare(pair.ourDid, pair.peerDid)
-          await onSessionReady(own ? pair : nil)
-        }
+        // A mailbox of its own serves its sessions itself, with or without this connection
+        if await isolated.isIsolated(pair.ourDid) { continue }
+        let wait = try await serve(ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid)
+        later.after(pair, wait)
+        // A device of ours linked later starts its session to the peer from this spare
+        await parkSpare(pair.ourDid, pair.peerDid)
+        await onSessionReady()
       } catch is CancellationError {
         return
       } catch {
         // The type only; what stays owed is in the database and the next connect's sweep sends it
         log.error("Flush after a session failed (\(errorTypeName(error)))")
+      }
+    }
+  }
+
+  public func mailboxSessions(
+    onSessionReady: @escaping @Sendable (RatchetPair) async -> Void
+  ) -> @Sendable () async -> Void {
+    let ratchet = service()
+    let ready = ratchet.sessionReady
+    return { [self] in
+      for await next in ready {
+        if Task.isCancelled { return }
+        let pair = RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid)
+        if !(await isolated.isIsolated(pair.ourDid)) { continue }
+        do {
+          // The session of a mailbox of its own is something of that mailbox: it writes no other.
+          // No timer writes it either: a resend put off waits for its next link-up
+          try await MailboxReach.$current.withValue(MailboxReach(mailbox: pair.ourDid)) {
+            _ = try await serve(ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid)
+            await parkSpare(pair.ourDid, pair.peerDid)
+            await onSessionReady(pair)
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          log.error("Flush after a mailbox's session failed (\(errorTypeName(error)))")
+        }
       }
     }
   }
@@ -134,12 +158,12 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
 
     private let owner: RatchetSessionsImpl
     private let ratchet: RatchetService
-    private let onSessionReady: @Sendable (RatchetPair?) async -> Void
+    private let onSessionReady: @Sendable () async -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     init(
       owner: RatchetSessionsImpl, ratchet: RatchetService,
-      onSessionReady: @escaping @Sendable (RatchetPair?) async -> Void
+      onSessionReady: @escaping @Sendable () async -> Void
     ) {
       self.owner = owner
       self.ratchet = ratchet
@@ -157,7 +181,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
             state.withLock { _ = $0.waiting.removeValue(forKey: pair) }
             _ = try await owner.serve(
               ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid, due: true)
-            await onSessionReady(nil)
+            await onSessionReady()
           } catch is CancellationError {
             return
           } catch {
@@ -183,7 +207,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   /// flush that threw and a process that died between the commit of a session and its flush all
   /// end up here.
   private func sweep(
-    _ ratchet: RatchetService, onSessionReady: @Sendable (RatchetPair?) async -> Void,
+    _ ratchet: RatchetService, onSessionReady: @Sendable () async -> Void,
     later: Deferrals
   ) async {
     do {
@@ -208,7 +232,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
           await parkSpare(peer.pair.ourDid, peer.pair.peerDid)
         }
       }
-      if !pairs.isEmpty { await onSessionReady(nil) }
+      if !pairs.isEmpty { await onSessionReady() }
     } catch is CancellationError {
       return
     } catch {

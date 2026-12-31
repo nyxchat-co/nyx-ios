@@ -65,13 +65,13 @@ public struct RecogniseCodeUseCase: Sendable {
 /// in person. Only a person's tap runs it; recognising a code never does.
 public struct ConfirmInPersonUseCase: Sendable {
   private let verification: any ContactVerificationRepository
-  private let flushControlOutbox: @Sendable () async -> Void
+  private let flushControlOutbox: @Sendable (_ conversationId: String) async -> Void
 
   public init(
     verification: any ContactVerificationRepository, flushControlOutbox: FlushControlOutboxUseCase
   ) {
     self.verification = verification
-    self.flushControlOutbox = { _ = try? await flushControlOutbox() }
+    self.flushControlOutbox = { _ = try? await flushControlOutbox(actedIn: $0) }
   }
 
   /// - Returns: whether the chat was marked and the frame queued.
@@ -81,7 +81,7 @@ public struct ConfirmInPersonUseCase: Sendable {
   {
     let queued = try await verification.confirmInPerson(
       conversationId: conversationId, codeDid: codeDid, nonce: nonce)
-    if queued { Task { [flushControlOutbox] in await flushControlOutbox() } }
+    if queued { Task { [flushControlOutbox] in await flushControlOutbox(conversationId) } }
     return queued
   }
 }

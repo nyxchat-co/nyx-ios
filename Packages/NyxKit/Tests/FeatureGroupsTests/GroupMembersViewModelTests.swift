@@ -19,6 +19,7 @@ struct GroupMembersViewModelTests {
   private nonisolated static let groupId = "group-1"
   private nonisolated static let aliceDid = "did:peer:alice"
   private nonisolated static let bobDid = "did:peer:bob"
+  private let told = OSAllocatedUnfairLock(initialState: [[String]]())
 
   /// Most tests start from a group nobody has been invited to yet, created on this device: the
   /// fake's standing marks nobody unless a test says otherwise.
@@ -187,7 +188,8 @@ struct GroupMembersViewModelTests {
     let state = vm!.state
     vm = nil
 
-    // Then Bob's failure did not abort Alice's invite
+    // Then both chats were told of before any invite, and Bob's failure did not abort Alice's
+    #expect(told.withLock { $0.map(\.count) } == [2])
     #expect(
       invites() == [
         .sendGroupInvite(
@@ -618,7 +620,7 @@ struct GroupMembersViewModelTests {
       sendGroupInviteUseCase: SendGroupInviteUseCase(
         groupRepository: groupRepository,
         requireConnection: RequireConnectionUseCase(webSocketRepository: socket)),
-      savedState: savedState)
+      savedState: savedState, spread: { [told] ids in told.withLock { $0.append(ids) } })
   }
 
   /// A view model whose screen has appeared and settled: Android's `viewModel()` followed by

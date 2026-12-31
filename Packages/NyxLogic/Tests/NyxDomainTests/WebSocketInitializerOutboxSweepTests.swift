@@ -80,11 +80,17 @@ final class WebSocketInitializerOutboxSweepTests {
     "should send the chat timers owed again each time a ratchet session is ready, and on its own link what a mailbox's pair was owed",
     arguments: [
       (nil, 1),
-      (RatchetPair(ourDid: "did:peer:2.EzOurs", peerDid: "did:peer:2.EzPeer"), 2),
+      (RatchetPair(ourDid: "did:peer:2.EzOurs", peerDid: "did:peer:2.EzPeer"), 1),
     ] as [(RatchetPair?, Int)])
   func controlOutboxOnASession(pair: RatchetPair?, passes: Int) async throws {
-    // Given a connection that holds, with the ratchet's flush parked on it
+    // A pair of a mailbox is its reader's alone, on that mailbox's link
+    // Given a connection that holds, with the ratchet's flush parked on it and the reader of the
+    // mailboxes' sessions up
+    try await fixture.fakes.signIn()
     initializer.start()
+    try await fixture.waitFor("no reader of mailbox sessions") {
+      fixture.fakes.ratchetSessions.mailboxReaders == 1
+    }
     try await fixture.authenticate()
     fixture.advance(2_001)
     try await fixture.waitFor("no ratchet flush") { fixture.fakes.ratchetSessions.flushes == 1 }

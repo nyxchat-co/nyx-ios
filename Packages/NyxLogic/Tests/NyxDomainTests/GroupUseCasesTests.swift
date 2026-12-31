@@ -301,7 +301,7 @@ struct LeaveGroupUseCaseTests {
 
     let result = await useCase(groupId: "group-1")
 
-    #expect(controlOutbox.flushCount == 1)
+    #expect(controlOutbox.calls == [.flushActedIn("group-1")])
     #expect(result.value != nil)
     #expect(groupRepository.calls.count == 1)
   }

@@ -1,16 +1,19 @@
 import Foundation
 
 /// What the scheduler knows of one mailbox of this phone: when its link last came up and when it
-/// last carried a frame, epoch milliseconds.
+/// last carried a frame, epoch milliseconds, and whether something the person did waits for it
+/// (`owes`).
 public struct MailboxActivity: Sendable, Equatable {
   public let did: String
   public let lastConnectedAtMs: Int64
   public let lastTrafficAtMs: Int64
+  public let owes: Bool
 
-  public init(did: String, lastConnectedAtMs: Int64, lastTrafficAtMs: Int64) {
+  public init(did: String, lastConnectedAtMs: Int64, lastTrafficAtMs: Int64, owes: Bool = false) {
     self.did = did
     self.lastConnectedAtMs = lastConnectedAtMs
     self.lastTrafficAtMs = lastTrafficAtMs
+    self.owes = owes
   }
 }
 

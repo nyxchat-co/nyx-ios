@@ -169,6 +169,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       var erased = 0
       var tombstoned = 0
       try await transaction { [self] in
+        var rows: [MessageRecord] = []
         for wireId in wireIds {
           let row = try await messageStore.findBySenderAndWireId(
             senderDid: authorDid, wireId: wireId)
@@ -184,6 +185,10 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
           {
             continue
           }
+          rows.append(row)
+        }
+        try await messageStore.purgeQueuedCopies(messageIds: rows.map(\.id))
+        for row in rows {
           if try await erase(row, now: now, gone: gone) { erased += 1 }
         }
       }
@@ -279,6 +284,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
       let gone = Gone()
       try await transaction { [self] in
+        try await messageStore.purgeQueuedCopies(messageIds: removable.map(\.id))
         for stale in removable {
           // Gone already: cancelled just now, or removed by another path
           guard let row = try await messageStore.getMessageById(stale.id) else { continue }
@@ -287,7 +293,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
           gone.files += items.flatMap(TransferStore.filesOf)
           gone.packed.append(row.id)
           if MessageControlOps.isUnreadIncoming(row) { gone.releasedUnread = true }
-          try await MessageControlOps.removeRow(messageStore: messageStore, row: row, now: now)
+          try await MessageControlOps.removeRow(
+            messageStore: messageStore, row: row, now: now, purgingCopies: false)
           removed += 1
         }
         _ = try await messageStore.clampUnreadCount(conversationId)
@@ -348,6 +355,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       let gone = Gone()
       var deleted = 0
       try await transaction { [self] in
+        try await messageStore.purgeQueuedCopies(messageIds: rows.map(\.id))
         for row in rows {
           if KotlinText.equals(row.status, MessageStatus.scheduled.rawValue) {
             var settled = cancelledWaiting.contains(CodeUnitKey(row.id))
@@ -426,9 +434,13 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
   /// Erases `row` in place inside the caller's transaction and notes what it held in `gone`.
   ///
+  /// The caller has dropped the row's queued copies, with those of the rest of its batch.
+  ///
   /// - Returns: false when the row was erased before, which changes nothing.
   private func erase(_ row: MessageRecord, now: Int64, gone: Gone) async throws -> Bool {
-    if !(try await MessageControlOps.eraseInPlace(messageStore: messageStore, row: row, now: now)) {
+    if !(try await MessageControlOps.eraseInPlace(
+      messageStore: messageStore, row: row, now: now, purgingCopies: false))
+    {
       return false
     }
     if MessageControlOps.isUnreadIncoming(row) { gone.releasedUnread = true }

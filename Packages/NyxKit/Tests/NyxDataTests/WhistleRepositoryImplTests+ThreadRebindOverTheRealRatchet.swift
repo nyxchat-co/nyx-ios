@@ -204,7 +204,7 @@ extension WhistleRepositoryImplTests {
       await RatchetSessionsImpl(
         service: { scene.service }, messages: { messages }, directory: scene.directory,
         initSender: { hello }, control: { FakeControlOutboxRepository() }
-      ).flushUntilCancelled { _ in }
+      ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))
     _ = try await scene.service.startOutbound(
@@ -257,7 +257,7 @@ extension WhistleRepositoryImplTests {
       await RatchetSessionsImpl(
         service: { scene.service }, messages: { messages }, directory: scene.directory,
         initSender: { hello }, control: { FakeControlOutboxRepository() }
-      ).flushUntilCancelled { _ in }
+      ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))
 

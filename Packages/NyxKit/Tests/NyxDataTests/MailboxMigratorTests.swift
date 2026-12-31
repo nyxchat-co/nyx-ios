@@ -59,7 +59,8 @@ struct MailboxMigratorTests {
     let clock = clock
     let answered = answered
     return MailboxMigrator(
-      anonymity: FixedAnonymity(isOn: on), store: store, conversationStore: storage.conversations,
+      anonymity: FixedAnonymity(isOn: on), store: store,
+      conversationStore: storage.conversations,
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
@@ -275,7 +276,11 @@ struct MailboxMigratorTests {
     #expect(!channel.rotations.contains { $0.to == device })
 
     answered.withLock { _ = $0.insert(rotation.mailboxDid) }
-    await migrator.run()
+    // The other chat moves first, then the telling takes its turn
+    for _ in 0..<2 {
+      advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+      await migrator.run()
+    }
 
     #expect(channel.rotations.contains { $0.to == device && $0.mailboxDid == rotation.mailboxDid })
   }
@@ -290,11 +295,36 @@ struct MailboxMigratorTests {
     await migrator.run()
     let rotation = try #require(channel.rotations.first)
     answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    // The other chat moves first, and the contact's devices are told a gap after it
+    for _ in 0..<2 {
+      await migrator.run()
+      advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    }
     await migrator.run()
 
     let copy = try #require(channel.envelopes(to: device).first)
     let body = try JSONObject(parsing: copy).opt("body")
     #expect(DidRebindBody.decode(body)?.devices == Data([1]))
+  }
+
+  @Test("at Maximum answers that wait tell the contacts' devices one mailbox per gap")
+  func devicesAreToldOnePerGap() async throws {
+    let device = "did:peer:2.EzPeerDevice"
+    answered.withLock { _ = $0.formUnion([Self.ourOne, Self.ourTwo]) }
+    let migrator = migrator(linkedDevices: { _ in [device] })
+    for _ in 0..<2 {
+      await migrator.run()
+      advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    }
+    answered.withLock { $0.formUnion(channel.rotations.map(\.mailboxDid)) }
+    var told: [Int] = []
+    for _ in 0..<3 {
+      await migrator.run()
+      told.append(channel.rotations.filter { $0.to == device }.count)
+      advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    }
+
+    #expect(told == [1, 2, 2])
   }
 
   @Test("a rebind nobody answered is sent again after 14 days at Maximum, not before")
@@ -334,6 +364,24 @@ struct MailboxMigratorTests {
     #expect(Set(channel.rotations.suffix(2).map(\.mailboxDid)).count == 2)
   }
 
+  @Test("at Maximum the next move comes before a rebind that is sent again, never both at once")
+  func moveComesBeforeResend() async throws {
+    let migrator = migrator()
+    await migrator.run()
+    advance(AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds)
+
+    await migrator.run()
+
+    #expect(channel.rotations.count == 2)
+    #expect(Set(channel.rotations.map(\.mailboxDid)).count == 2)
+
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    await migrator.run()
+
+    #expect(channel.rotations.count == 3)
+    #expect(channel.rotations.last?.mailboxDid == channel.rotations.first?.mailboxDid)
+  }
+
   @Test("a chat nobody answered for 14 days is a quiet one, until the answer comes")
   func silentChatIsQuiet() async throws {
     let migrator = migrator()
@@ -342,6 +390,9 @@ struct MailboxMigratorTests {
     #expect(try await currentProgress()?.quiet == 0)
 
     advance(AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds)
+    // The other chat moves first, then the silent one is asked again
+    await migrator.run()
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
     await migrator.run()
     let silent = try #require(try await currentProgress())
     #expect(silent.quiet == 1 && silent.moved == 0 && silent.total == 2)

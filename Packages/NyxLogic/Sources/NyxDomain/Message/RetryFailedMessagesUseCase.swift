@@ -288,10 +288,16 @@ public final class RetryFailedMessagesUseCase: Sendable {
     // run is a reason to log, not a reason to leave every genuinely failed message sitting in the
     // outbox for another reconnect.
     var recovered = 0
-    if !onlyDeferred && mailbox == nil {
+    if !onlyDeferred {
       do {
+        // A mailbox's pass settles its own chat's: an account whose every chat has a mailbox has
+        // no other pass
         recovered = try await messageRepository.failStaleSendingMessages(
-          olderThan: clock.currentTimeMillis - staleAfterMs)
+          olderThan: clock.currentTimeMillis - staleAfterMs
+        ) { [isolated] conversationId in
+          guard let mailbox else { return true }
+          return try await isolated.isolatedDid(ofConversation: conversationId) == mailbox
+        }
       } catch let cancellation as CancellationError {
         throw cancellation
       } catch {

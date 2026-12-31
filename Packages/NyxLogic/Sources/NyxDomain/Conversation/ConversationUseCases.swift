@@ -369,11 +369,19 @@ public struct DeleteConversationUseCase: UseCase {
         try await messageRepository.deleteConversation(id)
       }
     case .direct:
+      // Read before the chat goes: what it owes is named by our DID in it
+      let ourDid = conversation.participants.first(where: \.isCurrentUser)?.userId
       try await delete(id, leftovers: leftovers) {
         try await messageRepository.deleteConversation(id, forEveryone: true)
       }
       // Leaving the screen right after the tap must not cancel the send
-      Task { [flush] in _ = try? await flush() }
+      Task { [flush] in
+        if let ourDid {
+          _ = try? await flush(actedIn: ourDid)
+        } else {
+          _ = try? await flush()
+        }
+      }
     case .noteToSelf:
       break
     }

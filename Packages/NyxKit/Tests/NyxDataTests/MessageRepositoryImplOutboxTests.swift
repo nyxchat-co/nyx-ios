@@ -499,6 +499,19 @@ struct MessageRepositoryImplOutboxTests {
     #expect(try await harness.db.status(of: "stranded-2") == MessageStatus.failed.rawValue)
   }
 
+  @Test("a reconcile of some chats only leaves the stranded rows of the others")
+  func settlesOnlyTheChatsAsked() async throws {
+    try await harness.db.store(failedMessage(id: "stranded-1", timestamp: 500, status: .sending))
+
+    #expect(
+      try await repository.failStaleSendingMessages(olderThan: 1_000) { _ in false } == 0)
+    #expect(try await harness.db.status(of: "stranded-1") == MessageStatus.sending.rawValue)
+    let chat = try #require(try await harness.db.messages.getMessageById("stranded-1"))
+      .conversationId
+    #expect(
+      try await repository.failStaleSendingMessages(olderThan: 1_000) { $0 == chat } == 1)
+  }
+
   @Test("should not count a stranded row a receipt already delivered")
   func notCountARowAReceiptDelivered() async throws {
     // Given a receipt moves stranded-2 to DELIVERED after the stale query read it
