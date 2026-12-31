@@ -433,6 +433,56 @@ struct MailboxSchedulerTests {
     #expect(dialer.dials == ["owing", "old"])
   }
 
+  @Test("an owing mailbox the sweep has dialled is due again by its period only")
+  func sweptOwingWaitsItsPeriod() async {
+    let dialer = FakeDialer(boxes: [
+      MailboxActivity(did: "old", lastConnectedAtMs: -10 * day, lastTrafficAtMs: -10 * day),
+      MailboxActivity(did: "owing", lastConnectedAtMs: 0, lastTrafficAtMs: 0, owes: true),
+    ])
+    dialer.state.withLock { $0.fails = ["owing"] }
+    let scheduler = scheduler(dialer)
+
+    for _ in 0..<4 { _ = await scheduler.sweepOnce() }
+
+    #expect(dialer.dials == ["owing", "old"])
+  }
+
+  @Test("a mailbox whose dial failed is passed over while another is due")
+  func failedIsPassedOver() async {
+    let dialer = FakeDialer(boxes: [
+      MailboxActivity(did: "gone", lastConnectedAtMs: -11 * day, lastTrafficAtMs: -11 * day),
+      MailboxActivity(did: "other", lastConnectedAtMs: -9 * day, lastTrafficAtMs: -9 * day),
+    ])
+    dialer.state.withLock { $0.fails = ["gone"] }
+    let scheduler = scheduler(dialer)
+
+    _ = await scheduler.sweepOnce()
+    // The fake dates every dial; this one did not come up
+    dialer.state.withLock { state in
+      state.boxes[0] = MailboxActivity(
+        did: "gone", lastConnectedAtMs: -11 * day, lastTrafficAtMs: -11 * day)
+    }
+    _ = await scheduler.sweepOnce()
+
+    #expect(dialer.dials == ["gone", "other"])
+  }
+
+  @Test("a mailbox a hit did not bring up is dialled by the sweep, though not yet due")
+  func missedHitIsSwept() async {
+    let dialer = FakeDialer(
+      boxes: [MailboxActivity(did: "a", lastConnectedAtMs: 0, lastTrafficAtMs: 0)],
+      owners: ["slot-a": "a"])
+    dialer.state.withLock { $0.fails = ["a"] }
+    let scheduler = scheduler(dialer)
+
+    let owed = await scheduler.hits(["slot-a"])
+    dialer.state.withLock { $0.fails = [] }
+    _ = await scheduler.sweepOnce()
+
+    #expect(owed == ["slot-a"])
+    #expect(dialer.dials == ["a", "a"])
+  }
+
   @Test("sweepOnce dials one due mailbox and no other")
   func sweepOnce() async {
     let dialer = FakeDialer(boxes: [

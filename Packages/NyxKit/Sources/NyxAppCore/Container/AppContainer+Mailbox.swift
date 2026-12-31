@@ -392,18 +392,9 @@ final class MailboxMaintenance: WhistleSession {
       await scheduler.start()
       // Picked before the migrator makes any mailbox, so a new one is never taken for a leftover
       await closeOrphans()
-      // The mailboxes the wake log hit while the app was closed are caught up now
-      if let hit = try? wake.store.takePending(), !hit.isEmpty {
-        // What the catch-up did not reach, a lock that closed the session included, is owed again
-        let owed = await scheduler.hits(hit)
-        if !owed.isEmpty {
-          try? wake.store.update {
-            var next = $0
-            next.pending.formUnion(owed)
-            return next
-          }
-        }
-      }
+      // The mailboxes the wake log hit while the app was closed are caught up now; what the
+      // catch-up does not reach stays pending
+      await wake.store.catchUpPending { await scheduler.hits($0) }
       await migrator().start()
     }
   }
