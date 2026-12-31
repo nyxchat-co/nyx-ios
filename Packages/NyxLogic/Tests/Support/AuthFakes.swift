@@ -252,6 +252,7 @@ public final class FakeBiometricVault: BiometricVault {
   public enum Call: Hashable, Sendable {
     case hasBlock
     case prepareUnlock(reason: String, cancelTitle: String)
+    case isPrompting
     case unlock
     case enrol
     case removeBlock
@@ -266,6 +267,7 @@ public final class FakeBiometricVault: BiometricVault {
     public var prepareUnlock: @Sendable () async -> BiometricUnlockPreparation = {
       .ready(Grant())
     }
+    public var isPrompting: @Sendable () async -> Bool = { false }
     public var unlock: @Sendable () async -> BiometricUnlockResult = { .success }
     public var enrol: @Sendable () async throws -> Void = {}
     public var removeBlock: @Sendable () async throws -> Void = {}
@@ -289,6 +291,10 @@ public final class FakeBiometricVault: BiometricVault {
     -> BiometricUnlockPreparation
   {
     await state.record(.prepareUnlock(reason: reason, cancelTitle: cancelTitle), \.prepareUnlock)()
+  }
+
+  public func isPrompting() async -> Bool {
+    await state.record(.isPrompting, \.isPrompting)()
   }
 
   public func unlock(_ grant: any BiometricUnlockGrant) async -> BiometricUnlockResult {

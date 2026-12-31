@@ -12,9 +12,11 @@ public enum BiometricUnlockPreparation: Sendable {
   /// the only way in.
   case invalidated
 
-  /// Biometrics are off, or there is no block, or the Keychain or the prompt failed: the PIN pad
-  /// is shown and nothing else changes.
-  case unavailable
+  /// Biometrics are off, or there is no block, or the Keychain or the prompt refused: the PIN pad
+  /// is shown and nothing else changes. `mayPass` is true for a refusal that can be gone a moment
+  /// later, as one of an app that is not yet active, and false for one that only the person can
+  /// lift, as a lockout of the sensor.
+  case unavailable(mayPass: Bool)
 
   /// The user cancelled the prompt, or it did not recognise a biometric.
   case cancelled
@@ -43,6 +45,9 @@ public protocol BiometricVault: Sendable {
   /// Shows the biometric prompt with `reason` and `cancelTitle`, and prepares the read of the
   /// keys with what it accepted. A grant serves one unlock; the next prompt asks again.
   func prepareUnlock(reason: String, cancelTitle: String) async -> BiometricUnlockPreparation
+
+  /// Whether a prompt of `prepareUnlock(reason:cancelTitle:)` is on its way or up, whoever asked.
+  func isPrompting() async -> Bool
 
   /// Reads the keys with `grant` and loads them into the key gate.
   func unlock(_ grant: any BiometricUnlockGrant) async -> BiometricUnlockResult

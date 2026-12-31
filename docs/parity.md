@@ -3776,8 +3776,9 @@ Each entry: what Android does, what iOS does instead, and why.
   `CircularProgressIndicator` is the system `ProgressView`, white, 20 points.
 - **Buttons.** A disabled `FlatButton` draws grey and still takes taps, on both platforms:
   `FlatButton.kt` never passes `enabled` to its Material `Button`. Compose's `CircleShape` and a
-  50 dp corner on a short control are capsules. The PIN keyboard has no biometric key on either
-  platform; the lock screen shows biometrics on its own.
+  50 dp corner on a short control are capsules. The login's PIN pad has the biometric key in the
+  keypad's empty slot on both platforms, whenever biometrics are offered; the other PIN pads have
+  none (see Login screen).
 - **Avatars.** A generated avatar's initials follow `AvatarImage.kt` code unit for code unit:
   Kotlin's `trim` and `Char.isLetter`, and Android's `\s`, which
   ICU reads as Unicode's White_Space, so a no-break or an ideographic space separates words: a
@@ -5180,7 +5181,19 @@ Each entry: what Android does, what iOS does instead, and why.
   (`forgetTypedPin`, as `LoginView` disappears) opens no session, and the pad's message and
   biometric prompt go with it. A pad that stays on screen while the app leaves is not gone: the
   session its check then opens is the app lock's to close (see the park below). One biometric
-  prompt is up at a time, the one asked for last. The inline error is `PinEntryBody`'s
+  prompt is up at a time, the one asked for last.
+  The pad's biometric key is `PinBiometryKey`: Android draws its fingerprint for every sensor,
+  iOS the Face ID or Touch ID icon under the sensor's name. A tap on it keeps the pad under the
+  prompt, where Android turns to its fingerprint screen, and lets typed digits go. Only the system
+  knows why it refused, so the second try after a passing refusal (`.unavailable(mayPass:)`:
+  anything but a lockout, no enrolled biometric, no passcode or no permission) waits for the app
+  to be active and `biometricSecondTryDelay` more, where Android waits for the keyguard. A pad
+  that was left has that try again when the app is back; iOS raises no prompt of its own at a
+  return otherwise. A refused tap says `face_id_failed_use_pin` or `biometric_failed_use_pin`,
+  where Android says to unlock the phone first: no iOS app is on screen while the phone is
+  locked. For the same reason the pad of a call has no locked state. A release build logs the
+  refusal by the system error's type alone, a debug build adds its code. The inline error is
+  `PinEntryBody`'s
   status line, in the palette's `errorText`, as on every PIN screen.
   The biometric layout shows Android's fingerprint drawable and text on every device, a Face ID
   one included, as Android shows them for every sensor; the system prompt names the sensor. The

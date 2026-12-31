@@ -138,6 +138,7 @@ struct AppConstantsTests {
     #expect(AppConstants.Retry.initialDelay == ms(1_000))
     #expect(AppConstants.Retry.maxDelay == ms(10_000))
     #expect(AppConstants.UI.countdownInterval == ms(1_000))
+    #expect(AppConstants.UI.biometricSecondTryDelay == ms(1_500))
     #expect(AppConstants.Logging.performanceThreshold == ms(1_000))
   }
 }

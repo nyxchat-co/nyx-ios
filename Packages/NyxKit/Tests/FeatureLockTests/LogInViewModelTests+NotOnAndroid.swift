@@ -417,6 +417,8 @@ extension LogInViewModelTests {
     // Then - one navigation, and the event is consumed
     #expect(navigations == 1)
     #expect(!viewModel.state.loginSuccess)
+    // The pad goes as the screen navigates
+    viewModel.forgetTypedPin()
 
     // Given - the same view model with a success the screen never consumed
     viewModel.requestBiometricAuthentication()
@@ -537,7 +539,9 @@ extension LogInViewModelTests {
 
   /// The view model as Android's test builds it, started as Android's `init` starts it.
   func makeViewModel(
-    usesFaceID: Bool = false, onUnlocked: @escaping @MainActor () -> Void = {}
+    usesFaceID: Bool = false,
+    untilAppIsActive: @escaping @MainActor () async -> Void = {},
+    onUnlocked: @escaping @MainActor () -> Void = {}
   ) -> LogInViewModel {
     let viewModel = LogInViewModel(
       getLockScreenProfileUseCase: getLockScreenProfileUseCase,
@@ -552,6 +556,7 @@ extension LogInViewModelTests {
       globalErrorHandler: errorHandler,
       clock: clock,
       usesFaceID: { usesFaceID },
+      untilAppIsActive: untilAppIsActive,
       onUnlocked: onUnlocked
     )
     viewModel.start()

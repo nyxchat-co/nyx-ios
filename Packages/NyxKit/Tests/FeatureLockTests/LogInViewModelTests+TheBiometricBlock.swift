@@ -215,7 +215,7 @@ extension LogInViewModelTests {
   @Test("should not log in, and show the PIN pad, when the prompt could not be prepared")
   func promptUnavailable() async {
     // Given - the Keychain or the prompt failed, or the block is gone
-    vault.stub { $0.prepareUnlock = { .unavailable } }
+    vault.stub { $0.prepareUnlock = { .unavailable(mayPass: false) } }
     session.manager.setSetupCompletedState(true)
     getLockScreenProfileUseCase.stub(.success(profile(biometricsEnabled: true)))
     let viewModel = makeViewModel()
