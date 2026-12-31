@@ -359,6 +359,19 @@ struct GroupRepositoryImplMembersTests {
     #expect(try await insertedMemberDids() == [Self.carolGroupDID])
   }
 
+  @Test("should skip a roster entry naming the DID a contact moved away from")
+  func skipsAContactsFormerDid() async throws {
+    // Given the roster names a DID a DIRECT chat of ours was on before its contact moved
+    try await givenAuthorisedRosterNamingNewcomers()
+    try await givenContactMovedAway(from: Self.inviterPairwiseDID)
+
+    // When
+    try await rosterFromBobNaming(Self.inviterPairwiseDID, Self.carolGroupDID)
+
+    // Then
+    #expect(try await insertedMemberDids() == [Self.carolGroupDID])
+  }
+
   @Test("should skip a roster entry naming our own pairwise DID")
   func skipsOurOwnPairwiseDid() async throws {
     // Given the roster names the pairwise DID we use in a DIRECT chat

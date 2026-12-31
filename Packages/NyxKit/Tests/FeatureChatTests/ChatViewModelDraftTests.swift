@@ -75,6 +75,19 @@ struct ChatViewModelDraftTests {
       draftWrites.last == .setConversationDraft(conversationId: id, text: nil, replyToId: nil))
   }
 
+  @Test("a message sent before its text was written leaves no draft")
+  func sendingBeforeThePauseLeavesNoDraft() async {
+    let vm = await chat()
+
+    vm.updateMessageInput("ok")
+    #expect(await clock.waitForSleepers(1))
+    vm.sendMessage()
+    clock.advance(by: ChatViewModel.draftDebounce)
+    await idle(vm)
+
+    #expect(draftWrites.isEmpty)
+  }
+
   @Test("a reply is kept with the draft by its local id, and cancelling it removes it")
   func replyIsKeptAndCancelled() async {
     let vm = await chat()

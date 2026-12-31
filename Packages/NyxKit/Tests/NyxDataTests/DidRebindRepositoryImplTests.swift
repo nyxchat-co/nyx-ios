@@ -130,12 +130,46 @@ struct DidRebindRepositoryImplTests {
     message.put("from", Self.oldDid)
     message.put("to", JSONArray([to]))
     message.put(InboundChannel.fieldChannel, InboundChannel.ratchet)
+    message.put(InboundChannel.fieldCreatedTime, Int64(1_700_000_000))
     var body = JSONObject()
     body.put("did", Self.newDid)
     if let rk { body["rk"] = rk }
     if let devices { body.put("devices", Base64Url.encode(devices)) }
     message["body"] = .object(body)
     return message.serialized() ?? ""
+  }
+
+  @Test("the contact's participant keeps the DID it moved away from and the time of its move")
+  func keepsTheFormerDid() async throws {
+    try await givenDirectChat()
+
+    try await repository.applyDidRebind(
+      messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+
+    let record = try #require(
+      try await storage.conversations.getConversationById(Self.conversationId))
+    let contact = try #require(
+      ConversationMapper.toDomainModel(record).participants.first { !$0.isCurrentUser })
+    #expect(contact.userId == Self.newDid)
+    #expect(contact.formerDid == Self.oldDid)
+    #expect(contact.formerUntil == 1_700_000_000_000)
+  }
+
+  @Test("a contact cannot move to a DID another contact moved away from")
+  func refusesAFormerDidOfAnotherChat() async throws {
+    try await givenDirectChat()
+    var other = participant("did:peer:2.EzBranko", "Branko", isCurrentUser: false)
+    other.formerDid = Self.newDid
+    try await storage.insert(
+      conversationRecord(
+        id: "direct-2",
+        participants: [participant("did:peer:2.EzOurOther", "", isCurrentUser: true), other]))
+
+    try await repository.applyDidRebind(
+      messageJson: rebind(rk: .object(testInviterBundle.encoded())))
+
+    #expect(rebindCalls().isEmpty)
+    #expect(try await peerDid() == Self.oldDid)
   }
 
   private func rebindCalls() -> [FakeNaviaRepository.Call] {

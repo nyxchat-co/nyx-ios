@@ -249,8 +249,20 @@ extension WhistleRepositoryImplTests {
       messageJson: WhistleRepositoryImplFixture.rebindJson())
     try await expectRebindRefused(row)
 
-    // A member of a group whose participants do not list it yet
+    // The DID a contact moved away from
     try await storage.conversations.deleteConversationById("direct-1")
+    var moved = participant("did:peer:2.Ez6LSmoved", "Ana", isCurrentUser: false)
+    moved.formerDid = WhistleRepositoryImplFixture.newThreadDid
+    try await storage.conversations.insertConversation(
+      conversationRecord(
+        id: "direct-2",
+        participants: [participant("did:peer:2.Ez6LSmine", "", isCurrentUser: true), moved]))
+    _ = try await repository.handleWhistleRebind(
+      messageJson: WhistleRepositoryImplFixture.rebindJson())
+    try await expectRebindRefused(row)
+
+    // A member of a group whose participants do not list it yet
+    try await storage.conversations.deleteConversationById("direct-2")
     _ = try await storage.groupMembers.insertMember(
       GroupMemberRecord(
         groupId: "group-1", groupDid: WhistleRepositoryImplFixture.newThreadDid, displayName: "Ana",
