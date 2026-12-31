@@ -27,21 +27,18 @@ public struct SubscriptionScreen: View {
   public var body: some View {
     let state = viewModel.state
     let arrow: (() -> Void)? = viewModel.reason == .setup ? nil : { leave() }
+    let isLinked = state.status?.isLinked == true
+    // Said in place of the reason: that names a subscription, which this person has
+    let usedUp =
+      viewModel.reason == .change
+      ? nil : state.status.flatMap { SubscriptionCopy.monthUsedUp($0, locale: locale) }
     ZStack {
       BackupScaffold(title: L10n.string(.paywallTitle), onBack: arrow) {
         if viewModel.showsStoreUnavailableCard { storeUnavailableCard }
-        Text(SubscriptionCopy.reason(state.status?.isLinked == true ? .linked : viewModel.reason))
+        Text(usedUp ?? SubscriptionCopy.reason(isLinked ? .linked : viewModel.reason))
           .settingsTextStyle(NyxTypography.bodyLarge)
           .foregroundStyle(theme.colorScheme.onBackground)
-        if let status = state.status,
-          let usedUp = SubscriptionCopy.monthUsedUp(status, locale: locale)
-        {
-          note(usedUp, NyxTypography.bodyMedium, alpha: 1)
-        }
-        // It says both use Nyx for free, which a used up month does not
-        if viewModel.reason == .contact, state.status?.isLinked != true,
-          state.status?.monthUsedUpUntil == nil
-        {
+        if viewModel.reason == .contact, !isLinked, usedUp == nil {
           note(L10n.string(.paywallReasonContactNote), NyxTypography.bodyMedium, alpha: 1)
         }
         if let notice = state.notice, !viewModel.showsStoreUnavailableCard {
@@ -50,10 +47,8 @@ public struct SubscriptionScreen: View {
         if !state.isLoaded || state.waitsForKeys {
           note(L10n.string(.paywallPreparing), NyxTypography.bodyMedium)
         }
-        if state.status?.isLinked != true {
-          if SubscriptionCompare.isShown(
-            reason: viewModel.reason, isLinked: state.status?.isLinked == true)
-          {
+        if !isLinked {
+          if SubscriptionCompare.isShown(reason: viewModel.reason, isLinked: isLinked) {
             SubscriptionCompare()
           }
           if !state.offers.isEmpty { offers(state) }
