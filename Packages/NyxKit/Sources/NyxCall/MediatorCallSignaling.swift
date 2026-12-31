@@ -165,9 +165,14 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
       case .end where routes.cancels(signal.callId, device: peer.peerDid): .cancel
       default: nil
       }
+    // The callee's Decline of a locked ring reaches the socket the offer went out on, which only
+    // the main socket waits on
+    let socket = await markSocket(of: peer.ourDid)
+    let asksDismiss = signal.kind == .offer && socket == .main
     guard
       let members = CallRelay.members(
-        kind: signal.kind, next: peer.peerDid, token: token, jwe: jwe, wake: wake)
+        kind: signal.kind, next: peer.peerDid, token: token, jwe: jwe, wake: wake,
+        dismiss: asksDismiss)
     else { return .failed(.mediaFailed, mayBeQueued: false) }
 
     // The answer and the ice of the callee come back to us as call relays, which the mediator takes
@@ -175,7 +180,6 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     // hold it before the enforce word arrives; one already held costs nothing. Only where payments
     // are enforced does a mark that cannot be put on hold the ring back. The marks go on the socket
     // that carries the ring: no lookup knows the DID of a linked device, ours or the peer's.
-    let socket = await markSocket(of: peer.ourDid)
     if signal.kind == .offer, let funding {
       switch await funding.fundIfMissing([PayMark(did: peer.ourDid, kind: .in)], on: socket) {
       case .funded: break
@@ -193,6 +197,10 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     while true {
       attempts += 1
       let connection = client.connection
+      // Before the write: the answer may come before the ACK is read
+      if asksDismiss, let connection {
+        routes.offerRelayed(relayID, callId: signal.callId, connection: connection.id)
+      }
       let result: ControlResult
       do {
         result = try await send(
@@ -245,6 +253,13 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
         return .failed(.unavailable, mayBeQueued: unknown)
       }
     }
+  }
+
+  /// The call whose offer the mediator says was dismissed: `requestID` is the id of its relay,
+  /// `connectionID` the connection the frame came on. Once, and only on the connection the offer
+  /// went out on.
+  public func ringDismissed(connectionID: Int, requestID: String) -> String? {
+    routes.dismissedOffer(requestID, connection: connectionID)
   }
 
   /// Waits until a signal that went out on `used`, or found no connection, may go again: for the

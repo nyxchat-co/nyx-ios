@@ -45,13 +45,40 @@ final class CallRoutes: Sendable {
   private struct State {
     var routes: [String: Route] = [:]
     var order: [String] = []
+    /// The offer relays that asked for a dismiss, oldest first.
+    var offers: [(relayID: String, callId: String, connection: Int)] = []
   }
 
   private static let capacity = 128
+  private static let offerCapacity = 32
 
   private let state = OSAllocatedUnfairLock(initialState: State())
 
   func route(_ callId: String) -> Route? { state.withLock { $0.routes[callId] } }
+
+  /// The offer of `callId` goes out as the relay `relayID` on the connection `connection`, asking
+  /// for a dismiss.
+  func offerRelayed(_ relayID: String, callId: String, connection: Int) {
+    state.withLock { state in
+      // Sent again, the relay counts on the connection it went out on last
+      state.offers.removeAll { $0.relayID.utf8.elementsEqual(relayID.utf8) }
+      state.offers.append((relayID, callId, connection))
+      if state.offers.count > Self.offerCapacity { state.offers.removeFirst() }
+    }
+  }
+
+  /// The call whose offer relay `relayID` was dismissed, once, and only on the connection it went
+  /// out on.
+  func dismissedOffer(_ relayID: String, connection: Int) -> String? {
+    state.withLock { state in
+      guard
+        let index = state.offers.firstIndex(where: {
+          $0.connection == connection && $0.relayID.utf8.elementsEqual(relayID.utf8)
+        })
+      else { return nil }
+      return state.offers.remove(at: index).callId
+    }
+  }
 
   func setOutgoing(_ callId: String, devices: [String]) {
     set(callId, .outgoing(devices: devices, answered: nil))

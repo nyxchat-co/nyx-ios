@@ -24,6 +24,12 @@ struct AccountLevelWiringTests {
     try await container.authenticationStateManager.onLoginSuccess()
   }
 
+  /// The database is the test host's one file: a device left paired in it, with what was queued
+  /// for it, would be there for every later test and run.
+  private func unpair() async throws {
+    try await container.session().deviceStore.deleteAllOwnDevices()
+  }
+
   private func pair(main: Bool) async throws {
     try await container.session().deviceStore.putOwnDevice(
       OwnDeviceRecord(
@@ -34,6 +40,7 @@ struct AccountLevelWiringTests {
   func linkedLowersNothing() async throws {
     try await openSession()
     defer { container.keyGate.close() }
+    try await unpair()
     _ = container.mediatorRouteRepository.chooseInitialLevel(.tor)
     try #require(container.mediatorRouteRepository.privacyLevel == .tor)
     // An account of one device, which goes where the person says
@@ -45,12 +52,14 @@ struct AccountLevelWiringTests {
 
     #expect(try await container.setPrivacyLevel.isBelowMain(.standard))
     #expect(await container.setPrivacyLevel(.standard) == .belowMain)
+    try await unpair()
   }
 
   @Test("a session that starts tells the linked devices a level they were not told")
   func openTells() async throws {
     try await openSession()
     defer { container.keyGate.close() }
+    try await unpair()
     try await pair(main: false)
 
     container.followAccountLevel()
@@ -62,5 +71,6 @@ struct AccountLevelWiringTests {
       try await Task.sleep(for: .milliseconds(10))
     }
     #expect(queued == ["settings"])
+    try await unpair()
   }
 }

@@ -280,6 +280,30 @@ struct WakePayloadTests {
     #expect(WakePayload.cancel(of: plaintext) == nil)
   }
 
+  @Test("should make a dismiss token of a ring's id and secret, and of nothing else")
+  func dismissToken() {
+    let id: [UInt8] = (0xa0...0xa7).map(UInt8.init)
+    let secret: [UInt8] = (0xb0...0xb7).map(UInt8.init)
+    let zeros = [UInt8](repeating: 0, count: 8)
+    func plaintext(_ format: UInt8, _ kinds: UInt8, _ secret: [UInt8]) -> Data {
+      Data([format, kinds] + id + secret)
+    }
+
+    #expect(
+      WakePayload.dismissToken(of: plaintext(1, 0x04, secret)) == DismissToken(id + secret))
+    let none: [(String, Data)] = [
+      ("a secret of zeros", plaintext(1, 0x04, zeros)),
+      ("a cancel", plaintext(1, 0x10, secret)),
+      ("a message wake", plaintext(1, 0x01, secret)),
+      ("a ring with another bit", plaintext(1, 0x05, secret)),
+      ("another format", plaintext(2, 0x04, secret)),
+      ("a short plaintext", Data([1, 0x04] + id)),
+    ]
+    for (name, plaintext) in none {
+      #expect(WakePayload.dismissToken(of: plaintext) == nil, "\(name)")
+    }
+  }
+
   @Test("should refuse a cancel that names a bit it does not know")
   func cancelWithUnknownBit() {
     let ids = [UInt8](repeating: 0, count: 16)
