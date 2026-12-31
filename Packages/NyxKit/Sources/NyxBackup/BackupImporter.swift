@@ -307,15 +307,12 @@ final class BackupImporter: Sendable {
     _ id: String, _ records: [RowCodec.Decoded], _ session: BackupSession,
     _ inserter: inout RowInserter
   ) throws -> Bool {
-    let ourselves = try session.rows(
-      """
-      SELECT json_extract(p.value, '$.userId') AS did, json_extract(p.value, '$.joinedAt') AS joined \
-      FROM conversations c, json_each(c.participants) p WHERE c.id = \(quoted(id)) \
-      AND c.type = 'GROUP' AND json_extract(p.value, '$.isCurrentUser')
-      """)
-    let joinedBefore = ourselves.compactMap { row -> Int64? in
-      if case .integer(let at)? = row["joined"] { at } else { nil }
-    }.max()
+    let known = try session.rows(
+      "SELECT participants FROM conversations WHERE id = \(quoted(id)) AND type = 'GROUP'")
+    let ourselves =
+      known.first.flatMap { stored($0["participants"]) }
+      .map(ConversationMapper.deserializeParticipants)?.filter(\.isCurrentUser) ?? []
+    let joinedBefore = ourselves.map(\.joinedAt).max()
     let chat = records.first { $0.table == "conversations" }?.rows.first
     guard let members = records.first(where: { $0.table == "group_members" }),
       let ours = members.rows.first(where: {
@@ -336,7 +333,7 @@ final class BackupImporter: Sendable {
     try session.execute(
       "UPDATE conversations SET status = 'ACTIVE', participants = ? WHERE id = ?",
       [participants, .text(id)])
-    for old in ourselves.compactMap({ stored($0["did"]) }) where old != ourDid {
+    for old in ourselves.map(\.userId) where old != ourDid {
       try session.execute(
         """
         INSERT OR IGNORE INTO ended_group_memberships (our_group_did, group_id, reason, ended_at) \
