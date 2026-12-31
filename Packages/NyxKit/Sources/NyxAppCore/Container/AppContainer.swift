@@ -39,12 +39,15 @@ public final class AppContainer: Sendable {
   /// The players of the app: the player factory's, and the app lock's to release. Made with the
   /// container, on the main actor, where they live.
   let attachmentPlayers: AttachmentPlayers
+  /// What the login's PIN pad and the call's share, for the life of the process.
+  @MainActor let loginPads: LoginPads
 
   @MainActor
   public init(platform: AppPlatform) {
     self.platform = platform
     self.remoteNotificationRegistration = platform.remoteNotificationRegistration()
     self.attachmentPlayers = AttachmentPlayers()
+    self.loginPads = LoginPads()
   }
 
   /// The instance under the calling member's name.

@@ -9,6 +9,9 @@ public enum FeatureConstants {
 
   /// The tick of a countdown on screen, such as a PIN lockout's: `AppConstants.UI.countdownInterval`.
   public static let countdownInterval = AppConstants.UI.countdownInterval
+  /// The wait before the login's one more biometric prompt:
+  /// `AppConstants.UI.biometricSecondTryDelay`.
+  public static let biometricSecondTryDelay = AppConstants.UI.biometricSecondTryDelay
 
   /// The longest the app lock's deadline timer waits before it reads the clock again:
   /// `AppConstants.Security.appLockDeadlineRecheck`.

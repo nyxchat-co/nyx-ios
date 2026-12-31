@@ -237,7 +237,7 @@ struct BiometricVaultImplTests {
       return
     }
 
-    prompt.answer(.unavailable)
+    prompt.answer(.unavailable(LAError(.biometryLockout)))
     guard case .unavailable = await biometrics.prepareUnlock(reason: "r", cancelTitle: "c") else {
       Issue.record("expected unavailable")
       return
@@ -248,6 +248,73 @@ struct BiometricVaultImplTests {
       Issue.record("expected ready")
       return
     }
+  }
+
+  @Test(
+    "a refusal may pass unless only the person can lift it",
+    arguments: [
+      (LAError.Code.notInteractive, true), (.invalidContext, true),
+      (.biometryLockout, false), (.biometryNotAvailable, false),
+      (.biometryNotEnrolled, false), (.passcodeNotSet, false),
+    ])
+  func refusalsThatPass(code: LAError.Code, mayPass: Bool) async throws {
+    try await setUpVault()
+    try await biometrics.enrol()
+    prompt.answer(.unavailable(LAError(code)))
+
+    guard
+      case .unavailable(let passes) = await biometrics.prepareUnlock(reason: "r", cancelTitle: "c")
+    else {
+      Issue.record("expected unavailable")
+      return
+    }
+    #expect(passes == mayPass)
+  }
+
+  @Test(
+    "a release build logs a refusal by the type of the system's error alone",
+    arguments: [false, true])
+  func refusalLine(isDebug: Bool) async throws {
+    try await setUpVault()
+    try await biometrics.enrol()
+    prompt.answer(.unavailable(LAError(.biometryLockout)))
+    let lines = RecordingLogSink()
+    let vault = BiometricVaultImpl(
+      keyVault: fixture.vault, keyGate: fixture.keyGate, store: store, prompting: prompt,
+      log: NyxLog(.keys, sink: lines, debugLevelsEnabled: isDebug))
+
+    _ = await vault.prepareUnlock(reason: "r", cancelTitle: "c")
+
+    let code = "Biometric prompt refused with code \(LAError.Code.biometryLockout.rawValue)"
+    #expect(
+      lines.messages
+        == ["Biometric unlock could not be prepared: LAError"] + (isDebug ? [code] : []))
+  }
+
+  @Test("a caller that has given up raises no prompt and takes down none")
+  func givenUpCaller() async throws {
+    try await setUpVault()
+    try await biometrics.enrol()
+    prompt.stayUp()
+    let biometrics = biometrics
+    let prompt = prompt
+    #expect(await !biometrics.isPrompting())
+    let first = Task { await biometrics.prepareUnlock(reason: "r", cancelTitle: "c") }
+    #expect(await waitUntil { prompt.calls.count == 1 })
+
+    let given = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await biometrics.prepareUnlock(reason: "r", cancelTitle: "c")
+    }
+    guard case .cancelled = await given.value else {
+      Issue.record("expected cancelled")
+      return
+    }
+
+    #expect(prompt.calls.count == 1)
+    #expect(prompt.up == 1)
+    first.cancel()
+    _ = await first.value
   }
 
   // MARK: - Unlocking
@@ -443,7 +510,7 @@ struct BiometricVaultImplTests {
 }
 
 /// A prompt that answers what the test says, and records what it was asked.
-private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
+final class StubPrompt: BiometricPrompting, @unchecked Sendable {
   struct Call: Equatable, Sendable {
     let reason: String
     let cancelTitle: String
@@ -451,15 +518,18 @@ private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
 
   private let lock = NSLock()
   // Guarded by `lock`.
-  private var next = BiometricPromptResult.unavailable
+  private var next = BiometricPromptResult.unavailable(LAError(.notInteractive))
   private var recorded: [Call] = []
   private var staysUp = false
   private var upNow = 0
   private var upAtMost = 0
+  private var takenDownCount = 0
 
   var calls: [Call] { lock.withLock { recorded } }
   var up: Int { lock.withLock { upNow } }
   var mostUp: Int { lock.withLock { upAtMost } }
+  /// The prompts that were taken down while up.
+  var takenDown: Int { lock.withLock { takenDownCount } }
 
   /// Every prompt from now on stays up until its task is cancelled, as the system's does until
   /// the person answers.
@@ -479,7 +549,11 @@ private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
     defer { lock.withLock { upNow -= 1 } }
     if stays {
       // The test's own end of a prompt that nobody takes down
-      try? await Task.sleep(for: .seconds(20))
+      do {
+        try await Task.sleep(for: .seconds(20))
+      } catch {
+        lock.withLock { takenDownCount += 1 }
+      }
     }
     return lock.withLock { next }
   }

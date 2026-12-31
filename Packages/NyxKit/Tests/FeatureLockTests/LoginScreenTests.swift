@@ -1,4 +1,3 @@
-import NyxDesignSystem
 import NyxDomain
 import NyxL10n
 import NyxTestSupport
@@ -7,6 +6,7 @@ import Testing
 import ViewInspector
 
 @testable import FeatureLock
+@testable import NyxDesignSystem
 
 /// The login screen read through its view tree, which `LockoutLadderUITests`, `AppLockUITests` and
 /// the login steps of the other UI tests read on the simulator: the instruction, the inline message
@@ -29,6 +29,7 @@ struct LoginScreenTests {
   private let clearExpiredLockout = StubNoParamsUseCase<Void>(())
   private let clock = TestClock()
   private let loggedIn = Recorder<Void>()
+  private let vault = FakeBiometricVault()
   private let viewModel: LogInViewModel
 
   init() {
@@ -45,9 +46,10 @@ struct LoginScreenTests {
       setBiometricsEnabledUseCase: StubUseCase<
         SetBiometricsEnabledUseCase.Params, SetBiometricsEnabledUseCase.Result
       >(.success),
-      biometricVault: FakeBiometricVault(), authStateManager: session.manager,
+      biometricVault: vault, authStateManager: session.manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: FakeRestoreRecovery()),
-      repairSetupFlag: StubNoParamsUseCase<Void>(()), globalErrorHandler: nil, clock: clock)
+      repairSetupFlag: StubNoParamsUseCase<Void>(()), pads: LoginPads(), isOverCall: false,
+      globalErrorHandler: nil, clock: clock, untilAppIsActive: {}, isAppActive: { true })
   }
 
   @Test("a PIN still being checked as the screen goes opens nothing")
@@ -257,6 +259,55 @@ struct LoginScreenTests {
     #expect(viewModel.state.isLockedOut)
     #expect(throws: (any Error).self) { try view.inspect().find(LoginFingerprint.self) }
     _ = try view.inspect().find(text: L10n.string(.loginLockoutMessage, "59 seconds"))
+  }
+
+  @Test("should put a key for the sensor on the PIN pad, which opens the prompt again")
+  func biometricKeyOnThePad() async throws {
+    getLockScreenProfile.stub(.success(LockScreenProfile(biometricsEnabled: true)))
+    vault.stub { $0.prepareUnlock = { .unavailable(mayPass: false) } }
+    let view = screen()
+    try await appear(view)
+    await settle()
+    let prompts = vault.calls.count
+
+    let key = try view.inspect().find(PinBiometryKeyView.self)
+    #expect(try view.inspect().find(LoginPinEntry.self).actualView().biometry != nil)
+    try key.find(ViewType.Button.self).tap()
+    await settle()
+
+    #expect(vault.calls.count == prompts + 1)
+    #expect(viewModel.state.showError)
+  }
+
+  @Test("should leave the pad's empty slot empty when biometrics are off")
+  func noBiometricKeyWithBiometricsOff() async throws {
+    let view = screen()
+    try await appear(view)
+
+    #expect(throws: (any Error).self) { try view.inspect().find(PinBiometryKeyView.self) }
+  }
+
+  @Test("should tell the view model that the app went to the background, and not that it paused")
+  func backgroundIsLeaving() async throws {
+    getLockScreenProfile.stub(.success(LockScreenProfile(biometricsEnabled: true)))
+    vault.stub { $0.prepareUnlock = { .unavailable(mayPass: true) } }
+    let view = screen()
+    try await appear(view)
+    await settle()
+    let prompts = vault.calls.count
+
+    try view.inspect().find(LoginContent.self).callOnChange(
+      oldValue: ScenePhase.active, newValue: ScenePhase.inactive)
+    await settle()
+    #expect(vault.calls.count == prompts)
+
+    // Back again: the pad lost the front as the app was left, and takes it on the way back
+    try view.inspect().find(LoginContent.self).callOnChange(
+      oldValue: ScenePhase.inactive, newValue: ScenePhase.background)
+    try view.inspect().find(LoginContent.self).callOnChange(
+      oldValue: ScenePhase.background, newValue: ScenePhase.active)
+    await settle()
+    #expect(vault.calls.count > prompts)
   }
 
   @Test("should count the time down and bring the PIN pad back when the lockout runs out")
