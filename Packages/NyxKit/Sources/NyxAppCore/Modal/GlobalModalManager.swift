@@ -692,7 +692,8 @@ public final class GlobalModalManager: BaseViewModel {
     launchWithErrorHandling { [weak self] in
       guard let self else { return }
       if let relay = await useCases.relay(), await relay.isLinked() {
-        let answer = await relay.acceptGroup(id: inviteId)
+        let answer: CodeRelayAnswer =
+          if let invite { await relay.acceptGroup(invite) } else { .refused }
         if answer == .taken {
           markHandled(invite)
           hideGroupInviteModal()

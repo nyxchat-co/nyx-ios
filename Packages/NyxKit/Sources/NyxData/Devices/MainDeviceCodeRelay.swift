@@ -51,11 +51,15 @@ public struct MainDeviceCodeRelay: CodeRelay {
         Ask.createGroup, args: JSONObject(["name": .string(name)]), timeout: RootRequests.timeout))
   }
 
-  public func acceptGroup(id: String) async -> CodeRelayAnswer {
-    answer(
-      await requests.ask(
-        Ask.acceptGroup, args: JSONObject(["group_id": .string(id)]),
-        timeout: RootRequests.timeout))
+  public func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer {
+    // Our row of the invite means nothing to the main device, whose own is another: `group` and
+    // `inviter` name it. `group_id` still carries the row, as 1.0 sends it
+    let args = JSONObject([
+      "group_id": .string(invite.id), "group": .string(invite.groupId),
+      "inviter": .string(invite.inviterGroupDid),
+    ])
+    return answer(
+      await requests.ask(Ask.acceptGroup, args: args, timeout: RootRequests.timeout))
   }
 
   public func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer {

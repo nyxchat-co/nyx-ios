@@ -713,5 +713,5 @@ private struct MainKeepsEverything: CodeRelay {
   func take(words: String) async -> CodeRelayAnswer { .mainOnly }
   func showCode() async -> CodeRelayShown { .mainOnly }
   func createGroup(name: String) async -> CodeRelayAnswer { .mainOnly }
-  func acceptGroup(id: String) async -> CodeRelayAnswer { .mainOnly }
+  func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer { .mainOnly }
 }

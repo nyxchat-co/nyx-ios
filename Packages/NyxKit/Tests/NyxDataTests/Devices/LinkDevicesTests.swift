@@ -384,6 +384,26 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 3)
   }
 
+  @Test("the main device reads what an accept-group ask names, and a 1.0 ask with a row alone")
+  func mainReadsTheNamedInvite() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+
+    await requests.take(
+      from: device,
+      Ask(
+        id: "a1", op: Ask.acceptGroup,
+        args: JSONObject([
+          "group_id": .string("row"), "group": .string("g1"), "inviter": .string("did:inviter"),
+        ])))
+    await requests.take(
+      from: device,
+      Ask(id: "a2", op: Ask.acceptGroup, args: JSONObject(["group_id": .string("row")])))
+
+    #expect(ops.ran == ["acceptGroup row g1 did:inviter", "acceptGroup row - -"])
+  }
+
   @Test("the main device answers an ask from a linked device with its own use case")
   func mainAnswersAsk() async throws {
     let device = OwnDeviceRecord(
@@ -546,9 +566,9 @@ private final class FakeRootOps: RootOps {
     record("createGroup")
     return "group-of-\(members.count)"
   }
-  func acceptGroup(_ groupId: String) async -> Bool {
-    record("acceptGroup")
-    return false
+  func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool {
+    record("acceptGroup \(inviteId) \(groupId ?? "-") \(inviterGroupDid ?? "-")")
+    return true
   }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
     record("inviteToGroup")

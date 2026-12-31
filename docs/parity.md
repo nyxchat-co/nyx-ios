@@ -6739,6 +6739,11 @@ stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
 invites to it that wait on the linked device (`BackupImporter.fileContacts`). nyx-android makes
 the same changes.
 
+The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
+and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
+it. The main device accepts its own row of that invite, answers done when it holds none and is in
+the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
+
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:

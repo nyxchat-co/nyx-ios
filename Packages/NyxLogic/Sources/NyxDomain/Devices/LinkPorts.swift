@@ -159,8 +159,9 @@ public protocol RootOps: Sendable {
   /// false when one of the invites did not go.
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool
 
-  /// Accepts the invite of the group `groupId`.
-  func acceptGroup(_ groupId: String) async -> Bool
+  /// Accepts the invite a linked device asked for: the one to `groupId` from `inviterGroupDid`,
+  /// or, from a 1.0 device that names neither, the one of the row `inviteId`.
+  func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool
 
   /// The QR text of a LAN transfer of the history, in link mode, or nil when this device cannot
   /// listen or is serving one already.
@@ -225,8 +226,8 @@ public protocol CodeRelay: Sendable {
   /// Asks the main device to make a group called `name`.
   func createGroup(name: String) async -> CodeRelayAnswer
 
-  /// Asks the main device to accept the invite of the group `id`.
-  func acceptGroup(id: String) async -> CodeRelayAnswer
+  /// Asks the main device to accept `invite`, which it holds in a row of its own.
+  func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer
 
   /// Asks the main device to invite the contact `pairwiseDid` into the group `id`.
   func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer
@@ -237,7 +238,7 @@ extension CodeRelay {
   public func showCode() async -> CodeRelayShown { .failed }
   public func scan(text: String) async -> CodeRelayAnswer { .refused }
   public func createGroup(name: String) async -> CodeRelayAnswer { .refused }
-  public func acceptGroup(id: String) async -> CodeRelayAnswer { .refused }
+  public func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer { .refused }
   public func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer { .refused }
 }
 

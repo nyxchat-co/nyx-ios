@@ -181,7 +181,14 @@ struct LinkHistoryTests {
     #expect(await relay.showCode() == .code("qr-text"))
     #expect(await relay.scan(text: "{qr}") == .taken)
     #expect(await relay.createGroup(name: "Team") == .taken)
-    #expect(await relay.acceptGroup(id: "g1") == .taken)
+    let invite = IncomingGroupInvite(
+      groupId: "g1", inviterGroupDid: "did:inviter", inviterPairwiseDid: "did:ana",
+      inviterName: "Ana", nonce: "n", receivedAt: 1, id: "row-here", groupName: "Team")
+    #expect(await relay.acceptGroup(invite) == .taken)
+    // The invite is named by what both devices hold; `group_id` stays the row, as 1.0 sends it
+    #expect(asker.lastArgs?.optString("group_id") == "row-here")
+    #expect(asker.lastArgs?.optString("group") == "g1")
+    #expect(asker.lastArgs?.optString("inviter") == "did:inviter")
     #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .taken)
 
     #expect(asked() == [Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup])
@@ -199,7 +206,10 @@ struct LinkHistoryTests {
     #expect(await relay.showCode() == .mainOnly)
     #expect(await relay.take(words: "a b c") == .mainOnly)
     #expect(await relay.createGroup(name: "Team") == .mainOnly)
-    #expect(await relay.acceptGroup(id: "g1") == .mainOnly)
+    let invite = IncomingGroupInvite(
+      groupId: "g1", inviterGroupDid: "did:inviter", inviterPairwiseDid: "did:ana",
+      inviterName: "Ana", nonce: "n", receivedAt: 1, id: "row-here", groupName: "Team")
+    #expect(await relay.acceptGroup(invite) == .mainOnly)
     #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .mainOnly)
 
     asker.reply = .failed("stale")

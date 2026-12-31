@@ -231,7 +231,11 @@ public actor RootRequests {
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject())
     case Ask.acceptGroup:
-      guard let groupId = ask.args.optNonEmptyString("group_id"), await ops.acceptGroup(groupId)
+      // `group_id` is the asker's row of the invite, the only thing a 1.0 device sends
+      guard let inviteId = ask.args.optNonEmptyString("group_id"),
+        await ops.acceptGroup(
+          inviteId: inviteId, groupId: ask.args.optNonEmptyString("group"),
+          inviterGroupDid: ask.args.optNonEmptyString("inviter"))
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject())
     case Ask.history:
