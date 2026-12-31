@@ -317,7 +317,7 @@ public actor JoinAccountUseCase: JoinFlow {
         continue
       }
       do {
-        try await ratchet().startOutbound(
+        try await ratchet().startFromSpare(
           ourDid: ours, peerDid: spare.peer, bundle: spare.spare.bundle(ik: spare.ik))
       } catch {
         log.warning("A spare could not start a session: \(errorTypeName(error))")

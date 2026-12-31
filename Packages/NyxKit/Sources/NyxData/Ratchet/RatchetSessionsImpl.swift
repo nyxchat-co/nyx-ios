@@ -159,6 +159,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         if Task.isCancelled { return }
         let pair = RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid)
         if !(await isolated.isIsolated(pair.ourDid)) { continue }
+        // What it owes waits for the mailbox's own link, or for the person writing there
+        if next.fromSpare { continue }
         do {
           // The session of a mailbox of its own is something of that mailbox: it writes no other.
           // No timer writes it either: a resend put off waits for its next link-up

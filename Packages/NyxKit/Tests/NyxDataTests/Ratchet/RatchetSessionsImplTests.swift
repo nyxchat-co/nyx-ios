@@ -127,6 +127,35 @@ struct RatchetSessionsImplTests {
     #expect(reaches.withLock { $0.map { $0?.mailbox } } == [bob.did])
   }
 
+  @Test(
+    "a session from a spare handed over on the link pair writes its mailbox nothing until its link")
+  func spareSessionWaitsForTheLink() async throws {
+    let (alice, bob) = try peers()
+    bob.directory.know(bob.did, alice.did)
+    let messages = FakeMessageRepository()
+    messages.stub {
+      $0.pairsAwaitingSession = { [RatchetPair(ourDid: bob.did, peerDid: alice.did)] }
+    }
+    let held = sessions(
+      bob, messages: messages, hello: StubHelloSender(), isolated: Mailboxes(dids: [bob.did]))
+    let handed = OSAllocatedUnfairLock(initialState: 0)
+    let reading = Task(operation: held.mailboxSessions { _ in handed.withLock { $0 += 1 } })
+    defer { reading.cancel() }
+    let flushed = {
+      messages.calls.contains { if case .flushAwaitingSession = $0 { true } else { false } }
+    }
+
+    try await bob.service.startFromSpare(
+      ourDid: bob.did, peerDid: alice.did,
+      bundle: try await alice.service.mintBundle(ourDid: alice.did))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(!flushed())
+    #expect(handed.withLock { $0 } == 0)
+
+    _ = await held.serveMailbox(bob.did)
+    #expect(flushed())
+  }
+
   @Test("a restore is announced from a mailbox of its own only once that mailbox's link is up")
   func mailboxRestoreWaitsForItsLink() async throws {
     let (alice, bob) = try peers()
