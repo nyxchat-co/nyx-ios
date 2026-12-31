@@ -178,37 +178,46 @@ struct LinkHistoryTests {
     let relay = relay()
 
     asker.reply = .done(JSONObject(["code": .string("qr-text")]))
-    #expect(await relay.showCode() == "qr-text")
+    #expect(await relay.showCode() == .code("qr-text"))
     #expect(await relay.scan(text: "{qr}") == .taken)
     #expect(await relay.createGroup(name: "Team") == .taken)
-    #expect(await relay.acceptGroup(id: "g1") == .taken)
+    let invite = IncomingGroupInvite(
+      groupId: "g1", inviterGroupDid: "did:inviter", inviterPairwiseDid: "did:ana",
+      inviterName: "Ana", nonce: "n", receivedAt: 1, id: "row-here", groupName: "Team")
+    #expect(await relay.acceptGroup(invite) == .taken)
+    // The invite is named by what both devices hold; `group_id` stays the row, as 1.0 sends it
+    #expect(asker.lastArgs?.optString("group_id") == "row-here")
+    #expect(asker.lastArgs?.optString("group") == "g1")
+    #expect(asker.lastArgs?.optString("inviter") == "did:inviter")
     #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .taken)
 
     #expect(asked() == [Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup])
     asker.reply = .failed("failed")
-    #expect(await relay.showCode() == nil)
+    #expect(await relay.showCode() == .failed)
     #expect(await relay.createGroup(name: "Team") == .refused)
   }
 
-  @Test("at Maximum a linked device refuses a group invite before anything is sent")
-  func refusesAnInviteAtMaximum() async throws {
+  @Test("an ask the main device keeps to itself is told apart from one it could not do")
+  func namesAMainOnlyAnswer() async throws {
     try await makeLinked()
-    asker.reply = .done(JSONObject())
+    let relay = relay()
 
-    #expect(
-      await relay(anonymity: true).inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana")
-        == .mainOnly)
-    #expect(asker.asked.isEmpty)
+    asker.reply = .failed("main-only")
+    #expect(await relay.showCode() == .mainOnly)
+    #expect(await relay.take(words: "a b c") == .mainOnly)
+    #expect(await relay.createGroup(name: "Team") == .mainOnly)
+    let invite = IncomingGroupInvite(
+      groupId: "g1", inviterGroupDid: "did:inviter", inviterPairwiseDid: "did:ana",
+      inviterName: "Ana", nonce: "n", receivedAt: 1, id: "row-here", groupName: "Team")
+    #expect(await relay.acceptGroup(invite) == .mainOnly)
+    #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .mainOnly)
 
-    for (error, answer) in [("main-only", CodeRelayAnswer.mainOnly), ("stale", .clocksDiffer)] {
-      asker.reply = .failed(error)
-      #expect(await relay().inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == answer)
-    }
+    asker.reply = .failed("stale")
+    #expect(await relay.inviteToGroup(id: "g1", pairwiseDid: "did:peer:ana") == .clocksDiffer)
   }
 
-  private func relay(anonymity: Bool = false) -> MainDeviceCodeRelay {
-    MainDeviceCodeRelay(
-      requests: asker, directory: storage.devices, anonymity: FixedAnonymity(isOn: anonymity))
+  private func relay() -> MainDeviceCodeRelay {
+    MainDeviceCodeRelay(requests: asker, directory: storage.devices)
   }
 
   private func asked() -> [String] { Array(asker.asked.prefix(4)) }

@@ -94,6 +94,7 @@ struct CodeEntrySheet: View {
     case .noConnection: L10n.string(.errorNeedsConnection)
     case .failed: L10n.string(.qrScanErrorInviteSendFailed)
     case .mainDeviceAway: L10n.string(.wordCodeErrorMainDevice)
+    case .mainOnly: L10n.string(.maximumFromMainDevice)
     }
   }
 }

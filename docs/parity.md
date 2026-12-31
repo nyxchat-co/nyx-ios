@@ -6754,6 +6754,25 @@ chat list, the Whistles list and the hidden list select several rows at once.
   is what `NoPersonalizedLearning` is on Android; the chat-list search bar takes the same two
   settings, since the code is typed into it.
 
+## Linked devices at Maximum
+
+While the main device is at Maximum, a linked device asks it for no invite code to show, no scan
+or word code, no new group, no joined group and no group invite: each ask on the link pair, with
+the DID or the frame the main device makes right after it, would tie the two for the mediator.
+`RootRequests` holds it on both ends. The linked device goes by the level the main device's last
+`settings` item named (`DeviceStore.mainLevel`, which comes down too, unlike the level floor), and
+asks while it has heard none; the main device goes by its own level (a level that cannot be read
+is Maximum), also for a 1.0 linked device, and answers `main-only` before any work. The buttons
+stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
+`group_invite_from_main_device`. A `contact` item of a group we are a member of answers the
+invites to it that wait on the linked device (`BackupImporter.fileContacts`). nyx-android makes
+the same changes.
+
+The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
+and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
+it. The main device accepts its own row of that invite, answers done when it holds none and is in
+the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
+
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:
