@@ -131,7 +131,9 @@ struct KeychainBiometricKeyStore: Sendable {
     switch status {
     case errSecSuccess, errSecInteractionNotAllowed: return .present
     case errSecItemNotFound: return .absent
-    default: return .failed
+    default:
+      log.debug("Biometric item could not be asked for: status \(status)")
+      return .failed
     }
   }
 
