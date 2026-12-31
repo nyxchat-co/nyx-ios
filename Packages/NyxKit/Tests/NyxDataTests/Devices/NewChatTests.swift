@@ -27,10 +27,16 @@ struct NewChatTests {
   }
 
   private func minter(maximum: Bool) -> DeviceMinter {
+    minter(anonymity: FixedAnonymity(isOn: maximum), transport: transport)
+  }
+
+  private func minter(
+    anonymity: any MaximumAnonymityRepository, transport: MintingTransport
+  ) -> DeviceMinter {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: maximum))
+      anonymity: anonymity)
   }
 
   private func linkTo(main: Bool) async throws {
@@ -111,6 +117,21 @@ struct NewChatTests {
     #expect(transport.conversations == expected)
   }
 
+  @Test("a pass that the level overtakes makes no further DID")
+  func levelRaisedDuringAPass() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await chat("c2", at: 1)
+    let level = FlippableAnonymity(isOn: false)
+    let transport = MintingTransport { level.isOn = true }
+    let minter = minter(anonymity: level, transport: transport)
+
+    try await minter.mintAll()
+
+    #expect(transport.conversations == ["c2"])
+    #expect(try await minter.pending() == 0)
+  }
+
   struct Line: Sendable, CustomTestStringConvertible {
     var name: String
     var linked = true
@@ -185,6 +206,9 @@ struct NewChatTests {
 
 private final class MintingTransport: DeviceLinkTransport {
   private let made = OSAllocatedUnfairLock(initialState: [String]())
+  private let onMint: @Sendable () -> Void
+
+  init(onMint: @escaping @Sendable () -> Void = {}) { self.onMint = onMint }
 
   var conversations: [String] { made.withLock { $0 } }
 
@@ -192,7 +216,8 @@ private final class MintingTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? {
-    made.withLock {
+    onMint()
+    return made.withLock {
       $0.append(conversation)
       return "did:mb:device-\($0.count)"
     }

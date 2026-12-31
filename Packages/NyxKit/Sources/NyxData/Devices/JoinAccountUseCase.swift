@@ -63,8 +63,12 @@ public struct DeviceMinter: Sendable {
   @discardableResult
   public func mintAll(limit: Int = DeviceMinter.maxPerPass) async throws -> Int {
     var count = 0
+    let startedAtMaximum = anonymity.isOn
     for chat in try await waiting() {
       if count >= limit { break }
+      // The level reached Maximum during the pass: what is left waits for its turn, the old chats for
+      // good
+      if !startedAtMaximum, anonymity.isOn { break }
       guard let did = await transport.mintDeviceDid(conversation: chat.conversationId) else {
         continue
       }
