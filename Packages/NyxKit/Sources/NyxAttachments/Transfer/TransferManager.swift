@@ -414,7 +414,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     } else {
       blobGrants = try grants()
     }
-    for blobId in try await store().items(messageId).compactMap(\.blobId) {
+    for blobId in try await store().deletableBlobIds(messageId) {
       let deleted: BlobControlResult<Void>?
       do {
         deleted = try await blobGrants?.delete(blobId: blobId)

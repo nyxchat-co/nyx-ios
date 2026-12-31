@@ -19,7 +19,9 @@ struct MailboxOwingStoreTests {
     for (id, did) in [("chat-1", Self.box), ("chat-2", Self.other)] {
       try await storage.conversations.insertConversation(
         ConversationRecord(
-          id: id, displayName: "", participants: "[]", timestamp: 1, type: "DIRECT"))
+          id: id, displayName: "",
+          participants: id == "chat-1" ? #"[{"userId":"did:peer:2.EzAna\u003d"}]"# : "[]", timestamp: 1,
+          type: "DIRECT"))
       try await store.insert(
         MailboxRecord(
           did: did, conversation: id, wakeKey: Data(repeating: 2, count: 32), state: .active))
@@ -40,6 +42,12 @@ struct MailboxOwingStoreTests {
     { "INSERT INTO group_remove_outbox VALUES ('g', 'gone', 'peer', '\(box)', \($0))" },
     { "INSERT INTO group_invite_answer_outbox VALUES ('g', 'n', 'inviter', '\(box)', 'p', \($0))" },
     { "INSERT INTO group_roster_outbox VALUES ('chat-1', 'peer', \($0))" },
+    {
+      """
+      INSERT INTO group_invites VALUES ('i', 'g', 'did:peer:2.EzAna=', 'ours', 'n', 'Ana', \($0), \
+      'QUEUED', NULL)
+      """
+    },
     {
       "INSERT INTO message_control_outbox VALUES ('DELETE', 'chat-1', 's', 'w', 'peer', \($0), NULL)"
     },
@@ -62,6 +70,26 @@ struct MailboxOwingStoreTests {
       Self.acts[act](150).replacingOccurrences(of: "INSERT", with: "INSERT OR REPLACE"))
 
     #expect(try await store.owing(now: 1_000) == [Self.box])
+  }
+
+  @Test(
+    "an act still queued after a few minutes makes its mailbox owe, whenever it last authenticated",
+    arguments: acts.indices)
+  func stuckActOwes(act: Int) async throws {
+    let stuck = MailboxStore.owingStuckAfterMs
+    try await write(Self.acts[act](50))
+
+    #expect(try await store.owing(now: 50 + stuck - 1) == [])
+    #expect(try await store.owing(now: 50 + stuck) == [Self.box])
+  }
+
+  @Test("a leave that waits for its time makes its mailbox owe from that time")
+  func delayedLeaveOwesAtItsTime() async throws {
+    try await write("INSERT INTO group_leave_outbox VALUES ('g', 'peer', '\(Self.box)', 50, 0)")
+    try await write("INSERT INTO group_leave_delay VALUES ('g', '\(Self.box)', 500)")
+
+    #expect(try await store.owing(now: 499) == [])
+    #expect(try await store.owing(now: 500) == [Self.box])
   }
 
   @Test("a report queued for a link pair leaves the pair's turn in the sweep where it was")

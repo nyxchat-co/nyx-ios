@@ -65,9 +65,11 @@ struct MessageDeletionRepositoryImplTests {
       timestamp: 2_000, status: status, type: "TEXT")
   }
 
-  private func item(_ id: String, message: String, blobId: String? = nil) -> AttachmentRecord {
+  private func item(
+    _ id: String, message: String, blobId: String? = nil, at: Int64 = 1_000
+  ) -> AttachmentRecord {
     AttachmentRecord(
-      id: id, messageId: message, conversationId: Self.chat, messageTimestamp: 1_000, itemIndex: 0,
+      id: id, messageId: message, conversationId: Self.chat, messageTimestamp: at, itemIndex: 0,
       kind: "IMAGE", mediaType: "image/jpeg", size: 10, paddedSize: 16,
       blobId: blobId, localFile: "file-\(id).bin", transferState: "DOWNLOADED")
   }
@@ -152,8 +154,8 @@ struct MessageDeletionRepositoryImplTests {
       clearDecrypted: { effects.recordClear() },
       removePacked: { effects.record(packed: $0) },
       deleteBlobs: { effects.record(blobs: $0) },
-      deleteWhistleBlobs: { id, blobs in ownLane.withLock { $0[id, default: []] += blobs } },
-      isMailboxChat: { $0 == Self.chat },
+      accountOf: { $0 == Self.chat ? .mailbox("mbx") : .main },
+      deleteMailboxBlobs: { did, blobs in ownLane.withLock { $0[did, default: []] += blobs } },
       log: RecordingLogSink().log(.persistence))
   }
 
@@ -170,12 +172,137 @@ struct MessageDeletionRepositoryImplTests {
 
     _ = try await repository.deleteForEveryone(conversationId: Self.chat, messageIds: ["o1"])
 
-    #expect(ownLane.withLock { $0 } == [Self.chat: ["blob-1"]])
+    #expect(ownLane.withLock { $0 } == ["mbx": ["blob-1"]])
     #expect(leftovers.ownLane)
+    #expect(leftovers.mailbox == "mbx")
     // Read while the chat stood, and still said once nothing is left of it
     await repository.clearLeftovers(conversationId: "gone", leftovers: leftovers)
-    #expect(ownLane.withLock { $0["gone"] }?.sorted() == ["blob-1", "blob-2"])
+    #expect(ownLane.withLock { $0["mbx"] }?.sorted() == ["blob-1", "blob-1", "blob-2"])
     #expect(effects.blobs == [])
+  }
+
+  /// The chat's move onto the mailbox `mbx`, answered at `at`.
+  private func moveToMailbox(at: Int64) async throws -> MailboxStore {
+    let mailboxes = MailboxStore(database: db.database)
+    try await mailboxes.insert(MailboxRecord(did: "mbx", wakeKey: Data(count: 32)))
+    try await mailboxes.bindRotation(did: "mbx", conversation: Self.chat, oldDid: Self.ours)
+    try await mailboxes.confirmRotation(did: "mbx", closeOldAt: Int64.max, confirmedAt: at)
+    return mailboxes
+  }
+
+  /// A sent photo, `blob` of message `message`, uploaded at `at`.
+  private func photo(_ id: String, message: String, blob: String, at: Int64) async throws {
+    try await db.messages.insertNewMessage(own(message))
+    try await db.attachments.insertAttachments([
+      item(id, message: message, blobId: blob, at: at)
+    ])
+  }
+
+  /// A photo from before the chat moved onto its mailbox at 1 500, and one sent from the mailbox.
+  private func photosAroundTheMove() async throws -> MailboxStore {
+    try await photo("a1", message: "o1", blob: "blob-1", at: 1_000)
+    let mailboxes = try await moveToMailbox(at: 1_500)
+    try await photo("a2", message: "o2", blob: "blob-2", at: 2_000)
+    return mailboxes
+  }
+
+  @Test("a mailbox is asked only for blobs uploaded after it took the chat over")
+  func blobsFromBeforeTheMoveExpire() async throws {
+    let ownLane = OSAllocatedUnfairLock(initialState: [String: [String]]())
+    let repository = mailboxRepository(ownLane: ownLane)
+    _ = try await photosAroundTheMove()
+
+    let leftovers = try await repository.leftoversOf(conversationId: Self.chat)
+    _ = try await repository.deleteForEveryone(
+      conversationId: Self.chat, messageIds: ["o1", "o2"])
+
+    #expect(leftovers.blobIds == ["blob-2"])
+    #expect(ownLane.withLock { $0.values.flatMap(\.self) } == ["blob-2"])
+    #expect(effects.blobs == [])
+  }
+
+  @Test("a move back that waits for its answer keeps the blobs from before the first move apart")
+  func blobsFromBeforeAPendingMoveBack() async throws {
+    let mailboxes = try await photosAroundTheMove()
+    try await mailboxes.finishRotation(did: "mbx")
+    try await mailboxes.bindMoveBack(did: "mbx", newDid: "did:main")
+
+    let leftovers = try await repository.leftoversOf(conversationId: Self.chat)
+
+    #expect(leftovers.blobIds == ["blob-2"])
+  }
+
+  @Test("back on the main account, nothing the mailbox uploaded is asked of it")
+  func blobsOfTheMailboxAfterTheMoveBack() async throws {
+    let mailboxes = MailboxStore(database: db.database)
+    try await mailboxes.insert(MailboxRecord(did: "mbx", wakeKey: Data(count: 32)))
+    try await mailboxes.bind(did: "mbx", conversation: Self.chat)
+    try await photo("a1", message: "o1", blob: "blob-1", at: 1_000)
+    try await photo("a2", message: "o2", blob: "blob-2", at: 2_000)
+    try await mailboxes.bindMoveBack(did: "mbx", newDid: "did:main")
+    try await mailboxes.confirmMoveBack(did: "mbx", closeOldAt: 9_000, confirmedAt: 3_000)
+
+    let leftovers = try await repository.leftoversOf(conversationId: Self.chat)
+    _ = try await repository.deleteForEveryone(
+      conversationId: Self.chat, messageIds: ["o1", "o2"])
+
+    #expect(leftovers.blobIds == [])
+    #expect(effects.blobs == [])
+  }
+
+  @Test("deleted chats are stored, and what they owe queued, before a mailbox's blobs are asked")
+  func chatsStoredBeforeTheirBlobs() async throws {
+    let harness = try MessageHarness()
+    let chats = ["first", "second"]
+    for id in chats {
+      try await harness.db.insert(
+        conversationRecord(
+          id: id, type: .direct, status: .active, name: id,
+          participants: [
+            participant("did:peer:2.EzPeer\(id)", "Peer", isCurrentUser: false),
+            participant("did:peer:2.EzOurs\(id)", "Me", isCurrentUser: true),
+          ], timestamp: 1_000))
+    }
+    let asked = OSAllocatedUnfairLock(initialState: [String]())
+    // A link that never comes up: the ask does not return
+    let delete: @Sendable () -> DeleteConversationUseCase = {
+      [db = harness.db, attachments, clock] in
+      let deletion = MessageDeletionRepositoryImpl(
+        messageStore: db.messages, attachmentStore: db.attachments,
+        conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+        outboxStore: MessageControlOutboxStore(database: db.database),
+        outgoingAttachments: attachments,
+        transaction: GRDBTransactionRunner(database: db.database), clock: clock,
+        deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+        accountOf: { .mailbox("mbx-\($0)") },
+        deleteMailboxBlobs: { did, _ in
+          asked.withLock { $0.append(did) }
+          try? await Task.sleep(for: .seconds(60))
+        }, log: RecordingLogSink().log(.persistence))
+      return DeleteConversationUseCase(
+        messageRepository: harness.repository, groupRepository: FakeGroupRepository(),
+        whistleRepository: FakeWhistleRepository(), messageDeletion: deletion,
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()))
+    }
+
+    let first = delete()
+    let running = Task { try await first("first", forEveryone: true) }
+    defer { running.cancel() }
+
+    // The process ends here: what is stored is all that is left
+    var queued = 0
+    for _ in 0..<200 where queued == 0 {
+      queued = try await harness.db.chatDeleteOutbox.getAll().count
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(queued == 1)
+    #expect(try await harness.db.conversations.getConversationById("first") == nil)
+    #expect(try await harness.db.conversations.getConversationById("second") != nil)
+
+    // Started again, over the same database
+    _ = try await delete()("second", forEveryone: true)
+    #expect(try await harness.db.chatDeleteOutbox.getAll().count == 2)
+    #expect(try await harness.db.conversations.getConversationById("second") == nil)
   }
 
   @Test("the blobs of a conversation to drop are ours, never the peer's")

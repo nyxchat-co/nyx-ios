@@ -37,11 +37,15 @@ public struct ConversationLeftovers: Sendable, Hashable, CustomStringConvertible
   /// The blobs are of an account of their own, a whistle thread's or a mailbox's: they are asked
   /// to be dropped on its link and never on the main socket, so before the chat goes.
   public var ownLane: Bool
+  /// The DID of the chat's mailbox, when the blobs are a mailbox's. They can be asked once the
+  /// chat's rows are gone, which a whistle's cannot.
+  public var mailbox: String?
 
-  public init(blobIds: [String], hadUnread: Bool, ownLane: Bool = false) {
+  public init(blobIds: [String], hadUnread: Bool, ownLane: Bool = false, mailbox: String? = nil) {
     self.blobIds = blobIds
     self.hadUnread = hadUnread
     self.ownLane = ownLane
+    self.mailbox = mailbox
   }
 
   public var description: String {

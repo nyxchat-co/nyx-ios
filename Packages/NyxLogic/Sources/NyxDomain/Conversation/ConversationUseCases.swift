@@ -388,12 +388,14 @@ public struct DeleteConversationUseCase: UseCase {
     return .success
   }
 
-  /// Runs `delete` of the chat `id` and drops what it leaves behind: behind it, or ahead of it when
-  /// the blobs are of the chat's own account, whose link ends with the chat.
+  /// Runs `delete` of the chat `id` and drops what it leaves behind: behind it, so that the rows
+  /// and what they queue are stored before anything waits for a link, or ahead of it when the
+  /// blobs are of an account that ends with the chat, a whistle's. A mailbox's blobs are asked of
+  /// it by its DID, which the leftovers keep.
   private func delete(
     _ id: String, leftovers: ConversationLeftovers, _ delete: () async throws -> Void
   ) async throws {
-    if leftovers.ownLane {
+    if leftovers.ownLane && leftovers.mailbox == nil {
       await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
       try await delete()
       return

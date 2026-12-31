@@ -67,10 +67,20 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   private let deleteWhistleBlobs:
     @Sendable (_ conversationId: String, _ blobIds: [String]) async ->
       Void
-  private let isMailboxChat: @Sendable (_ conversationId: String) async -> Bool
+  private let accountOf: @Sendable (_ conversationId: String) async -> BlobAccount
+  private let deleteMailboxBlobs:
+    @Sendable (_ mailboxDid: String, _ blobIds: [String]) async -> Void
   private let clearAlerts: @Sendable (Set<NotificationKind>) -> Void
   private let log: NyxLog
   private let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
+
+  /// Whose blobs a chat's are.
+  enum BlobAccount: Sendable, Hashable {
+    case main
+    case mailbox(String)
+    /// The store cannot tell: nothing is asked, so nothing goes on the wrong account.
+    case untold
+  }
 
   /// The repository over the stores and the files. `imageCache`, `exports`, `navia` and `grants`
   /// are built when a removal first needs them, so building the repository reaches neither a key
@@ -91,8 +101,10 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     grants: @escaping @Sendable () -> any BlobGrants,
     whistleLanes: @escaping @Sendable () -> any WhistleBlobLanes,
     mailboxStore: MailboxStore,
+    mailboxLinkUps: @escaping @Sendable () -> AsyncStream<String>,
     clearer: @escaping @Sendable () -> any IncomingNotificationsClearer
   ) {
+    let mailboxBlobs = MailboxBlobDeletes(lanes: whistleLanes, linkUps: mailboxLinkUps)
     self.init(
       messageStore: messageStore, attachmentStore: attachmentStore,
       conversationStore: conversationStore, groupMemberStore: groupMemberStore,
@@ -116,8 +128,15 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
         else { return }
         for blobId in blobIds { _ = try? await lane.grants.delete(blobId: blobId) }
       },
-      // A store that cannot tell must not send the delete on the main socket
-      isMailboxChat: { (try? await mailboxStore.runsOnMailbox(conversation: $0)) ?? true },
+      accountOf: { conversationId in
+        do {
+          let did = try await mailboxStore.runningMailbox(conversation: conversationId)
+          return did.map(BlobAccount.mailbox) ?? .main
+        } catch {
+          return .untold
+        }
+      },
+      deleteMailboxBlobs: { did, blobIds in await mailboxBlobs.delete(blobIds, of: did) },
       clearAlerts: { clearer().clearIncoming($0) },
       log: NyxLog(.persistence))
   }
@@ -138,7 +157,11 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     deleteWhistleBlobs:
       @escaping @Sendable (_ conversationId: String, _ blobIds: [String]) async ->
       Void = { _, _ in },
-    isMailboxChat: @escaping @Sendable (_ conversationId: String) async -> Bool = { _ in false },
+    accountOf: @escaping @Sendable (_ conversationId: String) async -> BlobAccount = { _ in
+      .main
+    },
+    deleteMailboxBlobs:
+      @escaping @Sendable (_ mailboxDid: String, _ blobIds: [String]) async -> Void = { _, _ in },
     clearAlerts: @escaping @Sendable (Set<NotificationKind>) -> Void = { _ in },
     log: NyxLog
   ) {
@@ -155,7 +178,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     self.removePacked = removePacked
     self.deleteBlobs = deleteBlobs
     self.deleteWhistleBlobs = deleteWhistleBlobs
-    self.isMailboxChat = isMailboxChat
+    self.accountOf = accountOf
+    self.deleteMailboxBlobs = deleteMailboxBlobs
     self.clearAlerts = clearAlerts
     self.log = log
   }
@@ -212,10 +236,20 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
   public func leftoversOf(conversationId: String) async throws -> ConversationLeftovers {
     let unread = try await conversationStore.getConversationById(conversationId)?.unreadCount ?? 0
-    let blobIds = try await messageStore.getOwnBlobIds(conversationId: conversationId)
-    return ConversationLeftovers(
-      blobIds: distinct(blobIds), hadUnread: unread > 0,
-      ownLane: await hasOwnBlobLane(conversationId))
+    let blobIds = distinct(try await messageStore.getOwnBlobIds(conversationId: conversationId))
+    let hadUnread = unread > 0
+    if await isWhistleThread(conversationId) {
+      return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread, ownLane: true)
+    }
+    switch await accountOf(conversationId) {
+    case .main:
+      return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread)
+    case .mailbox(let did):
+      return ConversationLeftovers(
+        blobIds: blobIds, hadUnread: hadUnread, ownLane: true, mailbox: did)
+    case .untold:
+      return ConversationLeftovers(blobIds: [], hadUnread: hadUnread)
+    }
   }
 
   public func clearLeftovers(
@@ -224,10 +258,11 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     // Nothing of the conversation's rows is left to delete: the notifications and the blobs only
     await Task { [self] in
       let gone = Gone()
-      // Told by the leftovers, read while the chat stood: once it is deleted nothing names its lane
-      var ownLane = leftovers.ownLane
-      if !ownLane { ownLane = await hasOwnBlobLane(conversationId) }
-      if ownLane {
+      // The account the leftovers name, read while the chat stood and by which its blobs were
+      // picked: once it is deleted nothing names it
+      if let did = leftovers.mailbox {
+        gone.mailboxBlobIds[did] = leftovers.blobIds
+      } else if leftovers.ownLane {
         gone.whistleBlobIds[conversationId] = leftovers.blobIds
       } else {
         gone.blobIds += leftovers.blobIds
@@ -236,13 +271,6 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       if gone.releasedUnread { await dropStaleAlerts() }
       await deleteBlobsOf(gone)
     }.value
-  }
-
-  /// Whether the blobs of `conversationId` are of an account of their own: a whistle thread's or a
-  /// mailbox's. Theirs are never asked of the main socket, which would tie the account to it.
-  private func hasOwnBlobLane(_ conversationId: String) async -> Bool {
-    if await isWhistleThread(conversationId) { return true }
-    return await isMailboxChat(conversationId)
   }
 
   private func isWhistleThread(_ conversationId: String) async -> Bool {
@@ -427,6 +455,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     var files: [String] = []
     var blobIds: [String] = []
     var whistleBlobIds: [String: [String]] = [:]
+    /// By the mailbox's DID.
+    var mailboxBlobIds: [String: [String]] = [:]
     var packed: [String] = []
     var hadItems = false
     var releasedUnread = false
@@ -447,12 +477,17 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     let items = try await attachmentStore.getAttachmentsForMessage(row.id)
     if !items.isEmpty { gone.hadItems = true }
     gone.files += items.flatMap(TransferStore.filesOf)
-    let blobIds = isOurs(row) ? items.compactMap(\.blobId) : []
+    let blobIds =
+      isOurs(row) ? try await attachmentStore.getDeletableBlobIds(messageId: row.id) : []
     if !blobIds.isEmpty {
-      if await hasOwnBlobLane(row.conversationId) {
+      if await isWhistleThread(row.conversationId) {
         gone.whistleBlobIds[row.conversationId, default: []] += blobIds
       } else {
-        gone.blobIds += blobIds
+        switch await accountOf(row.conversationId) {
+        case .main: gone.blobIds += blobIds
+        case .mailbox(let did): gone.mailboxBlobIds[did, default: []] += blobIds
+        case .untold: break
+        }
       }
     }
     _ = try await attachmentStore.deletePreviewsForMessage(row.id)
@@ -489,13 +524,17 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   /// Asks the mediator to drop the blobs `gone` names, the main account's and each whistle thread's
   /// on its own lane, bounded: a blob left behind expires with the mediator's retention.
   private func deleteBlobsOf(_ gone: Gone) async {
-    if gone.blobIds.isEmpty && gone.whistleBlobIds.isEmpty { return }
+    if gone.blobIds.isEmpty && gone.whistleBlobIds.isEmpty && gone.mailboxBlobIds.isEmpty {
+      return
+    }
     let blobIds = gone.blobIds
     let whistleBlobIds = gone.whistleBlobIds
+    let mailboxBlobIds = gone.mailboxBlobIds
     _ = try? await withTimeoutOrNil(Self.blobDeleteTimeout, clock: ContinuousClock()) {
-      [deleteBlobs, deleteWhistleBlobs] in
+      [deleteBlobs, deleteWhistleBlobs, deleteMailboxBlobs] in
       if !blobIds.isEmpty { await deleteBlobs(blobIds) }
       for (conversationId, ids) in whistleBlobIds { await deleteWhistleBlobs(conversationId, ids) }
+      for (did, ids) in mailboxBlobIds { await deleteMailboxBlobs(did, ids) }
     }
   }
 

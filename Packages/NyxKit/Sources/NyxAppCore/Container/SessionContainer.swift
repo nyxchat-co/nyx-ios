@@ -289,7 +289,8 @@ public final class SessionContainer: Sendable {
     single {
       SyncOutbox(
         store: syncStore, devices: deviceStore, conversations: conversationStore,
-        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock)
+        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock,
+        spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) })
     }
   }
   var syncRoutes: MailboxSyncRoutes {
@@ -303,10 +304,16 @@ public final class SessionContainer: Sendable {
   var spreadChats: @Sendable ([String]) async -> Void {
     { [routes = syncRoutes, links = app.mailboxLinks] conversationIds in
       var mailboxes: [String] = []
+      // A chat with no DID of its own, or one the store cannot tell of, is the main account's
+      var main = false
       for id in conversationIds {
-        if let did = try? await routes.isolatedDid(ofConversation: id) { mailboxes.append(did) }
+        if let did = try? await routes.isolatedDid(ofConversation: id) {
+          mailboxes.append(did)
+        } else {
+          main = true
+        }
       }
-      links.spread(mailboxes)
+      links.spread(mailboxes, besideMain: main)
     }
   }
   var staleListRelay: StaleListRelay {
@@ -696,6 +703,7 @@ public final class SessionContainer: Sendable {
         navia: { [unowned app] in app.naviaManager },
         grants: { [unowned app] in app.blobControl },
         whistleLanes: { [unowned app] in app.whistleBlobLanes }, mailboxStore: mailboxStore,
+        mailboxLinkUps: { [unowned app] in app.accountLinks.authentications() },
         clearer: { [unowned app] in app.incomingNotifier })
       repository.setSyncRecorder(syncOutbox)
       return repository

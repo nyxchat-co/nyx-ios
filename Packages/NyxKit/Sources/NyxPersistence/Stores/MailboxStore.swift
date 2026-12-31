@@ -124,36 +124,52 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// How long what the person did stays queued before its mailbox owes it whatever the mailbox's
+  /// last authentication says: the dial it was queued before may have got no answer.
+  static let owingStuckAfterMs: Int64 = 5 * 60 * 1_000
+
   /// The DIDs of the mailboxes that hold something the person did which is newer than their last
-  /// authentication: a deleted chat, a leave, a removal, an invite or its answer, a control frame of
-  /// their chat that goes alone, or a message not sent yet. What waits for a link pair does not
-  /// count: a report queued right after a mint must not bring its mailbox up early. One dated after
-  /// `now` does not count, since a clock set back would keep it new for good.
+  /// authentication, or still queued after `owingStuckAfterMs`: a deleted chat, a leave, a removal,
+  /// an invite or its answer, a control frame of their chat that goes alone, or a message not sent
+  /// yet. A leave that waits for its time is dated by that time. What waits for a link pair does
+  /// not count: a report queued right after a mint must not bring its mailbox up early. Nothing
+  /// dated after `now` counts, since a clock set back would keep it new for good.
   public func owing(now: Int64) async throws -> [String] {
     let alone: [ControlOutboxKind] = [.timer, .reaction, .pin, .edit, .confirm, .merge, .delete]
     let kinds = alone.map { "'\($0.rawValue)'" }.joined(separator: ", ")
+    @Sendable func owed(_ at: String) -> String {
+      "(\(at) > m.last_auth_at OR \(at) <= :stuck) AND \(at) <= :now"
+    }
+    let leave = """
+      MAX(o.queued_at, IFNULL((SELECT not_before FROM group_leave_delay d \
+      WHERE d.group_id = o.group_id AND d.our_group_did = o.our_group_did), 0))
+      """
     return try await database.read { db in
       try String.fetchAll(
         db,
         sql: """
           SELECT m.did FROM mailboxes m WHERE \
           EXISTS (SELECT 1 FROM chat_delete_outbox o \
-            WHERE o.our_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            WHERE o.our_did = m.did AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM group_leave_outbox o \
-            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            WHERE o.our_group_did = m.did AND \(owed(leave))) \
           OR EXISTS (SELECT 1 FROM group_remove_outbox o \
-            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            WHERE o.our_group_did = m.did AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM group_invite_answer_outbox o \
-            WHERE o.our_group_did = m.did AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            WHERE o.our_group_did = m.did AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM group_invites o JOIN conversations c ON c.id = m.conversation \
+            WHERE o.status = 'QUEUED' AND c.type = 'DIRECT' \
+            AND instr(replace(c.participants, '\\u003d', '='), \
+              '"' || o.invitee_pairwise_did || '"') > 0 AND \(owed("o.created_at"))) \
           OR EXISTS (SELECT 1 FROM group_roster_outbox o \
-            WHERE o.group_id = m.conversation AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            WHERE o.group_id = m.conversation AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM message_control_outbox o \
             WHERE o.conversation_id = m.conversation AND o.kind IN (\(kinds)) \
-            AND o.queued_at > m.last_auth_at AND o.queued_at <= :now) \
+            AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
             AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \
-            AND x.deleted_at IS NULL AND x.timestamp > m.last_auth_at AND x.timestamp <= :now)
-          """, arguments: ["now": now])
+            AND x.deleted_at IS NULL AND \(owed("x.timestamp")))
+          """, arguments: ["now": now, "stuck": now - Self.owingStuckAfterMs])
     }
   }
 
@@ -237,6 +253,17 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// The DID of the mailbox `conversation` runs on now, or nil (`runsOnMailbox`).
+  public func runningMailbox(conversation: String) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql:
+          "SELECT did FROM mailboxes WHERE conversation = :conversation AND state = :active AND NOT \(Self.leaving)",
+        arguments: ["conversation": conversation, "active": MailboxState.active.rawValue])
+    }
+  }
+
   /// Whether `conversation` runs on a mailbox now: an active one, which the chat's own DID is. A
   /// rotation that waits for the peer's first frame does not count, the chat still speaks from
   /// its old DID, and a mailbox the chat moved back from does not either.
@@ -273,6 +300,21 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Marks the uploaded items of the chat of `did` as no account's to delete any more
+  /// (`AttachmentStore.deletableBlob`): the account it goes to did not upload them, and naming one
+  /// would tie it to the one that did. They expire. `before` leaves out the items made since.
+  private static func leaveBlobsToExpire(of did: String, before: Int64 = Int64.max, _ db: Database)
+    throws
+  {
+    try db.execute(
+      sql: """
+        UPDATE attachments SET peer_delete_state = 'DONE' WHERE blob_id IS NOT NULL \
+        AND message_timestamp <= :before \
+        AND conversation_id = (SELECT conversation FROM mailboxes WHERE did = :did)
+        """,
+      arguments: ["before": before, "did": did])
+  }
+
   /// The peer answered on `did`: the chat is on it, and its old DID is closed at `closeOldAt`.
   @discardableResult
   public func confirmRotation(did: String, closeOldAt: Int64, confirmedAt: Int64) async throws
@@ -289,7 +331,9 @@ public struct MailboxStore: Sendable {
           "did": did,
           "pending": MailboxState.pending.rawValue,
         ])
-      return db.changesCount
+      let changed = db.changesCount
+      if changed > 0 { try Self.leaveBlobsToExpire(of: did, db) }
+      return changed
     }
   }
 
@@ -473,6 +517,14 @@ public struct MailboxStore: Sendable {
   @discardableResult
   public func bindMoveBack(did: String, newDid: String) async throws -> Int {
     try await database.write { db in
+      // When the mailbox took the chat over goes with this write, so what it did not upload is
+      // marked first
+      if let since = try Int64.fetchOne(
+        db, sql: "SELECT confirmed_at FROM mailboxes WHERE did = :did", arguments: ["did": did]),
+        since > 0
+      {
+        try Self.leaveBlobsToExpire(of: did, before: since, db)
+      }
       try db.execute(
         sql: """
           UPDATE mailboxes SET moves_to = :new, rebind_sent_at = 0, confirmed_at = 0, old_close_at = 0 \
@@ -496,7 +548,9 @@ public struct MailboxStore: Sendable {
           WHERE did = :did AND moves_to IS NOT NULL AND confirmed_at = 0
           """,
         arguments: ["close": closeOldAt, "confirmed": confirmedAt, "did": did])
-      return db.changesCount
+      let changed = db.changesCount
+      if changed > 0 { try Self.leaveBlobsToExpire(of: did, db) }
+      return changed
     }
   }
 
