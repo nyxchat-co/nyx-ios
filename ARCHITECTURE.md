@@ -63,7 +63,10 @@ A wake arrives as an APNs alert with `mutable-content: 1`, a neutral text and a 
 the payload with a device push key and shows the kinds it carries in the app's language. Both device push keys are
 Keychain items of the service `com.nyx.nyxchat.push` in the shared group, readable after first unlock. The push
 state is a JSON file in the app group container, without key material, excluded from backups and shared under a file
-lock. A ring for a call arrives as a PushKit VoIP push registered as `apns-voip`.
+lock. A ring for a call arrives as a PushKit VoIP push registered as `apns-voip`, also where notifications are not
+allowed: then it is the only registration, and it is sent after the `apns` one was taken off. Two things follow there:
+the mediator sends such a registration no cancel wake, so a call the caller cancelled rings to its deadline, and a
+mailbox with `apns-voip` alone lets the mediator infer that notifications are refused.
 
 ## Calls
 

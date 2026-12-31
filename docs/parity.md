@@ -4572,6 +4572,15 @@ Each entry: what Android does, what iOS does instead, and why.
   extension starts afresh when no wake alert of its own is still delivered (the user opened or
   swiped it away). An update of a showing kind alerts again every time, where Android alerts
   again at most once per 30 minutes: the extension keeps no alert times yet.
+- **Rings without the notification permission.** Android asks for `ring` only while it can post
+  the ring notification, and takes every wake off otherwise. CallKit shows a ring without that
+  permission, so iOS registers `apns-voip` at every level with push. While no message wake can
+  show there is no `apns` registration, and the rings are registered alone under a device push key
+  of their own, only after `push-unregister "apns"` was ACKed, which takes `apns-voip` off with
+  it. Such a phone gets no cancel wake (the mediator sends it to a registration with `message`,
+  and iOS would not show it), so a call the caller cancelled rings to its deadline on it. The
+  mediator is told nothing new, but a mailbox registered for `apns-voip` alone lets it infer that
+  notifications are not allowed there.
 - **"New message" beside a push's ring.** Android decides before it posts. The extension cannot
   drop an alert, so the app takes a wake alert that shows only "New message" off the screen while
   a VoIP push rings (`RingNotices`): one from up to 8 s before the ring at once, a later one

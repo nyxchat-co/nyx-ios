@@ -302,6 +302,30 @@ extension PushRegistrarTests {
     }
   }
 
+  @Test("should take the rings off at Maximum when nothing else is registered")
+  func ringsAloneAtMaximum() async throws {
+    // Given - rings alone, as with notifications refused
+    try markInstallTokenReplaced()
+    try store.update { state in
+      var next = state
+      next.voip = VoipRegistration(key: .a, token: "voip-token", day: Self.day)
+      return next
+    }
+    keystore.importRaw([UInt8](repeating: 9, count: 32), at: .a)
+
+    // When - the level reads Maximum, and the registrar was not told
+    allowPush(false)
+    let registrar = registrar()
+    await registrar.setVoipToken("voip-token")
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(control.sentTypes == [Self.pushUnregister])
+    #expect(control.sent.first?.member("platform") == "*")
+    #expect(store.read().voip == nil)
+    #expect(keystore.keys.isEmpty)
+  }
+
   @Test("should send no VoIP register that waited behind the withdrawal and was read before it")
   func voipBehindWithdrawal() async throws {
     // Given - a register holding the send lock, and a VoIP token queued behind it
