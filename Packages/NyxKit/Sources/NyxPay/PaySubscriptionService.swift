@@ -104,7 +104,10 @@ public final class PaySubscriptionService: SubscriptionService {
   }
 
   public func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {
-    await engine.redeem(code: code, kind: kind)
+    let result = await engine.redeem(code: code, kind: kind)
+    // The screen that took the code stays open, and the month now reads as used up
+    if result == .alreadyIssued { signal.send() }
+    return result
   }
 }
 

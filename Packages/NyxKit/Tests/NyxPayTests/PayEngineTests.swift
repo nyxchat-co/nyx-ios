@@ -614,6 +614,69 @@ struct PayEngineTests {
     #expect(!lapse.isLapsed)
   }
 
+  @Test("a used up month is asked for once a day, under a key of its own")
+  func usedUpAskedOnceADay() async throws {
+    let used = ScriptedRoute.Step.respond(409, #"{"error":"already_issued"}"#)
+    let route = ScriptedRoute([used, used, Self.issued])
+    let hour = Int64(3_600_000)
+    for (now, asked) in [(Self.december, 1), (Self.december + hour, 1)] {
+      let (engine, _) = self.engine(route: route, now: now)
+      await engine.sessionOpened()
+      await engine.sessionOpened(immediate: true)
+      #expect(route.requests.count == asked)
+    }
+
+    let (later, _) = self.engine(route: route, now: Self.december + 25 * hour)
+    await later.sessionOpened()
+    #expect(route.requests.count == 2)
+
+    // The month's own key is free, so nothing delays its batch once the month turns
+    let held = PayNotBefore(preferences: preferences)
+      .waitMillis(key: "2026-12", delayMillis: 0, now: Self.december + 25 * hour)
+    #expect(held == 0)
+  }
+
+  @Test("a used up month holds back no other one")
+  func usedUpAsksForTheNextMonth() async throws {
+    let used = ScriptedRoute.Step.respond(409, #"{"error":"already_issued"}"#)
+    let (engine, _) = engine(
+      route: ScriptedRoute([used, Self.issued]), now: Self.afterNextOpens)
+
+    await engine.sessionOpened()
+
+    #expect(try await wallet.store.freshCount(epoch: "2027-01") == 2)
+  }
+
+  @Test("a purchase or a restore forgets a used up month and asks at once")
+  func resumeForgetsUsedUp() async throws {
+    let route = ScriptedRoute([.respond(409, #"{"error":"already_issued"}"#), .fail])
+    let (engine, _) = engine(route: route)
+    await engine.sessionOpened()
+    #expect(PayPaidThrough(preferences: preferences).isUsedUp("2026-12"))
+
+    await engine.resume()
+
+    #expect(route.requests.count == 2)
+    #expect(!PayPaidThrough(preferences: preferences).isUsedUp("2026-12"))
+  }
+
+  @Test(
+    "a typed code forgets a used up month, unless it is refused",
+    arguments: [
+      (ScriptedRoute.Step.fail, false),
+      (.respond(403, #"{"error":"not_entitled"}"#), true),
+      (.respond(409, #"{"error":"already_issued"}"#), true),
+    ])
+  func redeemForgetsUsedUp(answer: ScriptedRoute.Step, stays: Bool) async {
+    let paidThrough = PayPaidThrough(preferences: preferences)
+    paidThrough.setUsedUp(true, epoch: "2026-12")
+    let (engine, _) = engine(route: ScriptedRoute([answer]))
+
+    _ = await engine.redeem(code: "FAM-1", kind: .family)
+
+    #expect(paidThrough.isUsedUp("2026-12") == stays)
+  }
+
   @Test("a lapse ends when the kept code is paid again, asked for once a day")
   func lapseEndsWhenTheCodeIsPaid() async throws {
     let refused = ScriptedRoute.Step.respond(403, #"{"error":"not_entitled"}"#)

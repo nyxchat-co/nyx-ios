@@ -59,7 +59,8 @@ public struct SubscriptionStatus: Sendable, Hashable {
   public let paymentIssue: Bool
   /// How many family codes the payer made; nil unless this is the payer of a family plan.
   public let familyCodes: Int?
-  /// Set while the issuer signs no more batches for this month: the day they work again.
+  /// Set while the issuer signs no more batches for this month: the day they work again. Nil when
+  /// nothing held pays on that day.
   public let monthUsedUpUntil: Date?
 
   public init(
@@ -88,6 +89,10 @@ public struct SubscriptionStatus: Sendable, Hashable {
 
   /// A feature that needs a subscription opens the paywall here.
   public var isGated: Bool { enforced && tier != .active }
+
+  /// A send or a call refused for want of a token opens the paywall: the person is gated, or this
+  /// month's activations are used up, which the paywall says.
+  public var answersRefusal: Bool { isGated || (enforced && monthUsedUpUntil != nil) }
 
   /// Plans are drawn only for a main device that is enforced and holds nothing: no plan, no code,
   /// no tokens, nothing that ended.
@@ -131,7 +136,9 @@ public struct SubscriptionStatus: Sendable, Hashable {
       hasActivation && hasLifetime
       ? .lifetime : hasFamilyCode ? .familyMember : (hasActivation ? .activation : nil)
     // Paid for, with nothing of this month to show: the issuer gave this month's share already
-    let usedUp = monthUsedUp && !lapsed && !isLinked && !hasBatch && tokensLeft == 0
+    let holds = plan != nil || hasFamilyCode || hasActivation
+    let usedUp = monthUsedUp && holds && !lapsed && !isLinked && !hasBatch && tokensLeft == 0
+    let next = Self.nextMonth(after: now)
     let tier: SubscriptionTier =
       if lapsed {
         .ended
@@ -152,6 +159,13 @@ public struct SubscriptionStatus: Sendable, Hashable {
       : SubscriptionDates.date(
         plan: shown, tier: tier, autoRenews: autoRenews, entitled: plan != nil,
         hasBatch: hasBatch, lastPaid: storeExpiresAt, paidThrough: paidThrough, now: now)
+    // The line promises a day, so something held has to pay on it
+    let isTold =
+      usedUp
+      && Self.paysOn(
+        next, plan: plan, autoRenews: autoRenews, storeExpiresAt: storeExpiresAt,
+        hasFamilyCode: hasFamilyCode, hasActivation: hasActivation, hasLifetime: hasLifetime,
+        paidThrough: paidThrough, now: now)
     return SubscriptionStatus(
       enforced: enforced, tier: tier, plan: shown,
       autoRenews: isLinked ? nil : autoRenews, tokensLeft: tokensLeft, canBuy: canBuy,
@@ -160,7 +174,24 @@ public struct SubscriptionStatus: Sendable, Hashable {
       hasBatch: hasBatch, billing: plan?.isFromStore == true ? billing : nil, date: date,
       paymentIssue: plan != nil && paymentIssue,
       familyCodes: plan == .family ? familyCodes : nil,
-      monthUsedUpUntil: usedUp ? Self.nextMonth(after: now) : nil)
+      monthUsedUpUntil: isTold ? next : nil)
+  }
+
+  /// Whether something held still pays on `day`, the first of the next month. An end that is not
+  /// known counts as paying.
+  private static func paysOn(
+    _ day: Date, plan: SubscriptionPlan?, autoRenews: Bool?, storeExpiresAt: Date?,
+    hasFamilyCode: Bool, hasActivation: Bool, hasLifetime: Bool, paidThrough: Date?, now: Date
+  ) -> Bool {
+    let storePays =
+      plan != nil
+      && !(autoRenews == false
+        && storeExpiresAt.map { $0 < day.addingTimeInterval(86_400) } == true)
+    // `paidThrough` is the first day not paid for; one that has passed is an earlier code's
+    let codePays =
+      hasActivation
+      && (hasLifetime || !(paidThrough.map { $0 > now && $0 <= day } == true))
+    return storePays || hasFamilyCode || codePays
   }
 
   /// The first day of the month after `now`, as the issuer counts months.

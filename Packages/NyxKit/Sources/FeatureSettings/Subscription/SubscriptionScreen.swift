@@ -38,7 +38,10 @@ public struct SubscriptionScreen: View {
         {
           note(usedUp, NyxTypography.bodyMedium, alpha: 1)
         }
-        if viewModel.reason == .contact, state.status?.isLinked != true {
+        // It says both use Nyx for free, which a used up month does not
+        if viewModel.reason == .contact, state.status?.isLinked != true,
+          state.status?.monthUsedUpUntil == nil
+        {
           note(L10n.string(.paywallReasonContactNote), NyxTypography.bodyMedium, alpha: 1)
         }
         if let notice = state.notice, !viewModel.showsStoreUnavailableCard {

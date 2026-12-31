@@ -18,6 +18,41 @@ struct SubscriptionViewModelTests {
   private nonisolated static let active = SubscriptionStatus(
     enforced: true, tier: .active, plan: .yearly, autoRenews: true, tokensLeft: 40, canBuy: true)
 
+  private nonisolated static let used = Date(timeIntervalSince1970: 1_798_761_600)
+
+  @Test(
+    "a store plan with the month used up keeps the paywall open and is sold nothing",
+    arguments: [PaywallReason.call, .contact, .settings])
+  func usedUpStorePlan(reason: PaywallReason) async {
+    let status = SubscriptionStatus(
+      enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+      monthUsedUpUntil: Self.used)
+    let service = FakeSubscriptionService(status: status, offers: [Self.yearly, Self.monthly])
+    let viewModel = SubscriptionViewModel(service: service, reason: reason)
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(!viewModel.state.isDone)
+    #expect(viewModel.state.offers.isEmpty)
+    #expect(viewModel.state.notice == nil)
+  }
+
+  @Test("a code holder with the month used up may still buy")
+  func usedUpCodeHolder() async {
+    let status = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, canSubscribe: true,
+      monthUsedUpUntil: Self.used)
+    let service = FakeSubscriptionService(status: status, offers: [Self.yearly])
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    #expect(!viewModel.state.isDone)
+    #expect(viewModel.state.offers == [Self.yearly])
+  }
+
   private func makeViewModel() -> (SubscriptionViewModel, FakeSubscriptionService) {
     let service = FakeSubscriptionService(status: Self.free, offers: [Self.yearly, Self.monthly])
     return (SubscriptionViewModel(service: service), service)
