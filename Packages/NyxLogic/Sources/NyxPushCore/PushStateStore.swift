@@ -278,7 +278,7 @@ private struct StoredPushState: Codable {
   }
 
   /// With no record of it, a token that was registered may have one: under the current key, or with
-  /// no key, which only owes its unregister.
+  /// no key.
   private var voipState: VoipRegistration? {
     guard let voip else {
       if let key = DevicePushKeySlot.fromWire(currentKey) {

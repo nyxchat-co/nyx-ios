@@ -16,11 +16,11 @@ public struct GRDBGroupCallStore: GroupCallStore {
       try db.execute(
         sql: """
           INSERT OR IGNORE INTO group_calls (call_id, group_id, starter_did, secret, video, \
-          started_at, ended_at, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          started_at, ended_at, own, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           """,
         arguments: [
           call.callId, call.groupId, call.starterDid, call.secret?.encoded, call.video,
-          call.startedAt, call.endedAt, call.own,
+          call.startedAt, call.endedAt, call.own, call.joinedAt,
         ])
       return db.changesCount > 0
     }
@@ -64,6 +64,13 @@ public struct GRDBGroupCallStore: GroupCallStore {
     }
   }
 
+  public func markJoined(callId: String, at: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_calls SET joined_at = ? WHERE call_id = ?", arguments: [at, callId])
+    }
+  }
+
   public func end(callId: String, at: Int64) async throws -> Bool {
     try await database.write { db in
       try db.execute(
@@ -92,6 +99,7 @@ public struct GRDBGroupCallStore: GroupCallStore {
     return GroupCall(
       callId: row["call_id"], groupId: row["group_id"], starterDid: row["starter_did"],
       secret: secret.flatMap(GroupCallSecret.init(encoded:)), video: row["video"],
-      startedAt: row["started_at"], endedAt: row["ended_at"], own: row["own"])
+      startedAt: row["started_at"], endedAt: row["ended_at"], own: row["own"],
+      joinedAt: row["joined_at"])
   }
 }

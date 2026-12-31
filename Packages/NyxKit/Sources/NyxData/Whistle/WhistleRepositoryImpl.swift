@@ -530,8 +530,8 @@ public final class WhistleRepositoryImpl: WhistleRepository {
     return conversation.type == .whistle ? conversation : nil
   }
 
-  /// Whether `did` already identifies a participant of some other conversation, or a known group
-  /// member.
+  /// Whether some other conversation already holds `did` (`ConversationMapper.claimsDid(_:_:)`), or
+  /// a known group member does.
   ///
   /// `exceptConversationId` is the whistle being accepted: its own row is skipped, since the
   /// pending record's whistle DID legitimately lives there.
@@ -544,7 +544,7 @@ public final class WhistleRepositoryImpl: WhistleRepository {
   {
     let collision = try await conversationStore.findAnyConversationCandidates(did)
       .filter { !KotlinText.equals($0.id, exceptConversationId) }
-      .contains { ConversationMapper.hasParticipant($0, did) }
+      .contains { ConversationMapper.claimsDid($0, did) }
 
     if collision { return true }
     return try await groupMemberStore.findMemberByGroupDid(did) != nil

@@ -15,13 +15,20 @@ public struct GroupCall: Sendable, Hashable, Identifiable, CustomStringConvertib
   public let endedAt: Int64?
   /// Whether this device started it.
   public let own: Bool
+  /// When this device last joined the call, nil when it never did; `joinNotKept` for a call stored
+  /// before this was kept.
+  public let joinedAt: Int64?
+
+  /// `joinedAt` of a call whose row is older than the column: whether this device was in it is not
+  /// known.
+  public static let joinNotKept: Int64 = -1
 
   public var id: String { callId }
   public var isLive: Bool { endedAt == nil && secret != nil }
 
   public init(
     callId: String, groupId: String, starterDid: String, secret: GroupCallSecret?, video: Bool,
-    startedAt: Int64, endedAt: Int64?, own: Bool
+    startedAt: Int64, endedAt: Int64?, own: Bool, joinedAt: Int64? = nil
   ) {
     self.callId = callId
     self.groupId = groupId
@@ -31,6 +38,7 @@ public struct GroupCall: Sendable, Hashable, Identifiable, CustomStringConvertib
     self.startedAt = startedAt
     self.endedAt = endedAt
     self.own = own
+    self.joinedAt = joinedAt
   }
 
   /// Never the secret or the DID.
@@ -106,6 +114,9 @@ public protocol GroupCallStore: Sendable {
 
   /// The group's calls, newest first, live and ended, for its thread.
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]>
+
+  /// Records that this device joined `callId` at `at`, over an earlier join of it.
+  func markJoined(callId: String, at: Int64) async throws
 
   /// Ends `callId` at `at` and blanks its secret.
   ///

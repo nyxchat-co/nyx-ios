@@ -862,6 +862,15 @@ public actor GroupCallManager {
     return false
   }
 
+  /// The time this device got into the call's room, which its row in the chat reads.
+  private func keepJoin(of run: Run) async {
+    do {
+      try await store.markJoined(callId: run.call.callId, at: nowMs())
+    } catch {
+      log.warning("Group call join not stored: \(errorTypeName(error))")
+    }
+  }
+
   /// Records our call and fans its start out to the group, once we are in the room.
   private func announceStart(_ run: Run) async -> Bool {
     let call = run.call
@@ -927,6 +936,7 @@ public actor GroupCallManager {
         return
       }
       run.deadline?.cancel()
+      let isFirst = !run.connectedOnce
       run.connectedOnce = true
       guard await announceStart(run) else {
         await handle(.failed(.unavailable), of: run)
@@ -937,6 +947,8 @@ public actor GroupCallManager {
       waitForProof(run)
       if !run.isAdopted { await system.reportConnected(uuid: run.uuid) }
       leaveIfOver(run)
+      // Last, so nothing of the connect waits for the write; each join of a call is kept
+      if isFirst { await keepJoin(of: run) }
     } catch {
       guard run.machine.state.phase == .joining else { return }
       log.debug("Group call connect failed")

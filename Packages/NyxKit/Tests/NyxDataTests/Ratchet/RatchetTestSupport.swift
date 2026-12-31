@@ -58,6 +58,14 @@ final class FakeRatchetDirectory: RatchetPeerDirectory {
 
   func haveUntil() async throws -> Int64? { state.withLock { $0.haveUntil } }
 
+  func movedFrom(ourDid: String, formerDid: String) async throws -> MovedPeer? { nil }
+
+  func isTaken(_ did: String, besides conversationId: String) async throws -> Bool { false }
+
+  func moveBack(_ moved: MovedPeer, to formerDid: String) async throws {}
+
+  func movedAfterInit(formerDid: String, at: Int64) async throws {}
+
   /// The last frame before each long silence the directory was told of.
   var returns: [Int64] { state.withLock { $0.returns } }
 

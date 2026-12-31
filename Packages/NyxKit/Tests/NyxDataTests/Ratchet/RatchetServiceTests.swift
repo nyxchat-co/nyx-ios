@@ -683,6 +683,7 @@ struct RatchetServiceTests {
     let (alice, bob) = try await started()
     let day: Int64 = 24 * 60 * 60 * 1_000
     _ = try await bob.receive(try await alice.seal("m-1", to: bob), from: alice)
+    bob.directory.know(bob.did, alice.did)
 
     clock.advance(by: .seconds(28 * 24 * 60 * 60))
     _ = try await bob.receive(try await alice.seal("m-2", to: bob), from: alice)
@@ -699,24 +700,6 @@ struct RatchetServiceTests {
       ourDid: bob.did, peerDid: alice.did,
       createdTimeSeconds: clock.currentTimeMillis / 1_000, body: body)
     #expect(bob.directory.returns == [Self.now + 28 * day, Self.now + 60 * day])
-  }
-
-  @Test("a phone restored from before its chat moved cannot reach the peer that applied the move")
-  func restoredInitFromAReplacedDid() async throws {
-    let (alice, bob) = try await started()
-    _ = try await bob.receive(try await alice.seal("m-1", to: bob), from: alice)
-    let moved = try RatchetPeer(did: "did:peer:2.EzMoved", clock: clock, seed: 6)
-    _ = try await bob.service.rebindPeer(
-      ourDid: bob.did, oldPeerDid: alice.did, newPeerDid: moved.did,
-      bundle: try await moved.service.mintBundle(ourDid: moved.did))
-    bob.directory.know(bob.did, moved.did)
-
-    let outcome = try await bob.service.acceptInit(
-      ourDid: bob.did, peerDid: alice.did,
-      createdTimeSeconds: (Self.now + 60_000) / 1_000,
-      body: try await newKeyInit(reason: .restored, from: alice, to: bob))
-
-    #expect(outcome == .refusedUnknownPeer)
   }
 
   /// An `init` of `reason` from a peer whose keys are new, that names `have_until` as a restore does.

@@ -5,7 +5,7 @@ import NyxFoundation
 
 /// The schema of the app's database: the tables, columns, indices and foreign keys of nyx-android's
 /// Room `AppDatabase` at its schema version 35 (`androidVersion`), which iOS keeps as its schema
-/// version 41 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
+/// version 42 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
 /// `mailboxStatements`, the device tables of `deviceStatements`, the diagnostic log of `diagStatements` and the wallet of `payStatements` in a shape of their own, `pay_codes`
 /// being Room's, and the `group_member_moves` and `group_leave_delay` tables, which Room keeps as the `moved_to` column of
 /// `group_members` and the `not_before` column of `group_leave_outbox`). The two numbers are
@@ -45,8 +45,8 @@ import NyxFoundation
 /// `blocked` mark of `conversations`; its 27 the call tables and the pinned columns of `messages`, and the `nickname` of `contacts`.
 ///
 /// Version 41 is the first public release's. A later schema change replaces `statements`, raises
-/// `version` (`SchemaParityTests` fails until it does) and adds a `Migration(from: 41, to: 42)` to
-/// `migrations`, all in one step: `scripts/ci-hygiene.sh schema` fails until it does. A file no
+/// `version` (`SchemaParityTests` fails until it does) and adds the `Migration` from the version
+/// before to `migrations`, all in one step: `scripts/ci-hygiene.sh schema` fails until it does. A file no
 /// step leads from is left as it is, and the person is asked to update (`apply(to:)`).
 ///
 /// Each statement is the `createSql` of its table or index in
@@ -61,7 +61,7 @@ import NyxFoundation
 /// `PRAGMA user_version` holds `version`, as Room keeps its own there.
 enum AppDatabaseSchema {
   /// The schema version of this build, stored in the file's `PRAGMA user_version`.
-  static let version = 41
+  static let version = 42
 
   /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 35)`.
   /// It rises with Android's: an archive of a newer schema is refused, so a number left behind stops
@@ -438,13 +438,14 @@ enum AppDatabaseSchema {
     """,
     // The group calls a group announced (`docs/protocols/group-calls.md`): one row per `call_id`,
     // with the member that started it, the secret its room derives from (blanked when the call
-    // ends or after 12 hours), whether it carries video, when it started and ended, and whether
-    // this device started it. Android keeps the same table in a shape of its own.
+    // ends or after 12 hours), whether it carries video, when it started and ended, whether this
+    // device started it, and when it last joined it. Android keeps the same table in a shape of
+    // its own.
     """
     CREATE TABLE IF NOT EXISTS `group_calls` (`call_id` TEXT NOT NULL, `group_id` TEXT NOT NULL, \
     `starter_did` TEXT NOT NULL, `secret` TEXT, `video` INTEGER NOT NULL, `started_at` INTEGER NOT \
-    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, PRIMARY KEY(`call_id`), FOREIGN \
-    KEY(`group_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+    NULL, `ended_at` INTEGER, `own` INTEGER NOT NULL, `joined_at` INTEGER DEFAULT -1, PRIMARY KEY(`call_id`), \
+    FOREIGN KEY(`group_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
     """,
     // The ring keys of the group DIDs (`docs/protocols/group-calls.md`, "Ring wake"): our row
     // holds the key our DID in the group is rung with and its `n`; a member's row holds that DID's
@@ -621,11 +622,22 @@ enum AppDatabaseSchema {
   struct Migration: Sendable {
     let from: Int
     let to: Int
+    /// The tables the step rebuilds, and those that refer to one of them. Only these are checked
+    /// for a reference to nothing: a check of the whole file reads every page of it, and one
+    /// damaged page would then keep the file from ever opening.
+    let rebuilds: [String]
     let run: @Sendable (Database) throws -> Void
   }
 
   /// Every step from version 41, the first public release's.
-  static let migrations: [Migration] = []
+  static let migrations: [Migration] = [
+    // A call stored before this cannot say whether this device was in it, so it reads the default,
+    // `GroupCall.joinNotKept`, and none reads as missed. The default rewrites no row: a step that
+    // read the table would fail for good on one damaged page of it. A new row stores its own value.
+    Migration(from: 41, to: 42, rebuilds: []) { db in
+      try db.execute(sql: "ALTER TABLE `group_calls` ADD COLUMN `joined_at` INTEGER DEFAULT -1")
+    }
+  ]
 
   /// Leaves the database `writer` opens at `version`, with everything it held.
   ///
@@ -658,7 +670,8 @@ enum AppDatabaseSchema {
     while let step = migrations.first(where: { $0.from == steps.last?.to ?? stored.version }) {
       steps.append(step)
     }
-    guard steps.last?.to == version else {
+    // A version with no tables is no file of ours, and a step has nothing to start from
+    guard steps.last?.to == version, stored.hasSchema else {
       NyxLog(.persistence).warning(
         "The database is at schema version \(stored.version), which this build cannot read")
       // An update helps only against a newer build's file
@@ -671,7 +684,7 @@ enum AppDatabaseSchema {
       for step in steps {
         try db.inTransaction {
           try step.run(db)
-          try db.checkForeignKeys()
+          for table in step.rebuilds { try db.checkForeignKeys(in: table) }
           try db.execute(sql: "PRAGMA user_version = \(step.to)")
           return .commit
         }
