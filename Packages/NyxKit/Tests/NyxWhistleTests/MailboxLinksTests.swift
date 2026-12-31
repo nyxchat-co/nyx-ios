@@ -445,6 +445,23 @@ struct MailboxLinksTests {
       })
   }
 
+  @Test("below Maximum a link that waited for Tor dials at once, and a late dial is not dropped")
+  func belowMaximumAfterTor() async throws {
+    let rig = Self(maximum: false)
+    rig.tor.set(.off)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    rig.links.giveUp(Self.didB)
+    #expect(await waitUntil { rig.tor.calls.contains { $0.hasPrefix("start") } })
+    try await Task.sleep(for: .milliseconds(100))
+
+    rig.tor.set(.ready)
+
+    // The clock stands, so a gap of their own would hold both back
+    #expect(await waitUntil { rig.sockets.opened.count == 2 })
+  }
+
   @Test("below Maximum, work caused elsewhere brings a mailbox up as before")
   func belowMaximumNoReach() async {
     let rig = Self(maximum: false)
@@ -521,6 +538,45 @@ struct MailboxLinksTests {
 
     #expect(await waitUntil { linkUps() == 3 })
     rig.links.unpin(Self.didB)
+  }
+
+  @Test("beside a chat of the main account the first mailbox waits a gap too")
+  func besideMainEveryMailboxWaits() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+
+    rig.links.spread([Self.did], besideMain: true)
+    rig.links.wake(Self.did)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.map(\.whistleDid) == [Self.did]
+      })
+  }
+
+  @Test("turns that waited through a suspension do not run together")
+  func turnsRunOneAfterAnother() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    let slept = rig.clock.deadlines.count
+    rig.links.spread(["did:peer:2.EzFirst", Self.did, Self.didB])
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    #expect(await waitUntil { rig.clock.deadlines.count > slept })
+
+    // As a return from a suspension longer than every gap
+    rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax * 10)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.map(\.whistleDid) == [Self.did])
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.map(\.whistleDid) == [Self.did, Self.didB]
+      })
   }
 
   @Test("at its turn a mailbox that is down is dialled only for what was held back")

@@ -307,7 +307,8 @@ extension AppContainer {
       SendDueScheduledMessagesUseCase(
         session: appLockObserver,
         scheduled: { [unowned self] in try session().scheduledMessageRepository },
-        clock: systemClock)
+        clock: systemClock,
+        spread: { [unowned self] chats in await session().spreadChats(chats) })
     }
   }
 

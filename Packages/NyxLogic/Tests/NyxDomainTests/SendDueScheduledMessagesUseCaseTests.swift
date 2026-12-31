@@ -20,7 +20,7 @@ struct SendDueScheduledMessagesUseCaseTests {
       scheduled: { [scheduled, touched] in
         touched.increment()
         return scheduled
-      }, clock: clock)
+      }, clock: clock, spread: { _ in })
   }
 
   private func waiting(_ id: String, at: Int64, conversationId: String = "c") -> Message {
@@ -42,6 +42,30 @@ struct SendDueScheduledMessagesUseCaseTests {
     #expect(scheduled.claims.map(\.messageId) == ["first", "second", "third"])
     // The clock does not move between the claims, yet no two share a time
     #expect(scheduled.claims.map(\.at) == [10_000, 10_001, 10_002])
+  }
+
+  @Test("tells of the chats that came due together before it sends any, each once")
+  func spreadsSeveralChats() async throws {
+    scheduled.rows = [
+      waiting("a", at: 1_000, conversationId: "one"),
+      waiting("b", at: 2_000, conversationId: "two"),
+      waiting("c", at: 3_000, conversationId: "one"),
+    ]
+    let told = OSAllocatedUnfairLock(initialState: [(chats: [String], claimed: Int)]())
+    let useCase = SendDueScheduledMessagesUseCase(
+      session: usable, scheduled: { [scheduled] in scheduled }, clock: clock,
+      spread: { [scheduled] chats in
+        let claimed = scheduled.claims.count
+        told.withLock { $0.append((chats, claimed)) }
+      })
+
+    try await useCase()
+    // One chat alone has nothing to be kept apart from
+    scheduled.rows = [waiting("d", at: 1_000, conversationId: "one")]
+    try await useCase()
+
+    #expect(told.withLock { $0.map(\.chats) } == [["one", "two"]])
+    #expect(told.withLock { $0.map(\.claimed) } == [0])
   }
 
   @Test("sends nothing before the time")

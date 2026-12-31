@@ -161,6 +161,8 @@ final class WhistleLink: Sendable {
   private let restoreCount: @Sendable () async -> Int?
   private let onFrame: @Sendable () -> Void
   private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
+  /// Whether a mailbox link takes a gap of its own after waiting for Tor: at Maximum only.
+  private let spreads: @Sendable () -> Bool
   private let randomUnit: @Sendable () -> Double
   private let log: NyxLog
 
@@ -208,6 +210,7 @@ final class WhistleLink: Sendable {
     restoreCount: @escaping @Sendable () async -> Int? = { nil },
     onFrame: @escaping @Sendable () -> Void = {},
     onQuiet: @escaping @Sendable (_ authenticatedAt: Int64) -> Void = { _ in },
+    spreads: @escaping @Sendable () -> Bool = { false },
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog = NyxLog(.whistles)
   ) {
@@ -228,6 +231,7 @@ final class WhistleLink: Sendable {
     self.restoreCount = restoreCount
     self.onFrame = onFrame
     self.onQuiet = onQuiet
+    self.spreads = spreads
     self.randomUnit = randomUnit
     self.log = log
   }
@@ -547,7 +551,7 @@ final class WhistleLink: Sendable {
       if isDraining || Task.isCancelled { break }
       if torStatus() != .ready {
         await awaitTor()
-        if kind == .mailbox { await spreadAfterTor() }
+        if kind == .mailbox && spreads() { await spreadAfterTor() }
         continue
       }
       flags.withLock { $0.pollOnce = false }
@@ -635,8 +639,8 @@ final class WhistleLink: Sendable {
     linkState.set(.idle)
   }
 
-  /// Mailbox links that waited for Tor together do not dial together: each takes a gap of its own,
-  /// unless its chat is on screen or a call holds it.
+  /// At Maximum, mailbox links that waited for Tor together do not dial together: each takes a gap
+  /// of its own, unless its chat is on screen or a call holds it.
   private func spreadAfterTor() async {
     guard hasReason, !isDraining, !isHeld, torStatus() == .ready else { return }
     let gap = AppConstants.Mailbox.catchUpGap(

@@ -82,6 +82,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     /// The mailboxes whose turn after an act on several chats has not come (`spread`), each with
     /// the task that ends its wait.
     var turns: [String: Task<Void, Never>] = [:]
+    /// The turn made last, which the next one waits for.
+    var lastTurn: Task<Void, Never>?
     /// Those of them whose link something held back would have brought up.
     var owedAtTurn: Set<String> = []
   }
@@ -185,6 +187,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
       let waiting = Array(state.callAuths.values) + Array(state.turns.values)
       state.callAuths.removeAll()
       state.turns.removeAll()
+      state.lastTurn = nil
       state.owedAtTurn.removeAll()
       return (ended, tasks + waiting.map { Optional($0) })
     }
@@ -311,6 +314,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   /// Drops what asks for the link of `mailboxDid` to be dialled: what it owes stays queued for a
   /// later dial.
   public func giveUp(_ mailboxDid: String) {
+    // Below Maximum a link goes on waiting and dials once Tor is back, as it did before
+    guard maximum() else { return }
     state.withLock { $0.links[mailboxDid] }?.giveUp()
   }
 
@@ -330,7 +335,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
         restoreCount: { [registry] in try? await registry().restoreCount(of: mailboxDid) },
         onFrame: { [weak self] in self?.activity()?.frame(mailboxDid) },
         onQuiet: { [quieted] in quieted.send(QuietMailbox(did: mailboxDid, since: $0)) },
-        randomUnit: randomUnit, log: log)
+        spreads: maximum, randomUnit: randomUnit, log: log)
       state.links[mailboxDid] = link
       return (link, true)
     }
@@ -423,28 +428,33 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
   // MARK: One act on several chats
 
   /// One act of the person on several chats at Maximum: each chat's mailbox after the first is
-  /// written only once a gap of the catch-up has passed since the one before, so that they do not
-  /// move together. What it owes meanwhile stays queued. A chat the person opens or calls is not
-  /// made to wait.
-  public func spread(_ mailboxDids: [String]) {
+  /// written only once a gap of the catch-up has passed since the one before ran, so that they do
+  /// not move together, not even after the app was suspended with turns waiting. `besideMain` when
+  /// the act also writes a chat of the main account, whose frames leave at once: then the first
+  /// mailbox waits its gap too. What a mailbox owes meanwhile stays queued. A chat the person
+  /// opens or calls is not made to wait.
+  public func spread(_ mailboxDids: [String], besideMain: Bool = false) {
     guard maximum() else { return }
     var seen = Set<String>()
-    var delay: Duration = .zero
     let chats = mailboxDids.filter { seen.insert($0).inserted }
     let shown = chats.filter { did in state.withLock { $0.links[did] }?.hasPin == true }
-    for did in (shown + chats.filter { !shown.contains($0) }).dropFirst(max(1, shown.count)) {
-      delay += AppConstants.Mailbox.catchUpGap(
+    let atOnce = besideMain ? shown.count : max(1, shown.count)
+    for did in (shown + chats.filter { !shown.contains($0) }).dropFirst(atOnce) {
+      let gap = AppConstants.Mailbox.catchUpGap(
         raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000
           * Foundation.log(1 - randomUnit()))
-      let wait = delay
       state.withLock { state in
         guard state.sessionOpen, state.turns[did] == nil else { return }
-        state.turns[did] = Task { [weak self, clock] in
-          guard (try? await clock.sleep(for: wait)) != nil,
+        let before = state.lastTurn
+        let turn = Task { [weak self, clock] in
+          await before?.value
+          guard !Task.isCancelled, (try? await clock.sleep(for: gap)) != nil,
             self?.state.withLock({ $0.turns.removeValue(forKey: did) != nil }) == true
           else { return }
           await self?.takeTurn(did)
         }
+        state.turns[did] = turn
+        state.lastTurn = turn
       }
     }
   }
