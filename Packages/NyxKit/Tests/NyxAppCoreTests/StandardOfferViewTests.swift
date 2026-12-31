@@ -1,6 +1,8 @@
+import NyxDesignSystem
 import NyxDomain
 import NyxL10n
 import NyxTestSupport
+import SwiftUI
 import Testing
 import ViewInspector
 
@@ -108,7 +110,7 @@ struct StandardOfferViewTests {
     #expect(calls.values == ["wait", "wait", "settings"])
   }
 
-  @Test("for a second after it appears, again and again, the sheet takes no tap")
+  @Test("for a second each time it comes to the front the sheet takes no tap")
   func deadTime() async {
     let calls = Recorder<String>()
     let model = StandardOfferViewModel(
@@ -125,7 +127,7 @@ struct StandardOfferViewTests {
       model.onOpenSettings()
     }
 
-    // Not on screen yet, then in its first second
+    // Not on screen yet, then in its first second in front
     tapAll()
     model.onShown()
     tapAll()
@@ -137,7 +139,7 @@ struct StandardOfferViewTests {
     model.onKeepWaiting()
     #expect(calls.values == ["wait"])
 
-    // It comes back, after the network did: a second of nothing again
+    // It comes back, after a call or a system sheet: a second of nothing again
     clock.advance(by: .seconds(60))
     model.onShown()
     tapAll()
@@ -147,16 +149,42 @@ struct StandardOfferViewTests {
     #expect(await waitUntil { calls.values == ["wait", "switch"] })
   }
 
-  @Test("the sheet says when it appears")
-  func appears() throws {
+  @Test("the sheet says it came on screen, and goes on saying it under a system controller")
+  func front() async throws {
     let shown = Recorder<String>()
-    let sheet = StandardOfferSheet(
-      offer: StandardOffer(level: .tor, linked: false), onShown: { shown.append("shown") },
-      onKeepWaiting: {}, onSwitch: {}, onOpenSettings: {})
+    let host = WindowHost(
+      StandardOfferSheet(
+        offer: StandardOffer(level: .tor, linked: false), onShown: { shown.append("shown") },
+        onKeepWaiting: {}, onSwitch: {}, onOpenSettings: {}
+      )
+      .nyxTheme())
+    host.show()
+    defer { host.hide() }
+    #expect(await waitUntil { !shown.values.isEmpty })
+    let alone = shown.values.count
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(shown.values.count == alone)
 
-    // The first view down the tree that has something to do on appearing is the sheet itself
-    _ = try sheet.inspect().find(where: { (try? $0.callOnAppear()) != nil })
+    // A share sheet or a picker, which SwiftUI draws the offer under
+    let root = try #require(host.rootWindow.rootViewController)
+    let over = UIViewController()
+    over.modalPresentationStyle = .pageSheet
+    // Not awaited: the test's window is on no screen, so the presentation never reports its end
+    root.present(over, animated: false, completion: nil)
+    #expect(await waitUntil { shown.values.count > alone + 1 })
+  }
 
-    #expect(shown.values == ["shown"])
+  @Test("what a switch did not do is not said over the PIN")
+  func failureAndThePin() {
+    let notifier = InAppNotifier()
+    notifier.isLocked = true
+    notifier.show(.levelFailure(.torForAllNotChanged))
+    #expect(notifier.current == nil)
+
+    notifier.isLocked = false
+    notifier.show(.levelFailure(.torForAllNotChanged))
+    #expect(notifier.current != nil)
+    notifier.isLocked = true
+    #expect(notifier.current == nil)
   }
 }

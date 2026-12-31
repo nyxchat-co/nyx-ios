@@ -10,6 +10,7 @@ struct StandardOfferSheet: View {
   @Environment(\.nyxTheme) private var theme
 
   let offer: StandardOffer
+  /// The sheet came on screen, or a system controller is over it.
   var onShown: () -> Void = {}
   let onKeepWaiting: () -> Void
   let onSwitch: () -> Void
@@ -41,9 +42,9 @@ struct StandardOfferSheet: View {
       }
       .padding(.horizontal, NyxDimensions.spacingSmall)
     }
+    .background { FrontWatch(onShown: onShown) }
     // The sheet comes unasked: a keyboard left up would cover it and type into what is behind it
     .onAppear {
-      onShown()
       UIApplication.shared.sendAction(
         #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
@@ -58,6 +59,38 @@ struct StandardOfferSheet: View {
 
   static func settingsKey(_ offer: StandardOffer) -> L10nKey {
     offer.level.maxAnonymity ? .torOfferPrivacySettings : .torBannerAction
+  }
+}
+
+/// Says that the sheet came into a window, and goes on saying so while a controller the system
+/// presents (a share sheet, a picker, an alert) is over that window: SwiftUI draws the sheet under
+/// it all along and hears nothing when it is dismissed, so this looks as long as it is there.
+private struct FrontWatch: UIViewRepresentable {
+  static let interval = Duration.milliseconds(100)
+
+  let onShown: () -> Void
+
+  func makeUIView(context: Context) -> Probe { Probe() }
+
+  func updateUIView(_ probe: Probe, context: Context) { probe.onShown = onShown }
+
+  final class Probe: UIView {
+    var onShown: () -> Void = {}
+    private var watch: Task<Void, Never>?
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      watch?.cancel()
+      guard window != nil else { return }
+      watch = Task { [weak self] in
+        // It came into a window: the first time, or back from under a full screen
+        self?.onShown()
+        while (try? await Task.sleep(for: FrontWatch.interval)) != nil {
+          guard let self else { return }
+          if window?.rootViewController?.presentedViewController != nil { onShown() }
+        }
+      }
+    }
   }
 }
 

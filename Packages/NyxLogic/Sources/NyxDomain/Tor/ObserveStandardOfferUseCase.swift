@@ -10,20 +10,26 @@ struct OfferReading: Sendable, Equatable {
   var connected = false
   var dialling = false
   var online = false
+  /// Tor's supervisor finds no usable network: behind a sign-in portal the app's status still says
+  /// there is one.
+  var torOffline = false
   var foreground = false
   var roundFailed = false
   var tor = TorState.off
   var clockFault = false
 }
 
-/// How long the main socket has been waited for over Tor since it last authenticated: nyx-android's
-/// `OfferWait`. Unlike the waiting of the connection strip (`MainTorWait`) it is not paid back: an
-/// authenticated socket ends it, and so do a lock and a level without Tor. It stands still in the
-/// background, in a parked session, with no network and while nothing dials.
+/// How long Tor itself has not connected while the main socket was waited for, since the socket last
+/// authenticated: nyx-android's `OfferWait`. Unlike the waiting of the connection strip
+/// (`MainTorWait`) it is not paid back: an authenticated socket ends it, and so do a lock and a level
+/// without Tor. It stands still in the background, in a parked session, with no network, while
+/// nothing dials, and while Tor is connected: a server that stays silent then, or whoever floods its
+/// onion service, must not bring the offer up.
 ///
 /// Once it reaches its limit the offer stays `due` for as long as that wait goes on, whatever the
-/// routes do next, so it does not close under the person's finger. "Keep waiting" holds it back
-/// until the socket has authenticated once, across a lock too.
+/// routes and Tor do next, so it does not close under the person's finger. "Keep waiting" holds it
+/// back until the socket has authenticated once, across a lock too; the second one in this process
+/// holds it back for good.
 ///
 /// Pure: `after(_:at:)` steps it with a reading and the time it was read at, on any clock that
 /// never runs backwards.
@@ -33,30 +39,41 @@ struct OfferWait: Sendable {
   var waited: Duration = .zero
   var due = false
   var keptWaiting = false
+  var timesKept = 0
   var torClockWrong = false
 
   private var counting: Bool {
     reading.session == .open && reading.level.torForAll && reading.dialling && !reading.connected
-      && reading.online && reading.foreground
+      && reading.online && !reading.torOffline && reading.foreground
   }
+
+  private var growing: Bool { counting && reading.tor != .connected }
 
   /// The level to make the offer at, or nil while there is none to make.
   var offeredAt: PrivacyLevel? {
-    counting && due && !keptWaiting && !torClockWrong && !reading.clockFault ? reading.level : nil
+    counting && due && !keptWaiting && timesKept < AppConstants.Mediator.standardOfferKeeps
+      && !torClockWrong && !reading.clockFault ? reading.level : nil
+  }
+
+  mutating func keepWaiting() {
+    // Two taps on one sheet are one
+    if !keptWaiting { timesKept += 1 }
+    keptWaiting = true
   }
 
   /// How long until the wait reaches its limit, or nil while it does not grow towards one.
   var dueIn: Duration? {
-    counting && !due ? Self.limit(reading) - waited : nil
+    growing && !due ? Self.limit(reading) - waited : nil
   }
 
   func after(_ next: OfferReading, at now: Duration) -> OfferWait {
     let over = next.session == .locked || !next.level.torForAll || next.connected
-    let total: Duration = over ? .zero : (counting ? waited + (now - at) : waited)
+    let total: Duration = over ? .zero : (growing ? waited + (now - at) : waited)
     var stepped = OfferWait(reading: next, at: now, waited: total)
     stepped.due =
       !over && (due || total >= Self.limit(reading) || total >= Self.limit(next))
     stepped.keptWaiting = keptWaiting && !next.connected
+    stepped.timesKept = timesKept
     // Tor says it once and goes on trying: held until Tor names another reason or gets through
     stepped.torClockWrong =
       switch next.tor {
@@ -150,10 +167,11 @@ public final class ObserveStandardOfferUseCase: Sendable {
   /// The wait as it stands.
   var wait: OfferWait { state.withLock { $0.wait } }
 
-  /// The person chose to wait: nothing is offered again until the socket has authenticated once.
+  /// The person chose to wait: nothing is offered again until the socket has authenticated once,
+  /// and after the second time nothing more in this process.
   public func keepWaiting() {
     state.withLock { current in
-      current.wait.keptWaiting = true
+      current.wait.keepWaiting()
       publish(&current)
     }
   }
@@ -175,7 +193,10 @@ public final class ObserveStandardOfferUseCase: Sendable {
     follow(routes.observePrivacyLevel()) { $0.level = $1 }
     follow(connection.observeIsConnected()) { $0.connected = $1 }
     follow(connection.observeIsDialling()) { $0.dialling = $1 }
-    follow(tor.route()) { $0.roundFailed = $1.unreachable }
+    follow(tor.route()) {
+      $0.roundFailed = $1.unreachable
+      $0.torOffline = $1.offline
+    }
     follow(tor.state()) { $0.tor = $1 }
     follow(connection.observeClockFault()) { $0.clockFault = $1 }
   }

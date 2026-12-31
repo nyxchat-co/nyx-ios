@@ -49,9 +49,19 @@ public struct AppRootView: View {
 
   /// The offer of Standard as the root draws it.
   static func offerOnScreen(
-    _ offer: StandardOffer?, isPastOnboarding: Bool, isAuthenticated: Bool, isBlocked: Bool
+    _ offer: StandardOffer?, isPastOnboarding: Bool, isAuthenticated: Bool, isBlocked: Bool,
+    isCovered: Bool
   ) -> StandardOffer? {
-    isPastOnboarding && isAuthenticated && !isBlocked ? offer : nil
+    isPastOnboarding && isAuthenticated && !isBlocked && !isCovered ? offer : nil
+  }
+
+  /// Whether something lies where the offer would: a call's screens, the security warning, the IP
+  /// question of a group ring, or the cover of an app that is not active.
+  static func isOfferCovered(
+    isSceneActive: Bool, showsCall: Bool, showsGroupCall: Bool, showsWarning: Bool,
+    isAsking: Bool
+  ) -> Bool {
+    !isSceneActive || showsCall || showsGroupCall || showsWarning || isAsking
   }
 
   /// The content reads the palette from its environment, so the theme is applied above it. The
@@ -193,12 +203,17 @@ private struct AppRootContent: View {
   }
 
   /// The offer of Standard to show: past onboarding and the PIN, so the sheet goes with the lock,
-  /// and never over a gate that blocks the app.
+  /// never over a gate that blocks the app, and only while it would be on top.
   private var standardOffer: StandardOffer? {
     AppRootView.offerOnScreen(
       shell.standardOffer.offer, isPastOnboarding: shell.router.isPastOnboarding,
       isAuthenticated: shell.isAuthenticated,
-      isBlocked: shell.superseded.isSuperseded || shell.updateRequired.showsFullScreen)
+      isBlocked: shell.superseded.isSuperseded || shell.updateRequired.showsFullScreen,
+      isCovered: AppRootView.isOfferCovered(
+        isSceneActive: scenePhase == .active, showsCall: showsCall, showsGroupCall: showsGroupCall,
+        showsWarning: shell.securityWarning.warningToShow != nil
+          && !shell.securityWarning.pendingFindings.isEmpty,
+        isAsking: groupRing.ipWarningCallId != nil))
   }
 
   var body: some View {

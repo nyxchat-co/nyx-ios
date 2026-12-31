@@ -1,8 +1,17 @@
 import FeatureChats
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 import NyxL10n
 import Observation
+
+extension Notice {
+  /// What a change of the level asked for outside Settings did not do. It is not for the PIN
+  /// screen: a lock drops it.
+  static func levelFailure(_ key: L10nKey) -> Notice {
+    Notice(tone: .error, title: L10n.string(key), isPastPinOnly: true)
+  }
+}
 
 /// The offer of Standard and what its buttons do: nyx-android's `StandardOfferViewModel`. Nothing
 /// here switches without a tap.
@@ -14,7 +23,7 @@ public final class StandardOfferViewModel {
 
   private var current: StandardOffer?
   private var switching = false
-  /// How long ago the sheet appeared; nil before it did.
+  /// How long ago the sheet came to the front; nil before it did.
   @ObservationIgnored private var shownFor: (() -> Duration)?
 
   @ObservationIgnored private let observeOffer: @Sendable () -> AsyncStream<StandardOffer?>
@@ -49,10 +58,10 @@ public final class StandardOfferViewModel {
     for await offer in observeOffer() { current = offer }
   }
 
-  /// The sheet appeared, for the first time or again.
+  /// The sheet came on screen, or a system controller is over it: its dead time starts over.
   public func onShown() { shownFor = stopwatch() }
 
-  /// A tap in the sheet's first moment was meant for what it covered.
+  /// A tap in the first moment in front was meant for what was there before.
   private var takesTouches: Bool {
     guard let shownFor else { return false }
     return shownFor() >= AppConstants.Mediator.standardOfferDeadTime

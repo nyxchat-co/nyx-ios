@@ -421,7 +421,7 @@ public final class AppContainer: Sendable {
 
   public var switchToStandard: SwitchToStandardUseCase {
     SwitchToStandardUseCase(
-      routes: mediatorRouteRepository, setPrivacyLevel: setPrivacyLevel, session: appLockObserver,
+      setPrivacyLevel: setPrivacyLevel, session: appLockObserver,
       observeStandardReturn: observeStandardReturn)
   }
 

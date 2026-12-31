@@ -31,8 +31,10 @@ struct StandardReturnRowTests {
   func row() throws {
     let row = try list().inspect().find(StandardReturnRow.self)
 
-    _ = try row.find(text: L10n.string(.torOfferReturnRow))
-    try row.find(ViewType.Button.self).tap()
+    // The words are inside the button, so a tap anywhere on the line takes it
+    let button = try row.find(ViewType.Button.self)
+    _ = try button.find(text: L10n.string(.torOfferReturnRow))
+    try button.tap()
 
     #expect(taps.values == ["back"])
   }

@@ -39,8 +39,8 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// The preferences key of the level.
   public static let keyPrivacyLevel = "privacy_level"
 
-  /// The preferences key of the level left through the offer of Standard and when, as
-  /// `tor:1700000000000`; empty once a change of the level forgot it.
+  /// The preferences key of the level left through the offer of Standard, by its name alone; empty
+  /// once a change of the level forgot it.
   public static let keyReturnLevel = "privacy_level_return"
 
   /// The preferences key of the mark that the onion route accepted this account.
@@ -180,18 +180,14 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   }
 
   /// `setLevel(_:)`, with `leaving` the level the person leaves through the offer of Standard: kept
-  /// as the way back, with the time (`atMs`), in the one write of the new level, so an app that
-  /// dies leaves neither without the other. Any other change of the level forgets the way back in
-  /// that same write.
+  /// as the way back in the one write of the new level, so an app that dies leaves neither without
+  /// the other. Any other change of the level forgets the way back in that same write.
   @discardableResult
-  public func setLevel(
-    _ new: PrivacyLevel, leaving: PrivacyLevel?,
-    atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-  ) -> Bool {
+  public func setLevel(_ new: PrivacyLevel, leaving: PrivacyLevel?) -> Bool {
     let raising = new > level.value
     var values = [Self.keyPrivacyLevel: new.rawValue]
     if let leaving {
-      values[Self.keyReturnLevel] = Self.wayBack(leaving, atMs: atMs)
+      values[Self.keyReturnLevel] = leaving.rawValue
     } else if new != level.value {
       values[Self.keyReturnLevel] = ""
     }
@@ -241,8 +237,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     guard level.value == .standard else { return nil }
     do {
       guard let stored = try preferences.getString(Self.keyReturnLevel),
-        let name = stored.split(separator: ":").first,
-        let left = PrivacyLevel(rawValue: String(name)), left.torForAll
+        let left = PrivacyLevel(rawValue: stored), left.torForAll
       else { return nil }
       return left
     } catch {
@@ -251,12 +246,10 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     }
   }
 
-  /// Stores, under one key, the level the person left through the offer of Standard and when
-  /// (`atMs`). The next change of the level forgets it.
-  public func rememberReturnLevel(
-    _ left: PrivacyLevel, atMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-  ) {
-    write(Self.keyReturnLevel, Self.wayBack(left, atMs: atMs))
+  /// Stores the level the person left through the offer of Standard. The next change of the level
+  /// forgets it.
+  public func rememberReturnLevel(_ left: PrivacyLevel) {
+    write(Self.keyReturnLevel, left.rawValue)
   }
 
   /// Records that the mediator accepted (or, with `false`, asked again for the dearer proof of) an
@@ -296,10 +289,6 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
         established: false, stored: false, resolved: true, chosen: false)
     }
     publish(.maximum)
-  }
-
-  private static func wayBack(_ left: PrivacyLevel, atMs: Int64) -> String {
-    "\(left.rawValue):\(atMs)"
   }
 
   /// Reads the choice again while it is not known.

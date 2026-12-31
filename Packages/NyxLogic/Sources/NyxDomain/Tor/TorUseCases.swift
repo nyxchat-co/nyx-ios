@@ -173,11 +173,24 @@ public final class SetPrivacyLevelUseCase: Sendable {
     return stream
   }
 
-  /// A change the person asked for. `leaving` is for the offer of Standard alone
+  /// A change the person asked for.
+  public func callAsFunction(_ target: PrivacyLevel) async -> PrivacyLevelResult {
+    await inTurn(target, ifAt: nil, leaving: nil) ?? .notChanged
+  }
+
+  /// A change tapped while the level was `expected`: nil, with nothing done, when it is another one
+  /// by the time the change's turn comes. `leaving` is for the offer of Standard alone
   /// (`MediatorRouteRepository.setPrivacyLevel(_:leaving:)`).
-  public func callAsFunction(_ target: PrivacyLevel, leaving: PrivacyLevel? = nil) async
-    -> PrivacyLevelResult
-  {
+  public func callAsFunction(
+    _ target: PrivacyLevel, ifAt expected: PrivacyLevel, leaving: PrivacyLevel? = nil
+  ) async -> PrivacyLevelResult? {
+    await inTurn(target, ifAt: expected, leaving: leaving)
+  }
+
+  /// One change at a time. Nil only when the level is not `expected`.
+  private func inTurn(
+    _ target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?
+  ) async -> PrivacyLevelResult? {
     count(+1)
     defer { count(-1) }
     // A cancelled wait changes nothing
@@ -185,6 +198,7 @@ public final class SetPrivacyLevelUseCase: Sendable {
     defer { lock.unlock() }
     if let lowest = await floor.withLock({ $0 })?(), target < lowest { return .notChanged }
     let from = routes.privacyLevel
+    if let expected, from != expected { return nil }
     let result = await change(to: target, leaving: leaving)
     if from != target, result == .applied || result == .notSaved {
       await syncRecorder.withLock { $0 }?.settingsChanged(name: nil, level: target.backupName)

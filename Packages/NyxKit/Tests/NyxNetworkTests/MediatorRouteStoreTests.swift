@@ -292,8 +292,8 @@ struct MediatorRouteStoreTests {
       #expect(store.setLevel(.standard))
       #expect(store.returnLevel() == nil, "Standard chosen by hand")
 
-      store.rememberReturnLevel(.tor, atMs: 1_700_000_000_000)
-      #expect(preferences.values[MediatorRouteStore.keyReturnLevel] == "tor:1700000000000")
+      store.rememberReturnLevel(.tor)
+      #expect(preferences.values[MediatorRouteStore.keyReturnLevel] == "tor")
       // The same level again is no change
       #expect(store.setLevel(.standard))
       let reopened = MediatorRouteStore(preferences: preferences)
@@ -313,11 +313,11 @@ struct MediatorRouteStoreTests {
     #expect(store.chooseInitialLevel(.tor))
     let before = preferences.writes.count
 
-    #expect(store.setLevel(.standard, leaving: .tor, atMs: 1_700_000_000_000))
+    #expect(store.setLevel(.standard, leaving: .tor))
 
     let switched = [
       MediatorRouteStore.keyPrivacyLevel: "standard",
-      MediatorRouteStore.keyReturnLevel: "tor:1700000000000",
+      MediatorRouteStore.keyReturnLevel: "tor",
     ]
     #expect(Array(preferences.writes.dropFirst(before)) == [switched])
     #expect(MediatorRouteStore(preferences: preferences).returnLevel() == .tor)
@@ -335,7 +335,7 @@ struct MediatorRouteStoreTests {
     let preferences = FlakyAutoDownloadPreferences()
     let store = MediatorRouteStore(preferences: preferences)
     #expect(store.setLevel(.tor))
-    store.rememberReturnLevel(.tor, atMs: 1)
+    store.rememberReturnLevel(.tor)
 
     #expect(store.returnLevel() == nil)
     store.reset()

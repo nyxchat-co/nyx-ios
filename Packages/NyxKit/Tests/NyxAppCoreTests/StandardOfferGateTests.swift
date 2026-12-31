@@ -53,7 +53,7 @@ struct StandardOfferGateTests {
   func noRow() async throws {
     let harness = try harness(.standard)
     let container = harness.container
-    preferences.putString(MediatorRouteStore.keyReturnLevel, "tor:1")
+    preferences.putString(MediatorRouteStore.keyReturnLevel, "tor")
     let shown = Latest(container.observeStandardReturn())
 
     #expect(await !waitUntil(timeout: .milliseconds(500)) { shown.value == true })
@@ -64,16 +64,37 @@ struct StandardOfferGateTests {
     #expect(await waitUntil { shown.value == true })
   }
 
-  @Test("the root draws the offer only past onboarding and the PIN, and under no gate")
+  @Test("an inactive app or anything drawn over the root covers the offer")
+  func covered() {
+    func covered(
+      active: Bool = true, call: Bool = false, group: Bool = false, warning: Bool = false,
+      asking: Bool = false
+    ) -> Bool {
+      AppRootView.isOfferCovered(
+        isSceneActive: active, showsCall: call, showsGroupCall: group, showsWarning: warning,
+        isAsking: asking)
+    }
+
+    #expect(!covered())
+    #expect(covered(active: false))
+    #expect(covered(call: true))
+    #expect(covered(group: true))
+    #expect(covered(warning: true))
+    #expect(covered(asking: true))
+  }
+
+  @Test("the root draws the offer only past onboarding and the PIN, under no gate and uncovered")
   func root() {
     let offer = StandardOffer(level: .tor, linked: false)
-    let cases: [(past: Bool, pin: Bool, blocked: Bool, drawn: Bool)] = [
-      (true, true, false, true), (false, true, false, false), (true, false, false, false),
-      (true, true, true, false),
+    let cases: [(past: Bool, pin: Bool, blocked: Bool, covered: Bool, drawn: Bool)] = [
+      (true, true, false, false, true), (false, true, false, false, false),
+      (true, false, false, false, false), (true, true, true, false, false),
+      (true, true, false, true, false),
     ]
     for item in cases {
       let drawn = AppRootView.offerOnScreen(
-        offer, isPastOnboarding: item.past, isAuthenticated: item.pin, isBlocked: item.blocked)
+        offer, isPastOnboarding: item.past, isAuthenticated: item.pin, isBlocked: item.blocked,
+        isCovered: item.covered)
       #expect((drawn != nil) == item.drawn, "\(item)")
     }
   }

@@ -31,7 +31,7 @@ struct StandardReturnTests {
     _ observed: ObserveStandardReturnUseCase
   ) -> SwitchToStandardUseCase {
     SwitchToStandardUseCase(
-      routes: routes, setPrivacyLevel: level, session: usable, observeStandardReturn: observed)
+      setPrivacyLevel: level, session: usable, observeStandardReturn: observed)
   }
 
   private func goBack() -> ReturnFromStandardUseCase {
@@ -87,13 +87,98 @@ struct StandardReturnTests {
       let usable = FakeSessionUsable()
       item.arrange(routes, level, usable)
       let useCase = SwitchToStandardUseCase(
-        routes: routes, setPrivacyLevel: level, session: usable, observeStandardReturn: row(routes))
+        setPrivacyLevel: level, session: usable, observeStandardReturn: row(routes))
 
       #expect(await useCase() == item.expected, "\(item.name)")
 
       #expect(routes.privacyLevel == item.level, "\(item.name)")
       #expect(routes.storedReturnLevel == nil, "\(item.name)")
     }
+  }
+
+  @Test("the row is not shown for a moment while the switch still runs")
+  func noFlash() async {
+    let observed = row(routes)
+    let probe = RowProbe(observed)
+    #expect(await waitUntil { observed.seen.level == .tor })
+    let (running, finish) = AsyncStream.makeStream(of: Void.self)
+    routes.holdAfterLevelMoves { for await _ in running {} }
+    let level = setLevel(routes)
+
+    let tap = Task { await switchToStandard(routes, level, observed)() }
+
+    // The level is lowered and taken in, the switch not yet done
+    #expect(await waitUntil { observed.seen.level == .standard })
+    #expect(await !waitUntil(timeout: .milliseconds(200)) { observed.seen.row.shown })
+    finish.finish()
+    #expect(await tap.value == .applied)
+    #expect(!probe.latest)
+  }
+
+  /// A change to Maximum that has its turn and has not written yet: what is tapped now waits for
+  /// it. Calling what this returns lets it go on.
+  private func raiseUnderWay(_ level: SetPrivacyLevelUseCase) async -> (
+    finish: @Sendable () -> Void, raise: Task<PrivacyLevelResult, Never>
+  ) {
+    let (turn, finish) = AsyncStream.makeStream(of: Void.self)
+    let entered = StateCell(false)
+    level.setFloor {
+      entered.value = true
+      for await _ in turn {}
+      return nil
+    }
+    let raise = Task { await level(.maximum) }
+    #expect(await waitUntil { entered.value })
+    return ({ finish.finish() }, raise)
+  }
+
+  @Test("a raise that has its turn first is not undone by the switch that waited")
+  func raisedBeforeTheSwitch() async {
+    let observed = row(routes)
+    let level = setLevel(routes)
+    let (finish, raise) = await raiseUnderWay(level)
+
+    let tap = Task { await switchToStandard(routes, level, observed)() }
+    // The tap has passed the session and waits for the turn
+    #expect(await waitUntil { observed.seen.row.shownAtMs != nil })
+    finish()
+
+    #expect(await raise.value == .applied)
+    #expect(await tap.value == nil)
+    #expect(routes.privacyLevel == .maximum)
+    #expect(routes.calls == [.maximum])
+  }
+
+  @Test("a raise that has its turn first is not undone by the way back that waited")
+  func raisedBeforeTheWayBack() async {
+    await cameByTheOffer()
+    let level = setLevel(routes)
+    let back = ReturnFromStandardUseCase(routes: routes, setPrivacyLevel: level, session: usable)
+    let (finish, raise) = await raiseUnderWay(level)
+
+    let tap = Task { await back() }
+    #expect(await waitUntil { routes.returnReads > 0 })
+    finish()
+
+    #expect(await raise.value == .applied)
+    #expect(await tap.value == nil)
+    #expect(routes.privacyLevel == .maximum)
+    #expect(routes.calls == [.standard, .maximum])
+  }
+
+  @Test("a way back that is refused leaves its row up")
+  func refusedRowStays() async {
+    await cameByTheOffer()
+    let observed = row(routes)
+    let probe = RowProbe(observed)
+    #expect(await waitUntil { probe.latest })
+    observed.onDrawn()
+    routes.raiseFails(true)
+
+    #expect(await goBack()() == .notChanged)
+
+    #expect(observed.seen.row.shown)
+    #expect(probe.latest)
   }
 
   @Test("the tap on the row raises to Medium and forgets the way back")

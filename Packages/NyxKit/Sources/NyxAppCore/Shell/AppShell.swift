@@ -127,7 +127,7 @@ public final class AppShell {
       },
       openTorSettings: { navigationHandler.send(ScreenNavigation.torSettings) })
     let reportLevel: @MainActor (L10nKey) -> Void = { [notifier] key in
-      notifier.show(.error, L10n.string(key))
+      notifier.show(.levelFailure(key))
     }
     standardOffer = StandardOfferViewModel(
       observeOffer: { [unowned container] in container.observeStandardOffer() },

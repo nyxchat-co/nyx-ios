@@ -180,6 +180,9 @@ public enum AppConstants {
     /// How long the offer of Standard takes no touch after it appears: it comes unasked, over
     /// hands that are busy with something else.
     public static let standardOfferDeadTime: Duration = .seconds(1)
+
+    /// After this many "Keep waiting" in one process the offer of Standard does not come again.
+    public static let standardOfferKeeps = 2
   }
 
   /// Where the app is updated from, for the screens that offer an update.

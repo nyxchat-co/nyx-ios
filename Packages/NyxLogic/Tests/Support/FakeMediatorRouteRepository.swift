@@ -48,6 +48,14 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
   /// Makes a raise take effect but answer that it was not stored.
   public func raiseUnstored(_ unstored: Bool) { state.withLock { $0.raiseUnstored = unstored } }
 
+  private let held = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  /// Every change from now on waits for `hold` once the level has moved, as one does whose rest
+  /// still runs.
+  public func holdAfterLevelMoves(_ hold: @escaping @Sendable () async -> Void) {
+    held.withLock { $0 = hold }
+  }
+
   private let left = OSAllocatedUnfairLock(
     initialState: (level: PrivacyLevel?.none, reads: 0))
 
@@ -97,6 +105,7 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     // or none for a level that moves any other way
     if leaving != nil || level != choice.value { left.withLock { $0.level = leaving } }
     choice.value = level
+    await held.withLock { $0 }?()
     return !(raising && raiseUnstored)
   }
 }

@@ -95,6 +95,14 @@ struct OfferWaitTests {
         step(0, nil) { $0.online = false },
       ]),
     Row(
+      testDescription: "with Tor connected a silent server is not waited on, and what is due stays",
+      steps: [
+        step(200_000, nil) { $0.tor = .connecting(percent: 10) },
+        step(3_600_000, nil) { $0.tor = .connected },
+        step(99_999, nil) { $0.tor = .connecting(percent: 10) }, step(1, .tor),
+        step(3_600_000, .tor) { $0.tor = .connected },
+      ]),
+    Row(
       testDescription: "a dial that is paused offers nothing",
       steps: [
         step(200_000, nil), step(600_000, nil) { $0.dialling = false },
@@ -201,6 +209,57 @@ struct ObserveStandardOfferUseCaseTests {
     #expect(await waitUntil { probe.latest == medium })
   }
 
+  @Test("a network Tor cannot use is not waited on, whatever the app's status says")
+  func signInPortal() async {
+    let probe = offer()
+    #expect(await timerSet(in: .seconds(300)))
+    clock.advance(by: .seconds(200))
+
+    // Behind a sign-in portal the status stays connected: its check asks nobody over Tor
+    tor.set(route: TorRouteState(offline: true))
+    #expect(await waitUntil { clock.sleeperCount == 0 })
+    clock.advance(by: .seconds(600))
+    #expect(probe.latest == nil)
+
+    tor.set(route: TorRouteState())
+    #expect(await timerSet(in: .seconds(100)))
+  }
+
+  @Test("with Tor connected and the server silent for an hour there is no offer")
+  func silentServer() async {
+    tor.set(.connected)
+    let probe = offer()
+    #expect(await waitUntil { probe.useCase.wait.reading.tor == .connected })
+    #expect(await waitUntil { probe.useCase.wait.reading.session == .open })
+
+    clock.advance(by: .seconds(3_600))
+
+    #expect(await !waitUntil(timeout: .milliseconds(300)) { probe.latest != nil })
+    #expect(probe.useCase.wait.offeredAt == nil)
+  }
+
+  @Test("after the second Keep waiting nothing is offered any more")
+  func keptTwice() async {
+    let probe = offer()
+    for _ in 0..<2 {
+      #expect(await timerSet(in: .seconds(300)))
+      clock.advance(by: .seconds(300))
+      #expect(await waitUntil { probe.latest == medium })
+      probe.useCase.keepWaiting()
+      #expect(await waitUntil { probe.latest == nil })
+      socket.connected = true
+      #expect(await waitUntil { probe.useCase.wait.reading.connected })
+      socket.connected = false
+    }
+
+    #expect(await timerSet(in: .seconds(300)))
+    clock.advance(by: .seconds(300))
+    #expect(await waitUntil { probe.useCase.wait.due })
+
+    #expect(probe.useCase.wait.offeredAt == nil)
+    #expect(probe.latest == nil)
+  }
+
   @Test("a linked device and Maximum get no switch")
   func noSwitch() async {
     main.value = false
@@ -249,6 +308,8 @@ struct ObserveStandardOfferUseCaseTests {
     clock.advance(by: .seconds(300))
     #expect(await waitUntil { probe.latest == medium })
 
+    // Two taps on one sheet are one "Keep waiting"
+    probe.useCase.keepWaiting()
     probe.useCase.keepWaiting()
     #expect(await waitUntil { probe.latest == nil })
     session.value = .locked

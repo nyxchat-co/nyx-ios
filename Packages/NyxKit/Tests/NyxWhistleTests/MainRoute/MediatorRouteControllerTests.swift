@@ -121,7 +121,7 @@ struct MediatorRouteControllerTests {
       $0[MediatorRouteStore.keyPrivacyLevel] != nil
     }
     #expect(written.count == 1)
-    #expect(written.first?[MediatorRouteStore.keyReturnLevel]?.hasPrefix("tor:") == true)
+    #expect(written.first?[MediatorRouteStore.keyReturnLevel] == "tor")
     #expect(repository.returnLevel() == .tor)
   }
 
