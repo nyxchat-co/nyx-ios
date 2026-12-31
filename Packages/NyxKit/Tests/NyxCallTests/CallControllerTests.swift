@@ -681,20 +681,20 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.microphone.last == false })
   }
 
-  @Test("a mute from the system's call screen shows on the app's")
+  @Test("a mute from the system's call screen shows on the app's", .timeLimit(.minutes(1)))
   func systemMuteIsPublished() async {
     let recorder = Recorder()
     let system = FakeSystem(recorder: recorder)
     let controller = makeController(recorder, system: system)
     await controller.bind()
     await controller.handle(.start(peer: peer, media: [.audio]))
-    var states = await controller.observeState().makeAsyncIterator()
-    #expect(await states.next()?.isMuted == false)
+    let states = await controller.observeState()
+    #expect(await !controller.state.isMuted)
 
     if let uuid = await recorder.outgoing.first { system.callKit.yield(.mute(uuid, true)) }
 
-    #expect(await eventually { await controller.state.isMuted })
-    #expect(await states.next()?.isMuted == true)
+    // The call goes on meanwhile, so other states may come before the muted one
+    #expect(await states.first { $0.isMuted } != nil)
   }
 
   @Test(
@@ -1530,12 +1530,12 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
     await controller.handle(.answerTapped)
     #expect(await eventually { await controller.state.phase == .fetching })
-    #expect(await (heldMedia(controller) != nil) == row.leavesTor)
+    #expect(await eventually { await (heldMedia(controller) != nil) == row.leavesTor })
 
     await row.steps(controller)
 
     #expect(await eventually { await controller.state.phase == row.phase })
-    #expect(await (heldMedia(controller) != nil) == row.asksNow)
+    #expect(await eventually { await (heldMedia(controller) != nil) == row.asksNow })
     #expect(await controller.needsMailboxWarning(controller.state.callID) == row.needsWarning)
     #expect(await recorder.grantsAsked.count == (row.phase == .connecting ? 1 : 0))
   }

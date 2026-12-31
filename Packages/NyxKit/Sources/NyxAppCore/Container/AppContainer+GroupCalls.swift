@@ -352,6 +352,9 @@ struct SessionGroupCallStore: GroupCallStore {
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
     store().observeCalls(groupId: groupId)
   }
+  func markJoined(callId: String, at: Int64) async throws {
+    try await store().markJoined(callId: callId, at: at)
+  }
   func end(callId: String, at: Int64) async throws -> Bool {
     try await store().end(callId: callId, at: at)
   }

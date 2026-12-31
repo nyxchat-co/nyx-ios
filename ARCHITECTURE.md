@@ -63,7 +63,10 @@ A wake arrives as an APNs alert with `mutable-content: 1`, a neutral text and a 
 the payload with a device push key and shows the kinds it carries in the app's language. Both device push keys are
 Keychain items of the service `com.nyx.nyxchat.push` in the shared group, readable after first unlock. The push
 state is a JSON file in the app group container, without key material, excluded from backups and shared under a file
-lock. A ring for a call arrives as a PushKit VoIP push registered as `apns-voip`.
+lock. A ring for a call arrives as a PushKit VoIP push registered as `apns-voip`, also where notifications are not
+allowed: then it is the only registration, and it is sent after the `apns` one was taken off. Two things follow there:
+the mediator sends such a registration no cancel wake, so a call the caller cancelled rings to its deadline, and a
+mailbox with `apns-voip` alone lets the mediator infer that notifications are refused.
 
 ## Calls
 
@@ -72,7 +75,7 @@ runs effects, `MediatorCallSignaling` sends the call frames over the mediator's 
 drives LiveKit's build of libwebrtc (VP8 only for video, relay-only ICE) and `CallKitSystem` shows the system call
 surface. An ICE-servers grant is refused unless its transport policy is `relay`, and a call-lane frame without an
 integer `age_ms` counts as stale, so it is a missed call and does not ring. A call never changes the privacy level;
-it asks for its own IP warning before any TURN request. Only `NyxCall` and `NyxGroupCall` link LiveKitWebRTC; group calls run on the LiveKit Swift SDK, which pins the same libwebrtc build. The protocol is section 11 of the protocol specification, with app detail in `nyx-android`'s `docs/protocols/calls.md`. Group call keys travel on the SFU's data channel as fixed 2048-byte AES-GCM packets under a key derived from the call secret, covers included, with a ratchet message inside; a participant is shown and given keys only after such a message opened in the ratchet session of the member its pid tags (`GroupCallKeys`, `GroupCallKeyPlan`). Its join and peeks use a Tor circuit of their own per room (`nyx-gcall-<room>`). The protocol text is `nyx-android`'s `docs/protocols/group-calls.md`.
+it asks for its own IP warning before any TURN request. Only `NyxCall` and `NyxGroupCall` link LiveKitWebRTC; group calls run on the LiveKit Swift SDK, which pins the same libwebrtc build. The protocol is section 11 of the protocol specification, with app detail in `nyx-android`'s `docs/protocols/calls.md`. Group call keys travel on the SFU's data channel as fixed 2048-byte AES-GCM packets under a key derived from the call secret, covers included, with a ratchet message inside; a participant is shown and given keys only after such a message opened in the ratchet session of the member its pid tags (`GroupCallKeys`, `GroupCallKeyPlan`). Its join and peeks use a Tor circuit of their own per room (`nyx-gcall-<room>`). The protocol text is `nyx-android`'s `docs/protocols/group-calls.md`. `group_calls` keeps when this device last got into each call's room (`joined_at`), which with the start and the end makes the call's row in the group's thread.
 
 ## Strings and design
 

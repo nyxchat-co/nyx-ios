@@ -61,6 +61,22 @@ struct GroupCallStoreTests {
     #expect(try await storage.groupCalls.call(callId: "old")?.secret == nil)
   }
 
+  @Test("should keep when this device last joined a call, whatever is announced of it after")
+  func keepsTheLastJoin() async throws {
+    _ = try await storage.groupCalls.insertIfAbsent(call("a"))
+    #expect(try await storage.groupCalls.call(callId: "a")?.joinedAt == nil)
+
+    try await storage.groupCalls.markJoined(callId: "a", at: 3_000)
+    try await storage.groupCalls.markJoined(callId: "a", at: 7_000)
+    _ = try await storage.groupCalls.insertIfAbsent(call("a"))
+    _ = try await storage.groupCalls.end(callId: "a", at: 9_000)
+
+    #expect(try await storage.groupCalls.call(callId: "a")?.joinedAt == 7_000)
+    let observed = try #require(
+      await storage.groupCalls.observeCalls(groupId: "g1").first { _ in true })
+    #expect(observed.map(\.joinedAt) == [7_000])
+  }
+
   @Test("should go with its group")
   func cascadesWithTheGroup() async throws {
     _ = try await storage.groupCalls.insertIfAbsent(call("a"))

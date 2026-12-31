@@ -517,6 +517,7 @@ private final class RecordingFacade: GroupCallsFacade, @unchecked Sendable {
 
   func observeState() -> AsyncStream<GroupCallState> { states }
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> { AsyncStream { $0.finish() } }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { AsyncStream { $0.finish() } }
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }
@@ -553,6 +554,7 @@ private struct RunningFacade: GroupCallsFacade {
 
   func observeState() -> AsyncStream<GroupCallState> { states }
   func observeJoinable(groupId: String) -> AsyncStream<GroupCall?> { AsyncStream { $0.finish() } }
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> { AsyncStream { $0.finish() } }
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
     .failed(.unavailable)
   }

@@ -78,6 +78,10 @@ struct GroupCallsService: GroupCallsFacade {
     return stream
   }
 
+  func observeCalls(groupId: String) -> AsyncStream<[GroupCall]> {
+    store().observeCalls(groupId: groupId)
+  }
+
   /// The call the chat's strip offers. The start alone is not enough, since the end is quiet and
   /// may never come: the strip follows the room's peeks (`GroupCallStrip`). The chat reads it only
   /// while it is on screen and the app is active, so nothing is peeked in the background.

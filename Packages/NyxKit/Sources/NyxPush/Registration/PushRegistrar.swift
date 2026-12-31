@@ -34,6 +34,12 @@ import os
 /// to the current one, and until then an `apns` registration carries the current key again instead
 /// of a fresh one.
 ///
+/// **Rings without notifications.** CallKit shows a ring whether or not notifications are allowed,
+/// so the rings are registered at every level with push. While no message wake can show there is
+/// no `apns` registration: the rings are registered alone, under a key of their own, and only once
+/// the `apns` one is off the mediator, which takes `apns-voip` with it. After a logout nothing is
+/// registered for rings until the next connection's sync.
+///
 /// **Its answer.** An ACK makes the key current, deletes the previous one unless rings may still
 /// come under it, and records the day and the `wakes`; it clears pending-register unless a new
 /// request came in while the frame was out.
@@ -132,6 +138,10 @@ public final class PushRegistrar: PushRegistrationRepository {
   /// Bumped by each logout, so a sync that waited behind one sends nothing afterwards.
   private let epoch = OSAllocatedUnfairLock(initialState: 0)
 
+  /// The epoch of the newest sync that got past every logout before it: the rings are registered
+  /// only while it is the current one.
+  private let syncedEpoch = OSAllocatedUnfairLock(initialState: 0)
+
   /// The last logout's removal, which outlives its caller.
   private let removal = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
@@ -213,6 +223,7 @@ public final class PushRegistrar: PushRegistrationRepository {
     let started = epoch.withLock { $0 }
     await removal.withLock { $0 }?.value
     try Task.checkCancellation()
+    syncedEpoch.withLock { $0 = max($0, started) }
     syncsStarted.withLock { $0 += 1 }
     do {
       guard try await finishLogoutCleanUp() else { return }
@@ -227,29 +238,38 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
   }
 
-  /// Takes the PushKit token and registers it, when the level allows push and a device push key is
-  /// current. A registration the mediator refuses is dropped silently: rings then come over the
-  /// foreground socket only.
+  /// Takes the PushKit token and registers it, when the level allows push. A registration the
+  /// mediator refuses is dropped silently: rings then come over the foreground socket only.
   public func setVoipToken(_ token: String?) async {
     voipToken.withLock { $0 = token }
     await syncVoip()
   }
 
   private func syncVoip() async {
-    guard control.listsApns(), let token = voipToken.withLock({ $0 }) else { return }
-    let state = store.read()
-    guard pushAllowed() == true, state.registeredDay != nil else { return }
+    guard control.listsApns(), pushAllowed() == true, let token = voipToken.withLock({ $0 })
+    else { return }
     do {
       try await sendLock.withLock {
-        // The level and the key are read again here: a withdrawal may have run while this waited.
+        let messagesShow = await !computedWakes().isEmpty
+        // The level, the account and the key are read here: a withdrawal or a logout may have run
+        // while this waited.
         let state = store.read()
         let connection = control.connectionID()
-        guard pushAllowed() == true, !state.pendingUnregister, state.registeredDay != nil,
-          let slot = state.currentKey,
-          state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day)
-            || voipConnection.withLock({ $0 }) != connection,
-          let key = keys.existing(in: slot)
+        // With messages the rings follow the `apns` registration; without, its unregister, which
+        // would take them with it.
+        guard pushAllowed() == true, !state.pendingUnregister, !state.pendingLogoutCleanUp,
+          syncedEpoch.withLock({ $0 }) == epoch.withLock({ $0 }),
+          messagesShow ? state.registeredDay != nil : state.registeredWakes.isEmpty
         else { return }
+        let slot = state.currentKey ?? state.voip?.key ?? .a
+        guard
+          state.voip?.key != slot || state.voip?.token != token || isStale(state.voip?.day)
+            || voipConnection.withLock({ $0 }) != connection
+        else { return }
+        // A key of their own while there is no `apns` registration to share one with
+        var found = keys.existing(in: slot)
+        if found == nil, state.currentKey == nil { found = try keys.create(in: slot) }
+        guard let key = found else { return }
         // Without an answer the mediator may hold it all the same
         try store.update { state in
           var next = state
@@ -268,7 +288,9 @@ public final class PushRegistrar: PushRegistrationRepository {
         }
         voipConnection.withLock { $0 = connection }
         let registered = try store.update { state in
-          guard state.currentKey == slot else { return state }
+          guard !state.pendingLogoutCleanUp, (state.currentKey ?? slot) == slot else {
+            return state
+          }
           var next = state
           next.voip = VoipRegistration(key: slot, token: token, day: today())
           return next
@@ -444,15 +466,16 @@ public final class PushRegistrar: PushRegistrationRepository {
     // The maximum level has no push: a registration still held there, because the level moved
     // before the unregister was written, is taken off. An unanswered frame is sent again on the
     // next connection.
-    let isHeld = state.registeredDay != nil || !state.registeredWakes.isEmpty
+    let isHeld =
+      state.registeredDay != nil || !state.registeredWakes.isEmpty || state.voip != nil
     if state.pendingUnregister || (!allowed && isHeld) {
       return .unregister(platform: Self.platformAll)
     }
     guard allowed, control.listsApns() else { return nil }
     let wakes = await computedWakes()
+    // Only the messages go: the rings are registered after it (`syncVoip()`).
     if wakes.isEmpty {
-      if !state.registeredWakes.isEmpty { return .unregister(platform: Self.platformAPNs) }
-      return state.voip == nil ? nil : .unregister(platform: Self.platformAPNsVoip)
+      return state.registeredWakes.isEmpty ? nil : .unregister(platform: Self.platformAPNs)
     }
     let due =
       state.pendingRegister || state.currentKey == nil || state.registeredWakes != wakes
@@ -522,7 +545,10 @@ public final class PushRegistrar: PushRegistrationRepository {
       return next
     }
     guard !owed.pendingUnregister else { return nil }
-    let slot = owed.currentKey.map { holdsVoip(owed, under: $0.other) ? $0 : $0.other } ?? .a
+    // Never the slot the rings come under, whose key would be replaced
+    let slot =
+      owed.currentKey.map { holdsVoip(owed, under: $0.other) ? $0 : $0.other }
+      ?? (holdsVoip(owed, under: .a) ? .b : .a)
     let members: JSONObject
     do {
       // CryptoKit wipes the key's bytes once this last copy is released.
@@ -585,19 +611,17 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
   }
 
-  /// Sends one `push-unregister` for `platform`; true when it was ACKed. After `apns` the
-  /// `apns-voip` one is left, with no key.
+  /// Sends one `push-unregister` for `platform`, `apns` or `*`; true when it was ACKed. Either
+  /// takes the rings' registration off too, and both keys go: after `apns` the rings are
+  /// registered again, under a new one.
   ///
-  /// The mediator may carry it out and its answer get lost, and it takes the rings' registration
-  /// off with the messages'. So the registration counts as due before the frame goes out: should
-  /// notifications come on again, both are registered, the rings after the messages.
+  /// The mediator may carry it out and its answer get lost, so the registration counts as due
+  /// before the frame goes out.
   private func unregister(_ platform: String) async throws -> Bool {
-    if platform != Self.platformAPNsVoip {
-      try store.update { state in
-        var next = state
-        next.registeredDay = nil
-        return next
-      }
+    try store.update { state in
+      var next = state
+      next.registeredDay = nil
+      return next
     }
     let result = try await control.send(
       MediatorPlaintext.typePushUnregister, members: Self.platform(platform), id: newID())
@@ -607,19 +631,14 @@ public final class PushRegistrar: PushRegistrationRepository {
     }
     try store.update { state in
       var next = state
-      if platform == Self.platformAPNs, state.voip != nil {
-        next.voip = VoipRegistration(day: today())
-      } else {
-        next.voip = nil
-      }
-      if platform == Self.platformAPNsVoip { return next }
       if Array(platform.utf8) == Array(Self.platformAll.utf8) { next.pendingUnregister = false }
+      next.voip = nil
       next.registeredDay = nil
       next.registeredWakes = []
       next.currentKey = nil
       return next
     }
-    if platform != Self.platformAPNsVoip { try keys.deleteAll() }
+    try keys.deleteAll()
     log.info("Push unregister acknowledged")
     if Array(platform.utf8) == Array(Self.platformAll.utf8) {
       // Apart from this sync: the socket's closing ends the syncs that run on it.

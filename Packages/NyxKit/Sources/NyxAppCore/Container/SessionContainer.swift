@@ -100,8 +100,9 @@ public final class SessionContainer: Sendable {
     single {
       StoreRatchetPeerDirectory(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
-        messageStore: messageStore, history: app.restoredHistory, devices: deviceDirectory,
-        groupCatchUp: groupCatchUp)
+        groupInviteStore: groupInviteStore,
+        messageStore: messageStore, contactStore: contactStore, deviceStore: deviceStore,
+        history: app.restoredHistory, devices: deviceDirectory, groupCatchUp: groupCatchUp)
     }
   }
   var groupCatchUp: GroupCatchUp {
@@ -169,6 +170,13 @@ public final class SessionContainer: Sendable {
         parkSpare: { [unowned self] ours, peer in
           try? await spareParker.parkIfNone(ourDid: ours, peerDid: peer)
         }, isMain: { [unowned self] in (try? await deviceDirectory.isMain()) ?? false },
+        movedBack: { [unowned self] ours in
+          // The contact's `call_auth` is derived from both DIDs
+          app.mediatorAuthAdvertiser.advertiseLater(ours)
+        }, backupOutdated: { [unowned self] in app.markBackupOutdated() },
+        forgetMarks: { [unowned self] did in
+          try? await PayStore(database: database).forgetFunded(did: did)
+        },
         clock: app.systemClock)
     }
   }
