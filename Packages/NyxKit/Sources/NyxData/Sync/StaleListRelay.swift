@@ -79,16 +79,27 @@ public final class StaleListRelay: Sendable {
     }
     var owed = own
     if missed == nil {
+      // A device is served by the sender once our signed list names its DID, not once it is filed
+      let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
       owed = []
       for device in own {
-        let filed = try await devices.devices(ownedBy: device.id)
-        if !filed.contains(where: { $0.rootDid.utf8.elementsEqual(ourRoot.utf8) }) {
-          owed.append(device)
-        }
+        if try await !holdsDid(device, under: ourRoot, among: named) { owed.append(device) }
       }
       if owed.isEmpty { return }
     }
     guard let conversationId = try await conversation(of: from) else { return }
+    // A hidden chat is each device's own: it is relayed for a stale list only, and at Maximum only
+    // to a device that has a DID in it
+    if try await conversations.getConversationById(conversationId)?.isHidden == true {
+      if missed == nil { return }
+      if await outbox.isPerConversation() {
+        var filed: [OwnDeviceRecord] = []
+        for device in owed {
+          if try await holdsDid(device, under: ourRoot, among: nil) { filed.append(device) }
+        }
+        owed = filed
+      }
+    }
 
     let receivedAt =
       json.has(InboundReceivedAt.fieldReceivedAt)
@@ -110,6 +121,16 @@ public final class StaleListRelay: Sendable {
       released.withLock({ $0.insert([recipient, list.tag]).inserted })
     {
       await release(conversationId, recipient)
+    }
+  }
+
+  /// Whether `device` has a DID filed under `root`, one of `named` when that is given.
+  private func holdsDid(
+    _ device: OwnDeviceRecord, under root: String, among named: [String]?
+  ) async throws -> Bool {
+    try await devices.devices(ownedBy: device.id).contains { row in
+      KotlinText.equals(row.rootDid, root)
+        && named.map { $0.contains { KotlinText.equals($0, row.deviceDid) } } ?? true
     }
   }
 

@@ -352,6 +352,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       for: targets, replacing: false, sends: nil)
   }
 
+  /// Whether each chat goes on mailboxes of its own.
+  func isPerConversation() async -> Bool {
+    await routes.perConversation()
+  }
+
   /// A session with a device of ours is ready on a chat's mailbox: what waited for it leaves on
   /// that mailbox, and nothing is dialled.
   public func sessionReady(ourDid: String, peerDid: String) async {
@@ -677,6 +682,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var scopes = await scopes(
       of: device, noChat: behindNote || Self.admits(allowed, key: "root:"))
     if behindNote { scopes = scopes.filter { $0.key == note } + scopes.filter { $0.key != note } }
+    // Read once, and only when a chat has no mailboxes of its own any more
+    var kept: [String: (our: String, peer: String)]?
     for waiting in scopes
     where Self.admits(allowed, key: waiting.key)
       || (behindNote && !waiting.key.hasPrefix("conv:"))
@@ -688,7 +695,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         let standing = try? await routes.pair(of: device, conversationId: conversation)
         let gone = state.withLock { $0.gone[conversation]?[device.id] }
         var pair = standing ?? gone
-        if pair == nil { pair = await keptRoute(deviceId: device.id, conversationId: conversation) }
+        if pair == nil {
+          if kept == nil { kept = await keptRoutes(deviceId: device.id) }
+          pair = kept?[conversation]
+        }
         // The rows wait for the chat's mailboxes of both devices
         guard let pair else { continue }
         route = pair
@@ -772,12 +782,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     return scopes.sorted { $0.oldest < $1.oldest }
   }
 
-  /// The mailboxes a queued row of a chat that is gone keeps.
-  private func keptRoute(deviceId: String, conversationId: String) async -> (
-    our: String, peer: String
-  )? {
-    let row = try? await store.keptRouteRow(deviceId: deviceId, conversationId: conversationId)
-    return keptRoute(in: row.map { [$0] } ?? [])
+  /// The mailboxes the queued rows of the chats that are gone keep, by chat.
+  private func keptRoutes(deviceId: String) async -> [String: (our: String, peer: String)] {
+    var routes: [String: (our: String, peer: String)] = [:]
+    for row in (try? await store.keptRouteRows(deviceId: deviceId)) ?? [] {
+      if let conversation = row.conversationId {
+        routes[conversation] = keptRoute(in: [row])
+      }
+    }
+    return routes
   }
 
   /// Members of a queued item that stay on this phone: a frame carries an item's own members and

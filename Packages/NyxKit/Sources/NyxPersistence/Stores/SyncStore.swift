@@ -110,19 +110,18 @@ public struct SyncStore: Sendable {
     }
   }
 
-  /// A row of the chat that keeps the mailboxes it goes on, the chat being gone.
-  public func keptRouteRow(deviceId: String, conversationId: String) async throws
-    -> SyncOutboxRecord?
-  {
+  /// Of each chat that is gone, the first row for `deviceId` that keeps the mailboxes it goes on.
+  /// Only what was written here keeps them.
+  public func keptRouteRows(deviceId: String) async throws -> [SyncOutboxRecord] {
     try await database.read { db in
-      try SyncOutboxRecord.fetchOne(
+      try SyncOutboxRecord.fetchAll(
         db,
         sql: """
-          SELECT * FROM sync_outbox WHERE device_id = :device \
-          AND conversation_id = :conversation \
-          AND json_extract(body, '$.kept_our_did') IS NOT NULL ORDER BY id LIMIT 1
+          SELECT * FROM sync_outbox WHERE id IN (SELECT MIN(id) FROM sync_outbox \
+          WHERE device_id = :device AND kind = 'sent' \
+          AND json_extract(body, '$.kept_our_did') IS NOT NULL GROUP BY conversation_id)
           """,
-        arguments: ["device": deviceId, "conversation": conversationId])
+        arguments: ["device": deviceId])
     }
   }
 

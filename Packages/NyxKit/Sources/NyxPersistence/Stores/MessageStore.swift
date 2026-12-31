@@ -515,7 +515,9 @@ public struct MessageStore: Sendable {
         arguments: [
           "fromConversationId": fromConversationId, "toConversationId": toConversationId,
         ])
-      // Their queued copies move with them, so that a later delete still finds them
+      // Their queued copies move with them, so that a later delete still finds them. A received
+      // copy keeps naming the peer DID the folded chat had: a linked device that has not folded its
+      // own rows drops it
       try db.execute(
         sql: """
           UPDATE sync_outbox SET conversation_id = :toConversationId, \

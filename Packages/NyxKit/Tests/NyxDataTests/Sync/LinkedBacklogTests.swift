@@ -15,7 +15,7 @@ import Testing
 struct LinkedBacklogTests {
   private static let theirsDid = "did:mb:theirs1"
 
-  private struct Routes: SyncRoutes {
+  struct Routes: SyncRoutes {
     var pairs: [String: (our: String, peer: String)] = [:]
     var maximum = true
 
@@ -168,6 +168,82 @@ struct LinkedBacklogTests {
     let ids = try await queuedIds()
     #expect(ids.count == 1_001)
     #expect(ids.first == "gone")
+  }
+
+  private func sentDelete() async throws {
+    try await store.enqueue(
+      deviceId: "d1", kind: "sent", conversationId: "c1",
+      body: #"{"conv":"c1","inner":{"id":"s1","type":"\#(DIDCommType.messageDelete.rawValue)"}}"#,
+      now: clock.currentTimeMillis, replacing: false)
+  }
+
+  private func erased(_ id: String, by sender: String = "did:peer:2.Ezc1") async throws {
+    try await db.messages.insertMessage(
+      MessageRecord(
+        id: "row-\(id)", wireId: id, conversationId: "c1", senderId: sender, content: "",
+        timestamp: 1, status: "DELIVERED", type: "TEXT"))
+    _ = try await db.messages.markErased(messageId: "row-\(id)", deletedAt: 2)
+  }
+
+  enum Away: CaseIterable {
+    case aged, chatDeleted
+  }
+
+  @Test("a relayed delete ages out and goes with its chat, ours stays", arguments: Away.allCases)
+  func relayedDeletesDoNotStayForGood(_ away: Away) async throws {
+    try await relay(outbox(Routes()), "x1", type: .messageDelete, body: #"{"ids":["m1"]}"#)
+    try await sentDelete()
+
+    switch away {
+    case .aged:
+      try await store.dropStaleCopies(now: clock.currentTimeMillis + 31 * 24 * 60 * 60 * 1_000)
+    case .chatDeleted:
+      _ = try await db.messages.deleteMessagesForConversation("c1")
+    }
+
+    #expect(try await queuedIds() == ["s1"])
+  }
+
+  @Test("a sender's relayed deletes are capped, one that names a message going last")
+  func relayedDeletesAreCapped() async throws {
+    let outbox = outbox(Routes())
+    try await erased("m-real")
+    try await relay(outbox, "real", type: .messageDelete, body: #"{"ids":["m-real"]}"#)
+    try await outbox.relay(
+      conversationId: "c1", from: "did:peer:2.EzOther", receivedAt: 2,
+      inner: SyncInner.inner(
+        id: "other", type: DIDCommType.messageDelete.rawValue, body: #"{"ids":["y"]}"#,
+        createdTime: 1),
+      to: try await db.deviceStore.ownDevices())
+
+    for index in 1...1_001 {
+      try await relay(outbox, "f\(index)", type: .messageDelete, body: #"{"ids":["y\(index)"]}"#)
+    }
+
+    let ids = try await queuedIds()
+    #expect(ids.count == 1_001)
+    #expect(ids.prefix(3) == ["real", "other", "f3"])
+  }
+
+  @Test("an id another sender used is not taken for theirs")
+  func anotherSendersGoneMessage() async throws {
+    try await erased("m9", by: "did:peer:2.EzOther")
+
+    try await relay(outbox(Routes()), "m9")
+
+    #expect(try await queuedIds() == ["m9"])
+  }
+
+  @Test("hiding a chat drops the received copies that wait, and keeps the deletes")
+  func hidingDropsWaitingCopies() async throws {
+    try await relay(outbox(Routes()), "m1")
+    try await relay(outbox(Routes()), "x1", type: .messageDelete, body: #"{"ids":["m0"]}"#)
+    try await relay(outbox(Routes()), "m2", in: "c2")
+
+    try await db.conversations.setHidden(ids: ["c1"], hidden: true)
+
+    #expect(try await queuedIds() == ["x1"])
+    #expect(try await queuedIds("c2") == ["m2"])
   }
 
   enum Gone: CaseIterable {

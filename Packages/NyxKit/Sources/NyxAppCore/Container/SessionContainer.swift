@@ -624,7 +624,10 @@ public final class SessionContainer: Sendable {
         database: database, messageRepository: messageRepository,
         chatHandler: { [unowned self] in incomingChatMessageHandler },
         attachmentHandler: { [unowned self] in incomingAttachmentMessageHandler },
-        controlHandler: { [unowned self] in incomingControlFrameHandler })
+        controlHandler: { [unowned self] in incomingControlFrameHandler },
+        relayStale: { [unowned self] frame in
+          try await staleListRelay.check(messageJson: frame, newCall: false)
+        })
     }
   }
   var incomingDeliveredReceiptHandler: IncomingDeliveredReceiptHandler {

@@ -3,6 +3,7 @@ import NyxDomain
 import NyxFoundation
 import NyxPersistence
 import NyxProtocol
+import os
 
 /// What applying a `sync` item needs beyond the stores: the parts of the app that act on a chat or
 /// the account. Each closure is the app's own way of doing what the item says.
@@ -125,6 +126,8 @@ public final class SyncApplier: SyncFramesRepository {
   private let routes: any SyncRoutes
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
+  /// When each chat was last told of late messages.
+  private let told = OSAllocatedUnfairLock(initialState: [String: Int64]())
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -422,6 +425,9 @@ public final class SyncApplier: SyncFramesRepository {
   /// How far behind this device's clock a relayed message may have arrived before it is late.
   static let lateAfterMs: Int64 = 5 * 60 * 1_000
 
+  /// How long a chat that was told of late messages is not told again.
+  static let quietAgainMs: Int64 = 5 * 60 * 1_000
+
   /// The chat `conv` when the item brought it a message that is late and was not here yet.
   private func applyRecv(conv: String, from: String, receivedAt: Int64, inner: JSONObject)
     async throws -> String?
@@ -436,6 +442,8 @@ public final class SyncApplier: SyncFramesRepository {
       return nil
     }
     let late = receivedAt < clock.currentTimeMillis - Self.lateAfterMs
+    // A group call that old is not one to ring for or to join
+    if late && type == DIDCommType.gcallStart.rawValue { return nil }
     guard
       let document = SyncInner.document(
         inner, from: from, to: [ourDid], receivedAt: receivedAt, late: late)
@@ -458,11 +466,26 @@ public final class SyncApplier: SyncFramesRepository {
     for id in chats {
       guard let record = try await conversations.getConversationById(id) else { continue }
       let chat = ConversationMapper.toDomainModel(record)
-      if chat.unreadCount > 0 && !chat.isMuted && !chat.isHidden {
+      if chat.unreadCount > 0 && !chat.isMuted && !chat.isHidden && isDueQuietNotice(id) {
         kinds.insert(.of(type: chat.type, isHidden: false))
       }
     }
     for kind in kinds { await effects.quietNotice(kind) }
+  }
+
+  /// Whether the chat `id` was not told of late messages just now, and notes that it is.
+  private func isDueQuietNotice(_ id: String) -> Bool {
+    let now = clock.currentTimeMillis
+    return told.withLock { told in
+      if let at = told[id], (0..<Self.quietAgainMs).contains(now - at) { return false }
+      told[id] = now
+      return true
+    }
+  }
+
+  /// The erase of this phone: what the erased account was told of says nothing of the next one.
+  public func forgetTold() {
+    told.withLock { $0 = [:] }
   }
 
   /// Whether `did` is a member of `record` other than ourselves: the other participant of a direct

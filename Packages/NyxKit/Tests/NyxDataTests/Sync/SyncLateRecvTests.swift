@@ -21,10 +21,11 @@ struct SyncLateRecvTests {
   private let applier: SyncApplier
   private let notices = EffectLog()
   private let documents = EffectLog()
+  private let clock = ManualClock(wallMillis: now)
 
   init() async throws {
     db = try TestDatabase()
-    let clock = ManualClock(wallMillis: Self.now)
+    let clock = clock
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
       messageStore: db.messages, conversationStore: db.conversations,
@@ -126,6 +127,29 @@ struct SyncLateRecvTests {
 
     try await apply(items)
     #expect(notices.events == ["chat"])
+  }
+
+  @Test("a group call that started long ago is not applied")
+  func dropsALateCallStart() async throws {
+    try await apply([recv("m1", type: .gcallStart)])
+    #expect(documents.events.isEmpty)
+
+    try await apply([recv("m3", receivedAt: Self.now, type: .gcallStart)])
+    #expect(documents.events.count == 1)
+  }
+
+  @Test("a chat is told of its late messages at most once in a few minutes")
+  func oneQuietNoticeAChatInAWhile() async throws {
+    try await apply([recv("m1")])
+    try await apply([recv("m3")])
+    #expect(notices.events == ["chat"])
+
+    try await apply([recv("m2-1", in: "c2")])
+    #expect(notices.events == ["chat", "chat"])
+
+    clock.advance(by: .seconds(5 * 60))
+    try await apply([recv("m8")])
+    #expect(notices.events == ["chat", "chat", "chat"])
   }
 
   @Test("what the frame says was read, or a muted or hidden chat holds, is not told of")

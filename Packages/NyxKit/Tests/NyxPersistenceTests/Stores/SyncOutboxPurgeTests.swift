@@ -92,7 +92,7 @@ struct SyncOutboxPurgeTests {
   }
 
   @Test(
-    "a deleted chat takes its queued copies, and leaves its deletes and its state",
+    "a deleted chat takes its queued copies and a peer's deletes, and leaves ours and its state",
     arguments: ["sent", "recv"])
   func chatGoes(_ kind: String) async throws {
     try await start(kind)
@@ -102,7 +102,8 @@ struct SyncOutboxPurgeTests {
 
     try await storage.messages.deleteMessagesForConversation(Self.chat)
 
-    #expect(try await left() == ["delete-one", "delete-chat", "read", "conv", "local-delete"])
+    let ours = kind == "sent" ? ["delete-one", "delete-chat"] : []
+    #expect(try await left() == ours + ["read", "conv", "local-delete"])
   }
 
   @Test("the copies of several messages go in one call")

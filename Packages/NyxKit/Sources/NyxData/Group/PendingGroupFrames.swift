@@ -45,6 +45,7 @@ public final class PendingGroupFrames: PendingGroupFrameBuffer {
   private let chatHandler: @Sendable () -> IncomingChatMessageHandler
   private let attachmentHandler: @Sendable () -> IncomingAttachmentMessageHandler
   private let controlHandler: @Sendable () -> IncomingControlFrameHandler
+  private let relayStale: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
   private let releasing = OSAllocatedUnfairLock(initialState: Releasing())
   private let log = NyxLog(.groups)
@@ -55,6 +56,7 @@ public final class PendingGroupFrames: PendingGroupFrameBuffer {
     chatHandler: @escaping @Sendable () -> IncomingChatMessageHandler,
     attachmentHandler: @escaping @Sendable () -> IncomingAttachmentMessageHandler,
     controlHandler: @escaping @Sendable () -> IncomingControlFrameHandler,
+    relayStale: @escaping @Sendable (String) async throws -> Void,
     clock: any NyxClock = SystemClock()
   ) {
     frameStore = GroupPendingFrameStore(database: database)
@@ -63,6 +65,7 @@ public final class PendingGroupFrames: PendingGroupFrameBuffer {
     self.chatHandler = chatHandler
     self.attachmentHandler = attachmentHandler
     self.controlHandler = controlHandler
+    self.relayStale = relayStale
     self.clock = clock
   }
 
@@ -115,6 +118,8 @@ public final class PendingGroupFrames: PendingGroupFrameBuffer {
       do {
         try await handle(row.frame)
         if !releasing.withLock({ $0.heldAgain.contains(key) }) {
+          // Its sender has a chat only now, so our other devices can get their copy only now
+          try await relayStale(row.frame)
           try await frameStore.delete(id: row.id)
         }
       } catch is CancellationError {
