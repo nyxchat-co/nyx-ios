@@ -1499,6 +1499,8 @@ public struct CallMachine: Sendable {
   ) {
     switch state.phase {
     case .offered, .accepting, .connecting, .active, .reconnecting:
+      // Nothing goes to the caller before the answer, candidates included
+      if state.phase == .accepting, answerToken == nil { return }
       guard let callID = state.callID, let peer = state.peer else { return }
       fx.append(
         .send(

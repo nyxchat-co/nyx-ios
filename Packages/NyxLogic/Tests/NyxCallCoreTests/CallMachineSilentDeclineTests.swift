@@ -97,6 +97,12 @@ struct CallMachineSilentDeclineTests {
     Unanswered(testDescription: "the system takes a call being answered") { rig in
       answer(&rig, upTo: .answerBeingMade) + rig.send(.systemEnded)
     },
+    Unanswered(testDescription: "candidates of this phone are ready before its answer") { rig in
+      answer(&rig, upTo: .answerBeingMade)
+        + rig.send(
+          .localCandidates(ufrag: "Xy7q", candidates: [candidate("mine")], complete: false))
+        + rig.send(.hangUp)
+    },
     Unanswered(testDescription: "a media check fails before the answer", outcome: .failed) { rig in
       answer(&rig, upTo: .answerBeingMade) + rig.send(.statsGuard(passed: false))
     },
