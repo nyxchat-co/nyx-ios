@@ -33,13 +33,16 @@ struct CodeEntrySheet: View {
     (sentWith == code ? state.problem : nil) ?? previewed
   }
 
+  /// Nothing has left the phone while the send still waits for the connection.
+  private var canCancel: Bool { !state.isSending || state.isConnecting }
+
   private var canSend: Bool {
     !state.isSending && !KotlinText.isBlank(code) && problem == nil
   }
 
   var body: some View {
     BottomSheetModal(
-      title: L10n.string(.wordCodeEnter), onDismiss: { if !state.isSending { onDismiss() } },
+      title: L10n.string(.wordCodeEnter), onDismiss: { if canCancel { onDismiss() } },
       liftedID: Self.fieldsID
     ) {
       VStack(spacing: .ui(12)) {
@@ -59,12 +62,13 @@ struct CodeEntrySheet: View {
       .id(Self.fieldsID)
     } bottom: {
       ModalButtons(
-        primary: L10n.string(.wordCodeSend), icon: .arrowNarrowRight, enabled: canSend,
+        primary: L10n.string(state.isConnecting ? .connectionStripConnecting : .wordCodeSend),
+        icon: .arrowNarrowRight, enabled: canSend,
         onPrimary: {
           sentWith = code
           onSubmit(code, note)
         },
-        cancel: L10n.string(.inviteModalCancel), cancelEnabled: !state.isSending,
+        cancel: L10n.string(.inviteModalCancel), cancelEnabled: canCancel,
         onCancel: onDismiss
       )
       .padding(.horizontal, .ui(24))
@@ -87,6 +91,7 @@ struct CodeEntrySheet: View {
     case .invalid: L10n.string(.wordCodeErrorInvalid)
     case .rateLimited: L10n.string(.wordCodeErrorRate)
     case .noInternet: L10n.string(.errorNoInternet)
+    case .noConnection: L10n.string(.errorNeedsConnection)
     case .failed: L10n.string(.qrScanErrorInviteSendFailed)
     case .mainDeviceAway: L10n.string(.wordCodeErrorMainDevice)
     }

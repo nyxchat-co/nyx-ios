@@ -122,6 +122,11 @@ ANDROID_ONLY_KEYS = {
     "lock_screen_calls_hidden_message",
     # The first PIN after the Android update that renews the biometric key.
     "login_pin_first",
+    # The names printed on the keys of a computer, untranslated, which only the desktop app shows.
+    "desktop_key_enter",
+    "desktop_key_esc",
+    # The backup that left damaged messages out; iOS's backup has no such notice.
+    "backup_create_done_incomplete",
 }
 
 # The choice of a push provider, UnifiedPush or Google, and the push switches. iOS has APNs only,

@@ -59,6 +59,17 @@ struct GroupRepositoryImplAdvertiseTests {
     #expect(try await harness.conversations.getConversationById(group.id) != nil)
   }
 
+  @Test("should cut a new group's name to the limit a rename has")
+  func cutsANewGroupsNameAsARenameDoes() async throws {
+    let long = String(repeating: "a", count: DisplayNameSanitizer.maxCodePoints + 10)
+
+    let group = try groupSuccess(await harness.repository.createGroup(groupName: " \(long)\n"))
+
+    let cut = String(repeating: "a", count: DisplayNameSanitizer.maxCodePoints)
+    #expect(group.name == cut)
+    #expect(try await harness.conversations.getConversationById(group.id)?.displayName == cut)
+  }
+
   @Test("should store nothing when the group DID cannot be advertised")
   func storesNothingWhenTheAdvertiseFails() async throws {
     // Given the AUTH is never ACKed

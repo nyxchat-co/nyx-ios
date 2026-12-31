@@ -1290,7 +1290,7 @@ paths are under `app/src/main/java/com/nyx/nyxchat/data/local`.
 | Area | Android | iOS | Status | Android tests | iOS tests |
 |---|---|---|---|---|---|
 | Database | `database/AppDatabase.kt` (Room, `@Database(version = 25)`, 31 entities), `di/DatabaseModule.kt` | `NyxDatabase`, a stable handle (`openForSession()`, `closeForLock()`, `close()`, `fileName`, `defaultDirectory()`, `observe(_:)`), `NyxDatabaseError`, `DatabasePassphrase`, `ObservationRegistry` | Done; the DAOs of the chat, group and feature tables below; the handle opens its pool with the key gate's passphrase at the PIN and closes it at the lock (see below) | SessionOpenHelperTest, SessionOpenHelperRoomTest, DaoFlowEndOnLockTest | CipherTests, PassphraseLifetimeTests, DatabaseLocationTests, ReaderConnectionsTests, NyxDatabaseLockTests, DaoFlowEndOnLockTests |
-| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/35.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 41 on iOS, Room's 35 (`room_35.json`, 51 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
+| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/35.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 42 on iOS, Room's 35 (`room_35.json`, 51 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
 | Transactions | `database/transaction/DatabaseTransactionRunner.kt` (`DatabaseTransactionRunner`, `RoomTransactionRunner`) | `DatabaseTransactionRunner`, `GRDBTransactionRunner` | Done | | TransactionRunnerTests |
 | Licences | | `DatabaseLicenses` (`Resources/Licenses`), `THIRD_PARTY_NOTICES.md` | Done | | DatabaseLicensesTests |
 | Contacts | `database/dao/ContactDao.kt`, `entity/ContactEntity.kt`, `mapper/ContactMapper.kt` | `ContactStore`, `ContactRecord`, `ContactMapper` | Done | ContactDaoTest | ContactStoreTests, ContactMapperTests, RecordColumnsTests |
@@ -1334,10 +1334,12 @@ GRDB's `ValueObservation` is named in `StoreObservation.swift` alone (`DaoFlowEn
 which registers every stream with the lock, as Android exposes each DAO `Flow` through
 `endOnLock()`.
 
-`AppDatabaseSchema` is Room's schema 25 as iOS's schema version 10, with Room's own
-`createSql` for each table and index, in Room's order. There are no migrations yet, on either
-platform: the first public release shipped iOS's 41 and Room's 35, and `scripts/ci-hygiene.sh schema`
-fails for a later version that has no migration from it.
+`AppDatabaseSchema` is Room's schema 35 as iOS's schema version 42, with Room's own
+`createSql` for each table and index, in Room's order. The first public release shipped iOS's 41
+and Room's 35, and `scripts/ci-hygiene.sh schema` fails for a later version that has no migration
+from it. 41 to 42 adds `group_calls.joined_at`, which Android's table had from its first release;
+a call stored before it reads as not known to have been joined or not, so its row says neither
+for a member's call and never "Missed call".
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
 reads Room's export (`room_35.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each
@@ -1351,7 +1353,9 @@ under each version, so a change to the statements without a new version fails th
 
 `NyxDatabase.open` brings the file to that version through `AppDatabaseSchema.apply(to:)`: a new
 file gets the schema; a file at the current version is left as it is; an older one goes through
-`AppDatabaseSchema.migrations`, each step in one transaction with its version number. A file no step
+`AppDatabaseSchema.migrations`, each step in one transaction with its version number. Only the tables
+a step names in `rebuilds` are checked for a reference to nothing after it, and a step reads no more
+of the file than it needs: one damaged page must not keep the file from opening. A file no step
 leads from stays as it was. A newer build's fails the open with `ChatsUnreadableError`: the login says
 "This version of Nyx can't open your chats" and offers the App Store, where Android's says the same
 when Room refuses the file. Any other file, one with no `user_version`, an older one with no step,
@@ -2482,6 +2486,7 @@ paths are under `app/src/main/java/com/nyx/nyxchat`.
 | Message outbox, ratchet | `data/repository/MessageRepositoryImpl.kt` (`flushAwaitingSession`, `resendUndelivered`, `pairsAwaitingSession`, the stale sweep's skip) | `MessageRepositoryImpl`: a message to a pair with no session stays `SENDING`, a group copy waits as `AWAITING_SESSION`, the session's arrival sends what waited, and a lost session's peer is sent again what it has not confirmed under the same ids, at most 500 of the last 30 days. What is not delivered (`SENT`) is owed whatever it was composed at, within the window; what is (`DELIVERED`, `READ`) only when it is newer than the peer's `have_until`, and with no `have_until` never. A group peer's copies are bounded the same way (a `READ` copy does not exist), from the status the row holds. A message that was deleted is never resent, nor a consumed view-once one. A resend of history carries the message's own time (`sent_at`, in direct, attachment and group envelopes; an outbox replay and a first send leave it out) | Done | MessageRepositoryImplOutboxTest, MessageRepositoryImplRecipientDeliveryTest, MessageDaoTest | MessageRepositoryImplRatchetTests, MessageRepositoryImplRecipientDeliveryTests, MessageStoreResendTests |
 | Restored history | `data/backup/RestoredHistory.kt`, with `UserRestoredHistory` (`restored_have_until` of `UserPreferences`) | `RestoredHistory` (NyxDomain), `UserRestoredHistory` (`Sources/NyxData/Ratchet`) over `SecurePreferences`; `get()`, `set(_:)` and `clear()` throw, where Android's preferences do not, and an unreadable value is an error, never nil | Done; built by NyxAppCore's `AppContainer` (`restoredHistory`), read by `StoreRatchetPeerDirectory` and written and cleared by `BackupImporter`. It lives in the user's Keychain item, which the device wipe and a logout empty | | UserRestoredHistoryTests, StoreRatchetPeerDirectoryTests, BackupArchiveTests, BackupWiringTests, InstallResetTests |
 | Group cap | `data/repository/GroupRepositoryImpl.kt` (`AppConstants.Group.MAX_MEMBERS`) | `GroupRepositoryImpl`: an invite is refused at 100 members, an accept past it is rejected, a roster adds members only up to the cap; the session with a member is started at the accept and dropped at a removal or a leave | Done | GroupRepositoryImplMembersTest, GroupRepositoryImplRemoveTest | GroupRepositoryImplCapTests, GroupRepositoryImplRemoveTests, GroupRepositoryImplAdvertiseTests |
+| Refused accept | `data/repository/GroupOutgoingInvites.kt` (`queueRefusal`), `GroupLeave.kt` (`ourDidWhereNeverTakenIn`), `GroupOutboxDelivery.kt` (`deliverQueuedLeave`) | `GroupRepositoryImpl`: the creator answers with a removal of the accepter, anybody else with `navia/1.0/group-refused`, to the accepter alone and in a frame of its own, which a 1.0.x app drops. The accepter closes the group and records `NOT_TAKEN_IN` (a removal to the user, barring no later invite) only when the sender is who invited it, the invite named somebody else as the creator, it holds no row for that creator and it knows no other member; a `group-leave` never closes a group on us. Taking the contact in drops a refusal still queued to them. A queued leave row goes out by its DID's ended membership: none, `group-refused`; `queued_at` other than `ended_at`, a `group-leave` alone (a late accept); equal, a member's leave, which shares an envelope | Done | GroupRepositoryImplRefusedAcceptTest | GroupRepositoryImplRefusedAcceptTests, BackupArchiveTests |
 | Inbound journal | `data/local/database/dao/InboxJournalDao.kt`, as `data/websocket/WebSocketManager.kt` calls it | `InboxJournalRecorder`, NyxNetwork's `InboxJournaling` over `InboxJournalStore` | Done | InboxJournalDaoTest, WebSocketManagerInboxJournalTest | InboxJournalRecorderTests, InboundJournalKillTests |
 | Directory cache | `data/directory/OrgDirectoryCache.kt` (`CachedDirectory`) | `OrgDirectoryCache` (`Sources/NyxData/Directory`), `CachedDirectory`, through the internal `DirectoryCaching` the repository's tests fake | Done; built by NyxAppCore's `AppContainer` with the directory repository (`orgDirectoryRepository`), over the build's mediator origin (see Composition root) | OrgDirectoryCacheTest | OrgDirectoryCacheTests |
 | Directory fetch | `data/directory/OrgDirectoryDataSource.kt` (`DirectoryFetch`) | `OrgDirectoryDataSource` over a `DirectoryTransport` (Tor, see Whistle links), `DirectoryFetch`, through the internal `DirectoryFetching` the repository's tests fake | Done; built by NyxAppCore's `AppContainer` with the directory repository (`orgDirectoryRepository`), over the build's mediator origin (see Composition root) | OrgDirectoryDataSourceTest | OrgDirectoryDataSourceTests |
@@ -3097,6 +3102,13 @@ the view models run on a `TestClock`. Three limits come with the method:
 
 Each entry: what Android does, what iOS does instead, and why.
 
+- **Group call rows.** As on Android, a group's thread holds a row per call by its start:
+  answered when this device got into it, missed otherwise, "In progress" for the call the strip
+  offers, with a tap that joins it, and the length from the last join. A call still open that the
+  strip does not offer says neither answered nor missed. A length is left out when the call's end
+  lies further from its start than a room lives, as that is when an unended call was swept. A call
+  older than the oldest message held waits for the page of its time, 1:1 calls too. iOS keeps the
+  pill of its 1:1 rows, with the time of the call, and minutes past an hour.
 - **Light mode.** Android picks `NyxDarkColors` or `NyxLightColors` from `ThemeMode` and
   provides them through `LocalNyxColors`; iOS puts the same two palettes in the environment
   (`NyxTheme`, `@Environment(\.nyxTheme)`), and `nyxTheme(_:)` also sets `preferredColorScheme`, so
@@ -4571,6 +4583,15 @@ Each entry: what Android does, what iOS does instead, and why.
   extension starts afresh when no wake alert of its own is still delivered (the user opened or
   swiped it away). An update of a showing kind alerts again every time, where Android alerts
   again at most once per 30 minutes: the extension keeps no alert times yet.
+- **Rings without the notification permission.** Android asks for `ring` only while it can post
+  the ring notification, and takes every wake off otherwise. CallKit shows a ring without that
+  permission, so iOS registers `apns-voip` at every level with push. While no message wake can
+  show there is no `apns` registration, and the rings are registered alone under a device push key
+  of their own, only after `push-unregister "apns"` was ACKed, which takes `apns-voip` off with
+  it. Such a phone gets no cancel wake (the mediator sends it to a registration with `message`,
+  and iOS would not show it), so a call the caller cancelled rings to its deadline on it. The
+  mediator is told nothing new, but a mailbox registered for `apns-voip` alone lets it infer that
+  notifications are not allowed there.
 - **"New message" beside a push's ring.** Android decides before it posts. The extension cannot
   drop an alert, so the app takes a wake alert that shows only "New message" off the screen while
   a VoIP push rings (`RingNotices`): one from up to 8 s before the ring at once, a later one
@@ -4642,9 +4663,10 @@ Each entry: what Android does, what iOS does instead, and why.
   long as APNs is out of reach, so a fetch waits at most 10 s (`APNsTokenClient.tokenWait`, the
   control client's reply wait) and then fails as `APNsTokenError.timedOut`, which leaves the
   registration owed as any failed attempt does. A fetch holds `PushTokens`' lock, which the
-  switch's clean-up and the logout's token deletion wait for. The logout also waits at most 20 s
-  for the token's deletion (`PushRegistrar.logoutTokenWait`) and leaves it owed past that, where
-  Android waits for Firebase without a limit of its own.
+  switch's clean-up and the logout's token deletion wait for. The logout waits at most 20 s for
+  the network in all (`PushRegistrar.logoutUnregisterWait`, Android's unregister wait): the
+  token's deletion gets what the unregister left of it and is left owed past that, where Android
+  waits for Firebase without a limit of its own.
 - **Availability.** Android needs a Firebase configuration and a usable Google Play services and
   shows the switch as unavailable without them. APNs is part of iOS and the app is signed with
   `aps-environment`, so `BackgroundDeliveryAvailability()` is always available; a device that
@@ -6060,6 +6082,14 @@ Each entry: what Android does, what iOS does instead, and why.
   again until the camera has not read it for the scan cooldown. The shell asks the store whether a
   link waits each time the screen on top changes, and the store forgets one that lapsed after an
   hour, so a link that lapsed under the lock opens nothing.
+- **The wait for the connection.** A scan, a typed code and a new code wait for the socket as
+  Android's `AwaitInviteConnectionUseCase` does: 10 s, 60 s where the level goes through Tor, then
+  `error_no_internet` without a network and `error_needs_connection` with one, and a link goes back
+  into the store. It goes back too when the app locks while the flow still waits, so that Nyx asks
+  about it again after the PIN and nothing is sent without a new tap on Add. Two differences: a link's flow and the Scan tab have a view model each here, so
+  both put up the "Connecting..." notice (`ConnectingNotice`); and a typed code waits once its
+  receive DID is known, so a DID with a link of its own is not waited for, and the DID made for a
+  wait that fails is withdrawn.
 - **Share to Nyx.** Android takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` in an exported
   `ShareReceiverActivity` and hands the intent's content URIs on, with a read grant, to the app. iOS
   has no such hand-over: a share extension is a separate process that has no supported way to open

@@ -302,6 +302,30 @@ extension PushRegistrarTests {
     }
   }
 
+  @Test("should take the rings off at Maximum when nothing else is registered")
+  func ringsAloneAtMaximum() async throws {
+    // Given - rings alone, as with notifications refused
+    try markInstallTokenReplaced()
+    try store.update { state in
+      var next = state
+      next.voip = VoipRegistration(key: .a, token: "voip-token", day: Self.day)
+      return next
+    }
+    keystore.importRaw([UInt8](repeating: 9, count: 32), at: .a)
+
+    // When - the level reads Maximum, and the registrar was not told
+    allowPush(false)
+    let registrar = registrar()
+    await registrar.setVoipToken("voip-token")
+    try await registrar.syncOnConnection()
+
+    // Then
+    #expect(control.sentTypes == [Self.pushUnregister])
+    #expect(control.sent.first?.member("platform") == "*")
+    #expect(store.read().voip == nil)
+    #expect(keystore.keys.isEmpty)
+  }
+
   @Test("should send no VoIP register that waited behind the withdrawal and was read before it")
   func voipBehindWithdrawal() async throws {
     // Given - a register holding the send lock, and a VoIP token queued behind it
@@ -780,12 +804,18 @@ extension PushRegistrarTests {
     let sync = Task { try await registrar.syncOnConnection() }
     #expect(await waitUntil { tokenClient.calls == ["fetch"] })
 
-    // When - the user logs out, and both of the logout's waits run out
-    let logout = Task { await registrar.removeRegistration() }
+    // When - the user logs out, and the logout's one wait runs out
+    let ended = OSAllocatedUnfairLock(initialState: false)
+    let logout = Task {
+      await registrar.removeRegistration()
+      ended.withLock { $0 = true }
+    }
     #expect(await waitUntil { clock.sleeperCount == 1 })
     clock.advance(by: PushRegistrar.logoutUnregisterWait)
-    #expect(await waitUntil { clock.sleeperCount == 1 })
-    clock.advance(by: PushRegistrar.logoutTokenWait)
+
+    // Then - it does not wait a second time for the token
+    #expect(await waitUntil { ended.withLock { $0 } })
+    clock.advance(by: PushRegistrar.logoutUnregisterWait)
     await logout.value
 
     // Then - the logout ended: nothing sent, both keys gone, and the token's deletion owed
@@ -796,6 +826,30 @@ extension PushRegistrarTests {
     #expect(sink.messages(at: .warning).contains("APNs token not deleted at logout in time"))
     sync.cancel()
     await #expect(throws: CancellationError.self) { try await sync.value }
+  }
+
+  @Test("should make no key for a token APNs hands over after the logout")
+  func tokenAfterLogout() async throws {
+    // Given - a refresh whose token fetch is still out as the logout's wait runs out
+    try registered()
+    today = Self.day + 7
+    let fetchGate = TestGate()
+    tokenClient.fetchGate = fetchGate
+    let registrar = registrar()
+    let sync = Task { try await registrar.syncOnConnection() }
+    #expect(await waitUntil { tokenClient.calls == ["fetch"] })
+    let logout = Task { await registrar.removeRegistration() }
+    #expect(await waitUntil { clock.sleeperCount == 1 })
+    clock.advance(by: PushRegistrar.logoutUnregisterWait)
+    await logout.value
+
+    // When - APNs answers the fetch for the account that is gone
+    fetchGate.open()
+    try await sync.value
+
+    // Then
+    #expect(control.sent.isEmpty)
+    #expect(keystore.keys.isEmpty)
   }
 
   @MainActor

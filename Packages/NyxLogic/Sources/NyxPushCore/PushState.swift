@@ -39,7 +39,7 @@ public struct RingMark: Sendable, Hashable, Codable {
 
 /// What the mediator may hold as this install's `apns-voip` registration.
 public struct VoipRegistration: Sendable, Hashable, Codable {
-  /// The slot of the device push key it carries; nil once that key is deleted.
+  /// The slot of the device push key it carries; nil when the state file held no record of it.
   public var key: DevicePushKeySlot?
 
   /// The PushKit token of the last ACKed one, as hex; nil while none was.

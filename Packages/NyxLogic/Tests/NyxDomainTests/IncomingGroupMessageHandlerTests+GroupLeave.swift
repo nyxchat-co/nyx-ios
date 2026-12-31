@@ -113,6 +113,41 @@ extension IncomingGroupMessageHandlerTests {
     #expect(erasesRecorded.count == 2)
   }
 
+  @Test("should record a group-refused from its sender, and none without a group id or a sender")
+  func recordsRefused() async throws {
+    groupRepository.stub { stubs in stubs.recordInviteRefused = { _, _ in .success(true) } }
+
+    let handled = try await handler.handleMessage(groupRefusedMessage())
+    let noGroup = try await handler.handleMessage(groupRefusedMessage(groupId: ""))
+    let noSender = try await handler.handleMessage(groupRefusedMessage(from: ""))
+
+    #expect(handled)
+    #expect(noGroup)
+    #expect(noSender)
+    let expected = FakeGroupRepository.Call.recordInviteRefused(
+      groupId: Self.groupId, senderGroupDid: Self.leaverGroupDid)
+    #expect(groupRepository.calls == [expected])
+  }
+
+  @Test("should rethrow a group-refused the repository failed to record, logging only its type")
+  func refusedRecordFails() async throws {
+    groupRepository.stub { stubs in
+      stubs.recordInviteRefused = { _, _ in
+        .error(.databaseError(message: "\(Self.leaverGroupDid) in \(Self.groupId)"))
+      }
+    }
+
+    await #expect(throws: AppError.self) {
+      _ = try await handler.handleMessage(groupRefusedMessage())
+    }
+
+    #expect(
+      sink.messages(at: .error) == [
+        "Failed to record group-refused: DatabaseError",
+        "Exception handling group message: DatabaseError",
+      ])
+  }
+
   @Test("should ignore group-leave without a group id or a sender")
   func leaveWithoutGroupOrSender() async throws {
     let noGroup = try await handler.handleMessage(groupLeaveMessage(groupId: ""))
@@ -139,7 +174,7 @@ extension IncomingGroupMessageHandlerTests {
         "Expected no identifier in \(logs)")
 
       // And a refused leave is a warning in every build.
-      let refused = outcome != .left && outcome != .alreadyLeft
+      let refused = ![.left, .alreadyLeft].contains(outcome)
       #expect(sink.messages(at: .warning).count == (refused ? 1 : 0), "Warnings for \(outcome)")
     }
   }
@@ -416,6 +451,21 @@ extension IncomingGroupMessageHandlerTests {
     var message = JSONObject()
     message.put("id", "msg-4")
     message.put("type", Self.typeGroupLeave)
+    message.put("from", from)
+    message.put("to", JSONArray([Self.inviterGroupDid]))
+    message.put("body", body)
+    return message.serialized() ?? ""
+  }
+
+  /// The frame of an inviter who did not take us in.
+  func groupRefusedMessage(
+    groupId: String = Self.groupId, from: String = Self.leaverGroupDid
+  ) -> String {
+    var body = JSONObject()
+    body.put("group_id", groupId)
+    var message = JSONObject()
+    message.put("id", "msg-6")
+    message.put("type", DIDCommType.groupRefused.rawValue)
     message.put("from", from)
     message.put("to", JSONArray([Self.inviterGroupDid]))
     message.put("body", body)

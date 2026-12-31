@@ -620,6 +620,30 @@ final class BackupArchiveTests {
     #expect(!target.marker.pending)
   }
 
+  @Test("a group closed by a refused invite comes across closed, its reason as it was")
+  func carriesAGroupThatNeverTookUsIn() async throws {
+    try await Seed.populate(source, whistle: false)
+    try await source.put(
+      "ended_group_memberships",
+      [
+        "our_group_did": "did:peer:me-refused", "group_id": "c-group", "reason": "NOT_TAKEN_IN",
+        "ended_at": 3_000, "keys_deleted_at": nil,
+      ])
+    try await source.backupDatabase.write {
+      try $0.execute("UPDATE conversations SET status = 'CLOSED' WHERE id = 'c-group'")
+    }
+
+    try await target.restore(try await source.backup())
+
+    let rows = try await target.dump("ended_group_memberships")
+    let row = rows.first { $0["our_group_did"] == .text("did:peer:me-refused") }
+    #expect(row?["reason"] == .text("NOT_TAKEN_IN"))
+    let store = EndedGroupMembershipStore(database: target.database)
+    #expect(!(try await store.wereWeRemovedFrom(groupId: "c-group")))
+    let group = try await target.dump("conversations").first { $0["id"] == .text("c-group") }
+    #expect(group?["status"] == .text("CLOSED"))
+  }
+
   @Test("should fall back to now for an absurd archived epoch")
   func absurdEpoch() async throws {
     let far = try await source.archive { writer in

@@ -120,6 +120,7 @@ public struct ChatScreen: View {
   @State private var engagedCallId: String?
   @State private var ipGroupCall: GroupCallRequest?
   @State private var callEntries: [CallLogEntry] = []
+  @State private var groupCallRows: [GroupCall] = []
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
 
@@ -274,7 +275,14 @@ public struct ChatScreen: View {
               onLinkClick: { openLink($0, state) },
               onLinkCopy: copyLink,
               onScheduledClick: viewModel.onScheduledMessageClicked,
-              selection: selection?.messages, calls: callEntries,
+              selection: selection?.messages, calls: callEntries, groupCalls: groupCallRows,
+              // The row of the call the strip offers, joined as from the strip
+              liveCallID: state.isBlocked ? nil : joinable?.callId,
+              onJoinCall: { callId in
+                if callId != engagedCallId {
+                  requestGroupCall(.join(callId: callId, from: .strip))
+                }
+              },
               pinnedIds: viewModel.pins.pinnedIds,
               onPinnedLineClick: { viewModel.jumpToMessage($0, repeatable: true) })
           } else if state.isLoadingMessages || state.isLoadingConversation {
@@ -430,6 +438,12 @@ public struct ChatScreen: View {
       defer { joinable = nil }
       for await next in groupCalls.observeJoinable(groupId: viewModel.conversationId) {
         joinable = next
+      }
+    }
+    .task(id: state.isGroup) {
+      guard state.isGroup, let groupCalls else { return }
+      for await next in groupCalls.observeCalls(groupId: viewModel.conversationId) {
+        groupCallRows = next
       }
     }
     .task(id: state.isGroup) {

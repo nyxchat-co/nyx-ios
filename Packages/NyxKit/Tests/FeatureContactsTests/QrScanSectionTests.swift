@@ -99,6 +99,7 @@ struct InviteLinkTextTests {
       (.unexpectedState, .qrScanErrorSetupFailed),
       (.authSendFailed, .qrScanErrorSetupFailed),
       (.noInternet, .errorNoInternet),
+      (.noConnection, .errorNeedsConnection),
       (.noProfile, .qrGenerateErrorNoProfile),
       (.conversationCreateFailed, .qrScanErrorChatCreateFailed),
       (.invitationSendFailed, .qrScanErrorInviteSendFailed),

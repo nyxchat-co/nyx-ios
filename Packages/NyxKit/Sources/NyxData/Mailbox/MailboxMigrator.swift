@@ -547,14 +547,20 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// of its own for each (navia's `docs/protocol.md`, 2.7). A device with no session is not asked
   /// for one: that `init` would travel alone.
   private func rebindLinkedDevices(of peerDid: String, _ move: Move) async throws {
-    for device in await linkedDevices(peerDid) {
+    let devices = await linkedDevices(peerDid)
+    if devices.isEmpty { return }
+    // The copy names our list as the contact's own does: their device retires every linked device
+    // of ours that a rebind does not name
+    let ownList = try await lists.listFor(old: move.old, new: move.new)
+    for device in devices {
       try Task.checkCancellation()
       guard await hasSession(move.old, device),
         case .success(let bundle) = await naviaRepository.mintRatchetBundle(did: move.new)
       else { continue }
       let envelope = ControlEnvelope.frame(
-        .didRebind, body: DidRebindBody.encoded(did: move.new, bundle: bundle), from: move.old,
-        to: device)
+        .didRebind,
+        body: DidRebindBody.encoded(did: move.new, bundle: bundle, devices: ownList),
+        from: move.old, to: device)
       _ = try? await channel.sendRotation(
         mailboxDid: move.row.did, from: move.old, to: device, envelope: envelope)
     }
