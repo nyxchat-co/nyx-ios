@@ -25,7 +25,7 @@ struct JoinStartOverTests {
     outbox = SyncOutbox(
       store: SyncStore(database: db.database), devices: db.deviceStore,
       conversations: db.conversations, contacts: db.contacts, wire: wire,
-      clock: ManualClock(wallMillis: 10_000))
+      draw: { $0.lowerBound }, clock: ManualClock(wallMillis: 10_000))
   }
 
   private func rig(

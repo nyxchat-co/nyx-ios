@@ -242,6 +242,38 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("c1")))
   }
 
+  @Test("a chat the list names is being set up until its mailbox may be written from")
+  func heldMailbox() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await fileDevice(of: "c1")
+    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    try await db.deviceStore.holdFirstWrite("did:mb:c1", until: 1)
+    var values = setups.observe("c1").makeAsyncIterator()
+    #expect(await values.next() == .some(.beingSetUp))
+
+    try await nameDevice(of: "c1")
+    #expect(await setups.isNotReady("c1"))
+    try await db.deviceStore.endFirstWriteWait("did:mb:c1")
+
+    #expect(await values.next() == .some(nil))
+    #expect(!(await setups.isNotReady("c1")))
+  }
+
+  @Test("until a level is chosen a mailbox is made as at Maximum, for a new chat only")
+  func unchosenLevel() async throws {
+    try await linkTo(main: true)
+    for id in ["old", "new"] { try await chat(id) }
+    try await markNew("new")
+    let minter = DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { false })
+
+    #expect(try await minter.mintAll() == 1)
+    #expect(transport.conversations == ["new"])
+  }
+
   @Test("below Maximum every chat is ready")
   func readyBelowMaximum() async throws {
     try await linkTo(main: true)

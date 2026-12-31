@@ -130,6 +130,7 @@ public actor JoinAccountUseCase: JoinFlow {
   static let tellLimit: Duration = .seconds(5)
   static let markRetry: Duration = .seconds(5)
 
+  private let firstWrites: FirstWriteWait
   private let env: any LinkEnvironment
   private let transport: any DeviceLinkTransport
   private let store: DeviceStore
@@ -164,9 +165,10 @@ public actor JoinAccountUseCase: JoinFlow {
     archive: any LinkArchive, minter: DeviceMinter, signer: any ListSigner,
     ratchet: @escaping @Sendable () -> RatchetService, progress: JoinProgress,
     rootMover: any LinkedRootMover, marker: any JoinMarker, confirmation: JoinConfirmation,
-    unfinished: UnfinishedJoin, clock: any NyxClock = SystemClock(),
+    unfinished: UnfinishedJoin, firstWrites: FirstWriteWait, clock: any NyxClock = SystemClock(),
     sleeper: any Clock<Duration> = ContinuousClock()
   ) {
+    self.firstWrites = firstWrites
     self.clock = clock
     self.sleeper = sleeper
     self.rootMover = rootMover
@@ -537,6 +539,17 @@ public actor JoinAccountUseCase: JoinFlow {
     }
   }
 
+  /// The DIDs the stored lists of `roots` name.
+  private func listed(under roots: [String?]) async -> Set<String> {
+    var dids = Set<String>()
+    for root in roots.compactMap({ $0 }) {
+      if let list = try? await store.list(root: root), list.own {
+        dids.formUnion(DeviceListBlob.devices(of: list.blob))
+      }
+    }
+    return dids
+  }
+
   /// The main device's `lists`: the signed lists of our roots, to carry in band, and the spares to
   /// start sessions from. A list that names a DID of this device under another root is that root's
   /// move to a new DID: the device follows it.
@@ -548,14 +561,26 @@ public actor JoinAccountUseCase: JoinFlow {
       else { continue }
       let named = Set(DeviceListBlob.devices(of: entry.blob))
       let ours = (try? await store.thisDevices()) ?? []
-      if let old = ours.first(where: { $0.rootDid != entry.root && named.contains($0.deviceDid) })?
+      let old = ours.first(where: { $0.rootDid != entry.root && named.contains($0.deviceDid) })?
         .rootDid
-      {
+      // Read before the move ends the list of the old root
+      let before = await listed(under: [entry.root, old])
+      if let old {
         do {
           try await rootMover.move(old: old, new: entry.root)
         } catch {
           log.warning("A moved root was not followed: \(errorTypeName(error))")
         }
+      }
+      let fresh = ((try? await store.thisDevices()) ?? []).filter {
+        $0.rootDid == entry.root && named.contains($0.deviceDid) && !before.contains($0.deviceDid)
+      }
+      do {
+        // Held before the list is stored, so its chat never shows as set up in between
+        try await firstWrites.begin(fresh.map(\.deviceDid))
+      } catch {
+        log.warning("The wait of a new mailbox was not kept: \(errorTypeName(error))")
+        continue
       }
       try? await store.putList(
         DeviceListRecord(

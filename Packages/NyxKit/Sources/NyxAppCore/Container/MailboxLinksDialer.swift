@@ -10,14 +10,18 @@ struct MailboxLinksDialer: MailboxDialer {
   let links: MailboxLinks
   let directory: @Sendable () -> any MailboxDirectory
   let closeDue: @Sendable () async -> Bool
-  let noteWoken: @Sendable (Set<String>) async -> Void
+  let dials: SweepDials
+  let report: @Sendable (_ openFor: Duration) async -> String?
+  let leftAlone: @Sendable () async -> Set<String>
+  let askOwed: @Sendable () async -> Set<String>
 
   func mailboxes() async -> [MailboxActivity] {
     let rows = (try? await directory().activities()) ?? []
+    let asks = await askOwed()
     return rows.map {
       MailboxActivity(
         did: $0.did, lastConnectedAtMs: $0.lastAuthAtMs, lastTrafficAtMs: $0.lastAuthAtMs,
-        owes: $0.owes)
+        owes: $0.owes || asks.contains($0.did))
     }
   }
 
@@ -28,12 +32,32 @@ struct MailboxLinksDialer: MailboxDialer {
   }
 
   func dial(_ did: String) async -> Bool {
+    dials.drop(did)
+    return await bring(did)
+  }
+
+  func dialForSweep(_ did: String) async -> Bool {
+    // The link-up of a link that is up already was not the sweep's
+    if links.isUp(did) { return true }
+    dials.mark(did)
+    let up = await bring(did)
+    if !up { dials.drop(did) }
+    return up
+  }
+
+  private func bring(_ did: String) async -> Bool {
     guard await links.hasRow(did) else { return false }
     links.wake(did)
     return await links.awaitUp(did, timeout: AppConstants.Mailbox.bringUpTimeout)
   }
 
-  func woken(_ dids: Set<String>) async { await noteWoken(dids) }
+  func woken(_ dids: Set<String>) async {
+    for did in dids { dials.drop(did) }
+  }
+
+  func reportDue(openFor age: Duration) async -> String? { await report(age) }
+
+  func held() async -> Set<String> { await leftAlone() }
 
   func hangUp(_ did: String) async {
     links.hangUp(did)

@@ -20,12 +20,14 @@ struct JoinRig {
     env: any LinkEnvironment, archive: any LinkArchive,
     signer: any ListSigner = FakeLinkSigner(), rootMover: any LinkedRootMover = NoRootMover(),
     marker: MemoryJoinMarker = MemoryJoinMarker(), setupComplete: Bool = false,
-    restorePending: Bool = false, sleeper: any Clock<Duration> = ContinuousClock()
+    restorePending: Bool = false, sleeper: any Clock<Duration> = ContinuousClock(),
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes()
   ) {
     let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
     let minter = DeviceMinter(
       roots: roots, transport: transport, store: db.deviceStore, outbox: outbox,
-      directory: db.devices, anonymity: FixedAnonymity(isOn: (env as? LevelEnvironment)?.chosen == .maximum),
+      directory: db.devices,
+      anonymity: FixedAnonymity(isOn: (env as? LevelEnvironment)?.chosen == .maximum),
       levelChosen: { true })
     let stage = try? marker.stage()
     let progress = JoinProgress(
@@ -49,6 +51,8 @@ struct JoinRig {
       env: env, transport: transport, store: db.deviceStore, archive: archive, minter: minter,
       signer: signer, ratchet: { fatalError("no spare to start") }, progress: progress,
       rootMover: rootMover, marker: marker, confirmation: confirmation, unfinished: unfinished,
+      firstWrites: FirstWriteWait(
+        store: db.deviceStore, isolated: isolated, clock: ManualClock(wallMillis: 10_000)),
       sleeper: sleeper)
   }
 }

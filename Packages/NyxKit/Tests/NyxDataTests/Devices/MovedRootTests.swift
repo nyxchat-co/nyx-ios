@@ -157,6 +157,22 @@ struct MovedRootTests {
     #expect(tablet.owed.isEmpty)
   }
 
+  @Test("the notes go when the last linked device leaves, not before")
+  func notesGoWithTheLastDevice() async throws {
+    _ = try await LinkedTablet.link(to: db)
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "Other", platform: "ios", main: false, linkOurDid: "o2",
+        linkPeerDid: "p2"))
+    try await db.deviceStore.noteMovedRoot(from: Self.first, to: Self.second)
+
+    try await db.deviceStore.deleteOwnDevice(id: "d2")
+    #expect(try await db.deviceStore.movedRoot(from: Self.first) == Self.second)
+    try await db.deviceStore.deleteOwnDevice(id: "d1")
+
+    #expect(try await db.deviceStore.movedRoot(from: Self.first) == nil)
+  }
+
   @Test("a move on an account with no linked device leaves no note")
   func noNoteWithoutDevices() async throws {
     let lists = LinkedTablet(

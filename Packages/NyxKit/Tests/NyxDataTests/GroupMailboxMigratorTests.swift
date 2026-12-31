@@ -73,7 +73,8 @@ struct GroupMailboxMigratorTests {
         return true
       },
       owesFrames: owesFrames, moveMarks: moveMarks, closeMailbox: closeMailbox,
-      oweResend: oweResend, groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      oweResend: oweResend, linkPair: .none(), firstWrites: .none(storage),
+      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",

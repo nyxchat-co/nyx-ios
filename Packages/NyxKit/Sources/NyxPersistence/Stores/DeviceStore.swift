@@ -440,7 +440,65 @@ public struct DeviceStore: Sendable {
     let list = try DeviceListRecord.fetchOne(
       db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
-    return named.contains { $0.utf8.elementsEqual(own.utf8) } ? nil : .unnamed
+    guard named.contains(where: { $0.utf8.elementsEqual(own.utf8) }) else { return .unnamed }
+    let held = try Bool.fetchOne(
+      db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ? AND rev > 0)",
+      arguments: [firstWritePrefix + own])
+    return held == true ? .unnamed : nil
+  }
+
+  // MARK: - First writes of new mailboxes
+
+  /// The `sync_revs` key prefix of a mailbox of this linked device that is not written from yet:
+  /// `first-write:<DID>`, holding when it may be, or 0 once that time is over and the session with
+  /// our root is still to be asked for. It stays on this device.
+  public static let firstWritePrefix = "first-write:"
+
+  /// The time kept for `did`; nil when nothing is kept.
+  public func firstWrite(_ did: String) async throws -> Int64? {
+    try await database.read { db in
+      try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?",
+        arguments: [Self.firstWritePrefix + did])
+    }
+  }
+
+  /// Keeps `until` for `did`, unless a time is kept for it already.
+  public func holdFirstWrite(_ did: String, until: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR IGNORE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [Self.firstWritePrefix + did, until])
+    }
+  }
+
+  /// The wait of `did` is over; the session with our root is still to be asked for.
+  public func endFirstWriteWait(_ did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE sync_revs SET rev = 0 WHERE key = ?",
+        arguments: [Self.firstWritePrefix + did])
+    }
+  }
+
+  public func dropFirstWrite(_ did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.firstWritePrefix + did])
+    }
+  }
+
+  public func firstWrites() async throws -> [(did: String, until: Int64)] {
+    try await database.read { db in
+      try Row.fetchAll(
+        db,
+        sql: """
+          SELECT substr(key, length(:prefix) + 1) AS did, rev FROM sync_revs \
+          WHERE substr(key, 1, length(:prefix)) = :prefix
+          """,
+        arguments: ["prefix": Self.firstWritePrefix]
+      ).map { (did: $0["did"], until: $0["rev"]) }
+    }
   }
 
   // MARK: - Spares
@@ -972,6 +1030,13 @@ public struct DeviceStore: Sendable {
           (SELECT 1 FROM own_devices WHERE link_peer_did <> '')
           """,
         arguments: [Self.untakenLevelKey])
+      // Where our roots moved is told to linked devices only: with none, nothing is kept of it
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix AND NOT EXISTS \
+          (SELECT 1 FROM own_devices WHERE link_peer_did <> '')
+          """,
+        arguments: ["prefix": Self.movedRootPrefix])
       try db.execute(
         sql: "DELETE FROM sync_outbox WHERE device_id = :id", arguments: ["id": id])
       try db.execute(
@@ -987,6 +1052,11 @@ public struct DeviceStore: Sendable {
         sql:
           "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%'"
       )
+      for prefix in [Self.movedRootPrefix, Self.firstWritePrefix] {
+        try db.execute(
+          sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
+          arguments: ["prefix": prefix])
+      }
       try Self.forgetLevels(db)
       try db.execute(sql: "DELETE FROM sync_outbox")
       try db.execute(sql: "DELETE FROM pending_unlinks")

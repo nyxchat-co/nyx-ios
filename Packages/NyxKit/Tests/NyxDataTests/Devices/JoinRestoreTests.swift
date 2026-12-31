@@ -79,6 +79,36 @@ struct JoinRestoreTests {
       ], spares: [])
   }
 
+  @Test(
+    "a mailbox the main device's list names for the first time is held before it is written from")
+  func namedMailboxIsHeld() async throws {
+    struct Mailboxes: IsolatedMailboxes {
+      func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+      func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+    }
+    let join = JoinRig(
+      db: db, outbox: outbox, transport: transport, env: LevelEnvironment(chosen: .maximum),
+      archive: JoinArchive(
+        gate: nil, restored: .success(BackupSummary(records: 1, rows: 1, mediaFiles: 0, bytes: 1))),
+      signer: NamingListSigner(), isolated: Mailboxes()
+    ).join
+    let root = "did:peer:2.EzRoot1"
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(rootDid: root, deviceDid: "did:mb:new", ik: Data([1]), thisDevice: true))
+    let named = OwnLists(
+      lists: [
+        OwnList(
+          root: root,
+          blob: FakeDeviceVerifier.blob(root: root, version: 2, devices: ["did:mb:new"]))
+      ], spares: [])
+
+    await join.onLists(named)
+
+    let until = try #require(try await db.deviceStore.firstWrite("did:mb:new"))
+    #expect(until >= 10_000 + 2 * 60 * 60 * 1_000)
+    #expect(until <= 10_000 + 8 * 60 * 60 * 1_000)
+  }
+
   @Test("at Maximum the join makes no mailbox, and is complete without one")
   func maximumMintsNone() async throws {
     try await givenChats(3)

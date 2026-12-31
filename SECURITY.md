@@ -138,11 +138,13 @@ removed, so a call never shows a peer the phone's address.
 
 ## A linked device in the maximum anonymity mode
 
-It writes in a chat only once it has a DID of its own there. It makes one by itself only for chats made after it was
-linked, one at a time with waits between them. The main device is told of a new one 3 to 24 hours after it was made,
-when the link of the two devices comes up by itself, and hears of the next one 6 to 18 hours later at the earliest.
-Every such report is filled to one size; a group of more than eight members still takes several. The protocol is
-described in `nyx-android`'s `SECURITY.md`.
+It writes in a chat only once it has a DID of its own there, and a further 2 to 8 hours after the main device's list
+first names that DID. It makes one by itself only for chats made after it was linked, one at a time with waits between
+them, and not soon after the link of the two devices was up. The main device is told of a new one 3 to 24 hours after
+it was made, only on a connection of that link that the app makes at a time it drew itself, never on one that a wake or
+the person started, and hears of the next one 6 to 18 hours later at the earliest. Every such report is filled to one
+size; a group of more than eight members still takes several. The protocol is described in `nyx-android`'s
+`SECURITY.md`.
 
 ## Extensions
 

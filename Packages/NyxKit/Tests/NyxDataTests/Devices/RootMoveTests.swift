@@ -2,13 +2,13 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxNavia
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// A root that moves to a new DID with `did-rebind` (navia's `docs/protocol.md`, 7.6): the list
 /// signed under the new root, the devices that follow it on the main device and on a linked one, and
@@ -228,6 +228,14 @@ struct RootMoveTests {
             participant(root, "Me", isCurrentUser: true),
             participant("did:peer:2.Ez\(id)", "Ana", isCurrentUser: false),
           ]))
+    }
+    // Both made after the link: at Maximum only such a chat gets a mailbox
+    try await db.database.write { database in
+      for id in ["c1", "c2"] {
+        try database.execute(
+          sql: "INSERT INTO sync_revs (key, rev) VALUES (?, 1)",
+          arguments: [DeviceStore.newChatPrefix + id])
+      }
     }
     let anonymity = FlippableAnonymity(isOn: fromTheStart)
     let transport = StillTransport(onMint: { anonymity.isOn = true })

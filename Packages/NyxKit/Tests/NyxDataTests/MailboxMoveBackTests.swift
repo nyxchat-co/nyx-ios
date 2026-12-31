@@ -123,7 +123,8 @@ struct MailboxMoveBackTests {
       removeKeys: { did in events.withLock { $0.removedKeys.append(did) } },
       inCall: { inCall.withLock { $0 } },
       oweResend: { ours, peer in events.withLock { $0.owed.append("\(ours) \(peer)") } },
-      lists: lists, groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      lists: lists, linkPair: .none(), firstWrites: .none(storage),
+      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
@@ -357,7 +358,8 @@ struct MailboxMoveBackTests {
         _ = try? await store.scheduleClose(did: did, at: 1)
         events.withLock { $0.closedMailboxes.append(did) }
       },
-      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      linkPair: .none(), firstWrites: .none(storage), groupMemberStore: storage.groupMembers,
+      messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",

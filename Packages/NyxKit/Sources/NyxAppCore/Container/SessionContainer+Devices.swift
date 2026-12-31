@@ -174,7 +174,8 @@ extension SessionContainer {
         rootMover: LinkedRootMove(
           store: deviceStore, conversations: conversationStore, messages: messageStore,
           groupMembers: groupMemberStore, transaction: transaction, rosterLock: rosterLock),
-        marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin)
+        marker: app.joinMarker, confirmation: joinConfirmation, unfinished: unfinishedJoin,
+        firstWrites: firstWriteWait)
     }
   }
 

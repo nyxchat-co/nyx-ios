@@ -119,6 +119,9 @@ public final class WakeTagStore: Sendable {
     try? settle(hit.subtracting(owed))
   }
 
+  /// The slots hit whose mailboxes have not been brought up since.
+  public func pendingHits() -> Set<String> { read().pending }
+
   /// Forgets the pending slots `keys`, whose mailboxes are up.
   func settle(_ keys: Set<String>) throws {
     if keys.isEmpty { return }

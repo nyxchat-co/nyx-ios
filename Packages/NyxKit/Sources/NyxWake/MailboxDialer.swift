@@ -33,6 +33,16 @@ public protocol MailboxDialer: Sendable {
   /// A wake hit is about to dial `dids`.
   func woken(_ dids: Set<String>) async
 
+  /// `dial(_:)` for the sweep, whose link-up alone carries what waits for one.
+  func dialForSweep(_ did: String) async -> Bool
+
+  /// In a session open for `age`, the mailbox the sweep is to take for a report that is overdue on
+  /// it; nil when none is.
+  func reportDue(openFor age: Duration) async -> String?
+
+  /// The mailboxes the app does not dial by itself for now.
+  func held() async -> Set<String>
+
   /// Closes the link of `did` once what it has in flight is done.
   func hangUp(_ did: String) async
 

@@ -11,7 +11,7 @@ import os
 @testable import NyxPersistence
 
 /// When a linked device's report of a DID it made leaves: at a drawn time, one at a time with a
-/// drawn gap, on a link pair that came up by itself. nyx-android's report cases of
+/// drawn gap, on a link-up of the link pair that the sweep dialled. nyx-android's report cases of
 /// `SyncOutboxTest`.
 @Suite(.timeLimit(.minutes(1)))
 struct KeyReportTests {
@@ -41,11 +41,6 @@ struct KeyReportTests {
     func conversation(from: String, to: String) async throws -> String? { nil }
 
     func conversation(ofPeer peerDid: String) async -> String? { nil }
-  }
-
-  /// What keeps the next authentication of the link pair from carrying a report.
-  enum Mark: CaseIterable {
-    case note, linking, wake, wakeThenClockSetBack
   }
 
   private let db: TestDatabase
@@ -88,21 +83,25 @@ struct KeyReportTests {
       reports: [keys], madeFor: name)
   }
 
+  /// A link-up of the link pair that the sweep dialled.
   private func linkUp(_ outbox: SyncOutbox) async {
+    await SweptLinkUp.$active.withValue(true) { await otherLinkUp(outbox) }
+  }
+
+  /// One a wake, a send of the person or a redial brought.
+  private func otherLinkUp(_ outbox: SyncOutbox) async {
     await outbox.flush(mailbox: Self.link, authenticatedAt: clock.currentTimeMillis)
   }
 
   private func hours(_ count: Int) -> Duration { .seconds(count * 60 * 60) }
 
-  /// A link pair that authenticated once, so that its next authentication can carry a report, with
-  /// one queued for each of `names`.
+  /// A link pair with one report queued for each of `names`.
   private func waiting(
     _ names: [String],
     draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64 = { $0.lowerBound }
   ) async throws -> SyncOutbox {
     try await pair()
     let outbox = outbox(draw: draw)
-    await linkUp(outbox)
     for name in names { try await keep(name, in: outbox) }
     return outbox
   }
@@ -165,57 +164,50 @@ struct KeyReportTests {
     #expect(reports.joined().contains("did:mb:r2"))
   }
 
-  @Test("the first authentication of a process carries no report, and no pass at connect does")
-  func firstAuthentication() async throws {
+  @Test("no other link-up carries a report, and the sweep's first one of a process does")
+  func onlyTheSweepCarries() async throws {
     _ = try await waiting(["r1"])
     clock.advance(by: hours(24))
     let started = outbox()
 
     await started.flush()
-    await linkUp(started)
+    await otherLinkUp(started)
     #expect(reports.isEmpty)
 
     await linkUp(started)
     #expect(reports.count == 1)
   }
 
-  @Test(
-    "a dial by the person or for a wake hit keeps the next authentication from carrying a report",
-    arguments: Mark.allCases)
-  func dialMark(mark: Mark) async throws {
-    let outbox = try await waiting(["r1"])
-    clock.advance(by: hours(3))
+  @Test("a report is overdue from its time, or from the gap after the last one, for the sweep")
+  func overdue() async throws {
+    let outbox = try await waiting(["r1", "r2"])
+    #expect(await outbox.overdueReport() == nil)
 
-    switch mark {
-    case .note:
-      _ = await outbox.queueFor(
-        deviceId: "d1", items: [.read(conv: Conversation.noteToSelfSyncId, until: 5)], send: .later)
-      await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
-    case .linking:
-      await outbox.queueLinking(LinkItems.bare(.left))
-    case .wake:
-      await outbox.noteWoken([Self.link])
-    case .wakeThenClockSetBack:
-      await outbox.noteWoken([Self.link])
-      clock.setWall(Date(timeIntervalSince1970: Double(Self.start) / 1_000 + 3 * 60 * 60 - 60))
-    }
-    // Longer than the dial takes, and still the authentication it caused
-    if mark != .wakeThenClockSetBack { clock.advance(by: hours(1)) }
+    clock.advance(by: hours(3))
+    let first = await outbox.overdueReport()
+    #expect(first?.pair == Self.link)
+    #expect(first?.since == Self.start + 3 * 60 * 60 * 1_000)
+
+    await linkUp(outbox)
+    #expect(await outbox.overdueReport() == nil)
+
+    clock.advance(by: hours(6))
+    #expect(await outbox.overdueReport()?.since == clock.currentTimeMillis)
+  }
+
+  @Test("a report queued with a clock that ran ahead still leaves once the clock is set back")
+  func clockSetBack() async throws {
+    try await pair()
+    let outbox = outbox()
+    let ahead = Double(Self.start) / 1_000 + 10 * 24 * 60 * 60
+    clock.setWall(Date(timeIntervalSince1970: ahead))
+    try await keep("r1", in: outbox)
+    clock.setWall(Date(timeIntervalSince1970: Double(Self.start) / 1_000))
+    // The time of ten days ahead is none a draw gives, so it is drawn again from here
     await linkUp(outbox)
     #expect(reports.isEmpty)
 
-    clock.advance(by: .seconds(60))
-    await linkUp(outbox)
-    #expect(reports.count == 1)
-  }
-
-  @Test("a mark no authentication took within its cap is none")
-  func dialMarkCap() async throws {
-    let outbox = try await waiting(["r1"])
     clock.advance(by: hours(3))
-
-    await outbox.noteWoken([Self.link])
-    clock.advance(by: hours(1) + .milliseconds(1))
     await linkUp(outbox)
 
     #expect(reports.count == 1)

@@ -53,6 +53,8 @@ public struct MailboxChance: Sendable {
 public actor MailboxScheduler {
   private let dialer: any MailboxDialer
   private let now: @Sendable () -> Int64
+  /// When the session this scheduler runs for opened.
+  private var startedAt: Int64 = 0
   private let sleep: @Sendable (Duration) async throws -> Void
   private let chance: MailboxChance
 
@@ -86,6 +88,7 @@ public actor MailboxScheduler {
   /// Starts the idle check and the sweep.
   public func start() {
     guard tasks.isEmpty else { return }
+    startedAt = now()
     tasks = [
       Task { [self] in
         while !Task.isCancelled {
@@ -150,7 +153,9 @@ public actor MailboxScheduler {
     }
     guard !owners.isEmpty else { return [] }
     await dialer.woken(Set(owners.values))
-    let left = await catchUp(Set(owners.values))
+    let held = await dialer.held()
+    let kept = Set(owners.values).intersection(held)
+    let left = await catchUp(Set(owners.values).subtracting(kept)).union(kept)
     // Not only at the next open session: the sweep owes each of them one turn
     unreached.formUnion(left)
     sweptOwing.subtract(left)
@@ -197,8 +202,10 @@ public actor MailboxScheduler {
   /// Dials the next mailbox of the sweep, or none when none is due. Returns its DID.
   public func sweepOnce() async -> String? {
     guard await dialer.isReady() else { return nil }
-    let boxes = await dialer.mailboxes().map { box in
-      unreached.contains(box.did)
+    let report = await dialer.reportDue(openFor: .milliseconds(now() - startedAt))
+    let held = await dialer.held()
+    let boxes = await dialer.mailboxes().filter { !held.contains($0.did) }.map { box in
+      unreached.contains(box.did) || box.did == report
         ? MailboxActivity(
           did: box.did, lastConnectedAtMs: box.lastConnectedAtMs,
           lastTrafficAtMs: box.lastTrafficAtMs, owes: true)
@@ -210,12 +217,12 @@ public actor MailboxScheduler {
         boxes, hot: Set(order), swept: sweptOwing, failed: failed, now: now(), chance: chance)
     else { return nil }
     if boxes.contains(where: { $0.did == next && $0.owes }) { sweptOwing.insert(next) }
-    return await bringUp(next) ? next : nil
+    return await bringUp(next, forSweep: true) ? next : nil
   }
 
   /// Brings `did` up unless its link is up already. The slot in the hot set is taken before the
   /// dial is awaited, so two dials at once cannot both find room, and given back when it fails.
-  private func bringUp(_ did: String) async -> Bool {
+  private func bringUp(_ did: String, forSweep: Bool = false) async -> Bool {
     if lastFrameAt[did] != nil, dialing[did] == nil {
       if await dialer.isUp(did) {
         lastFrameAt[did] = now()
@@ -228,7 +235,7 @@ public actor MailboxScheduler {
     let victim = reserve(did)
     let dial = Task { [dialer] in
       if let victim { await dialer.hangUp(victim) }
-      return await dialer.dial(did)
+      return forSweep ? await dialer.dialForSweep(did) : await dialer.dial(did)
     }
     dialing[did] = dial
     let up = await dial.value

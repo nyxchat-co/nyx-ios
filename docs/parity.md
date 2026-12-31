@@ -6804,8 +6804,11 @@ makes none, and a `contact` item marks its new chat or rejoined group (`new-chat
 in `sync_revs`, which no backup carries). The DIDs are made one per gap of the chat moves, the
 latest chat first; the chats of the snapshot get none. Until a chat has its DID, a line stands in
 place of the composer (`linked_chat_not_set_up`, `linked_chat_being_set_up`). A `device-keys` report
-goes three hours after it was queued or later, one root's per pass and device, and on no link-up
-within two minutes of a dial of the link pair for the person.
+goes three hours after it was queued or later, one root's per pass and device, and only on a
+link-up the sweep dialled (`SweptLinkUp`, `SweepDials`); the sweep takes the link pair for one
+overdue for a drawn 1 to 4 h of open app (`LinkReportSweep`). A new mailbox is written from a
+drawn 2 to 8 h after the list first names it (`FirstWriteWait`), and none is made while the link
+pair was just up (`LinkPairQuiet`).
 
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends

@@ -51,7 +51,8 @@ extension AppContainer {
     single {
       RatchetSealer(
         service: { [unowned self] in session().ratchetService },
-        devices: { [unowned self] in session().deviceDirectory })
+        devices: { [unowned self] in session().deviceDirectory },
+        firstWriteHeld: { [unowned self] did in await session().firstWriteWait.holds(did) })
     }
   }
   var naviaRepository: NaviaRepositoryImpl {
