@@ -21,6 +21,9 @@ public protocol SyncRoutes: IsolatedMailboxes {
   /// The chat a frame of the person to `peerDid`, a root of a peer or one of its devices, belongs
   /// to, or nil when no chat of ours has it.
   func conversation(ofPeer peerDid: String) async -> String?
+
+  /// Whether `ourDid` is a mailbox, whatever the level is now.
+  func isMailbox(_ ourDid: String) async -> Bool
 }
 
 /// Everything on the link pair, as at the other levels.
@@ -38,6 +41,8 @@ public struct LinkPairSyncRoutes: SyncRoutes {
   public func conversation(ofPeer peerDid: String) async -> String? { nil }
 
   public func isIsolated(_ ourDid: String) async -> Bool { false }
+
+  public func isMailbox(_ ourDid: String) async -> Bool { false }
 
   public func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
 }
@@ -68,6 +73,11 @@ public struct MailboxSyncRoutes: SyncRoutes {
   public func isIsolated(_ ourDid: String) async -> Bool {
     if anonymity.isOn { return (try? await wire.carries(ourDid)) ?? true }
     return (try? await whistles.carries(ourDid)) ?? false
+  }
+
+  /// A closed Navia cannot tell: the DID then counts as one.
+  public func isMailbox(_ ourDid: String) async -> Bool {
+    (try? await wire.carries(ourDid)) ?? true
   }
 
   public func isolatedDid(ofConversation conversationId: String) async throws -> String? {

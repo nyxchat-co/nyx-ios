@@ -22,7 +22,7 @@ struct RingTokenSyncTests {
     outbox = SyncOutbox(
       store: SyncStore(database: storage.database), devices: storage.deviceStore,
       conversations: storage.conversations, contacts: ContactStore(database: storage.database),
-      wire: wire, clock: ManualClock(wallMillis: 1_000))
+      wire: wire, draw: { $0.lowerBound }, clock: ManualClock(wallMillis: 1_000))
     try await storage.insert(
       conversationRecord(
         id: "chat",

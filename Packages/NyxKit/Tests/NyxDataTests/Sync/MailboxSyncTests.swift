@@ -31,6 +31,8 @@ struct MailboxSyncTests {
 
     func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
 
+    func isMailbox(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
     func isolatedDid(ofConversation conversationId: String) async throws -> String? {
       pairs[conversationId]?.our
     }
@@ -60,7 +62,7 @@ struct MailboxSyncTests {
   private func outbox(_ routes: any SyncRoutes) -> SyncOutbox {
     SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: routes, clock: clock)
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock)
   }
 
   private func pairWith(main: Bool) async throws {
@@ -324,126 +326,6 @@ struct MailboxSyncTests {
     #expect(dials.withLock { $0 } == [false])
   }
 
-  @Test("the DIDs a linked device made wait for a link-up of the link pair, hours later")
-  func deviceKeysWaitForTheLinkUp() async throws {
-    try await db.deviceStore.putOwnDevice(
-      OwnDeviceRecord(
-        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:mb:link",
-        linkPeerDid: Self.peerLink))
-    let outbox = outbox(Routes())
-    let keys = LinkItems.deviceKeys(
-      DeviceKeys(root: "did:peer:r1", did: "did:peer:d1", ik: Data([4]), bundles: []))
-
-    await outbox.queueLinking(keys, send: .atLinkUp)
-    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["device-keys"])
-    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
-      await outbox.linkPairHeard()
-      await outbox.flush(.linking)
-    }
-    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
-    #expect(wire.sent.isEmpty)
-
-    // A link-up right after the DID was made would tie the report to the new mailbox
-    clock.advance(by: .seconds(3 * 60 * 60) - .milliseconds(1))
-    await outbox.flush(mailbox: "did:mb:link", authenticatedAt: clock.currentTimeMillis)
-    #expect(wire.sent.isEmpty)
-
-    clock.advance(by: .milliseconds(1))
-    await outbox.flush(mailbox: "did:mb:link", authenticatedAt: clock.currentTimeMillis)
-
-    #expect(wire.sent.map(\.from) == ["did:mb:link"])
-  }
-
-  /// A linked device whose link pair is a mailbox, with a report of one DID queued for each of
-  /// `roots` long enough ago.
-  private func owedReports(_ roots: [String], link: String = "did:mb:link") async throws
-    -> SyncOutbox
-  {
-    try await db.deviceStore.putOwnDevice(
-      OwnDeviceRecord(
-        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: link,
-        linkPeerDid: Self.peerLink))
-    let outbox = outbox(Routes())
-    for root in roots {
-      await outbox.queueLinking(keysOf(root), send: .later)
-    }
-    clock.advance(by: SyncOutbox.reportDelay)
-    return outbox
-  }
-
-  private func keysOf(_ root: String) -> SyncItem {
-    LinkItems.deviceKeys(
-      DeviceKeys(root: root, did: "\(root):device", ik: Data([4]), bundles: []))
-  }
-
-  private func linkUp(_ outbox: SyncOutbox) async {
-    await outbox.flush(mailbox: "did:mb:link", authenticatedAt: clock.currentTimeMillis)
-  }
-
-  @Test("a link-up takes the report of one root, and the next one the next")
-  func oneReportALinkUp() async throws {
-    let outbox = try await owedReports(["did:peer:r1", "did:peer:r2"])
-
-    await linkUp(outbox)
-
-    #expect(wire.sent.count == 1)
-    #expect(wire.sent[0].envelope.contains("did:peer:r1"))
-    #expect(!wire.sent[0].envelope.contains("did:peer:r2"))
-
-    await linkUp(outbox)
-
-    #expect(wire.sent.count == 2)
-    #expect(wire.sent[1].envelope.contains("did:peer:r2"))
-  }
-
-  @Test(
-    "a link pair dialled for the person, a note to self included, carries no report on a link-up soon after",
-    arguments: [true, false])
-  func noReportAfterAPersonsDial(note: Bool) async throws {
-    let outbox = try await owedReports(["did:peer:r1"])
-    if note {
-      _ = await outbox.queueFor(
-        deviceId: "d1", items: [.read(conv: Conversation.noteToSelfSyncId, until: 5)], send: .later)
-      await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
-    } else {
-      await outbox.queueLinking(LinkItems.bare(.left))
-    }
-    #expect(wire.sent.count == 1)
-    #expect(!wire.sent[0].envelope.contains("device-keys"))
-
-    clock.advance(by: SyncOutbox.personDial)
-    await linkUp(outbox)
-    #expect(wire.sent.count == 1)
-
-    clock.advance(by: .milliseconds(1))
-    await linkUp(outbox)
-    #expect(wire.sent.count == 2)
-    #expect(wire.sent[1].envelope.contains("device-keys"))
-  }
-
-  @Test(
-    "where the link pair is no mailbox the pass at connect takes the report, and no other pass does"
-  )
-  func reportOnAPairThatIsNoMailbox() async throws {
-    let outbox = try await owedReports(["did:peer:r1"], link: Self.ourLink)
-
-    await outbox.flush(.linking)
-    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
-    await outbox.linkPairHeard()
-    #expect(wire.sent.isEmpty)
-
-    await outbox.flush()
-
-    #expect(wire.sent.count == 1)
-  }
-
-  @Test("a report still waiting does not hold a sign-out or a link")
-  func aWaitingReportIsNotOwed() async throws {
-    let outbox = try await owedReports(["did:peer:r1"])
-
-    #expect(await outbox.nothingOwedTo(deviceId: "d1"))
-  }
-
   @Test("work caused by a mailbox writes nothing to a link pair that is no mailbox")
   func causedWorkStaysOffTheMainPair() async throws {
     try await pairWith(main: false)
@@ -501,7 +383,7 @@ struct MailboxSyncTests {
     let told = OSAllocatedUnfairLock(initialState: [[String]]())
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: Routes(), clock: clock,
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: Routes(), clock: clock,
       spread: { [wire] pairs in
         #expect(wire.sent.isEmpty, "told before the first is written")
         told.withLock { $0.append(pairs) }

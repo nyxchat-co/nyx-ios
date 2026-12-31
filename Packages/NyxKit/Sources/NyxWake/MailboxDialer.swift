@@ -30,6 +30,9 @@ public protocol MailboxDialer: Sendable {
   /// could not be.
   func dial(_ did: String) async -> Bool
 
+  /// A wake hit is about to dial `dids`.
+  func woken(_ dids: Set<String>) async
+
   /// Closes the link of `did` once what it has in flight is done.
   func hangUp(_ did: String) async
 

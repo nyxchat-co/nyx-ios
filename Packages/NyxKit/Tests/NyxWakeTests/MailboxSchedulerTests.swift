@@ -17,6 +17,8 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
     var clock: Int64 = 0
     var torDown = false
     var givenUp: [String] = []
+    /// What a wake hit announced, with how many dials had been made by then.
+    var woken: [(dids: Set<String>, dials: Int)] = []
   }
 
   let state = OSAllocatedUnfairLock(initialState: State())
@@ -36,6 +38,10 @@ final class FakeDialer: MailboxDialer, @unchecked Sendable {
   }
 
   func giveUp(_ did: String) async { state.withLock { $0.givenUp.append(did) } }
+
+  func woken(_ dids: Set<String>) async {
+    state.withLock { $0.woken.append((dids, $0.dials.count)) }
+  }
 
   func mailbox(of slot: String) async -> String? { owners[slot] }
 
@@ -240,6 +246,20 @@ struct MailboxSchedulerTests {
     _ = await scheduler.send("a")
 
     #expect(dialer.dials == ["a", "a"])
+  }
+
+  @Test("a hit tells which mailboxes it dials before it dials them, and no other dial does")
+  func wakeIsToldFirst() async {
+    let dialer = FakeDialer(owners: ["slot": "a"])
+    let scheduler = MailboxScheduler(dialer: dialer, sleep: { _ in })
+
+    _ = await scheduler.send("b")
+    await scheduler.hits(["slot"])
+
+    let told = dialer.state.withLock { $0.woken }
+    #expect(told.map(\.dids) == [["a"]])
+    #expect(told.map(\.dials) == [1])
+    #expect(dialer.dials == ["b", "a"])
   }
 
   @Test("a hit for a link that went down without the scheduler hearing of it dials it again")

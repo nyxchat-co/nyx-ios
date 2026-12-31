@@ -149,6 +149,7 @@ public actor MailboxScheduler {
       if let did = await dialer.mailbox(of: key) { owners[key] = did }
     }
     guard !owners.isEmpty else { return [] }
+    await dialer.woken(Set(owners.values))
     let left = await catchUp(Set(owners.values))
     // Not only at the next open session: the sweep owes each of them one turn
     unreached.formUnion(left)

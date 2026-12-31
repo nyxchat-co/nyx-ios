@@ -411,7 +411,7 @@ private struct RelayFixture {
     let clock = ManualClock(wallMillis: Self.now)
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: ScriptedControlWire(),
+      contacts: db.contacts, wire: ScriptedControlWire(), draw: { $0.lowerBound },
       routes: LinkedBacklogTests.Routes(maximum: maximum), clock: clock)
     let owed = owed
     let released = released

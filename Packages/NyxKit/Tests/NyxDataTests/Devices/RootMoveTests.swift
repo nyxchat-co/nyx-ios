@@ -30,7 +30,7 @@ struct RootMoveTests {
     db = try TestDatabase()
     outbox = SyncOutbox(
       store: SyncStore(database: db.database), devices: db.deviceStore,
-      conversations: db.conversations, contacts: db.contacts, wire: wire,
+      conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
       clock: ManualClock(wallMillis: 10_000))
     lists = OwnDeviceLists(
       store: db.deviceStore,

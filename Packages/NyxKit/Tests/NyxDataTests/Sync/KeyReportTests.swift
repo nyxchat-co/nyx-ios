@@ -1,0 +1,314 @@
+import Foundation
+import NyxDomain
+import NyxFoundation
+import NyxPersistence
+import NyxProtocol
+import NyxTestSupport
+import Testing
+import os
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// When a linked device's report of a DID it made leaves: at a drawn time, one at a time with a
+/// drawn gap, on a link pair that came up by itself. nyx-android's report cases of
+/// `SyncOutboxTest`.
+@Suite(.timeLimit(.minutes(1)))
+struct KeyReportTests {
+  private static let link = "did:mb:link"
+  private static let plainLink = "did:peer:link-ours"
+  private static let peerLink = "did:peer:link-theirs"
+  private static let start: Int64 = 1_700_000_000_000
+
+  /// Mailboxes are the DIDs that start with `did:mb:`, at every level.
+  private struct Routes: SyncRoutes {
+    let maximum = OSAllocatedUnfairLock(initialState: true)
+
+    func perConversation() async -> Bool { maximum.withLock { $0 } }
+
+    func isIsolated(_ ourDid: String) async -> Bool {
+      maximum.withLock { $0 } && ourDid.hasPrefix("did:mb:")
+    }
+
+    func isMailbox(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+
+    func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
+      our: String, peer: String
+    )? { nil }
+
+    func conversation(from: String, to: String) async throws -> String? { nil }
+
+    func conversation(ofPeer peerDid: String) async -> String? { nil }
+  }
+
+  /// What keeps the next authentication of the link pair from carrying a report.
+  enum Mark: CaseIterable {
+    case note, linking, wake, wakeThenClockSetBack
+  }
+
+  private let db: TestDatabase
+  private let wire = ScriptedControlWire()
+  private let store: SyncStore
+  private let clock = ManualClock(wallMillis: KeyReportTests.start)
+  private let routes = Routes()
+
+  init() throws {
+    db = try TestDatabase()
+    store = SyncStore(database: db.database)
+  }
+
+  private func outbox(
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64 = { $0.lowerBound }
+  ) -> SyncOutbox {
+    SyncOutbox(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      contacts: db.contacts, wire: wire, draw: draw, routes: routes, clock: clock)
+  }
+
+  private func pair(_ link: String = KeyReportTests.link) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: link,
+        linkPeerDid: Self.peerLink))
+  }
+
+  private func report(_ name: String, mailbox: Bool = true) -> SyncItem {
+    LinkItems.deviceKeys(
+      DeviceKeys(
+        root: "did:peer:\(name)", did: mailbox ? "did:mb:\(name)" : "did:peer:\(name)-device",
+        ik: Data([4]), bundles: []))
+  }
+
+  private func linkUp(_ outbox: SyncOutbox) async {
+    await outbox.flush(mailbox: Self.link, authenticatedAt: clock.currentTimeMillis)
+  }
+
+  private func hours(_ count: Int) -> Duration { .seconds(count * 60 * 60) }
+
+  /// A link pair that authenticated once, so that its next authentication can carry a report, with
+  /// one queued for each of `names`.
+  private func waiting(
+    _ names: [String],
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64 = { $0.lowerBound }
+  ) async throws -> SyncOutbox {
+    try await pair()
+    let outbox = outbox(draw: draw)
+    await linkUp(outbox)
+    for name in names { await outbox.queueLinking(report(name), send: .atLinkUp) }
+    return outbox
+  }
+
+  private var reports: [String] {
+    wire.sent.map(\.envelope).filter { $0.contains("device-keys") }
+  }
+
+  @Test(
+    "a report of a new mailbox waits the time drawn for it, which stays on this phone",
+    arguments: [(false, 3), (true, 24)])
+  func drawnTime(longest: Bool, wait: Int) async throws {
+    let outbox = try await waiting(["r1"]) { longest ? $0.upperBound : $0.lowerBound }
+
+    clock.advance(by: hours(wait) - .milliseconds(1))
+    await linkUp(outbox)
+    #expect(reports.isEmpty)
+
+    clock.advance(by: .milliseconds(1))
+    await linkUp(outbox)
+
+    #expect(reports.count == 1)
+    #expect(!reports.joined().contains("kept_report_at"))
+  }
+
+  @Test(
+    "one report leaves a pair, and the next one only a gap later",
+    arguments: [WireResult.acked, .refused, .unconfirmed])
+  func gap(answer: WireResult) async throws {
+    let outbox = try await waiting(["r1", "r2"])
+    wire.answer(answer)
+    clock.advance(by: hours(24))
+
+    await linkUp(outbox)
+    await linkUp(outbox)
+    #expect(reports.count == 1)
+
+    clock.advance(by: hours(6) - .milliseconds(1))
+    await linkUp(outbox)
+    #expect(reports.count == 1)
+
+    clock.advance(by: .milliseconds(1))
+    await linkUp(outbox)
+    #expect(reports.count == 2)
+  }
+
+  @Test("the report is drawn among those whose time has come, not the oldest first")
+  func drawnOrder() async throws {
+    // The last of the due ones, and the shortest of every wait
+    let outbox = try await waiting(["r1", "r2"]) {
+      $0.lowerBound == 0 ? $0.upperBound : $0.lowerBound
+    }
+    clock.advance(by: hours(3))
+
+    await linkUp(outbox)
+
+    #expect(reports.count == 1)
+    #expect(reports.joined().contains("did:mb:r2"))
+  }
+
+  @Test("the first authentication of a process carries no report, and no pass at connect does")
+  func firstAuthentication() async throws {
+    _ = try await waiting(["r1"])
+    clock.advance(by: hours(24))
+    let started = outbox()
+
+    await started.flush()
+    await linkUp(started)
+    #expect(reports.isEmpty)
+
+    await linkUp(started)
+    #expect(reports.count == 1)
+  }
+
+  @Test(
+    "a dial by the person or for a wake hit keeps the next authentication from carrying a report",
+    arguments: Mark.allCases)
+  func dialMark(mark: Mark) async throws {
+    let outbox = try await waiting(["r1"])
+    clock.advance(by: hours(3))
+
+    switch mark {
+    case .note:
+      _ = await outbox.queueFor(
+        deviceId: "d1", items: [.read(conv: Conversation.noteToSelfSyncId, until: 5)], send: .later)
+      await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
+    case .linking:
+      await outbox.queueLinking(LinkItems.bare(.left))
+    case .wake:
+      await outbox.noteWoken([Self.link])
+    case .wakeThenClockSetBack:
+      await outbox.noteWoken([Self.link])
+      clock.setWall(Date(timeIntervalSince1970: Double(Self.start) / 1_000 + 3 * 60 * 60 - 60))
+    }
+    // Longer than the dial takes, and still the authentication it caused
+    if mark != .wakeThenClockSetBack { clock.advance(by: hours(1)) }
+    await linkUp(outbox)
+    #expect(reports.isEmpty)
+
+    clock.advance(by: .seconds(60))
+    await linkUp(outbox)
+    #expect(reports.count == 1)
+  }
+
+  @Test("a mark no authentication took within its cap is none")
+  func dialMarkCap() async throws {
+    let outbox = try await waiting(["r1"])
+    clock.advance(by: hours(3))
+
+    await outbox.noteWoken([Self.link])
+    clock.advance(by: hours(1) + .milliseconds(1))
+    await linkUp(outbox)
+
+    #expect(reports.count == 1)
+  }
+
+  @Test("a session becoming ready on the link pair carries no report")
+  func sessionReady() async throws {
+    let outbox = try await waiting(["r1"])
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: "did:peer:r9", deviceDid: Self.peerLink, ik: Data([1]), ownerDeviceId: "d1"))
+    clock.advance(by: hours(3))
+
+    await outbox.sessionReady(ourDid: Self.link, peerDid: Self.peerLink)
+
+    #expect(reports.isEmpty)
+  }
+
+  @Test("where the link pair is no mailbox the pass at connect takes the report, and no other")
+  func pairThatIsNoMailbox() async throws {
+    try await pair(Self.plainLink)
+    let outbox = outbox()
+    await outbox.queueLinking(report("r1"), send: .atLinkUp)
+    clock.advance(by: hours(3))
+
+    await outbox.flush(.linking)
+    await outbox.flush(.unaskedLinking)
+    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
+    await outbox.linkPairHeard()
+    #expect(reports.isEmpty)
+
+    await outbox.flush()
+    #expect(reports.count == 1)
+  }
+
+  @Test("a report made at Maximum keeps its time and its gap when the level is lowered")
+  func loweredLevel() async throws {
+    try await pair()
+    let outbox = outbox()
+    for name in ["r1", "r2"] { await outbox.queueLinking(report(name), send: .atLinkUp) }
+    routes.maximum.withLock { $0 = false }
+
+    await outbox.flush()
+    #expect(reports.isEmpty)
+
+    clock.advance(by: hours(3))
+    await outbox.flush()
+    await outbox.flush()
+    #expect(reports.count == 1)
+
+    clock.advance(by: hours(6))
+    await outbox.flush()
+    #expect(reports.count == 2)
+  }
+
+  @Test("below Maximum a report that names a mailbox waits, and any other leaves at once")
+  func belowMaximum() async throws {
+    try await pair()
+    routes.maximum.withLock { $0 = false }
+    let outbox = outbox()
+    await outbox.queueLinking(report("r1", mailbox: false), send: .later)
+    await outbox.queueLinking(report("r2"), send: .later)
+
+    await outbox.flush()
+
+    #expect(reports.count == 1)
+    #expect(reports.joined().contains("did:peer:r1-device"))
+    #expect(!reports.joined().contains("did:mb:r2"))
+  }
+
+  @Test(
+    "a queued report with no time, or with one no draw gives, gets one",
+    arguments: [nil, Int64(100 * 24 * 60 * 60 * 1_000)])
+  func timeIsDrawnOnRead(beyond: Int64?) async throws {
+    let outbox = try await waiting([])
+    var body = report("r1").encoded()
+    if let beyond { body.put("kept_report_at", Self.start + beyond) }
+    try await store.enqueue(
+      deviceId: "d1", kind: SyncKind.deviceKeys.rawValue, conversationId: nil,
+      body: try #require(body.serialized()), now: Self.start, replacing: false)
+
+    await linkUp(outbox)
+    #expect(reports.isEmpty)
+
+    clock.advance(by: hours(3))
+    await linkUp(outbox)
+    #expect(reports.count == 1)
+  }
+
+  @Test("a report already queued is not queued again, though it holds a time by then")
+  func queuedOnce() async throws {
+    let outbox = try await waiting(["r1"])
+
+    await outbox.queueLinking(report("r1"), send: .atLinkUp)
+
+    #expect(try await store.pending(deviceId: "d1").count == 1)
+  }
+
+  @Test("a report still waiting does not hold a sign-out or a link")
+  func aWaitingReportIsNotOwed() async throws {
+    let outbox = try await waiting(["r1"])
+
+    #expect(await outbox.nothingOwedTo(deviceId: "d1"))
+  }
+}

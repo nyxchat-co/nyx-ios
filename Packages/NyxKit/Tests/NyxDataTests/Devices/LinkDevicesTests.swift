@@ -29,7 +29,7 @@ struct LinkDevicesTests {
     outbox = SyncOutbox(
       store: SyncStore(database: storage.database), devices: store,
       conversations: storage.conversations, contacts: ContactStore(database: storage.database),
-      wire: wire, clock: ManualClock(wallMillis: 1_000))
+      wire: wire, draw: { $0.lowerBound }, clock: ManualClock(wallMillis: 1_000))
   }
 
   private func code(level: PrivacyLevel = .standard) -> LinkCode {

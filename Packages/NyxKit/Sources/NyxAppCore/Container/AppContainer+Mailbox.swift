@@ -23,7 +23,8 @@ extension AppContainer {
       let scheduler = MailboxScheduler(
         dialer: MailboxLinksDialer(
           links: mailboxLinks, directory: { [unowned self] in session().mailboxRepository },
-          closeDue: { [unowned self] in await session().mailboxCloser.closeNextDue() }))
+          closeDue: { [unowned self] in await session().mailboxCloser.closeNextDue() },
+          noteWoken: { [unowned self] in await session().syncOutbox.noteWoken($0) }))
       mailboxLinks.observe(SchedulerActivity(scheduler: scheduler))
       return scheduler
     }

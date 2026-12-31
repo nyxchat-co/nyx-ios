@@ -23,6 +23,7 @@ struct NewChatTests {
     outbox = SyncOutbox(
       store: SyncStore(database: db.database), devices: db.deviceStore,
       conversations: db.conversations, contacts: db.contacts, wire: ScriptedControlWire(),
+      draw: { $0.lowerBound },
       clock: ManualClock(wallMillis: 10_000))
   }
 

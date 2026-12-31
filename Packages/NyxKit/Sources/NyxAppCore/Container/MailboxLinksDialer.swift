@@ -10,6 +10,7 @@ struct MailboxLinksDialer: MailboxDialer {
   let links: MailboxLinks
   let directory: @Sendable () -> any MailboxDirectory
   let closeDue: @Sendable () async -> Bool
+  let noteWoken: @Sendable (Set<String>) async -> Void
 
   func mailboxes() async -> [MailboxActivity] {
     let rows = (try? await directory().activities()) ?? []
@@ -31,6 +32,8 @@ struct MailboxLinksDialer: MailboxDialer {
     links.wake(did)
     return await links.awaitUp(did, timeout: AppConstants.Mailbox.bringUpTimeout)
   }
+
+  func woken(_ dids: Set<String>) async { await noteWoken(dids) }
 
   func hangUp(_ did: String) async {
     links.hangUp(did)

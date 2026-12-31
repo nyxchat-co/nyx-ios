@@ -299,7 +299,8 @@ public final class SessionContainer: Sendable {
     single {
       SyncOutbox(
         store: syncStore, devices: deviceStore, conversations: conversationStore,
-        contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock,
+        contacts: contactStore, wire: controlWire, draw: SyncOutbox.systemDraw,
+        routes: syncRoutes, clock: app.systemClock,
         spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) })
     }
   }

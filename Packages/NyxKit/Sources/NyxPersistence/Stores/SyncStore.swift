@@ -65,6 +65,12 @@ public struct SyncStore: Sendable {
     }
   }
 
+  public func rewrite(id: Int64, body: String) async throws {
+    try await database.write { db in
+      try db.execute(sql: "UPDATE sync_outbox SET body = ? WHERE id = ?", arguments: [body, id])
+    }
+  }
+
   /// The rows queued for `deviceId`, oldest first.
   public func pending(deviceId: String) async throws -> [SyncOutboxRecord] {
     try await database.read { db in
@@ -178,6 +184,13 @@ public struct SyncStore: Sendable {
     try await database.read { db in
       try Int64.fetchOne(
         db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
+    }
+  }
+
+  public func putRev(_ key: String, _ rev: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [key, rev])
     }
   }
 

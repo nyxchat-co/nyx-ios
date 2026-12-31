@@ -50,7 +50,7 @@ struct LinkedTablet {
       signer: NamingListSigner(),
       outbox: SyncOutbox(
         store: SyncStore(database: db.database), devices: db.deviceStore,
-        conversations: db.conversations, contacts: db.contacts, wire: wire,
+        conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
         clock: ManualClock(wallMillis: 10_000)),
       oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },

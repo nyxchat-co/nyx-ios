@@ -41,6 +41,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   private let conversations: ConversationStore
   private let contacts: ContactStore
   private let wire: any ControlWire
+  private let draw: @Sendable (ClosedRange<Int64>) -> Int64
   private let routes: any SyncRoutes
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
@@ -53,13 +54,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// How long a leave waits for the other devices to be told of it first.
   static let leaveWait: Duration = .seconds(5)
 
-  /// At Maximum, how long a report of this device's keys waits after it is queued: it names a
-  /// mailbox just made.
-  static let reportDelay: Duration = .seconds(3 * 60 * 60)
+  private static let hour: Int64 = 60 * 60 * 1_000
 
-  /// How long a link pair that comes up is taken for the one the person had dialled; over Tor that
-  /// takes a while.
-  static let personDial: Duration = .seconds(120)
+  /// How long a report of this device's keys that names a mailbox waits after it is queued, in ms,
+  /// and how long the next one on its link pair waits after it. Each is drawn: a wait known in
+  /// advance would tell when the mailbox was made.
+  static let reportDelay = 3 * hour...24 * hour
+  static let reportGap = 6 * hour...18 * hour
+
+  /// The longest a dial of a link pair, by the person or for a wake hit, keeps the pair's next
+  /// authentication from carrying a report.
+  static let dialMark = hour
+
+  /// The draws of a running app.
+  public static let systemDraw: @Sendable (ClosedRange<Int64>) -> Int64 = { Int64.random(in: $0) }
 
   private static let passPoll: Duration = .milliseconds(20)
 
@@ -79,8 +87,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     /// The items of no chat, for work a mailbox caused: on a link pair only where that pair is the
     /// mailbox or is no mailbox, and no link is brought up for them.
     case reached(String?)
-    /// What was queued for one mailbox when its link authenticated.
-    case mailbox(String, authenticatedAt: Int64)
+    /// What was queued for one mailbox when its link authenticated. `reports` is true where the
+    /// link of a pair came up by itself.
+    case mailbox(String, authenticatedAt: Int64, reports: Bool)
     /// A frame arrived on the mailbox of a link pair: what the pair owes, but the DIDs a linked
     /// device made, which wait for the pair's own link-up.
     case heard(String)
@@ -95,8 +104,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case unasked
     /// With the next pass: the caller is inside a transaction or a receive.
     case later
-    /// Now below Maximum. At Maximum only when the link pair comes up of its own: the report would
-    /// otherwise follow the mailbox it names in the mediator's eyes.
+    /// Now below Maximum. At Maximum at a time of its own when the link pair comes up by itself:
+    /// the report would otherwise follow the mailbox it names in the mediator's eyes.
     case atLinkUp
   }
 
@@ -105,8 +114,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var requested: Set<Scope> = []
     var recorded: [String] = []
     var soon: Task<Void, Never>?
-    /// When the mailbox of a link pair was last dialled for the person, by our DID.
-    var dialledForPerson: [String: Int64] = [:]
+    /// When a mailbox was last dialled for the person or for a wake hit, by our DID, until its next
+    /// authentication.
+    var dialled: [String: Int64] = [:]
+    /// The mailboxes that authenticated since this process started.
+    var authenticated: Set<String> = []
     /// The mailboxes of the chats being deleted, by chat and device, read while the chats stood.
     var gone: [String: [String: (our: String, peer: String)]] = [:]
   }
@@ -115,7 +127,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
-    contacts: ContactStore, wire: any ControlWire, routes: any SyncRoutes = LinkPairSyncRoutes(),
+    contacts: ContactStore, wire: any ControlWire,
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64,
+    routes: any SyncRoutes = LinkPairSyncRoutes(),
     clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock(),
     spread: @escaping @Sendable ([String]) -> Void = { _ in }
   ) {
@@ -127,6 +141,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     self.conversations = conversations
     self.contacts = contacts
     self.wire = wire
+    self.draw = draw
     self.clock = clock
     log = NyxLog(.chat)
   }
@@ -411,7 +426,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       guard theirs.contains(where: { $0.deviceDid.utf8.elementsEqual(peerDid.utf8) }) else {
         continue
       }
-      await flush(.mailbox(ourDid, authenticatedAt: clock.currentTimeMillis))
+      // A session is the peer's doing as much as ours: no report goes for it
+      await flush(.mailbox(ourDid, authenticatedAt: clock.currentTimeMillis, reports: false))
       return
     }
   }
@@ -439,10 +455,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     let now = clock.currentTimeMillis
     do {
       for item in await pieces(of: items) {
+        var json = item.encoded()
         guard SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: device.main),
-          let body = item.encoded().serialized(),
-          try await !store.holds(deviceId: device.id, body: body)
+          var body = json.serialized(),
+          try await !isQueued(body, kind: item.kind, deviceId: device.id)
         else { continue }
+        if case .linking(.deviceKeys, let keys) = item, await namesMailbox(keys) {
+          json.put(Self.keptReportAt, now + draw(Self.reportDelay))
+          body = json.serialized() ?? body
+        }
         try await store.enqueue(
           deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
           body: body, now: now, replacing: false)
@@ -459,6 +480,23 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       if !(await routes.perConversation()) { await flush(.linking) }
     }
     return true
+  }
+
+  private func isQueued(_ body: String, kind: SyncKind, deviceId: String) async throws -> Bool {
+    guard kind == .deviceKeys else {
+      return try await store.holds(deviceId: deviceId, body: body)
+    }
+    return try await store.pending(deviceId: deviceId, conversationId: nil).contains { row in
+      guard var queued = try? JSONObject(parsing: row.body) else { return false }
+      queued.remove(Self.keptReportAt)
+      return queued.serialized() == body
+    }
+  }
+
+  /// Whether a report names a mailbox: it then keeps a time of its own at every level.
+  private func namesMailbox(_ report: JSONObject) async -> Bool {
+    if await routes.perConversation() { return true }
+    return await routes.isMailbox(report.optString("did"))
   }
 
   /// At Maximum a `lists` item is cut into one per root, so no frame names two chats.
@@ -633,7 +671,23 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     // Below Maximum a pass sends everything whatever its scope, and a mailbox left over from it
     // is no trigger of the link pair
     guard await routes.perConversation() else { return }
-    await flush(.mailbox(did, authenticatedAt: authenticatedAt))
+    let now = clock.currentTimeMillis
+    // The first authentication of this process, and one the person or a wake hit had dialled, are
+    // not the link coming up by itself. A negative age is a clock set back, and counts as marked
+    let reports = state.withLock { state -> Bool in
+      let first = state.authenticated.insert(did).inserted
+      let marked = state.dialled.removeValue(forKey: did).map { now - $0 <= Self.dialMark } ?? false
+      return !first && !marked
+    }
+    await flush(.mailbox(did, authenticatedAt: authenticatedAt, reports: reports))
+  }
+
+  /// A wake hit dials `ourDids`: whoever makes the hits chose the time.
+  public func noteWoken(_ ourDids: Set<String>) {
+    let now = clock.currentTimeMillis
+    state.withLock { state in
+      for did in ourDids { state.dialled[did] = now }
+    }
   }
 
   /// Sends what is queued to each device within `scope`. A pass that finds another running leaves
@@ -711,13 +765,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// At Maximum the rows of each chat go between that chat's mailboxes of the two devices, one chat
   /// to a frame; the rest goes on the link pair, one root to a frame. Only the rows of the chats
   /// this pass may write are read: a chat that waits for its mailbox may hold many. Of the reports
-  /// of this device's keys a pass takes one root's (`reportsMadeBy`).
+  /// of this device's keys a pass takes one at most (`reportDue`).
   private func deliver(to device: OwnDeviceRecord, within allowed: Scope) async -> Outcome {
     guard await routes.perConversation() else {
       guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
         return .moveOn
       }
-      return await send(rows, from: device.linkOurDid, to: device.linkPeerDid)
+      // A report of a mailbox keeps its time and its gap at every level: all of them going at
+      // once after the level was lowered would tie those mailboxes together
+      var timed: [SyncOutboxRecord] = []
+      for row in rows where await isTimed(row) { timed.append(row) }
+      let due = await dueReport(among: timed, on: device.linkOurDid, by: clock.currentTimeMillis)
+      let held = Set(timed.compactMap(\.id).filter { $0 != due })
+      return await send(
+        rows.filter { !held.contains($0.id ?? 0) }, from: device.linkOurDid, to: device.linkPeerDid)
     }
     // What else a link pair's mailbox owes goes behind a note to self, so the note goes first
     let note = "conv:\(Conversation.noteToSelfSyncId)"
@@ -732,8 +793,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     if behindNote { scopes = scopes.filter { $0.key == note } + scopes.filter { $0.key != note } }
     // Read once, and only when a chat has no mailboxes of its own any more
     var kept: [String: (our: String, peer: String)]?
-    // So that no frame names two new mailboxes, and no two such frames follow each other
-    var reported = false
+    let report = await reportDue(to: device, within: allowed)
     for waiting in scopes
     where Self.admits(allowed, key: waiting.key)
       || (behindNote && !waiting.key.hasPrefix("conv:"))
@@ -771,7 +831,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         } else if isolated {
           continue
         }
-      case .mailbox(let did, _), .heard(let did):
+      case .mailbox(let did, _, _), .heard(let did):
         if !isolated || !route.our.utf8.elementsEqual(did.utf8) { continue }
       }
       var group = waiting.rows
@@ -779,22 +839,16 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         group =
           (try? await store.pending(deviceId: device.id, conversationId: conversation)) ?? []
       }
-      if case .mailbox(_, let authenticatedAt) = allowed {
+      if case .mailbox(_, let authenticatedAt, _) = allowed {
         group = group.filter { $0.queuedAt <= authenticatedAt }
       }
-      let reportsBy = reported ? nil : reportsMadeBy(allowed, pairOf: route.our)
-      group = group.filter { row in
-        guard row.kind == SyncKind.deviceKeys.rawValue else { return true }
-        guard let reportsBy else { return false }
-        return row.queuedAt <= reportsBy
-      }
-      reported = reported || group.contains { $0.kind == SyncKind.deviceKeys.rawValue }
+      group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report }
       if group.isEmpty { continue }
       // A note to self dials the pair too, which is the person's doing as much as an ask of linking
       if dial && isolated {
         let now = clock.currentTimeMillis
         let our = route.our
-        state.withLock { $0.dialledForPerson[our] = now }
+        state.withLock { $0.dialled[our] = now }
       }
       let outcome = await NoMailboxDial.$active.withValue(!dial) {
         await send(group, from: route.our, to: route.peer)
@@ -805,25 +859,77 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     return .moveOn
   }
 
-  /// The latest a report of this device's keys may have been queued for a pass of `scope` to send
-  /// it on the link pair of `our`, or nil where the pass sends none. A report goes hours after its
-  /// mailbox was made, when the pair comes up by itself and not for the person, or with the pass at
-  /// connect where the pair is no mailbox: otherwise the two would be tied in time.
-  private func reportsMadeBy(_ scope: Scope, pairOf our: String) -> Int64? {
-    let delay = Self.reportDelay.wholeMilliseconds
+  /// The report of this device's keys a pass of `scope` sends to `device`, if any. It goes when the
+  /// link of the pair came up by itself, or with the pass at connect where the pair is no mailbox:
+  /// anything else would tie it in time to what caused the pass.
+  private func reportDue(to device: OwnDeviceRecord, within scope: Scope) async -> Int64? {
+    let our = device.linkOurDid
+    let latest: Int64
     switch scope {
-    case .all, .unaskedLinking:
-      return clock.currentTimeMillis - delay
-    case .mailbox(_, let authenticatedAt):
-      if let dialled = state.withLock({ $0.dialledForPerson[our] }),
-        (0...Self.personDial.wholeMilliseconds).contains(clock.currentTimeMillis - dialled)
-      {
-        return nil
-      }
-      return authenticatedAt - delay
-    case .conversation, .leaving, .linking, .reached, .heard:
+    case .all:
+      if await routes.isIsolated(our) { return nil }
+      latest = clock.currentTimeMillis
+    case .mailbox(let did, let authenticatedAt, true) where did.utf8.elementsEqual(our.utf8):
+      latest = authenticatedAt
+    case .mailbox, .conversation, .leaving, .linking, .unaskedLinking, .reached, .heard:
       return nil
     }
+    let rows = (try? await store.pending(deviceId: device.id, conversationId: nil)) ?? []
+    return await dueReport(
+      among: rows.filter { $0.kind == SyncKind.deviceKeys.rawValue }, on: our, by: latest)
+  }
+
+  /// Whether `row` is a report that keeps a time of its own.
+  private func isTimed(_ row: SyncOutboxRecord) async -> Bool {
+    guard row.kind == SyncKind.deviceKeys.rawValue,
+      let body = try? JSONObject(parsing: row.body)
+    else { return false }
+    if body.has(Self.keptReportAt) { return true }
+    return await namesMailbox(body)
+  }
+
+  /// One of `reports` whose time has come by `latest`, drawn so that their order tells nothing, on a
+  /// link pair of `our` whose last report is a gap old.
+  private func dueReport(among reports: [SyncOutboxRecord], on our: String, by latest: Int64) async
+    -> Int64?
+  {
+    if reports.isEmpty { return nil }
+    do {
+      guard try await gapPassed(our) else { return nil }
+      var due: [Int64] = []
+      for row in reports {
+        if let id = row.id, try await releaseTime(of: row) <= latest { due.append(id) }
+      }
+      return due.isEmpty ? nil : due[Int(draw(0...Int64(due.count - 1)))]
+    } catch {
+      log.warning("A key report could not be timed: \(errorTypeName(error))")
+      return nil
+    }
+  }
+
+  private func gapPassed(_ our: String) async throws -> Bool {
+    let now = clock.currentTimeMillis
+    let key = Self.reportGapPrefix + our
+    guard let until = try await store.rev(key) else { return true }
+    // A clock set back leaves a time no draw gives, and no report would go again
+    if until - now > Self.reportGap.upperBound {
+      try await store.putRev(key, now + draw(Self.reportGap))
+      return false
+    }
+    return until <= now
+  }
+
+  /// When the report in `row` may go. One without a time, or with one no draw gives, gets one.
+  private func releaseTime(of row: SyncOutboxRecord) async throws -> Int64 {
+    var body = try JSONObject(parsing: row.body)
+    let now = clock.currentTimeMillis
+    let kept = body.has(Self.keptReportAt)
+    let at = body.optLong(Self.keptReportAt)
+    if kept && at - now <= Self.reportDelay.upperBound { return at }
+    let drawn = (kept ? now : row.queuedAt) + draw(Self.reportDelay)
+    body.put(Self.keptReportAt, drawn)
+    if let id = row.id, let text = body.serialized() { try await store.rewrite(id: id, body: text) }
+    return drawn
   }
 
   /// What goes in frames of its own: a chat, whose rows are read once it is known they may go, or
@@ -874,6 +980,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// no other.
   private static let keptOurDid = "kept_our_did"
   private static let keptPeerDid = "kept_peer_did"
+  /// When a report may go.
+  static let keptReportAt = "kept_report_at"
+  /// The `sync_revs` key prefix of when the next report may go on a link pair, by our DID.
+  private static let reportGapPrefix = "report-gap:"
 
   private func keptRoute(in rows: [SyncOutboxRecord]) -> (our: String, peer: String)? {
     for row in rows {
@@ -908,6 +1018,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     return "root:\(root ?? "")"
   }
 
+  private func startGap(_ our: String) async {
+    do {
+      try await store.putRev(
+        Self.reportGapPrefix + our, clock.currentTimeMillis + draw(Self.reportGap))
+    } catch {
+      log.warning("The gap after a key report was not kept: \(errorTypeName(error))")
+    }
+  }
+
   private func send(_ rows: [SyncOutboxRecord], from ourDid: String, to peerDid: String) async
     -> Outcome
   {
@@ -916,9 +1035,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var current: (ids: [Int64], items: [SyncItem], bytes: Int) = ([], [], 0)
     for row in rows {
       guard let id = row.id else { continue }
-      guard let item = decode(row) else {
+      guard var item = decode(row) else {
         undecodable.append(id)
         continue
+      }
+      // A report's time stays on this phone
+      if case .linking(.deviceKeys, var report) = item {
+        report.remove(Self.keptReportAt)
+        item = .linking(.deviceKeys, report)
       }
       if !current.items.isEmpty && current.bytes + row.body.utf8.count > Self.maxFrameBytes {
         frames.append((current.ids, current.items))
@@ -938,6 +1062,12 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         result = try await wire.send(envelope: envelope, from: ourDid, to: peerDid)
       } catch {
         return .held
+      }
+      // It left, or may have: the next report of this pair waits
+      if [.acked, .refused, .unconfirmed].contains(result),
+        frame.items.contains(where: { $0.kind == .deviceKeys })
+      {
+        await startGap(ourDid)
       }
       switch result {
       case .acked, .refused:
