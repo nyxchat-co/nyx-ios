@@ -1392,16 +1392,17 @@ transaction, as Room runs each DAO method.
 
 The participants column is written as Gson wrote it on Android
 (`ConversationMapper.serializeParticipants(_:)`): `userId`, `displayName`, `avatarUrl` (left out
-when nil), `role`, `joinedAt`, `isCurrentUser`, in that order, with Gson's HTML-safe string
-escapes. It is read with NyxProtocol's org.json reader into Gson's field rules: a missing or
-`null` `avatarUrl`, `joinedAt` or `isCurrentUser` takes Gson's default, unknown members are
-skipped, and anything Gson or the Kotlin constructor refuses (text that does not read, an element
-that is not an object, a missing `userId`, `displayName` or `role`, a role this build does not
-know, a fractional `joinedAt`) reads as no participants. What Gson's lenient reader takes and this
-one does not, or reads otherwise: a number or a boolean where a string field is (Gson keeps its
-text), a quoted number for `joinedAt` or a quoted boolean for `isCurrentUser`, a `joinedAt` beyond
-`Int64` (Gson saturates), and text after the closing `]`, which Gson refuses and org.json ignores.
-Every column the app writes reads the same on both.
+when nil), `role`, `joinedAt`, `isCurrentUser`, in that order, with Gson's HTML-safe string escapes.
+It is read with NyxProtocol's org.json reader into Gson's field rules: a missing or `null`
+`avatarUrl`, `joinedAt` or `isCurrentUser` takes Gson's default, unknown members are skipped, the
+letters `a` to `f` that Android's release builds up to 1.0.2 wrote for the names are read as those
+names on both, and anything Gson or the Kotlin constructor refuses (text that does not read, an
+element that is not an object, a missing `userId`, `displayName` or `role`, a role this build does
+not know) reads as no participants. What Gson's lenient reader takes and this one does not, or reads
+otherwise: a number or a boolean where a string field is (Gson keeps its text), a quoted number for
+`joinedAt` or a quoted boolean for `isCurrentUser`, a `joinedAt` beyond `Int64` or with a fraction
+(Gson cuts it, this one reads no participants), and text after the closing `]`, which Gson refuses
+and org.json ignores. Every column the app writes reads the same on both.
 
 The group and feature stores are nyx-android's DAOs of those tables, one store per DAO and one
 method per DAO method, with its SQL as Room has it; their records are its entities, with its

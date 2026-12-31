@@ -214,18 +214,21 @@ final class BackupExporter: Sendable {
   /// know it by, as a `contact` item carries them; nil when there is no such chat.
   func contactRow(of conversationId: String) async throws -> ContactRow? {
     let quoted = "'" + conversationId.replacingOccurrences(of: "'", with: "''") + "'"
-    let conditions: [(table: String, condition: String)] = [
-      ("conversations", "id = \(quoted) AND type IN ('DIRECT', 'GROUP')"),
-      (
-        "contacts",
-        """
-        did IN (SELECT json_extract(p.value, '$.userId') FROM conversations c, \
-        json_each(c.participants) p WHERE c.id = \(quoted) AND c.type = 'DIRECT')
-        """
-      ), ("group_members", "group_id = \(quoted)"),
-      ("conversation_avatars", "conversation_id = \(quoted)"),
-    ]
     return try await database.readSnapshot { session in
+      let direct = try session.rows(
+        "SELECT participants FROM conversations WHERE id = \(quoted) AND type = 'DIRECT'")
+      var people: [String] = []
+      if case .text(let column)? = direct.first?["participants"] {
+        people = ConversationMapper.participantIds(column).map {
+          "'" + $0.replacingOccurrences(of: "'", with: "''") + "'"
+        }
+      }
+      let conditions: [(table: String, condition: String)] = [
+        ("conversations", "id = \(quoted) AND type IN ('DIRECT', 'GROUP')"),
+        ("contacts", "did IN (\(people.joined(separator: ", ")))"),
+        ("group_members", "group_id = \(quoted)"),
+        ("conversation_avatars", "conversation_id = \(quoted)"),
+      ]
       var kind: String?
       var name = ""
       var records: [String] = []

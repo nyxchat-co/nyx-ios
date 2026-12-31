@@ -202,7 +202,7 @@ public enum ConversationMapper {
 
   /// The participants of a participants column, as the type documents; none when it does not
   /// read.
-  private static func deserializeParticipants(_ json: String) -> [Participant] {
+  public static func deserializeParticipants(_ json: String) -> [Participant] {
     guard let array = try? JSONArray(parsing: json) else { return [] }
     var participants: [Participant] = []
     for element in array {
@@ -218,17 +218,37 @@ public enum ConversationMapper {
   /// The participant `object` describes, or nil where Gson's read into `ParticipantData`, or the
   /// `Participant` built from it, throws.
   private static func participant(_ object: JSONObject) -> Participant? {
-    guard let userId = requiredString(object.opt("userId")),
-      let displayName = requiredString(object.opt("displayName")),
-      let roleName = requiredString(object.opt("role")),
+    let names = FieldNames(of: object)
+    guard let userId = requiredString(object.opt(names.userId)),
+      let displayName = requiredString(object.opt(names.displayName)),
+      let roleName = requiredString(object.opt(names.role)),
       let role = KotlinEnumName.value(roleName, of: ParticipantRole.self),
-      case .some(let avatarUrl) = optionalString(object.opt("avatarUrl")),
-      let joinedAt = long(object.opt("joinedAt")),
-      let isCurrentUser = boolean(object.opt("isCurrentUser"))
+      case .some(let avatarUrl) = optionalString(names.avatarUrl.flatMap { object.opt($0) }),
+      let joinedAt = long(object.opt(names.joinedAt)),
+      let isCurrentUser = boolean(object.opt(names.isCurrentUser))
     else { return nil }
     return Participant(
       userId: userId, displayName: displayName, avatarUrl: avatarUrl, role: role,
       joinedAt: joinedAt, isCurrentUser: isCurrentUser)
+  }
+
+  /// The names the members of one participant carry. Android's release builds up to 1.0.2 wrote the
+  /// letters R8 gave the fields, in their order: `a` to `e` where it had dropped the avatar, `a` to
+  /// `f` where it had not. Such rows come in a backup, or when an Android phone links this one.
+  private struct FieldNames {
+    var userId = "userId"
+    var displayName = "displayName"
+    var avatarUrl: String? = "avatarUrl"
+    var role = "role"
+    var joinedAt = "joinedAt"
+    var isCurrentUser = "isCurrentUser"
+
+    init(of object: JSONObject) {
+      guard object.opt("a") != nil else { return }
+      (userId, displayName) = ("a", "b")
+      (avatarUrl, role, joinedAt, isCurrentUser) =
+        object.opt("f") != nil ? ("c", "d", "e", "f") : (nil, "c", "d", "e")
+    }
   }
 
   /// A string field that Kotlin declares non-null: the string, or nil when it is missing, `null`
