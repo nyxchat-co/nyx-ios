@@ -148,6 +148,9 @@ public final class ChatViewModel: BaseViewModel {
   let observeWhistleBusy: @Sendable (String) -> AsyncStream<Int64?>
   let observeOwnPicture: @Sendable () -> AsyncThrowingStream<AttachmentImageRef?, any Error>
   let observeChatSetup: @Sendable (String) -> AsyncStream<ChatSetup?>
+  @ObservationIgnored var isChatSetupKnown = false
+  /// Lets a share this chat cannot take wait for another one. Set by the composition root.
+  @ObservationIgnored public var handBackShare: (@MainActor (SharedContent) -> Void)?
   let whistleTransport: any WhistleTransport
   let whistleVoiceWarning: (any WhistleVoiceWarningRepository)?
   let setGroupPictureUseCase: SetGroupPictureUseCase?

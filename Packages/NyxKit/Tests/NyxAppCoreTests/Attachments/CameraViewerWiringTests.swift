@@ -253,6 +253,7 @@ struct AttachmentViewerWiringTests {
       deleteMessages: DeleteMessagesUseCase(
         repository: FakeMessageDeletionRepository(),
         flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
+      chatSetups: StubChatSetups(),
       makeMediaPlayer: { FakeAttachmentMediaPlayer(player: $0) })
   }
 

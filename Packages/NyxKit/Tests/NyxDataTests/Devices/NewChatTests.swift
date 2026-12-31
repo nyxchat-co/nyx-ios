@@ -178,6 +178,33 @@ struct NewChatTests {
     #expect(first == .some(line.shows))
   }
 
+  @Test("the chats not set up are one list, which a DID leaves")
+  func notReady() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await chat("waiting", status: .pending)
+    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    var values = setups.observeNotReady().makeAsyncIterator()
+    #expect(await values.next() == ["c1"])
+    #expect(await setups.isNotReady("c1"))
+    #expect(!(await setups.isNotReady("waiting")))
+
+    try await fileDevice(of: "c1")
+
+    #expect(await values.next() == [])
+    #expect(!(await setups.isNotReady("c1")))
+  }
+
+  @Test("below Maximum every chat is ready")
+  func readyBelowMaximum() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: false))
+
+    #expect(await setups.observeNotReady().first { _ in true } == [])
+    #expect(!(await setups.isNotReady("c1")))
+  }
+
   @Test("the line goes by itself once the chat has its DID")
   func goesWithTheDid() async throws {
     try await linkTo(main: true)

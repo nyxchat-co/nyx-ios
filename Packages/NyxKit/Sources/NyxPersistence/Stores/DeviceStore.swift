@@ -301,39 +301,9 @@ public struct DeviceStore: Sendable {
     -> AsyncThrowingStream<ChatWithoutDevice?, any Error>
   {
     database.observe { db in
-      guard
-        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE main = 1)")
-          == true,
+      guard try Self.isLinkedDevice(db),
         let chat = try ConversationRecord.fetchOne(db, key: conversation),
-        chat.status == ConversationStatus.active.rawValue
-      else { return nil }
-      let root: String?
-      switch chat.type {
-      case ConversationType.group.rawValue:
-        root = try String.fetchOne(
-          db,
-          sql: """
-            SELECT group_did FROM group_members WHERE group_id = ? AND is_self = 1 \
-            AND left_at IS NULL
-            """,
-          arguments: [conversation])
-      case ConversationType.direct.rawValue:
-        let participants = ConversationMapper.toDomainModel(chat).participants
-        // The note to self has no other side and no mailbox
-        root =
-          participants.contains { !$0.isCurrentUser }
-          ? participants.first(where: \.isCurrentUser)?.userId : nil
-      default:
-        root = nil
-      }
-      guard let root,
-        try Bool.fetchOne(
-          db,
-          sql: """
-            SELECT EXISTS (SELECT 1 FROM devices WHERE root_did = ? AND this_device = 1 \
-            AND retired_at IS NULL)
-            """,
-          arguments: [root]) == false
+        try Self.lacksDevice(chat, db)
       else { return nil }
       let marked =
         try Bool.fetchOne(
@@ -343,6 +313,64 @@ public struct DeviceStore: Sendable {
       return ChatWithoutDevice(
         queued: marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
     }
+  }
+
+  /// The ids of every chat `observeChatWithoutDevice` answers for, the current ones first, then
+  /// after any change.
+  public func observeChatsWithoutDevice() -> AsyncThrowingStream<Set<String>, any Error> {
+    database.observe { db in
+      guard try Self.isLinkedDevice(db) else { return [] }
+      let chats = try ConversationRecord.fetchAll(
+        db, sql: "SELECT * FROM conversations WHERE status = ?",
+        arguments: [ConversationStatus.active.rawValue])
+      return try Set(chats.filter { try Self.lacksDevice($0, db) }.map(\.id))
+    }
+  }
+
+  /// Whether `observeChatWithoutDevice` answers for `conversation` now.
+  public func isChatWithoutDevice(conversation: String) async throws -> Bool {
+    try await database.read { db in
+      guard try Self.isLinkedDevice(db),
+        let chat = try ConversationRecord.fetchOne(db, key: conversation)
+      else { return false }
+      return try Self.lacksDevice(chat, db)
+    }
+  }
+
+  private static func isLinkedDevice(_ db: Database) throws -> Bool {
+    try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM own_devices WHERE main = 1)") == true
+  }
+
+  /// Whether `chat` is one somebody writes to and this device has no DID of its own in it.
+  private static func lacksDevice(_ chat: ConversationRecord, _ db: Database) throws -> Bool {
+    guard chat.status == ConversationStatus.active.rawValue else { return false }
+    let root: String?
+    switch chat.type {
+    case ConversationType.group.rawValue:
+      root = try String.fetchOne(
+        db,
+        sql: """
+          SELECT group_did FROM group_members WHERE group_id = ? AND is_self = 1 \
+          AND left_at IS NULL
+          """,
+        arguments: [chat.id])
+    case ConversationType.direct.rawValue:
+      let participants = ConversationMapper.toDomainModel(chat).participants
+      // The note to self has no other side and no mailbox
+      root =
+        participants.contains { !$0.isCurrentUser }
+        ? participants.first(where: \.isCurrentUser)?.userId : nil
+    default:
+      root = nil
+    }
+    guard let root else { return false }
+    return try Bool.fetchOne(
+      db,
+      sql: """
+        SELECT EXISTS (SELECT 1 FROM devices WHERE root_did = ? AND this_device = 1 \
+        AND retired_at IS NULL)
+        """,
+      arguments: [root]) == false
   }
 
   // MARK: - Spares

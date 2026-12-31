@@ -532,10 +532,18 @@ public struct ChatUiState: Sendable {
   /// thread, with every voice note, for as long as the composer holds it before it is sent.
   public var showsVoiceWarning: Bool { isWhistle && pendingVoiceNote != nil }
 
+  /// Whether anything that tells the other side is offered. Not in a chat this linked device cannot
+  /// write in yet (`chatSetup`): a reaction, a pin, a delete for everyone, a leave or a call would
+  /// look done here and reach nobody. What only reads, and a delete here, stay.
+  public var takesActions: Bool { chatSetup == nil }
+
+  /// The conversation as the rules of those actions read it: none where they are not offered.
+  public var actingConversation: Conversation? { takesActions ? conversation : nil }
+
   /// The disappearing-messages timer is offered in a live direct chat or group; never in a whistle
   /// thread, and not once a group is left or the chat closed.
   public var canSetTimer: Bool {
-    guard let conversation else { return false }
+    guard let conversation = actingConversation else { return false }
     return (conversation.type == .direct || conversation.type == .group)
       && conversation.status == .active
   }
@@ -577,19 +585,19 @@ public struct ChatUiState: Sendable {
 
   /// Leaving is offered on an ACTIVE group only: a group we left has nothing left to leave.
   public var canLeaveGroup: Bool {
-    isGroup && conversation?.status == .active && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && !isLeavingGroup
   }
 
   /// Removing a member is offered to the group's creator only, in an ACTIVE group, and not while a
   /// leave or another removal is under way (`docs/protocols/groups.md`, "Leaving and removal").
   public var canRemoveMembers: Bool {
-    isGroup && conversation?.status == .active && isGroupCreator && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
       && !isRemovingMember
   }
 
   /// Renaming is offered to the group's creator only, in an ACTIVE group (`group-info`).
   public var canRenameGroup: Bool {
-    isGroup && conversation?.status == .active && isGroupCreator && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
   }
 
   /// Our own DID inside this conversation. For a group that is our per-group DID, which is what

@@ -16,39 +16,62 @@ public struct ChatSetups: ChatSetupDirectory {
     self.anonymity = anonymity
   }
 
-  private struct Latest {
-    var atMaximum: Bool?
-    var chat: ChatWithoutDevice??
-    var sent: ChatSetup??
+  public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
+    atMaximum(store.observeChatWithoutDevice(conversation: conversationId), else: nil) {
+      chat in chat.map { $0.queued ? .beingSetUp : .notSetUp }
+    }
   }
 
-  public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
+  public func observeNotReady() -> AsyncStream<Set<String>> {
+    atMaximum(store.observeChatsWithoutDevice(), else: []) { $0 }
+  }
+
+  public func isNotReady(_ conversationId: String) async -> Bool {
+    guard anonymity.isOn else { return false }
+    do {
+      return try await store.isChatWithoutDevice(conversation: conversationId)
+    } catch {
+      log.warning("Whether a chat is set up was not read: \(errorTypeName(error))")
+      return false
+    }
+  }
+
+  private struct Latest<Value: Sendable, Answer: Sendable> {
+    var atMaximum: Bool?
+    var value: Value?
+    var sent: Answer?
+  }
+
+  /// `answer` of what `values` read while the level is Maximum, `below` under it: the first once
+  /// both are known, then each change. A read that fails ends the stream.
+  private func atMaximum<Value: Sendable, Answer: Sendable & Equatable>(
+    _ values: AsyncThrowingStream<Value, any Error>, else below: Answer,
+    _ answer: @escaping @Sendable (Value) -> Answer
+  ) -> AsyncStream<Answer> {
     let (stream, continuation) = AsyncStream.makeStream(
-      of: ChatSetup?.self, bufferingPolicy: .bufferingNewest(1))
-    let latest = OSAllocatedUnfairLock(initialState: Latest())
-    let publish: @Sendable (@Sendable (inout Latest) -> Void) -> Void = { change in
+      of: Answer.self, bufferingPolicy: .bufferingNewest(1))
+    let latest = OSAllocatedUnfairLock(initialState: Latest<Value, Answer>())
+    let publish: @Sendable (@Sendable (inout Latest<Value, Answer>) -> Void) -> Void = { change in
       latest.withLock { latest in
         change(&latest)
-        guard let atMaximum = latest.atMaximum, let chat = latest.chat else { return }
-        let setup: ChatSetup? =
-          atMaximum ? chat.map { $0.queued ? .beingSetUp : .notSetUp } : nil
-        if latest.sent == .some(setup) { return }
-        latest.sent = .some(setup)
-        continuation.yield(setup)
+        guard let atMaximum = latest.atMaximum, let value = latest.value else { return }
+        let next = atMaximum ? answer(value) : below
+        if latest.sent == next { return }
+        latest.sent = next
+        continuation.yield(next)
       }
     }
-    let task = Task { [store, anonymity, log] in
+    let task = Task { [anonymity, log] in
       await withTaskGroup(of: Void.self) { group in
         group.addTask {
           for await atMaximum in anonymity.observe() { publish { $0.atMaximum = atMaximum } }
         }
         group.addTask {
           do {
-            for try await chat in store.observeChatWithoutDevice(conversation: conversationId) {
-              publish { $0.chat = .some(chat) }
-            }
+            for try await value in values { publish { $0.value = value } }
           } catch {
             log.warning("Whether a chat is set up was not read: \(errorTypeName(error))")
+            continuation.finish()
           }
         }
       }

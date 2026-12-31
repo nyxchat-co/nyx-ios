@@ -52,6 +52,14 @@ struct MessageSelectionRulesTests {
     #expect(!Self.actions([Self.message(), Self.message("b")], note).contains(.remind))
   }
 
+  @Test("offers no pin where the chat takes no action on this device")
+  func noPinWhereNotSetUp() {
+    #expect(
+      MessageSelectionRules.actionsOf(
+        [Self.message()], in: Self.chat(.direct), canReply: false, isOwn: Self.isMine,
+        takesActions: false) == [.copy, .selectText, .forward, .delete])
+  }
+
   @Test(
     "offers copy, select text, edit, forward, pin and delete in that order, select text for one message only, and nothing for no selection"
   )

@@ -157,6 +157,20 @@ struct ConversationSelectionTests {
     #expect(rig.told.withLock { $0 } == [["a", "b"]])
   }
 
+  @Test("a chat not set up is deleted here only, and its other side is not offered")
+  func notSetUpDeletesHereOnly() async {
+    rig.chatSetups.set(["a"])
+    let selection = rig.selection()
+    selection.onLongPress(row("a"))
+    #expect(await waitUntil { !selection.state.deleteReachesOtherSide })
+
+    selection.onAction(.delete)
+    selection.onConfirm(alsoOnOtherSide: true)
+    await selection.idle()
+
+    #expect(rig.deleteConversation.calls.map(\.forEveryone) == [false])
+  }
+
   @Test("a mixed selection of muted and unmuted rows offers Mute, and a muted one Unmute")
   func mixedMute() async {
     let selection = rig.selection()

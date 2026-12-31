@@ -23,7 +23,8 @@ public struct ShareTargets: Sendable, Hashable {
 /// Keeps the conversations that can take a share right now: nyx-android's
 /// `FilterShareTargetsUseCase`.
 ///
-/// ACTIVE ones only: a pending invitation, a closed whistle and a group we left take nothing new.
+/// ACTIVE ones only: a pending invitation, a closed whistle and a group we left take nothing new,
+/// nor does a chat a linked device cannot write in yet (`notReady`).
 /// The note to self is always offered, first, as the chat list pins it: the stored row, or the
 /// stand-in before the first open creates it. Its row has no name of its own, so a search matches
 /// it by the localized title the caller passes as `noteTitle`.
@@ -38,7 +39,8 @@ public struct FilterShareTargetsUseCase: Sendable {
   /// The active, unarchived conversations whose display name contains `query`, trimmed and cut at
   /// `maxQueryLength`, ignoring case, pinned ones first and then the most recently updated.
   public func callAsFunction(
-    conversations: [Conversation], query: String = "", noteTitle: String = ""
+    conversations: [Conversation], query: String = "", noteTitle: String = "",
+    notReady: Set<String> = []
   ) -> ShareTargets {
     // Kotlin's `trim().take(100)`: the first 100 code units of the trimmed query
     let needle = String(
@@ -50,6 +52,7 @@ public struct FilterShareTargetsUseCase: Sendable {
     let offered =
       conversations
       .filter { $0.status == .active && !$0.blocked && !$0.isNoteToSelf && !$0.isArchived }
+      .filter { !notReady.contains($0.id) }
       .filter { needle.isEmpty || matches($0.displayName) }
       .stableSorted { lhs, rhs in
         if lhs.isPinned != rhs.isPinned { return lhs.isPinned }

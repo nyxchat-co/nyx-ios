@@ -83,6 +83,25 @@ struct ChatViewModelSetupTests {
     #expect(draftWrites.isEmpty)
   }
 
+  @Test("a share into a chat that is not set up is handed back, and no draft is touched")
+  func shareHandedBack() async {
+    let vm = await chat { $0.draftText = "half typed" }
+    await says(.notSetUp, to: vm)
+    var handedBack: [SharedContent] = []
+    vm.handBackShare = { handedBack.append($0) }
+    var said = vm.transientMessages.makeAsyncIterator()
+    let shared = SharedContent(media: ["nyx-pick://image-1"], text: "look")
+
+    vm.onSharedIn(shared)
+
+    #expect(await said.next() == .linkedChatNotSetUp)
+    #expect(handedBack == [shared])
+    #expect(vm.state.pendingAttachments.isEmpty)
+    await says(nil, to: vm)
+    #expect(vm.state.messageInput == "half typed")
+    #expect(draftWrites.isEmpty)
+  }
+
   @Test("a blocked contact's chat says it is blocked, not that it is not set up")
   func blockedSaysNothing() async {
     let vm = await chat { $0.blocked = true }

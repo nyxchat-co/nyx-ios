@@ -9,6 +9,13 @@ public enum ChatSetup: Sendable, Equatable {
 public protocol ChatSetupDirectory: Sendable {
   /// The answer for the chat `conversationId`, nil where it can be written in, then each change.
   func observe(_ conversationId: String) -> AsyncStream<ChatSetup?>
+
+  /// The chats with such a reason, anew at each change: none of them is a target of a forward or a
+  /// share, takes a call, or is offered a delete that reaches the other side.
+  func observeNotReady() -> AsyncStream<Set<String>>
+
+  /// Whether the chat `conversationId` has such a reason now.
+  func isNotReady(_ conversationId: String) async -> Bool
 }
 
 /// `ChatSetupDirectory.observe(_:)`.
@@ -21,5 +28,10 @@ public struct ObserveChatSetupUseCase: Sendable {
 
   public func callAsFunction(_ conversationId: String) -> AsyncStream<ChatSetup?> {
     directory.observe(conversationId)
+  }
+
+  /// `ChatSetupDirectory.observeNotReady()`.
+  public func notReady() -> AsyncStream<Set<String>> {
+    directory.observeNotReady()
   }
 }

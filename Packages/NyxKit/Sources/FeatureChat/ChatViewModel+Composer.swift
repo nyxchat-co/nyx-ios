@@ -290,8 +290,16 @@ extension ChatViewModel {
         let cameBack = state.chatSetup != nil && setup == nil
         state.chatSetup = setup
         if cameBack, draftRestored, state.showsComposer { fillComposerWithDraft() }
+        chatSetupKnown()
       }
+      // A directory with no answer leaves the chat as any other
+      chatSetupKnown()
     }
+  }
+
+  private func chatSetupKnown() {
+    isChatSetupKnown = true
+    deliverSharedInIfReady()
   }
 
   private func restoreReply() {

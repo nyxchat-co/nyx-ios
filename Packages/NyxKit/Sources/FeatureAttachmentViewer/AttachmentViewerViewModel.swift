@@ -145,6 +145,10 @@ public final class AttachmentViewerViewModel: BaseViewModel {
   @ObservationIgnored private let openViewOnceUseCase: any UseCase<String, Bool>
   @ObservationIgnored private let consumeViewOnceUseCase: any UseCase<String, Void>
   @ObservationIgnored private let deleteMessagesUseCase: DeleteMessagesUseCase
+  @ObservationIgnored private let observeChatSetup: ObserveChatSetupUseCase
+  /// Whether this device can write in the chat, and the last values of the item's observation.
+  @ObservationIgnored private var takesActions = true
+  @ObservationIgnored private var latest: (conversation: Conversation?, holder: Message?)?
   @ObservationIgnored private let makeMediaPlayer:
     @MainActor (AVPlayer) -> any AttachmentMediaPlayer
   @ObservationIgnored private let clock: any Clock<Duration>
@@ -217,6 +221,7 @@ public final class AttachmentViewerViewModel: BaseViewModel {
     openViewOnceUseCase: any UseCase<String, Bool>,
     consumeViewOnceUseCase: any UseCase<String, Void>,
     deleteMessagesUseCase: DeleteMessagesUseCase,
+    observeChatSetup: ObserveChatSetupUseCase,
     makeMediaPlayer: @escaping @MainActor (AVPlayer) -> any AttachmentMediaPlayer = {
       AVAttachmentMediaPlayer(player: $0)
     },
@@ -237,6 +242,7 @@ public final class AttachmentViewerViewModel: BaseViewModel {
     self.openViewOnceUseCase = openViewOnceUseCase
     self.consumeViewOnceUseCase = consumeViewOnceUseCase
     self.deleteMessagesUseCase = deleteMessagesUseCase
+    self.observeChatSetup = observeChatSetup
     self.makeMediaPlayer = makeMediaPlayer
     self.clock = clock
     self.chatRequests = chatRequests
@@ -258,6 +264,19 @@ public final class AttachmentViewerViewModel: BaseViewModel {
       state.isLoading = false
     } else {
       observeItem()
+      observeSetup()
+    }
+  }
+
+  /// In a chat this linked device cannot write in yet the viewer offers nothing that tells the
+  /// other side: no reply, no reaction, no delete for everyone.
+  private func observeSetup() {
+    launchWithErrorHandling { [self] in
+      for await setup in observeChatSetup(conversationId) {
+        try Task.checkCancellation()
+        takesActions = setup == nil
+        if let latest { receive(conversation: latest.conversation, holder: latest.holder) }
+      }
     }
   }
 
@@ -288,6 +307,7 @@ public final class AttachmentViewerViewModel: BaseViewModel {
   /// A received view-once item is held back until this screen has the one look at it
   /// (`askForTheLook`), and it leaves no way out: no export.
   private func receive(conversation: Conversation?, holder: Message?) {
+    latest = (conversation, holder)
     let ownDid = conversation?.participants.first { $0.isCurrentUser }?.userId
     let once =
       holder.map { $0.viewOnce && !isOwnMessage(senderId: $0.senderId, currentUserDid: ownDid) }
@@ -328,6 +348,8 @@ public final class AttachmentViewerViewModel: BaseViewModel {
   {
     let isOwn = isOwnMessage(senderId: holder.senderId, currentUserDid: ownDid)
     let offered = conversation != nil && !holder.viewOnce
+    // The conversation as the rules of what tells the other side read it
+    let acting = takesActions ? conversation : nil
     return ViewerMessage(
       id: holder.id,
       sender: conversation?.nicknameOf(holder.senderId)
@@ -345,15 +367,15 @@ public final class AttachmentViewerViewModel: BaseViewModel {
               height: $0.height)
           )
         }, uniquingKeysWith: { first, _ in first }),
-      canReply: offered && conversation.map(ForwardRules.acceptsForward) == true,
+      canReply: offered && acting.map(ForwardRules.acceptsForward) == true,
       canForward: offered
         && conversation.map(ForwardRules.canForwardFrom) == true
         && ForwardRules.canForward(holder),
       canDelete: conversation != nil,
-      canReact: offered && ReactionRules.canReact(holder, in: conversation),
+      canReact: offered && ReactionRules.canReact(holder, in: acting),
       ownDid: ownDid,
       canDeleteForEveryone: DeleteRules.canDeleteForEveryone(
-        [holder], in: conversation, isOwn: { _ in isOwn }),
+        [holder], in: acting, isOwn: { _ in isOwn }),
       isWhistle: conversation?.type == .whistle)
   }
 

@@ -175,6 +175,7 @@ extension AppContainer {
         controller: callController, signaling: callSignaling,
         store: { [unowned self] in session().callStore },
         torForAll: { [unowned self] in mediatorRouteRepository.torForAll() },
+        chats: { [unowned self] in session().chatSetups },
         isMailbox: { [unowned self] id in
           (try? await session().mailboxRepository.mailboxDid(conversationId: id)) != nil
         },

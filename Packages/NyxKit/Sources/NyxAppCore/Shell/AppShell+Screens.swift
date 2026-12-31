@@ -542,8 +542,9 @@ extension AppShell {
       isHiddenCodeSet: IsHiddenCodeSetUseCase(hiddenCodes: session.hiddenCodeRepository),
       setHiddenCode: SetHiddenCodeUseCase(hiddenCodes: session.hiddenCodeRepository),
       matchHiddenCode: MatchHiddenCodeUseCase(hiddenCodes: session.hiddenCodeRepository),
-      stepUp: pinStepUp.prompt(), errorHandler: container.errorHandler,
-      spread: session.spreadChats)
+      stepUp: pinStepUp.prompt(),
+      notReady: { [setups = session.chatSetups] in setups.observeNotReady() },
+      errorHandler: container.errorHandler, spread: session.spreadChats)
   }
 
   func deleteConversation(_ session: SessionContainer) -> DeleteConversationUseCase {

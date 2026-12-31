@@ -256,7 +256,9 @@ public struct ChatScreen: View {
             ChatMessageList(
               state: state,
               reactions: reactionStrips,
-              onReactionClick: viewModel.reactions.react,
+              onReactionClick: { id, emoji in
+                if state.takesActions { viewModel.reactions.react(id, emoji) }
+              },
               onDoubleTap: doubleTap.kind == .off ? nil : { onDoubleTap($0, state) },
               onShowReactors: { viewModel.reactions.showReactors($0, emoji: $1) },
               onRetryMessage: viewModel.onRetryMessage,
@@ -277,7 +279,7 @@ public struct ChatScreen: View {
               onScheduledClick: viewModel.onScheduledMessageClicked,
               selection: selection?.messages, calls: callEntries, groupCalls: groupCallRows,
               // The row of the call the strip offers, joined as from the strip
-              liveCallID: state.isBlocked ? nil : joinable?.callId,
+              liveCallID: state.isBlocked || !state.takesActions ? nil : joinable?.callId,
               onJoinCall: { callId in
                 if callId != engagedCallId {
                   requestGroupCall(.join(callId: callId, from: .strip))
@@ -306,11 +308,11 @@ public struct ChatScreen: View {
                     viewModel.jumpToMessage(id, repeatable: true)
                   }
                 },
-                onUnpin: PinRules.canUnpin(in: state.conversation)
+                onUnpin: PinRules.canUnpin(in: state.actingConversation)
                   ? { unpinTarget = pin.messageId } : nil)
             }
             // The call strip floats under the header, over the rows, as on Android
-            if state.isGroup, let joinable, !state.isBlocked {
+            if state.isGroup, let joinable, !state.isBlocked, state.takesActions {
               let inIt = joinable.callId == engagedCallId
               // The call's own screen is over the app while this device is in it
               GroupCallToast(inIt: inIt) {
@@ -556,7 +558,7 @@ public struct ChatScreen: View {
   }
 
   private func groupCallHeader(_ state: ChatUiState) -> GroupCallHeader {
-    guard state.isGroup else { return .hidden }
+    guard state.isGroup, state.takesActions else { return .hidden }
     return GroupCallHeader.of(
       offered: groupCalls != nil && state.conversation?.status == .active,
       blocked: state.isBlocked, joinable: joinable)
@@ -585,7 +587,8 @@ public struct ChatScreen: View {
           let isOwn = state.currentUserDid.map { KotlinText.equals(reaction.reactorDid, $0) }
           return ReactorLine(
             name: isOwn == true ? you : state.senderNameFor(reaction.reactorDid) ?? unknown,
-            emoji: reaction.emoji, own: isOwn == true)
+            // Our own is taken back by a tap, where the chat takes it
+            emoji: reaction.emoji, own: isOwn == true && state.takesActions)
         },
         initialEmoji: viewModel.reactions.reactorsEmoji,
         onRemoveOwn: { viewModel.reactions.react(id, $0) },
@@ -601,7 +604,7 @@ public struct ChatScreen: View {
     reactionStrips: [String: ReactionStripUi]
   ) -> some View {
     let chosen = selected(model.state, state)
-    let picker = MessageSelectionRules.reactionTarget(chosen, in: state.conversation).map {
+    let picker = MessageSelectionRules.reactionTarget(chosen, in: state.actingConversation).map {
       target in
       ReactionPicker(
         bar: viewModel.reactions.quickBar,
@@ -617,7 +620,7 @@ public struct ChatScreen: View {
       picker: picker,
       actions: MessageSelectionRules.actionsOf(
         chosen, in: state.conversation, canReply: state.canReply, isOwn: isOwn(state),
-        pinnedIds: viewModel.pins.pinnedIds),
+        pinnedIds: viewModel.pins.pinnedIds, takesActions: state.takesActions),
       onAction: { act($0, selection: model, state) })
   }
 
@@ -627,7 +630,7 @@ public struct ChatScreen: View {
     guard
       let message = state.sortedMessages.first(where: { KotlinText.equals($0.id, id) }),
       let outcome = DoubleTapRules.resolve(
-        doubleTap, message: message, in: state.conversation, canReply: state.canReply,
+        doubleTap, message: message, in: state.actingConversation, canReply: state.canReply,
         isOwn: isOwn(state)(message))
     else { return }
     reactionPicks += 1
@@ -664,7 +667,7 @@ public struct ChatScreen: View {
     if let selection {
       let model = selection.messages
       let selectionState = model.state
-      if let target = emojiPickerTarget {
+      if let target = emojiPickerTarget, state.takesActions {
         EmojiPickerSheet(
           recent: viewModel.reactions.recentEmoji,
           held: viewModel.reactions.strips(ownDid: state.currentUserDid)[target]?.ownEmoji,
@@ -687,7 +690,7 @@ public struct ChatScreen: View {
         DeleteMessagesSheet(
           count: selectionState.count,
           canDeleteForEveryone: MessageSelectionRules.canDeleteForEveryone(
-            chosen, in: state.conversation, isOwn: isOwn(state)),
+            chosen, in: state.actingConversation, isOwn: isOwn(state)),
           isWhistle: state.isWhistle,
           onDeleteForMe: model.deleteForMe, onDeleteForEveryone: model.deleteForEveryone,
           onDismiss: model.dismissDelete)
@@ -908,7 +911,7 @@ public struct ChatScreen: View {
     if state.showMembersSheet {
       // Nobody can be invited into a group we left
       let onAddMembers: (() -> Void)? =
-        state.isGroupLeft ? nil : { viewModel.onAddMembersClicked() }
+        state.isGroupLeft || !state.takesActions ? nil : { viewModel.onAddMembersClicked() }
       GroupMembersSheet(
         groupId: viewModel.conversationId,
         members: state.members,
@@ -1149,7 +1152,8 @@ public struct ChatScreen: View {
       isVisible: state.showDeleteConfirmation,
       itemType: DeleteConfirmationType(
         conversationType: state.conversation?.type, status: state.conversation?.status),
-      alsoDelete: state.conversation.flatMap {
+      // Deleted here only, where the other side cannot be told yet
+      alsoDelete: state.actingConversation.flatMap {
         DeleteReach.isOffered(for: $0)
           ? AlsoDeleteChoice.of(count: 1, type: $0.type, name: $0.displayName) : nil
       },
