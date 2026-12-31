@@ -21,7 +21,9 @@ struct TorSettingsViewModelTests {
 
   private func viewModel() -> TorSettingsViewModel { viewModel(over: routes) }
 
-  private func viewModel(over routes: FakeMediatorRouteRepository) -> TorSettingsViewModel {
+  private func viewModel(
+    over routes: FakeMediatorRouteRepository, level: SetPrivacyLevelUseCase? = nil
+  ) -> TorSettingsViewModel {
     bin.keep(
       BaseViewModel.$testLogSink.withValue(sink) {
         TorSettingsViewModel(
@@ -34,7 +36,7 @@ struct TorSettingsViewModelTests {
           resetTor: ResetTorUseCase(repository: repository),
           observePrivacyLevel: ObservePrivacyLevelUseCase(repository: routes),
           isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: routes),
-          setPrivacyLevel: setPrivacyLevel(routes))
+          setPrivacyLevel: level ?? setPrivacyLevel(routes))
       })
   }
 
@@ -310,18 +312,39 @@ struct TorSettingsViewModelTests {
     vm.onPrivacyLevelSelected(to)
 
     if asks {
-      #expect(vm.state.pendingLevel == to)
+      #expect(await waitUntil { vm.state.pendingLevel == to })
       #expect(routes.calls.isEmpty)
       vm.onLevelDismissed()
       #expect(vm.state.pendingLevel == nil)
       #expect(routes.calls.isEmpty)
       vm.onPrivacyLevelSelected(to)
+      #expect(await waitUntil { vm.state.pendingLevel == to })
       vm.onLevelConfirmed()
     } else {
       #expect(vm.state.pendingLevel == nil)
     }
     #expect(await waitUntil { vm.state.privacyLevel == to && !vm.state.isSwitchingRoute })
     #expect(routes.calls == [to])
+  }
+
+  @Test(
+    "a linked device that picks a level below its main device's is told where to lower it",
+    arguments: [(PrivacyLevel.maximum, PrivacyLevel.tor), (.tor, .standard)])
+  func belowMain(from: PrivacyLevel, to: PrivacyLevel) async {
+    let routes = FakeMediatorRouteRepository(level: from)
+    let level = setPrivacyLevel(routes)
+    level.setRole { .linked(mainLevel: .maximum) }
+    let vm = viewModel(over: routes, level: level)
+    vm.onAppear()
+    #expect(await waitUntil { vm.state.privacyLevel == from })
+
+    vm.onPrivacyLevelSelected(to)
+
+    #expect(await waitUntil { vm.state.showLowerOnMain })
+    #expect(vm.state.pendingLevel == nil && vm.state.notice == nil)
+    #expect(routes.calls.isEmpty)
+    vm.onLowerOnMainDismissed()
+    #expect(!vm.state.showLowerOnMain)
   }
 
   // MARK: Choosing and applying

@@ -512,56 +512,77 @@ public struct DeviceStore: Sendable {
     }
   }
 
-  // MARK: - Level floor
-
-  private static let floorKey = "level-floor"
-
-  /// On a linked device, the lowest privacy level it may take, as the index of the level in
-  /// `PrivacyLevel.allCases`. Kept in `sync_revs`, which a backup and the link snapshot never carry.
-  public func levelFloor() async throws -> Int? {
-    try await database.read { db in
-      try Int.fetchOne(
-        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.floorKey])
-    }
-  }
-
-  /// Raises the floor to `index`; a lower one changes nothing.
-  public func raiseLevelFloor(to index: Int) async throws {
-    try await database.write { db in
-      try db.execute(
-        sql: """
-          INSERT INTO sync_revs (key, rev) VALUES (?, ?) \
-          ON CONFLICT(key) DO UPDATE SET rev = MAX(rev, excluded.rev)
-          """,
-        arguments: [Self.floorKey, index])
-    }
-  }
-
   // MARK: - Main device's level
 
-  private static let mainLevelKey = "main-level"
-  private static let mainLevelRevKey = "main-level-rev"
+  // What the main device told and what was raised here, each the index of a level in
+  // `PrivacyLevel.allCases` and the rev of the `settings` item that carried it. In `sync_revs`,
+  // which a backup and the link snapshot never carry.
+  private static let toldKeys = (level: "main-level", rev: "main-level-rev")
+  private static let raisedKeys = (level: "raised-level", rev: "raised-level-rev")
 
-  /// On a linked device, the privacy level the main device last said it runs at, as the index of
-  /// the level in `PrivacyLevel.allCases`; nil until it has said. Unlike the floor it comes down
-  /// too. Kept in `sync_revs`, as the floor is.
-  public func mainLevel() async throws -> Int? {
-    try await database.read { db in
-      try Int.fetchOne(
-        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.mainLevelKey])
+  private struct LevelEntry {
+    let index: Int
+    let rev: Int64
+
+    /// Nil once the main device told a level under a higher rev than this raise.
+    func standing(over told: LevelEntry?) -> LevelEntry? {
+      if let told, rev < told.rev { return nil }
+      return self
     }
   }
 
-  /// Keeps what the main device said at `rev`, unless it has said something later.
-  public func noteMainLevel(_ index: Int, rev: Int64) async throws {
-    try await database.write { db in
-      let said = try Int64.fetchOne(
-        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.mainLevelRevKey])
-      if let said, said >= rev { return }
-      try db.execute(
-        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?), (?, ?)",
-        arguments: [Self.mainLevelRevKey, rev, Self.mainLevelKey, index])
+  /// On a linked device, the main device's level as far as it is known here, as the index of the
+  /// level in `PrivacyLevel.allCases`; nil until the main device has told one or this device was
+  /// raised. It is what was told when that has the higher rev, else the higher of the two. Unlike
+  /// this device's own level it comes down too.
+  public func mainLevel() async throws -> Int? {
+    try await database.read { db in
+      let told = try Self.entry(Self.toldKeys, db)
+      let raised = try Self.entry(Self.raisedKeys, db)?.standing(over: told)
+      return [told?.index, raised?.index].compactMap { $0 }.max()
     }
+  }
+
+  /// Keeps the level the main device told in a `settings` item of `rev`.
+  ///
+  /// - Returns: false when a level it told under a higher rev is held, and nothing changes.
+  @discardableResult
+  public func noteMainLevel(_ index: Int, rev: Int64) async throws -> Bool {
+    try await database.write { db in
+      if let told = try Self.entry(Self.toldKeys, db), rev < told.rev { return false }
+      try Self.keep(LevelEntry(index: index, rev: rev), Self.toldKeys, db)
+      return true
+    }
+  }
+
+  /// The person raised this linked device with a `settings` item of `rev`. The main device takes a
+  /// raise over, so the level goes up with it until that one tells a level under a higher rev.
+  public func noteRaisedLevel(_ index: Int, rev: Int64) async throws {
+    try await database.write { db in
+      let told = try Self.entry(Self.toldKeys, db)
+      let raised = try Self.entry(Self.raisedKeys, db)
+      if let raised, rev <= raised.rev { return }
+      let higher = max(index, raised?.standing(over: told)?.index ?? index)
+      try Self.keep(LevelEntry(index: higher, rev: rev), Self.raisedKeys, db)
+    }
+  }
+
+  private static func entry(_ keys: (level: String, rev: String), _ db: Database) throws
+    -> LevelEntry?
+  {
+    let sql = "SELECT rev FROM sync_revs WHERE key = ?"
+    guard let index = try Int.fetchOne(db, sql: sql, arguments: [keys.level]),
+      let rev = try Int64.fetchOne(db, sql: sql, arguments: [keys.rev])
+    else { return nil }
+    return LevelEntry(index: index, rev: rev)
+  }
+
+  private static func keep(
+    _ entry: LevelEntry, _ keys: (level: String, rev: String), _ db: Database
+  ) throws {
+    try db.execute(
+      sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?), (?, ?)",
+      arguments: [keys.rev, entry.rev, keys.level, entry.index])
   }
 
   // MARK: - Main device replaced
@@ -614,15 +635,20 @@ public struct DeviceStore: Sendable {
   }
 
   /// The person confirmed on this device that the main device was replaced on purpose. The new one
-  /// has not said its level yet.
+  /// has not said its level yet, and what was raised here was told to the old one.
   public func confirmMainReplaced(ownDeviceId: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?)",
-        arguments: [
-          Self.replacedPrefix + ownDeviceId, Self.mainLevelKey, Self.mainLevelRevKey,
-        ])
+        sql: "DELETE FROM sync_revs WHERE key = ?",
+        arguments: [Self.replacedPrefix + ownDeviceId])
+      try Self.forgetLevels(db)
     }
+  }
+
+  private static func forgetLevels(_ db: Database) throws {
+    try db.execute(
+      sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?)",
+      arguments: [toldKeys.level, toldKeys.rev, raisedKeys.level, raisedKeys.rev])
   }
 
   /// The removed devices whose `unlink` is still owed, each with the pair it is owed over.
@@ -674,8 +700,9 @@ public struct DeviceStore: Sendable {
       try db.execute(sql: "DELETE FROM own_devices")
       try db.execute(
         sql:
-          "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%' OR key = '\(Self.floorKey)'"
+          "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%'"
       )
+      try Self.forgetLevels(db)
       try db.execute(sql: "DELETE FROM sync_outbox")
       try db.execute(sql: "DELETE FROM pending_unlinks")
       try db.execute(sql: "DELETE FROM ring_given")

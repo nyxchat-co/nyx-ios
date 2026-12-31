@@ -60,8 +60,9 @@ struct SyncApplierTests {
         inbound: { log.add("inbound \($0)") },
         currentLevel: { .tor },
         applySettings: { name, level in
-          log.add("settings \(name ?? "-") \(level?.rawValue ?? "-")")
+          try log.settings("settings \(name ?? "-") \(level?.rawValue ?? "-")")
         },
+        tellLevel: { log.add("tell") },
         linking: { item, _ in
           if case .linking(let kind, _) = item { log.add("linking \(kind.rawValue)") }
         },
@@ -313,31 +314,37 @@ struct SyncApplierTests {
     try await apply([.settings(SyncSettingsState(rev: 4, name: "Cy", level: "maximum"))])
     try await apply([.settings(SyncSettingsState(rev: 5, name: "  ", level: nil))])
 
-    #expect(effects.events == ["settings Ana maximum", "settings Bo -"])
+    // The pair is a linked device and we are the main one, which answers each level
+    #expect(effects.events == ["settings Ana maximum", "tell", "settings Bo -", "tell", "tell"])
   }
 
-  @Test("a linked device remembers the level its main device says, also one that comes down")
+  private func pairMain() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "phone", platform: "android", main: true, linkOurDid: Self.linkOurs,
+        linkPeerDid: Self.linkPeer))
+  }
+
+  @Test("a linked device keeps what its main device says, lowered too, and takes a raise over")
   func mainLevel() async throws {
     let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
     let medium = try #require(PrivacyLevel.allCases.firstIndex(of: .tor))
     // What a linked device of ours says is not the main device's level
     try await apply([.settings(SyncSettingsState(rev: 1, level: "maximum"))])
     #expect(try await db.deviceStore.mainLevel() == nil)
+    try await db.deviceStore.deleteAllOwnDevices()
+    effects.reset()
 
-    try await db.deviceStore.putOwnDevice(
-      OwnDeviceRecord(
-        id: "d2", name: "phone", platform: "android", main: true, linkOurDid: Self.linkOurs,
-        linkPeerDid: Self.linkPeer))
+    try await pairMain()
     try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
     #expect(try await db.deviceStore.mainLevel() == maximum)
-
     try await apply([.settings(SyncSettingsState(rev: 5, level: "medium"))])
     #expect(try await db.deviceStore.mainLevel() == medium)
-    #expect(try await db.deviceStore.levelFloor() == maximum)
     // One that comes late, and a change of the name alone, say nothing new
     try await apply([.settings(SyncSettingsState(rev: 4, level: "maximum"))])
     try await apply([.settings(SyncSettingsState(rev: 6, name: "Bo"))])
     #expect(try await db.deviceStore.mainLevel() == medium)
+    #expect(effects.events == ["settings - maximum", "settings Bo -"])
 
     // A replaced main device has said nothing yet
     #expect(
@@ -345,6 +352,52 @@ struct SyncApplierTests {
         ourLinkDid: Self.linkOurs, mainLinkDid: Self.linkPeer))
     try await db.deviceStore.confirmMainReplaced(ownDeviceId: "d2")
     #expect(try await db.deviceStore.mainLevel() == nil)
+  }
+
+  @Test("a raise of the main device under a lower rev than one made here is still taken over")
+  func raiseUnderALowerRev() async throws {
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
+    try await pairMain()
+    try await db.deviceStore.noteRaisedLevel(1, rev: 9)
+    try await apply([.settings(SyncSettingsState(rev: 9, name: "Ana"))])
+    effects.reset()
+
+    try await apply([.settings(SyncSettingsState(rev: 8, level: "maximum"))])
+
+    #expect(effects.events == ["settings - maximum"])
+    #expect(try await db.deviceStore.mainLevel() == maximum)
+  }
+
+  @Test("a level that could not be taken over fails the item, and it works when it comes again")
+  func takeOverFails() async throws {
+    try await pairMain()
+    effects.failSettings(true)
+    await #expect(throws: (any Error).self) {
+      try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+    }
+    effects.failSettings(false)
+
+    try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+
+    #expect(effects.events == ["settings - maximum"])
+  }
+
+  @Test("the main device answers a linked device's level, applied or dropped; a linked one never")
+  func levelAnswered() async throws {
+    // The pair the frames come from is a linked device of ours
+    try await apply([.settings(SyncSettingsState(rev: 5, name: "Ana", level: "medium"))])
+    // Under a rename made here since, so the item is dropped and the raise it carries with it
+    _ = try await store.raiseRev("settings", to: 1_000, now: 0)
+    try await apply([.settings(SyncSettingsState(rev: 6, name: "Ana", level: "maximum"))])
+    try await apply([.settings(SyncSettingsState(rev: 2_000, name: "Bo"))])
+    #expect(effects.events.filter { $0 == "tell" }.count == 2)
+
+    try await db.deviceStore.deleteAllOwnDevices()
+    try await pairMain()
+    effects.reset()
+    try await apply([.settings(SyncSettingsState(rev: 3_000, level: "maximum"))])
+
+    #expect(!effects.events.contains("tell"))
   }
 
   @Test("local-delete removes the messages here and nothing else")
@@ -487,7 +540,18 @@ final class RecordingLeaver: DeviceLeaver {
 final class EffectLog: Sendable {
   private let lines = OSAllocatedUnfairLock(initialState: [String]())
 
+  private let settingsFail = OSAllocatedUnfairLock(initialState: false)
+
   func add(_ line: String) { lines.withLock { $0.append(line) } }
+
+  func reset() { lines.withLock { $0 = [] } }
+
+  func failSettings(_ fails: Bool) { settingsFail.withLock { $0 = fails } }
+
+  func settings(_ line: String) throws {
+    if settingsFail.withLock({ $0 }) { throw CancellationError() }
+    add(line)
+  }
 
   var events: [String] { lines.withLock { $0 } }
 }

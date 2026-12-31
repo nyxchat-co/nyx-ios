@@ -117,6 +117,22 @@ public enum PrivacyLevelResult: Sendable, Hashable {
   case notChanged
   /// What the level carries along could not be done, so the level was put back as it was.
   case failed
+  /// A linked device asked to go below its main device's level, or does not know that level:
+  /// nothing was changed.
+  case belowMain
+}
+
+/// Which device of the account a change of the level is made on.
+public enum AccountLevelRole: Sendable, Hashable {
+  /// The main device, or an account of one device: the level goes wherever the person says.
+  case main
+  /// A linked device goes no lower than its main device, as far as that one's level is known.
+  case linked(mainLevel: PrivacyLevel?)
+
+  func refuses(lowering target: PrivacyLevel) -> Bool {
+    guard case .linked(let known) = self else { return false }
+    return known.map { target < $0 } ?? true
+  }
 }
 
 /// Moves to a `PrivacyLevel` and runs what the level carries: the route (Tor on or off), and the
@@ -129,6 +145,9 @@ public enum PrivacyLevelResult: Sendable, Hashable {
 /// One change runs at a time, whoever asks: the app holds a single instance, and every change holds
 /// a lock from reading the level it leaves to the last thing it carries along. `switching` is on
 /// while one runs or waits.
+///
+/// A linked device goes no lower than its main device (`AccountLevelRole`). Its raise is sent to
+/// the main device, its lowering to nobody.
 public final class SetPrivacyLevelUseCase: Sendable {
   private let routes: any MediatorRouteRepository
   private let push: any PushRegistrationRepository
@@ -137,18 +156,44 @@ public final class SetPrivacyLevelUseCase: Sendable {
     initialState: (count: 0, observers: [Int: AsyncStream<Bool>.Continuation](), next: 0))
 
   private let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
-  private let floor = OSAllocatedUnfairLock<(@Sendable () async -> PrivacyLevel?)?>(
-    initialState: nil)
+  private let role = OSAllocatedUnfairLock<@Sendable () async throws -> AccountLevelRole>(
+    initialState: { .main })
 
   public init(routes: any MediatorRouteRepository, push: any PushRegistrationRepository) {
     self.routes = routes
     self.push = push
   }
 
-  /// The lowest level a person may choose here, which a linked device has: the account's own. Nil
-  /// from `provider` (the main device, or an account of one device) sets none.
-  public func setFloor(_ provider: @escaping @Sendable () async -> PrivacyLevel?) {
-    floor.withLock { $0 = provider }
+  /// Which device this is, asked at each change that needs it. A role that cannot be read
+  /// lowers nothing.
+  public func setRole(_ provider: @escaping @Sendable () async throws -> AccountLevelRole) {
+    role.withLock { $0 = provider }
+  }
+
+  /// Whether this is a linked device for which `target` is lower than both its level and what it
+  /// may go down to.
+  ///
+  /// - Throws: what reading the account throws.
+  public func isBelowMain(_ target: PrivacyLevel) async throws -> Bool {
+    guard target < routes.privacyLevel else { return false }
+    return try await currentRole().refuses(lowering: target)
+  }
+
+  private func currentRole() async throws -> AccountLevelRole {
+    try await role.withLock { $0 }()
+  }
+
+  /// A raise another device of the account made, taken over here: it is not told back, and a
+  /// lower level changes nothing.
+  public func takeOver(_ target: PrivacyLevel) async -> PrivacyLevelResult {
+    await serialized {
+      target > routes.privacyLevel ? await change(to: target, leaving: nil) : .applied
+    } ?? .notChanged
+  }
+
+  /// Queues the level in force for the account's other devices, with no change under way.
+  public func tellInForce() async {
+    _ = await serialized { await tell(routes.privacyLevel) }
   }
 
   /// Tells the other devices of the account about a level the person chose here
@@ -187,23 +232,46 @@ public final class SetPrivacyLevelUseCase: Sendable {
     await inTurn(target, ifAt: expected, leaving: leaving)
   }
 
-  /// One change at a time. Nil only when the level is not `expected`.
+  /// One change the person asked for. Nil only when the level is not `expected`.
   private func inTurn(
     _ target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?
   ) async -> PrivacyLevelResult? {
-    count(+1)
-    defer { count(-1) }
-    // A cancelled wait changes nothing
-    guard (try? await lock.lock()) != nil else { return .notChanged }
-    defer { lock.unlock() }
-    if let lowest = await floor.withLock({ $0 })?(), target < lowest { return .notChanged }
+    let done: PrivacyLevelResult?? = await serialized {
+      await changeByThePerson(to: target, ifAt: expected, leaving: leaving)
+    }
+    return done ?? .notChanged
+  }
+
+  private func changeByThePerson(
+    to target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?
+  ) async -> PrivacyLevelResult? {
     let from = routes.privacyLevel
     if let expected, from != expected { return nil }
-    let result = await change(to: target, leaving: leaving)
-    if from != target, result == .applied || result == .notSaved {
-      await syncRecorder.withLock { $0 }?.settingsChanged(name: nil, level: target.backupName)
+    var isLinked = false
+    if target < from {
+      guard let role = try? await currentRole() else { return .notChanged }
+      if role.refuses(lowering: target) { return .belowMain }
+      isLinked = role != .main
     }
+    let result = await change(to: target, leaving: leaving)
+    // A linked device's lowering is its own matter: the main device takes raises only
+    if from != target, !isLinked, result == .applied || result == .notSaved { await tell(target) }
     return result
+  }
+
+  /// The level is changed already, so a caller that is cancelled still tells it.
+  private func tell(_ level: PrivacyLevel) async {
+    let recorder = syncRecorder.withLock { $0 }
+    await Task { await recorder?.settingsChanged(name: nil, level: level.backupName) }.value
+  }
+
+  /// One change at a time. Nil when the wait for the turn was cancelled: nothing was done.
+  private func serialized<Value: Sendable>(_ body: () async -> Value) async -> Value? {
+    count(+1)
+    defer { count(-1) }
+    guard (try? await lock.lock()) != nil else { return nil }
+    defer { lock.unlock() }
+    return await body()
   }
 
   private func count(_ delta: Int) {

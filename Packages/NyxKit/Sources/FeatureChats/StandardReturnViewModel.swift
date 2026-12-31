@@ -10,6 +10,7 @@ extension PrivacyLevelResult {
     case .applied: nil
     case .notSaved: .torForAllNotSaved
     case .notChanged, .failed: .torForAllNotChanged
+    case .belowMain: .torOfferMainDevice
     }
   }
 }

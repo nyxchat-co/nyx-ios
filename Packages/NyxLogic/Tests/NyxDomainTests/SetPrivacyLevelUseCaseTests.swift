@@ -82,18 +82,6 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(registration.calls == [.pushAllowanceChanged(false)])
   }
 
-  @Test("a linked device cannot go below the floor of its account, and can go to it or above")
-  func floor() async {
-    let routes = FakeMediatorRouteRepository(level: .maximum)
-    let useCase = useCase(routes)
-    useCase.setFloor { .tor }
-
-    #expect(await useCase(.standard) == .notChanged)
-    #expect(routes.calls.isEmpty)
-    #expect(await useCase(.tor) == .applied)
-    #expect(routes.calls == [.tor])
-  }
-
   @Test("the same level again does nothing")
   func sameLevel() async {
     let routes = FakeMediatorRouteRepository(level: .tor)
@@ -143,6 +131,71 @@ struct SetPrivacyLevelUseCaseTests {
     _ = await useCase(.tor)
 
     #expect(sync.levels == ["medium"])
+  }
+
+  private func linked(
+    _ routes: FakeMediatorRouteRepository, main: PrivacyLevel?, _ sync: LevelSyncLog
+  ) -> SetPrivacyLevelUseCase {
+    let useCase = useCase(routes)
+    useCase.setSyncRecorder(sync)
+    useCase.setRole { .linked(mainLevel: main) }
+    return useCase
+  }
+
+  @Test("a linked device goes down to the level of its main device and no lower, and tells nobody")
+  func linkedLowering() async throws {
+    let table: [(main: PrivacyLevel?, to: PrivacyLevel, result: PrivacyLevelResult)] = [
+      (.standard, .standard, .applied), (.standard, .tor, .applied), (.tor, .tor, .applied),
+      (.tor, .standard, .belowMain), (.maximum, .tor, .belowMain), (nil, .tor, .belowMain),
+    ]
+    for row in table {
+      let routes = FakeMediatorRouteRepository(level: .maximum)
+      let sync = LevelSyncLog()
+      let useCase = linked(routes, main: row.main, sync)
+
+      #expect(try await useCase.isBelowMain(row.to) == (row.result == .belowMain), "\(row)")
+      #expect(await useCase(row.to) == row.result, "\(row)")
+
+      #expect(routes.privacyLevel == (row.result == .applied ? row.to : .maximum), "\(row)")
+      #expect(sync.levels.isEmpty, "\(row)")
+    }
+  }
+
+  @Test("a linked device's raise is told, whatever it knows of its main device")
+  func linkedRaise() async {
+    let routes = FakeMediatorRouteRepository(level: .standard)
+    let sync = LevelSyncLog()
+
+    #expect(await linked(routes, main: nil, sync)(.maximum) == .applied)
+
+    #expect(sync.levels == ["maximum"])
+  }
+
+  @Test("a role that cannot be read lowers nothing and still raises")
+  func unreadRole() async {
+    let routes = FakeMediatorRouteRepository(level: .tor)
+    let useCase = useCase(routes)
+    useCase.setRole { throw TestFailure("locked") }
+
+    #expect(await useCase(.standard) == .notChanged)
+    #expect(routes.privacyLevel == .tor)
+    #expect(await useCase(.maximum) == .applied)
+  }
+
+  @Test("a takeover only raises and tells nobody; telling sends the level in force")
+  func takeOverAndTell() async {
+    let routes = FakeMediatorRouteRepository(level: .tor)
+    let sync = LevelSyncLog()
+    let useCase = linked(routes, main: nil, sync)
+
+    #expect(await useCase.takeOver(.standard) == .applied)
+    #expect(routes.privacyLevel == .tor)
+    #expect(await useCase.takeOver(.maximum) == .applied)
+    #expect(routes.privacyLevel == .maximum)
+    #expect(sync.levels.isEmpty)
+    await useCase.tellInForce()
+
+    #expect(sync.levels == ["maximum"])
   }
 }
 

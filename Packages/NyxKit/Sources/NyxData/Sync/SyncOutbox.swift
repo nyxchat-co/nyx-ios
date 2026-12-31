@@ -334,6 +334,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     guard !Self.applyingRemote, name != nil || level != nil, !(await ownDevices()).isEmpty,
       let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
     else { return }
+    // A linked device's raise is kept before it leaves: the main device may not answer it
+    if let index = level.flatMap(PrivacyLevel.init(backupName:))
+      .flatMap(PrivacyLevel.allCases.firstIndex(of:)), await ownDevices().contains(where: \.main)
+    {
+      do { try await devices.noteRaisedLevel(index, rev: rev) } catch {
+        log.warning("A raise was not kept, and so not sent: \(errorTypeName(error))")
+        return
+      }
+    }
     await queue(.settings(SyncSettingsState(rev: rev, name: name, level: level)), replacing: true)
   }
 

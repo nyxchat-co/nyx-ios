@@ -561,7 +561,7 @@ struct MailboxSyncTests {
       transaction: transaction, control: control, deletion: deletion,
       effects: SyncEffects(
         readvertise: { _ in }, inbound: { _ in }, currentLevel: { .tor },
-        applySettings: { name, _ in log.add("settings \(name ?? "-")") },
+        applySettings: { name, _ in log.add("settings \(name ?? "-")") }, tellLevel: {},
         members: { _ in log.add("members") }, readElsewhere: { log.add("read") }),
       relay: relay, routes: routes, clock: clock)
   }

@@ -92,6 +92,19 @@ struct LinkDevicesTests {
     #expect(try await store.ownDevice(id: Self.nonce)?.name == "Tablet")
   }
 
+  @Test("a linked device is told the account's level, queued ahead of the snapshot")
+  func levelToldAtLinking() async throws {
+    wire.answer(.noSession)
+    let use = linker()
+    _ = await use.link(code())
+    await use.accepted(
+      peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Tablet", platform: "ios"))
+
+    let queued = try await SyncStore(database: storage.database).pending(deviceId: Self.nonce)
+    #expect(queued.map(\.kind) == ["settings", "snapshot"])
+    #expect(queued.first?.body.contains("standard") == true)
+  }
+
   @Test("a link-accept for a pair that no running link owns names nothing")
   func acceptOfADroppedLinkIsIgnored() async throws {
     try await store.putOwnDevice(
@@ -396,6 +409,11 @@ struct LinkDevicesTests {
     // The main device has left Maximum
     try await store.noteMainLevel(0, rev: 2)
     #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .timedOut)
+    #expect(wire.sent.count == 3)
+
+    // Raised here, which the main device takes over
+    try await store.noteRaisedLevel(maximum, rev: 3)
+    #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .failed("main-only"))
     #expect(wire.sent.count == 3)
   }
 

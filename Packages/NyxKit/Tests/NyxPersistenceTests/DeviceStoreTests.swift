@@ -83,3 +83,60 @@ struct DeviceStoreTests {
       try await store.spareOut(ourDid: "did:peer:2.me", peerDid: Self.root)?.consumedAt == 5)
   }
 }
+
+/// The level of the main device on a linked device: what it told, and what was raised here.
+@Suite(.timeLimit(.minutes(1)))
+struct MainDeviceLevelTests {
+  private typealias Said = (level: Int, rev: Int64)
+
+  @Test("a raise made here lifts the held level until the main device tells a newer one")
+  func raisedAndTold() async throws {
+    let (standard, tor, max) = (0, 1, 2)
+    let table: [(name: String, told: Said?, raised: Said, later: Said?, held: Int)] = [
+      ("over what was told", (tor, 5), (max, 9), nil, max),
+      ("with nothing told", nil, (tor, 9), nil, tor),
+      ("below what was told", (max, 5), (tor, 9), nil, max),
+      ("below what was told, then the main device lowers", (max, 5), (tor, 9), (standard, 8), tor),
+      ("after something newer was told", (standard, 12), (max, 9), nil, standard),
+      ("then something older and higher arrives", nil, (tor, 9), (max, 8), max),
+      ("then something older and lower arrives", (tor, 5), (max, 9), (standard, 8), max),
+      ("then the main device tells a newer one", (tor, 5), (max, 9), (standard, 10), standard),
+    ]
+    for row in table {
+      let directory = try TestDirectory()
+      let store = DeviceStore(database: try openDatabase(in: directory))
+      if let told = row.told { try await store.noteMainLevel(told.level, rev: told.rev) }
+
+      try await store.noteRaisedLevel(row.raised.level, rev: row.raised.rev)
+      if let later = row.later { try await store.noteMainLevel(later.level, rev: later.rev) }
+
+      #expect(try await store.mainLevel() == row.held, "\(row.name)")
+      withExtendedLifetime(directory) {}
+    }
+  }
+
+  @Test("an item older than the one held of the main device is refused, the same one again is not")
+  func ordered() async throws {
+    let directory = try TestDirectory()
+    let store = DeviceStore(database: try openDatabase(in: directory))
+    #expect(try await store.noteMainLevel(1, rev: 5))
+
+    #expect(try await !store.noteMainLevel(2, rev: 4))
+    #expect(try await store.noteMainLevel(1, rev: 5))
+    #expect(try await store.mainLevel() == 1)
+    withExtendedLifetime(directory) {}
+  }
+
+  @Test("erasing the account's devices forgets both levels")
+  func forgotten() async throws {
+    let directory = try TestDirectory()
+    let store = DeviceStore(database: try openDatabase(in: directory))
+    try await store.noteMainLevel(1, rev: 5)
+    try await store.noteRaisedLevel(2, rev: 9)
+
+    try await store.deleteAllOwnDevices()
+
+    #expect(try await store.mainLevel() == nil)
+    withExtendedLifetime(directory) {}
+  }
+}

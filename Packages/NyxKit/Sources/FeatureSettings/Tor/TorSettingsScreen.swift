@@ -60,12 +60,15 @@ public struct TorSettingsScreen: View {
           advancedRow
         }
       }
-      .modalBlur(state.pendingLevel != nil)
+      .modalBlur(state.pendingLevel != nil || state.showLowerOnMain)
 
       if let level = state.pendingLevel {
         MaxAnonymitySheet(
           entering: level.maxAnonymity, onConfirm: viewModel.onLevelConfirmed,
           onCancel: viewModel.onLevelDismissed)
+      }
+      if state.showLowerOnMain {
+        LowerOnMainSheet(onClose: viewModel.onLowerOnMainDismissed)
       }
     }
     .onAppear { viewModel.onAppear() }
@@ -204,6 +207,27 @@ private struct StatusSection: View {
     if state.savedLinesUnreadable { return L10n.string(.torFailureBridge) }
     guard case .failed(let failure) = state.torState else { return nil }
     return TorSettingsCopy.reason(failure, route: state.route, hasLines: state.hasSavedLines)
+  }
+}
+
+/// Why a linked device cannot take the level it picked, and the way out of the sheet.
+private struct LowerOnMainSheet: View {
+  let onClose: () -> Void
+
+  @Environment(\.nyxTheme) private var theme
+
+  var body: some View {
+    BottomSheetModal(title: L10n.string(.privacyLevelTitle), onDismiss: onClose) {
+      VStack(alignment: .leading, spacing: NyxDimensions.sectionGap) {
+        Text(L10n.string(.privacyLowerOnMain))
+          .settingsTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(
+            theme.colorScheme.onSurface.copy(alpha: SettingsDefaults.secondaryAlpha))
+        GlassButton(
+          L10n.string(.buttonClose), size: .medium, fillsWidth: true, icon: nil, action: onClose)
+      }
+      .padding(.horizontal, NyxDimensions.spacingSmall)
+    }
   }
 }
 

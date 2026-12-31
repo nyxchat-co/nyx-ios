@@ -360,8 +360,14 @@ public final class SessionContainer: Sendable {
               try await accountStore.setDisplayName(name)
               try await groupMemberStore.setOurName(name)
             }
-            if let level { _ = await app.setPrivacyLevel(level) }
+            guard let level else { return }
+            switch await app.setPrivacyLevel.takeOver(level) {
+            case .applied, .notSaved: break
+            // Unacknowledged, so the frame comes again and the raise is tried again
+            case .notChanged, .failed, .belowMain: throw PrivacyLevelNotTakenError()
+            }
           },
+          tellLevel: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
           linking: { [unowned self] item, device in try await linkSyncItems.take(item, from: device)
           },
           deleteChat: { [unowned self] conversationId in
@@ -1084,3 +1090,6 @@ public final class SessionContainer: Sendable {
       isDraining: { [dial = app.dailyMainDial] in dial.isDraining })
   }
 }
+
+/// A level another device of the account told could not be taken over.
+private struct PrivacyLevelNotTakenError: Error {}
