@@ -61,16 +61,21 @@ public struct SubscriptionStatus: Sendable, Hashable {
   public let familyCodes: Int?
   /// Set while the issuer signs no more batches for this month: the day they work again. Nil when
   /// nothing held pays on that day.
-  public let monthUsedUpUntil: Date?
+  public var monthUsedUpUntil: Date?
+  /// The issuer's answer that it signs no more for this month is remembered, whether or not a line
+  /// is told of it.
+  public let isMonthRemembered: Bool
 
   public init(
     enforced: Bool, tier: SubscriptionTier, plan: SubscriptionPlan? = nil,
     autoRenews: Bool? = nil, tokensLeft: Int = 0, canBuy: Bool = false, isLinked: Bool = false,
     boughtBefore: Bool = false, canSubscribe: Bool = false, hasBatch: Bool = false,
     billing: SubscriptionBilling? = nil, date: SubscriptionDate? = nil,
-    paymentIssue: Bool = false, familyCodes: Int? = nil, monthUsedUpUntil: Date? = nil
+    paymentIssue: Bool = false, familyCodes: Int? = nil, monthUsedUpUntil: Date? = nil,
+    isMonthRemembered: Bool = false
   ) {
     self.monthUsedUpUntil = monthUsedUpUntil
+    self.isMonthRemembered = isMonthRemembered
     self.billing = billing
     self.date = date
     self.paymentIssue = paymentIssue
@@ -174,7 +179,7 @@ public struct SubscriptionStatus: Sendable, Hashable {
       hasBatch: hasBatch, billing: plan?.isFromStore == true ? billing : nil, date: date,
       paymentIssue: plan != nil && paymentIssue,
       familyCodes: plan == .family ? familyCodes : nil,
-      monthUsedUpUntil: isTold ? next : nil)
+      monthUsedUpUntil: isTold ? next : nil, isMonthRemembered: monthUsedUp)
   }
 
   /// Whether something held still pays on `day`, the first of the next month. An end that is not

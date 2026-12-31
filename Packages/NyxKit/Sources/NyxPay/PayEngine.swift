@@ -122,7 +122,8 @@ public final class PayEngine: Sendable {
   /// Keeps a code the person typed and asks the issuer for the current month's batch with that
   /// code alone, so the answer says whether this code is paid for. A refused code is forgotten and
   /// leaves the lapse flag as it was; an answer that is neither leaves the code for the next
-  /// session.
+  /// session. A code that was refused, or not answered at all, says nothing of the months used up,
+  /// which stay remembered.
   public func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {
     let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return .empty }
@@ -138,9 +139,15 @@ public final class PayEngine: Sendable {
     lapse.set(false)
     // Nor do the batches used up under the others say anything of this code
     let current = month
-    let wasUsedUp = paidThrough.isUsedUp(current.id)
+    let wasUsedUp = [current, current.next].filter { paidThrough.isUsedUp($0.id) }
     forgetUsedUp(current)
-    guard let session = currentSession(), session.features.contains(.pay) else { return .unknown }
+    let putBack = { [paidThrough] in
+      for epoch in wasUsedUp { paidThrough.setUsedUp(true, epoch: epoch.id) }
+    }
+    guard let session = currentSession(), session.features.contains(.pay) else {
+      putBack()
+      return .unknown
+    }
     do {
       let outcome = try await issue(
         epoch: current, only: PayCredential(kind: kind.rawValue, value: trimmed))
@@ -150,7 +157,7 @@ public final class PayEngine: Sendable {
         return .accepted
       case .lapsed:
         lapse.set(wasLapsed)
-        paidThrough.setUsedUp(wasUsedUp, epoch: current.id)
+        putBack()
         try await store.dropCode(trimmed, kind: kind.rawValue)
         return .refused
       case .notYet:
@@ -158,9 +165,11 @@ public final class PayEngine: Sendable {
       case .alreadyIssued:
         return .alreadyIssued
       case .later, .retry, .noCredential, nil:
+        putBack()
         return .unknown
       }
     } catch {
+      putBack()
       log.warning("A code was not redeemed (\(errorTypeName(error)))")
       return .unknown
     }

@@ -38,6 +38,57 @@ struct SubscriptionViewModelTests {
     #expect(viewModel.state.notice == nil)
   }
 
+  @Test(
+    "a restore keeps the used up line up until the issuer answers",
+    arguments: [
+      (false, false, false), (true, false, true), (false, true, true),
+    ])
+  func restoreKeepsUsedUp(hasBatch: Bool, answered: Bool, closes: Bool) async {
+    let shown = SubscriptionStatus(
+      enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+      monthUsedUpUntil: Self.used, isMonthRemembered: true)
+    let service = FakeSubscriptionService(status: shown, offers: [Self.yearly])
+    // The restore forgets the month; then a batch comes, or the answer for a plan that ends
+    service.update {
+      $0.restoredStatus = SubscriptionStatus(
+        enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+        hasBatch: hasBatch, isMonthRemembered: answered)
+    }
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onRestore()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isDone == closes)
+    if !closes {
+      #expect(viewModel.state.status?.monthUsedUpUntil == Self.used)
+      #expect(viewModel.state.offers.isEmpty)
+    }
+  }
+
+  @Test("a code holder who buys a plan in a used up month gets out")
+  func codeHolderBuys() async {
+    let shown = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, canSubscribe: true,
+      monthUsedUpUntil: Self.used, isMonthRemembered: true)
+    let service = FakeSubscriptionService(status: shown, offers: [Self.yearly])
+    // The plan was bought outside this screen's own button, and the month is forgotten
+    service.update {
+      $0.restoredStatus = SubscriptionStatus(
+        enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true)
+    }
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onRestore()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isDone)
+  }
+
   @Test("a code holder with the month used up may still buy")
   func usedUpCodeHolder() async {
     let status = SubscriptionStatus(
