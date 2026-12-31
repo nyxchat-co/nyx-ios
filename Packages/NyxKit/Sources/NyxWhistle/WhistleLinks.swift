@@ -342,7 +342,13 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
   public func wake(_ whistleDid: String) {
     guard state.withLock({ $0.sessionOpen }) else { return }
     askTor()
-    linkFor(whistleDid).wake()
+    resumed(linkFor(whistleDid)).wake()
+  }
+
+  /// On screen, and the return has not reached `link` yet: what asks for it now is not lost.
+  private func resumed(_ link: WhistleLink) -> WhistleLink {
+    if visibility.isVisible() { link.resume() }
+    return link
   }
 
   /// Drops what asks for the link of `whistleDid` to be dialled: what it owes stays queued for a
@@ -365,7 +371,7 @@ public final class WhistleLinks: WhistleWire, WhistleControl, WhistleTransport, 
     if isUp(whistleDid) { return true }
     guard state.withLock({ $0.sessionOpen }) else { return false }
     askTor()
-    let link = linkFor(whistleDid)
+    let link = resumed(linkFor(whistleDid))
     link.wake(forTurn: forTurn)
     return await withTaskGroup(of: Bool.self) { group in
       group.addTask {

@@ -38,7 +38,8 @@ public struct QuietMailbox: Sendable, Equatable {
 /// Lifecycle. The links live with the session: `onSessionOpen()` starts following the app's
 /// visibility and `onSessionClosed()` retires every origin, closes every socket and stops Tor. In
 /// the background the links close once the `delivered` receipts held for them have been written,
-/// and a pin or a wake that comes meanwhile is kept for the foreground.
+/// and a pin is kept for the foreground. A wake that comes meanwhile is not, so that no mailbox
+/// dials with the main account at the return.
 ///
 /// Sends never wait on their caller. A send into a link that is not authenticated packs nothing,
 /// wakes the link and answers `AckResult.notConnected`; the row stays queued and the link, once
@@ -548,7 +549,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     guard reach == nil, !holdsBack(mailboxDid, owed: !forTurn), state.withLock({ $0.sessionOpen })
     else { return }
     askTor()
-    linkFor(mailboxDid).wake(forTurn: forTurn)
+    let link = linkFor(mailboxDid)
+    // On screen, and the return has not reached this link yet: what asks for it now is not lost
+    if visibility.isVisible() { link.resume() }
+    link.wake(forTurn: forTurn)
   }
 
   /// Whether `mailboxDid` may be dialled: it has a row that is not closed, or a close still owed. A

@@ -48,7 +48,8 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   /// How often one turn brings its link up again, when it closed under the passes.
   static let turnRounds = 3
 
-  /// The longest a turn waits for the main account's upload, and how often it looks.
+  /// The least of the time a turn waits for the main account's upload, drawn between this and twice
+  /// it so that no fixed time says when the wait began; and how often it looks.
   static let mainWait: Duration = .seconds(10 * 60)
   static let mainLook: Duration = .seconds(1)
 
@@ -354,16 +355,18 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     return due
   }
 
-  /// Waits while the main account's lane has something to send, at most `mainWait`, and once for
-  /// an upload that does not end; false when the turn was given up meanwhile.
+  /// Waits while the main account's lane has something to send, at most a time drawn over
+  /// `mainWait`, and once for an upload that does not end; false when the turn was given up
+  /// meanwhile.
   private func mainIsDone() async -> Bool {
     guard await mainSending() else {
       state.withLock { $0.mainStuck = false }
       return true
     }
     if state.withLock({ $0.mainStuck }) { return true }
+    let bound = turns.spread(Self.mainWait)
     var waited: Duration = .zero
-    while waited < Self.mainWait {
+    while waited < bound {
       guard (try? await clock.sleep(for: Self.mainLook)) != nil else { return false }
       waited += Self.mainLook
       guard await mainSending() else { return true }

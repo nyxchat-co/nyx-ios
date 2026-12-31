@@ -482,6 +482,86 @@ final class WhistleBlobDeletesTests: Sendable {
     #expect(dialled.withLock { $0 } == [Self.otherThread])
   }
 
+  @Test("should ask one account while another's answer is still out, on each way in")
+  func noAskFollowsAnotherAnswer() async throws {
+    // Given - both links up, and an answer on the first that does not come
+    try await twoAccounts()
+    alreadyUp.withLock { $0 = [Self.thread, Self.otherThread] }
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+
+    // When - a pass over every account
+    let deletes = deletes()
+    deletes.wake()
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    gate.open()
+  }
+
+  @Test("should ask one account's authentication while another's answer is still out")
+  func authenticationsDoNotQueue() async throws {
+    // Given - woken with nothing marked, then both marked
+    let deletes = deletes()
+    deletes.wake()
+    try await passes(deletes, 1)
+    try await twoAccounts()
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+
+    // When
+    connection.yield(Self.thread)
+    #expect(await waitUntil { !self.grants.deleted.isEmpty })
+    connection.yield(Self.otherThread)
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    gate.open()
+  }
+
+  @Test("should ask a link that is up before it waits for another account's turn")
+  func upLinksGoBeforeTurns() async throws {
+    // Given - the first account takes a turn, the second is up
+    try await twoAccounts()
+    alreadyUp.withLock { $0 = [Self.otherThread] }
+    maximum.withLock { $0 = true }
+
+    // When - no gap has passed
+    let deletes = deletes()
+    deletes.wake()
+
+    // Then
+    #expect(await waitUntil { self.otherGrants.deleted == [Self.thirdBlob] })
+    #expect(grants.deleted.isEmpty)
+  }
+
+  @Test("should ask nothing more once the app has left, also on a link that was up")
+  func leavingDropsTheAsks() async throws {
+    // Given - two items of one chat, and the answer of the first still out
+    try await uploaded("a", 0, Self.firstBlob, "a.nyxb")
+    try await uploaded("b", 1, Self.secondBlob, "b.nyxb")
+    try await fetched(0)
+    try await fetched(1)
+    alreadyUp.withLock { $0 = [Self.thread] }
+    let visibility = DeletesVisibility()
+    let gate = TestGate()
+    grants.onDelete { _ in try await gate.wait() }
+    let deletes = deletes(visibility: visibility)
+    deletes.wake()
+    #expect(await waitUntil { !self.grants.deleted.isEmpty })
+
+    // When - away and back before the answer comes
+    visibility.background()
+    try await Task.sleep(for: .milliseconds(100))
+    visibility.foreground()
+    gate.open()
+    try await Task.sleep(for: .milliseconds(100))
+
+    // Then - the pass is given up, and both items are still owed
+    #expect(grants.deleted == [Self.firstBlob])
+    #expect(try await marker("b") == PeerDeleteState.pending.rawValue)
+  }
+
   @Test("should drop a turn that waits when the app leaves, and dial nothing until it is back")
   func leavingDropsTheTurn() async throws {
     // Given - a turn that waits out its gap

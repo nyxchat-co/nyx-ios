@@ -379,8 +379,15 @@ struct WhistleTransfersTests {
     passes.working = Set(Self.mailboxes)
     for chat in Self.mailboxes { driver.kick(conversationId: chat, for: .queued) }
 
-    // When - the first turn has waited as long as it may
-    for _ in 0..<Int(WhistleTransfers.mainWait.components.seconds) {
+    // When - the first turn has waited as long as it may, a time drawn over the least of it
+    let least = Int(WhistleTransfers.mainWait.components.seconds)
+    for _ in 0..<least {
+      #expect(await clock.waitForSleepers(1))
+      clock.advance(by: .seconds(1))
+    }
+    #expect(await clock.waitForSleepers(1))
+    #expect(sends.isEmpty)
+    for _ in 0..<(least / 2) {
       #expect(await clock.waitForSleepers(1))
       clock.advance(by: .seconds(1))
     }

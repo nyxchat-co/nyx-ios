@@ -499,14 +499,21 @@ struct WhistleLinksTests {
 
     #expect(await waitUntil { socket.isEnded })
     #expect(await waitUntil { rig.tor.calls.last == "dormant:true" })
-    // A wake in the background keeps its reason and dials nothing
+    // A wake in the background dials nothing, and is not kept for the return
     rig.links.wake(Self.did)
     rig.clock.advance(by: .seconds(30))
     #expect(rig.sockets.opened.count == 1)
 
     rig.visibility.foreground()
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.count == 1)
 
-    #expect(await waitUntil { rig.sockets.opened.count == 2 })
+    // The link comes back at its own poll
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: .seconds(5))
+        return rig.sockets.opened.count == 2
+      })
     let calls = rig.tor.calls
     let sleeps = try #require(calls.lastIndex(of: "dormant:true"))
     let wakes = try #require(calls.lastIndex(of: "dormant:false"))

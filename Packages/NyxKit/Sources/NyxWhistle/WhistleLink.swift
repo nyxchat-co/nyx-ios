@@ -180,6 +180,9 @@ final class WhistleLink: Sendable {
     /// A dial a turn of the transfers asked for, apart from `demand`, so that giving it up takes
     /// nothing else with it.
     var turnDemand = false
+    /// How often the background has taken the link: what waits on a socket reads it before it
+    /// writes (`oweAgain(since:)`).
+    var parkings = 0
     var pollOnce = false
     var pins = 0
     var holds = 0
@@ -266,17 +269,27 @@ final class WhistleLink: Sendable {
   // MARK: What the owner and the wire ask of the link
 
   /// Something is owed on this account: connect at once and stay until it is done. `forTurn` is a
-  /// turn of the transfers asking: its demand is its own to give up, and is not kept over a time in
-  /// the background, so that no turn left waiting dials at the return.
+  /// turn of the transfers asking: its demand is its own to give up. While the background holds the
+  /// link nothing is kept, so that no account dials with the main one at the return: what is owed
+  /// stays queued, and leaves when the link authenticates for its own reason.
   func wake(forTurn: Bool = false) {
     let ignored = flags.withLock { flags in
-      if flags.draining { return true }
-      if !forTurn {
-        flags.demand = true
-        return false
-      }
-      if flags.suspended { return true }
-      flags.turnDemand = true
+      if flags.draining || flags.suspended { return true }
+      if forTurn { flags.turnDemand = true } else { flags.demand = true }
+      return false
+    }
+    if !ignored { ring() }
+  }
+
+  private var parkings: Int { flags.withLock { $0.parkings } }
+
+  /// What lost its socket, or was not answered, is owed again and the link dials for it, unless the
+  /// background has taken the link since `parking`: what waited then is taken up at the link's own
+  /// time.
+  private func oweAgain(since parking: Int) {
+    let ignored = flags.withLock { flags in
+      if flags.draining || flags.suspended || flags.parkings != parking { return true }
+      flags.demand = true
       return false
     }
     if !ignored { ring() }
@@ -351,11 +364,12 @@ final class WhistleLink: Sendable {
   }
 
   /// The app went to the background: closes the socket, forgets what asked for it and parks the
-  /// loop until `resume()`, so nothing dials while the app is not on screen. A pin stays and a
-  /// `wake()` that comes meanwhile is kept, and both dial once `resume()` runs.
+  /// loop until `resume()`, so nothing dials while the app is not on screen. A pin stays and dials
+  /// once `resume()` runs; a `wake()` that comes meanwhile is not kept.
   func suspendForBackground() {
     let session = flags.withLock { flags in
       flags.suspended = true
+      flags.parkings += 1
       flags.pollOnce = false
       flags.demand = false
       flags.turnDemand = false
@@ -372,8 +386,7 @@ final class WhistleLink: Sendable {
     _ = try? await withTimeoutOrNil(Self.writesEnd, clock: clock) { await socket.written() }
   }
 
-  /// The app is on screen again: the loop dials for what it has a reason for, a pin or a kept
-  /// demand.
+  /// The app is on screen again: the loop dials for what it has a reason for, such as a pin.
   func resume() {
     flags.withLock { $0.suspended = false }
     ring()
@@ -402,6 +415,7 @@ final class WhistleLink: Sendable {
     }
     guard let id = packed.ackId else { return .failed(reason: "A frame without an id") }
     guard fits(packed) else { return .failed(reason: "The frame is over the onion limit") }
+    let parking = parkings
     let waiter = ackTracker.register(id)
     live.beginSend()
     var result: AckResult = .notConnected
@@ -413,10 +427,7 @@ final class WhistleLink: Sendable {
       case .acked, .nacked: owed = false
       default: owed = true
       }
-      if owed {
-        flags.withLock { flags in if !flags.draining { flags.demand = true } }
-        ring()
-      }
+      if owed { oweAgain(since: parking) }
     }
     if !(await packed.write { live.write($0) }) {
       ackTracker.unregister(id)
@@ -449,8 +460,8 @@ final class WhistleLink: Sendable {
   /// whose session, from the AUTH ACK, lists every feature in `requires`; it carries `body.session`
   /// and a fresh id, from the whistle DID to the mediator. Nothing is written when the link is not
   /// up; `ControlResult.notSent` says so. A request that lost its socket, or whose socket refused
-  /// the frame, leaves a demand on the link (`wake()`), so the link is dialled again for the item
-  /// that asked.
+  /// the frame, leaves a demand on the link (`oweAgain(since:)`), so the link is dialled again for
+  /// the item that asked, unless the background took the socket.
   ///
   /// - Throws: `CancellationError` only.
   func request(
@@ -485,6 +496,7 @@ final class WhistleLink: Sendable {
       return notSent(.packFailed)
     }
     guard fits(frame) else { return notSent(.frameTooLarge) }
+    let parking = parkings
     guard let waiter = correlator.register(connectionID: connectionId, id: id) else {
       return notSent(.idInUse)
     }
@@ -495,14 +507,14 @@ final class WhistleLink: Sendable {
     }
     guard await frame.write(using: { live.write($0) }) else {
       // The socket is closing: the request is owed again, so the link dials again for it
-      wake()
+      oweAgain(since: parking)
       return notSent(.socketRefused)
     }
     let result =
       try await withTimeoutOrNil(timeout, clock: clock) { try await waiter.value() } ?? .timedOut
     // A request that lost its socket is owed again, as a send is: with no other reason the link
     // would stay down, and the transfer that asked would wait for a pin it does not have
-    if result == .connectionLost { wake() }
+    if result == .connectionLost { oweAgain(since: parking) }
     return ControlReply(result: result, connectionId: connectionId)
   }
 
