@@ -1,5 +1,6 @@
 import FeatureChats
 import NyxDomain
+import NyxFoundation
 import NyxL10n
 import Observation
 
@@ -13,25 +14,34 @@ public final class StandardOfferViewModel {
 
   private var current: StandardOffer?
   private var switching = false
+  /// How long ago the sheet appeared; nil before it did.
+  @ObservationIgnored private var shownFor: (() -> Duration)?
 
   @ObservationIgnored private let observeOffer: @Sendable () -> AsyncStream<StandardOffer?>
   @ObservationIgnored private let keepWaiting: @Sendable () -> Void
   @ObservationIgnored private let switchToStandard: @Sendable () async -> PrivacyLevelResult?
   @ObservationIgnored private let openSettings: @MainActor () -> Void
   @ObservationIgnored private let report: @MainActor (L10nKey) -> Void
+  /// Takes the time now, and answers how long ago that was.
+  @ObservationIgnored private let stopwatch: () -> () -> Duration
 
-  public init(
+  public init<C: Clock>(
     observeOffer: @escaping @Sendable () -> AsyncStream<StandardOffer?>,
     keepWaiting: @escaping @Sendable () -> Void,
     switchToStandard: @escaping @Sendable () async -> PrivacyLevelResult?,
     openSettings: @escaping @MainActor () -> Void,
-    report: @escaping @MainActor (L10nKey) -> Void
-  ) {
+    report: @escaping @MainActor (L10nKey) -> Void,
+    clock: C = ContinuousClock()
+  ) where C.Duration == Duration {
     self.observeOffer = observeOffer
     self.keepWaiting = keepWaiting
     self.switchToStandard = switchToStandard
     self.openSettings = openSettings
     self.report = report
+    stopwatch = {
+      let start = clock.now
+      return { start.duration(to: clock.now) }
+    }
   }
 
   /// Follows the offer for as long as the caller runs: the root view's `.task`.
@@ -39,17 +49,30 @@ public final class StandardOfferViewModel {
     for await offer in observeOffer() { current = offer }
   }
 
-  public func onKeepWaiting() { keepWaiting() }
+  /// The sheet appeared, for the first time or again.
+  public func onShown() { shownFor = stopwatch() }
+
+  /// A tap in the sheet's first moment was meant for what it covered.
+  private var takesTouches: Bool {
+    guard let shownFor else { return false }
+    return shownFor() >= AppConstants.Mediator.standardOfferDeadTime
+  }
+
+  public func onKeepWaiting() {
+    guard takesTouches else { return }
+    keepWaiting()
+  }
 
   /// The settings stand where the sheet was, so it waits like "Keep waiting".
   public func onOpenSettings() {
+    guard takesTouches else { return }
     keepWaiting()
     openSettings()
   }
 
   /// The change runs on a task of its own, so leaving the screen does not cut it short.
   public func onSwitchToStandard() {
-    guard !switching else { return }
+    guard takesTouches, !switching else { return }
     switching = true
     let switchToStandard = switchToStandard
     Task {

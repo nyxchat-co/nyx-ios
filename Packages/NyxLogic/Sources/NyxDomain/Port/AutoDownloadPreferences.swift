@@ -15,4 +15,9 @@ public protocol AutoDownloadPreferences: Sendable {
   ///
   /// - Throws: when the store refuses the write; nothing changes then.
   func putString(_ key: String, _ value: String) throws
+
+  /// Stores every value in one write: all of them or none.
+  ///
+  /// - Throws: when the store refuses the write; nothing changes then.
+  func putStrings(_ values: [String: String]) throws
 }

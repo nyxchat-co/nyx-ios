@@ -67,7 +67,8 @@ public struct ChatsScreen: View {
       selection: viewModel.selection.state,
       bottomContentPadding: bottomContentPadding,
       actions: ChatsActions(viewModel: viewModel),
-      onReturnFromStandard: goBack
+      onReturnFromStandard: goBack,
+      onReturnRowDrawn: { standardReturn?.onRowDrawn() }
     )
     .conversationSelectionDialogs(viewModel.selection)
     .onAppear {
@@ -295,6 +296,7 @@ struct ChatsStateView: View {
   let actions: ChatsActions
   /// The tap on the way back from Standard, or nil while there is no row.
   var onReturnFromStandard: (() -> Void)?
+  var onReturnRowDrawn: () -> Void = {}
 
   /// A chosen filter keeps its row in sight, and so does VoiceOver, where the pull that brings the
   /// row in cannot be found.
@@ -413,7 +415,7 @@ struct ChatsStateView: View {
       HiddenChatsRow(onClick: actions.onHiddenChatsRowClicked)
     }
     if let onReturnFromStandard, !selection.isSelecting, !state.isSearchActive {
-      StandardReturnRow(onTap: onReturnFromStandard)
+      StandardReturnRow(onDrawn: onReturnRowDrawn, onTap: onReturnFromStandard)
     }
     if case .conversations = ChatsContentPath(state), let move = state.moveProgress {
       WhistleBanner(message: L10n.string(Self.bannerKey(move), move.moved, move.total))

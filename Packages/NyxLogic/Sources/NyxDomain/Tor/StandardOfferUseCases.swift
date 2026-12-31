@@ -23,12 +23,9 @@ public struct SwitchToStandardUseCase: Sendable {
     guard session.checkSessionUsable() else { return nil }
     let from = routes.privacyLevel
     guard from == .tor else { return nil }
-    let result = await setPrivacyLevel(.standard)
-    if result == .applied {
-      routes.rememberReturnLevel(from)
-      observeStandardReturn.switched()
-    }
-    return result
+    // Before the level moves: the way back is stored with it, and the row must not say it back
+    observeStandardReturn.switched()
+    return await setPrivacyLevel(.standard, leaving: from)
   }
 }
 

@@ -339,11 +339,10 @@ public actor TorController: TorPorts {
     var patience: Int
     var directFailed: Bool
     var unreachable: Bool
-    var interrupted: Bool
 
     init(
       choice: TorBridgeChoice, ladder: [TorBridgeSetting], rung: Int = 0, patience: Int = 1,
-      directFailed: Bool = false, unreachable: Bool = false, interrupted: Bool = false
+      directFailed: Bool = false, unreachable: Bool = false
     ) {
       self.choice = choice
       self.ladder = ladder
@@ -351,7 +350,6 @@ public actor TorController: TorPorts {
       self.patience = patience
       self.directFailed = directFailed
       self.unreachable = unreachable
-      self.interrupted = interrupted
     }
 
     /// The session as it runs, to start it again on the same route.
@@ -359,7 +357,7 @@ public actor TorController: TorPorts {
       self.init(
         choice: session.choice, ladder: session.ladder, rung: session.rung,
         patience: session.watch.patience, directFailed: session.directFailed,
-        unreachable: session.unreachable, interrupted: session.interrupted)
+        unreachable: session.unreachable)
     }
 
     var route: TorBridgeSetting { ladder[rung] }
@@ -400,7 +398,6 @@ public actor TorController: TorPorts {
     var kept = running
     kept.choice = choice
     kept.unreachable = false
-    kept.interrupted = false
     kept.watch.patience = 1
     kept.ladder = [running.route] + ladder(choice, .start).filter { $0 != running.route }
     kept.rung = 0
@@ -613,9 +610,6 @@ public actor TorController: TorPorts {
     if isOnline && !online {
       current.watch.onOnline()
       session = current
-    } else if !isOnline && current.rung > 0 {
-      current.interrupted = true
-      session = current
     }
     online = isOnline
     publishRoute()
@@ -694,10 +688,7 @@ public actor TorController: TorPorts {
         plan.ladder = ladder(blocked.choice, .round)
         plan.rung = 0
         plan.patience = min(2 * blocked.watch.patience, TorRouteWatch.patienceMax)
-        // A round that lost the network after a route had been judged says nothing of them all
-        // together
-        plan.unreachable = blocked.unreachable || !blocked.interrupted
-        plan.interrupted = false
+        plan.unreachable = true
         plan.directFailed = false
       }
       try await relaunch(plan, needsHold: true)
@@ -840,8 +831,6 @@ public actor TorController: TorPorts {
     var watch: TorRouteWatch
     var directFailed: Bool
     var unreachable: Bool
-    /// The phone lost its network after a route of this round had been judged.
-    var interrupted: Bool
     /// The transports the session started, by name.
     let transports: [String]
     let transportsRun: Bool
@@ -862,7 +851,6 @@ public actor TorController: TorPorts {
       watch = TorRouteWatch(route: plan.route, patience: plan.patience)
       directFailed = plan.directFailed
       unreachable = plan.unreachable
-      interrupted = plan.interrupted
       self.transports = transports
       self.transportsRun = transportsRun
     }
@@ -878,7 +866,8 @@ public struct TorRoute: Sendable, Equatable {
   /// The phone has no default network.
   public let offline: Bool
 
-  /// A full round of routes has failed, the network there throughout, and Nyx keeps trying.
+  /// A full round of routes has failed, and Nyx keeps trying. A network that was lost and came
+  /// back starts the round over (`TorNetworkEvent.changed`).
   public let unreachable: Bool
 
   public init(

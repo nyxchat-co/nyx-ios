@@ -23,7 +23,8 @@ struct StandardReturnRowTests {
     selection.selectedIds = selected
     return ChatsStateView(
       state: state, selection: selection, bottomContentPadding: 0, actions: ChatsActions(),
-      onReturnFromStandard: offered ? { [taps] in taps.append("back") } : nil)
+      onReturnFromStandard: offered ? { [taps] in taps.append("back") } : nil,
+      onReturnRowDrawn: { [taps] in taps.append("drawn") })
   }
 
   @Test("the list draws the row while the way back is offered, and a tap takes it")
@@ -34,6 +35,16 @@ struct StandardReturnRowTests {
     try row.find(ViewType.Button.self).tap()
 
     #expect(taps.values == ["back"])
+  }
+
+  @Test("the list says when it drew the row, and only then")
+  func drawn() throws {
+    let row = try list().inspect().find(StandardReturnRow.self)
+    #expect(taps.values == [])
+
+    try row.find(ViewType.Button.self).callOnAppear()
+
+    #expect(taps.values == ["drawn"])
   }
 
   @Test("no row without the offer of a way back, while searching or while selecting")
@@ -50,7 +61,7 @@ struct StandardReturnRowTests {
     let reports = Recorder<L10nKey>()
     let (shown, continuation) = AsyncStream.makeStream(of: Bool.self)
     let model = StandardReturnViewModel(
-      observeShown: { shown },
+      observeShown: { shown }, drawn: {},
       goBack: {
         await MainActor.run { goes.append("back") }
         return .notChanged

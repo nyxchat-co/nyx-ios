@@ -32,12 +32,12 @@ public final class MediatorRouteRepositoryImpl: MediatorRouteRepository {
 
   public func torForAll() -> AsyncStream<Bool> { store.observeTorForAll() }
 
-  public func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool {
+  public func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool {
     let from = store.privacyLevel
     switch (from.torForAll, level.torForAll) {
     case _ where from == level: return true
     case (false, _): return controller.turnOn(level: level)
-    case (_, false): return await controller.turnOff()
+    case (_, false): return await controller.turnOff(leaving: leaving)
     default: return controller.changeTorLevel(level)
     }
   }

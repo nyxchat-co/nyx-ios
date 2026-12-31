@@ -27,10 +27,11 @@ struct StandardReturnTests {
   }
 
   private func switchToStandard(
-    _ routes: FakeMediatorRouteRepository, _ level: SetPrivacyLevelUseCase
+    _ routes: FakeMediatorRouteRepository, _ level: SetPrivacyLevelUseCase,
+    _ observed: ObserveStandardReturnUseCase
   ) -> SwitchToStandardUseCase {
     SwitchToStandardUseCase(
-      routes: routes, setPrivacyLevel: level, session: usable, observeStandardReturn: row(routes))
+      routes: routes, setPrivacyLevel: level, session: usable, observeStandardReturn: observed)
   }
 
   private func goBack() -> ReturnFromStandardUseCase {
@@ -43,13 +44,21 @@ struct StandardReturnTests {
     routes.rememberReturnLevel(.tor)
   }
 
-  @Test("the switch lowers to Standard as Settings does, and remembers the way back")
+  @Test("the switch lowers to Standard with the way back in that change, and does not say it back")
   func switches() async {
-    let result = await switchToStandard(routes, setLevel(routes))()
+    let observed = row(routes)
+    let probe = RowProbe(observed)
+    #expect(await waitUntil { observed.seen.level == .tor })
+
+    let result = await switchToStandard(routes, setLevel(routes), observed)()
 
     #expect(result == .applied)
     #expect(routes.calls == [.standard])
+    #expect(routes.leavings == [.tor])
     #expect(routes.storedReturnLevel == .tor)
+    #expect(await waitUntil { observed.seen.level == .standard })
+    #expect(!observed.seen.row.shown)
+    #expect(!probe.latest)
   }
 
   @Test("the switch changes nothing after a lock, at Maximum, on a linked device or when unwritten")
@@ -120,34 +129,46 @@ struct StandardReturnTests {
     var passedMs: Int64 = 0
     var networkChanged = false
     var switched = false
+    /// The chat list draws what it was given.
+    var drawn = false
   }
 
-  @Test("the row shows at a cold start, after a network change and once a day")
+  @Test("the row shows at a cold start, after a network change and a day after it was drawn")
   func schedule() {
     let day = Self.dayMs
     let steps = [
-      RowStep(testDescription: "a cold start", eligible: true, shown: true),
+      RowStep(testDescription: "a cold start, in a chat", eligible: true, shown: true),
+      RowStep(testDescription: "the background", eligible: false, shown: false),
+      RowStep(
+        testDescription: "back: no list drew it, so it is still due", eligible: true, shown: true,
+        drawn: true),
       RowStep(testDescription: "the background", eligible: false, shown: false),
       RowStep(testDescription: "back a moment later", eligible: true, shown: false),
       RowStep(
         testDescription: "another network while in front", eligible: true, shown: true,
+        networkChanged: true, drawn: true),
+      RowStep(
+        testDescription: "another network while it is up", eligible: true, shown: true,
         networkChanged: true),
       RowStep(testDescription: "the background again", eligible: false, shown: false),
+      RowStep(testDescription: "it was on screen then", eligible: true, shown: false),
+      RowStep(testDescription: "away", eligible: false, shown: false),
       RowStep(
         testDescription: "another network while away", eligible: false, shown: false,
         networkChanged: true),
-      RowStep(testDescription: "back after it", eligible: true, shown: true),
+      RowStep(testDescription: "back after it", eligible: true, shown: true, drawn: true),
       RowStep(testDescription: "away", eligible: false, shown: false),
       RowStep(
         testDescription: "back just under a day later", eligible: true, shown: false,
         passedMs: day - 1),
       RowStep(testDescription: "away", eligible: false, shown: false),
       RowStep(
-        testDescription: "back a day after it last showed", eligible: true, shown: true,
-        passedMs: 1),
+        testDescription: "back a day after it was last drawn", eligible: true, shown: true,
+        passedMs: 1, drawn: true),
       RowStep(testDescription: "a clock set back", eligible: false, shown: false),
       RowStep(
-        testDescription: "still due after it", eligible: true, shown: true, passedMs: -10 * day),
+        testDescription: "still due after it", eligible: true, shown: true, passedMs: -10 * day,
+        drawn: true),
       RowStep(testDescription: "just switched", eligible: true, shown: false, switched: true),
     ]
     var row = ReturnRow()
@@ -159,6 +180,7 @@ struct StandardReturnTests {
       if step.switched { row = row.onSwitched(nowMs: now) }
       row = row.eligibility(step.eligible, nowMs: now)
       #expect(row.shown == step.shown, "\(step.testDescription)")
+      if step.drawn { row = row.onDrawn(nowMs: now) }
     }
   }
 
@@ -184,14 +206,20 @@ struct StandardReturnTests {
   func noRow() async {
     session.value = false
     _ = await routes.setPrivacyLevel(.standard)
-    let probe = RowProbe(row(routes))
+    let observed = row(routes)
+    let probe = RowProbe(observed)
     #expect(await waitUntil { tor.networkReaders == 1 })
     tor.changeNetwork()
+    #expect(
+      await waitUntil {
+        observed.seen.level == .standard && observed.seen.row.networkChanged
+      })
     #expect(routes.returnReads == 0)
 
     session.value = true
     #expect(await waitUntil { routes.returnReads > 0 })
 
+    #expect(!observed.seen.row.shown)
     #expect(!probe.latest)
     #expect(routes.calls == [.standard])
   }

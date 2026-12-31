@@ -155,23 +155,19 @@ extension TorControllerTests {
     #expect(engine.started.count == 1)
   }
 
-  @Test("a round the network dropped out of past the first route is not a failed one")
+  @Test("a round the network dropped out of starts over, and is not counted as failed")
   func interruptedRoundIsNoFailedRound() async throws {
     let controller = controller()
     try await stalled(controller, seconds: 41)
     network.set(online: false)
     #expect(await waitUntil { controller.route.offline })
+
     network.set(online: true)
-    #expect(await waitUntil { !controller.route.offline })
 
-    _ = await controller.tick(.seconds(121))
-
-    #expect(controller.route.via == TorBridgeSetting.none, "the next round started")
+    // A new round, from the top
+    #expect(await waitUntil { controller.route.via == TorBridgeSetting.none })
+    #expect(engine.started.count == 3)
     #expect(!controller.route.unreachable)
-    // The round after it runs through with the network there
-    _ = await controller.tick(.seconds(81))
-    _ = await controller.tick(.seconds(241))
-    #expect(controller.route.unreachable)
   }
 
   @Test("a bridge that works is left only by a network change or a cold start, never on a timer")

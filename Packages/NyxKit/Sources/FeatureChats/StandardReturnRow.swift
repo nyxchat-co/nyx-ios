@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The way back from Standard above the chat list: one quiet line, the whole of it the button.
 struct StandardReturnRow: View {
+  var onDrawn: () -> Void = {}
   let onTap: () -> Void
 
   var body: some View {
@@ -13,6 +14,7 @@ struct StandardReturnRow: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(NyxPressStyle())
+    .onAppear(perform: onDrawn)
   }
 }
 

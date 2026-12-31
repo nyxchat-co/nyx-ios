@@ -137,6 +137,7 @@ public final class AppShell {
       report: reportLevel)
     standardReturn = StandardReturnViewModel(
       observeShown: { [unowned container] in container.observeStandardReturn() },
+      drawn: { [unowned container] in container.observeStandardReturn.onDrawn() },
       goBack: { [unowned container] in await container.returnFromStandard() },
       report: reportLevel)
     updateRequired = UpdateRequiredViewModel(

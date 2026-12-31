@@ -7,7 +7,8 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
   private let choice: StateCell<PrivacyLevel>
   private let state = OSAllocatedUnfairLock(
     initialState: (
-      calls: [PrivacyLevel](), lowerFails: false, raiseUnstored: false, raiseFails: false
+      calls: [PrivacyLevel](), leavings: [PrivacyLevel?](), lowerFails: false,
+      raiseUnstored: false, raiseFails: false
     ))
 
   public let isAvailable: Bool
@@ -34,6 +35,9 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
 
   /// What `setPrivacyLevel` was asked, oldest first.
   public var calls: [PrivacyLevel] { state.withLock { $0.calls } }
+
+  /// The level each call of `setPrivacyLevel` said was left through the offer, oldest first.
+  public var leavings: [PrivacyLevel?] { state.withLock { $0.leavings } }
 
   /// Makes a lowering refuse, as an unwritten one does in the real store.
   public func lowerFails(_ fails: Bool) { state.withLock { $0.lowerFails = fails } }
@@ -80,16 +84,18 @@ public final class FakeMediatorRouteRepository: MediatorRouteRepository {
     }
   }
 
-  public func setPrivacyLevel(_ level: PrivacyLevel) async -> Bool {
+  public func setPrivacyLevel(_ level: PrivacyLevel, leaving: PrivacyLevel?) async -> Bool {
     let (lowerFails, raiseUnstored, raiseFails) = state.withLock { state in
       state.calls.append(level)
+      state.leavings.append(leaving)
       return (state.lowerFails, state.raiseUnstored, state.raiseFails)
     }
     let raising = level > choice.value
     if !raising, lowerFails { return false }
     if raising, raiseFails { return false }
-    // As the real store: a level that moves forgets the way back
-    if level != choice.value { left.withLock { $0.level = nil } }
+    // As the real store, in one step before the level is seen to move: the way back that is left,
+    // or none for a level that moves any other way
+    if leaving != nil || level != choice.value { left.withLock { $0.level = leaving } }
     choice.value = level
     return !(raising && raiseUnstored)
   }

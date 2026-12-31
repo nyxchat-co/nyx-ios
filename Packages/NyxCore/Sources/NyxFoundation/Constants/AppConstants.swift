@@ -176,6 +176,10 @@ public enum AppConstants {
 
     /// How long after the chat list last showed the way back from Standard it shows it again.
     public static let standardReturnAgain: Duration = .seconds(24 * 60 * 60)
+
+    /// How long the offer of Standard takes no touch after it appears: it comes unasked, over
+    /// hands that are busy with something else.
+    public static let standardOfferDeadTime: Duration = .seconds(1)
   }
 
   /// Where the app is updated from, for the screens that offer an update.

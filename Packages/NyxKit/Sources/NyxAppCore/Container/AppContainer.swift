@@ -388,19 +388,24 @@ public final class AppContainer: Sendable {
 
   /// The offer of Standard after a long wait for Tor, one state for the whole app.
   public var observeStandardOffer: ObserveStandardOfferUseCase {
-    single {
-      let authentication = authenticationStateManager
-      return ObserveStandardOfferUseCase(
-        routes: mediatorRouteRepository, connection: webSocketRepository, tor: torRepository,
-        observeSessionOpen: { authentication.observeIsUnlocked() },
-        visibility: platform.visibility, network: networkConnectivityRepository,
-        // Asked only as an offer is made, so past the PIN
-        isMainDevice: { [unowned self] in
-          (try? await session().deviceDirectory.isMain()) ?? false
-        },
-        // As the strip's: it does not run while the phone sleeps
-        clock: SuspendingClock())
-    }
+    // As the strip's, the clock does not run while the phone sleeps
+    single { makeStandardOffer(connection: webSocketRepository, clock: SuspendingClock()) }
+  }
+
+  /// `observeStandardOffer` over a socket and a clock, which a test gives it.
+  func makeStandardOffer(
+    connection: any WebSocketRepository, clock: any Clock<Duration>
+  ) -> ObserveStandardOfferUseCase {
+    let authentication = authenticationStateManager
+    return ObserveStandardOfferUseCase(
+      routes: mediatorRouteRepository, connection: connection, tor: torRepository,
+      observeSession: { authentication.observeSession() },
+      visibility: platform.visibility, network: networkConnectivityRepository,
+      // Asked only as an offer is made, so past the PIN
+      isMainDevice: { [unowned self] in
+        (try? await session().deviceDirectory.isMain()) ?? false
+      },
+      clock: clock)
   }
 
   /// Whether the chat list shows the way back from Standard.

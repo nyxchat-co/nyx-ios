@@ -10,6 +10,7 @@ struct StandardOfferSheet: View {
   @Environment(\.nyxTheme) private var theme
 
   let offer: StandardOffer
+  var onShown: () -> Void = {}
   let onKeepWaiting: () -> Void
   let onSwitch: () -> Void
   let onOpenSettings: () -> Void
@@ -42,6 +43,7 @@ struct StandardOfferSheet: View {
     }
     // The sheet comes unasked: a keyboard left up would cover it and type into what is behind it
     .onAppear {
+      onShown()
       UIApplication.shared.sendAction(
         #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }

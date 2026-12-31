@@ -10,6 +10,7 @@ private final class Preferences: AutoDownloadPreferences, @unchecked Sendable {
 
   func getString(_ key: String) -> String? { value }
   func putString(_ key: String, _ value: String) { self.value = value }
+  func putStrings(_ values: [String: String]) { value = values.values.first ?? value }
 }
 
 /// The lifetime new chats start with, and what a chat that has just come to life is given.

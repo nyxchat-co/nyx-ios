@@ -5,7 +5,7 @@ import os
 /// of Tor's routes that all failed; `clockFault` is the mediator's frames failing the time check,
 /// and `tor` may say the same of Tor.
 struct OfferReading: Sendable, Equatable {
-  var sessionOpen = false
+  var session = SessionLock.locked
   var level = PrivacyLevel.standard
   var connected = false
   var dialling = false
@@ -19,7 +19,7 @@ struct OfferReading: Sendable, Equatable {
 /// How long the main socket has been waited for over Tor since it last authenticated: nyx-android's
 /// `OfferWait`. Unlike the waiting of the connection strip (`MainTorWait`) it is not paid back: an
 /// authenticated socket ends it, and so do a lock and a level without Tor. It stands still in the
-/// background, with no network and while nothing dials.
+/// background, in a parked session, with no network and while nothing dials.
 ///
 /// Once it reaches its limit the offer stays `due` for as long as that wait goes on, whatever the
 /// routes do next, so it does not close under the person's finger. "Keep waiting" holds it back
@@ -36,7 +36,7 @@ struct OfferWait: Sendable {
   var torClockWrong = false
 
   private var counting: Bool {
-    reading.sessionOpen && reading.level.torForAll && reading.dialling && !reading.connected
+    reading.session == .open && reading.level.torForAll && reading.dialling && !reading.connected
       && reading.online && reading.foreground
   }
 
@@ -51,7 +51,7 @@ struct OfferWait: Sendable {
   }
 
   func after(_ next: OfferReading, at now: Duration) -> OfferWait {
-    let over = !next.sessionOpen || !next.level.torForAll || next.connected
+    let over = next.session == .locked || !next.level.torForAll || next.connected
     let total: Duration = over ? .zero : (counting ? waited + (now - at) : waited)
     var stepped = OfferWait(reading: next, at: now, waited: total)
     stepped.due =
@@ -90,7 +90,7 @@ public final class ObserveStandardOfferUseCase: Sendable {
   private let routes: any MediatorRouteRepository
   private let connection: any WebSocketRepository
   private let tor: any TorRepository
-  private let observeSessionOpen: @Sendable () -> AsyncStream<Bool>
+  private let observeSession: @Sendable () -> AsyncStream<SessionLock>
   private let visibility: any AppVisibility
   private let network: any NetworkConnectivityRepository
   private let isMainDevice: @Sendable () async -> Bool
@@ -100,12 +100,12 @@ public final class ObserveStandardOfferUseCase: Sendable {
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let offeredAt = StateCell<PrivacyLevel?>(nil)
 
-  /// `observeSessionOpen` yields whether a session is open and not locked. `isMainDevice` is asked
-  /// as an offer is made, past the PIN; a device whose place in the account cannot be read is not
-  /// the main one.
+  /// `observeSession` yields `AuthenticationStateManager.observeSession()`. `isMainDevice` is
+  /// asked as an offer is made, past the PIN; a device whose place in the account cannot be read is
+  /// not the main one.
   public init(
     routes: any MediatorRouteRepository, connection: any WebSocketRepository,
-    tor: any TorRepository, observeSessionOpen: @escaping @Sendable () -> AsyncStream<Bool>,
+    tor: any TorRepository, observeSession: @escaping @Sendable () -> AsyncStream<SessionLock>,
     visibility: any AppVisibility, network: any NetworkConnectivityRepository,
     isMainDevice: @escaping @Sendable () async -> Bool,
     clock: any Clock<Duration> = ContinuousClock()
@@ -113,7 +113,7 @@ public final class ObserveStandardOfferUseCase: Sendable {
     self.routes = routes
     self.connection = connection
     self.tor = tor
-    self.observeSessionOpen = observeSessionOpen
+    self.observeSession = observeSession
     self.visibility = visibility
     self.network = network
     self.isMainDevice = isMainDevice
@@ -147,6 +147,9 @@ public final class ObserveStandardOfferUseCase: Sendable {
     }
   }
 
+  /// The wait as it stands.
+  var wait: OfferWait { state.withLock { $0.wait } }
+
   /// The person chose to wait: nothing is offered again until the socket has authenticated once.
   public func keepWaiting() {
     state.withLock { current in
@@ -168,7 +171,7 @@ public final class ObserveStandardOfferUseCase: Sendable {
     follow(starts) { [visibility] reading, _ in reading.foreground = visibility.isVisible() }
     follow(stops) { [visibility] reading, _ in reading.foreground = visibility.isVisible() }
     follow(network.observeNetworkStatus()) { $0.online = $1 != .noConnection }
-    follow(observeSessionOpen()) { $0.sessionOpen = $1 }
+    follow(observeSession()) { $0.session = $1 }
     follow(routes.observePrivacyLevel()) { $0.level = $1 }
     follow(connection.observeIsConnected()) { $0.connected = $1 }
     follow(connection.observeIsDialling()) { $0.dialling = $1 }

@@ -47,6 +47,13 @@ public struct AppRootView: View {
     return warning == nil ? .nothing : .app
   }
 
+  /// The offer of Standard as the root draws it.
+  static func offerOnScreen(
+    _ offer: StandardOffer?, isPastOnboarding: Bool, isAuthenticated: Bool, isBlocked: Bool
+  ) -> StandardOffer? {
+    isPastOnboarding && isAuthenticated && !isBlocked ? offer : nil
+  }
+
   /// The content reads the palette from its environment, so the theme is applied above it. The
   /// first frame takes the stored choice, and a change redraws the app in place.
   public var body: some View {
@@ -188,10 +195,10 @@ private struct AppRootContent: View {
   /// The offer of Standard to show: past onboarding and the PIN, so the sheet goes with the lock,
   /// and never over a gate that blocks the app.
   private var standardOffer: StandardOffer? {
-    guard shell.router.isPastOnboarding, shell.isAuthenticated, !shell.superseded.isSuperseded,
-      !shell.updateRequired.showsFullScreen
-    else { return nil }
-    return shell.standardOffer.offer
+    AppRootView.offerOnScreen(
+      shell.standardOffer.offer, isPastOnboarding: shell.router.isPastOnboarding,
+      isAuthenticated: shell.isAuthenticated,
+      isBlocked: shell.superseded.isSuperseded || shell.updateRequired.showsFullScreen)
   }
 
   var body: some View {
@@ -234,7 +241,8 @@ private struct AppRootContent: View {
     .overlay {
       if let offer = standardOffer {
         StandardOfferSheet(
-          offer: offer, onKeepWaiting: shell.standardOffer.onKeepWaiting,
+          offer: offer, onShown: shell.standardOffer.onShown,
+          onKeepWaiting: shell.standardOffer.onKeepWaiting,
           onSwitch: shell.standardOffer.onSwitchToStandard,
           onOpenSettings: shell.standardOffer.onOpenSettings)
       }

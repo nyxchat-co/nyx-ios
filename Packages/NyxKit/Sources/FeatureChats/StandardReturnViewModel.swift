@@ -22,16 +22,19 @@ public final class StandardReturnViewModel {
   public private(set) var isShown = false
 
   @ObservationIgnored private let observeShown: @Sendable () -> AsyncStream<Bool>
+  @ObservationIgnored private let drawn: @MainActor () -> Void
   @ObservationIgnored private let goBack: @Sendable () async -> PrivacyLevelResult?
   @ObservationIgnored private let report: @MainActor (L10nKey) -> Void
   @ObservationIgnored private var going = false
 
   public init(
     observeShown: @escaping @Sendable () -> AsyncStream<Bool>,
+    drawn: @escaping @MainActor () -> Void,
     goBack: @escaping @Sendable () async -> PrivacyLevelResult?,
     report: @escaping @MainActor (L10nKey) -> Void
   ) {
     self.observeShown = observeShown
+    self.drawn = drawn
     self.goBack = goBack
     self.report = report
   }
@@ -40,6 +43,9 @@ public final class StandardReturnViewModel {
   public func observe() async {
     for await shown in observeShown() { isShown = shown }
   }
+
+  /// The list drew the row.
+  public func onRowDrawn() { drawn() }
 
   /// The change runs on a task of its own, so leaving the screen does not cut it short.
   public func onGoBack() {

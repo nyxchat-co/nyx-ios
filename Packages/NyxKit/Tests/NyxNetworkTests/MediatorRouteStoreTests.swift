@@ -306,6 +306,30 @@ struct MediatorRouteStoreTests {
     }
   }
 
+  @Test("the new level and the way back are one write, at the switch and at the way back")
+  func oneWrite() {
+    let preferences = FlakyAutoDownloadPreferences()
+    let store = MediatorRouteStore(preferences: preferences)
+    #expect(store.chooseInitialLevel(.tor))
+    let before = preferences.writes.count
+
+    #expect(store.setLevel(.standard, leaving: .tor, atMs: 1_700_000_000_000))
+
+    let switched = [
+      MediatorRouteStore.keyPrivacyLevel: "standard",
+      MediatorRouteStore.keyReturnLevel: "tor:1700000000000",
+    ]
+    #expect(Array(preferences.writes.dropFirst(before)) == [switched])
+    #expect(MediatorRouteStore(preferences: preferences).returnLevel() == .tor)
+
+    #expect(store.setLevel(.tor))
+
+    let back = [
+      MediatorRouteStore.keyPrivacyLevel: "tor", MediatorRouteStore.keyReturnLevel: "",
+    ]
+    #expect(Array(preferences.writes.dropFirst(before + 1)) == [back])
+  }
+
   @Test("the level left is not read while the level is not Standard, nor after a wipe")
   func returnLevelIsRead() {
     let preferences = FlakyAutoDownloadPreferences()

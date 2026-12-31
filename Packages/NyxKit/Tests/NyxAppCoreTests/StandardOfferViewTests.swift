@@ -11,6 +11,8 @@ import ViewInspector
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct StandardOfferViewTests {
+  private let clock = TestClock()
+
   private struct Row {
     let name: String
     let offer: StandardOffer
@@ -71,12 +73,14 @@ struct StandardOfferViewTests {
         for await _ in release { break }
         return .notSaved
       },
-      openSettings: {}, report: { reports.append($0) })
+      openSettings: {}, report: { reports.append($0) }, clock: clock)
     let observing = Task { await model.observe() }
     defer { observing.cancel() }
     continuation.yield(offer)
     #expect(await waitUntil { model.offer == offer })
 
+    model.onShown()
+    clock.advance(by: .seconds(1))
     model.onSwitchToStandard()
     model.onSwitchToStandard()
     #expect(model.offer == nil)
@@ -93,11 +97,66 @@ struct StandardOfferViewTests {
     let model = StandardOfferViewModel(
       observeOffer: { AsyncStream { _ in } },
       keepWaiting: { [calls] in MainActor.assumeIsolated { calls.append("wait") } },
-      switchToStandard: { nil }, openSettings: { calls.append("settings") }, report: { _ in })
+      switchToStandard: { nil }, openSettings: { calls.append("settings") }, report: { _ in },
+      clock: clock)
+    model.onShown()
+    clock.advance(by: .seconds(1))
 
     model.onKeepWaiting()
     model.onOpenSettings()
 
     #expect(calls.values == ["wait", "wait", "settings"])
+  }
+
+  @Test("for a second after it appears, again and again, the sheet takes no tap")
+  func deadTime() async {
+    let calls = Recorder<String>()
+    let model = StandardOfferViewModel(
+      observeOffer: { AsyncStream { _ in } },
+      keepWaiting: { [calls] in MainActor.assumeIsolated { calls.append("wait") } },
+      switchToStandard: {
+        await MainActor.run { calls.append("switch") }
+        return nil
+      },
+      openSettings: { calls.append("settings") }, report: { _ in }, clock: clock)
+    func tapAll() {
+      model.onKeepWaiting()
+      model.onSwitchToStandard()
+      model.onOpenSettings()
+    }
+
+    // Not on screen yet, then in its first second
+    tapAll()
+    model.onShown()
+    tapAll()
+    clock.advance(by: .milliseconds(999))
+    tapAll()
+    #expect(calls.values == [])
+
+    clock.advance(by: .milliseconds(1))
+    model.onKeepWaiting()
+    #expect(calls.values == ["wait"])
+
+    // It comes back, after the network did: a second of nothing again
+    clock.advance(by: .seconds(60))
+    model.onShown()
+    tapAll()
+    #expect(calls.values == ["wait"])
+    clock.advance(by: .seconds(1))
+    model.onSwitchToStandard()
+    #expect(await waitUntil { calls.values == ["wait", "switch"] })
+  }
+
+  @Test("the sheet says when it appears")
+  func appears() throws {
+    let shown = Recorder<String>()
+    let sheet = StandardOfferSheet(
+      offer: StandardOffer(level: .tor, linked: false), onShown: { shown.append("shown") },
+      onKeepWaiting: {}, onSwitch: {}, onOpenSettings: {})
+
+    // The first view down the tree that has something to do on appearing is the sheet itself
+    _ = try sheet.inspect().find(where: { (try? $0.callOnAppear()) != nil })
+
+    #expect(shown.values == ["shown"])
   }
 }

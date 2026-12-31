@@ -53,15 +53,32 @@ struct OfferWaitTests {
       steps: [
         step(300_000, .tor),
         step(0, nil) {
-          $0.sessionOpen = false
+          $0.session = .locked
           $0.dialling = false
         },
         step(600_000, nil),
         step(299_999, nil) {
-          $0.sessionOpen = true
+          $0.session = .open
           $0.dialling = true
         },
         step(1, .tor),
+      ]),
+    Row(
+      testDescription: "a parked session keeps the wait, and counts nothing",
+      steps: [
+        step(200_000, nil),
+        step(0, nil) {
+          $0.session = .parked
+          $0.dialling = false
+        },
+        step(600_000, nil),
+        step(99_999, nil) {
+          $0.session = .open
+          $0.dialling = true
+        },
+        step(1, .tor),
+        step(0, nil) { $0.session = .parked },
+        step(0, .tor) { $0.session = .open },
       ]),
     Row(
       testDescription: "the background hides it, and counts nothing",
@@ -112,7 +129,7 @@ struct OfferWaitTests {
 
   /// At Medium with a session open, a dial under way, a network, the app in front.
   private static let start = OfferReading(
-    sessionOpen: true, level: .tor, dialling: true, online: true, foreground: true)
+    session: .open, level: .tor, dialling: true, online: true, foreground: true)
 
   @Test("the offer follows the wait for the socket", arguments: rows)
   func follows(_ row: Row) {
@@ -138,7 +155,7 @@ struct ObserveStandardOfferUseCaseTests {
   private let routes = FakeMediatorRouteRepository(level: .tor)
   private let socket = FakeWebSocketRepository(connected: false)
   private let tor = FakeTorRepository()
-  private let session = StateCell(true)
+  private let session = StateCell(SessionLock.open)
   private let visibility = FakeAppVisibility()
   private let network = FakeNetworkConnectivityRepository()
   private let main = StateCell(true)
@@ -147,7 +164,7 @@ struct ObserveStandardOfferUseCaseTests {
     socket.isDialling = true
     let useCase = ObserveStandardOfferUseCase(
       routes: routes, connection: socket, tor: tor,
-      observeSessionOpen: { [session] in session.observe() }, visibility: visibility,
+      observeSession: { [session] in session.observe() }, visibility: visibility,
       network: network, isMainDevice: { [main] in main.value }, clock: clock)
     return OfferProbe(useCase)
   }
@@ -203,11 +220,26 @@ struct ObserveStandardOfferUseCaseTests {
     clock.advance(by: .seconds(300))
     #expect(await waitUntil { probe.latest == medium })
 
-    session.value = false
+    session.value = .locked
     #expect(await waitUntil { probe.latest == nil })
-    session.value = true
+    session.value = .open
 
     #expect(await timerSet(in: .seconds(300)))
+  }
+
+  @Test("a parked session keeps the wait for whoever comes back without a PIN")
+  func park() async {
+    let probe = offer()
+    #expect(await timerSet(in: .seconds(300)))
+    clock.advance(by: .seconds(200))
+
+    session.value = .parked
+    #expect(await waitUntil { probe.useCase.wait.reading.session == .parked })
+    clock.advance(by: .seconds(600))
+    #expect(probe.latest == nil)
+    session.value = .open
+
+    #expect(await timerSet(in: .seconds(100)))
   }
 
   @Test("after Keep waiting nothing is offered, across a lock, until the socket has connected")
@@ -219,9 +251,14 @@ struct ObserveStandardOfferUseCaseTests {
 
     probe.useCase.keepWaiting()
     #expect(await waitUntil { probe.latest == nil })
-    session.value = false
-    session.value = true
-    clock.advance(by: .seconds(600))
+    session.value = .locked
+    #expect(await waitUntil { probe.useCase.wait.reading.session == .locked })
+    session.value = .open
+    // The wait starts over after the lock, and reaches its limit again with nothing to offer
+    #expect(await timerSet(in: .seconds(300)))
+    clock.advance(by: .seconds(300))
+    #expect(await waitUntil { probe.useCase.wait.due })
+    #expect(probe.useCase.wait.offeredAt == nil)
     #expect(probe.latest == nil)
 
     socket.connected = true
