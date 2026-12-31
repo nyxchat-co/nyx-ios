@@ -292,6 +292,17 @@ final class BackupImporter: Sendable {
           try session.execute("RELEASE contact_item")
         }
       }
+      // The main device has joined a group we are filed in: an invite to it that waits here is
+      // answered
+      for item in items where item.kind == ContactRow.group {
+        try session.execute(
+          """
+          UPDATE incoming_group_invites SET status = 'ACCEPTED' \
+          WHERE group_id = ? AND status IN ('PENDING', 'REVIVED') AND EXISTS \
+          (SELECT 1 FROM group_members WHERE group_id = ? AND is_self = 1 AND left_at IS NULL)
+          """,
+          [.text(item.conv), .text(item.conv)])
+      }
       return filed
     }
   }

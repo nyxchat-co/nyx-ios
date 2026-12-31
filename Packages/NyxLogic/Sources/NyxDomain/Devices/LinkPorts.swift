@@ -159,8 +159,9 @@ public protocol RootOps: Sendable {
   /// false when one of the invites did not go.
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool
 
-  /// Accepts the invite of the group `groupId`.
-  func acceptGroup(_ groupId: String) async -> Bool
+  /// Accepts the invite a linked device asked for: the one to `groupId` from `inviterGroupDid`,
+  /// or, from a 1.0 device that names neither, the one of the row `inviteId`.
+  func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool
 
   /// The QR text of a LAN transfer of the history, in link mode, or nil when this device cannot
   /// listen or is serving one already.
@@ -183,7 +184,8 @@ public protocol ContactRowSource: Sendable {
   func contactRow(of conversationId: String) async -> ContactRow?
 
   /// Files each chat of `rows` this device does not hold yet; a chat it holds, or whose rows are
-  /// not the shape of its kind, is left as it is. The ids of the chats it filed.
+  /// not the shape of its kind, is left as it is. The invites that wait here to a group of `rows`
+  /// that we are a member of are answered. The ids of the chats it filed.
   func file(_ rows: [ContactRow]) async -> [String]
 }
 
@@ -215,8 +217,8 @@ public protocol CodeRelay: Sendable {
   /// Asks the main device to take the code written as `words`, and waits for its answer.
   func take(words: String) async -> CodeRelayAnswer
 
-  /// Asks the main device for a new invite code to show: the text its QR code carries.
-  func showCode() async -> String?
+  /// Asks the main device for a new invite code to show.
+  func showCode() async -> CodeRelayShown
 
   /// Asks the main device to take the invite a QR code or link carried, as `text`.
   func scan(text: String) async -> CodeRelayAnswer
@@ -224,8 +226,8 @@ public protocol CodeRelay: Sendable {
   /// Asks the main device to make a group called `name`.
   func createGroup(name: String) async -> CodeRelayAnswer
 
-  /// Asks the main device to accept the invite of the group `id`.
-  func acceptGroup(id: String) async -> CodeRelayAnswer
+  /// Asks the main device to accept `invite`, which it holds in a row of its own.
+  func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer
 
   /// Asks the main device to invite the contact `pairwiseDid` into the group `id`.
   func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer
@@ -233,11 +235,20 @@ public protocol CodeRelay: Sendable {
 
 /// A linked device holds no root key: what it does not override, the main device refuses.
 extension CodeRelay {
-  public func showCode() async -> String? { nil }
+  public func showCode() async -> CodeRelayShown { .failed }
   public func scan(text: String) async -> CodeRelayAnswer { .refused }
   public func createGroup(name: String) async -> CodeRelayAnswer { .refused }
-  public func acceptGroup(id: String) async -> CodeRelayAnswer { .refused }
+  public func acceptGroup(_ invite: IncomingGroupInvite) async -> CodeRelayAnswer { .refused }
   public func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer { .refused }
+}
+
+/// What came of asking the main device for a code to show.
+public enum CodeRelayShown: Sendable, Equatable {
+  /// The text the code's QR carries.
+  case code(String)
+  /// The main device does this only when the person asks it there.
+  case mainOnly
+  case failed
 }
 
 public enum CodeRelayAnswer: Sendable, Equatable {
