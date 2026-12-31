@@ -70,6 +70,9 @@ extension MessageStore {
   /// items go with them by the foreign key. Returns how many it deleted.
   public func deleteClearableMessages(_ conversationId: String, now: Int64) async throws -> Int {
     try await database.write { db in
+      try SyncOutboxPurge.messages(
+        where: "conversation_id = :conversationId AND \(Self.clearableMessage)",
+        ["conversationId": conversationId, "now": now], db)
       try db.execute(
         sql: """
           DELETE FROM messages WHERE conversation_id = :conversationId \
@@ -112,6 +115,8 @@ extension MessageStore {
   /// (`autoDeletableMessage`), at `now`. Returns how many it deleted.
   public func deleteAutoDeletableMessages(before: Int64, now: Int64) async throws -> Int {
     try await database.write { db in
+      try SyncOutboxPurge.messages(
+        where: Self.autoDeletableMessage, ["before": before, "now": now], db)
       try db.execute(
         sql: "DELETE FROM messages WHERE \(Self.autoDeletableMessage)",
         arguments: ["before": before, "now": now])

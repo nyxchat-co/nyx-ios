@@ -284,7 +284,7 @@ final class ChatFixture {
       sendScheduledNowUseCase: SendScheduledNowUseCase(
         sendDue: SendDueScheduledMessagesUseCase(
           session: FakeSessionUsable(), scheduled: { [scheduledMessages] in scheduledMessages },
-          clock: scheduleClock)),
+          clock: scheduleClock, spread: { _ in })),
       cancelScheduledMessageUseCase: CancelScheduledMessageUseCase(scheduled: scheduledMessages),
       whistleTransport: whistleTransport,
       whistleVoiceWarning: whistleVoiceWarning,

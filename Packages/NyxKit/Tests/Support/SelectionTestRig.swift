@@ -1,6 +1,7 @@
 import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
+import os
 
 /// What a list's `ConversationSelection` runs over, for the view models' tests: the fake message
 /// repository its bulk writes reach, the use cases of its deletes, whistle closes and secret code,
@@ -19,6 +20,8 @@ public final class SelectionTestRig {
   public let matchHiddenCode = StubUseCase<String, Bool>(answer: { $0 == SelectionTestRig.code })
   public let pinStepUp: PinStepUp
   public let errorHandler = RecordingErrorHandler()
+  /// The chats of each act on several that the selection told of.
+  public nonisolated let told = OSAllocatedUnfairLock(initialState: [[String]]())
 
   /// The instant the rig's clock reads, in milliseconds since 1970: a mute lasts from here.
   public nonisolated static let now: Int64 = 1_700_000_000_000
@@ -43,6 +46,7 @@ public final class SelectionTestRig {
       isHiddenCodeSet: isHiddenCodeSet,
       setHiddenCode: setHiddenCode,
       matchHiddenCode: matchHiddenCode,
-      stepUp: pinStepUp.prompt(), errorHandler: errorHandler)
+      stepUp: pinStepUp.prompt(), errorHandler: errorHandler,
+      spread: { [told] ids in told.withLock { $0.append(ids) } })
   }
 }

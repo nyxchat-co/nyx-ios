@@ -237,8 +237,10 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     let body = Task {
       // A body stopped before it started runs nothing
       try Task.checkCancellation()
-      return try await self.passes(
-        phases, onPhase, Run(token: token, conversationId: conversationId))
+      // What a transfer sends is the person's own message, whatever started this pass
+      return try await MailboxReach.$current.withValue(nil) {
+        try await self.passes(phases, onPhase, Run(token: token, conversationId: conversationId))
+      }
     }
     let cancelled = running.withLock { running in
       running.runs[token]?.task = body

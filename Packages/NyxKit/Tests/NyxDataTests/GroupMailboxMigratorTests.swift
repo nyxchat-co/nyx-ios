@@ -64,7 +64,8 @@ struct GroupMailboxMigratorTests {
     let answered = answered
     let closed = closed
     return MailboxMigrator(
-      anonymity: FixedAnonymity(isOn: isOn), store: store, conversationStore: storage.conversations,
+      anonymity: FixedAnonymity(isOn: isOn), store: store, times: .passed(),
+      conversationStore: storage.conversations,
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, peer in answered.withLock { $0.contains(did + peer) } },
       closeDid: { did in

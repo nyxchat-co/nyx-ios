@@ -37,7 +37,7 @@ struct GroupRepositoryImplOwnLeaveTests {
   static let daveGroupDID = "did:key:zDaveGroupDid000000000"
   static let erinGroupDID = "did:key:zErinGroupDid000000000"
 
-  let harness: GroupHarness
+  var harness: GroupHarness
 
   init() async throws {
     harness = try GroupHarness()
@@ -176,16 +176,39 @@ struct GroupRepositoryImplOwnLeaveTests {
     }
 
     queue(at: joinedAt - 1)
-    await harness.repository.finishLeaves()
+    await harness.repository.finishLeaves(from: nil)
     #expect(sync.calls.isEmpty)
 
     queue(at: joinedAt)
-    await harness.repository.finishLeaves()
+    await harness.repository.finishLeaves(from: nil)
     #expect(
       sync.calls.prefix(2) == [
         "leaving \(Self.groupID) erase=true -", "left \(Self.groupID) erase=true -",
       ])
     #expect(try await harness.conversations.getConversationById(Self.groupID)?.status == "CLOSED")
+  }
+
+  private struct EveryMailbox: IsolatedMailboxes {
+    func isIsolated(_ ourDid: String) async -> Bool { true }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+  }
+
+  @Test("a cut-off leave from a mailbox of its own is finished when that mailbox is up")
+  mutating func finishesAMailboxLeaveAtItsLink() async throws {
+    harness = try GroupHarness(isolated: EveryMailbox())
+    try await givenGroup()
+    let joinedAt = try #require(
+      try await harness.members.getSelfMember(groupId: Self.groupID)?.addedAt)
+    let sync = RecordingSync()
+    harness.repository.setSyncRecorder(sync)
+    sync.leaves.withLock { $0 = [QueuedLeave(groupId: Self.groupID, erase: false, at: joinedAt)] }
+
+    await harness.repository.finishLeaves(from: nil)
+    await harness.repository.finishLeaves(from: "did:key:zAnotherMailbox0000000")
+    #expect(sync.calls.isEmpty)
+
+    await harness.repository.finishLeaves(from: Self.ourGroupDID)
+    #expect(sync.calls.first == "leaving \(Self.groupID) erase=false -")
   }
 
   @Test("should not start a second leave of a group that is being left")
@@ -196,7 +219,7 @@ struct GroupRepositoryImplOwnLeaveTests {
     harness.repository.setSyncRecorder(sync)
     sync.leaves.withLock { $0 = [QueuedLeave(groupId: Self.groupID, erase: false, at: joinedAt)] }
     let repository = harness.repository
-    sync.whileLeaving.withLock { $0 = { await repository.finishLeaves() } }
+    sync.whileLeaving.withLock { $0 = { await repository.finishLeaves(from: nil) } }
 
     _ = try groupSuccess(await repository.leaveGroup(groupId: Self.groupID))
 

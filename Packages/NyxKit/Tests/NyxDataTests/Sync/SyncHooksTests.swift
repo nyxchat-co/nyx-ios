@@ -38,6 +38,7 @@ final class RecordingSync: SyncRecording {
     add("local-delete \(conversationId) \(wireIds.count)")
   }
 
+  func chatDeleting(conversationId: String) async { add("chat-deleting \(conversationId)") }
   func chatDeleted(conversationId: String) async { add("chat-deleted \(conversationId)") }
 
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
@@ -70,6 +71,8 @@ final class RecordingSync: SyncRecording {
   }
 
   func flushChat(_ conversationId: String) async { add("flush \(conversationId)") }
+
+  func flush(mailbox did: String, authenticatedAt: Int64) async { add("flush mailbox") }
 
   func settingsChanged(name: String?, level: String?) async {
     add("settings \(name ?? "-") \(level ?? "-")")
@@ -137,6 +140,13 @@ struct SyncHooksTests {
     #expect(sync.calls == ["conv \(Self.chat)", "conv \(Self.chat)"])
   }
 
+  @Test("a block sends what the chat owes without waiting for a frame of it")
+  func blockIsSent() async throws {
+    try await harness.repository.setConversationBlocked(conversationId: Self.chat, blocked: true)
+
+    #expect(sync.calls == ["conv \(Self.chat)", "flush \(Self.chat)"])
+  }
+
   @Test("a plain delete of a chat tells the other devices nothing")
   func plainChatDelete() async throws {
     try await harness.repository.deleteConversation(Self.chat, forEveryone: false)
@@ -147,7 +157,7 @@ struct SyncHooksTests {
   func chatDeleteForEveryone() async throws {
     try await harness.repository.deleteConversation(Self.chat, forEveryone: true)
 
-    #expect(sync.calls == ["chat-deleted \(Self.chat)"])
+    #expect(sync.calls == ["chat-deleting \(Self.chat)", "chat-deleted \(Self.chat)"])
   }
 
   @Test("a text that settled as sent is told once, as a message of the chat")

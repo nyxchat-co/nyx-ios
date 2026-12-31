@@ -90,6 +90,7 @@ public final class ConversationSelection {
   @ObservationIgnored private let setHiddenCode: any UseCase<SetHiddenCodeUseCase.Params, Void>
   @ObservationIgnored private let matchHiddenCode: any UseCase<String, Bool>
   @ObservationIgnored private let errorHandler: (any ErrorHandler)?
+  @ObservationIgnored private let spread: @Sendable ([String]) async -> Void
   @ObservationIgnored private let log: NyxLog
 
   /// The selected rows in the order they were selected, which the bulk writes keep.
@@ -120,6 +121,7 @@ public final class ConversationSelection {
     matchHiddenCode: any UseCase<String, Bool>,
     stepUp: PinStepUpPrompt,
     errorHandler: (any ErrorHandler)? = nil,
+    spread: @escaping @Sendable ([String]) async -> Void = { _ in },
     log: NyxLog = NyxLog(.chat)
   ) {
     self.inHiddenList = inHiddenList
@@ -131,6 +133,7 @@ public final class ConversationSelection {
     self.matchHiddenCode = matchHiddenCode
     self.stepUp = stepUp
     self.errorHandler = errorHandler
+    self.spread = spread
     self.log = log
   }
 
@@ -263,6 +266,7 @@ public final class ConversationSelection {
       case .delete:
         state.isErasing = alsoOnOtherSide && targets.contains(where: Self.waitsForOrganisation)
         defer { state.isErasing = false }
+        await spread(targets.map(\.id))
         for target in targets {
           let outcome = await deleteOne(target, alsoOnOtherSide: alsoOnOtherSide)
           // Alone, an unreachable whistle asks the person what to do; among others it counts as a

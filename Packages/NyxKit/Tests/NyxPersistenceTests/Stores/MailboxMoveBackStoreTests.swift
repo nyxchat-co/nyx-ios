@@ -53,6 +53,62 @@ struct MailboxMoveBackStoreTests {
     if answered { try await store.confirmMoveBack(did: Self.box, closeOldAt: 500, confirmedAt: 20) }
   }
 
+  /// A photo of `message` whose upload has a target of the account the chat runs on; `uploaded`
+  /// when it is through.
+  private func photo(_ message: String, in chat: String, uploaded: Bool = false) async throws {
+    try await storage.database.write { db in
+      try db.execute(
+        sql: """
+          INSERT INTO messages (id, wire_id, conversation_id, sender_id, content, timestamp, \
+          status, type, wire_sender_id) VALUES (:id, :id, :chat, 's', '', 100, 'SENDING', \
+          'TEXT', 's')
+          """, arguments: ["id": message, "chat": chat])
+    }
+    var item = AttachmentRecord(
+      id: message, messageId: message, conversationId: chat, messageTimestamp: 100,
+      itemIndex: 0, kind: "IMAGE", mediaType: "image/jpeg", size: 10, paddedSize: 16,
+      blobId: "blob-\(message)", transferState: uploaded ? "UPLOADED" : "UPLOADING")
+    item.uploadUrl = uploaded ? nil : "target"
+    item.uploadedAt = uploaded ? 100 : nil
+    item.transferredBytes = 8
+    try await AttachmentStore(database: storage.database).insertAttachments([item])
+  }
+
+  /// The upload of the item `id`: its blob, target, persisted bytes and state.
+  private func upload(_ id: String) async throws -> [String?] {
+    let item = try #require(
+      try await storage.database.read { db in
+        try AttachmentRecord.fetchOne(
+          db, sql: "SELECT * FROM attachments WHERE id = :id", arguments: ["id": id])
+      })
+    return [item.blobId, item.uploadUrl, String(item.transferredBytes), item.transferState]
+  }
+
+  @Test(
+    "an unfinished upload is begun again once the chat runs on another account",
+    arguments: [true, false])
+  func unfinishedUploadsAreForgotten(isBack: Bool) async throws {
+    let chat = isBack ? "chat-1" : "chat-2"
+    let fresh = "did:peer:2.EzFresh"
+    if !isBack {
+      // The other chat moves onto a mailbox: it speaks from its old DID until the answer
+      try await storage.conversations.insertConversation(self.chat(chat, ours: fresh))
+      try await store.insert(MailboxRecord(did: fresh, wakeKey: Data(repeating: 3, count: 32)))
+      try await store.bindRotation(did: fresh, conversation: chat, oldDid: Self.main)
+    }
+    try await photo("half", in: chat)
+    try await photo("done", in: chat, uploaded: true)
+
+    if isBack {
+      try await moveBack(answered: true)
+    } else {
+      try await store.confirmRotation(did: fresh, closeOldAt: 500, confirmedAt: 200)
+    }
+
+    #expect(try await upload("half") == [nil, nil, "0", "ENCRYPTED"])
+    #expect(try await upload("done") == ["blob-done", nil, "8", "UPLOADED"])
+  }
+
   @Test(
     "a mailbox the chat moved back from serves nothing, and is still woken and dialled until it is closed"
   )

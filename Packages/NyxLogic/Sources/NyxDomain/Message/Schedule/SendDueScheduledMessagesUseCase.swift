@@ -11,6 +11,9 @@ import os
 /// a session that is not open touches neither SQLCipher nor Navia, sends nothing and leaves every
 /// row as it is for the next unlock.
 ///
+/// **Several chats.** Rows of more than one chat are told to `spread` before any is sent, which at
+/// Maximum keeps their mailboxes from being written together.
+///
 /// **Order.** The due rows go one at a time in the order of their times, and each is stamped one
 /// millisecond after the one before, so the chat reads in the order they were scheduled to leave.
 /// The chat timer is read by the send, so the lifetime a message carries is the chat's setting at
@@ -22,6 +25,7 @@ public final class SendDueScheduledMessagesUseCase: Sendable {
   private let session: any SessionUsableCheck
   private let scheduled: @Sendable () throws -> any ScheduledMessageRepository
   private let clock: any NyxClock
+  private let spread: @Sendable ([String]) async -> Void
 
   private let lock = AsyncLock()
 
@@ -31,11 +35,13 @@ public final class SendDueScheduledMessagesUseCase: Sendable {
   public init(
     session: any SessionUsableCheck,
     scheduled: @escaping @Sendable () throws -> any ScheduledMessageRepository,
-    clock: any NyxClock = SystemClock()
+    clock: any NyxClock = SystemClock(),
+    spread: @escaping @Sendable ([String]) async -> Void
   ) {
     self.session = session
     self.scheduled = scheduled
     self.clock = clock
+    self.spread = spread
   }
 
   /// Runs one pass.
@@ -48,7 +54,12 @@ public final class SendDueScheduledMessagesUseCase: Sendable {
     return try await lock.withLock {
       let repository = try scheduled()
       var claimed = 0
-      for message in try await repository.dueMessages(now: clock.currentTimeMillis) {
+      let due = try await repository.dueMessages(now: clock.currentTimeMillis)
+      let chats = due.map(\.conversationId).reduce(into: [String]()) { chats, id in
+        if !chats.contains(id) { chats.append(id) }
+      }
+      if chats.count > 1 { await spread(chats) }
+      for message in due {
         if !session.checkSessionUsable() { break }
         if try await sent(repository, message.id) { claimed += 1 }
       }

@@ -32,6 +32,9 @@ final class InitializerFixture: Sendable {
   let clock = TestClock()
   let sink = RecordingLogSink()
   let resolved = Timeline()
+  /// What was resolved, but for the ratchet's sessions, which the reader of the mailboxes'
+  /// sessions needs from the connect on.
+  var resolvedAtFrames: [String] { resolved.events.filter { $0 != "ratchetSessions" } }
 
   /// Builds the initializer, without starting it.
   func makeInitializer() -> WebSocketInitializer {

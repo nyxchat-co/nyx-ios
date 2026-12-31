@@ -19,6 +19,9 @@ public struct RequireConnectionUseCase: Sendable {
     self.anonymity = anonymity
   }
 
+  /// Whether Maximum is on, where an act on several chats goes to them a gap apart.
+  public var isMaximum: Bool { anonymity?.isOn == true }
+
   /// The banner's error for an action refused for want of a connection.
   public static var needsConnection: AppError {
     .actionFailed(

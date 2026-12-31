@@ -231,7 +231,9 @@ extension MessageRepositoryImpl {
   /// An attachment message with an item still `PREPARING`, `ENCRYPTED` or `UPLOADING` is the
   /// transfer layer's and is skipped, except one with a `PREPARING` item whose source grant is
   /// gone: it fails with its items (`docs/protocols/attachments.md`, "On the device").
-  public func failStaleSendingMessages(olderThan: Int64) async throws -> Int {
+  public func failStaleSendingMessages(
+    olderThan: Int64, in chats: @escaping @Sendable (String) async throws -> Bool
+  ) async throws -> Int {
     // While the mediator refuses this build nothing could be sent, so a `sending` row is queued,
     // not stranded: it waits for the update, and the sweep that follows it settles the rest
     if webSocketRepository.updateRequired != nil { return 0 }
@@ -243,6 +245,7 @@ extension MessageRepositoryImpl {
       if isInFlight(entity.id) || isHeldOffline(entity.id) { continue }
       // Parked for want of a payment token: it waits for the contact, and the chat says why
       if isParked(entity.conversationId) { continue }
+      if try await !chats(entity.conversationId) { continue }
       // Queued for the accept, or for the whistle's link, with no retry to wait for: it stays
       // SENDING (Tor may take as long as it likes, and the chat says why)
       if try await isLiveWhistle(entity.conversationId) { continue }
@@ -269,6 +272,9 @@ extension MessageRepositoryImpl {
     {
       // A row claimed since the query is newer than the bound, so the statement leaves it
       if isInFlight(messageId) || isHeldOffline(messageId) { continue }
+      guard let row = try await messageStore.getMessageById(messageId),
+        try await chats(row.conversationId)
+      else { continue }
       _ = try await messageStore.failStaleSendingRecipients(
         messageId: messageId, before: olderThan, now: clock.currentTimeMillis)
     }

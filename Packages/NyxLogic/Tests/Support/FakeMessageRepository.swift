@@ -225,6 +225,7 @@ public final class FakeMessageRepository: MessageRepository {
   private struct State: Sendable {
     var calls: [Call] = []
     var stubs = Stubs()
+    var staleChats: (@Sendable (String) async throws -> Bool)?
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -233,6 +234,11 @@ public final class FakeMessageRepository: MessageRepository {
 
   /// Every call so far, in the order it was made.
   public var calls: [Call] { state.withLock { $0.calls } }
+
+  /// Which chats the last `failStaleSendingMessages(olderThan:in:)` was for.
+  public var staleChats: (@Sendable (String) async throws -> Bool)? {
+    state.withLock { $0.staleChats }
+  }
 
   /// Changes the stubs; calls made from then on answer with the new ones.
   public func stub(_ update: (inout Stubs) -> Void) {
@@ -388,9 +394,13 @@ public final class FakeMessageRepository: MessageRepository {
     try await record(.getFailedMessages, \.getFailedMessages)()
   }
 
-  public func failStaleSendingMessages(olderThan: Int64) async throws -> Int {
-    try await record(.failStaleSendingMessages(olderThan: olderThan), \.failStaleSendingMessages)(
-      olderThan)
+  public func failStaleSendingMessages(
+    olderThan: Int64, in chats: @escaping @Sendable (String) async throws -> Bool
+  ) async throws -> Int {
+    state.withLock { $0.staleChats = chats }
+    return try await record(
+      .failStaleSendingMessages(olderThan: olderThan), \.failStaleSendingMessages)(
+        olderThan)
   }
 
   public func heldOfflineMessages() async throws -> [Message] {

@@ -5,6 +5,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 
@@ -23,12 +24,20 @@ struct MailboxSyncTests {
     var roots: [String: String] = [:]
     var peers: [String: String] = [:]
     var unreadable: (any Error)?
+    /// Whether the chat is still there: a pair is found only while it is.
+    var standing: @Sendable (String) async -> Bool = { _ in true }
 
     func perConversation() async -> Bool { true }
 
+    func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+      pairs[conversationId]?.our
+    }
+
     func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
       our: String, peer: String
-    )? { pairs[conversationId] }
+    )? { await standing(conversationId) ? pairs[conversationId] : nil }
 
     func conversation(from: String, to: String) async throws -> String? {
       if let unreadable { throw unreadable }
@@ -94,7 +103,7 @@ struct MailboxSyncTests {
     await outbox.sent(conversationId: "c1", inner: Self.inner)
     await settled { wire.sent.count == 1 }
     await outbox.read(conversationId: "c2", until: 5)
-    await outbox.flush()
+    await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
     await settled { wire.sent.count == 2 }
 
     let frames = wire.sent
@@ -103,7 +112,7 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").isEmpty)
   }
 
-  @Test("a frame to a peer releases the items of its chat only, and the pass at connect all")
+  @Test("a frame to a peer releases the items of its chat only, and a link-up its own")
   func aFrameReleasesItsOwnChat() async throws {
     try await pairWith(main: false)
     try await chat("c1")
@@ -127,6 +136,8 @@ struct MailboxSyncTests {
     #expect(try await store.pending(deviceId: "d1").map(\.conversationId) == ["c2", "c2"])
 
     await outbox.flush()
+    #expect(wire.sent.count == 1, "the pass at connect writes to no chat mailbox")
+    await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
     #expect(wire.sent.map(\.from) == ["did:mb:ours1", "did:mb:ours2"])
     #expect(try await store.pending(deviceId: "d1").isEmpty)
   }
@@ -179,7 +190,7 @@ struct MailboxSyncTests {
   }
 
   @Test(
-    "a leave goes to our other devices before the group's mailbox closes, and one that did not go is dropped with it"
+    "a leave goes to our other devices before the group's mailbox closes, and one that did not go stays queued"
   )
   func leaveGoesFirst() async throws {
     try await pairWith(main: false)
@@ -194,7 +205,219 @@ struct MailboxSyncTests {
     await outbox.leaving(groupId: "c1", erase: false, heard: nil)
     #expect(try await store.pending(deviceId: "d1").count == 1)
     try await outbox.groupLeft(groupId: "c1", erase: false, heard: nil)
+    #expect(try await store.pending(deviceId: "d1").count == 1)
+  }
+
+  @Test("a chat deleted for everyone is told on the mailboxes read while it stood")
+  func chatDeleteReachesTheOtherDevice() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    var routes = Routes(pairs: ["c1": ("did:mb:ours", "did:mb:theirs")])
+    routes.standing = { [db] id in
+      (try? await db.conversations.getConversationById(id)) != nil
+    }
+    let outbox = outbox(routes)
+
+    await outbox.chatDeleting(conversationId: "c1")
+    try await db.conversations.deleteConversationById("c1")
+    await outbox.chatDeleted(conversationId: "c1")
+
+    await settled { wire.sent.count == 1 }
+    #expect(wire.sent.map(\.from) == ["did:mb:ours"])
+  }
+
+  @Test("a chat deletion that did not go is still sent after a restart, without the kept mailboxes")
+  func chatDeleteOutlivesARestart() async throws {
+    try await pairWith(main: false)
+    try await chat("c1")
+    var routes = Routes(pairs: ["c1": ("did:mb:ours", "did:mb:theirs")])
+    routes.standing = { [db] id in
+      (try? await db.conversations.getConversationById(id)) != nil
+    }
+    let outbox = outbox(routes)
+    wire.answer(.held)
+    await outbox.chatDeleting(conversationId: "c1")
+    try await db.conversations.deleteConversationById("c1")
+    await outbox.chatDeleted(conversationId: "c1")
+    await settled { wire.sent.count == 1 }
+    #expect(try await store.pending(deviceId: "d1").count == 1)
+
+    wire.answer(.acked)
+    await self.outbox(routes).flush(mailbox: "did:mb:ours", authenticatedAt: 10_000)
+
+    #expect(wire.sent.map(\.from) == ["did:mb:ours", "did:mb:ours"])
+    #expect(wire.sent.allSatisfy { !$0.envelope.contains("kept_") })
     #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
+  @Test("work caused on a mailbox sends an item of linking on that link pair only, and dials none")
+  func linkingUnderAReach() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let dials = OSAllocatedUnfairLock(initialState: [Bool]())
+    wire.onSend { dials.withLock { $0.append(!NoMailboxDial.active) } }
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:other")) {
+      _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])])
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(wire.sent.isEmpty)
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
+      await outbox.flush(.linking)
+    }
+
+    #expect(wire.sent.count == 1)
+    #expect(dials.withLock { $0 } == [false])
+  }
+
+  @Test("a link-up of a link pair that is a mailbox sends what is of no chat, in the control pass")
+  func linkPairLinkUp() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let repository = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    repository.setSyncRecorder(outbox)
+    _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])], send: .later)
+    #expect(wire.sent.isEmpty)
+
+    _ = try await FlushControlOutboxUseCase(repository: repository)
+      .fromMailbox("did:mb:link", authenticatedAt: 10_000)
+
+    #expect(wire.sent.map(\.from) == ["did:mb:link"])
+  }
+
+  @Test("a frame that arrived on a link pair's mailbox takes what the pair owes, and dials none")
+  func linkPairHeard() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let dials = OSAllocatedUnfairLock(initialState: [Bool]())
+    wire.onSend { dials.withLock { $0.append(!NoMailboxDial.active) } }
+    _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])], send: .later)
+
+    await outbox.linkPairHeard()
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:other")) {
+      await outbox.linkPairHeard()
+    }
+    #expect(wire.sent.isEmpty)
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
+      await outbox.linkPairHeard()
+    }
+
+    #expect(wire.sent.map(\.from) == ["did:mb:link"])
+    #expect(dials.withLock { $0 } == [false])
+  }
+
+  @Test("the DIDs a linked device made wait for the link pair's own link-up")
+  func deviceKeysWaitForTheLinkUp() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let keys = LinkItems.deviceKeys(
+      DeviceKeys(root: "did:peer:r1", did: "did:peer:d1", ik: Data([4]), bundles: []))
+
+    await outbox.queueLinking(keys, send: .atLinkUp)
+    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["device-keys"])
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
+      await outbox.linkPairHeard()
+      await outbox.flush(.linking)
+    }
+    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
+    #expect(wire.sent.isEmpty)
+
+    await outbox.flush(mailbox: "did:mb:link", authenticatedAt: 10_000)
+
+    #expect(wire.sent.map(\.from) == ["did:mb:link"])
+  }
+
+  @Test("work caused by a mailbox writes nothing to a link pair that is no mailbox")
+  func causedWorkStaysOffTheMainPair() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes())
+    _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])], send: .later)
+
+    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:chat")) {
+      await outbox.flush(.linking)
+    }
+    #expect(wire.sent.isEmpty)
+
+    await outbox.flush()
+    #expect(wire.sent.count == 1)
+  }
+
+  /// Notes of every send whether it may dial a mailbox; the wire's hook runs once.
+  private static func recordDials(
+    of wire: ScriptedControlWire, into dials: OSAllocatedUnfairLock<[Bool]>
+  ) {
+    wire.onSend {
+      dials.withLock { $0.append(!NoMailboxDial.active) }
+      recordDials(of: wire, into: dials)
+    }
+  }
+
+  @Test("what a link pair's mailbox owes leaves behind a note to self")
+  func noteTakesTheRest() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Laptop", platform: "ios", main: false, linkOurDid: "did:mb:link",
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox(Routes())
+    let dials = OSAllocatedUnfairLock(initialState: [Bool]())
+    Self.recordDials(of: wire, into: dials)
+    _ = await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])], send: .later)
+    _ = await outbox.queueFor(
+      deviceId: "d1", items: [.read(conv: Conversation.noteToSelfSyncId, until: 5)], send: .later)
+
+    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
+
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+    #expect(wire.sent.map(\.from) == ["did:mb:link", "did:mb:link"])
+    // The note is the person's own message and may bring the link up; the rest goes behind it
+    #expect(dials.withLock { $0 } == [true, false])
+  }
+
+  @Test("a note to self tells of the link pairs it goes to, so they take it a gap apart")
+  func noteSpreadsTheLinkPairs() async throws {
+    for device in ["d1", "d2"] {
+      try await db.deviceStore.putOwnDevice(
+        OwnDeviceRecord(
+          id: device, name: device, platform: "ios", main: false,
+          linkOurDid: "did:mb:\(device)", linkPeerDid: "did:peer:\(device)"))
+    }
+    let told = OSAllocatedUnfairLock(initialState: [[String]]())
+    let outbox = SyncOutbox(
+      store: store, devices: db.deviceStore, conversations: db.conversations,
+      contacts: db.contacts, wire: wire, routes: Routes(), clock: clock,
+      spread: { [wire] pairs in
+        #expect(wire.sent.isEmpty, "told before the first is written")
+        told.withLock { $0.append(pairs) }
+      })
+    for device in ["d1", "d2"] {
+      _ = await outbox.queueFor(
+        deviceId: device, items: [.read(conv: Conversation.noteToSelfSyncId, until: 5)],
+        send: .later)
+    }
+
+    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
+
+    #expect(told.withLock { $0.map { Set($0) } } == [["did:mb:d1", "did:mb:d2"]])
   }
 
   @Test("an item of linking leaves the waiting items of the chats where they are")
@@ -226,6 +449,24 @@ struct MailboxSyncTests {
     #expect(try await outbox.queuedLeaves().isEmpty)
   }
 
+  @Test("a leave made with the link down stays for the chat's mailbox once the group is left")
+  func leaveOutlivesTheGroup() async throws {
+    try await pairWith(main: false)
+    let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
+    wire.answer(.held)
+    await outbox.leaving(groupId: "c1", erase: true, heard: nil)
+    try await outbox.groupLeft(groupId: "c1", erase: true, heard: nil)
+
+    // The group is gone, and nothing but the queued item names its mailboxes
+    wire.answer(.acked)
+    let later = self.outbox(Routes())
+    let before = wire.sent.count
+    await later.flush(mailbox: "did:mb:ours1", authenticatedAt: 10_000)
+
+    #expect(wire.sent.dropFirst(before).map(\.from) == ["did:mb:ours1"])
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+  }
+
   @Test("a leave waits for the pass that is running, which sends it")
   func leaveBesideARunningPass() async throws {
     try await pairWith(main: false)
@@ -240,7 +481,9 @@ struct MailboxSyncTests {
         try? await release.wait()
       }
     }
-    let running = Task { await outbox.flush() }
+    let running = Task {
+      await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
+    }
     try await sending.wait()
 
     let leaving = Task { await outbox.leaving(groupId: "c1", erase: true, heard: nil) }
@@ -412,7 +655,8 @@ struct MailboxSyncTests {
         ownerDeviceId: "d1"))
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -432,7 +676,8 @@ struct MailboxSyncTests {
         thisDevice: true))
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: true), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
     let device = try #require(try await db.deviceStore.ownDevice(id: "d1"))
 
     let pair = try await routes.pair(of: device, conversationId: "c1")
@@ -444,7 +689,8 @@ struct MailboxSyncTests {
   func modeOff() async throws {
     let routes = MailboxSyncRoutes(
       anonymity: FixedAnonymity(isOn: false), store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers))
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      wire: FakeWhistleWire())
 
     #expect(await !routes.perConversation())
     #expect(try await routes.conversation(from: "a", to: "a") == nil)

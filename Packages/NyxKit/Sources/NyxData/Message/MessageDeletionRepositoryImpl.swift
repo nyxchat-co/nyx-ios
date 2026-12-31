@@ -67,9 +67,20 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   private let deleteWhistleBlobs:
     @Sendable (_ conversationId: String, _ blobIds: [String]) async ->
       Void
+  private let accountOf: @Sendable (_ conversationId: String) async -> BlobAccount
+  private let deleteMailboxBlobs:
+    @Sendable (_ mailboxDid: String, _ blobIds: [String]) async -> Void
   private let clearAlerts: @Sendable (Set<NotificationKind>) -> Void
   private let log: NyxLog
   private let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
+
+  /// Whose blobs a chat's are.
+  enum BlobAccount: Sendable, Hashable {
+    case main
+    case mailbox(String)
+    /// The store cannot tell: nothing is asked, so nothing goes on the wrong account.
+    case untold
+  }
 
   /// The repository over the stores and the files. `imageCache`, `exports`, `navia` and `grants`
   /// are built when a removal first needs them, so building the repository reaches neither a key
@@ -89,8 +100,11 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     navia: @escaping @Sendable () -> NaviaManager,
     grants: @escaping @Sendable () -> any BlobGrants,
     whistleLanes: @escaping @Sendable () -> any WhistleBlobLanes,
+    mailboxStore: MailboxStore,
+    mailboxLinkUps: @escaping @Sendable () -> AsyncStream<String>,
     clearer: @escaping @Sendable () -> any IncomingNotificationsClearer
   ) {
+    let mailboxBlobs = MailboxBlobDeletes(lanes: whistleLanes, linkUps: mailboxLinkUps)
     self.init(
       messageStore: messageStore, attachmentStore: attachmentStore,
       conversationStore: conversationStore, groupMemberStore: groupMemberStore,
@@ -107,13 +121,22 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       deleteBlobs: { blobIds in
         for blobId in blobIds { _ = try? await grants().delete(blobId: blobId) }
       },
-      // A whistle thread's blob is the whistle account's: its delete goes on that account's link,
-      // never the main socket
+      // A whistle thread's blob is the whistle account's, and a mailbox chat's the mailbox's: its
+      // delete goes on that account's link, never the main socket
       deleteWhistleBlobs: { conversationId, blobIds in
         guard let lane = try? await whistleLanes().laneOf(conversationId: conversationId)
         else { return }
         for blobId in blobIds { _ = try? await lane.grants.delete(blobId: blobId) }
       },
+      accountOf: { conversationId in
+        do {
+          let did = try await mailboxStore.runningMailbox(conversation: conversationId)
+          return did.map(BlobAccount.mailbox) ?? .main
+        } catch {
+          return .untold
+        }
+      },
+      deleteMailboxBlobs: { did, blobIds in await mailboxBlobs.delete(blobIds, of: did) },
       clearAlerts: { clearer().clearIncoming($0) },
       log: NyxLog(.persistence))
   }
@@ -134,6 +157,11 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     deleteWhistleBlobs:
       @escaping @Sendable (_ conversationId: String, _ blobIds: [String]) async ->
       Void = { _, _ in },
+    accountOf: @escaping @Sendable (_ conversationId: String) async -> BlobAccount = { _ in
+      .main
+    },
+    deleteMailboxBlobs:
+      @escaping @Sendable (_ mailboxDid: String, _ blobIds: [String]) async -> Void = { _, _ in },
     clearAlerts: @escaping @Sendable (Set<NotificationKind>) -> Void = { _ in },
     log: NyxLog
   ) {
@@ -150,6 +178,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     self.removePacked = removePacked
     self.deleteBlobs = deleteBlobs
     self.deleteWhistleBlobs = deleteWhistleBlobs
+    self.accountOf = accountOf
+    self.deleteMailboxBlobs = deleteMailboxBlobs
     self.clearAlerts = clearAlerts
     self.log = log
   }
@@ -163,6 +193,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       var erased = 0
       var tombstoned = 0
       try await transaction { [self] in
+        var rows: [MessageRecord] = []
         for wireId in wireIds {
           let row = try await messageStore.findBySenderAndWireId(
             senderDid: authorDid, wireId: wireId)
@@ -178,6 +209,10 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
           {
             continue
           }
+          rows.append(row)
+        }
+        try await messageStore.purgeQueuedCopies(messageIds: rows.map(\.id))
+        for row in rows {
           if try await erase(row, now: now, gone: gone) { erased += 1 }
         }
       }
@@ -201,8 +236,20 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
   public func leftoversOf(conversationId: String) async throws -> ConversationLeftovers {
     let unread = try await conversationStore.getConversationById(conversationId)?.unreadCount ?? 0
-    let blobIds = try await messageStore.getOwnBlobIds(conversationId: conversationId)
-    return ConversationLeftovers(blobIds: distinct(blobIds), hadUnread: unread > 0)
+    let blobIds = distinct(try await messageStore.getOwnBlobIds(conversationId: conversationId))
+    let hadUnread = unread > 0
+    if await isWhistleThread(conversationId) {
+      return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread, ownLane: true)
+    }
+    switch await accountOf(conversationId) {
+    case .main:
+      return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread)
+    case .mailbox(let did):
+      return ConversationLeftovers(
+        blobIds: blobIds, hadUnread: hadUnread, ownLane: true, mailbox: did)
+    case .untold:
+      return ConversationLeftovers(blobIds: [], hadUnread: hadUnread)
+    }
   }
 
   public func clearLeftovers(
@@ -211,7 +258,11 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     // Nothing of the conversation's rows is left to delete: the notifications and the blobs only
     await Task { [self] in
       let gone = Gone()
-      if await isWhistleThread(conversationId) {
+      // The account the leftovers name, read while the chat stood and by which its blobs were
+      // picked: once it is deleted nothing names it
+      if let did = leftovers.mailbox {
+        gone.mailboxBlobIds[did] = leftovers.blobIds
+      } else if leftovers.ownLane {
         gone.whistleBlobIds[conversationId] = leftovers.blobIds
       } else {
         gone.blobIds += leftovers.blobIds
@@ -261,6 +312,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
       let gone = Gone()
       try await transaction { [self] in
+        try await messageStore.purgeQueuedCopies(messageIds: removable.map(\.id))
         for stale in removable {
           // Gone already: cancelled just now, or removed by another path
           guard let row = try await messageStore.getMessageById(stale.id) else { continue }
@@ -269,7 +321,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
           gone.files += items.flatMap(TransferStore.filesOf)
           gone.packed.append(row.id)
           if MessageControlOps.isUnreadIncoming(row) { gone.releasedUnread = true }
-          try await MessageControlOps.removeRow(messageStore: messageStore, row: row, now: now)
+          try await MessageControlOps.removeRow(
+            messageStore: messageStore, row: row, now: now, purgingCopies: false)
           removed += 1
         }
         _ = try await messageStore.clampUnreadCount(conversationId)
@@ -330,6 +383,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       let gone = Gone()
       var deleted = 0
       try await transaction { [self] in
+        try await messageStore.purgeQueuedCopies(messageIds: rows.map(\.id))
         for row in rows {
           if KotlinText.equals(row.status, MessageStatus.scheduled.rawValue) {
             var settled = cancelledWaiting.contains(CodeUnitKey(row.id))
@@ -401,6 +455,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     var files: [String] = []
     var blobIds: [String] = []
     var whistleBlobIds: [String: [String]] = [:]
+    /// By the mailbox's DID.
+    var mailboxBlobIds: [String: [String]] = [:]
     var packed: [String] = []
     var hadItems = false
     var releasedUnread = false
@@ -408,16 +464,32 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
 
   /// Erases `row` in place inside the caller's transaction and notes what it held in `gone`.
   ///
+  /// The caller has dropped the row's queued copies, with those of the rest of its batch.
+  ///
   /// - Returns: false when the row was erased before, which changes nothing.
   private func erase(_ row: MessageRecord, now: Int64, gone: Gone) async throws -> Bool {
-    if !(try await MessageControlOps.eraseInPlace(messageStore: messageStore, row: row, now: now)) {
+    if !(try await MessageControlOps.eraseInPlace(
+      messageStore: messageStore, row: row, now: now, purgingCopies: false))
+    {
       return false
     }
     if MessageControlOps.isUnreadIncoming(row) { gone.releasedUnread = true }
     let items = try await attachmentStore.getAttachmentsForMessage(row.id)
     if !items.isEmpty { gone.hadItems = true }
     gone.files += items.flatMap(TransferStore.filesOf)
-    if isOurs(row) { gone.blobIds += items.compactMap(\.blobId) }
+    let blobIds =
+      isOurs(row) ? try await attachmentStore.getDeletableBlobIds(messageId: row.id) : []
+    if !blobIds.isEmpty {
+      if await isWhistleThread(row.conversationId) {
+        gone.whistleBlobIds[row.conversationId, default: []] += blobIds
+      } else {
+        switch await accountOf(row.conversationId) {
+        case .main: gone.blobIds += blobIds
+        case .mailbox(let did): gone.mailboxBlobIds[did, default: []] += blobIds
+        case .untold: break
+        }
+      }
+    }
     _ = try await attachmentStore.deletePreviewsForMessage(row.id)
     _ = try await attachmentStore.deleteForMessage(row.id)
     return true
@@ -452,13 +524,17 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   /// Asks the mediator to drop the blobs `gone` names, the main account's and each whistle thread's
   /// on its own lane, bounded: a blob left behind expires with the mediator's retention.
   private func deleteBlobsOf(_ gone: Gone) async {
-    if gone.blobIds.isEmpty && gone.whistleBlobIds.isEmpty { return }
+    if gone.blobIds.isEmpty && gone.whistleBlobIds.isEmpty && gone.mailboxBlobIds.isEmpty {
+      return
+    }
     let blobIds = gone.blobIds
     let whistleBlobIds = gone.whistleBlobIds
+    let mailboxBlobIds = gone.mailboxBlobIds
     _ = try? await withTimeoutOrNil(Self.blobDeleteTimeout, clock: ContinuousClock()) {
-      [deleteBlobs, deleteWhistleBlobs] in
+      [deleteBlobs, deleteWhistleBlobs, deleteMailboxBlobs] in
       if !blobIds.isEmpty { await deleteBlobs(blobIds) }
       for (conversationId, ids) in whistleBlobIds { await deleteWhistleBlobs(conversationId, ids) }
+      for (did, ids) in mailboxBlobIds { await deleteMailboxBlobs(did, ids) }
     }
   }
 

@@ -210,7 +210,7 @@ struct LinkDevicesTests {
     #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
     #expect(!transport.retired.contains("did:peer:new"))
 
-    let owed = OwedUnlinks(store: store, transport: transport)
+    let owed = OwedUnlinks(store: store, transport: transport, isolated: NoIsolatedMailboxes())
     transport.sendResult = .unconfirmed
     await owed.run()
     #expect(try await store.owedUnlinks().count == 1)
@@ -228,14 +228,20 @@ struct LinkDevicesTests {
       OwnDeviceRecord(
         id: Self.nonce, name: "", platform: "ios", main: false, linkOurDid: "did:mb:link",
         linkPeerDid: "did:peer:new"))
-    let owed = OwedUnlinks(store: store, transport: transport)
+    try await store.oweUnlink(
+      OwnDeviceRecord(
+        id: "second", name: "", platform: "ios", main: false, linkOurDid: "did:mb:second",
+        linkPeerDid: "did:peer:second"))
+    let owed = OwedUnlinks(store: store, transport: transport, isolated: EveryMailbox())
 
+    // The pass of a main connection writes to no pair that has a mailbox of its own
+    await owed.run()
     await owed.run(onLink: "did:mb:other")
     #expect(transport.sentEnvelopes.isEmpty)
 
     await owed.run(onLink: "did:mb:link")
     #expect(transport.sentEnvelopes.count == 1)
-    #expect(try await store.owedUnlinks().isEmpty)
+    #expect(try await store.owedUnlinks().map(\.id) == ["second"])
   }
 
   @Test("a peer with no spare to hand over gets the list at once, and a removed device's list too")
@@ -579,6 +585,12 @@ private final class FakeRootOps: RootOps {
 
 struct NoRootMover: LinkedRootMover {
   func move(old: String, new: String) async throws {}
+}
+
+/// Every DID is a mailbox of its own.
+private struct EveryMailbox: IsolatedMailboxes {
+  func isIsolated(_ ourDid: String) async -> Bool { true }
+  func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
 }
 
 final class FakeDeviceLinkTransport: DeviceLinkTransport {

@@ -81,6 +81,16 @@ struct MailboxMarkSocketTests {
     #expect(try await repository.socket(ofMarkOn: "did:peer:2.EzStranger") == .unknown)
   }
 
+  @Test("the sweep dials a closed mailbox only while a frame is still queued from it")
+  func sweepDialsAClosedMailboxWithAQueuedFrame() async throws {
+    try await mailboxes.scheduleClose(did: Self.mailbox, at: 1_000)
+    #expect(try await repository.activities().isEmpty)
+
+    try await ChatDeleteOutboxStore(database: db.database).enqueue(
+      ChatDeleteOutboxRecord(ourDid: Self.mailbox, peerDid: Self.mailboxPeer, queuedAt: 0))
+    #expect(try await repository.activities().map(\.did) == [Self.mailbox])
+  }
+
   @Test("a blocked contact's wake key is muted for good, and ownDids names every chat's own DID")
   func blockedMutesTheKeyAndOwnDidsAreListed() async throws {
     var blocked = conversationRecord(

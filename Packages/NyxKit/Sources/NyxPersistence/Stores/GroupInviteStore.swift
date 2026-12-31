@@ -53,16 +53,44 @@ public struct GroupInviteStore: Sendable {
     }
   }
 
-  /// Every pending outgoing invite of a group, newest first.
+  /// Every outgoing invite of a group that waits, for its turn or for its answer, newest first.
   public func getPendingInvitesForGroup(groupId: String) async throws -> [GroupInviteRecord] {
     try await database.read { db in
       try GroupInviteRecord.fetchAll(
         db,
         sql: """
-          SELECT * FROM group_invites WHERE group_id = :groupId AND status = 'PENDING' ORDER BY \
-          created_at DESC
+          SELECT * FROM group_invites WHERE group_id = :groupId AND status IN ('PENDING', 'QUEUED') \
+          ORDER BY created_at DESC
           """,
         arguments: ["groupId": groupId])
+    }
+  }
+
+  /// The outgoing invites that wait for their turn, oldest first.
+  public func getQueuedInvites() async throws -> [GroupInviteRecord] {
+    try await database.read { db in
+      try GroupInviteRecord.fetchAll(
+        db, sql: "SELECT * FROM group_invites WHERE status = 'QUEUED' ORDER BY created_at")
+    }
+  }
+
+  /// The invite with `nonce` is about to leave: it waits for its answer from now.
+  ///
+  /// - Returns: false when it waited for no turn any more, such as one a leave cancelled.
+  public func markSending(nonce: String) async throws -> Bool {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_invites SET status = 'PENDING' WHERE nonce = ? AND status = 'QUEUED'",
+        arguments: [nonce])
+      return db.changesCount > 0
+    }
+  }
+
+  /// Drops the invite with `nonce` if it never left.
+  public func dropQueuedInvite(nonce: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM group_invites WHERE nonce = ? AND status = 'QUEUED'", arguments: [nonce])
     }
   }
 
@@ -174,13 +202,13 @@ public struct GroupInviteStore: Sendable {
     }
   }
 
-  /// Marks every PENDING invite of a group CANCELLED: we left the group they invite into.
+  /// Marks every waiting invite of a group CANCELLED: we left the group they invite into.
   public func cancelPendingInvitesForGroup(groupId: String) async throws {
     try await database.write { db in
       try db.execute(
         sql: """
-          UPDATE group_invites SET status = 'CANCELLED' WHERE group_id = :groupId AND status = \
-          'PENDING'
+          UPDATE group_invites SET status = 'CANCELLED' WHERE group_id = :groupId AND status IN \
+          ('PENDING', 'QUEUED')
           """,
         arguments: ["groupId": groupId])
     }

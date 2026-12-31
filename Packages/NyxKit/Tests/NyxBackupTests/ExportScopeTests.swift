@@ -215,6 +215,29 @@ final class ExportScopeTests {
     #expect(try await texts(rowsKept("incoming_group_invites"), "group_id") == ["g-pending"])
   }
 
+  @Test("an invite that waits for its turn is in no backup and no link snapshot")
+  func leavesOutQueuedInvites() async throws {
+    try await Seed.populate(kit, whistle: false)
+    for (id, status) in [("sent-invite", "PENDING"), ("waiting-invite", "QUEUED")] {
+      try await kit.put(
+        "group_invites",
+        [
+          "id": .text(id), "group_id": "c-group", "invitee_pairwise_did": .text(Seed.bob),
+          "inviter_group_did": .text(Seed.me), "nonce": .text(id), "contact_name": "Bob",
+          "created_at": 1500, "status": .text(status), "accepter_group_did": nil,
+        ])
+    }
+
+    let full = try await scope()
+    for carried in [full, full.link()] {
+      let spec = try #require(carried.tables.first { $0.name == "group_invites" })
+      let rows = try await kit.backupDatabase.readSnapshot { try $0.rows(spec.selectSQL) }
+      let ids = texts(rows.filter { carried.keepRow(spec, $0) }, "id")
+      #expect(ids.contains("sent-invite"))
+      #expect(!ids.contains("waiting-invite"))
+    }
+  }
+
   @Test("should leave out a disappearing message and a view-once one, and what hangs off them")
   func leavesOutTimedAndViewOnceMessages() async throws {
     try await Seed.populate(kit, whistle: false)
@@ -650,7 +673,9 @@ final class ExportScopeTests {
       let expected = try #require(tables.optJSONObject(index))
       let table = carried[index]
       #expect(table.name.utf8.elementsEqual(try expected.getString("name").utf8))
-      #expect(table.condition == expected.optNonEmptyString("where"))
+      // The one condition of nyx-android's that is newer than the fixture
+      let added = table.name == "group_invites" ? " AND status != 'QUEUED'" : ""
+      #expect(table.condition == expected.optNonEmptyString("where").map { $0 + added })
       #expect(table.didColumn == expected.optNonEmptyString("did_column"))
     }
     // Android's `pay_parked` is the one table iOS has not; the two tables iOS keeps for what

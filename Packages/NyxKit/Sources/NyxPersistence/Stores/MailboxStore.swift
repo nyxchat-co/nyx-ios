@@ -90,9 +90,25 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Whether a chat delete, a group leave or removal, or a copy for another device still has to
+  /// leave from `did` and from no other, so `did` is not closed yet.
+  public func owesFrames(from did: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = :did) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = :did) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = :did) \
+          OR EXISTS (SELECT 1 FROM sync_outbox WHERE json_extract(body, '$.kept_our_did') = :did)
+          """,
+        arguments: ["did": did]) ?? false
+    }
+  }
+
   /// The closed mailbox whose `mailbox-close` is due by `now`, the earliest first, when no
-  /// `chat-delete`, `group-leave` or `group-remove` is still queued from its DID: those leave from
-  /// the mailbox, so it stays until they have.
+  /// `chat-delete`, `group-leave`, `group-remove` or copy for another device is still queued from
+  /// its DID: those leave from the mailbox, so it stays until they have.
   public func closeDue(now: Int64) async throws -> MailboxRecord? {
     try await database.read { db in
       try MailboxRecord.fetchOne(
@@ -102,9 +118,82 @@ public struct MailboxStore: Sendable {
           AND NOT EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = m.did) \
           AND NOT EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = m.did) \
           AND NOT EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did) \
+          AND NOT EXISTS (\(Self.copyLeavesFrom)) \
           ORDER BY m.close_at LIMIT 1
           """,
         arguments: ["now": now])
+    }
+  }
+
+  /// Whether a queued copy for another device of ours leaves from the mailbox `m` and from no
+  /// other, its chat being gone: the item keeps the mailbox it was queued on.
+  private static let copyLeavesFrom =
+    "SELECT 1 FROM sync_outbox s WHERE json_extract(s.body, '$.kept_our_did') = m.did"
+
+  /// The mailboxes the sweep dials: every one that is not closed, and a closed one with a
+  /// `chat-delete`, a `group-leave`, a `group-remove` or a copy for another device still queued
+  /// from it, which only its own link sends.
+  public func sweepable() async throws -> [MailboxRecord] {
+    try await database.read { db in
+      try MailboxRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM mailboxes m WHERE m.state != 'closed' OR (m.close_at > 0 AND (\
+          EXISTS (SELECT 1 FROM chat_delete_outbox WHERE our_did = m.did) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox WHERE our_group_did = m.did) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox WHERE our_group_did = m.did) \
+          OR EXISTS (\(Self.copyLeavesFrom))))
+          """)
+    }
+  }
+
+  /// How long what the person did stays queued before its mailbox owes it whatever the mailbox's
+  /// last authentication says: the dial it was queued before may have got no answer.
+  static let owingStuckAfterMs: Int64 = 5 * 60 * 1_000
+
+  /// The DIDs of the mailboxes that hold something the person did which is newer than their last
+  /// authentication, or still queued after `owingStuckAfterMs`: a deleted chat, a leave, a removal,
+  /// an invite or its answer, a control frame of their chat that goes alone, a message not sent
+  /// yet, or a copy for another device that leaves from it alone. A leave that waits for its time is dated by that time. What waits for a link pair does
+  /// not count: a report queued right after a mint must not bring its mailbox up early. Nothing
+  /// dated after `now` counts, since a clock set back would keep it new for good.
+  public func owing(now: Int64) async throws -> [String] {
+    let alone: [ControlOutboxKind] = [.timer, .reaction, .pin, .edit, .confirm, .merge, .delete]
+    let kinds = alone.map { "'\($0.rawValue)'" }.joined(separator: ", ")
+    @Sendable func owed(_ at: String) -> String {
+      "(\(at) > m.last_auth_at OR \(at) <= :stuck) AND \(at) <= :now"
+    }
+    let leave = """
+      MAX(o.queued_at, IFNULL((SELECT not_before FROM group_leave_delay d \
+      WHERE d.group_id = o.group_id AND d.our_group_did = o.our_group_did), 0))
+      """
+    return try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT m.did FROM mailboxes m WHERE \
+          EXISTS (SELECT 1 FROM chat_delete_outbox o \
+            WHERE o.our_did = m.did AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM group_leave_outbox o \
+            WHERE o.our_group_did = m.did AND \(owed(leave))) \
+          OR EXISTS (SELECT 1 FROM group_remove_outbox o \
+            WHERE o.our_group_did = m.did AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM group_invite_answer_outbox o \
+            WHERE o.our_group_did = m.did AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM group_invites o JOIN conversations c ON c.id = m.conversation \
+            WHERE o.status = 'QUEUED' AND c.type = 'DIRECT' \
+            AND instr(replace(c.participants, '\\u003d', '='), \
+              '"' || o.invitee_pairwise_did || '"') > 0 AND \(owed("o.created_at"))) \
+          OR EXISTS (SELECT 1 FROM group_roster_outbox o \
+            WHERE o.group_id = m.conversation AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM message_control_outbox o \
+            WHERE o.conversation_id = m.conversation AND o.kind IN (\(kinds)) \
+            AND \(owed("o.queued_at"))) \
+          OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
+            AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \
+            AND x.deleted_at IS NULL AND \(owed("x.timestamp"))) \
+          OR EXISTS (\(Self.copyLeavesFrom) AND \(owed("s.queued_at")))
+          """, arguments: ["now": now, "stuck": now - Self.owingStuckAfterMs])
     }
   }
 
@@ -188,6 +277,17 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// The DID of the mailbox `conversation` runs on now, or nil (`runsOnMailbox`).
+  public func runningMailbox(conversation: String) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql:
+          "SELECT did FROM mailboxes WHERE conversation = :conversation AND state = :active AND NOT \(Self.leaving)",
+        arguments: ["conversation": conversation, "active": MailboxState.active.rawValue])
+    }
+  }
+
   /// Whether `conversation` runs on a mailbox now: an active one, which the chat's own DID is. A
   /// rotation that waits for the peer's first frame does not count, the chat still speaks from
   /// its old DID, and a mailbox the chat moved back from does not either.
@@ -224,6 +324,36 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Forgets the uploads of our items in the chat of `did` that are not through: their grant and
+  /// target are of the account the chat ran on, so each is begun again on the one it runs on now.
+  private static func forgetUnfinishedUploads(of did: String, _ db: Database) throws {
+    try db.execute(
+      sql: """
+        UPDATE attachments SET blob_id = NULL, upload_url = NULL, transferred_bytes = 0, \
+        transfer_state = CASE WHEN transfer_state = 'UPLOADING' THEN 'ENCRYPTED' \
+        ELSE transfer_state END \
+        WHERE uploaded_at IS NULL AND upload_url IS NOT NULL \
+        AND conversation_id = (SELECT conversation FROM mailboxes WHERE did = :did) \
+        AND message_id IN (SELECT id FROM messages WHERE wire_id = id)
+        """,
+      arguments: ["did": did])
+  }
+
+  /// Marks the uploaded items of the chat of `did` as no account's to delete any more
+  /// (`AttachmentStore.deletableBlob`): the account it goes to did not upload them, and naming one
+  /// would tie it to the one that did. They expire. `before` leaves out the items made since.
+  private static func leaveBlobsToExpire(of did: String, before: Int64 = Int64.max, _ db: Database)
+    throws
+  {
+    try db.execute(
+      sql: """
+        UPDATE attachments SET peer_delete_state = 'DONE' WHERE blob_id IS NOT NULL \
+        AND message_timestamp <= :before \
+        AND conversation_id = (SELECT conversation FROM mailboxes WHERE did = :did)
+        """,
+      arguments: ["before": before, "did": did])
+  }
+
   /// The peer answered on `did`: the chat is on it, and its old DID is closed at `closeOldAt`.
   @discardableResult
   public func confirmRotation(did: String, closeOldAt: Int64, confirmedAt: Int64) async throws
@@ -240,7 +370,13 @@ public struct MailboxStore: Sendable {
           "did": did,
           "pending": MailboxState.pending.rawValue,
         ])
-      return db.changesCount
+      let changed = db.changesCount
+      if changed > 0 {
+        // First: a forgotten item has no blob, so the mark below passes it over
+        try Self.forgetUnfinishedUploads(of: did, db)
+        try Self.leaveBlobsToExpire(of: did, db)
+      }
+      return changed
     }
   }
 
@@ -424,6 +560,14 @@ public struct MailboxStore: Sendable {
   @discardableResult
   public func bindMoveBack(did: String, newDid: String) async throws -> Int {
     try await database.write { db in
+      // When the mailbox took the chat over goes with this write, so what it did not upload is
+      // marked first
+      if let since = try Int64.fetchOne(
+        db, sql: "SELECT confirmed_at FROM mailboxes WHERE did = :did", arguments: ["did": did]),
+        since > 0
+      {
+        try Self.leaveBlobsToExpire(of: did, before: since, db)
+      }
       try db.execute(
         sql: """
           UPDATE mailboxes SET moves_to = :new, rebind_sent_at = 0, confirmed_at = 0, old_close_at = 0 \
@@ -447,7 +591,13 @@ public struct MailboxStore: Sendable {
           WHERE did = :did AND moves_to IS NOT NULL AND confirmed_at = 0
           """,
         arguments: ["close": closeOldAt, "confirmed": confirmedAt, "did": did])
-      return db.changesCount
+      let changed = db.changesCount
+      if changed > 0 {
+        // First: a forgotten item has no blob, so the mark below passes it over
+        try Self.forgetUnfinishedUploads(of: did, db)
+        try Self.leaveBlobsToExpire(of: did, db)
+      }
+      return changed
     }
   }
 

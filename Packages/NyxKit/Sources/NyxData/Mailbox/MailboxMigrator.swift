@@ -5,6 +5,21 @@ import NyxNavia
 import NyxPersistence
 import NyxProtocol
 
+/// Where the times of the next move and of the next minting are kept, across starts.
+public struct MailboxMoveTimes: Sendable {
+  /// The time kept under `key`; 0 when none is.
+  public let due: @Sendable (_ key: String) throws -> Int64
+  public let keep: @Sendable (_ key: String, _ at: Int64) throws -> Void
+
+  public init(
+    due: @escaping @Sendable (String) throws -> Int64,
+    keep: @escaping @Sendable (String, Int64) throws -> Void
+  ) {
+    self.due = due
+    self.keep = keep
+  }
+}
+
 /// Moves the 1:1 chats and the groups of a phone that turned the maximum anonymity mode on onto mailboxes, one
 /// chat at a time (`docs/protocols/mailboxes.md`, "Moving a chat").
 ///
@@ -119,14 +134,18 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Held by a move from its mint to its rebind, and by the receiving half while it decides on a
   /// contact's rebind of a chat.
   private let moving = AsyncLock()
-  private var nextMoveAt: Int64 = 0
-  private var nextMoveBackAt: Int64 = 0
+  private let times: MailboxMoveTimes
+  /// The keys of `times`.
+  private enum Due: String {
+    case move = "rebind_next_move_at"
+    case moveBack = "rebind_next_move_back_at"
+    case mint = "device_next_mint_at"
+  }
   private var movesBackLeft = 0
-  private var nextMintAt: Int64 = 0
   private var task: Task<Void, Never>?
 
   public init(
-    anonymity: any MaximumAnonymityRepository, store: MailboxStore,
+    anonymity: any MaximumAnonymityRepository, store: MailboxStore, times: MailboxMoveTimes,
     conversationStore: ConversationStore, receiveDids: any ReceiveDidFactory,
     naviaRepository: any NaviaRepository, channel: any MailboxChannel,
     hasSession: @escaping @Sendable (String, String) async -> Bool,
@@ -156,6 +175,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     log: NyxLog = NyxLog(.chat)
   ) {
     self.anonymity = anonymity
+    self.times = times
     self.store = store
     self.conversationStore = conversationStore
     self.receiveDids = receiveDids
@@ -204,7 +224,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Sleeps until the next pass is due: the tick, or the next move back while some remain (never
   /// less than 15 seconds), and ends at once when the level changes. False when cancelled.
   private func waitForNext() async -> Bool {
-    let untilMove = Duration.milliseconds(max(nextMoveBackAt - now(), 0))
+    let untilMove = Duration.milliseconds(
+      max(((try? times.due(Due.moveBack.rawValue)) ?? 0) - now(), 0))
     let delay = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
     let level = anonymity.isOn
     let sleeper = sleep
@@ -233,41 +254,78 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     await hastenOldDids()
     await confirmAnswered()
     await closeDue()
-    await resendSilent()
-    await retryUnanswered()
+    let silent = await silentRebinds()
+    let due = silent + (await unansweredMembers()) + owedDevices
     await mintNextDevice()
     // Only the main device moves chats: a linked device speaks as device DIDs, and a `did-rebind` from it would carry the wrong list and key
-    guard await isMain() else { return }
-    if anonymity.isOn {
-      await moveNext()
-    } else {
-      await moveNextBack()
+    let main = await isMain()
+    guard anonymity.isOn else {
+      for again in due { await send(again) }
+      if main { await moveNextBack() }
+      return
+    }
+    // At Maximum each rebind leaves from a mailbox of its own: one mailbox is written per gap, and
+    // the next move comes before a rebind that is sent again
+    if main, await moveNext() { return }
+    await sendOne(of: due)
+  }
+
+  /// Starts the next move when its time has come. False when it started none.
+  private func moveNext() async -> Bool {
+    forget(.moveBack)
+    movesBackLeft = 0
+    guard let chats = try? await remaining(), let chat = chats.first else { return false }
+    let current = now()
+    let gap = Self.gap(chatsLeft: chats.count, unit: unit())
+    // The next one is kept before this one goes, so a time that cannot be kept moves nothing
+    guard isDue(.move, at: current, gap: gap), !(await inCall()), keep(.move, current, gap)
+    else { return false }
+    await move(chat)
+    return true
+  }
+
+  /// Whether the time kept under `due` has come. Where none is kept, or one further ahead than any
+  /// gap reaches, as after a clock set back, one is drawn `gap` from `current`, so a start alone
+  /// moves nothing. False when it cannot be read.
+  private func isDue(_ due: Due, at current: Int64, gap: Duration) -> Bool {
+    guard let at = try? times.due(due.rawValue) else { return false }
+    if at == 0 || at - current > Self.longest(due).wholeMilliseconds {
+      _ = keep(due, current, gap)
+      return false
+    }
+    return current >= at
+  }
+
+  /// Keeps `due` for `gap` from `current`. False when it could not be kept.
+  private func keep(_ due: Due, _ current: Int64, _ gap: Duration) -> Bool {
+    do {
+      try times.keep(due.rawValue, current + min(gap, Self.longest(due)).wholeMilliseconds)
+      return true
+    } catch {
+      log.warning("The time of a next move was not kept: \(errorTypeName(error))")
+      return false
     }
   }
 
-  private func moveNext() async {
-    nextMoveBackAt = 0
-    movesBackLeft = 0
-    let current = now()
-    guard current >= nextMoveAt, let chats = try? await remaining(), let chat = chats.first,
-      !(await inCall())
-    else { return }
-    await move(chat)
-    nextMoveAt = current + Self.gap(chatsLeft: chats.count, unit: unit()).wholeMilliseconds
+  /// Drops the time kept under `due`: what waits next draws a gap of its own.
+  private func forget(_ due: Due) {
+    guard let at = try? times.due(due.rawValue), at != 0 else { return }
+    try? times.keep(due.rawValue, 0)
   }
 
   private func moveNextBack() async {
-    nextMoveAt = 0
+    forget(.move)
     guard let chats = try? await remainingBack(), let chat = chats.first else {
       movesBackLeft = 0
-      nextMoveBackAt = 0
+      forget(.moveBack)
       return
     }
     movesBackLeft = chats.count
     let current = now()
-    guard current >= nextMoveBackAt, !(await inCall()) else { return }
+    let gap = Self.gapBack(chatsLeft: chats.count, unit: unit())
+    guard isDue(.moveBack, at: current, gap: gap), !(await inCall()), keep(.moveBack, current, gap)
+    else { return }
     await moveBack(chat)
-    nextMoveBackAt = current + Self.gapBack(chatsLeft: chats.count, unit: unit()).wholeMilliseconds
   }
 
   /// A level that fell leaves a direct chat that has moved onto a mailbox with its old DID open
@@ -289,16 +347,13 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     guard anonymity.isOn else { return }
     let waiting = await devicesPending()
     guard waiting > 0 else {
-      nextMintAt = 0
+      forget(.mint)
       return
     }
     let current = now()
-    if nextMintAt == 0 {
-      nextMintAt = current + Self.gap(chatsLeft: waiting, unit: unit()).wholeMilliseconds
-    }
-    guard current >= nextMintAt else { return }
+    let gap = Self.gap(chatsLeft: waiting, unit: unit())
+    guard isDue(.mint, at: current, gap: gap), keep(.mint, current, gap) else { return }
     await mintDevice()
-    nextMintAt = 0
   }
 
   /// The wait before the next move with `chatsLeft` chats still to move: exponential, mean
@@ -325,6 +380,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       AppConstants.Mailbox.moveBackGapMin)
   }
 
+  /// No gap is drawn longer than these, four times the longest mean (nyx-android's
+  /// `LONGEST_GAP_MS`): a kept time further ahead was not drawn by this clock.
+  static let longestGap = AppConstants.Mailbox.rotationGapMax * 4
+  static let longestGapBack = AppConstants.Mailbox.moveBackGapMax * 4
+
+  private static func longest(_ due: Due) -> Duration {
+    due == .moveBack ? longestGapBack : longestGap
+  }
+
   /// What becomes of a move whose peer has not answered: a rebind not yet sent is sent in its own
   /// direction and undone in the other; a sent one is sent again after 14 days in its own direction,
   /// and in the other left alone until the mediator no longer holds it, then undone.
@@ -335,7 +399,9 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       return silent >= AppConstants.Mailbox.moveBackAbandonAfter.wholeMilliseconds ? .drop : .wait
     }
     guard sentAt > 0 else { return .send }
-    return silent >= AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds ? .send : .wait
+    // A rebind dated far ahead was sent before the clock was set back
+    return silent >= AppConstants.Mailbox.rotationResendAfter.wholeMilliseconds
+      || -silent > longestGap.wholeMilliseconds ? .send : .wait
   }
 
   private func remaining() async throws -> [Chat] {
@@ -479,9 +545,10 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Sends the rebind to each of `peerDids`, a bundle of its own for each, all on the link of the
   /// row's mailbox, and records it as sent once one full attempt got at least one of them taken: a
   /// member whose rebind was not taken does not stop the ones after them, and does not hold the
-  /// move (they are tried again by `retryUnanswered`). A rebind a member already applied is ignored
+  /// move (they are tried again, `unansweredMembers`). A rebind a member already applied is ignored
   /// when it comes again. A group member's linked devices are told at once when `devicesToo`; a
-  /// chat's are told once the contact answered (`confirmAnswered`), since a move given up after a
+  /// chat's are told once the contact answered (`confirmAnswered`), at Maximum on a resend turn,
+  /// since a move given up after a
   /// crossing would leave a device on a DID that is gone. The new DID of a move back is advertised
   /// on the main socket first, each time, and nothing leaves while that fails; it is funded once a
   /// rebind was taken, and again when the contact answers.
@@ -576,7 +643,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
         await confirmGroup(row, group)
         continue
       }
-      await confirmChat(rowDid: row.did)
+      // Several answers may be waiting, and each telling writes on a mailbox of its own
+      await confirmChat(rowDid: row.did, devicesNow: !anonymity.isOn)
     }
   }
 
@@ -585,7 +653,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// then never opened: it is owed again over the new session. What we sent before moves to the
   /// new DID with the chat, so it stays ours. Runs under the lock of the moves, so a crossed rebind
   /// is never applied halfway through it.
-  private func confirmChat(rowDid: String) async {
+  private func confirmChat(rowDid: String, devicesNow: Bool) async {
     do {
       try await moving.withLock {
         guard let row = try await store.get(did: rowDid), row.rebindSentAt > 0,
@@ -613,7 +681,11 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
         }
         // The move can no longer be given up, so the contact's linked devices follow it now, while
         // the old DID still has its sessions
-        try await rebindLinkedDevices(of: chat.peerDid, move)
+        if devicesNow {
+          try await rebindLinkedDevices(of: chat.peerDid, move)
+        } else {
+          owedDevices.append(.devices(chat.peerDid, move))
+        }
         if move.isBack {
           await fundDid(move.new)
           log.info("A chat moved back to the main account")
@@ -666,10 +738,26 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     }
   }
 
-  /// Sends again, or undoes, each move whose peer has not answered, as `fate(of:)` says.
-  private func resendSilent() async {
+  /// A rebind that is due to be sent again, all of it from one mailbox.
+  private enum Again {
+    /// Nobody answered the move.
+    case silent(Move, conversationId: String)
+    /// Members of a moved group have no session on its new DID.
+    case members([String], rotationDid: String, Move)
+    /// The linked devices of a contact who answered a move.
+    case devices(String, Move)
+  }
+
+  /// The tellings of contacts' devices that wait for their turn. Kept by this process only: a
+  /// device that is not told learns the new DID from its contact's main device.
+  private var owedDevices: [Again] = []
+
+  /// The moves whose peer has not answered and is due the rebind again, as `fate(of:)` says; those
+  /// it says to drop are undone here.
+  private func silentRebinds() async -> [Again] {
     let rows =
       ((try? await store.pendingRotations()) ?? []) + ((try? await store.pendingMovesBack()) ?? [])
+    var due: [Again] = []
     for row in rows {
       guard let move = Move(row), let conversationId = row.conversation else { continue }
       switch Self.fate(
@@ -677,7 +765,39 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       {
       case .wait: continue
       case .drop: await undo(move, conversationId: conversationId)
-      case .send: await resend(move, conversationId: conversationId)
+      case .send: due.append(.silent(move, conversationId: conversationId))
+      }
+    }
+    return due
+  }
+
+  /// Sends one of `due`, picked at random, when a gap has passed since a mailbox was last written
+  /// here.
+  private func sendOne(of due: [Again]) async {
+    guard !due.isEmpty else { return }
+    let current = now()
+    let gap = Self.gap(chatsLeft: due.count, unit: unit())
+    guard isDue(.move, at: current, gap: gap), keep(.move, current, gap) else { return }
+    await send(due[min(due.count - 1, Int(unit() * Double(due.count)))])
+  }
+
+  private func send(_ again: Again) async {
+    switch again {
+    case .devices(let peerDid, let move):
+      owedDevices.removeAll {
+        if case .devices(peerDid, let owed) = $0 { owed.row.did == move.row.did } else { false }
+      }
+      try? await moving.withLock { try await rebindLinkedDevices(of: peerDid, move) }
+    case .silent(let move, let conversationId):
+      await resend(move, conversationId: conversationId)
+    case .members(let members, let rotationDid, let move):
+      let hour: Int64 = 3_600_000
+      for member in members {
+        let key = rotationDid + member
+        let failures = (retries[key]?.failures ?? 0) + 1
+        retries[key] = Retry(
+          failures: failures, nextAt: now() + min(hour << min(failures, 5), 24 * hour))
+        _ = try? await sendRebind(move, peerDids: [member], devicesToo: true, record: false)
       }
     }
   }
@@ -749,16 +869,19 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// backoff that doubles up to a day, and those whose session appeared are owed what we sent them
   /// from the old DID in between, once. A member who is only offline picks up the first rebind from
   /// the mediator and ignores the later ones.
-  private func retryUnanswered() async {
+  private func unansweredMembers() async -> [Again] {
     let rows =
       ((try? await store.confirmedGroupRotations()) ?? [])
       + ((try? await store.confirmedGroupMovesBack()) ?? [])
     let hour: Int64 = 3_600_000
+    var due: [Again] = []
     for rotation in rows {
       guard let move = Move(rotation), let conversationId = rotation.conversation,
         let group = try? await groupConversation(conversationId),
         let members = try? await groupMemberStore.getOtherMemberDids(groupId: group.id)
       else { continue }
+      // The members of one move share its mailbox, so they are sent the rebind together
+      var waiting: [String] = []
       for member in members {
         let key = rotation.did + member
         if await hasSession(move.new, member) {
@@ -777,12 +900,11 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           continue
         }
         guard current >= retries[key]?.nextAt ?? rotation.rebindSentAt + hour else { continue }
-        let failures = (retries[key]?.failures ?? 0) + 1
-        retries[key] = Retry(
-          failures: failures, nextAt: current + min(hour << min(failures, 5), 24 * hour))
-        _ = try? await sendRebind(move, peerDids: [member], devicesToo: true, record: false)
+        waiting.append(member)
       }
+      if !waiting.isEmpty { due.append(.members(waiting, rotationDid: rotation.did, move)) }
     }
+    return due
   }
 
   /// Whether the old DID of a moved group stays open: a member without a session with the new DID
@@ -809,12 +931,18 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// applied the rebind, so they get it again, minutes later so that a frame that reaches the old
   /// DID does not show on the new one at once, once per arrival and not more than once a day.
   public func onArrival(ourDid: String, peerDid: String) async {
+    // The move's own protocol, which spreads what it writes itself: not held to the mailbox the
+    // frame came on
+    await MailboxReach.$current.withValue(nil) { await arrived(ourDid: ourDid, peerDid: peerDid) }
+  }
+
+  private func arrived(ourDid: String, peerDid: String) async {
     if let row = try? await store.get(did: ourDid), row.state == .pending, row.oldDid != nil {
-      await confirmChat(rowDid: ourDid)
+      await confirmChat(rowDid: ourDid, devicesNow: true)
       return
     }
     if let row = try? await store.moveBack(newDid: ourDid), row.confirmedAt == 0 {
-      await confirmChat(rowDid: row.did)
+      await confirmChat(rowDid: row.did, devicesNow: true)
       return
     }
     let confirmed: MailboxRecord?
@@ -931,7 +1059,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// from the old DID, the participants (rebuilt from the member table) and the marks, in one
   /// transaction under the roster lock. A member who has a session on the new DID is owed a resend
   /// of what left from the old one in between; the others are owed it when their session appears
-  /// (`retryUnanswered`). A group we left before it moved lets the mailbox go, once nothing is
+  /// (`unansweredMembers`). A group we left before it moved lets the mailbox go, once nothing is
   /// queued from it.
   private func confirmGroup(_ rotation: MailboxRecord, _ group: Conversation) async {
     guard let move = Move(rotation) else { return }

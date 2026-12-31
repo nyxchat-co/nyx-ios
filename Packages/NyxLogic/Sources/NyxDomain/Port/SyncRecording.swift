@@ -19,6 +19,10 @@ public protocol SyncRecording: Sendable {
   /// The messages with these wire ids were deleted on this device only.
   func localDelete(conversationId: String, wireIds: [String]) async
 
+  /// The direct chat `conversationId` is about to be deleted for everyone: where its items travel on
+  /// the chat's own mailboxes, those are read now, since nothing names them once the chat is gone.
+  func chatDeleting(conversationId: String) async
+
   /// The direct chat `conversationId` was deleted for everyone here: the other devices delete it
   /// too, as the peer's own `chat-delete` would.
   func chatDeleted(conversationId: String) async
@@ -52,8 +56,13 @@ public protocol SyncRecording: Sendable {
   /// The account's name or privacy level (`standard`, `medium`, `maximum`) was changed here.
   func settingsChanged(name: String?, level: String?) async
 
-  /// Sends what is queued. Called at connect, and when a ratchet session is made.
+  /// Sends what is queued, except what goes on an isolated mailbox (`IsolatedMailboxes`). Called
+  /// at connect.
   func flush() async
+
+  /// The link of the mailbox `did` authenticated at `authenticatedAt` (epoch ms): what was queued
+  /// for it by then goes on that link. Nothing at the other levels.
+  func flush(mailbox did: String, authenticatedAt: Int64) async
 }
 
 /// A leave of `groupId` made here `at` (epoch ms) that is queued for the other devices; `erase` is

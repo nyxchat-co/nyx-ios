@@ -510,6 +510,15 @@ public enum AppConstants {
     public static let catchUpGapMin: Duration = .seconds(2)
     public static let catchUpGapMax: Duration = .seconds(30)
 
+    /// The gap between one mailbox and the next, so that two are not written on one beat: `raw`
+    /// milliseconds drawn from an exponential distribution of mean `catchUpGapMean`, held to
+    /// `catchUpGapMin` and `catchUpGapMax`.
+    public static func catchUpGap(raw: Double) -> Duration {
+      let low = Double(catchUpGapMin.components.seconds) * 1_000
+      let high = Double(catchUpGapMax.components.seconds) * 1_000
+      return .milliseconds(Int64(min(high, max(low, raw))))
+    }
+
     /// The sweep: the gap between two mailboxes.
     public static let sweepGapMin: Duration = .seconds(30)
     public static let sweepGapMax: Duration = .seconds(90)

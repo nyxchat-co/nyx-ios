@@ -224,7 +224,9 @@ struct ExportScope: Sendable {
     TableSpec("device_lists", nil),
     TableSpec("devices", nil),
     TableSpec("own_devices", nil),
-    TableSpec("group_invites", notWhistleGroup),
+    // One that waits for its turn stays with the device that queued it: 1.0.2 has no such state,
+    // and another device would send it again
+    TableSpec("group_invites", "\(notWhistleGroup) AND status != 'QUEUED'"),
     TableSpec("incoming_group_invites", notWhistleGroup),
     // `moved_to` of Android's row is the successor `group_member_moves` holds; `not_before` of a
     // leave is the delay `group_leave_delay` holds for its DID: both are written and read in

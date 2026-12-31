@@ -24,12 +24,17 @@ public protocol WhistleBlobLanes: Sendable {
   /// account cannot be named.
   func laneOf(conversationId: String) async throws -> BlobLane?
 
+  /// The control requests of the mailbox `mailboxDid`, named by its DID because its chat may be
+  /// gone by the time one is asked; nil where there are no mailboxes.
+  func grantsOf(mailboxDid: String) -> (any BlobGrants)?
+
   /// Forgets what the lanes kept of the accounts: the app lock and a logout call it
   /// (`TransferManager.stopForLock()`).
   func clear()
 }
 
 extension WhistleBlobLanes {
+  public func grantsOf(mailboxDid: String) -> (any BlobGrants)? { nil }
   public func clear() {}
 }
 

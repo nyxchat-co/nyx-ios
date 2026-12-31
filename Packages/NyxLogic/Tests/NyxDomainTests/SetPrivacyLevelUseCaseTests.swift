@@ -159,6 +159,7 @@ private final class LevelSyncLog: SyncRecording {
   func read(conversationId: String, until: Int64) async {}
   func conversationChanged(_ conversationId: String) async {}
   func localDelete(conversationId: String, wireIds: [String]) async {}
+  func chatDeleting(conversationId: String) async {}
   func chatDeleted(conversationId: String) async {}
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async {}
   func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async {}
@@ -167,4 +168,5 @@ private final class LevelSyncLog: SyncRecording {
   func rosterSent(groupId: String, envelope: String) async {}
   func flushChat(_ conversationId: String) async {}
   func flush() async {}
+  func flush(mailbox did: String, authenticatedAt: Int64) async {}
 }

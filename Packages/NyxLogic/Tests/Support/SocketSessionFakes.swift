@@ -127,7 +127,7 @@ public final class SocketSessionFakes: Sendable {
         resendMessageUseCase: ResendMessageUseCase(messageRepository: messages),
         webSocketRepository: socket,
         transfers: attachmentTransfers,
-        visibility: visibility),
+        visibility: visibility, isolated: NoIsolatedMailboxes()),
       retryPendingGroupFrames: RetryPendingGroupFramesUseCase(
         groupRepository: groups, webSocketRepository: socket),
       flushControlOutbox: FlushControlOutboxUseCase(repository: controlOutbox),

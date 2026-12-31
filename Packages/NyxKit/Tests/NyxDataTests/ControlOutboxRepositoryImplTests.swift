@@ -138,8 +138,48 @@ struct ControlOutboxRepositoryImplTests {
     try await db.chatDeleteOutbox.enqueue(
       ChatDeleteOutboxRecord(ourDid: other, peerDid: "did:peer:2.EzGone", queuedAt: Self.now))
 
-    _ = try await repository.flush(from: Self.ours)
+    _ = try await repository.flush(from: Self.ours, authenticatedAt: Self.now)
 
+    #expect(wire.sent.map(\.from) == [Self.ours])
+    #expect(try await rows.map(\.conversationId) == ["chat-2"])
+  }
+
+  /// Every DID is a mailbox of its own.
+  private struct EveryMailbox: IsolatedMailboxes {
+    let conversations: [String: String]
+
+    func isIsolated(_ ourDid: String) async -> Bool { true }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+      conversations[conversationId]
+    }
+  }
+
+  @Test("a session that arrived sends what waited on its pair, and nothing of another mailbox")
+  func flushesOneSession() async throws {
+    let other = "did:peer:2.EzOtherMailbox"
+    try await db.insert(
+      conversationRecord(
+        id: "chat-2", type: .direct, status: .active,
+        participants: [
+          participant(other, "Me", isCurrentUser: true, role: .owner),
+          participant("did:peer:2.EzBob", "Bob", isCurrentUser: false),
+        ], timestamp: 1_000))
+    let held = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account, chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      isolated: EveryMailbox(conversations: [Self.chat: Self.ours, "chat-2": other]),
+      removePacked: { _ in }, clock: clock, log: logSink.log(.chat))
+    // Queued by another instance: what the person just did in a chat would take it at once
+    for chat in [Self.chat, "chat-2"] {
+      _ = try await repository.setChatTimer(conversationId: chat, secs: 3_600)
+    }
+
+    _ = try await held.flush()
+    #expect(wire.sent.isEmpty)
+
+    _ = try await held.flush(sessionOf: RatchetPair(ourDid: Self.ours, peerDid: Self.peer))
     #expect(wire.sent.map(\.from) == [Self.ours])
     #expect(try await rows.map(\.conversationId) == ["chat-2"])
   }

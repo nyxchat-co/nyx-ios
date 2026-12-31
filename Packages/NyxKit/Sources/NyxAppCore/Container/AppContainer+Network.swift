@@ -156,7 +156,8 @@ extension AppContainer {
         registry: { [unowned self] in session().mailboxRepository },
         receipts: deliveredReceipts,
         payFunding: { [unowned self] in session().pay.funder },
-        mediatorDID: mediatorDID)
+        mediatorDID: mediatorDID,
+        maximum: { [anonymity = maximumAnonymity] in anonymity.isOn })
     }
   }
 
