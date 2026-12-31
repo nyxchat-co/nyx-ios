@@ -162,6 +162,7 @@ struct LinkedBacklogTests {
     let id: String
     var count = 1
     var roster = false
+    var bytes = 2
   }
 
   struct Flood: Sendable, CustomTestStringConvertible {
@@ -196,9 +197,17 @@ struct LinkedBacklogTests {
       testDescription: "our own copies are one sender",
       runs: [Run(sender: "ana", id: "a", count: 5), Run(sender: "us", id: "s", count: 998)],
       gone: ["s1", "s2", "s3"]),
+    Flood(
+      testDescription: "past 2 MiB the sender with the most bytes loses, not the most copies",
+      runs: [
+        Run(sender: "ana", id: "a", count: 500),
+        Run(sender: "eve", id: "r", roster: true, bytes: 900_000),
+        Run(sender: "eve", id: "e", count: 2, bytes: 900_000),
+      ],
+      gone: ["e1"]),
   ]
 
-  @Test("over the cap the sender with the most copies loses its oldest", arguments: floods)
+  @Test("over a limit the sender with the most of it loses its oldest", arguments: floods)
   func floodTakesItsOwn(_ row: Flood) async throws {
     let device = try #require(try await db.deviceStore.ownDevices().first)
     let outbox = outbox(Routes())
@@ -208,7 +217,9 @@ struct LinkedBacklogTests {
         let id = run.count == 1 ? run.id : "\(run.id)\(index)"
         queued.append(id)
         let type: DIDCommType = run.roster ? .groupMembers : .basicMessage
-        let inner = SyncInner.inner(id: id, type: type.rawValue, body: "hi", createdTime: 1)
+        let inner = SyncInner.inner(
+          id: id, type: type.rawValue, body: String(repeating: "a", count: run.bytes),
+          createdTime: 1)
         if run.sender == "us" {
           let body = try #require(SyncItem.sent(conv: "c1", inner: inner).encoded().serialized())
           try await store.enqueue(
