@@ -103,6 +103,9 @@ public final class ItemPreparer: Sendable {
   private let mediaQuality: any MediaQualityRepository
   private let log = NyxLog(.attachments)
 
+  /// One preparation at a time reads a picked source, whichever lane or job asks for it.
+  let reading = KeyedSerialExecutor<CodeUnitKey>()
+
   public init(
     store: TransferStore,
     sources: any AttachmentSources,
@@ -130,18 +133,20 @@ public final class ItemPreparer: Sendable {
   /// The items of one share sent to several chats name one picked source. It is read and prepared
   /// for the first of them, and the transaction that makes that one `ENCRYPTED` points the others at
   /// copies of its ciphertext, which each encrypts again under its own key, as this device's own
-  /// copy. The lane prepares one item at a time, so each of them finds its row as that left it.
+  /// copy. Their passes can run side by side, since a chat with a mailbox has a lane and locks of
+  /// its own, so a picked source is held by one preparation from the read of its row to its release.
   ///
   /// - Throws: `CancellationError` when cancelled, or once the session is not usable; what the
   ///   store throws.
   public func prepare(_ item: AttachmentRecord) async throws -> PrepareOutcome {
-    if TransferStore.pickedSourceOf(item) == nil { return try await prepareRow(item) }
-    // The row may be newer than what the caller holds: another item of the same source, prepared
-    // meanwhile, has given it a copy to read
-    guard let row = try await store.item(item.id), row.isIn(.preparing) else {
-      return .failed(.prepareFailed)
+    guard let source = TransferStore.pickedSourceOf(item) else { return try await prepareRow(item) }
+    return try await reading.run(CodeUnitKey(source)) {
+      // As it is now: the preparation this one waited for may have given it a copy to read
+      guard let row = try await store.item(item.id), row.isIn(.preparing) else {
+        return .failed(.prepareFailed)
+      }
+      return try await prepareRow(row)
     }
-    return try await prepareRow(row)
   }
 
   private func prepareRow(_ item: AttachmentRecord) async throws -> PrepareOutcome {

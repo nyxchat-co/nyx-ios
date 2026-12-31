@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFixtures
+import NyxFoundation
 import NyxPersistence
 import NyxTestSupport
 import Testing
@@ -58,9 +59,29 @@ final class SharedSourceCopiesTests: Sendable {
     let first = try await chat(1, .direct)
     let second = try await chat(2, .group)
 
-    // The second is asked for with the row as it was queued, before the first gave it a copy
-    _ = try await preparer.prepare(first)
-    _ = try await preparer.prepare(second)
+    // Two lanes at once, as at Maximum: the first is held in its read until the second has asked
+    let gate = DispatchSemaphore(value: 0)
+    let opens = opens
+    sources.onOpen { _, source in
+      if opens.withLock({ count in
+        count += 1
+        return count
+      }) == 1 {
+        gate.wait()
+      }
+      return source
+    }
+    let preparer = preparer
+    async let one = preparer.prepare(first)
+    #expect(await waitUntil { opens.withLock { $0 } == 1 })
+    async let other = preparer.prepare(second)
+    #expect(
+      await waitUntil {
+        preparer.reading.waiterCount(for: CodeUnitKey(Self.source)) == 1
+          || opens.withLock { $0 } > 1
+      })
+    gate.signal()
+    _ = try await (one, other)
 
     let rows = [try await db.stored("item-1"), try await db.stored("item-2")]
     #expect(rows.map(\.transferState) == ["ENCRYPTED", "ENCRYPTED"])

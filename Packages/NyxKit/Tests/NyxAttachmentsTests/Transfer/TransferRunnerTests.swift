@@ -165,6 +165,13 @@ final class TransferRunnerTests: Sendable {
     return phases.filter { seen.insert($0).inserted }
   }
 
+  /// The phases in order, a run of one phase taken once.
+  static func turns(_ phases: [TransferPhase]) -> [TransferPhase] {
+    phases.reduce(into: []) { turns, phase in
+      if turns.last != phase { turns.append(phase) }
+    }
+  }
+
   func unavailable(_ count: Int) {
     for _ in 0..<count { grants.fail(.refused(code: .unavailable, retryAfterSeconds: nil)) }
   }
@@ -229,7 +236,9 @@ final class TransferRunnerTests: Sendable {
     #expect(try await messageStatus() == MessageStatus.sent.rawValue)
   }
 
-  @Test("should prepare every queued message before the first upload of a pass that does both")
+  @Test(
+    "should send what is ready, then prepare every queued message before the next upload, in a pass that does both"
+  )
   func preparesEverythingFirst() async throws {
     let other = "content://com.example.documents/document/43"
     try await db.messages.insertMessage(testMessage(Self.secondMessageID, timestamp: 2_000))
@@ -239,18 +248,25 @@ final class TransferRunnerTests: Sendable {
       testItem(Self.itemID, Self.messageID, .preparing, size: 5_000, sourceUri: Self.source),
       testItem("item-2", Self.secondMessageID, .preparing, size: 5_000, sourceUri: other),
     ])
-    grants.grant()
-    grants.grant(blobId: "iy7Z1u_E9jHEhjwiMU7tpg")
-    uploads.answerPut(.complete)
-    uploads.answerPut(.complete)
+    // The newest is encrypted already: it waits for no preparation
+    try await db.messages.insertMessage(testMessage("message-3", timestamp: 3_000))
+    try ciphertextFile(
+      attachmentsDir, "third.nyxb", try NyxBlob.ciphertextSize(paddedSize: Self.padded))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "item-3", "message-3", .encrypted, paddedSize: Self.padded, localFile: "third.nyxb",
+        blobKey: Data(count: 32), digest: Data(count: 32))
+    ])
+    for blobId in [testBlobID, "iy7Z1u_E9jHEhjwiMU7tpg", "kR8v3mTqX2dLw9bYc4nHfA"] {
+      grants.grant(blobId: blobId)
+      uploads.answerPut(.complete)
+    }
     let (phases, onPhase) = phaseRecorder()
 
     _ = try await runner().run([.prepare, .upload], onPhase: onPhase)
 
-    let order = phases.withLock { $0 }
-    let firstUpload = try #require(order.firstIndex(of: .upload))
-    #expect(order.prefix(firstUpload) == [.prepare, .prepare])
-    #expect(dispatch.dispatched == [Self.messageID, Self.secondMessageID])
+    #expect(Self.turns(phases.withLock { $0 }) == [.upload, .prepare, .upload])
+    #expect(dispatch.dispatched == ["message-3", Self.messageID, Self.secondMessageID])
   }
 
   @Test("should leave an item to prepare alone in a pass that only uploads")
