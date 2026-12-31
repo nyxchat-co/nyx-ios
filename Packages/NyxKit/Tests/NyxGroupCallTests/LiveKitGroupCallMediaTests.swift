@@ -198,6 +198,7 @@ private final class FakePublication: GroupCallPublication, GroupCallTrack, @unch
   var media: (any GroupCallTrack)? { released ? nil : track ?? self }
   private let track: (any GroupCallTrack)?
   private var released = false
+  private var stopped = false
   /// The proof is withdrawn as the track starts, and the publication lets go of the track.
   var withdrawsAtStart = false
   private(set) var calls: [String] = []
@@ -230,11 +231,17 @@ private final class FakePublication: GroupCallPublication, GroupCallTrack, @unch
 
   func start() async throws {
     calls.append("start")
+    stopped = false
     if withdrawsAtStart {
       proven = false
       released = true
     }
   }
 
-  func stop() async throws { calls.append("stop") }
+  /// A stopped track ignores a second stop, as the SDK's does.
+  func stop() async throws {
+    guard !stopped else { return }
+    stopped = true
+    calls.append("stop")
+  }
 }
