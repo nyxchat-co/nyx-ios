@@ -5,6 +5,21 @@ import NyxNavia
 import NyxPersistence
 import NyxProtocol
 
+/// Where the times of the next move and of the next minting are kept, across starts.
+public struct MailboxMoveTimes: Sendable {
+  /// The time kept under `key`; 0 when none is.
+  public let due: @Sendable (_ key: String) throws -> Int64
+  public let keep: @Sendable (_ key: String, _ at: Int64) throws -> Void
+
+  public init(
+    due: @escaping @Sendable (String) throws -> Int64,
+    keep: @escaping @Sendable (String, Int64) throws -> Void
+  ) {
+    self.due = due
+    self.keep = keep
+  }
+}
+
 /// Moves the 1:1 chats and the groups of a phone that turned the maximum anonymity mode on onto mailboxes, one
 /// chat at a time (`docs/protocols/mailboxes.md`, "Moving a chat").
 ///
@@ -119,14 +134,18 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Held by a move from its mint to its rebind, and by the receiving half while it decides on a
   /// contact's rebind of a chat.
   private let moving = AsyncLock()
-  private var nextMoveAt: Int64 = 0
-  private var nextMoveBackAt: Int64 = 0
+  private let times: MailboxMoveTimes
+  /// The keys of `times`.
+  private enum Due: String {
+    case move = "rebind_next_move_at"
+    case moveBack = "rebind_next_move_back_at"
+    case mint = "device_next_mint_at"
+  }
   private var movesBackLeft = 0
-  private var nextMintAt: Int64 = 0
   private var task: Task<Void, Never>?
 
   public init(
-    anonymity: any MaximumAnonymityRepository, store: MailboxStore,
+    anonymity: any MaximumAnonymityRepository, store: MailboxStore, times: MailboxMoveTimes,
     conversationStore: ConversationStore, receiveDids: any ReceiveDidFactory,
     naviaRepository: any NaviaRepository, channel: any MailboxChannel,
     hasSession: @escaping @Sendable (String, String) async -> Bool,
@@ -156,6 +175,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     log: NyxLog = NyxLog(.chat)
   ) {
     self.anonymity = anonymity
+    self.times = times
     self.store = store
     self.conversationStore = conversationStore
     self.receiveDids = receiveDids
@@ -205,7 +225,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// less than 15 seconds), and ends at once when the level changes. False when cancelled.
   private func waitForNext() async -> Bool {
     let untilMove = Duration.milliseconds(
-      max(nextMoveBackAt - now(), 0))
+      max(((try? times.due(Due.moveBack.rawValue)) ?? 0) - now(), 0))
     let delay = movesBackLeft > 0 ? min(Self.tick, max(Self.minimumSleep, untilMove)) : Self.tick
     let level = anonymity.isOn
     let sleeper = sleep
@@ -252,29 +272,59 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
 
   /// Starts the next move when its time has come. False when it started none.
   private func moveNext() async -> Bool {
-    nextMoveBackAt = 0
+    forget(.moveBack)
     movesBackLeft = 0
+    guard let chats = try? await remaining(), let chat = chats.first else { return false }
     let current = now()
-    guard current >= nextMoveAt, let chats = try? await remaining(), let chat = chats.first,
-      !(await inCall())
+    let gap = Self.gap(chatsLeft: chats.count, unit: unit())
+    // The next one is kept before this one goes, so a time that cannot be kept moves nothing
+    guard isDue(.move, at: current, gap: gap), !(await inCall()), keep(.move, current, gap)
     else { return false }
     await move(chat)
-    nextMoveAt = current + Self.gap(chatsLeft: chats.count, unit: unit()).wholeMilliseconds
     return true
   }
 
+  /// Whether the time kept under `due` has come. Where none is kept, one is drawn `gap` from
+  /// `current`, so a start alone moves nothing. False when it cannot be read.
+  private func isDue(_ due: Due, at current: Int64, gap: Duration) -> Bool {
+    guard let at = try? times.due(due.rawValue) else { return false }
+    if at == 0 {
+      _ = keep(due, current, gap)
+      return false
+    }
+    return current >= at
+  }
+
+  /// Keeps `due` for `gap` from `current`. False when it could not be kept.
+  private func keep(_ due: Due, _ current: Int64, _ gap: Duration) -> Bool {
+    do {
+      try times.keep(due.rawValue, current + gap.wholeMilliseconds)
+      return true
+    } catch {
+      log.warning("The time of a next move was not kept: \(errorTypeName(error))")
+      return false
+    }
+  }
+
+  /// Drops the time kept under `due`: what waits next draws a gap of its own.
+  private func forget(_ due: Due) {
+    guard let at = try? times.due(due.rawValue), at != 0 else { return }
+    try? times.keep(due.rawValue, 0)
+  }
+
   private func moveNextBack() async {
-    nextMoveAt = 0
+    forget(.move)
     guard let chats = try? await remainingBack(), let chat = chats.first else {
       movesBackLeft = 0
-      nextMoveBackAt = 0
+      forget(.moveBack)
       return
     }
     movesBackLeft = chats.count
     let current = now()
-    guard current >= nextMoveBackAt, !(await inCall()) else { return }
+    let gap = Self.gapBack(chatsLeft: chats.count, unit: unit())
+    guard isDue(.moveBack, at: current, gap: gap), !(await inCall()), keep(.moveBack, current, gap)
+    else { return }
     await moveBack(chat)
-    nextMoveBackAt = current + Self.gapBack(chatsLeft: chats.count, unit: unit()).wholeMilliseconds
   }
 
   /// A level that fell leaves a direct chat that has moved onto a mailbox with its old DID open
@@ -296,16 +346,13 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     guard anonymity.isOn else { return }
     let waiting = await devicesPending()
     guard waiting > 0 else {
-      nextMintAt = 0
+      forget(.mint)
       return
     }
     let current = now()
-    if nextMintAt == 0 {
-      nextMintAt = current + Self.gap(chatsLeft: waiting, unit: unit()).wholeMilliseconds
-    }
-    guard current >= nextMintAt else { return }
+    let gap = Self.gap(chatsLeft: waiting, unit: unit())
+    guard isDue(.mint, at: current, gap: gap), keep(.mint, current, gap) else { return }
     await mintDevice()
-    nextMintAt = 0
   }
 
   /// The wait before the next move with `chatsLeft` chats still to move: exponential, mean
@@ -715,9 +762,10 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Sends one of `due`, picked at random, when a gap has passed since a mailbox was last written
   /// here.
   private func sendOne(of due: [Again]) async {
+    guard !due.isEmpty else { return }
     let current = now()
-    guard current >= nextMoveAt, !due.isEmpty else { return }
-    nextMoveAt = current + Self.gap(chatsLeft: due.count, unit: unit()).wholeMilliseconds
+    let gap = Self.gap(chatsLeft: due.count, unit: unit())
+    guard isDue(.move, at: current, gap: gap), keep(.move, current, gap) else { return }
     await send(due[min(due.count - 1, Int(unit() * Double(due.count)))])
   }
 

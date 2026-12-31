@@ -1,12 +1,14 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxProtocol
 import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxData
-@testable @testable import NyxPersistence
+@testable import NyxFoundation
+@testable import NyxPersistence
 
 /// A level the test can raise and lower while a migrator runs.
 final class FlippableAnonymity: MaximumAnonymityRepository {
@@ -95,7 +97,7 @@ struct MailboxMoveBackTests {
     let store = store
     let inCall = inCall
     return MailboxMigrator(
-      anonymity: level, store: store, conversationStore: storage.conversations,
+      anonymity: level, store: store, times: .passed(), conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: store), naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } },
       closeDid: { did in
@@ -251,10 +253,15 @@ struct MailboxMoveBackTests {
     await migrator.run()
     #expect(channel.rotations.count == 1)
 
-    // A pass at Maximum ends the wait drawn for the way back, so the next chat goes at once
+    // A pass at Maximum ends the wait drawn for the way back: a gap is drawn anew after it
+    let past = AppConstants.Mailbox.moveBackGapMax.wholeMilliseconds + 1
+    advance(past)
     level.isOn = true
     await migrator.run()
     level.isOn = false
+    await migrator.run()
+    #expect(Set(channel.rotations.map(\.mailboxDid)).count == 1)
+    advance(past)
     await migrator.run()
     #expect(Set(channel.rotations.map(\.mailboxDid)).count == 2)
   }
@@ -322,7 +329,7 @@ struct MailboxMoveBackTests {
     let answered = answered
     let store = store
     let migrator = MailboxMigrator(
-      anonymity: level, store: store, conversationStore: storage.conversations,
+      anonymity: level, store: store, times: .passed(), conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: store), naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       owesFrames: { _ in owes.withLock { $0 } },

@@ -54,12 +54,13 @@ struct MailboxMigratorTests {
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {}, isMain: Bool = true,
     linkedDevices: @escaping @Sendable (String) async -> [String] = { _ in [] },
-    oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in }
+    oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
+    times: MailboxMoveTimes = .passed()
   ) -> MailboxMigrator {
     let clock = clock
     let answered = answered
     return MailboxMigrator(
-      anonymity: FixedAnonymity(isOn: on), store: store,
+      anonymity: FixedAnonymity(isOn: on), store: store, times: times,
       conversationStore: storage.conversations,
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
@@ -92,6 +93,27 @@ struct MailboxMigratorTests {
     // A draw of exactly 1 (unit = 1 - 1/e) is the mean itself
     let gap = MailboxMigrator.gap(chatsLeft: chatsLeft, unit: 1 - exp(-1.0))
     #expect(abs(gap.wholeMilliseconds - expected.wholeMilliseconds) <= 1)
+  }
+
+  @Test("a start moves no chat before the time kept, and draws one when none is")
+  func moveTimeKeptAcrossStarts() async throws {
+    let times = MailboxMoveTimes.inMemory()
+    let gap = AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1
+    func moved() -> Int { Set(channel.rotations.map(\.mailboxDid)).count }
+
+    await migrator(times: times).run()
+    #expect(moved() == 0)
+
+    advance(gap)
+    await migrator(times: times).run()
+    #expect(moved() == 1)
+    // A start right after a move waits out what is left of its gap
+    await migrator(times: times).run()
+    #expect(moved() == 1)
+
+    advance(gap)
+    await migrator(times: times).run()
+    #expect(moved() == 2)
   }
 
   @Test("a pass moves one chat, and the next waits for the gap")
@@ -429,7 +451,7 @@ struct MailboxMigratorTests {
     let answered = answered
     func make() -> MailboxMigrator {
       MailboxMigrator(
-        anonymity: FixedAnonymity(isOn: true), store: store,
+        anonymity: FixedAnonymity(isOn: true), store: store, times: .passed(),
         conversationStore: storage.conversations,
         receiveDids: minting, naviaRepository: navia, channel: channel,
         hasSession: { did, _ in answered.withLock { $0.contains(did) } },

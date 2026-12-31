@@ -982,6 +982,11 @@ public final class SessionContainer: Sendable {
     single {
       let migrator = MailboxMigrator(
         anonymity: app.maximumAnonymity, store: mailboxStore,
+        times: MailboxMoveTimes(
+          due: { [unowned self] key in
+            try app.securePreferences.getLong(key, defaultValue: 0)
+          },
+          keep: { [unowned self] key, at in try app.securePreferences.saveLong(key, at) }),
         conversationStore: conversationStore,
         receiveDids: receiveDidFactory, naviaRepository: app.naviaRepository,
         channel: app.mailboxLinks,

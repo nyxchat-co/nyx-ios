@@ -161,6 +161,7 @@ struct LinkedDeviceStartTests {
     let time = OSAllocatedUnfairLock(initialState: Int64(1_000_000))
     let migrator = MailboxMigrator(
       anonymity: FixedAnonymity(isOn: true), store: MailboxStore(database: storage.database),
+      times: .passed(),
       conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: MailboxStore(database: storage.database)),
       naviaRepository: FakeNaviaRepository(), channel: channel,
