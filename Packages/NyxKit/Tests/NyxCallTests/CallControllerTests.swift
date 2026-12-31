@@ -681,20 +681,20 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.microphone.last == false })
   }
 
-  @Test("a mute from the system's call screen shows on the app's")
+  @Test("a mute from the system's call screen shows on the app's", .timeLimit(.minutes(1)))
   func systemMuteIsPublished() async {
     let recorder = Recorder()
     let system = FakeSystem(recorder: recorder)
     let controller = makeController(recorder, system: system)
     await controller.bind()
     await controller.handle(.start(peer: peer, media: [.audio]))
-    var states = await controller.observeState().makeAsyncIterator()
-    #expect(await states.next()?.isMuted == false)
+    let states = await controller.observeState()
+    #expect(await !controller.state.isMuted)
 
     if let uuid = await recorder.outgoing.first { system.callKit.yield(.mute(uuid, true)) }
 
-    #expect(await eventually { await controller.state.isMuted })
-    #expect(await states.next()?.isMuted == true)
+    // The call goes on meanwhile, so other states may come before the muted one
+    #expect(await states.first { $0.isMuted } != nil)
   }
 
   @Test(
