@@ -332,6 +332,7 @@ struct BackupWiringTests {
     #expect(
       container.appLockObserver.workHold === container.backupWorkHold,
       "the observer defers the lock for the hold the screens take")
+    #expect(container.appLockObserver.answeredCallHold === container.answeredCallHold)
     #expect(container.restoreFlowStore === container.restoreFlowStore)
     #expect(container.transferForeground === container.transferForeground)
   }

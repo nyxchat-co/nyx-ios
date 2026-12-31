@@ -151,6 +151,17 @@ public final class LogInViewModel: BaseViewModel {
   /// vault is committed. The PIN that opens the vault writes the flag again.
   @ObservationIgnored private var setupFlagLost = false
 
+  /// Counted up as a PIN pad goes, so that a check which ends afterwards opens nothing.
+  @ObservationIgnored private var padsGone = 0
+  /// The pad a check found gone once its unlock had succeeded.
+  @ObservationIgnored private var droppedPad: Int?
+  /// The pad whose biometric prompt is up or whose unlock is running.
+  @ObservationIgnored private var promptPad: Int?
+  /// The prompt that is up, which goes with its pad.
+  @ObservationIgnored private var prompt: Task<BiometricUnlockPreparation, Never>?
+  /// A second prompt beside the one of the pad on screen would take both down.
+  private var isPromptUnderWay: Bool { promptPad == padsGone }
+
   /// `clock` times the lockout countdown. `usesFaceID` tells whether the device's biometry is Face ID,
   /// which picks the wording of the message after a failed biometric unlock. `onUnlocked` runs with
   /// every `loginSuccess`, for a screen that can go before it sees one.
@@ -325,6 +336,7 @@ public final class LogInViewModel: BaseViewModel {
   /// spinner and nothing else: the return to the foreground resumes the session and puts the
   /// screens back, or gives the ticket up, and only then does the screen load.
   public func loadUserData() {
+    let pad = padsGone
     launchWithErrorHandling { [self] in
       if try await waitWhileParked() { return }
       do {
@@ -335,7 +347,7 @@ public final class LogInViewModel: BaseViewModel {
           state.biometricsEnabled = profile.biometricsEnabled
           state.showPinInput = true
           if profile.biometricsEnabled {
-            await prepareBiometricLogin()
+            await prepareBiometricLogin(pad: pad)
           }
         case .noUser:
           setupFlagLost = true
@@ -354,7 +366,7 @@ public final class LogInViewModel: BaseViewModel {
   /// Offers the biometric login when the vault has a biometric block: the fingerprint screen
   /// shows, and the prompt opens by itself once per visit, never during a lockout. Without a block
   /// the PIN pad stays and the PIN login enrols one (`biometricEnrolDue`).
-  private func prepareBiometricLogin() async {
+  private func prepareBiometricLogin(pad: Int) async {
     guard await biometricVault.hasBlock() else {
       biometricEnrolDue = true
       state.isLoading = false
@@ -366,9 +378,11 @@ public final class LogInViewModel: BaseViewModel {
     // Read from the attempts themselves: the observed lockout may not have arrived yet, and a
     // biometric unlock ends a lockout. Attempts that cannot be read count as locked out.
     let lockedOut = (try? await firstPinAttemptInfo().isLockedOut) ?? true
-    if lockedOut { return }
+    // No prompt for a pad that has gone, and none beside another; the offer is not spent then
+    if lockedOut || isPromptUnderWay || pad != padsGone { return }
     biometricPromptOffered = true
-    await authenticateWithBiometrics()
+    promptPad = pad
+    await authenticateWithBiometrics(pad: pad)
   }
 
   /// Shows the spinner, with no PIN pad and no prompt, until the session is no longer parked.
@@ -387,20 +401,32 @@ public final class LogInViewModel: BaseViewModel {
 
   /// Shows the system prompt and, once it accepts a biometric, opens the session with the keys
   /// the vault reads (`BiometricVault.unlock(_:)`), in one step with the session start.
-  private func authenticateWithBiometrics() async {
+  private func authenticateWithBiometrics(pad: Int) async {
+    defer { if promptPad == pad { promptPad = nil } }
+    // The pad can go before its prompt is up
+    if pad != padsGone { return }
     do {
-      let preparation = await biometricVault.prepareUnlock(
-        reason: DeviceBiometry.currentText(
-          named: .biometricsPromptReasonDevice, generic: .biometricsPromptSubtitle),
-        cancelTitle: L10n.string(.biometricsPromptCancel))
+      let vault = biometricVault
+      let reason = DeviceBiometry.currentText(
+        named: .biometricsPromptReasonDevice, generic: .biometricsPromptSubtitle)
+      let cancelTitle = L10n.string(.biometricsPromptCancel)
+      let asked = Task { await vault.prepareUnlock(reason: reason, cancelTitle: cancelTitle) }
+      prompt = asked
+      let preparation = await asked.value
+      // The task holds the grant of a prompt that passed
+      if prompt == asked { prompt = nil }
+      // Nothing of a gone pad's prompt reaches the next one
+      if pad != padsGone { return }
       switch preparation {
       case .ready(let grant):
-        let vault = biometricVault
         let result = try await authStateManager.unlockAndStartSession(
           unlock: { await vault.unlock(grant) },
-          opened: { $0 == .success })
+          opened: { $0 == .success },
+          wanted: { [self] in isStillThere(pad) })
+        if droppedPad == pad { return }
         switch result {
         case .success:
+          if authStateManager.isLocked { return closedAsItStarted() }
           // The gate is open: an interrupted restore's leftovers go before the chat list shows.
           try await recoverInterruptedRestore()
           succeed()
@@ -512,14 +538,20 @@ public final class LogInViewModel: BaseViewModel {
   /// Starts the check of a PIN unless one is already running. A check that throws is no wrong PIN:
   /// it empties the pad and shows the error banner.
   private func validatePin(_ enteredPin: String) {
-    if isValidating { return }
+    if isValidating {
+      // Nothing checks these digits, so the pad does not keep them
+      state.pinLength = 0
+      state.shouldResetPin = true
+      return
+    }
     isValidating = true
+    let pad = padsGone
     launchWithErrorHandling(showGlobalBanner: true) { [self] in
       defer {
         isValidating = false
       }
       do {
-        try await checkPin(enteredPin)
+        try await checkPin(enteredPin, pad: pad)
       } catch let cancellation as CancellationError {
         throw cancellation
       } catch is ChatsUnreadableError {
@@ -534,7 +566,7 @@ public final class LogInViewModel: BaseViewModel {
     }
   }
 
-  private func checkPin(_ enteredPin: String) async throws {
+  private func checkPin(_ enteredPin: String, pad: Int) async throws {
     // The unlock and the start of the session are one step, so the close of a lock cannot zero
     // the keys between them. It runs before loginSuccess, which opens the chat list: the session
     // is open before the chat list shows, even when the close of a lock still holds the start up.
@@ -542,9 +574,13 @@ public final class LogInViewModel: BaseViewModel {
     let params = ValidatePinUseCase.Params(enteredPin: enteredPin)
     let unlocked = try await authStateManager.unlockAndStartSession(
       unlock: { try await validate(params) },
-      opened: { if case .success = $0 { true } else { false } })
+      opened: { if case .success = $0 { true } else { false } },
+      wanted: { [self] in isStillThere(pad) })
+    // The pad went while the check ran: the attempt counted, and nothing opens
+    if droppedPad == pad { return }
     switch unlocked {
     case .success:
+      if authStateManager.isLocked { return closedAsItStarted() }
       // The gate is open: an interrupted restore's leftovers go before the chat list shows.
       try await recoverInterruptedRestore()
       // And a setup flag that was lost is written again, so the profile reads next time
@@ -572,8 +608,10 @@ public final class LogInViewModel: BaseViewModel {
           L10n.string(.errorPinIncorrectRetry)
         }
 
-      state.showError = !shouldShowModal && !errorMessage.isEmpty
-      state.errorMessage = errorMessage
+      // The attempt counted; the message is for the pad it was typed on
+      let isGone = pad != padsGone
+      state.showError = !isGone && !shouldShowModal && !errorMessage.isEmpty
+      state.errorMessage = isGone ? "" : errorMessage
       state.pinLength = 0
       state.showWrongPinModal = shouldShowModal
       state.shouldResetPin = true
@@ -590,13 +628,13 @@ public final class LogInViewModel: BaseViewModel {
     case .error(let errorType):
       // A check that could not run (the Keystore or the storage failed) is no wrong PIN: it says
       // so and clears the pad, so the person retypes against a clean field.
-      state.showError = true
       let key: L10nKey =
         switch errorType {
         case .authenticationFailed: .errorAuthenticationFailedRetry
         case .validationError: .loginPinCheckFailed
         }
-      state.errorMessage = L10n.string(key)
+      state.showError = pad == padsGone
+      state.errorMessage = pad == padsGone ? L10n.string(key) : ""
       state.pinLength = 0
       state.shouldResetPin = true
     }
@@ -624,9 +662,12 @@ public final class LogInViewModel: BaseViewModel {
   /// The fingerprint button: the system prompt opens again. Refused while locked out, where
   /// Android's lockout modal keeps the button out of reach.
   public func requestBiometricAuthentication() {
-    if state.isLockedOut { return }
+    if state.isLockedOut || isPromptUnderWay { return }
+    // Set before the job starts, so that a second tap in the same frame is turned away too
+    let pad = padsGone
+    promptPad = pad
     launchWithErrorHandling { [self] in
-      await authenticateWithBiometrics()
+      await authenticateWithBiometrics(pad: pad)
     }
   }
 
@@ -634,6 +675,31 @@ public final class LogInViewModel: BaseViewModel {
   public func onWrongPinModalDismissed() {
     state.showWrongPinModal = false
     state.shouldResetPin = !state.isLockedOut
+  }
+
+  /// The PIN pad is gone, and this view model can outlive it: the count of its digits and its
+  /// message go, its biometric prompt comes down, and a check still running opens nothing.
+  /// Android's `forgetTypedPin()`.
+  public func forgetTypedPin() {
+    padsGone += 1
+    prompt?.cancel()
+    prompt = nil
+    state.pinLength = 0
+    state.showError = false
+    state.errorMessage = ""
+  }
+
+  /// The session this check opened was closed as it started, behind a locked phone
+  /// (`AppLockObserver`): the pad waits for the next PIN.
+  private func closedAsItStarted() {
+    state.pinLength = 0
+    state.shouldResetPin = true
+  }
+
+  /// Asked once an unlock has succeeded, for the start of the session.
+  private func isStillThere(_ pad: Int) -> Bool {
+    if pad != padsGone { droppedPad = pad }
+    return pad == padsGone
   }
 
   /// The screen cleared its digits.

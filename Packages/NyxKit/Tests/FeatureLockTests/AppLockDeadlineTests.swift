@@ -36,6 +36,10 @@ final class AppLockDeadlineTests {
   private let stalled = StateValue(Duration.zero)
 
   private lazy var observer = makeObserver()
+  private let backgroundTime = FakeBackgroundTime()
+  private let protectedData = FakeProtectedData()
+  private let lifecycle = FakeAppLockLifecycleSource()
+  private let answeredCall = BackupWorkHold()
 
   init() {
     let timeline = timeline
@@ -343,6 +347,94 @@ final class AppLockDeadlineTests {
     #expect(!observer.isSessionUsable)
   }
 
+  // MARK: - A session that starts while the app is away
+
+  @Test(
+    "a session that starts behind a locked phone, or with no background time, is closed",
+    arguments: [(true, true), (false, false)])
+  func aSessionThatStartsAwayIsClosed(deviceLocked: Bool, timeGranted: Bool) async throws {
+    // Given the app went away while the PIN was still being checked
+    backgroundTime.grants = timeGranted
+    observer.start(lifecycle: lifecycle)
+    lifecycle.send(.background)
+    if deviceLocked { protectedData.change(available: false) }
+
+    // When the check ends and the session starts
+    try await startTheSession()
+
+    // Then it parks at once: no keys, and a return inside the deadline asks no PIN
+    #expect(session.manager.isParked)
+    #expect(!session.manager.isAuthenticated)
+    #expect(!session.keyGate.isOpen)
+  }
+
+  @Test("a session that starts with the phone unlocked and background time held stays open")
+  func aSessionThatStartsWithTimeHeldStays() async throws {
+    observer.start(lifecycle: lifecycle)
+    lifecycle.send(.background)
+
+    try await startTheSession()
+
+    #expect(!session.manager.isLocked)
+    #expect(session.keyGate.isOpen)
+  }
+
+  @Test("an answered call keeps the keys behind a locked phone until it is over")
+  func anAnsweredCallKeepsTheKeys() async throws {
+    // Given a call answered on the phone, which then locked while the PIN was checked
+    observer.start(lifecycle: lifecycle)
+    lifecycle.send(.background)
+    protectedData.change(available: false)
+    answeredCall.acquire()
+
+    // When the session starts
+    try await startTheSession()
+
+    // Then the call has its keys
+    #expect(!session.manager.isLocked)
+    #expect(session.keyGate.isOpen)
+
+    // And a hold that passes to another owner of the call closes nothing
+    let time = backgroundTime
+    answeredCall.release()
+    await waitForTheHandover()
+    #expect(time.begun == time.ended.count + 1)
+    answeredCall.acquire()
+    clock.advance(by: AppLockObserver.callHandover)
+    #expect(await waitUntil { time.begun == time.ended.count })
+    #expect(session.keyGate.isOpen)
+
+    // And once it is over the session closes
+    answeredCall.release()
+    await waitForTheHandover()
+    clock.advance(by: AppLockObserver.callHandover)
+    let manager = session.manager
+    let gate = session.keyGate
+    #expect(await waitUntil { manager.isParked && !gate.isOpen })
+  }
+
+  /// Waits until the observer waits out the time the calls' hold may pass to another owner.
+  private func waitForTheHandover() async {
+    let clock = clock
+    let isWaiting = await waitUntil {
+      clock.deadlines.contains(clock.now.advanced(by: AppLockObserver.callHandover))
+    }
+    #expect(isWaiting)
+  }
+
+  /// The end of a PIN check: the unlock loads the keys and the session starts.
+  private func startTheSession() async throws {
+    session.manager.setSetupCompletedState(true)
+    let gate = session.keyGate
+    _ = try await session.manager.unlockAndStartSession(
+      unlock: {
+        gate.load(.testKeys())
+        return true
+      },
+      opened: { $0 })
+    await session.settle()
+  }
+
   // MARK: - Fixtures
 
   /// How many times the login screen was queued.
@@ -368,8 +460,11 @@ final class AppLockDeadlineTests {
       monotonicNow: { base.advanced(by: clock.now.offset + stalled.value) },
       wallNow: { Date(timeIntervalSince1970: 1_700_000_000) },
       timerClock: clock,
+      backgroundTime: backgroundTime,
+      protectedData: protectedData,
       receipts: RecordingDeliveredReceiptQueue(),
-      workHold: BackupWorkHold()
+      workHold: BackupWorkHold(),
+      answeredCallHold: answeredCall
     )
     // The observer counts from the reading it was made at; from here on it reads the boot time.
     stalled.value = .milliseconds(Self.bootMs)

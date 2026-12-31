@@ -108,6 +108,49 @@ struct BiometricVaultImplTests {
     #expect(store.read(context: LAContext()).block == Data(try fixture.gateKeys()))
   }
 
+  // MARK: - One prompt at a time
+
+  @Test("a new prompt takes the one before it down, so two are never up")
+  func oneRaisedPrompt() async throws {
+    try await setUpVault()
+    try await biometrics.enrol()
+    prompt.stayUp()
+    let biometrics = biometrics
+    let prompt = prompt
+
+    let first = Task { await biometrics.prepareUnlock(reason: "r", cancelTitle: "c") }
+    #expect(await waitUntil { prompt.calls.count == 1 })
+    let second = Task { await biometrics.prepareUnlock(reason: "r", cancelTitle: "c") }
+    #expect(await waitUntil { prompt.calls.count == 2 })
+
+    guard case .cancelled = await first.value else {
+      Issue.record("the first prompt was not taken down")
+      return
+    }
+    #expect(prompt.mostUp == 1)
+    second.cancel()
+    _ = await second.value
+  }
+
+  @Test("a caller that gives up takes its prompt down")
+  func abandonedPrompt() async throws {
+    try await setUpVault()
+    try await biometrics.enrol()
+    prompt.stayUp()
+    let biometrics = biometrics
+    let prompt = prompt
+
+    let asked = Task { await biometrics.prepareUnlock(reason: "r", cancelTitle: "c") }
+    #expect(await waitUntil { prompt.calls.count == 1 })
+    asked.cancel()
+
+    guard case .cancelled = await asked.value else {
+      Issue.record("the prompt was not taken down")
+      return
+    }
+    #expect(prompt.up == 0)
+  }
+
   // MARK: - hasBlock and prepareUnlock
 
   @Test("hasBlock is the flag alone, whatever the Keychain holds")
@@ -410,18 +453,35 @@ private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
   // Guarded by `lock`.
   private var next = BiometricPromptResult.unavailable
   private var recorded: [Call] = []
+  private var staysUp = false
+  private var upNow = 0
+  private var upAtMost = 0
 
   var calls: [Call] { lock.withLock { recorded } }
+  var up: Int { lock.withLock { upNow } }
+  var mostUp: Int { lock.withLock { upAtMost } }
+
+  /// Every prompt from now on stays up until its task is cancelled, as the system's does until
+  /// the person answers.
+  func stayUp() { lock.withLock { staysUp = true } }
 
   func answer(_ result: BiometricPromptResult) {
     lock.withLock { next = result }
   }
 
   func prompt(reason: String, cancelTitle: String) async -> BiometricPromptResult {
-    lock.withLock {
+    let stays = lock.withLock {
       recorded.append(Call(reason: reason, cancelTitle: cancelTitle))
-      return next
+      upNow += 1
+      upAtMost = max(upAtMost, upNow)
+      return staysUp
     }
+    defer { lock.withLock { upNow -= 1 } }
+    if stays {
+      // The test's own end of a prompt that nobody takes down
+      try? await Task.sleep(for: .seconds(20))
+    }
+    return lock.withLock { next }
   }
 }
 

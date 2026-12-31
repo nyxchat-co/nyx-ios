@@ -50,6 +50,27 @@ struct LoginScreenTests {
       repairSetupFlag: StubNoParamsUseCase<Void>(()), globalErrorHandler: nil, clock: clock)
   }
 
+  @Test("a PIN still being checked as the screen goes opens nothing")
+  func screenGoesDuringTheCheck() async throws {
+    let check = TestGate()
+    let keyGate = session.keyGate
+    validatePin.stub(answer: { _ in
+      try await check.wait()
+      keyGate.load(.testKeys())
+      return .success
+    })
+    let view = screen()
+    try await appear(view)
+    viewModel.onPinChange(Self.pin)
+
+    try view.inspect().find(LoginContent.self).callOnDisappear()
+    check.open()
+    await settle()
+
+    #expect(!viewModel.state.loginSuccess)
+    #expect(!session.manager.isAuthenticated)
+  }
+
   private func screen() -> LoginView {
     LoginView(
       viewModel: viewModel, onLoginSuccess: { loggedIn.append(()) })

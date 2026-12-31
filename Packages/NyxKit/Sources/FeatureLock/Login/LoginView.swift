@@ -54,6 +54,10 @@ public struct LoginView: View {
     .onAppear {
       viewModel.onScreenAppeared()
     }
+    // The pad of a call keeps its view model for the next call
+    .onDisappear {
+      viewModel.forgetTypedPin()
+    }
     // The call screen can show this on a locked phone, where the attempts cannot be read yet
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { viewModel.start() }

@@ -305,6 +305,19 @@ private let callID = "6f1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"
 private let ringingOffer = CallSignal(
   callId: callID, seq: 1, payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
 
+private let otherChat = CallPeer(
+  conversationID: "c2", ourDid: "did:peer:2.other", peerDid: "did:peer:2.theirs2",
+  displayName: "Boris")
+private let thirdChat = CallPeer(
+  conversationID: "c3", ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs3",
+  displayName: "Vera")
+private let secondID = "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"
+private let thirdID = "8b2d3b8f-4caf-4d62-8b1f-2e3a4c5d6e7f"
+
+private func offer(_ id: String) -> CallSignal {
+  CallSignal(callId: id, seq: 1, payload: .offer(rev: 1, media: [.audio], sdp: "v=0 offer"))
+}
+
 private let ringID = "a0a1a2a3a4a5a6a7"
 private let otherRingID = "b0b1b2b3b4b5b6b7"
 
@@ -321,7 +334,7 @@ private func makeController(
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
-  isLocked: @escaping @Sendable () -> Bool = { false }
+  isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil
 ) -> CallController {
   CallController(
     signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
@@ -334,7 +347,7 @@ private func makeController(
     answerNeedsApp: { answerNeedsApp },
     isMailbox: { mailboxes.contains($0) },
     holdLink: { did, held in holds?.record(held ? "hold:\(did)" : "release:\(did)") },
-    leavesTor: { leavesTor }, isLocked: isLocked)
+    leavesTor: { usesTor?() ?? leavesTor }, isLocked: isLocked)
 }
 
 /// The holds and releases of a mailbox link the controller asked for, in order.
@@ -1385,6 +1398,83 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await !controller.needsMailboxWarning(controller.state.waiting?.callID))
     await controller.handle(.endAndAnswerWaiting(callID: "7a1c2a7e-3b9d-4c51-9a0e-1d2f3b4c5d6e"))
     #expect(await eventually { await recorder.grantsAsked.contains(other.ourDid) })
+  }
+
+  struct SecondCaller: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var placed = true
+    var warned = true
+    var locks = false
+    var mailboxes: Set<String> = []
+    let asked: Bool
+  }
+
+  @Test(
+    "a second caller is asked about the address only where the call that is on does not cover them",
+    arguments: [
+      SecondCaller(testDescription: "beside a call placed with the warning", asked: false),
+      SecondCaller(testDescription: "beside a call answered with it", placed: false, asked: false),
+      SecondCaller(testDescription: "after a lock and the PIN", locks: true, asked: false),
+      SecondCaller(
+        testDescription: "beside a call that needed no warning", warned: false, asked: true),
+      SecondCaller(
+        testDescription: "beside a call of a mailbox chat", mailboxes: [peer.ourDid], asked: true),
+      SecondCaller(
+        testDescription: "from a mailbox chat", mailboxes: [otherChat.ourDid], asked: true),
+    ])
+  func secondCallerAndTheAddress(_ row: SecondCaller) async {
+    let recorder = Recorder()
+    // A call that needs no warning is one placed before the device took to Tor
+    let tor = OSAllocatedUnfairLock(initialState: row.warned)
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: row.mailboxes,
+      usesTor: { tor.withLock { $0 } })
+    await controller.handle(.sessionUsable(true))
+    if row.placed {
+      await controller.handle(.start(peer: peer, media: [.audio]), warned: row.warned)
+    } else {
+      await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+      await controller.confirmMailboxWarning(callID: callID)
+      await controller.handle(.accept(media: [.audio]))
+    }
+    #expect(await eventually { await recorder.grantsAsked.count == 1 })
+    tor.withLock { $0 = true }
+    await controller.handle(.offerReceived(peer: otherChat, signal: offer(secondID), ageMs: 100))
+    if row.locks {
+      await controller.handle(.sessionUsable(false))
+      await controller.handle(.sessionUsable(true))
+    }
+
+    #expect(await controller.askBeforeAnswer(callID: secondID, media: [.audio]) == row.asked)
+    await controller.handle(.endAndAnswerWaiting(callID: secondID))
+
+    if row.asked {
+      #expect(await controller.state.waiting?.peer == otherChat)
+      #expect(await controller.state.question == .waitingIpWarning(callID: secondID))
+    } else {
+      #expect(await controller.state.peer == otherChat)
+      #expect(await eventually { await recorder.grantsAsked.count == 2 })
+      #expect(await controller.state.question == nil)
+    }
+  }
+
+  @Test("a second caller answered without being asked is no word for a third")
+  func thirdCallerIsAsked() async {
+    let recorder = Recorder()
+    let controller = makeController(recorder, foreground: Foreground(true), leavesTor: true)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.start(peer: peer, media: [.audio]), warned: true)
+    #expect(await eventually { await recorder.grantsAsked.count == 1 })
+    await controller.handle(.offerReceived(peer: otherChat, signal: offer(secondID), ageMs: 100))
+    await controller.handle(.endAndAnswerWaiting(callID: secondID))
+    #expect(await eventually { await recorder.grantsAsked.count == 2 })
+
+    await controller.handle(.offerReceived(peer: thirdChat, signal: offer(thirdID), ageMs: 100))
+
+    #expect(await controller.askBeforeAnswer(callID: thirdID, media: [.audio]))
+    await controller.handle(.endAndAnswerWaiting(callID: thirdID))
+    #expect(await controller.state.peer == otherChat)
+    #expect(await controller.state.waiting?.peer == thirdChat)
   }
 
   @Test("a call that ends by its timer takes the accepted warning with it")

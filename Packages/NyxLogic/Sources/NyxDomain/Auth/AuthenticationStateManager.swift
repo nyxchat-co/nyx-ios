@@ -284,6 +284,16 @@ public final class AuthenticationStateManager: Sendable {
 
   // MARK: - The PIN and the logout
 
+  /// Run once a session has started, before the call that started it returns.
+  @MainActor private var sessionStarted: (@MainActor @Sendable () -> Void)?
+
+  /// Sets what runs once a session has started, in place of what was set before: the app lock
+  /// closes one that starts in a process it is about to lose.
+  @MainActor
+  public func onSessionStarted(_ action: @escaping @MainActor @Sendable () -> Void) {
+    sessionStarted = action
+  }
+
   /// Called when the user completes the whole setup flow, from About You: Welcome, PIN
   /// setup, biometrics, About You. The PIN setup loaded the data keys into the
   /// `KeyGate`.
@@ -308,7 +318,7 @@ public final class AuthenticationStateManager: Sendable {
     }
 
     // Initialise Navia now that setup is completed: the user is authenticated.
-    initializeNaviaIfNeeded()
+    sessionDidStart()
   }
 
   /// Called when the user logs in with the PIN or biometrics, after its unlock loaded the data
@@ -331,7 +341,7 @@ public final class AuthenticationStateManager: Sendable {
     try await startSessionUnderLock {}
 
     // Initialise Navia now that the login succeeded.
-    initializeNaviaIfNeeded()
+    sessionDidStart()
   }
 
   /// Opens the vault and starts the session as one step under the session lock: `unlock` runs the
@@ -346,6 +356,10 @@ public final class AuthenticationStateManager: Sendable {
   /// the lock finishes first and the unlock then loads the keys again. A failed unlock leaves the
   /// teardown to run when it gets the lock.
   ///
+  /// `wanted` is asked once the unlock has succeeded. False, from a PIN pad that has gone
+  /// meanwhile, starts no session and leaves a locked one locked; the keys the unlock loaded are
+  /// dropped, unless a session still holds them.
+  ///
   /// Runs to its end whatever becomes of the caller, for the reason given at `onLoginSuccess()`.
   ///
   /// - Returns: what `unlock` returned.
@@ -353,9 +367,10 @@ public final class AuthenticationStateManager: Sendable {
   @MainActor
   public func unlockAndStartSession<Outcome: Sendable>(
     unlock: @escaping @MainActor @Sendable () async throws -> Outcome,
-    opened: @escaping @Sendable (Outcome) -> Bool
+    opened: @escaping @Sendable (Outcome) -> Bool,
+    wanted: @escaping @MainActor @Sendable () -> Bool = { true }
   ) async throws -> Outcome {
-    let outcome = try await underSessionLock { [self] in
+    let (outcome, started) = try await underSessionLock { [self] in
       let outcome: Outcome
       do {
         outcome = try await unlock()
@@ -363,16 +378,17 @@ public final class AuthenticationStateManager: Sendable {
         wipeKeysOfUnopenedGate()
         throw error
       }
-      if opened(outcome) {
+      let starts = opened(outcome) && wanted()
+      if starts {
         try await startSession(mustExist: true)
       } else {
         wipeKeysOfUnopenedGate()
       }
-      return outcome
+      return (outcome, starts)
     }
-    if opened(outcome) {
+    if started {
       log.debug("Login successful")
-      initializeNaviaIfNeeded()
+      sessionDidStart()
     }
     return outcome
   }
@@ -844,6 +860,14 @@ public final class AuthenticationStateManager: Sendable {
         }
       }
     }
+  }
+
+  /// What a session that has started sets going, before the call that started it returns: a lock
+  /// that takes it here cancels the initialise again.
+  @MainActor
+  private func sessionDidStart() {
+    initializeNaviaIfNeeded()
+    sessionStarted?()
   }
 
   /// Starts the Navia initialise when setup is completed and the user is authenticated.
