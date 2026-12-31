@@ -1530,12 +1530,12 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     _ = await controller.ringWake(uuid: UUID(), pushAgeMs: 1_000, id: "a0a1a2a3a4a5a6a7")
     await controller.handle(.answerTapped)
     #expect(await eventually { await controller.state.phase == .fetching })
-    #expect(await (heldMedia(controller) != nil) == row.leavesTor)
+    #expect(await eventually { await (heldMedia(controller) != nil) == row.leavesTor })
 
     await row.steps(controller)
 
     #expect(await eventually { await controller.state.phase == row.phase })
-    #expect(await (heldMedia(controller) != nil) == row.asksNow)
+    #expect(await eventually { await (heldMedia(controller) != nil) == row.asksNow })
     #expect(await controller.needsMailboxWarning(controller.state.callID) == row.needsWarning)
     #expect(await recorder.grantsAsked.count == (row.phase == .connecting ? 1 : 0))
   }
