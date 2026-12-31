@@ -44,6 +44,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   private let routes: any SyncRoutes
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
+  private let spread: @Sendable ([String]) -> Void
   private let log: NyxLog
 
   /// How long the items that wait for a frame wait below Maximum: one pass sends what came in meanwhile.
@@ -71,6 +72,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case reached(String?)
     /// What was queued for one mailbox when its link authenticated.
     case mailbox(String, authenticatedAt: Int64)
+    /// A frame arrived on the mailbox of a link pair: what the pair owes, but the DIDs a linked
+    /// device made, which wait for the pair's own link-up.
+    case heard(String)
   }
 
   /// When what is queued for the one device goes out.
@@ -82,6 +86,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case unasked
     /// With the next pass: the caller is inside a transaction or a receive.
     case later
+    /// Now below Maximum. At Maximum only when the link pair comes up of its own: the report would
+    /// otherwise follow the mailbox it names in the mediator's eyes.
+    case atLinkUp
   }
 
   private struct State: Sendable {
@@ -98,8 +105,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
     contacts: ContactStore, wire: any ControlWire, routes: any SyncRoutes = LinkPairSyncRoutes(),
-    clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock()
+    clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock(),
+    spread: @escaping @Sendable ([String]) -> Void = { _ in }
   ) {
+    self.spread = spread
     self.sleeper = sleeper
     self.routes = routes
     self.store = store
@@ -199,16 +208,27 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func groupLeft(groupId: String, erase: Bool, heard: HeardAction?) async throws {
-    if await routes.perConversation() { return try await dropLeaves(of: groupId) }
+    // At Maximum the leave was queued before the group went. One that did not go stays with its
+    // mailbox; one that was never given a mailbox has no way out
+    if await routes.perConversation() {
+      return try await dropLeaves(of: groupId, onlyUnrouted: true)
+    }
     try await queueLeave(groupId: groupId, erase: erase, heard: heard)
   }
 
   public func leaving(groupId: String, erase: Bool, heard: HeardAction?) async {
     guard await routes.perConversation() else { return }
     do {
+      // Read while the group stands: nothing names its mailboxes once it is left
+      var kept: [String: (our: String, peer: String)] = [:]
+      for device in await ownDevices() {
+        if let pair = try? await routes.pair(of: device, conversationId: groupId) {
+          kept[device.id] = pair
+        }
+      }
       // One queued by a leave that was cut off is replaced
       try await dropLeaves(of: groupId)
-      try await queueLeave(groupId: groupId, erase: erase, heard: heard)
+      try await queueLeave(groupId: groupId, erase: erase, heard: heard, keeping: kept)
       _ = try await withTimeoutOrNil(Self.leaveWait, clock: sleeper) { [self] in
         await flush(.leaving(groupId))
         // A pass that was running took the request over
@@ -219,16 +239,22 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  private func queueLeave(groupId: String, erase: Bool, heard: HeardAction?) async throws {
+  private func queueLeave(
+    groupId: String, erase: Bool, heard: HeardAction?,
+    keeping routes: [String: (our: String, peer: String)] = [:]
+  ) async throws {
     try await queueAction(
       groupId: groupId, type: .groupLeave,
-      body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard)
+      body: GroupLeaveBody(groupId: groupId, erase: erase).encoded(), heard: heard,
+      keeping: routes)
   }
 
-  /// Drops the leaves of `groupId` that did not go: the mailbox they would have gone on closes with
-  /// the group.
-  private func dropLeaves(of groupId: String) async throws {
-    let rows = try await leaveRows().filter { $0.conversationId == groupId }
+  /// Drops the leaves of `groupId` that did not go, or `onlyUnrouted` those kept with no mailbox
+  /// to go on.
+  private func dropLeaves(of groupId: String, onlyUnrouted: Bool = false) async throws {
+    let rows = try await leaveRows().filter {
+      $0.conversationId == groupId && !(onlyUnrouted && keptRoute(in: [$0.row]) != nil)
+    }
     try await store.remove(ids: rows.compactMap(\.row.id))
   }
 
@@ -278,7 +304,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// Writes the rows only: a pass started here would be a task of the caller's transaction.
   /// `heard` keeps its id and time, by which a device tells an old leave.
   private func queueAction(
-    groupId: String, type: DIDCommType, body: JSONObject, heard: HeardAction?
+    groupId: String, type: DIDCommType, body: JSONObject, heard: HeardAction?,
+    keeping routes: [String: (our: String, peer: String)] = [:]
   ) async throws {
     let targets = try await devices.ownDevices()
     if heard != nil, targets.contains(where: { $0.main }) { return }
@@ -286,8 +313,13 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       id: heard?.id ?? WireLimits.newID(), type: type.rawValue, body: body.serialized() ?? "{}",
       createdTime: heard?.at ?? clock.currentTimeMillis)
     let item = SyncItem.sent(conv: groupId, inner: inner)
-    guard let text = item.encoded().serialized() else { return }
     for device in targets {
+      var json = item.encoded()
+      if let route = routes[device.id] {
+        json.put(Self.keptOurDid, route.our)
+        json.put(Self.keptPeerDid, route.peer)
+      }
+      guard let text = json.serialized() else { continue }
       try await store.enqueue(
         deviceId: device.id, kind: item.kind.rawValue, conversationId: groupId, body: text,
         now: clock.currentTimeMillis, replacing: false)
@@ -326,7 +358,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     let own = await ownDevices()
     let main = !own.contains { $0.main }
     for device in own
-    where SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: !device.main) {
+    where SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: device.main) {
       await queueFor(deviceId: device.id, items: [item], send: send)
     }
   }
@@ -358,6 +390,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case .now: await flush(.linking)
     case .unasked: await flush(.unaskedLinking)
     case .later: break
+    case .atLinkUp:
+      if !(await routes.perConversation()) { await flush(.linking) }
     }
     return true
   }
@@ -499,7 +533,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     guard let did = MailboxReach.current?.mailbox,
       await ownDevices().contains(where: { $0.linkOurDid.utf8.elementsEqual(did.utf8) })
     else { return }
-    await flush(mailbox: did, authenticatedAt: clock.currentTimeMillis)
+    guard await routes.perConversation() else { return }
+    await flush(.heard(did))
   }
 
   /// A frame the person wrote went to `peerDid`: the items owed to the other devices go behind it,
@@ -577,6 +612,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     } catch {
       log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
     }
+    // A note to self goes to every other device: their link pairs take it a gap apart
+    if case .conversation(let id) = scope, id == Conversation.noteToSelfSyncId {
+      await spreadLinkPairs()
+    }
     for device in await ownDevices() where !device.linkPeerDid.isEmpty {
       guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
         continue
@@ -586,6 +625,19 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       case .moveOn: continue
       }
     }
+  }
+
+  /// Tells of the link pairs that are mailboxes and owe something, where there is more than one.
+  private func spreadLinkPairs() async {
+    var pairs: [String] = []
+    for device in await ownDevices() where !device.linkPeerDid.isEmpty {
+      if await routes.isIsolated(device.linkOurDid),
+        (try? await store.pending(deviceId: device.id))?.isEmpty == false
+      {
+        pairs.append(device.linkOurDid)
+      }
+    }
+    if pairs.count > 1 { spread(pairs) }
   }
 
   private enum Outcome { case moveOn, held }
@@ -643,13 +695,27 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       case .leaving, .linking: dial = true
       case .all, .unaskedLinking:
         if isolated { continue }
+      // A pair that is no mailbox is written for a mailbox's work never: the frame of the main
+      // account would follow it
       case .reached(let did):
-        if isolated && !(did.map { $0.utf8.elementsEqual(route.our.utf8) } ?? false) { continue }
+        if let did {
+          if !isolated || !did.utf8.elementsEqual(route.our.utf8) { continue }
+        } else if isolated {
+          continue
+        }
+        group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
       case .mailbox(let did, let authenticatedAt):
         if !isolated || !route.our.utf8.elementsEqual(did.utf8) { continue }
         group = group.filter { $0.queuedAt <= authenticatedAt }
-        if group.isEmpty { continue }
+      case .heard(let did):
+        if !isolated || !route.our.utf8.elementsEqual(did.utf8) { continue }
+        group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
       }
+      // Behind a note to self too they wait
+      if behindNote && key != note {
+        group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue }
+      }
+      if group.isEmpty { continue }
       let outcome = await NoMailboxDial.$active.withValue(!dial) {
         await send(group, from: route.our, to: route.peer)
       }
@@ -679,7 +745,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// or those of linking. `deliver` narrows it further by the mailbox they would go on.
   private static func admits(_ scope: Scope, key: String) -> Bool {
     switch scope {
-    case .all, .mailbox: true
+    case .all, .mailbox, .heard: true
     case .conversation(let id), .leaving(let id): key == "conv:\(id)"
     case .linking, .unaskedLinking, .reached: !key.hasPrefix("conv:")
     }
