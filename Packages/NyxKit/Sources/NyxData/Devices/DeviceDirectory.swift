@@ -34,13 +34,16 @@ public struct DeviceDirectory: Sendable {
 
   /// Each of `roots`, in order, followed by its live linked devices: the DIDs a copy has to go to.
   /// An account of one device answers with `roots` alone. A DID that two roots list is kept once,
-  /// under the first.
+  /// under the first, and a root asked about stays itself whoever's list names it: a list cannot
+  /// claim another member of a group as its device.
   public func fanOut(_ roots: [String]) async throws -> [DeviceTarget] {
     let linked = Dictionary(grouping: try await store.devices(roots: roots), by: \.rootDid)
     var seen = Set<String>()
+    let asked = Set(roots)
     var targets: [DeviceTarget] = []
     for root in roots {
-      for did in [root] + (linked[root] ?? []).map(\.deviceDid) where seen.insert(did).inserted {
+      let devices = (linked[root] ?? []).map(\.deviceDid).filter { !asked.contains($0) }
+      for did in [root] + devices where seen.insert(did).inserted {
         targets.append(DeviceTarget(did: did, root: root))
       }
     }

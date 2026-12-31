@@ -76,6 +76,35 @@ struct RatchetSealerTests {
     #expect(!resend.body.contains("1700000000000"), "the time stays inside the ciphertext")
   }
 
+  @Test("nothing is sealed for a pair held since a call, and no session is asked for")
+  func heldPair() async throws {
+    let (alice, bob) = try peers()
+    let bundle = try await bob.service.mintBundle(ourDid: bob.did)
+    _ = try await bob.service.startOutbound(
+      ourDid: bob.did, peerDid: alice.did,
+      bundle: try await alice.service.mintBundle(ourDid: alice.did))
+    _ = try await alice.service.startOutbound(ourDid: alice.did, peerDid: bob.did, bundle: bundle)
+    let ct = try await alice.seal("m-1", to: bob)
+    _ = await bob.service.openLive(
+      ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true }, held: { _ in })
+    let sealer = sealer(for: bob)
+
+    await #expect(throws: RatchetNoSessionError.self) {
+      try await sealer.seal(
+        RatchetOutbound(id: "m-2", type: RatchetPeer.chatType, body: "hi"), from: bob.did,
+        to: alice.did)
+    }
+    #expect(try await sealer.awaits(from: bob.did, to: alice.did))
+    #expect(bob.initSender.all.isEmpty)
+
+    await bob.service.releaseHeld()
+
+    #expect(try await !sealer.awaits(from: bob.did, to: alice.did))
+    _ = try await sealer.seal(
+      RatchetOutbound(id: "m-3", type: RatchetPeer.chatType, body: "hi"), from: bob.did,
+      to: alice.did)
+  }
+
   @Test("a message to a peer whose device list is known names its tag, and one to any other none")
   func namesTheListItUsed() async throws {
     let (alice, bob) = try peers()

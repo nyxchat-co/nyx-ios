@@ -3,6 +3,7 @@ import NyxDomain
 import NyxFoundation
 import NyxPersistence
 import NyxProtocol
+import os
 
 /// The main device's answer to a sender whose device list of ours is out of date (navia's
 /// `docs/protocol.md`, 2.7 and 7.7): nyx-android's `StaleListRelay`.
@@ -16,6 +17,11 @@ import NyxProtocol
 ///
 /// A linked device relays nothing, an account with one device has no list, and a type that is not
 /// a message between two people (a receipt, a roster) is not relayed.
+///
+/// The sender of a `gcall-start` with a stale tag may seat a removed device in the call it
+/// started, so it is owed the list even when no linked device is left, and the row leaves at once.
+/// At Maximum it waits as every other quiet row does: a frame to one chat alone there would tell
+/// the mediator which pair the start came over.
 public final class StaleListRelay: Sendable {
   private let devices: DeviceStore
   private let conversations: ConversationStore
@@ -24,12 +30,21 @@ public final class StaleListRelay: Sendable {
   private let oweList:
     @Sendable (_ conversationId: String, _ recipient: String, _ list: DevicesBody)
       async throws -> Void
+  private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
   private let clock: any NyxClock
+  /// The recipients and list tags a call start has already sent a list to, in this process.
+  let released = OSAllocatedUnfairLock(initialState: Set<[String?]>())
+
+  /// The erase of this phone: what the erased account sent says nothing of the next one.
+  public func forgetReleased() {
+    released.withLock { $0 = [] }
+  }
 
   public init(
     devices: DeviceStore, conversations: ConversationStore, groupMembers: GroupMemberStore,
     outbox: SyncOutbox,
     oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
+    release: @escaping @Sendable (String, String) async -> Void,
     clock: any NyxClock = SystemClock()
   ) {
     self.devices = devices
@@ -37,20 +52,22 @@ public final class StaleListRelay: Sendable {
     self.groupMembers = groupMembers
     self.outbox = outbox
     self.oweList = oweList
+    self.release = release
     self.clock = clock
   }
 
   /// Looks at the peer message `messageJson` (a handler document) and relays it when its sender
-  /// used a stale list.
-  public func check(messageJson: String) async throws {
+  /// used a stale list. `newCall` says that it started a group call not known here.
+  public func check(messageJson: String, newCall: Bool) async throws {
     guard let json = try? JSONObject(parsing: messageJson),
       let type = json.optNonEmptyString("type"), SyncInner.relayed.contains(type),
       let id = json.optNonEmptyString("id"), let from = json.optNonEmptyString("from"),
       let ourRoot = json.optJSONArray("to")?.optNonEmptyString(0),
       let text = bodyText(json.opt("body"))
     else { return }
+    let callStart = type == DIDCommType.gcallStart.rawValue
     let own = try await devices.ownDevices()
-    guard !own.isEmpty, !own.contains(where: { $0.main }),
+    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }),
       let list = try await devices.list(root: ourRoot), list.own,
       json.optNonEmptyString(InboundMessageJson.fieldDl) != list.tag,
       let conversationId = try await conversation(of: from)
@@ -68,6 +85,13 @@ public final class StaleListRelay: Sendable {
       conversationId: conversationId, from: from, receivedAt: receivedAt, inner: inner)
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
+    // Only a call new here, and once for each recipient and list: a start sent again and again
+    // makes this phone answer once
+    if callStart, newCall,
+      released.withLock({ $0.insert([recipient, list.tag]).inserted })
+    {
+      await release(conversationId, recipient)
+    }
   }
 
   private func bodyText(_ body: JSONValue?) -> String? {

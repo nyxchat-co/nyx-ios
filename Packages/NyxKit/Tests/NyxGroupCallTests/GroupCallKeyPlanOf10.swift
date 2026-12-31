@@ -124,6 +124,8 @@ struct GroupCallKeyPlanOf10: Sendable {
       peers[pid]?.hasKey = false
       peers[pid]?.lastNeed = now
       return [.sendNeed(to: pid)]
+    // A 1.0 app knows no seat of our own account
+    case .own: return []
     case .reconnected:
       guard !peers.isEmpty else { return [] }
       let proven = provenPids

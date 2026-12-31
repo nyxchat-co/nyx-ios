@@ -154,8 +154,8 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
-  public func checkStaleList(messageJson: String) async throws {
-    try await relay.check(messageJson: messageJson)
+  public func checkStaleList(messageJson: String, newCall: Bool) async throws {
+    try await relay.check(messageJson: messageJson, newCall: newCall)
   }
 
   public func applySync(messageJson: String) async throws {

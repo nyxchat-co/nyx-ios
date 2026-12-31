@@ -4,6 +4,7 @@ import NyxDomain
 import NyxFoundation
 import NyxLogicTestSupport
 import Testing
+import os
 
 @testable import NyxData
 @testable import NyxPersistence
@@ -42,7 +43,8 @@ struct RatchetOpenLiveTests {
   @Test("a pre-key message from a pinned identity opens and makes the session")
   func pinnedPreKeyOpens() async throws {
     let (alice, bob, ct) = try await preKeyMessage(pinned: true)
-    let plain = await bob.service.openLive(ourDid: bob.did, peerDid: alice.did, ciphertext: ct)
+    let plain = await bob.service.openLive(
+      ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true }, held: nil)
     #expect(plain != nil)
     #expect(try await bob.pendingIds().isEmpty)
     #expect(bob.initSender.all.isEmpty)
@@ -52,7 +54,10 @@ struct RatchetOpenLiveTests {
   @Test("a pre-key message from an unpinned identity opens nothing and makes no session")
   func unpinnedPreKeyRefused() async throws {
     let (alice, bob, ct) = try await preKeyMessage(pinned: false)
-    #expect(await bob.service.openLive(ourDid: bob.did, peerDid: alice.did, ciphertext: ct) == nil)
+    #expect(
+      await bob.service.openLive(
+        ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true }, held: nil)
+        == nil)
     #expect(try await bob.service.hasSession(ourDid: bob.did, peerDid: alice.did) == false)
     #expect(bob.initSender.all.isEmpty)
   }
@@ -70,7 +75,9 @@ struct RatchetOpenLiveTests {
     let forged = try await mallory.seal("m-1", to: bob)
 
     #expect(
-      await bob.service.openLive(ourDid: bob.did, peerDid: alice.did, ciphertext: forged) == nil)
+      await bob.service.openLive(
+        ourDid: bob.did, peerDid: alice.did, ciphertext: forged, accept: { _ in true }, held: nil)
+        == nil)
     #expect(bob.initSender.all.isEmpty)
   }
 
@@ -94,8 +101,32 @@ struct RatchetOpenLiveTests {
   func garbageRefused() async throws {
     let (alice, bob, _) = try await preKeyMessage(pinned: true)
     #expect(
-      await bob.service.openLive(ourDid: bob.did, peerDid: alice.did, ciphertext: Data([1, 2, 3]))
+      await bob.service.openLive(
+        ourDid: bob.did, peerDid: alice.did, ciphertext: Data([1, 2, 3]), accept: { _ in true },
+        held: nil)
         == nil)
     #expect(bob.initSender.all.isEmpty)
+  }
+
+  @Test("openLive keeps nothing of a message its caller refuses")
+  func refusedLeavesNothing() async throws {
+    let (alice, bob, ct) = try await preKeyMessage(pinned: true)
+    let before = try await bob.storage.ratchet.sessionsOf(ourDid: bob.did, peerDid: alice.did)
+    let held = OSAllocatedUnfairLock(initialState: 0)
+
+    let refused = await bob.service.openLive(
+      ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in false },
+      held: { _ in held.withLock { $0 += 1 } })
+
+    #expect(refused == nil)
+    let after = try await bob.storage.ratchet.sessionsOf(ourDid: bob.did, peerDid: alice.did)
+    #expect(after.map(\.sessionId) == before.map(\.sessionId))
+    #expect(held.withLock { $0 } == 0)
+    #expect(!bob.service.isHeld(ourDid: bob.did, peerDid: alice.did))
+    // Its one-time key is still there
+    #expect(
+      await bob.service.openLive(
+        ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true }, held: nil)
+        != nil)
   }
 }

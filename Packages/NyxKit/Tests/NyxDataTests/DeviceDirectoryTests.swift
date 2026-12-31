@@ -43,6 +43,20 @@ struct DeviceDirectoryTests {
     #expect(try await directory.peerDevices("did:peer:2.a").isEmpty)
   }
 
+  @Test("a root asked about stays itself, whoever's list names it as a device")
+  func aRootStaysItself() async throws {
+    try await apply(
+      "did:peer:2.a", version: 1, devices: ["did:peer:2.a2", "did:peer:2.b"])
+
+    let targets = try await storage.devices.fanOut(["did:peer:2.a", "did:peer:2.b"])
+
+    #expect(
+      targets.map { [$0.did, $0.root] } == [
+        ["did:peer:2.a", "did:peer:2.a"], ["did:peer:2.a2", "did:peer:2.a"],
+        ["did:peer:2.b", "did:peer:2.b"],
+      ])
+  }
+
   @Test("our device DID is the root on the main device and the linked DID on a linked one")
   func ourDeviceDid() async throws {
     #expect(try await storage.devices.ourDeviceDid("did:peer:2.me") == "did:peer:2.me")

@@ -271,6 +271,11 @@ extension AppContainer {
         storageWork.refresh()
         wakeRefresh.cancel()
         diagLog.forget()
+        // The session's graph lives on after the erase, with what it keeps in memory alone
+        if isSessionOpened {
+          session().ratchetService.forgetHolds()
+          session().staleListRelay.forgetReleased()
+        }
         // The attempts of the erased account stay in memory otherwise, a lockout with them, and
         // the next account's first PIN would be counted on top
         try? preferences.reloadPinAttemptInfo()

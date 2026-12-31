@@ -294,6 +294,7 @@ public final class IncomingControlFrameHandler: Sendable {
           try await groupCalls?.applyStart(
             start, from: from, conversation: resolved.conversation,
             receivedAt: InboundReceivedAt.timestampOf(json, now: clock.currentTimeMillis)) ?? false
+        try await sync?.callStart(message, newCall: recorded)
         outcome = recorded ? "recorded a call" : "recorded nothing"
       case .gcallEnd(let end):
         guard resolved.conversation.type == .group,

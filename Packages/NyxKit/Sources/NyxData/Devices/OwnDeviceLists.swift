@@ -68,7 +68,6 @@ public struct OwnDeviceLists: RebindLists {
     }
     let known = try await store.device(keys.did)
     var list = try await store.list(root: keys.root).flatMap { $0.own ? $0 : nil }
-    var withoutSpare: Set<String> = []
     if known == nil {
       let linked = try await store.linkedDevices(of: keys.root)
       if try await usedLocally(keys.did) || linked.count >= LinkRules.maxLinked {
@@ -82,11 +81,7 @@ public struct OwnDeviceLists: RebindLists {
       list = signed
       var handed: [SpareHandOver] = []
       for peer in chat.peers {
-        if let spare = try await spares(chat.root, peer) {
-          handed.append(spare)
-        } else {
-          withoutSpare.insert(peer)
-        }
+        if let spare = try await spares(chat.root, peer) { handed.append(spare) }
       }
       await outbox.queueFor(
         deviceId: device.id,
@@ -102,9 +97,9 @@ public struct OwnDeviceLists: RebindLists {
         try await oweList(
           chat.conversationId, recipient,
           DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]))
-        // A contact that parked no spare cannot be started from the new device, which then sends an
-        // `init` from its device DID: the contact has to know the device first
-        if withoutSpare.contains(bundle.peer) { await release(chat.conversationId, recipient) }
+        // At once, as at a removal: a contact that does not know the new device takes it for an
+        // app too old to hear it in a call, and drops its first message
+        await release(chat.conversationId, recipient)
       }
     }
   }

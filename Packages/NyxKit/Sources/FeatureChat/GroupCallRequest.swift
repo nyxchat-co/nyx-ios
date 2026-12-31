@@ -36,6 +36,7 @@ public enum GroupCallText {
     case .relayRequired: L10n.string(.groupCallRelayRequired)
     case .connectionLost: L10n.string(.groupCallConnectionLost)
     case .mainDeviceOnly: L10n.string(.gcallMainDeviceOnly)
+    case .notReady: L10n.string(.gcallNotReadyHere)
     }
   }
 }

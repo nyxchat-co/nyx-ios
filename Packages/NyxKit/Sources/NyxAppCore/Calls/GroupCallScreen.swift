@@ -293,7 +293,16 @@ public final class GroupCallScreenModel {
     case .relayRequired: .groupCallRelayRequired
     case .connectionLost: .groupCallConnectionLost
     case .mainDeviceOnly: .gcallMainDeviceOnly
+    case .notReady: .gcallNotReadyHere
     }
+  }
+
+  /// The member to say has to update, by the name the group's member list shows; nil when there
+  /// is none, and while the app is locked.
+  var outdatedName: String? {
+    guard !isLocked, let outdated = state.needsUpdate else { return nil }
+    let name = people[outdated.memberDid]?.nickname ?? outdated.name
+    return name.isEmpty ? L10n.string(.groupCallUnknownParticipant) : name
   }
 
   /// The tiles in pages of six, so a large call is paged instead of shrunk.
@@ -478,7 +487,7 @@ struct GroupCallScreen: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: NyxDimensions.spacingSmall) {
         ForEach(tiles) { tile in
-          GroupCallTile(participant: tile, seed: model.seed(of: tile))
+          GroupCallTile(participant: tile, seed: model.seed(of: tile), isInStrip: true)
             .frame(width: Self.stripTile, height: Self.stripTile)
             .onTapGesture { onTap?(tile.pid) }
         }
@@ -520,6 +529,14 @@ struct GroupCallScreen: View {
   /// on its left, the camera and its flip on its right.
   private var controls: some View {
     VStack(spacing: 0) {
+      if let name = model.outdatedName {
+        Text(L10n.string(.gcallNeedsUpdate, name))
+          .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colors.content.copy(alpha: 0.7).color)
+          .multilineTextAlignment(.center)
+          .padding(.top, NyxDimensions.spacingMedium)
+          .padding(.horizontal, NyxDimensions.spacingLarge)
+      }
       if model.state.controls.muted {
         Text(L10n.string(.gcallMicrophoneOff))
           .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
@@ -582,11 +599,12 @@ struct GroupCallScreen: View {
           AvatarImage(
             name: GroupCallTile.name(participant), seed: model.seed(of: participant),
             picture: participant.picture, size: .ui(40), cornerRadius: .ui(20))
-          Text(GroupCallTile.name(participant))
-            .nyxTextStyleInLineBox(NyxTypography.bodyLarge)
-            .foregroundStyle(theme.colors.content.color)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          GroupCallNameLine(
+            text: GroupCallTile.label(participant), name: GroupCallTile.name(participant),
+            style: NyxTypography.bodyLarge
+          )
+          .foregroundStyle(theme.colors.content.color)
+          .frame(maxWidth: .infinity, alignment: .leading)
           if participant.muted {
             NyxIconView(icon: .microphoneOffFilled, size: .ui(20))
               .foregroundStyle(theme.colors.content.color)
@@ -606,12 +624,20 @@ struct GroupCallTile: View {
   let participant: GroupCallParticipant
   /// What colours the participant's generated avatar.
   let seed: String
+  /// A tile of the strip is too narrow for more than the name; VoiceOver still reads it all.
+  var isInStrip = false
 
   private static let avatar: CGFloat = .ui(64)
 
   static func name(_ participant: GroupCallParticipant) -> String {
     participant.name.isEmpty
       ? L10n.string(.groupCallUnknownParticipant) : participant.name
+  }
+
+  /// What is written under a participant: a member's second device is told apart from the first.
+  static func label(_ participant: GroupCallParticipant) -> String {
+    participant.otherDevice
+      ? L10n.string(.gcallOtherDevice, name(participant)) : name(participant)
   }
 
   var body: some View {
@@ -636,9 +662,10 @@ struct GroupCallTile: View {
           NyxIconView(icon: .microphoneOffFilled, size: .ui(16))
             .accessibilityLabel(L10n.string(.gcallMuted))
         }
-        Text(Self.name(participant))
-          .nyxTextStyleInLineBox(NyxTypography.bodySmall)
-          .lineLimit(1)
+        GroupCallNameLine(
+          text: isInStrip ? Self.name(participant) : Self.label(participant),
+          name: Self.name(participant), style: NyxTypography.bodySmall,
+          spoken: Self.label(participant))
       }
       .foregroundStyle(theme.colors.content.color)
       .padding(NyxDimensions.spacingSmall)
@@ -655,6 +682,39 @@ struct GroupCallTile: View {
   }
 }
 
+/// A line that says who is shown. Where it is too long the name in it is shortened first, and what
+/// the line says beside the name only where that alone does not fit.
+struct GroupCallNameLine: View {
+  let text: String
+  let name: String
+  let style: NyxTextStyle
+  /// What VoiceOver reads where the line shows less; nil for `text`.
+  var spoken: String?
+
+  /// `text` cut around the first place `name` stands in it; all of it as the name when it does
+  /// not.
+  static func parts(_ text: String, name: String) -> (before: String, name: String, after: String) {
+    guard let range = text.range(of: name, options: .literal) else { return ("", text, "") }
+    return (String(text[..<range.lowerBound]), name, String(text[range.upperBound...]))
+  }
+
+  var body: some View {
+    let parts = Self.parts(text, name: name)
+    HStack(spacing: 0) {
+      if !parts.before.isEmpty { line(parts.before).layoutPriority(1) }
+      line(parts.name)
+      if !parts.after.isEmpty { line(parts.after).layoutPriority(1) }
+    }
+    // Read by VoiceOver as one label
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(spoken ?? text)
+  }
+
+  private func line(_ part: String) -> some View {
+    Text(part).nyxTextStyleInLineBox(style).lineLimit(1)
+  }
+}
+
 /// The one screen of the call, drawn whole and large, with the name of whoever shares it.
 struct GroupCallScreenTile: View {
   @Environment(\.nyxTheme) private var theme
@@ -668,11 +728,12 @@ struct GroupCallScreenTile: View {
         GroupCallScreenVideo(pid: sharer.pid)
       }
       .clipShape(RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusXLarge))
-      Text(L10n.string(.gcallScreenOf, GroupCallTile.name(sharer)))
-        .nyxTextStyleInLineBox(NyxTypography.bodySmall)
-        .foregroundStyle(theme.colors.content.color)
-        .lineLimit(1)
-        .padding(NyxDimensions.spacingSmall)
+      GroupCallNameLine(
+        text: L10n.string(.gcallScreenOf, GroupCallTile.label(sharer)),
+        name: GroupCallTile.name(sharer), style: NyxTypography.bodySmall
+      )
+      .foregroundStyle(theme.colors.content.color)
+      .padding(NyxDimensions.spacingSmall)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

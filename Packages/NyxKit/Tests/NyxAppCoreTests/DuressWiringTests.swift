@@ -1,5 +1,4 @@
 import Foundation
-import NyxData
 import NyxFoundation
 import NyxWake
 import Testing
@@ -7,6 +6,7 @@ import Testing
 @testable import FeatureLock
 @testable import NyxAppCore
 @testable import NyxCall
+@testable import NyxData
 @testable import NyxDomain
 @testable import NyxSecurity
 
@@ -120,6 +120,21 @@ struct DuressWiringTests {
     #expect(leftovers.filter { FileManager.default.fileExists(atPath: $0.path) } == [])
     #expect(mirror.current() != true)
     #expect(try !reset.resetIfNewInstall())
+  }
+
+  @Test("the wipe forgets the pairs held since a call and the lists already sent to a caller")
+  func wipeForgetsWhatACallLeft() async throws {
+    let session = container.session()
+    session.ratchetService.hold(ourDid: "did:me", peerDid: "did:a")
+    session.staleListRelay.released.withLock { _ = $0.insert(["did:a", "tag"]) }
+    let reset = InstallReset(
+      stores: [], marker: FileInstallMarker(url: harness.directory.appending(path: "installed")),
+      containerStores: FileContainerStores(root: harness.directory), setupFlag: { false })
+
+    try await container.makeDeviceWipe(installReset: reset).wipe()
+
+    #expect(!session.ratchetService.isHeld(ourDid: "did:me", peerDid: "did:a"))
+    #expect(session.staleListRelay.released.withLock { $0.isEmpty })
   }
 
   @Test("the wipe's first step forgets the wake keys, so none is left when the directories go")
