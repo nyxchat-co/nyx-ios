@@ -3,6 +3,7 @@ import NyxFoundation
 import NyxLogicTestSupport
 import NyxProtocol
 import Testing
+import os
 
 @testable import NyxDomain
 
@@ -23,6 +24,7 @@ struct ForwardMessagesUseCaseTests {
   private let forwarded = FakeForwardAttachmentRepository()
   private let transfers = FakeAttachmentTransferRepository()
   private let access = FakeNotificationAccessRepository()
+  private let told = OSAllocatedUnfairLock(initialState: [[String]]())
   private let useCase: ForwardMessagesUseCase
 
   init() {
@@ -34,7 +36,8 @@ struct ForwardMessagesUseCaseTests {
       requestNotificationPermission: RequestNotificationPermissionUseCase(
         accessRepository: access,
         pushAllowed: { true },
-        prompter: RecordingNotificationPermissionPrompter()))
+        prompter: RecordingNotificationPermissionPrompter()),
+      spread: { [told] ids in told.withLock { $0.append(ids) } })
     groups.stub { $0.getOurGroupDid = { $0 == Self.group ? Self.groupDid : nil } }
     given(
       chats: [
@@ -67,6 +70,13 @@ struct ForwardMessagesUseCaseTests {
       sent().filter { $0.conversationId == Self.group }.map(\.senderId)
         == Array(repeating: Self.groupDid, count: 3))
     #expect(sent().allSatisfy { $0.replyTo == nil && $0.linkPreview == nil })
+  }
+
+  @Test("tells of every chat of a forward before it writes any")
+  func spreadsTheTargets() async throws {
+    try await useCase(params(["m1"], to: [Self.direct, Self.group]))
+
+    #expect(told.withLock { $0 } == [[Self.direct, Self.group]])
   }
 
   @Test("sends the text of a message that mentions someone without its mentions")

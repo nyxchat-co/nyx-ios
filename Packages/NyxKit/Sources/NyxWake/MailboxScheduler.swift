@@ -43,7 +43,10 @@ public struct MailboxChance: Sendable {
 /// - the sweep, for frames that are never hinted and to keep the 90-day stamp alive: one mailbox at
 ///   a time, the least recently connected first with a random pick among the oldest quarter, gaps
 ///   of 30 to 90 s. A mailbox with traffic in the last 14 days is due once a day, any other once a
-///   week.
+///   week. One that holds something the person did and has not sent yet, or one a hit did not
+///   bring up, is due at once and goes ahead of the others, one mailbox per gap like them; once
+///   the sweep has dialled it, it is due by its period again. One whose dial failed is passed over
+///   while another is due.
 ///
 /// Links go up and down through a `MailboxDialer`; time and chance are parameters, so a test runs it
 /// without waiting.
@@ -57,6 +60,12 @@ public actor MailboxScheduler {
   private var order: [String] = []
   private var dialing: [String: Task<Bool, Never>] = [:]
   private var pinned: String?
+  /// The owing mailboxes the sweep has dialled: each goes ahead of the others once.
+  private var sweptOwing: Set<String> = []
+  /// The mailboxes a hit did not bring up: they owe it until their link comes up.
+  private var unreached: Set<String> = []
+  /// The mailboxes whose last dial failed: the sweep takes another due one first.
+  private var failed: Set<String> = []
   private var tasks: [Task<Void, Never>] = []
 
   public init(
@@ -103,6 +112,9 @@ public actor MailboxScheduler {
     lastFrameAt = [:]
     order = []
     dialing = [:]
+    sweptOwing = []
+    unreached = []
+    failed = []
   }
 
   /// The chat on screen is `did` (or none): its link comes up at once and is not the one that makes
@@ -138,6 +150,9 @@ public actor MailboxScheduler {
     }
     guard !owners.isEmpty else { return [] }
     let left = await catchUp(Set(owners.values))
+    // Not only at the next open session: the sweep owes each of them one turn
+    unreached.formUnion(left)
+    sweptOwing.subtract(left)
     return Set(owners.filter { left.contains($0.value) }.keys)
   }
 
@@ -146,6 +161,10 @@ public actor MailboxScheduler {
   /// cancelled, and those whose dial failed.
   @discardableResult
   public func catchUp(_ dids: Set<String>) async -> Set<String> {
+    // No turn is taken while Tor is down: links kept waiting would all dial in the second it
+    // returned
+    await dialer.awaitReady()
+    if Task.isCancelled { return dids }
     var owed = Set<String>()
     if let pinned, dids.contains(pinned), await !bringUp(pinned) { owed.insert(pinned) }
     var first = true
@@ -176,10 +195,20 @@ public actor MailboxScheduler {
 
   /// Dials the next mailbox of the sweep, or none when none is due. Returns its DID.
   public func sweepOnce() async -> String? {
-    let boxes = await dialer.mailboxes()
-    guard let next = Self.nextSweep(boxes, hot: Set(order), now: now(), chance: chance) else {
-      return nil
+    guard await dialer.isReady() else { return nil }
+    let boxes = await dialer.mailboxes().map { box in
+      unreached.contains(box.did)
+        ? MailboxActivity(
+          did: box.did, lastConnectedAtMs: box.lastConnectedAtMs,
+          lastTrafficAtMs: box.lastTrafficAtMs, owes: true)
+        : box
     }
+    sweptOwing.formIntersection(boxes.filter(\.owes).map(\.did))
+    guard
+      let next = Self.nextSweep(
+        boxes, hot: Set(order), swept: sweptOwing, failed: failed, now: now(), chance: chance)
+    else { return nil }
+    if boxes.contains(where: { $0.did == next && $0.owes }) { sweptOwing.insert(next) }
     return await bringUp(next) ? next : nil
   }
 
@@ -204,9 +233,14 @@ public actor MailboxScheduler {
     let up = await dial.value
     dialing[did] = nil
     if !up {
+      failed.insert(did)
+      // Or the link would go on waiting, and dial beside every other that waited with it
+      await dialer.giveUp(did)
       forget(did)
-    } else if lastFrameAt[did] != nil {
-      lastFrameAt[did] = now()
+    } else {
+      failed.remove(did)
+      unreached.remove(did)
+      if lastFrameAt[did] != nil { lastFrameAt[did] = now() }
     }
     return up
   }
@@ -248,29 +282,36 @@ public actor MailboxScheduler {
 
   /// A gap with an exponential distribution of mean 8 s, held to 2 to 30 s.
   static func catchUpGap(_ chance: MailboxChance) -> Duration {
-    let raw = chance.exponential(
-      mean: Double(AppConstants.Mailbox.catchUpGapMean.wholeMilliseconds))
-    let low = AppConstants.Mailbox.catchUpGapMin.wholeMilliseconds
-    let high = AppConstants.Mailbox.catchUpGapMax.wholeMilliseconds
-    return .milliseconds(min(high, max(low, Int64(raw))))
+    AppConstants.Mailbox.catchUpGap(
+      raw: chance.exponential(
+        mean: Double(AppConstants.Mailbox.catchUpGapMean.wholeMilliseconds)))
   }
 
-  /// The mailbox the sweep dials next: among those not in `hot` and due (traffic in the last 14
-  /// days: not connected for a day; any other: for a week), the least recently connected first,
-  /// picked at random from the oldest quarter. Nil when none is due.
+  /// The mailbox the sweep dials next, among those not in `hot` and due: one with traffic in the
+  /// last 14 days and not connected for a day, any other not connected for a week, or one that owes
+  /// something and that the sweep has not dialled for it yet (`swept`). Such an owing one is picked
+  /// first, at random; otherwise the least recently connected come first, picked at random from the
+  /// oldest quarter. One of `failed`, whose last dial failed, is picked only when no other is due.
+  /// Nil when none is due.
   static func nextSweep(
-    _ mailboxes: [MailboxActivity], hot: Set<String>, now: Int64, chance: MailboxChance
+    _ mailboxes: [MailboxActivity], hot: Set<String>, swept: Set<String> = [],
+    failed: Set<String> = [], now: Int64, chance: MailboxChance
   ) -> String? {
     let window = AppConstants.Mailbox.sweepActiveWindow.wholeMilliseconds
     let active = AppConstants.Mailbox.sweepActivePeriod.wholeMilliseconds
     let idle = AppConstants.Mailbox.sweepIdlePeriod.wholeMilliseconds
-    let due =
+    let all =
       mailboxes
       .filter { box in
         let period = now - box.lastTrafficAtMs <= window ? active : idle
-        return !hot.contains(box.did) && now - box.lastConnectedAtMs >= period
+        return !hot.contains(box.did)
+          && (box.owes && !swept.contains(box.did) || now - box.lastConnectedAtMs >= period)
       }
       .sorted { $0.lastConnectedAtMs < $1.lastConnectedAtMs }
+    let others = all.filter { !failed.contains($0.did) }
+    let due = others.isEmpty ? all : others
+    let owing = due.filter { $0.owes && !swept.contains($0.did) }
+    if !owing.isEmpty { return chance.pick(owing)?.did }
     guard !due.isEmpty else { return nil }
     let quarter = max(1, (due.count + 3) / 4)
     return chance.pick(Array(due.prefix(quarter)))?.did

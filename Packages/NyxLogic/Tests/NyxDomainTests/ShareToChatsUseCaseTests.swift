@@ -2,6 +2,7 @@ import Foundation
 import NyxFoundation
 import NyxLogicTestSupport
 import Testing
+import os
 
 @testable import NyxDomain
 
@@ -22,6 +23,8 @@ struct ShareToChatsUseCaseTests {
   private let transfers = FakeAttachmentTransferRepository()
   private let pendingShare = PendingShareStore()
   private let useCase: ShareToChatsUseCase
+  /// The chats each share was told of, with whether anything of it was stored by then.
+  private let told = OSAllocatedUnfairLock(initialState: [([String], Bool)]())
 
   init() {
     let access = FakeNotificationAccessRepository()
@@ -35,7 +38,16 @@ struct ShareToChatsUseCaseTests {
         requestNotificationPermission: RequestNotificationPermissionUseCase(
           accessRepository: access, pushAllowed: { true },
           prompter: RecordingNotificationPermissionPrompter())),
-      pendingShare: pendingShare)
+      pendingShare: pendingShare,
+      spread: { [told, messageRepository, outgoing] ids in
+        let texts = messageRepository.calls.contains { call in
+          if case .storeForSending = call { true } else { false }
+        }
+        let items = outgoing.calls.contains { call in
+          if case .createMessages = call { true } else { false }
+        }
+        told.withLock { $0.append((ids, texts || items)) }
+      })
     let chats = [
       Self.chat(Self.direct, .direct), Self.chat(Self.note, .noteToSelf),
       Self.chat(Self.whistle, .whistle), Self.chat(Self.closed, .direct, status: .closed),
@@ -81,6 +93,19 @@ struct ShareToChatsUseCaseTests {
     #expect(created.map(\.conversationId) == [Self.direct, Self.note])
     #expect(created.map(\.content) == ["look", "look"])
     #expect(transfers.calls == created.map { .enqueueSend(messageId: $0.id) })
+  }
+
+  @Test(
+    "tells of the chats of a share before any of it is stored, so their mailboxes take turns",
+    arguments: [textShare, fileShare])
+  func tellsOfTheChatsFirst(content: SharedContent) async throws {
+    pendingShare.offer(content)
+
+    _ = try await useCase(params(content, "look", to: [Self.direct, Self.closed, Self.note]))
+
+    let heard = told.withLock { $0 }
+    #expect(heard.map(\.0) == [[Self.direct, Self.note]])
+    #expect(heard.map(\.1) == [false])
   }
 
   @Test("keeps the share waiting when nothing could be stored")

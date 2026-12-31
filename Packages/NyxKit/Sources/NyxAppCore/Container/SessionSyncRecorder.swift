@@ -26,6 +26,10 @@ struct SessionSyncRecorder: SyncRecording {
     await target().localDelete(conversationId: conversationId, wireIds: wireIds)
   }
 
+  func chatDeleting(conversationId: String) async {
+    await target().chatDeleting(conversationId: conversationId)
+  }
+
   func chatDeleted(conversationId: String) async {
     await target().chatDeleted(conversationId: conversationId)
   }
@@ -56,6 +60,10 @@ struct SessionSyncRecorder: SyncRecording {
 
   func settingsChanged(name: String?, level: String?) async {
     await target().settingsChanged(name: name, level: level)
+  }
+
+  func flush(mailbox did: String, authenticatedAt: Int64) async {
+    await target().flush(mailbox: did, authenticatedAt: authenticatedAt)
   }
 
   func flush() async {

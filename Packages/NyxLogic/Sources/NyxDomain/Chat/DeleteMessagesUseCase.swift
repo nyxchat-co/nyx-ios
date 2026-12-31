@@ -26,7 +26,7 @@ public final class DeleteMessagesUseCase: Sendable {
     let deleted = try await repository.deleteForEveryone(
       conversationId: conversationId, messageIds: messageIds)
     if deleted > 0 {
-      Task { [flush] in _ = try? await flush() }
+      Task { [flush] in _ = try? await flush(actedIn: conversationId) }
     }
     return deleted
   }

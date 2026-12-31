@@ -15,7 +15,8 @@ struct MailboxLinksDialer: MailboxDialer {
     let rows = (try? await directory().activities()) ?? []
     return rows.map {
       MailboxActivity(
-        did: $0.did, lastConnectedAtMs: $0.lastAuthAtMs, lastTrafficAtMs: $0.lastAuthAtMs)
+        did: $0.did, lastConnectedAtMs: $0.lastAuthAtMs, lastTrafficAtMs: $0.lastAuthAtMs,
+        owes: $0.owes)
     }
   }
 
@@ -38,4 +39,10 @@ struct MailboxLinksDialer: MailboxDialer {
   func closeNextDue() async -> Bool { await closeDue() }
 
   func isUp(_ did: String) async -> Bool { links.isUp(did) }
+
+  func isReady() async -> Bool { links.torReady() }
+
+  func awaitReady() async { await links.awaitTor() }
+
+  func giveUp(_ did: String) async { links.giveUp(did) }
 }

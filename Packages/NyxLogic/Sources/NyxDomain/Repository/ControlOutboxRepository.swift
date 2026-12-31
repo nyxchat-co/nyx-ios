@@ -130,7 +130,8 @@ public protocol ControlOutboxRepository: Sendable {
   ) async throws
     -> EditOutcome
 
-  /// Sends what is owed. One pass at a time: a call while another runs returns at once, and the
+  /// Sends what is owed, except what a chat with an isolated mailbox owes
+  /// (`IsolatedMailboxes`), which waits for a trigger of its own. One pass at a time: a call while another runs returns at once, and the
   /// pass that holds the lock runs again for it. A row that fails does not end the pass; a
   /// connection that is gone, a rate limit or a locked app does.
   func flush() async throws -> ControlFlushSummary
@@ -139,13 +140,31 @@ public protocol ControlOutboxRepository: Sendable {
   /// the peers' frames. Any other pass leaves that to the frames the person writes.
   func flushAtConnect() async throws -> ControlFlushSummary
 
-  /// Sends what is owed from the mailbox `ourDid`, whose link has just come up, and nothing of a chat
-  /// that speaks from another DID.
-  func flush(from ourDid: String) async throws -> ControlFlushSummary
+  /// The person did something in the chat `key`, a conversation id, or our DID of a chat that is
+  /// gone: what that chat owes may bring its mailbox up, as their own message does. Sends like
+  /// `flush()`.
+  func flush(actedIn key: String) async throws -> ControlFlushSummary
+
+  /// Sends what was owed from the mailbox `ourDid` when its link authenticated at
+  /// `authenticatedAt` (epoch ms), and nothing of a chat that speaks from another DID; the sync
+  /// items of that mailbox go behind it. It wakes no link.
+  func flush(from ourDid: String, authenticatedAt: Int64) async throws -> ControlFlushSummary
+
+  /// Sends what a chat with an isolated mailbox owes `pair.peerDid` from `pair.ourDid`, now that the
+  /// pair has a session: a frame that found none waited for it. It wakes no link.
+  func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary
 }
 
 extension ControlOutboxRepository {
   public func flushAtConnect() async throws -> ControlFlushSummary {
+    try await flush()
+  }
+
+  public func flush(actedIn key: String) async throws -> ControlFlushSummary {
+    try await flush()
+  }
+
+  public func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary {
     try await flush()
   }
 }

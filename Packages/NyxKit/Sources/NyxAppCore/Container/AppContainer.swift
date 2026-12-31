@@ -51,7 +51,9 @@ public final class AppContainer: Sendable {
   func single<Value: Sendable>(_ key: String = #function, _ make: () throws -> Value) rethrows
     -> Value
   {
-    try singles.value(key, make)
+    // What is built once may start work that lasts: none of it takes on the reach of whatever
+    // happened to ask for it first (`MailboxReach`)
+    try MailboxReach.$current.withValue(nil) { try singles.value(key, make) }
   }
 
   // MARK: - The session

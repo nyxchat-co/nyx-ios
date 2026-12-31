@@ -111,6 +111,7 @@ public final class RetryFailedMessagesUseCase: Sendable {
   private let webSocketRepository: any WebSocketRepository
   private let transfers: any AttachmentTransferRepository
   private let visibility: any AppVisibility
+  private let isolated: any IsolatedMailboxes
   private let clock: any NyxClock
   private let log: NyxLog
 
@@ -121,6 +122,8 @@ public final class RetryFailedMessagesUseCase: Sendable {
   /// its age: nothing in a fresh process is sending one, and a message held offline by the process
   /// before it (its hold lived in memory) would otherwise wait for `staleSendingTimeoutMs`.
   private let firstSweep = OSAllocatedUnfairLock(initialState: true)
+  /// The mailboxes that had a pass of their own.
+  private let sweptMailboxes = OSAllocatedUnfairLock(initialState: Set<CodeUnitKey>())
 
   /// A sweep is running or waiting for its turn: another request for one is a no-op.
   private let sweepRequested = OSAllocatedUnfairLock(initialState: false)
@@ -132,7 +135,8 @@ public final class RetryFailedMessagesUseCase: Sendable {
     resendMessageUseCase: ResendMessageUseCase,
     webSocketRepository: any WebSocketRepository,
     transfers: any AttachmentTransferRepository,
-    visibility: any AppVisibility
+    visibility: any AppVisibility,
+    isolated: any IsolatedMailboxes
   ) {
     self.init(
       messageRepository: messageRepository,
@@ -140,6 +144,7 @@ public final class RetryFailedMessagesUseCase: Sendable {
       webSocketRepository: webSocketRepository,
       transfers: transfers,
       visibility: visibility,
+      isolated: isolated,
       clock: SystemClock(),
       log: NyxLog(.chat))
   }
@@ -150,6 +155,7 @@ public final class RetryFailedMessagesUseCase: Sendable {
     webSocketRepository: any WebSocketRepository,
     transfers: any AttachmentTransferRepository,
     visibility: any AppVisibility,
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
     clock: any NyxClock,
     log: NyxLog
   ) {
@@ -158,6 +164,7 @@ public final class RetryFailedMessagesUseCase: Sendable {
     self.webSocketRepository = webSocketRepository
     self.transfers = transfers
     self.visibility = visibility
+    self.isolated = isolated
     self.clock = clock
     self.log = log
   }
@@ -186,6 +193,22 @@ public final class RetryFailedMessagesUseCase: Sendable {
         return first ? 0 : Self.staleSendingTimeoutMs
       }
       return try await guarded { try await sweep(onlyDeferred: false, staleAfterMs: staleAfterMs) }
+    }
+  }
+
+  /// Replays what is in the outbox of the chat of the mailbox `did`, whose link has just come up:
+  /// a sweep leaves the chats with an isolated mailbox alone (`IsolatedMailboxes`). The first pass
+  /// of a mailbox in this process settles its chat's rows whatever their age, as the first sweep
+  /// does: a row a dead process left is sent by the same pass.
+  ///
+  /// - Throws: `CancellationError` only.
+  public func fromMailbox(_ did: String) async throws {
+    _ = try await sweepLock.withLock {
+      let first = sweptMailboxes.withLock { $0.insert(CodeUnitKey(did)).inserted }
+      let staleAfterMs = first ? 0 : Self.staleSendingTimeoutMs
+      return try await guarded {
+        try await sweep(onlyDeferred: false, mailbox: did, staleAfterMs: staleAfterMs)
+      }
     }
   }
 
@@ -244,10 +267,28 @@ public final class RetryFailedMessagesUseCase: Sendable {
     }
   }
 
+  /// Those of `messages` a pass may send: with `mailbox`, the ones of its chat; without, the ones
+  /// of the chats that have no isolated mailbox.
+  private func sendable(_ messages: [Message], mailbox: String?) async throws -> [Message] {
+    var dids: [CodeUnitKey: String?] = [:]
+    var result: [Message] = []
+    for message in messages {
+      let key = CodeUnitKey(message.conversationId)
+      if dids[key] == nil {
+        dids[key] = .some(
+          try await isolated.isolatedDid(ofConversation: message.conversationId))
+      }
+      if dids[key] == .some(mailbox) { result.append(message) }
+    }
+    return result
+  }
+
   /// One pass over the outbox; with `onlyDeferred`, over the messages the last pass left for the
-  /// app to be visible. A row counts as stranded in `sending` once it is `staleAfterMs` old.
+  /// app to be visible, and with `mailbox` over the chat of that mailbox. A row counts as stranded
+  /// in `sending` once it is `staleAfterMs` old.
   private func sweep(
-    onlyDeferred: Bool, staleAfterMs: Int64 = RetryFailedMessagesUseCase.staleSendingTimeoutMs
+    onlyDeferred: Bool, mailbox: String? = nil,
+    staleAfterMs: Int64 = RetryFailedMessagesUseCase.staleSendingTimeoutMs
   ) async throws -> Result {
     // First, rows nothing is going to settle. They are not FAILED, so the outbox cannot see them,
     // and they show a spinner in the chat forever. Done before the read below so they join this
@@ -257,8 +298,13 @@ public final class RetryFailedMessagesUseCase: Sendable {
     var recovered = 0
     if !onlyDeferred {
       do {
+        // A mailbox's pass settles its own chat's, and a sweep those of no mailbox: what waits
+        // for a mailbox is not stranded by the main account's connect
         recovered = try await messageRepository.failStaleSendingMessages(
-          olderThan: clock.currentTimeMillis - staleAfterMs)
+          olderThan: clock.currentTimeMillis - staleAfterMs
+        ) { [isolated] conversationId in
+          try await isolated.isolatedDid(ofConversation: conversationId) == mailbox
+        }
       } catch let cancellation as CancellationError {
         throw cancellation
       } catch {
@@ -300,6 +346,7 @@ public final class RetryFailedMessagesUseCase: Sendable {
       let deferred = ledgers.deferred
       return onlyDeferred ? outbox.filter { deferred.contains(CodeUnitKey($0.id)) } : outbox
     }
+    replaying = try await sendable(replaying, mailbox: mailbox)
 
     if replaying.isEmpty {
       return Result(attempted: 0, resent: 0, skipped: 0, recovered: recovered)
@@ -388,7 +435,8 @@ public final class RetryFailedMessagesUseCase: Sendable {
           }
         }
 
-        if !webSocketRepository.isConnected {
+        // A mailbox's frames go on its own link, whatever the main socket does
+        if mailbox == nil && !webSocketRepository.isConnected {
           // The connection went away underneath this pass. This message and every one after it
           // failed for that reason rather than their own, so the charge is rolled back and the rest
           // are left untouched for the next reconnect.
@@ -401,9 +449,9 @@ public final class RetryFailedMessagesUseCase: Sendable {
       // A message held after the first read of them, while the pass ran, is replayed in this pass
       // too: the sweep that follows its hold may be this one, or none
       if onlyDeferred { break }
-      replaying = try await messageRepository.heldOfflineMessages().filter {
-        !tried.contains(CodeUnitKey($0.id))
-      }
+      replaying = try await sendable(
+        messageRepository.heldOfflineMessages().filter { !tried.contains(CodeUnitKey($0.id)) },
+        mailbox: mailbox)
       if replaying.isEmpty { break }
     }
 

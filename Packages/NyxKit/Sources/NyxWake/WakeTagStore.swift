@@ -109,17 +109,24 @@ public final class WakeTagStore: Sendable {
     }
   }
 
-  /// The ids of the slots that hit since the last call, which then forgets them.
-  public func takePending() throws -> Set<String> {
-    let pending = read().pending
-    if !pending.isEmpty {
-      try update {
-        var next = $0
-        next.pending = []
-        return next
-      }
+  /// Runs `catchUp` over the slots that hit and are still pending. A slot stays pending until its
+  /// mailbox is up, so an app that is ended while Tor is down, or between two mailboxes, loses
+  /// none.
+  public func catchUpPending(_ catchUp: @Sendable (Set<String>) async -> Set<String>) async {
+    let hit = read().pending
+    if hit.isEmpty { return }
+    let owed = await catchUp(hit)
+    try? settle(hit.subtracting(owed))
+  }
+
+  /// Forgets the pending slots `keys`, whose mailboxes are up.
+  func settle(_ keys: Set<String>) throws {
+    if keys.isEmpty { return }
+    try update {
+      var next = $0
+      next.pending.subtract(keys)
+      return next
     }
-    return pending
   }
 
   /// Remembers the bridge choice for the closed app: Tor starts with it when the keychain cannot be

@@ -158,8 +158,10 @@ struct LinkedDeviceStartTests {
           participant(Self.bobRoot, "Bob", isCurrentUser: false),
         ]))
     let answered = OSAllocatedUnfairLock(initialState: Set<String>())
+    let time = OSAllocatedUnfairLock(initialState: Int64(1_000_000))
     let migrator = MailboxMigrator(
       anonymity: FixedAnonymity(isOn: true), store: MailboxStore(database: storage.database),
+      times: .passed(),
       conversationStore: storage.conversations,
       receiveDids: MintingReceiveDids(store: MailboxStore(database: storage.database)),
       naviaRepository: FakeNaviaRepository(), channel: channel,
@@ -170,14 +172,15 @@ struct LinkedDeviceStartTests {
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
-      now: { 1_000_000 }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
+      now: { time.withLock { $0 } }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
 
     await migrator.run()
     let rotation = try #require(channel.rotations.first)
     #expect(channel.rotations.map(\.to) == [Self.bobRoot])
 
-    // The linked devices hear of the move once the contact answered it
+    // The linked devices hear of the move once the contact answered it, a gap later
     answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    time.withLock { $0 += AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1 }
     await migrator.run()
 
     #expect(channel.rotations.map(\.to) == [Self.bobRoot, "linked-1"])

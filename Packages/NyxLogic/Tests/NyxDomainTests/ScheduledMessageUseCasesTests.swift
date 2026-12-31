@@ -179,7 +179,7 @@ struct ScheduledMessageUseCasesTests {
     let sendNow = SendScheduledNowUseCase(
       sendDue: SendDueScheduledMessagesUseCase(
         session: FakeSessionUsable(), scheduled: { [scheduled] in scheduled },
-        clock: clock))
+        clock: clock, spread: { _ in }))
 
     #expect(try await sendNow("m") == .done)
     #expect(try await sendNow("m") == .gone)

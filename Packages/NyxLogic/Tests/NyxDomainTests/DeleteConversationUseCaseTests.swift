@@ -88,6 +88,27 @@ struct DeleteConversationUseCaseTests {
     #expect(deletes == [.deleteConversation("conversation-1")])
   }
 
+  @Test("the blobs of a chat with an account of its own are asked for before the chat goes")
+  func ownLaneBlobsGoFirst() async throws {
+    givenConversation(.direct, .active)
+    messageDeletion.stub { stubs in
+      stubs.leftoversOf = { _ in
+        ConversationLeftovers(blobIds: ["blob-1"], hadUnread: false, ownLane: true)
+      }
+    }
+    let deletion = messageDeletion
+    messageRepository.stub { stubs in
+      stubs.deleteConversation = { _ in
+        #expect(
+          deletion.calls.contains { if case .clearLeftovers = $0 { true } else { false } })
+      }
+    }
+
+    #expect(try await useCase("c-1", forEveryone: true) == .success)
+
+    #expect(leftoversCleared.count == 1)
+  }
+
   @Test("should return Error without touching repository when id is blank")
   func blankId() async throws {
     let result = try await useCase("   ")
@@ -231,6 +252,28 @@ struct DeleteConversationUseCaseTests {
     if asked { await waitUntil { leftoversCleared.count == 1 } }
     #expect(leftoversCleared.count == (asked ? 1 : 0))
     #expect(whistleRepository.calls.isEmpty)
+  }
+
+  @Test("a direct chat deleted for everyone names our DID in it as what the person acted in")
+  func deleteForEveryoneNamesTheChat() async throws {
+    let outbox = FakeControlOutboxRepository()
+    var chat = conversation(.direct, .active)
+    chat.participants = [
+      Participant(
+        userId: "did:key:zOurs", displayName: "", avatarUrl: nil, role: .member, joinedAt: 0,
+        isCurrentUser: true)
+    ]
+    let found = chat
+    messageRepository.stub { stubs in stubs.getConversationById = { _ in found } }
+    let useCase = DeleteConversationUseCase(
+      messageRepository: messageRepository, groupRepository: groupRepository,
+      whistleRepository: whistleRepository, messageDeletion: messageDeletion,
+      flush: FlushControlOutboxUseCase(repository: outbox))
+
+    _ = try await useCase("c-1", forEveryone: true)
+
+    #expect(await waitUntil { outbox.flushCount == 1 })
+    #expect(outbox.calls == [.flushActedIn("did:key:zOurs")])
   }
 
   @Test("should delete a direct chat for this phone only when the person did not tick the box")

@@ -31,14 +31,14 @@ struct MailboxLinksTests {
   let registry = FakeMailboxRegistry(dids: [Self.did, Self.didB])
   let links: MailboxLinks
 
-  init(funding: (any PayFunding)? = nil) {
+  init(funding: (any PayFunding)? = nil, maximum: Bool = true) {
     sockets.greet(with: ScriptedSockets.hello(box: Self.box))
     links = MailboxLinks(
       tor: tor, bridges: { TorBridgeChoice() }, sockets: sockets, pow: pow, navia: navia,
       deliveries: deliveries, visibility: visibility, registry: { [registry] in registry },
       receipts: RecordingDeliveredReceiptQueue(), payFunding: { funding },
       mediatorDID: Self.mediator, clock: clock, wallClock: clocks, randomUnit: { 0.5 },
-      log: RecordingLogSink().log(.whistles))
+      log: RecordingLogSink().log(.whistles), maximum: { maximum })
   }
 
   /// The AUTH the first socket was written with.
@@ -380,6 +380,241 @@ struct MailboxLinksTests {
     #expect(rig.sockets.sockets.isEmpty)
   }
 
+  @Test("a send that must not dial leaves a link that is down as it is")
+  func noDialSend() async throws {
+    let rig = Self()
+    let seen = Recorded<String>()
+    rig.links.observe(RecordingActivity(seen))
+    rig.links.onSessionOpen()
+
+    let result = try await NoMailboxDial.$active.withValue(true) {
+      try await rig.links.send(
+        mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    }
+
+    #expect(result == .notConnected)
+    #expect(!seen.values.contains("send:\(Self.did)"))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+  }
+
+  @Test("work caused on one mailbox dials none, and writes nothing on another")
+  func reachKeepsToItsMailbox() async throws {
+    let rig = Self()
+    let seen = Recorded<String>()
+    rig.links.observe(RecordingActivity(seen))
+    rig.links.onSessionOpen()
+
+    let answers = try await MailboxReach.$current.withValue(MailboxReach(mailbox: Self.did)) {
+      var answers: [AckResult] = []
+      for did in [Self.did, Self.didB] {
+        answers.append(
+          try await rig.links.send(
+            mailboxDid: did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false))
+        rig.links.wake(did)
+        #expect(await rig.links.awaitUp(did, timeout: .seconds(60)) == false)
+      }
+      return answers
+    }
+
+    #expect(answers == [.notConnected, .notConnected])
+    #expect(!seen.values.contains("send:\(Self.didB)"))
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+  }
+
+  @Test("links that waited for Tor dial a gap of their own after it, and the one on screen at once")
+  func spreadAfterTor() async throws {
+    let rig = Self()
+    rig.tor.set(.off)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.pin(Self.didB)
+    #expect(await waitUntil { rig.tor.calls.contains { $0.hasPrefix("start") } })
+    try await Task.sleep(for: .milliseconds(100))
+
+    rig.tor.set(.ready)
+    #expect(await waitUntil { rig.sockets.sockets.count == 1 })
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.map(\.whistleDid) == [Self.didB])
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.count == 2
+      })
+  }
+
+  @Test("below Maximum a link that waited for Tor dials at once, and a late dial is not dropped")
+  func belowMaximumAfterTor() async throws {
+    let rig = Self(maximum: false)
+    rig.tor.set(.off)
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    rig.links.giveUp(Self.didB)
+    #expect(await waitUntil { rig.tor.calls.contains { $0.hasPrefix("start") } })
+    try await Task.sleep(for: .milliseconds(100))
+
+    rig.tor.set(.ready)
+
+    // The clock stands, so a gap of their own would hold both back
+    #expect(await waitUntil { rig.sockets.opened.count == 2 })
+  }
+
+  @Test("below Maximum, work caused elsewhere brings a mailbox up as before")
+  func belowMaximumNoReach() async {
+    let rig = Self(maximum: false)
+    rig.links.onSessionOpen()
+
+    MailboxReach.$current.withValue(MailboxReach(mailbox: nil)) { rig.links.wake(Self.did) }
+
+    #expect(await waitUntil { rig.sockets.sockets.count == 1 })
+  }
+
+  @Test("work caused on one mailbox writes nothing on another that is up")
+  func reachWritesNothingOnAnotherLinkThatIsUp() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+    rig.links.wake(Self.didB)
+    try await rig.acknowledgeAuth(at: 1)
+    #expect(await rig.links.awaitUp(Self.didB, timeout: .seconds(60)))
+
+    try await MailboxReach.$current.withValue(MailboxReach(mailbox: Self.did)) {
+      #expect(
+        try await rig.links.send(
+          mailboxDid: Self.didB, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false
+        )
+          == .notConnected)
+      let reply = try await rig.links.request(
+        whistleDid: Self.didB, type: MediatorPlaintext.typeCallAuth, requires: [],
+        members: JSONObject(), id: nil, timeout: .seconds(60))
+      #expect(reply.result == .notSent(.notConnected))
+      #expect(
+        try await rig.links.sendUnconfirmed(
+          mailboxDid: Self.didB, to: "did:peer:2.peer", envelope: #"{"id":"m-2"}"#, openNavia: false
+        )
+          == false)
+    }
+
+    try await Task.sleep(for: .milliseconds(100))
+    // Its AUTH and nothing after it
+    #expect(rig.sockets.sockets[1].sent.count == 1)
+  }
+
+  @Test("an act on several chats writes each mailbox after a gap, or when the person opens it")
+  func actsAreSpread() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+    rig.links.wake(Self.didB)
+    try await rig.acknowledgeAuth(at: 1)
+    #expect(await rig.links.awaitUp(Self.didB, timeout: .seconds(60)))
+    let linkUps = { rig.registry.linkedUp.filter { $0 == Self.didB }.count }
+    #expect(await waitUntil { linkUps() == 1 })
+
+    rig.links.spread([Self.did, Self.didB])
+
+    #expect(
+      try await rig.links.send(
+        mailboxDid: Self.didB, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+        == .notConnected)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets[1].sent.count == 1)
+    // Its turn: what it owes is sent as at a link-up
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return linkUps() == 2
+      })
+
+    rig.links.spread([Self.did, Self.didB])
+    rig.links.pin(Self.didB)
+
+    #expect(await waitUntil { linkUps() == 3 })
+    rig.links.unpin(Self.didB)
+  }
+
+  @Test("beside a chat of the main account the first mailbox waits a gap too")
+  func besideMainEveryMailboxWaits() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+
+    rig.links.spread([Self.did], besideMain: true)
+    rig.links.wake(Self.did)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.sockets.isEmpty)
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.map(\.whistleDid) == [Self.did]
+      })
+  }
+
+  @Test("turns that waited through a suspension do not run together")
+  func turnsRunOneAfterAnother() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    let slept = rig.clock.deadlines.count
+    rig.links.spread(["did:peer:2.EzFirst", Self.did, Self.didB])
+    rig.links.wake(Self.did)
+    rig.links.wake(Self.didB)
+    #expect(await waitUntil { rig.clock.deadlines.count > slept })
+
+    // As a return from a suspension longer than every gap
+    rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax * 10)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.sockets.opened.map(\.whistleDid) == [Self.did])
+
+    #expect(
+      await waitUntil {
+        rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+        return rig.sockets.opened.map(\.whistleDid) == [Self.did, Self.didB]
+      })
+  }
+
+  @Test("at its turn a mailbox that is down is dialled only for what was held back")
+  func turnDialsOnlyWhatOwes() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    for owes in [false, true] {
+      let slept = rig.clock.deadlines.count
+      rig.links.spread([Self.did, Self.didB])
+      if owes { rig.links.wake(Self.didB) }
+      #expect(await waitUntil { rig.clock.deadlines.count > slept })
+      #expect(rig.sockets.sockets.isEmpty)
+      rig.clock.advance(by: AppConstants.Mailbox.catchUpGapMax)
+      try await Task.sleep(for: .milliseconds(100))
+      #expect(rig.sockets.opened.map(\.whistleDid) == (owes ? [Self.didB] : []))
+    }
+  }
+
+  @Test("work caused on a mailbox writes on its own link while that link is up")
+  func reachWritesOnItsOwnLink() async throws {
+    let rig = Self()
+    rig.links.onSessionOpen()
+    rig.links.wake(Self.did)
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+
+    let sending = Task {
+      try await MailboxReach.$current.withValue(MailboxReach(mailbox: Self.did)) {
+        try await rig.links.send(
+          mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+      }
+    }
+    #expect(await waitUntil { rig.sockets.sockets[0].sent.count == 2 })
+    rig.sockets.sockets[0].push(rig.mediatorAck(for: "m-1", to: Self.did))
+
+    #expect(try await sending.value == .acked)
+  }
+
   @Test("going to the background suspends each link after a jitter of its own, up to 3 seconds")
   func backgroundIsJittered() async throws {
     let rig = Self()
@@ -498,10 +733,12 @@ struct MailboxLinksTests {
     #"{"id":"ack-\#(id)","type":"\#(MediatorPlaintext.typeAck)","from":"\#(Self.mediator)","to":["\#(did)"],"body":{"ids":["\#(id)"],"session":{"nonce":"session-nonce-1","features":[\#(features)]}}}"#
   }
 
-  /// Answers the AUTH of the first socket with the mediator's ACK.
-  func acknowledgeAuth(features: String = "") async throws {
-    let auth = try await auth()
-    sockets.sockets[0].push(
+  /// Answers the AUTH of the socket at `index`, the first one by default, with the mediator's ACK.
+  func acknowledgeAuth(at index: Int = 0, features: String = "") async throws {
+    #expect(
+      await waitUntil { sockets.sockets.count > index && sockets.sockets[index].sent.count == 1 })
+    let auth = try JSONObject(parsing: try #require(sockets.sockets[index].sent.first))
+    sockets.sockets[index].push(
       mediatorAck(for: auth.optString("id"), to: auth.optString("from"), features: features))
   }
 }

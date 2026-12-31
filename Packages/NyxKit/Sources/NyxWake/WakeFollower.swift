@@ -56,8 +56,8 @@ public final class WakeFollower: Sendable {
   }
 
   /// Follows the log until the task is cancelled, which also ends the catch-ups it started; with
-  /// no wake key it waits for one. A stream that ends does not end a catch-up: the hit it carried
-  /// is no longer pending, so it is the catch-up's alone.
+  /// no wake key it waits for one. A stream that ends does not end a catch-up. The keys of a hit
+  /// stay pending until their mailboxes are up.
   public func run() async {
     await withTaskCancellationHandler {
       var failures = 0
@@ -79,15 +79,9 @@ public final class WakeFollower: Sendable {
   private func catchUp(_ keys: Set<String>) {
     let id = UUID()
     let task = Task { [onHits, catchUps, store] in
-      // What a cancelled catch-up did not reach is owed again: it goes back to pending
+      // What a catch-up did not bring up, a cancelled one included, stays pending
       let owed = await onHits(keys)
-      if !owed.isEmpty {
-        try? store.update {
-          var next = $0
-          next.pending.formUnion(owed)
-          return next
-        }
-      }
+      try? store.settle(keys.subtracting(owed))
       catchUps.withLock { _ = $0.removeValue(forKey: id) }
     }
     catchUps.withLock { $0[id] = task }
@@ -113,12 +107,6 @@ public final class WakeFollower: Sendable {
         progressed = true
         let keys = hits.apply(page)
         guard !keys.isEmpty else { continue }
-        // The keys are handled here, so they are not left pending for the next session open
-        try? store.update {
-          var next = $0
-          next.pending.subtract(keys)
-          return next
-        }
         catchUp(keys)
       }
     } catch {

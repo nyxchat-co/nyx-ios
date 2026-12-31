@@ -109,22 +109,35 @@ extension MessageStore {
   /// not deleted and whose last edit is older than `at`, so an older edit never replaces a newer
   /// one.
   ///
+  /// The text it replaces also stops waiting for another device (`SyncOutboxPurge.edited`), which
+  /// is why this is the one way an edit is stored: only an edit accepted from its author gets here.
+  ///
   /// - Returns: 1 when the row changed, 0 when the edit does not apply.
   @discardableResult
   public func applyEdit(
     messageId: String, text: String, linkPreview: String?, mentions: String? = nil,
     at: Int64
   ) async throws -> Int {
-    try await change(
-      """
-      UPDATE messages SET content = :text, link_preview = :linkPreview, mentions = :mentions, \
-      edited_at = :at \
-      WHERE id = :messageId AND deleted_at IS NULL AND (edited_at IS NULL OR edited_at < :at)
-      """,
-      [
-        "messageId": messageId, "text": text, "linkPreview": linkPreview, "mentions": mentions,
-        "at": at,
-      ])
+    try await database.write { db in
+      // As it was, which tells its queued copies from those of another message
+      let before = try MessageRecord.fetchOne(
+        db, sql: "SELECT * FROM messages WHERE id = :id", arguments: ["id": messageId])
+      try db.execute(
+        sql: """
+          UPDATE messages SET content = :text, link_preview = :linkPreview, mentions = :mentions, \
+          edited_at = :at \
+          WHERE id = :messageId AND deleted_at IS NULL AND (edited_at IS NULL OR edited_at < :at)
+          """,
+        arguments: [
+          "messageId": messageId, "text": text, "linkPreview": linkPreview, "mentions": mentions,
+          "at": at,
+        ])
+      let changed = db.changesCount
+      if changed > 0, let before {
+        try SyncOutboxPurge.edited(before, text: text, at: at, db)
+      }
+      return changed
+    }
   }
 
   /// Whether `conversationId` is a group, the only chat whose messages keep mentions.

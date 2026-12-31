@@ -161,6 +161,8 @@ final class WhistleLink: Sendable {
   private let restoreCount: @Sendable () async -> Int?
   private let onFrame: @Sendable () -> Void
   private let onQuiet: @Sendable (_ authenticatedAt: Int64) -> Void
+  /// Whether a mailbox link takes a gap of its own after waiting for Tor: at Maximum only.
+  private let spreads: @Sendable () -> Bool
   private let randomUnit: @Sendable () -> Double
   private let log: NyxLog
 
@@ -208,6 +210,7 @@ final class WhistleLink: Sendable {
     restoreCount: @escaping @Sendable () async -> Int? = { nil },
     onFrame: @escaping @Sendable () -> Void = {},
     onQuiet: @escaping @Sendable (_ authenticatedAt: Int64) -> Void = { _ in },
+    spreads: @escaping @Sendable () -> Bool = { false },
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog = NyxLog(.whistles)
   ) {
@@ -228,6 +231,7 @@ final class WhistleLink: Sendable {
     self.restoreCount = restoreCount
     self.onFrame = onFrame
     self.onQuiet = onQuiet
+    self.spreads = spreads
     self.randomUnit = randomUnit
     self.log = log
   }
@@ -261,6 +265,13 @@ final class WhistleLink: Sendable {
       return false
     }
     if !ignored { ring() }
+  }
+
+  /// The dial that was asked for did not come up in time: it is no longer owed. A pin and a hold
+  /// stay.
+  func giveUp() {
+    flags.withLock { $0.demand = false }
+    bell.ring()
   }
 
   /// One foreground check for replies: connect, take what is queued, close when idle.
@@ -509,7 +520,10 @@ final class WhistleLink: Sendable {
       return true
     }
     if start {
-      let runner = Task<Void, Never> { [weak self] in await self?.run() }
+      // The link outlives the work that first rang it, whose reach it must not run under
+      let runner = MailboxReach.$current.withValue(nil) {
+        Task<Void, Never> { [weak self] in await self?.run() }
+      }
       flags.withLock { $0.runner = runner }
     }
   }
@@ -537,6 +551,7 @@ final class WhistleLink: Sendable {
       if isDraining || Task.isCancelled { break }
       if torStatus() != .ready {
         await awaitTor()
+        if kind == .mailbox && spreads() { await spreadAfterTor() }
         continue
       }
       flags.withLock { $0.pollOnce = false }
@@ -623,6 +638,25 @@ final class WhistleLink: Sendable {
     }
     linkState.set(.idle)
   }
+
+  /// At Maximum, mailbox links that waited for Tor together do not dial together: each takes a gap
+  /// of its own, unless its chat is on screen or a call holds it.
+  private func spreadAfterTor() async {
+    guard hasReason, !isDraining, !isHeld, torStatus() == .ready else { return }
+    let gap = AppConstants.Mailbox.catchUpGap(
+      raw: -Double(AppConstants.Mailbox.catchUpGapMean.components.seconds) * 1_000
+        * Foundation.log(1 - randomUnit()))
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { [clock] in try? await clock.sleep(for: gap) }
+      group.addTask { [weak self, bell] in
+        while let self, !self.isHeld, !self.isDraining, !Task.isCancelled { await bell.wait() }
+      }
+      await group.next()
+      group.cancelAll()
+    }
+  }
+
+  private var isHeld: Bool { flags.withLock { $0.pins > 0 || $0.holds > 0 } }
 
   private func finish() {
     let call = flags.withLock { flags in

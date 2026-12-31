@@ -8,6 +8,7 @@ import os
 /// An unstubbed lookup finds nothing, an unstubbed stream ends without an element, and an
 /// unstubbed `AppResult` member fails with a `generalError` naming the member.
 public final class FakeGroupRepository: GroupRepository {
+  private let queued = OSAllocatedUnfairLock(initialState: [[String]]())
   /// One call to the repository, with its arguments.
   public enum Call: Hashable, Sendable {
     case createGroup(groupName: String)
@@ -409,7 +410,7 @@ public final class FakeGroupRepository: GroupRepository {
     try await record(.getGroupsWithPendingRoster, \.getGroupsWithPendingRoster)()
   }
 
-  public func finishLeaves() async {
+  public func finishLeaves(from ourDid: String?) async {
     await record(.finishLeaves, \.finishLeaves)()
   }
 
@@ -443,6 +444,19 @@ extension FakeGroupRepository {
   {
     await resendPendingLeave(groupId: groupId)
   }
+
+  /// The contacts of each round of invites stored ahead of its sends, with how many invites had
+  /// been sent by then. Not a `Call`: a test of the sends lists those alone.
+  public var queuedRounds: [[String]] { queued.withLock { $0 } }
+
+  public func queueGroupInvites(
+    groupId: String, invites: [(contactPairwiseDid: String, contactName: String)]
+  ) async {
+    let sentBefore = calls.filter { if case .sendGroupInvite = $0 { true } else { false } }.count
+    queued.withLock { $0.append(invites.map(\.contactPairwiseDid) + ["after \(sentBefore)"]) }
+  }
+
+  public func sendQueuedInvites(from ourDid: String?) async {}
 }
 
 /// The failure an unstubbed `AppResult` member answers with.

@@ -38,6 +38,8 @@ public struct GroupInvite: Sendable, Hashable {
 
 /// Where a group invite stands. The raw value is the Kotlin name, which nyx-android stores.
 public enum GroupInviteStatus: String, Sendable, Hashable, CaseIterable {
+  /// Ours, stored and waiting for its turn to be sent.
+  case queued = "QUEUED"
   /// Sent, waiting for the accept.
   case pending = "PENDING"
   /// Accepted.

@@ -260,6 +260,11 @@ struct MessageLifetimeRepositoryImplTests {
   @Test("consuming deletes the items and their files and keeps the row as the Opened line")
   func consume() async throws {
     try await db.messages.insertNewMessage(received("v1", viewOnce: true, viewedAt: 5))
+    let sync = SyncStore(database: db.database)
+    try await sync.enqueue(
+      deviceId: "device", kind: "recv", conversationId: Self.chat,
+      body: #"{"t":"recv","conv":"chat-1","inner":{"id":"wire-v1","type":"t","body":"hi"}}"#,
+      now: 1_000, replacing: false)
     try await db.attachments.insertAttachments([
       item("a1", message: "v1", state: "DOWNLOADED", file: "file-v1.bin")
     ])
@@ -272,6 +277,7 @@ struct MessageLifetimeRepositoryImplTests {
     #expect(row?.content == "")
     #expect(effects.files == ["file-v1.bin"])
     #expect(effects.clears == 1)
+    #expect(try await sync.pending(deviceId: "device").isEmpty)
   }
 
   @Test("the backlog consumes an opened look that was never closed, and leaves the one in view")

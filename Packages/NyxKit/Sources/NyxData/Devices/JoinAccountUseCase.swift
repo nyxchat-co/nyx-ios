@@ -69,7 +69,8 @@ public struct DeviceMinter: Sendable {
           DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
         }
         await outbox.queueLinking(
-          LinkItems.deviceKeys(DeviceKeys(root: chat.root, did: did, ik: ik, bundles: items)))
+          LinkItems.deviceKeys(DeviceKeys(root: chat.root, did: did, ik: ik, bundles: items)),
+          send: .atLinkUp)
       }
       count += 1
     }

@@ -365,21 +365,45 @@ public struct DeleteConversationUseCase: UseCase {
           return .error(errorType: errorTypeName(failure))
         }
       }
-      try await messageRepository.deleteConversation(id)
-      Task { [messageDeletion] in
-        await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      try await delete(id, leftovers: leftovers) {
+        try await messageRepository.deleteConversation(id)
       }
     case .direct:
-      try await messageRepository.deleteConversation(id, forEveryone: true)
-      Task { [messageDeletion] in
-        await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      // Read before the chat goes: what it owes is named by our DID in it
+      let ourDid = conversation.participants.first(where: \.isCurrentUser)?.userId
+      try await delete(id, leftovers: leftovers) {
+        try await messageRepository.deleteConversation(id, forEveryone: true)
       }
       // Leaving the screen right after the tap must not cancel the send
-      Task { [flush] in _ = try? await flush() }
+      Task { [flush] in
+        if let ourDid {
+          _ = try? await flush(actedIn: ourDid)
+        } else {
+          _ = try? await flush()
+        }
+      }
     case .noteToSelf:
       break
     }
     return .success
+  }
+
+  /// Runs `delete` of the chat `id` and drops what it leaves behind: behind it, so that the rows
+  /// and what they queue are stored before anything waits for a link, or ahead of it when the
+  /// blobs are of an account that ends with the chat, a whistle's. A mailbox's blobs are asked of
+  /// it by its DID, which the leftovers keep.
+  private func delete(
+    _ id: String, leftovers: ConversationLeftovers, _ delete: () async throws -> Void
+  ) async throws {
+    if leftovers.ownLane && leftovers.mailbox == nil {
+      await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+      try await delete()
+      return
+    }
+    try await delete()
+    Task { [messageDeletion] in
+      await messageDeletion.clearLeftovers(conversationId: id, leftovers: leftovers)
+    }
   }
 
   /// An ACTIVE group conversation we hold our own member record for.

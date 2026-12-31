@@ -4,7 +4,7 @@ import NyxPersistence
 /// Which DIDs a `sync` item of one chat travels between. At Maximum a chat's items go between that
 /// chat's own mailboxes of the two devices, so no frame ties two chats together and the link pair
 /// carries nothing of any chat: nyx-android's `SyncRoutes`.
-public protocol SyncRoutes: Sendable {
+public protocol SyncRoutes: IsolatedMailboxes {
   /// Whether the items of a chat travel on the chat's own mailboxes instead of the link pair.
   func perConversation() async -> Bool
 
@@ -36,6 +36,10 @@ public struct LinkPairSyncRoutes: SyncRoutes {
   public func conversation(from: String, to: String) async throws -> String? { nil }
 
   public func conversation(ofPeer peerDid: String) async -> String? { nil }
+
+  public func isIsolated(_ ourDid: String) async -> Bool { false }
+
+  public func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
 }
 
 /// The routes of the maximum anonymity mode: one mailbox pair for each chat.
@@ -43,11 +47,29 @@ public struct MailboxSyncRoutes: SyncRoutes {
   private let anonymity: any MaximumAnonymityRepository
   private let store: DeviceStore
   private let roots: OwnRoots
+  private let wire: any WhistleWire
 
-  public init(anonymity: any MaximumAnonymityRepository, store: DeviceStore, roots: OwnRoots) {
+  public init(
+    anonymity: any MaximumAnonymityRepository, store: DeviceStore, roots: OwnRoots,
+    wire: any WhistleWire
+  ) {
     self.anonymity = anonymity
     self.store = store
     self.roots = roots
+    self.wire = wire
+  }
+
+  /// A closed Navia cannot tell, and nothing is sent on a guess.
+  public func isIsolated(_ ourDid: String) async -> Bool {
+    guard anonymity.isOn else { return false }
+    return (try? await wire.carries(ourDid)) ?? true
+  }
+
+  public func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+    guard anonymity.isOn, let did = try await roots.rootOfConversation(conversationId),
+      await isIsolated(did)
+    else { return nil }
+    return did
   }
 
   public func perConversation() async -> Bool { anonymity.isOn }

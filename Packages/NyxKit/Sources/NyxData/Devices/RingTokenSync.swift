@@ -69,7 +69,7 @@ public struct RingTokenSync: Sendable {
           deviceId: device.id,
           items: ready.compactMap { callee in
             tokens[callee].map { RingItems.item(RingGift(callee: callee, token: $0)) }
-          }, flushNow: flush)
+          }, send: flush ? .unasked : .later)
         if queued { try await store.markRingGiven(deviceId: device.id, callees: ready) }
       }
     } catch {

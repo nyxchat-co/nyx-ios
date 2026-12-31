@@ -60,7 +60,7 @@ struct WakeFollowerTests {
     }
   }
 
-  @Test("a page that hit a key reaches the catch-up, which owns it: it is not left pending")
+  @Test("a page that hit a key reaches the catch-up, and is pending no longer once it is up")
   func hitGoesToTheScheduler() async throws {
     let store = folder.store()
     try store.sync([WakeKey(key: key)])
@@ -78,6 +78,9 @@ struct WakeFollowerTests {
 
     #expect(streamer.starts == ["\(day)-0"])
     #expect(handed.withLock { $0 } == [[slot]])
+    for _ in 0..<200 where !store.read().pending.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(store.read().pending.isEmpty)
     #expect(store.read().cursor == WakeCursor(day: day, index: 4))
     #expect(notifier.calls == [[.message]])
@@ -140,7 +143,56 @@ struct WakeFollowerTests {
     #expect(streamer.starts == ["\(day)-8192"])
   }
 
-  @Test("keys the catch-up did not reach go back to pending")
+  @Test("what the app was closed for stays pending until its mailbox is up")
+  func pendingUntilCaughtUp() async throws {
+    let store = folder.store()
+    try store.sync([WakeKey(key: key)])
+    try store.update {
+      var next = $0
+      next.pending = [slot]
+      return next
+    }
+    let folder = folder
+    let slot = slot
+
+    // Tor is down: the catch-up does not return, and the app is ended here
+    await store.catchUpPending { _ in
+      #expect(folder.store().read().pending == [slot])
+      return [slot]
+    }
+    #expect(folder.store().read().pending == [slot])
+
+    await store.catchUpPending { _ in [] }
+    #expect(folder.store().read().pending.isEmpty)
+  }
+
+  @Test("a hit on the stream is pending while its mailbox is not up")
+  func hitPendingWhileCaughtUp() async throws {
+    let store = folder.store()
+    try store.sync([WakeKey(key: key)])
+    let streamer = ScriptedStreamer(pages: [WakeLogPage(day: day, firstIndex: 0, entries: [own(1)])]
+    )
+    let now = now
+    let handed = handed
+    let follower = WakeFollower(
+      tor: FakeWakeTor(statuses: [.ready]), bridges: { TorBridgeChoice() }, streamer: streamer,
+      hits: WakeHits(store: store, notifier: notifier, now: { now }), store: store,
+      onHits: { keys in
+        handed.withLock { $0.append(keys) }
+        // As a catch-up that waits for Tor
+        try? await Task.sleep(for: .seconds(30))
+        return keys
+      }, sleep: { _ in throw CancellationError() }, now: { now })
+
+    let running = Task { await follower.run() }
+    defer { running.cancel() }
+    try await waitForHits()
+    try await Task.sleep(for: .milliseconds(100))
+
+    #expect(folder.store().read().pending == [slot])
+  }
+
+  @Test("keys the catch-up did not reach stay pending")
   func owedKeysComeBack() async throws {
     let store = folder.store()
     try store.sync([WakeKey(key: key)])

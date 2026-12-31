@@ -90,6 +90,12 @@ extension InviteRepositoryImpl {
           pending.hasLiveAccept(now: now),
           mailboxDid.map({ KotlinText.equals($0, pending.myPairwiseDid) }) ?? true
         else { continue }
+        // A pass over every accept leaves those of mailboxes to each one's own link-up
+        if mailboxDid == nil, let mailboxes, mailboxes.anonymity.isOn,
+          try await mailboxes.wire.carries(pending.myPairwiseDid)
+        {
+          continue
+        }
         unconfirmed.append((entry.nonce, pending))
       }
       if unconfirmed.isEmpty { return 0 }

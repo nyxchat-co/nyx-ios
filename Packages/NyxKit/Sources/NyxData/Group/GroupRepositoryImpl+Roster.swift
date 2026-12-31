@@ -335,7 +335,7 @@ extension GroupRepositoryImpl {
     -> AppResult<GroupFanOutResult>
   {
     await reportingCancellation {
-      try await self.deliverRoster(groupId: groupId, from: ourDid) {
+      try await self.deliverRoster(groupId: groupId, from: ourDid, sweeping: ourDid == nil) {
         .success(GroupFanOutResult(sent: 0, queued: 0))
       }
     }
@@ -350,6 +350,7 @@ extension GroupRepositoryImpl {
   private func deliverRoster(
     groupId: String,
     from ourDid: String? = nil,
+    sweeping: Bool = false,
     whenNotMember: () -> AppResult<GroupFanOutResult>
   ) async throws -> AppResult<GroupFanOutResult> {
     do {
@@ -361,6 +362,9 @@ extension GroupRepositoryImpl {
             log.info("Dropped \(dropped) queued roster frame(s) for a group we are no longer in")
           }
           return whenNotMember()
+        }
+        if await leftToItsMailbox(ourGroupDid, sweeping: sweeping) {
+          return .success(GroupFanOutResult(sent: 0, queued: 0))
         }
         if let ourDid, ourDid != ourGroupDid {
           return .success(GroupFanOutResult(sent: 0, queued: 0))

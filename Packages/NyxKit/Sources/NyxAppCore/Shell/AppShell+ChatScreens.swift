@@ -35,7 +35,8 @@ extension AppShell {
           classifyPicked: ClassifyPickedAttachmentsUseCase(
             pickedSources: app.pickedSourceInspector),
           sendAttachments: sendAttachments(session),
-          pendingShare: app.pendingShareStore),
+          pendingShare: app.pendingShareStore,
+          spread: session.spreadChats),
         selection: selection(session),
         pendingShare: app.pendingShareStore,
         notifier: notifier,
@@ -176,7 +177,8 @@ extension AppShell {
           messageRepository: messages, groupRepository: session.groupRepository,
           sendMessage: SendMessageUseCase(messageRepository: messages),
           forwardAttachments: session.forwardAttachmentRepository, transfers: app.transferManager,
-          requestNotificationPermission: app.requestNotificationPermission),
+          requestNotificationPermission: app.requestNotificationPermission,
+          spread: session.spreadChats),
         openNoteToSelf: OpenNoteToSelfUseCase(messageRepository: messages),
         selection: selection(session))
     }
@@ -525,7 +527,7 @@ extension AppShell {
           groupRepository: session.groupRepository, requireConnection: app.requireConnection,
           relay: session.codeRelay),
         savedState: screen(entry) { GroupMembersSavedState() },
-        globalErrorHandler: app.errorHandler)
+        globalErrorHandler: app.errorHandler, spread: session.spreadChats)
     }
   }
 

@@ -98,6 +98,13 @@ public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
       uploads: transfers, downloads: transfers)
   }
 
+  public func grantsOf(mailboxDid: String) -> (any BlobGrants)? {
+    WhistleBlobControl(
+      whistleDid: mailboxDid, isOpen: { true }, target: { nil }, control: control,
+      featureJudge: accounts.withLock { $0[mailboxDid]?.judge } ?? BlobFeatureJudge(),
+      needsTarget: false)
+  }
+
   /// The isolation key of a mailbox's transfers.
   static func blobKey(of mailboxDid: String) -> String { "\(mailboxDid)/blob" }
 

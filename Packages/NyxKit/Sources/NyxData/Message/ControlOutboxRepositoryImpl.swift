@@ -53,6 +53,15 @@ import os
 /// A row older than `maxAgeMs` is dropped: a peer offline for a month has long since moved on, and
 /// the chat's next message carries the timer anyway.
 ///
+/// ## Chats with a mailbox of their own
+/// At Maximum a chat speaks from its own mailbox, and writing several of them at once would tell
+/// the mediator they belong to one phone (`IsolatedMailboxes`). What such a chat owes therefore
+/// leaves only behind a frame to the same chat (`frameWent(to:)`), once its own link is up (the
+/// rows queued by then, `flush(from:authenticatedAt:)`), or right after the person did something in
+/// it, which alone may bring the link up (`flush(actedIn:)`). No pass of the main connection, of
+/// another chat or of a new session writes to it, and a row queued while the link is up waits for
+/// the next of these.
+///
 /// ## Why it never sleeps
 /// A mediator that rate-limits ends the pass. Waiting out its `retry_after` here would hold every
 /// other row behind one, and the next connect or session-ready runs the pass again.
@@ -99,6 +108,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private let chatDeletes: ChatDeleteOutboxStore
   private let transaction: any DatabaseTransactionRunner
   private let devices: DeviceDirectory?
+  private let isolated: any IsolatedMailboxes
   private let wire: any ControlWire
   private let removePacked: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
@@ -115,10 +125,16 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private struct State: Sendable {
     var running = false
     var requested = false
-    /// The mailboxes whose link came up since the last pass: it sends what is owed from them.
-    var mailboxes: Set<String> = []
+    /// The mailboxes whose link came up since the last pass, and when each authenticated: the pass
+    /// sends what was owed from them by then.
+    var mailboxes: [String: Int64] = [:]
+    /// The pairs of a mailbox that got a session since the last pass.
+    var sessions: Set<RatchetPair> = []
     var releases = 0
     var released: [String: Int] = [:]
+    /// The chats the person did something in since the last pass, by conversation id, or by our DID
+    /// for a chat that is gone; numbered as `released` is.
+    var acted: [String: Int] = [:]
     var immediate: Set<CodeUnitKey> = []
     /// When the mediator took the start of a call, by call and recipient (`startKey`).
     var startsTaken: [String: Int64] = [:]
@@ -132,7 +148,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
 
-    var isAsked: Bool { requested || !mailboxes.isEmpty || !released.isEmpty }
+    var isAsked: Bool {
+      requested || !mailboxes.isEmpty || !sessions.isEmpty || !released.isEmpty
+    }
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -175,13 +193,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     outboxStore: MessageControlOutboxStore, groupMemberStore: GroupMemberStore,
     accountStore: AccountStore,
     chatDeletes: ChatDeleteOutboxStore, transaction: any DatabaseTransactionRunner,
-    wire: any ControlWire, devices: DeviceDirectory,
+    wire: any ControlWire, devices: DeviceDirectory, isolated: any IsolatedMailboxes,
     navia: @escaping @Sendable () -> NaviaManager, clock: any NyxClock = SystemClock()
   ) {
     self.init(
       conversationStore: conversationStore, messageStore: messageStore, outboxStore: outboxStore,
       groupMemberStore: groupMemberStore, accountStore: accountStore, chatDeletes: chatDeletes,
-      transaction: transaction, wire: wire, devices: devices,
+      transaction: transaction, wire: wire, devices: devices, isolated: isolated,
       removePacked: { id in
         try await navia().removeIfOpen(category: MessageRepositoryImpl.backupCategory, key: id)
       },
@@ -194,6 +212,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     accountStore: AccountStore,
     chatDeletes: ChatDeleteOutboxStore, transaction: any DatabaseTransactionRunner,
     wire: any ControlWire, devices: DeviceDirectory? = nil,
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
     removePacked: @escaping @Sendable (String) async throws -> Void, clock: any NyxClock,
     log: NyxLog
   ) {
@@ -206,6 +225,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     self.chatDeletes = chatDeletes
     self.transaction = transaction
     self.wire = wire
+    self.isolated = isolated
     self.removePacked = removePacked
     self.clock = clock
     self.log = log
@@ -215,7 +235,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     if secs != 0 && !(ChatTimerCodec.minSecs...ChatTimerCodec.maxSecs).contains(secs) {
       return .refused
     }
-    return try await transaction { [self] in
+    let change: TimerChange = try await transaction { [self] in
       guard let entity = try await conversationStore.getConversationById(conversationId) else {
         return .refused
       }
@@ -240,13 +260,15 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       return .changed
     }
+    if case .changed = change { acted(in: conversationId) }
+    return change
   }
 
   public func react(messageId: String, emoji: String) async throws -> ReactionOutcome {
     if !EmojiRules.isValid(emoji) { return .refused }
     // Runs to the end whatever happens to the caller, as Android's `NonCancellable` does
     return try await Task { [self] () async throws -> ReactionOutcome in
-      try await transaction { [self] in
+      let outcome: ReactionOutcome = try await transaction { [self] in
         guard let target = try await messageStore.getMessageById(messageId),
           let entity = try await conversationStore.getConversationById(target.conversationId)
         else { return .refused }
@@ -273,13 +295,15 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         return next == nil ? .removed : .set
       }
+      try await actedOnMessage(messageId)
+      return outcome
     }.value
   }
 
   public func setPin(messageId: String, until: Int64?) async throws -> PinOutcome {
     // Runs to the end whatever happens to the caller, as `react` does
     return try await Task { [self] () async throws -> PinOutcome in
-      try await transaction { [self] in
+      let outcome: PinOutcome = try await transaction { [self] in
         guard let target = try await messageStore.getMessageById(messageId),
           let entity = try await conversationStore.getConversationById(target.conversationId)
         else { return .refused }
@@ -313,6 +337,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         return until == nil ? .unpinned : .pinned
       }
+      try await actedOnMessage(messageId)
+      return outcome
     }.value
   }
 
@@ -369,6 +395,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         // Best effort, and not the transaction's: the old text is in Navia's store only while
         // Navia is open
         try? await removePacked(messageId)
+        try await actedOnMessage(messageId)
       }
       return outcome
     }.value
@@ -487,6 +514,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       // behind the next frame
       guard let queued else { return false }
       oweAtOnce(queued)
+      acted(in: groupId)
       return true
     }.value
   }
@@ -643,6 +671,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           targetWireId: start.callId, recipient: recipient, now: now, payload: payload)
       }
     }
+    acted(in: start.groupId)
   }
 
   /// Owes the end of `callId` to every member who may have heard of it. A start that has not left
@@ -672,6 +701,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           recipient: recipient, now: now)
       }
     }
+    acted(in: groupId)
     groupStartRings.withLock { $0 }?.ended(callId)
   }
 
@@ -751,7 +781,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   }
 
   public func setShareAvatar(conversationId: String, share: Bool) async throws -> Bool {
-    try await transaction { [self] in
+    let shared = try await transaction { [self] () async throws -> Bool in
       guard let entity = try await conversationStore.getConversationById(conversationId),
         KotlinText.equals(entity.type, ConversationType.direct.rawValue)
       else { return false }
@@ -775,6 +805,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       return true
     }
+    if shared { acted(in: conversationId) }
+    return shared
   }
 
   public func setGroupAvatar(groupId: String, jpeg: Data?) async throws -> Bool {
@@ -807,6 +839,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       guard let queued else { return false }
       oweAtOnce(queued)
+      acted(in: groupId)
       return true
     }.value
   }
@@ -819,8 +852,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return KotlinText.equals(admin, member.groupDid)
   }
 
-  /// A frame went to `peerDid` and was ACKed, so its phone is awake: the quiet rows it is owed, and
-  /// no other row, go in a pass of their own. The ACK of a quiet frame lands here too, and that
+  /// A frame went to `peerDid` and was ACKed, so its phone is awake: the quiet rows it is owed go
+  /// in a pass of their own, and, from a chat with an isolated mailbox, every row it is owed, since
+  /// this is one of the triggers such a chat has. The ACK of a quiet frame lands here too, and that
   /// pass finds nothing left for it.
   public func frameWent(to peerDid: String) {
     Task { [self] in _ = try? await releaseBehind(peerDid) }
@@ -850,8 +884,38 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return try await runPasses()
   }
 
-  public func flush(from ourDid: String) async throws -> ControlFlushSummary {
-    state.withLock { _ = $0.mailboxes.insert(ourDid) }
+  public func flush(actedIn key: String) async throws -> ControlFlushSummary {
+    acted(in: key)
+    return try await flush()
+  }
+
+  /// Notes that the person did something in the chat `key`, so the next pass may send what it
+  /// owes, bringing its mailbox up.
+  private func acted(in key: String) {
+    state.withLock {
+      $0.releases += 1
+      $0.acted[key] = $0.releases
+    }
+  }
+
+  private func actedOnMessage(_ messageId: String) async throws {
+    guard let message = try await messageStore.getMessageById(messageId) else { return }
+    acted(in: message.conversationId)
+  }
+
+  public func flush(from ourDid: String, authenticatedAt: Int64) async throws
+    -> ControlFlushSummary
+  {
+    state.withLock {
+      $0.mailboxes[ourDid] = max(authenticatedAt, $0.mailboxes[ourDid] ?? authenticatedAt)
+    }
+    let summary = try await runPasses()
+    await syncRecorder.withLock { $0 }?.flush(mailbox: ourDid, authenticatedAt: authenticatedAt)
+    return summary
+  }
+
+  public func flush(sessionOf pair: RatchetPair) async throws -> ControlFlushSummary {
+    state.withLock { _ = $0.sessions.insert(pair) }
     return try await runPasses()
   }
 
@@ -901,21 +965,23 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var dropped = 0
     var owed = 0
     while true {
-      let claimed = state.withLock {
-        state -> (full: Bool, mailboxes: Set<String>, released: [String: Int])? in
+      let claimed = state.withLock { state -> Claim? in
         // Nothing asked, or somebody else is running the pass and will see the request
         if !state.isAsked || state.running { return nil }
-        let (full, mailboxes) = (state.requested, state.mailboxes)
+        let claim = Claim(
+          full: state.requested, mailboxes: state.mailboxes, sessions: state.sessions,
+          released: state.released, acted: state.acted)
         state.requested = false
-        state.mailboxes = []
+        state.mailboxes = [:]
+        state.sessions = []
         state.running = true
-        return (full, mailboxes, state.released)
+        return claim
       }
       guard let claimed else { break }
       let pass: ControlFlushSummary
       do {
-        pass = try await runPass(
-          full: claimed.full, mailboxes: claimed.mailboxes, released: claimed.released)
+        // What a pass may send is what was claimed for it, whoever happens to run it
+        pass = try await MailboxReach.$current.withValue(nil) { try await runPass(claimed) }
       } catch {
         let waiting = state.withLock { state -> Bool in
           state.running = false
@@ -933,14 +999,45 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return ControlFlushSummary(sent: sent, dropped: dropped, owed: owed)
   }
 
-  private func runPass(full: Bool, mailboxes: Set<String>, released: [String: Int]) async throws
-    -> ControlFlushSummary
-  {
+  /// What one pass was asked for.
+  private struct Claim: Sendable {
+    let full: Bool
+    let mailboxes: [String: Int64]
+    let sessions: Set<RatchetPair>
+    let released: [String: Int]
+    let acted: [String: Int]
+  }
+
+  /// Whether a row leaves in this pass, and whether its send may bring a link up.
+  private enum Way: Comparable {
+    case stays
+    case intoLinkThatIsUp
+    case dialling
+  }
+
+  /// The way of a row of a chat that speaks from the isolated mailbox `ourDid`.
+  private func way(
+    _ row: MessageControlOutboxRecord, from ourDid: String, in claim: Claim
+  ) -> Way {
+    if claim.acted[row.conversationId] != nil { return .dialling }
+    if claim.released[row.recipientDid] != nil { return .intoLinkThatIsUp }
+    if let at = claim.mailboxes[ourDid], row.queuedAt <= at { return .intoLinkThatIsUp }
+    if claim.sessions.contains(RatchetPair(ourDid: ourDid, peerDid: row.recipientDid)) {
+      return .intoLinkThatIsUp
+    }
+    return .stays
+  }
+
+  private func runPass(_ claim: Claim) async throws -> ControlFlushSummary {
+    let (full, mailboxes, released) = (claim.full, claim.mailboxes, claim.released)
     let now = clock.currentTimeMillis
     defer {
       state.withLock { state in
         for (did, number) in released where state.released[did] == number {
           state.released[did] = nil
+        }
+        for (key, number) in claim.acted where state.acted[key] == number {
+          state.acted[key] = nil
         }
       }
     }
@@ -954,17 +1051,46 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     let chatDeleteRows = try await chatDeletes.getAll()
     var tally = Tally(owed: rows.count + deleteRows.count + chatDeleteRows.count)
     var due = Set(queued.map(\.conversationId))
-    if !full { due = try await conversations(due, speakingFrom: mailboxes) }
+    // Our DID in each chat whose mailbox is isolated
+    var own: [String: String] = [:]
+    for id in due {
+      if let did = try await isolated.isolatedDid(ofConversation: id) { own[id] = did }
+    }
+    if !full { due = try await conversations(due, speakingFrom: Set(mailboxes.keys)) }
 
     // A deleted chat's request first: nothing else for that chat is owed once it is gone
-    for row in chatDeleteRows where full || mailboxes.contains(row.ourDid) {
-      if !(try await flushChatDelete(row, now: now, tally: &tally)) { break }
+    for row in chatDeleteRows {
+      var way: Way = full || mailboxes[row.ourDid] != nil ? .dialling : .stays
+      if await isolated.isIsolated(row.ourDid) {
+        if claim.acted[row.ourDid] != nil {
+          way = .dialling
+        } else if let at = mailboxes[row.ourDid], row.queuedAt <= at {
+          way = .intoLinkThatIsUp
+        } else if claim.sessions.contains(RatchetPair(ourDid: row.ourDid, peerDid: row.peerDid)) {
+          way = .intoLinkThatIsUp
+        } else {
+          way = .stays
+        }
+      } else if tally.held {
+        continue
+      }
+      if way == .stays || tally.down.contains(row.ourDid) { continue }
+      try await flushChatDelete(row, dial: way == .dialling, now: now, tally: &tally)
     }
 
     // Deletes next: a message deleted for everyone should reach the peer before a lifetime change
     // does
     var deletes: [(key: CodeUnitKey, rows: [MessageControlOutboxRecord])] = []
-    for row in deleteRows where due.contains(row.conversationId) {
+    var dialled = Set<CodeUnitKey>()
+    for row in deleteRows {
+      let way: Way =
+        if let did = own[row.conversationId] {
+          self.way(row, from: did, in: claim)
+        } else {
+          due.contains(row.conversationId) ? .dialling : .stays
+        }
+      if way == .stays { continue }
+      if way == .dialling { dialled.insert(CodeUnitKey(row.conversationId)) }
       let key = CodeUnitKey("\(row.conversationId)|\(row.recipientDid)")
       if let index = deletes.firstIndex(where: { $0.key == key }) {
         deletes[index].rows.append(row)
@@ -972,14 +1098,26 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         deletes.append((key, [row]))
       }
     }
-    if !tally.held {
-      for group in deletes {
-        if !(try await flushDeletes(group.rows, now: now, tally: &tally)) { break }
-      }
+    for group in deletes {
+      let conversationId = group.rows[0].conversationId
+      let did = own[conversationId]
+      if did.map(tally.down.contains) ?? tally.held { continue }
+      try await flushDeletes(
+        group.rows, isolatedDid: did,
+        dial: dialled.contains(CodeUnitKey(conversationId)), now: now, tally: &tally)
     }
-    if !tally.held {
+    do {
       for row in rows {
-        let isDue = due.contains(row.conversationId)
+        let did = own[row.conversationId]
+        // A link that is down holds back its own chat only; the main socket, the chats on it
+        if did.map(tally.down.contains) ?? tally.held { continue }
+        let way: Way =
+          if let did {
+            self.way(row, from: did, in: claim)
+          } else {
+            due.contains(row.conversationId) ? .dialling : .stays
+          }
+        let isDue = way != .stays
         if Self.quietKinds.contains(row.kind) {
           let atOnce =
             isDue
@@ -995,18 +1133,21 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         } else if !isDue {
           continue
         }
-        if !(try await flushRow(row, now: now, tally: &tally)) { break }
+        try await flushRow(
+          row, isolatedDid: did, dial: way == .dialling, now: now, tally: &tally)
       }
     }
     return finish(sent: tally.sent, dropped: tally.dropped, owed: tally.owed)
   }
 
-  /// What one pass has done so far; `held` ends it.
+  /// What one pass has done so far; `held` ends it for the chats on the main socket, and `down`
+  /// holds the isolated mailboxes whose link took nothing.
   private struct Tally {
     var owed: Int
     var sent = 0
     var dropped = 0
     var held = false
+    var down = Set<String>()
     /// The recipients nobody pays for: asked once in a pass, and their other rows wait without a
     /// frame.
     var unpaid = Set<String>()
@@ -1017,11 +1158,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   /// row stays until every one of them has taken the frame, or refused it; a device that took it
   /// is not sent it again (`chatDeletesDelivered`, which a restart forgets, and a repeat is
   /// harmless).
-  ///
-  /// - Returns: false when the pass is to end: the mediator holds sends back.
-  private func flushChatDelete(_ row: ChatDeleteOutboxRecord, now: Int64, tally: inout Tally)
-    async throws -> Bool
-  {
+  private func flushChatDelete(
+    _ row: ChatDeleteOutboxRecord, dial: Bool, now: Int64, tally: inout Tally
+  ) async throws {
     let targets = try await devices.fanOut([row.peerDid]).map(\.did)
     let keys = targets.map { CodeUnitKey("CHAT_DELETE|\(row.ourDid)|\($0)") }
     if now - row.queuedAt > Self.maxAgeMs {
@@ -1033,7 +1172,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       tally.dropped += try await chatDeletes.remove(ourDid: row.ourDid, peerDid: row.peerDid)
       tally.owed -= 1
-      return true
+      return
     }
     var waiting = false
     var acked = 0
@@ -1047,7 +1186,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       state.withLock { $0.attempts[key] = spent + 1 }
       let frame = Frame(
         envelope: ChatDeleteCodec.frame(from: row.ourDid, to: did), from: row.ourDid)
-      switch try await send(frame, to: did, key: key, spent: spent) {
+      switch try await send(frame, to: did, key: key, spent: spent, dial: dial) {
       case .acked:
         state.withLock { state in
           state.attempts[key] = nil
@@ -1074,43 +1213,45 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         waiting = true
       case .held:
         state.withLock { $0.attempts[key] = spent }
-        tally.held = true
-        return false
+        if await isolated.isIsolated(row.ourDid) {
+          tally.down.insert(row.ourDid)
+        } else {
+          tally.held = true
+        }
+        return
       }
     }
-    if waiting { return true }
+    if waiting { return }
     state.withLock { state in
       for key in keys { state.chatDeletesDelivered.remove(key) }
     }
     let removed = try await chatDeletes.remove(ourDid: row.ourDid, peerDid: row.peerDid)
     tally.owed -= 1
     if acked == 0 { tally.dropped += removed }
-    return true
   }
 
   /// Sends one `EDIT`, `REACTION`, `TIMER` or `CONFIRM` `row`.
-  ///
-  /// - Returns: false when the pass is to end: the mediator holds sends back.
   private func flushRow(
-    _ row: MessageControlOutboxRecord, now: Int64, tally: inout Tally
-  ) async throws -> Bool {
+    _ row: MessageControlOutboxRecord, isolatedDid: String?, dial: Bool, now: Int64,
+    tally: inout Tally
+  ) async throws {
     if now - row.queuedAt > Self.maxAgeMs, !Self.quietKinds.contains(row.kind) {
       tally.dropped += try await drop(row)
       tally.owed -= 1
-      return true
+      return
     }
     let key = keyOf(row)
     let spent = state.withLock { $0.attempts[key] ?? 0 }
-    if spent >= Self.maxAttempts || tally.unpaid.contains(row.recipientDid) { return true }
+    if spent >= Self.maxAttempts || tally.unpaid.contains(row.recipientDid) { return }
 
     guard let frame = try await frameFor(row) else {
       tally.dropped += try await drop(row)
       tally.owed -= 1
-      return true
+      return
     }
 
     state.withLock { $0.attempts[key] = spent + 1 }
-    let result = try await send(frame, to: row.recipientDid, key: key, spent: spent)
+    let result = try await send(frame, to: row.recipientDid, key: key, spent: spent, dial: dial)
     switch result {
     case .acked:
       state.withLock { $0.attempts[key] = nil }
@@ -1140,10 +1281,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       tally.unpaid.insert(row.recipientDid)
     case .held:
       state.withLock { $0.attempts[key] = spent }
-      tally.held = true
-      return false
+      if let isolatedDid { tally.down.insert(isolatedDid) } else { tally.held = true }
     }
-    return true
   }
 
   /// Sends the `DELETE` rows `owedRows` that one recipient is owed in one chat, at most
@@ -1155,11 +1294,10 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   /// an id we no longer send as) or older than `maxAgeMs` is dropped. The attempts a recipient gets
   /// per process are counted for the recipient, not for a frame, since a frame is rebuilt from the
   /// rows that are left.
-  ///
-  /// - Returns: false when the pass is to end: the mediator holds sends back.
   private func flushDeletes(
-    _ owedRows: [MessageControlOutboxRecord], now: Int64, tally: inout Tally
-  ) async throws -> Bool {
+    _ owedRows: [MessageControlOutboxRecord], isolatedDid: String?, dial: Bool, now: Int64,
+    tally: inout Tally
+  ) async throws {
     let conversationId = owedRows[0].conversationId
     let recipient = owedRows[0].recipientDid
     let key = keyOf(kind: ControlOutboxKind.delete.rawValue, conversationId, recipient)
@@ -1172,8 +1310,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         fresh.append(row)
       }
     }
-    if fresh.isEmpty || tally.unpaid.contains(recipient) { return true }
-    if state.withLock({ $0.attempts[key] ?? 0 }) >= Self.maxAttempts { return true }
+    if fresh.isEmpty || tally.unpaid.contains(recipient) { return }
+    if state.withLock({ $0.attempts[key] ?? 0 }) >= Self.maxAttempts { return }
 
     var party: Party?
     if let entity = try await conversationStore.getConversationById(conversationId) {
@@ -1187,7 +1325,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       tally.dropped += try await drop(row, key: key)
       tally.owed -= 1
     }
-    guard let party, !sendable.isEmpty else { return true }
+    guard let party, !sendable.isEmpty else { return }
 
     // Oldest first, so a message is told about in the order it was deleted in
     sendable.sort { $0.queuedAt < $1.queuedAt }
@@ -1196,11 +1334,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       let chunk = Array(rest.prefix(body.ids.count))
       rest = rest.dropFirst(chunk.count)
       let spent = state.withLock { $0.attempts[key] ?? 0 }
-      if spent >= Self.maxAttempts { return true }
+      if spent >= Self.maxAttempts { return }
       state.withLock { $0.attempts[key] = spent + 1 }
       let frame = Frame(
         envelope: body.frameOf(from: party.ourDid, to: recipient), from: party.ourDid)
-      switch try await send(frame, to: recipient, key: key, spent: spent) {
+      switch try await send(frame, to: recipient, key: key, spent: spent, dial: dial) {
       case .acked:
         state.withLock { $0.attempts[key] = nil }
         await recordSent(
@@ -1215,29 +1353,31 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         tally.owed -= chunk.count
       case .noSession:
         state.withLock { $0.attempts[key] = spent }
-        return true
+        return
       case .unconfirmed:
-        return true
+        return
       case .unpaid:
         state.withLock { $0.attempts[key] = spent }
         tally.unpaid.insert(recipient)
-        return true
+        return
       case .held:
         state.withLock { $0.attempts[key] = spent }
-        tally.held = true
-        return false
+        if let isolatedDid { tally.down.insert(isolatedDid) } else { tally.held = true }
+        return
       }
     }
-    return true
   }
 
   /// Sends `frame` to `to`; a send that never ended (a cancellation) spends nothing of the budget
   /// under `key`, which stood at `spent`.
-  private func send(_ frame: Frame, to: String, key: CodeUnitKey, spent: Int) async throws
-    -> WireResult
+  private func send(_ frame: Frame, to: String, key: CodeUnitKey, spent: Int, dial: Bool)
+    async throws -> WireResult
   {
     do {
-      return try await wire.send(envelope: frame.envelope, from: frame.from, to: to)
+      // Set either way: a pass that a send started inherits what that send set
+      return try await NoMailboxDial.$active.withValue(!dial) {
+        try await wire.send(envelope: frame.envelope, from: frame.from, to: to)
+      }
     } catch {
       state.withLock { $0.attempts[key] = spent }
       throw error

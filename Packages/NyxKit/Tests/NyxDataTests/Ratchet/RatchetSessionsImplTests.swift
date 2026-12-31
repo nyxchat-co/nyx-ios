@@ -56,12 +56,91 @@ struct RatchetSessionsImplTests {
   private func sessions(
     _ peer: RatchetPeer, messages: FakeMessageRepository, hello: StubHelloSender,
     control: FakeControlOutboxRepository = FakeControlOutboxRepository(),
-    sleeper: TestClock = TestClock(), isMain: Bool = true
+    sleeper: TestClock = TestClock(), isMain: Bool = true,
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes()
   ) -> RatchetSessionsImpl {
     RatchetSessionsImpl(
       service: { peer.service }, messages: { messages }, directory: peer.directory,
-      initSender: { hello }, control: { control }, isMain: { isMain }, clock: clock,
-      sleeper: sleeper)
+      initSender: { hello }, control: { control }, isMain: { isMain }, isolated: isolated,
+      clock: clock, sleeper: sleeper)
+  }
+
+  /// Every one of `dids` is a mailbox of its own.
+  private struct Mailboxes: IsolatedMailboxes {
+    let dids: Set<String>
+
+    func isIsolated(_ ourDid: String) async -> Bool { dids.contains(ourDid) }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+  }
+
+  @Test("a connect serves no session of a mailbox of its own: its link coming up does")
+  func mailboxSessionWaitsForItsLink() async throws {
+    let (alice, bob) = try await accepted(.failed)
+    let messages = FakeMessageRepository()
+    let hello = StubHelloSender()
+    let held = sessions(
+      bob, messages: messages, hello: hello, isolated: Mailboxes(dids: [bob.did]))
+
+    let connect = Task { await held.flushUntilCancelled {} }
+    try await Task.sleep(for: .milliseconds(200))
+    connect.cancel()
+    #expect(hello.asks.isEmpty)
+    #expect(resends(messages) == 0)
+
+    #expect(await held.serveMailbox("did:peer:2.EzOther").isEmpty)
+    #expect(hello.asks.isEmpty)
+
+    #expect(await held.serveMailbox(bob.did) == [RatchetPair(ourDid: bob.did, peerDid: alice.did)])
+    #expect(hello.asks == ["\(bob.did)>\(alice.did)"])
+    #expect(resends(messages) == 1)
+    #expect(try await bob.service.owedOf(ourDid: bob.did, peerDid: alice.did) == nil)
+  }
+
+  @Test(
+    "a session that arrives for a mailbox is served on it, with no connection of the main socket")
+  func mailboxSessionThatArrivesIsServed() async throws {
+    let (alice, bob) = try peers()
+    bob.directory.know(bob.did, alice.did)
+    let messages = FakeMessageRepository()
+    let handed = OSAllocatedUnfairLock(initialState: [RatchetPair]())
+    let reaches = OSAllocatedUnfairLock(initialState: [MailboxReach?]())
+    let held = sessions(
+      bob, messages: messages, hello: StubHelloSender(), isolated: Mailboxes(dids: [bob.did]))
+    let reading = Task(
+      operation: held.mailboxSessions { pair in
+        handed.withLock { $0.append(pair) }
+        reaches.withLock { $0.append(MailboxReach.current) }
+      })
+    defer { reading.cancel() }
+
+    let envelope = try #require(
+      try await alice.service.buildInit(ourDid: alice.did, peerDid: bob.did, reason: .new))
+    let body = try #require(try JSONObject(parsing: envelope).optJSONObject("body"))
+    _ = try await bob.service.acceptInit(
+      ourDid: bob.did, peerDid: alice.did, createdTimeSeconds: Self.now / 1_000, body: body)
+    let deadline = ContinuousClock.now + .seconds(10)
+    while handed.withLock({ $0.isEmpty }), ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    #expect(handed.withLock { $0 } == [RatchetPair(ourDid: bob.did, peerDid: alice.did)])
+    #expect(reaches.withLock { $0.map { $0?.mailbox } } == [bob.did])
+  }
+
+  @Test("a restore is announced from a mailbox of its own only once that mailbox's link is up")
+  func mailboxRestoreWaitsForItsLink() async throws {
+    let (alice, bob) = try peers()
+    alice.directory.setPeers([RatchetPair(ourDid: alice.did, peerDid: bob.did)])
+    let held = sessions(
+      alice, messages: FakeMessageRepository(), hello: StubHelloSender(),
+      isolated: Mailboxes(dids: [alice.did]))
+
+    await held.announceRestored()
+    #expect(alice.initSender.all.isEmpty)
+
+    _ = await held.serveMailbox(alice.did)
+    #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
+    #expect(alice.initSender.all.first?.reason == .restored)
   }
 
   /// Whether `bob` owes nothing to `peerDid` within five seconds.

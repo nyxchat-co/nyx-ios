@@ -250,10 +250,14 @@ enum MessageControlOps {
   /// message, so the chat list shows the newest remaining message and the new count at once.
   ///
   /// - Returns: false when the row was erased before, which changes nothing.
-  static func eraseInPlace(messageStore: MessageStore, row: MessageRecord, now: Int64) async throws
-    -> Bool
-  {
-    if try await messageStore.markErased(messageId: row.id, deletedAt: now) == 0 { return false }
+  static func eraseInPlace(
+    messageStore: MessageStore, row: MessageRecord, now: Int64, purgingCopies: Bool = true
+  ) async throws -> Bool {
+    if try await messageStore.markErased(
+      messageId: row.id, deletedAt: now, purgingCopies: purgingCopies) == 0
+    {
+      return false
+    }
     try await messageStore.noteErased(
       conversationId: row.conversationId, wasUnread: isUnreadIncoming(row))
     try await messageStore.deleteThumb(messageId: row.id)
@@ -274,7 +278,9 @@ enum MessageControlOps {
   /// rows that still ask the peers to remove a message of ours; and the row goes, with its items,
   /// previews, recipients, thumbnail and reactions by foreign key. The files of the items and the
   /// unread count are the caller's.
-  static func removeRow(messageStore: MessageStore, row: MessageRecord, now: Int64) async throws {
+  static func removeRow(
+    messageStore: MessageStore, row: MessageRecord, now: Int64, purgingCopies: Bool = true
+  ) async throws {
     // A received message has a local id of its own, apart from the id it travelled under
     if !KotlinText.equals(row.wireId, row.id) {
       try await writeTombstone(
@@ -284,7 +290,7 @@ enum MessageControlOps {
     try await rewriteQuotes(messageStore: messageStore, target: row, snippet: nil)
     try await messageStore.deleteControlOutboxExceptDeletesFor(
       senderDid: row.wireSenderId, wireId: row.wireId)
-    try await messageStore.deleteMessageById(row.id)
+    try await messageStore.deleteMessageById(row.id, purgingCopies: purgingCopies)
   }
 
   /// Writes the tombstone of (message `senderDid`, `wireId`) in `conversationId`, gating until

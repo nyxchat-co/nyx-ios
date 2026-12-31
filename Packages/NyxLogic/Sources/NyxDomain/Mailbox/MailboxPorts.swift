@@ -95,10 +95,13 @@ public protocol MailboxDirectory: Sendable {
 public struct MailboxActivityRow: Sendable, Equatable {
   public let did: String
   public let lastAuthAtMs: Int64
+  /// Something the person did waits for this mailbox and is newer than `lastAuthAtMs`.
+  public let owes: Bool
 
-  public init(did: String, lastAuthAtMs: Int64) {
+  public init(did: String, lastAuthAtMs: Int64, owes: Bool = false) {
     self.did = did
     self.lastAuthAtMs = lastAuthAtMs
+    self.owes = owes
   }
 }
 

@@ -1,0 +1,207 @@
+import Foundation
+import GRDB
+import NyxDomain
+import NyxFoundation
+import NyxProtocol
+
+/// What takes queued copies out of `sync_outbox`, so no text outlives its message. A copy is a
+/// `sent` or `recv` item. One that asks for a delete or says we left is not among them, and neither
+/// is an item that says how a chat stands: those stay until they are sent, since the other device
+/// would otherwise never hear of it. Each call runs inside the write that removes what the copies
+/// are about.
+enum SyncOutboxPurge {
+  /// How long a copy waits for its device, 30 days.
+  static let maxAgeMs: Int64 = 30 * 24 * 60 * 60 * 1_000
+
+  private static let owed: Set<String> = [
+    DIDCommType.messageDelete.rawValue, DIDCommType.chatDelete.rawValue,
+    DIDCommType.groupLeave.rawValue, DIDCommType.groupRemove.rawValue,
+  ]
+  /// The inner types whose `body` names, as `id`, the message they say something about.
+  private static let aboutAnother: Set<String> = [
+    DIDCommType.messageEdit.rawValue, DIDCommType.reaction.rawValue, DIDCommType.pin.rawValue,
+  ]
+
+  private struct Copy {
+    var row: Int64
+    var conversationId: String?
+    /// The message the copy is of or about.
+    var messageIds: [String]
+  }
+
+  private static func copies(
+    _ sql: String, _ arguments: StatementArguments, _ db: Database
+  ) throws -> [Copy] {
+    let rows = try Row.fetchAll(
+      db,
+      sql:
+        "SELECT id, conversation_id, body FROM sync_outbox WHERE kind IN ('sent', 'recv') AND \(sql)",
+      arguments: arguments)
+    return rows.compactMap { row in
+      let item = try? JSONObject(parsing: row["body"])
+      guard case .object(let inner) = item?.opt("inner") else { return nil }
+      let type = inner.optString("type")
+      if owed.contains(type) { return nil }
+      var ids = [inner.optNonEmptyString("id")]
+      if aboutAnother.contains(type) {
+        ids.append((try? JSONObject(parsing: inner.optString("body")))?.optNonEmptyString("id"))
+      }
+      return Copy(
+        row: row["id"], conversationId: row["conversation_id"], messageIds: ids.compactMap(\.self))
+    }
+  }
+
+  private static func remove(_ copies: [Copy], _ db: Database) throws {
+    for copy in copies {
+      try db.execute(sql: "DELETE FROM sync_outbox WHERE id = :id", arguments: ["id": copy.row])
+    }
+  }
+
+  /// Drops the copies of the messages `selection` names, before they are removed or erased.
+  /// `selection` is the `WHERE` of a query on `messages`. One pass over the queue for all of them.
+  static func messages(
+    where selection: String, _ arguments: StatementArguments, _ db: Database
+  ) throws {
+    let gone = try Row.fetchAll(
+      db, sql: "SELECT wire_id, conversation_id FROM messages WHERE \(selection)",
+      arguments: arguments)
+    if gone.isEmpty { return }
+    var wireIds: [String: Set<String>] = [:]
+    var all = Set<String>()
+    for row in gone {
+      wireIds[row["conversation_id"], default: []].insert(row["wire_id"])
+      all.insert(row["wire_id"])
+    }
+    // A queued item names the note to self by the id every device knows it by
+    let list = SQLListParameter(
+      "conversation", Array(wireIds.keys) + [Conversation.noteToSelfSyncId])
+    let queued = try copies("conversation_id IN (\(list.placeholders))", list.arguments, db)
+    try remove(
+      queued.filter { copy in
+        let chat = copy.conversationId ?? ""
+        let ids = chat == Conversation.noteToSelfSyncId ? all : wireIds[chat] ?? []
+        return !ids.isDisjoint(with: copy.messageIds)
+      }, db)
+  }
+
+  /// Drops the copies of a chat that is being deleted.
+  static func chat(_ conversationId: String, _ db: Database) throws {
+    let type = try String.fetchOne(
+      db, sql: "SELECT type FROM conversations WHERE id = :id", arguments: ["id": conversationId])
+    let conv =
+      type == ConversationType.noteToSelf.rawValue
+      ? Conversation.noteToSelfSyncId : conversationId
+    try remove(copies("conversation_id = :conversation", ["conversation": conv], db), db)
+  }
+
+  /// Drops the copies queued before `time`, and how a chat stands, how far it was read and what
+  /// was deleted in it on one device, queued before `time` for a chat that is gone.
+  static func copies(queuedBefore time: Int64, _ db: Database) throws {
+    try remove(copies("queued_at < :time", ["time": time], db), db)
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE kind IN ('conv', 'read', 'local-delete') \
+        AND queued_at < :time AND conversation_id <> :noteToSelf \
+        AND conversation_id NOT IN (SELECT id FROM conversations)
+        """,
+      arguments: ["time": time, "noteToSelf": Conversation.noteToSelfSyncId])
+  }
+
+  private static func innerOf(_ item: JSONObject?) -> JSONObject? {
+    guard case .object(let inner) = item?.opt("inner") else { return nil }
+    return inner
+  }
+
+  private static func bodyOf(_ inner: JSONObject) -> JSONObject? {
+    if case .object(let body) = inner.opt("body") { return body }
+    return try? JSONObject(parsing: inner.optString("body"))
+  }
+
+  /// Whether `message` is one this account wrote: it travels under its local id, or it is filed
+  /// under our DID in the chat, as one another device of ours wrote is.
+  private static func isOurs(_ message: MessageRecord, _ db: Database) throws -> Bool {
+    if KotlinText.equals(message.wireId, message.id) { return true }
+    let conversation = try ConversationRecord.fetchOne(
+      db, sql: "SELECT * FROM conversations WHERE id = :id",
+      arguments: ["id": message.conversationId])
+    let own = conversation.map { ConversationMapper.toDomainModel($0) }?.participants
+      .first(where: \.isCurrentUser)?.userId
+    let groupDid = try String.fetchOne(
+      db, sql: "SELECT group_did FROM group_members WHERE group_id = :id AND is_self = 1",
+      arguments: ["id": message.conversationId])
+    return [own, groupDid].contains { KotlinText.equals($0 ?? "", message.wireSenderId) }
+  }
+
+  /// Once an edit of `message`, as it was before it, was accepted from its author: the text it
+  /// replaces stops waiting for another device. The queued original takes the new text, without the
+  /// preview and the mentions of the old one, and the edits queued before this one go. Only the
+  /// copies of this author's message are touched: an id is the sender's choice, so another may have
+  /// sent one with the same.
+  static func edited(_ message: MessageRecord, text: String, at: Int64, _ db: Database) throws {
+    let ours = try isOurs(message, db)
+    let type = try String.fetchOne(
+      db, sql: "SELECT type FROM conversations WHERE id = :id",
+      arguments: ["id": message.conversationId])
+    let conv =
+      type == ConversationType.noteToSelf.rawValue
+      ? Conversation.noteToSelfSyncId : message.conversationId
+    let rows = try Row.fetchAll(
+      db,
+      sql: """
+        SELECT id, kind, body FROM sync_outbox WHERE kind IN ('sent', 'recv') \
+        AND conversation_id = :conversation
+        """,
+      arguments: ["conversation": conv])
+    for row in rows {
+      guard var item = try? JSONObject(parsing: row["body"]), var inner = innerOf(item) else {
+        continue
+      }
+      let kind: String = row["kind"]
+      let ofAuthor =
+        kind == "recv" ? KotlinText.equals(item.optString("from"), message.wireSenderId) : ours
+      guard ofAuthor else { continue }
+      let id: Int64 = row["id"]
+      if inner.optString("type") == DIDCommType.messageEdit.rawValue {
+        if let edit = bodyOf(inner), edit.optString("id") == message.wireId, edit.optLong("at") < at
+        {
+          try db.execute(sql: "DELETE FROM sync_outbox WHERE id = :id", arguments: ["id": id])
+        }
+        continue
+      }
+      guard inner.optString("id") == message.wireId, rewrite(&inner, of: message, to: text) else {
+        continue
+      }
+      item.put("inner", inner)
+      guard let rewritten = item.serialized() else { continue }
+      try db.execute(
+        sql: "UPDATE sync_outbox SET body = :body WHERE id = :id",
+        arguments: ["body": rewritten, "id": id])
+    }
+  }
+
+  /// Puts `text` into the body of the queued original `inner` of `message`: a plain message's body
+  /// is its text, any other an object with a `text`.
+  private static func rewrite(
+    _ inner: inout JSONObject, of message: MessageRecord, to text: String
+  ) -> Bool {
+    let isText = KotlinText.equals(message.type, MessageType.text.rawValue)
+    var object = bodyOf(inner)
+    // A person's own text may read as a document of its own: that one is the text itself
+    if isText, object.map({ KotlinText.equals($0.optString("text"), message.content) }) != true {
+      object = nil
+    }
+    guard var members = object else {
+      if isText { inner.put("body", text) }
+      return isText
+    }
+    members.put("text", text)
+    for name in ["link_preview", "mentions"] { _ = members.remove(name) }
+    if case .object = inner.opt("body") {
+      inner.put("body", members)
+    } else {
+      guard let serialized = members.serialized() else { return false }
+      inner.put("body", serialized)
+    }
+    return true
+  }
+}

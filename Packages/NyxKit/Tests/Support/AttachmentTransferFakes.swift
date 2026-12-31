@@ -439,11 +439,22 @@ public final class FakeWhistleBlobLanes: WhistleBlobLanes {
     public var lane: BlobLane?
     public var asked: [String] = []
     var cleared = 0
+    var mailboxes: [String: any BlobGrants] = [:]
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
 
   public init() {}
+
+  /// The control requests of each mailbox, by its DID.
+  public var mailboxes: [String: any BlobGrants] {
+    get { state.withLock { $0.mailboxes } }
+    set { state.withLock { $0.mailboxes = newValue } }
+  }
+
+  public func grantsOf(mailboxDid: String) -> (any BlobGrants)? {
+    state.withLock { $0.mailboxes[mailboxDid] }
+  }
 
   /// The lane of every whistle thread; nil for a thread whose account cannot be named.
   public var lane: BlobLane? {

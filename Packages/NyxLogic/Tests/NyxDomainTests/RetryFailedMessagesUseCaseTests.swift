@@ -65,13 +65,16 @@ struct RetryFailedMessagesUseCaseTests {
     messageRepository.stub { stubs in stubs.heldOfflineMessages = { held } }
   }
 
-  private func useCase() -> RetryFailedMessagesUseCase {
+  private func useCase(isolated: any IsolatedMailboxes = NoIsolatedMailboxes())
+    -> RetryFailedMessagesUseCase
+  {
     RetryFailedMessagesUseCase(
       messageRepository: messageRepository,
       resendMessageUseCase: ResendMessageUseCase(messageRepository: messageRepository),
       webSocketRepository: webSocketRepository,
       transfers: transfers,
-      visibility: visibility)
+      visibility: visibility,
+      isolated: isolated)
   }
 
   private func givenFailed(_ failed: [Message]) {
@@ -279,6 +282,75 @@ struct RetryFailedMessagesUseCaseTests {
     #expect(warnings.contains("Could not reconcile rows stranded in SENDING: TestFailure"))
     #expect(warnings.contains("Outbox sweep failed: TestFailure"))
     #expect(sink.messages.allSatisfy { !$0.contains("did:") && !$0.contains("is busy") })
+  }
+
+  /// The second chat speaks from a mailbox.
+  private struct SecondChatIsolated: IsolatedMailboxes {
+    func isIsolated(_ ourDid: String) async -> Bool { ourDid == "did:mb:2" }
+    func isolatedDid(ofConversation conversationId: String) async throws -> String? {
+      conversationId == "conversation-uuid-2" ? "did:mb:2" : nil
+    }
+  }
+
+  @Test("a chat with a mailbox of its own is replayed by its link-up and by no sweep")
+  func mailboxChatWaitsForItsLink() async throws {
+    let plain = message(Self.oldestId, 1_000)
+    var boxed = message(Self.newestId, 2_000)
+    boxed.conversationId = "conversation-uuid-2"
+    givenFailed([plain, boxed])
+    for row in [plain, boxed] {
+      messages.set(row.id, row)
+      resent.set(row.id, sent(row))
+    }
+    webSocketRepository.connected = true
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    _ = try await useCase()
+    #expect(resendIds == [Self.oldestId])
+
+    givenFailed([plain, boxed])
+    try await useCase.fromMailbox("did:mb:other")
+    #expect(resendIds == [Self.oldestId])
+    try await useCase.fromMailbox("did:mb:2")
+    #expect(resendIds == [Self.oldestId, Self.newestId])
+  }
+
+  @Test("a sweep settles no row of a chat that waits for its mailbox")
+  func sweepLeavesMailboxRows() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    _ = try await useCase()
+
+    let chats = try #require(messageRepository.staleChats)
+    #expect(try await chats("conversation-uuid-1"))
+    #expect(try await !chats("conversation-uuid-2"))
+  }
+
+  @Test("the first pass of a mailbox settles its chat's rows whatever their age")
+  func firstMailboxPassSettlesAnyAge() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    let before = Int64(Date().timeIntervalSince1970 * 1_000)
+    try await useCase.fromMailbox("did:mb:2")
+    try await useCase.fromMailbox("did:mb:2")
+
+    let bounds = messageRepository.calls.compactMap { call -> Int64? in
+      if case .failStaleSendingMessages(let olderThan) = call { olderThan } else { nil }
+    }
+    #expect(bounds.count == 2)
+    #expect(bounds[0] >= before)
+    #expect(bounds[1] <= before - RetryFailedMessagesUseCase.staleSendingTimeoutMs + 5_000)
+  }
+
+  @Test("a mailbox's pass settles what a dead process left in its own chat, and in no other")
+  func mailboxPassSettlesItsOwnChat() async throws {
+    let useCase = useCase(isolated: SecondChatIsolated())
+
+    try await useCase.fromMailbox("did:mb:2")
+
+    let chats = try #require(messageRepository.staleChats)
+    #expect(try await chats("conversation-uuid-2"))
+    #expect(try await !chats("conversation-uuid-1"))
   }
 
   @Test("should settle rows stranded in SENDING before reading the outbox")

@@ -398,7 +398,7 @@ struct StorageWorkViewModelTests {
         session: FakeSessionOpening(), usable: session, scheduled: Self.noScheduledMessages,
         sendDue: SendDueScheduledMessagesUseCase(
           session: session, scheduled: Self.noScheduledMessages,
-          clock: fixture.clock),
+          clock: fixture.clock, spread: { _ in }),
         visibility: FakeAppVisibility(), clock: fixture.clock),
       runNoteReminders: RunNoteRemindersUseCase(
         session: FakeSessionOpening(), usable: session,

@@ -113,6 +113,13 @@ public final class DeliveredReceiptBatcher:
 
   public func enqueue(conversationId: String, senderDid: String, id: String) {
     if id.isEmpty || AndroidText.isBlank(senderDid) { return }
+    // The tasks begun here outlive the frame that called, and send for chats of their own
+    MailboxReach.$current.withValue(nil) {
+      add(conversationId: conversationId, senderDid: senderDid, id: id)
+    }
+  }
+
+  private func add(conversationId: String, senderDid: String, id: String) {
     followVisibility()
 
     let key = Key(conversationId: conversationId, senderDid: senderDid)
