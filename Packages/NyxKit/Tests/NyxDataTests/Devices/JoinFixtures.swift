@@ -25,7 +25,7 @@ struct JoinRig {
     let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
     let minter = DeviceMinter(
       roots: roots, transport: transport, store: db.deviceStore, outbox: outbox,
-      directory: db.devices)
+      directory: db.devices, anonymity: FixedAnonymity(isOn: false))
     let stage = try? marker.stage()
     let progress = JoinProgress(
       workHold: BackupWorkHold(), startsOver: stage == .paired || stage == .filed)

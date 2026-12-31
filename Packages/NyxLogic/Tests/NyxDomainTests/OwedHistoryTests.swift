@@ -12,11 +12,12 @@ struct OwedHistoryTests {
   private let open = StateCell(true)
   private let network = ViewModelEvents<Void>()
   private let isOwed = OSAllocatedUnfairLock(initialState: true)
+  private let route = ScriptedRoute()
   private let owed: OwedHistory
 
   init() {
     owed = OwedHistory(
-      fetcher: fetcher, isOwed: { [isOwed] in isOwed.withLock { $0 } },
+      fetcher: fetcher, route: route, isOwed: { [isOwed] in isOwed.withLock { $0 } },
       observeOpen: { [open] in open.observe() }, waitUntilOpen: {},
       observeNetwork: { [network] in network.stream }, sleeper: clock)
   }
@@ -140,6 +141,92 @@ struct OwedHistoryTests {
   }
 
   @Test(
+    "above Standard nothing goes unasked, and each try takes a tap",
+    arguments: [PrivacyLevel.tor, .maximum])
+  func aboveStandardTakesATap(level: PrivacyLevel) async {
+    route.move(to: level)
+    owed.start()
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    #expect(fetcher.calls.isEmpty)
+
+    owed.tryNow()
+    #expect(await reaches(1))
+    #expect(owed.historyState == .trying)
+    fetcher.finish(.failed)
+
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    #expect(fetcher.calls.map(\.byPerson) == [true])
+    #expect(fetcher.calls.map(\.answerWithin) == [.seconds(600)])
+    #expect(clock.sleeperCount == 0)
+  }
+
+  @Test("above Standard a screen that waits is the person's try, until it stops waiting")
+  func aScreenThatWaitsIsThePerson() async {
+    route.move(to: .maximum)
+    owed.setAwaited(true)
+    #expect(await reaches(1))
+    fetcher.finish(.failed)
+    await pass(.seconds(10))
+    #expect(await reaches(2))
+
+    owed.setAwaited(false)
+    fetcher.finish(.failed)
+
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    #expect(fetcher.calls.map(\.byPerson) == [true, true])
+  }
+
+  @Test("a try under way ends when the level is raised", arguments: [false, true])
+  func aRaiseEndsTheTry(awaited: Bool) async {
+    if awaited {
+      route.move(to: .tor)
+      owed.setAwaited(true)
+    } else {
+      owed.start()
+    }
+    #expect(await reaches(1))
+
+    route.move(to: .maximum)
+
+    #expect(await waitUntil { fetcher.cancelled == 1 })
+    if !awaited {
+      #expect(await waitUntil { owed.historyState == .needsTap })
+      #expect(fetcher.calls.count == 1)
+    }
+  }
+
+  @Test("a raise under way lets nothing go unasked while the level still reads Standard")
+  func aPendingRaiseTakesATap() async {
+    route.setRaising(true)
+    owed.start()
+
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    #expect(fetcher.calls.isEmpty)
+  }
+
+  @Test("back at Standard the history comes by itself again")
+  func standardAgain() async {
+    route.move(to: .tor)
+    owed.start()
+    #expect(await waitUntil { owed.historyState == .needsTap })
+
+    route.move(to: .standard)
+
+    #expect(await reaches(1))
+    #expect(fetcher.calls.map(\.byPerson) == [false])
+  }
+
+  @Test("an erase ends the try at hand and waits for it")
+  func theEraseEndsTheTry() async {
+    owed.start()
+    #expect(await reaches(1))
+
+    await owed.stopForErase()
+
+    #expect(fetcher.cancelled == 1)
+  }
+
+  @Test(
     "a device that owes itself nothing, or has no main device, settles", arguments: [true, false])
   func settlesWithNothingToBring(owes: Bool) async {
     isOwed.withLock { $0 = owes }
@@ -196,4 +283,30 @@ private final class ScriptedFetcher: HistoryFetcher {
   }
 
   func askNow() async { state.withLock { $0.hurried += 1 } }
+}
+
+/// The level as `MediatorRouteStore` tells it, with a raise that can be left under way.
+private final class ScriptedRoute: HistoryRoute {
+  private let level = StateCell(PrivacyLevel.standard)
+  private let raising = StateCell(false)
+
+  var privacyLevel: PrivacyLevel { level.value }
+  var knownDirect: Bool { level.value == .standard && !raising.value }
+
+  func move(to new: PrivacyLevel) { level.value = new }
+  func setRaising(_ pending: Bool) { raising.value = pending }
+
+  func observePrivacyLevel() -> AsyncStream<PrivacyLevel> { level.observe() }
+
+  func whileDirect(_ send: @escaping @Sendable () async -> Void) async {
+    guard knownDirect else { return }
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { await send() }
+      group.addTask { [raising] in
+        for await pending in raising.observe() where pending { return }
+      }
+      await group.next()
+      group.cancelAll()
+    }
+  }
 }

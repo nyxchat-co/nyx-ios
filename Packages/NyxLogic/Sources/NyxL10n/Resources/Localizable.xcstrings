@@ -83227,6 +83227,90 @@
         }
       }
     },
+    "linked_history_tap" : {
+      "comment" : "iOS only: the strip on a linked device above Standard, where the history comes only when the person taps.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لاستلام رسائلك، افتح Nyx على جهازك الرئيسي على شبكة Wi-Fi نفسها، ثم انقر هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um deine Nachrichten zu erhalten, öffne Nyx auf deinem Hauptgerät im selben WLAN und tippe dann hier."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To get your messages, open Nyx on your main device on the same Wi-Fi network, then tap here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para recibir tus mensajes, abre Nyx en tu dispositivo principal en la misma red Wi-Fi y toca aquí."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برای دریافت پیام‌ها، Nyx را روی دستگاه اصلی در همان شبکهٔ Wi-Fi باز کنید و سپس اینجا ضربه بزنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour recevoir tes messages, ouvre Nyx sur ton appareil principal sur le même réseau Wi-Fi, puis touche ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per ricevere i tuoi messaggi, apri Nyx sul dispositivo principale sulla stessa rete Wi-Fi, poi tocca qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージを受け取るには、同じWi-Fiネットワークにあるメインデバイスで Nyx を開いてから、ここをタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지를 받으려면 같은 Wi-Fi 네트워크에 있는 주 기기에서 Nyx를 연 다음 여기를 탭하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para receber suas mensagens, abra o Nyx no dispositivo principal na mesma rede Wi-Fi e toque aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы получить сообщения, откройте Nyx на основном устройстве в той же сети Wi-Fi и нажмите здесь."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Za poruke otvori Nyx na glavnom uređaju na istoj Wi-Fi mreži, pa dodirni ovde."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要接收消息，请在同一 Wi-Fi 网络中的主设备上打开 Nyx，然后轻点此处。"
+          }
+        }
+      }
+    },
     "lock_screen_calls_message" : {
       "extractionState" : "manual",
       "localizations" : {

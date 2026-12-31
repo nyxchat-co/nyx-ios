@@ -119,7 +119,8 @@ public actor JoinConfirmation {
       let made = try await store.thisDevices().count
       var owed = 0
       for main in try await store.ownDevices() where main.main {
-        owed += await outbox.owedCount(deviceId: main.id)
+        guard let count = await outbox.owedCount(deviceId: main.id) else { return before }
+        owed += count
       }
       return Standing(made: made, owed: owed, heard: heard)
     } catch {

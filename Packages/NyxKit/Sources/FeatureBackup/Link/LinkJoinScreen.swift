@@ -15,6 +15,7 @@ public struct LinkJoinScreen: View {
   private let onWelcome: () -> Void
 
   @Environment(\.nyxTheme) private var theme
+  @Environment(\.scenePhase) private var scenePhase
 
   public init(
     viewModel: LinkJoinViewModel, onHome: @escaping () -> Void, onWelcome: @escaping () -> Void
@@ -77,6 +78,8 @@ public struct LinkJoinScreen: View {
     .keepScreenOn(!waiting)
     .onAppear { viewModel.start() }
     .onDisappear { viewModel.onScreenGone() }
+    // Inactive still counts: the first ask for the local network covers the screen
+    .onChange(of: scenePhase) { viewModel.onForegroundChanged(scenePhase != .background) }
     .task {
       for await event in viewModel.events.stream {
         switch event {

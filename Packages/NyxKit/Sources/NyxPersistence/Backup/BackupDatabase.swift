@@ -119,13 +119,13 @@ public final class BackupSession {
     return rows
   }
 
-  /// The first column of the first row as an integer, or 0 when there is no row.
-  /// The rows `sql` gives with `arguments`.
+  /// The rows `sql` gives with `arguments` bound in order.
   public func rows(_ sql: String, _ arguments: [RowValue]) throws -> [ArchiveRow] {
     try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments.map(Self.databaseValue)))
       .map(Self.archiveRow)
   }
 
+  /// The first column of the first row as an integer, or 0 when there is no row.
   public func count(_ sql: String) throws -> Int64 {
     try Int64.fetchOne(db, sql: sql) ?? 0
   }

@@ -117,7 +117,7 @@ final class BackupImporter: Sendable {
   /// archive is first taken to a file, still encrypted, and `onTaken` says that `input` has no more
   /// to give; its files are then decrypted and put in place, and only the rows are read inside the
   /// transaction. A committed item therefore has its file, and a run that ends before the commit
-  /// leaves files no row names: they go here, or with the sweep after the next PIN where the
+  /// leaves files no row names: they all go here, or with the sweep after the next PIN where the
   /// process died.
   func restoreHistory(
     input: any ArchiveByteSource,
@@ -143,9 +143,14 @@ final class BackupImporter: Sendable {
     } catch {
       result = .failure(error)
     }
-    // A task of its own, so a cancelled caller does not leave the files behind
-    let unused = placed
-    await Task.detached { [self] in await dropUnnamed(unused) }.value
+    if case .success = result {
+      // A task of its own, so a cancelled caller does not leave the files behind
+      let unused = placed
+      await Task.detached { [self] in await dropUnnamed(unused) }.value
+    } else {
+      // No row of them was committed, and the database may be closed or gone: every file goes
+      for name in placed { removeFile(name) }
+    }
     for file in placed { fileStore.release(file) }
     try? FileManager.default.removeItem(at: staging)
     historiesUnderway.withLock { _ = $0.remove(name) }
@@ -299,15 +304,17 @@ final class BackupImporter: Sendable {
     return reader
   }
 
-  /// Takes back the files of a history that no row names: those of messages it did not take, and
-  /// all of them when its rows did not commit.
+  private func removeFile(_ name: String) {
+    guard let file = try? fileStore.fileFor(name) else { return }
+    try? FileManager.default.removeItem(at: file)
+  }
+
+  /// Takes back the files of a filed history that no row names: those of messages it did not take.
   private func dropUnnamed(_ names: [String]) async {
     if names.isEmpty { return }
     do {
       let named = try await database.readSnapshot { try HistoryFiling.filesNamed($0) }
-      for name in names where !named.contains(name) {
-        try? FileManager.default.removeItem(at: try fileStore.fileFor(name))
-      }
+      for name in names where !named.contains(name) { removeFile(name) }
     } catch {
       log.warning("Files of a history are left to the sweep: \(errorTypeName(error))")
     }

@@ -38,14 +38,14 @@ public struct PreferenceJoinMarker: JoinMarker {
 
   public func finish() throws {
     // The history of the account is owed from here on, whatever came before
-    try PreferenceHistoryArrival(preferences: preferences).forget()
+    try PreferenceHistoryArrival(preferences: preferences).owe()
     try clear()
   }
 }
 
 /// `HistoryArrival` in the preferences: an empty value is none.
 public struct PreferenceHistoryArrival: HistoryArrival {
-  private static let arrived = "linked_history_arrived"
+  private static let owed = "linked_history_owed"
   private static let asked = "linked_history_ask"
 
   private let preferences: SecurePreferences
@@ -54,12 +54,12 @@ public struct PreferenceHistoryArrival: HistoryArrival {
     self.preferences = preferences
   }
 
-  public func hasArrived() throws -> Bool {
-    try preferences.getString(Self.arrived)?.isEmpty == false
+  public func isOwed() throws -> Bool {
+    try preferences.getString(Self.owed)?.isEmpty == false
   }
 
   public func markArrived() throws {
-    try preferences.saveString(Self.arrived, "1")
+    try preferences.saveString(Self.owed, "")
   }
 
   public func ask() throws -> HistoryAsk? {
@@ -72,10 +72,8 @@ public struct PreferenceHistoryArrival: HistoryArrival {
     try preferences.saveString(Self.asked, ask.map { "\($0.at) \($0.id)" } ?? "")
   }
 
-  func forget() throws {
-    if try preferences.getString(Self.arrived)?.isEmpty == false {
-      try preferences.saveString(Self.arrived, "")
-    }
+  func owe() throws {
+    try preferences.saveString(Self.owed, "1")
     if try ask() != nil { try setAsk(nil) }
   }
 }

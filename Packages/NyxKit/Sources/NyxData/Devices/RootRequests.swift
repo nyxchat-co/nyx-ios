@@ -16,8 +16,8 @@ extension RootRequests: MainDeviceAsking {}
 public protocol HistoryAsking: Sendable {
   func askForHistory(byPerson: Bool, nowMs: Int64) async throws -> Bool
   func hurryHistory() async
-  /// Nil when no answer came within `timeout`.
-  func historyAnswer(timeout: Duration) async -> RootRequests.Reply?
+  /// Nil when no answer came within `timeout`. `age` is how long ago it came.
+  func historyAnswer(timeout: Duration) async -> (reply: RootRequests.Reply, age: Duration)?
 }
 
 extension RootRequests: HistoryAsking {}
@@ -82,7 +82,7 @@ public actor RootRequests {
   /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
   private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
   /// The answers for `historyAnswer`: one that nobody waits for is kept for the next that does.
-  private var historyAnswers: [Answer] = []
+  private var historyAnswers: [(answer: Answer, came: ContinuousClock.Instant)] = []
   private var historyWaiter: (number: Int, continuation: CheckedContinuation<Answer?, Never>)?
   private var historyWaits = 0
 
@@ -174,7 +174,8 @@ public actor RootRequests {
   public func askForHistory(byPerson: Bool, nowMs: Int64) async throws -> Bool {
     guard let main = try await store.ownDevices().first(where: \.main) else { return false }
     // A code that came late is dialled before another is asked for; a refusal says nothing of now
-    if let late = historyAnswers.first(where: \.ok) {
+    dropLapsedCodes()
+    if let late = historyAnswers.first(where: \.answer.ok) {
       historyAnswers = [late]
       return true
     }
@@ -198,8 +199,12 @@ public actor RootRequests {
   /// The answer to `askForHistory`, waited for up to `timeout`. A refusal counts only for the ask
   /// that is out; a code to dial is taken from the answer to any ask of this device: each opens the
   /// same transfer.
-  public func historyAnswer(timeout: Duration) async -> Reply? {
-    if !historyAnswers.isEmpty { return Self.reply(historyAnswers.removeFirst()) }
+  public func historyAnswer(timeout: Duration) async -> (reply: Reply, age: Duration)? {
+    dropLapsedCodes()
+    if !historyAnswers.isEmpty {
+      let kept = historyAnswers.removeFirst()
+      return (Self.reply(kept.answer), now() - kept.came)
+    }
     historyWaits += 1
     let number = historyWaits
     let answer: Answer? = await withTaskCancellationHandler {
@@ -218,7 +223,14 @@ public actor RootRequests {
     } onCancel: {
       Task { await self.endHistoryWait(number, with: nil) }
     }
-    return answer.map(Self.reply)
+    return answer.map { (Self.reply($0), Duration.zero) }
+  }
+
+  /// The main device listens under a code for `TransferTiming.qrTtlSeconds`: an older one opens
+  /// nothing.
+  private func dropLapsedCodes() {
+    let lapsed = now() - .seconds(TransferTiming.qrTtlSeconds)
+    historyAnswers.removeAll { $0.answer.ok && $0.came <= lapsed }
   }
 
   private func endHistoryWait(_ number: Int?, with answer: Answer?) {
@@ -232,7 +244,9 @@ public actor RootRequests {
       endHistoryWait(waiter.number, with: answer)
       return
     }
-    historyAnswers.append(answer)
+    // The ask is answered: once this code is too old, the next try asks anew
+    if answer.ok, answer.id == (try? arrival.ask())?.id { try? arrival.setAsk(nil) }
+    historyAnswers.append((answer, now()))
     if historyAnswers.count > Self.historyAnswersKept { historyAnswers.removeFirst() }
   }
 
@@ -289,8 +303,16 @@ public actor RootRequests {
   /// How many answers wait for an `ask` that has not registered, for the tests.
   var earlyCount: Int { early.count }
 
-  /// The erase: the account the asks were made for is gone.
-  public func forgetAll() { taken = [] }
+  /// The erase: the account the asks were made for is gone, and so is what answered them.
+  public func forgetAll() {
+    taken = []
+    early = [:]
+    unanswered = [:]
+    historyAnswers = []
+    endHistoryWait(historyWaiter?.number, with: nil)
+    for continuation in waiting.values { continuation.resume(returning: nil) }
+    waiting = [:]
+  }
 
   /// How many asks came again while their first run was under way or kept, for the tests.
   private(set) var repeats = 0

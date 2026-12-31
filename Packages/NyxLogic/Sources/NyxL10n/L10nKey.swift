@@ -964,6 +964,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case linkedHistoryHint = "linked_history_hint"
   case linkedHistoryLater = "linked_history_later"
   case linkedHistoryReceiving = "linked_history_receiving"
+  case linkedHistoryTap = "linked_history_tap"
   case lockScreenCallsMessage = "lock_screen_calls_message"
   case lockScreenCallsNotNow = "lock_screen_calls_not_now"
   case lockScreenCallsOpen = "lock_screen_calls_open"

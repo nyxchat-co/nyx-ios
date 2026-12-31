@@ -41,7 +41,7 @@ extension SessionContainer {
     single {
       DeviceMinter(
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
-        directory: deviceDirectory)
+        directory: deviceDirectory, anonymity: app.maximumAnonymity)
     }
   }
 
@@ -127,9 +127,15 @@ extension SessionContainer {
 
   var joinProgress: JoinProgress {
     single {
-      let stage = try? app.joinMarker.stage()
-      return JoinProgress(
-        workHold: app.backupWorkHold, startsOver: stage == .paired || stage == .filed)
+      let underWay: Bool
+      do {
+        let stage = try app.joinMarker.stage()
+        underWay = stage == .paired || stage == .filed
+      } catch {
+        // Unread is under way: nothing that waits for the end of a join starts over one
+        underWay = true
+      }
+      return JoinProgress(workHold: app.backupWorkHold, startsOver: underWay)
     }
   }
 
@@ -256,9 +262,21 @@ extension SessionContainer {
     }
   }
 
-  /// Whether this is a linked device whose join is complete and whose history has not arrived.
+  /// What this graph keeps in memory of the account, forgotten at the erase: the graph lives on and
+  /// serves the next one. Only what was built keeps anything, and nothing is built for this.
+  func forgetErasedAccount() async {
+    if singles.isBuilt("joinAccount") { await joinAccount.forget() }
+    if singles.isBuilt("linkDeviceUseCase") { await linkDeviceUseCase.forget() }
+    if singles.isBuilt("fetchHistory") { await fetchHistory.forget() }
+    if singles.isBuilt("rootRequests") { await rootRequests.forgetAll() }
+    if singles.isBuilt("syncOutbox") { syncOutbox.forgetAll() }
+    if singles.isBuilt("mailboxMigrator") { await mailboxMigrator.forgetMintWait() }
+    app.owedHistory.setAwaited(false)
+  }
+
+  /// Whether this is a linked device whose join is complete and whose history is still owed.
   func owesHistory() async throws -> Bool {
-    guard try !app.historyArrival.hasArrived(), try await app.userRepository.isSetupComplete()
+    guard try app.historyArrival.isOwed(), try await app.userRepository.isSetupComplete()
     else { return false }
     return try await deviceStore.ownDevices().contains { $0.main && !$0.linkPeerDid.isEmpty }
   }

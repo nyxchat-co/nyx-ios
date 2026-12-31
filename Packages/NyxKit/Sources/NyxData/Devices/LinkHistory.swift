@@ -93,25 +93,27 @@ public actor FetchHistoryUseCase: HistoryFetcher {
   private let applyParked: @Sendable () async throws -> Void
   private let workHold: BackupWorkHold
   private let clock: any NyxClock
-  private let sleeper: any Clock<Duration>
   /// An ask is made or hurried by one caller at a time, or the wish of the person would send a
   /// second one.
   private let asking = AsyncLock()
   private let log = NyxLog(.chat)
 
   /// The code of a main device that could not be reached. It listens under it until the code runs
-  /// out, so it is dialled again before another is asked for. It lapses by the time that passed
-  /// here: the clocks of the two devices may differ.
+  /// out, so while it is younger than that it is dialled again before another is asked for.
   private var held: Code?
   private var dialling = false
+  /// A code of an account that was erased while it was dialled is not held.
+  private var erases = 0
+  /// The time that passed here: the clocks of the two devices may differ, and this one may be set.
+  private let elapsed: @Sendable () -> Duration
 
   /// - Parameter applyParked: applies the ops that waited for a message the history brought.
-  public init(
+  public init<Timer: Clock>(
     requests: any HistoryAsking, sessions: any TransferSessions, archive: any LinkArchive,
     arrival: any HistoryArrival, applyParked: @escaping @Sendable () async throws -> Void,
     workHold: BackupWorkHold, clock: any NyxClock = SystemClock(),
-    sleeper: any Clock<Duration> = ContinuousClock()
-  ) {
+    timer: Timer = ContinuousClock()
+  ) where Timer.Duration == Duration {
     self.requests = requests
     self.sessions = sessions
     self.archive = archive
@@ -119,21 +121,25 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     self.applyParked = applyParked
     self.workHold = workHold
     self.clock = clock
-    self.sleeper = sleeper
+    let start = timer.now
+    elapsed = { start.duration(to: timer.now) }
   }
 
   public func fetch(
     answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
   ) async -> HistoryFetchOutcome {
     guard await sessions.hasLocalNetwork() else { return .notOnNetwork }
-    if let held { return await dial(held, onReceiving) }
+    if let held, isFresh(held) { return await dial(held, onReceiving) }
+    held = nil
     do {
       guard try await ask(byPerson: byPerson) else { return .noMainDevice }
     } catch {
       log.warning("The history was not asked for: \(errorTypeName(error))")
       return .failed
     }
-    guard let reply = await requests.historyAnswer(timeout: answerWithin) else { return .mainAway }
+    guard let (reply, age) = await requests.historyAnswer(timeout: answerWithin) else {
+      return .mainAway
+    }
     do {
       try arrival.setAsk(nil)
     } catch {
@@ -142,12 +148,7 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     switch reply {
     case .done(let result):
       guard let qr = result.optNonEmptyString("qr") else { return .failed }
-      let lapses = Task { [weak self, sleeper] in
-        guard (try? await sleeper.sleep(for: .seconds(TransferTiming.qrTtlSeconds))) != nil
-        else { return }
-        await self?.lapse(qr)
-      }
-      return await dial(Code(qr: qr, lapses: lapses), onReceiving)
+      return await dial(Code(qr: qr, came: elapsed() - age), onReceiving)
     case .noMainDevice: return .noMainDevice
     case .timedOut: return .mainAway
     case .failed: return .notOnNetwork
@@ -155,7 +156,8 @@ public actor FetchHistoryUseCase: HistoryFetcher {
   }
 
   public func askNow() async {
-    guard held == nil, !dialling, await sessions.hasLocalNetwork() else { return }
+    if let held, isFresh(held) { return }
+    guard !dialling, await sessions.hasLocalNetwork() else { return }
     _ = try? await ask(byPerson: true)
   }
 
@@ -171,14 +173,21 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     }
   }
 
-  private struct Code {
-    let qr: String
-    /// Ends the code once nobody listens under it any more.
-    let lapses: Task<Void, Never>
+  /// The erase of the phone: the code is of the main device of the account that is going.
+  public func forget() {
+    held = nil
+    erases += 1
   }
 
-  private func lapse(_ qr: String) {
-    if held?.qr == qr { held = nil }
+  private struct Code {
+    let qr: String
+    /// When it came, by `elapsed`.
+    let came: Duration
+  }
+
+  /// Whether the main device can still be listening under `code`.
+  private func isFresh(_ code: Code) -> Bool {
+    elapsed() - code.came < .seconds(TransferTiming.qrTtlSeconds)
   }
 
   private func dial(_ code: Code, _ onReceiving: @escaping @Sendable () -> Void) async
@@ -186,6 +195,7 @@ public actor FetchHistoryUseCase: HistoryFetcher {
   {
     held = nil
     dialling = true
+    let erasesBefore = erases
     // The lock's close of the session waits for a transfer, and not for an ask with no answer
     workHold.acquire()
     defer {
@@ -204,7 +214,7 @@ public actor FetchHistoryUseCase: HistoryFetcher {
       receiver.cancel()
       switch error.failure {
       case .unreachable:
-        held = code
+        if erases == erasesBefore, isFresh(code) { held = code }
         return .notOnNetwork
       case .invalidQr, .noNetwork: return .notOnNetwork
       default: return .failed

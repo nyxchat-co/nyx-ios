@@ -168,6 +168,23 @@ struct MailboxMigratorTests {
     #expect(await tried(after: 1) == 3)
   }
 
+  @Test("the erase lets go of the wait after a try that made no DID")
+  func forgetsTheMintWait() async throws {
+    let tries = OSAllocatedUnfairLock(initialState: 0)
+    let migrator = migrator(
+      on: false, devicesPending: { 1 },
+      mintDevices: {
+        tries.withLock { $0 += 1 }
+        return 0
+      })
+    await migrator.run()
+
+    await migrator.forgetMintWait()
+    await migrator.run()
+
+    #expect(tries.withLock { $0 } == 2)
+  }
+
   @Test("a linked device's DIDs are made one at a time on the same spread as the chat moves")
   func devicesAreMintedOnTheSpread() async throws {
     let made = OSAllocatedUnfairLock(initialState: 0)

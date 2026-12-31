@@ -476,8 +476,23 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// How many items of linking are still owed to `deviceId`. A chat's item is no part of it: at
   /// Maximum it waits for a mailbox of its chat that the device may not have made yet, and a link
   /// does not wait on that.
-  public func owedCount(deviceId: String) async -> Int {
-    (try? await store.pending(deviceId: deviceId, conversationId: nil))?.count ?? 0
+  public func owedCount(deviceId: String) async -> Int? {
+    (try? await store.pending(deviceId: deviceId, conversationId: nil))?.count
+  }
+
+  /// The erase of the phone: what is kept in memory of the account's chats and devices.
+  public func forgetAll() {
+    let soon = state.withLock { state in
+      defer {
+        state.requested = []
+        state.recorded = []
+        state.soon = nil
+        state.gone = [:]
+        state.dialledForPerson = [:]
+      }
+      return state.soon
+    }
+    soon?.cancel()
   }
 
   /// Drops what is owed to `deviceId`: a device that is going has no use for it, and it would only

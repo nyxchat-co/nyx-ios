@@ -15,7 +15,9 @@ public struct LinkJoinUiState: Sendable {
 
   /// Whether the person may go on without the messages: they come by themselves, and a transfer
   /// at hand is not cut short.
-  public var canGoOn: Bool { history == .waiting || history == .receiving }
+  public var canGoOn: Bool {
+    history == .waiting || history == .needsTap || history == .receiving
+  }
 
   public init() {}
 }
@@ -46,6 +48,9 @@ public final class LinkJoinViewModel: BaseViewModel {
   @ObservationIgnored private var historyJob: Task<Void, Never>?
   @ObservationIgnored private var history: HistoryState?
   @ObservationIgnored private var gone = false
+  /// The screen is on display with the app in front: only then is it the person who waits.
+  @ObservationIgnored private var onDisplay = true
+  @ObservationIgnored private var inForeground = true
   @ObservationIgnored private let prepare: @Sendable () async throws -> Void
   @ObservationIgnored private var stepJob: Task<Void, Never>?
   @ObservationIgnored private var finished = false
@@ -79,6 +84,7 @@ public final class LinkJoinViewModel: BaseViewModel {
 
   /// Starts following the join and shows the first code. Called once, when the screen appears.
   public func start() {
+    onDisplay = true
     guard stepJob == nil else {
       // Back on the screen
       followHistory()
@@ -113,7 +119,14 @@ public final class LinkJoinViewModel: BaseViewModel {
 
   /// The screen is off display: nobody waits for the messages on it.
   public func onScreenGone() {
+    onDisplay = false
     owed.setAwaited(false)
+  }
+
+  /// The app left the foreground, or came back to it.
+  public func onForegroundChanged(_ front: Bool) {
+    inForeground = front
+    followHistory()
   }
 
   /// Into the app without the messages; they go on coming by themselves.
@@ -125,7 +138,7 @@ public final class LinkJoinViewModel: BaseViewModel {
   private func followHistory() {
     let done = state.step == .done
     state.history = done ? history : nil
-    owed.setAwaited(done && !gone)
+    owed.setAwaited(done && !gone && onDisplay && inForeground)
     if done && history == .settled { goHome() }
   }
 

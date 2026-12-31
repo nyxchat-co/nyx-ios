@@ -90,11 +90,11 @@ struct LinkHistoryTests {
   private let clock = ManualClock(wallMillis: 10_000_000)
   private let applied = OSAllocatedUnfairLock(initialState: 0)
 
-  private func fetch() -> FetchHistoryUseCase {
+  private func fetch(_ timer: TestClock = TestClock()) -> FetchHistoryUseCase {
     FetchHistoryUseCase(
       requests: historyAsker, sessions: sessions, archive: archive, arrival: arrival,
       applyParked: { [applied] in applied.withLock { $0 += 1 } }, workHold: workHold, clock: clock,
-      sleeper: TestClock())
+      timer: timer)
   }
 
   private func attempt(_ use: FetchHistoryUseCase, byPerson: Bool = true) async
@@ -141,7 +141,7 @@ struct LinkHistoryTests {
     #expect(receiver.calls.contains(.cancel))
     #expect(!receiver.calls.contains(.sendImported))
     #expect(applied.withLock { $0 } == 1)
-    #expect(try arrival.hasArrived())
+    #expect(try !arrival.isOwed())
     #expect(try arrival.ask() == nil)
     #expect(!workHold.isActive)
   }
@@ -154,7 +154,7 @@ struct LinkHistoryTests {
 
     #expect(await fetching(fetch(), receiver) == .failed)
     #expect(receiver.calls.contains(.cancel))
-    #expect(try !arrival.hasArrived())
+    #expect(try arrival.isOwed())
     #expect(!workHold.isActive)
   }
 
@@ -188,6 +188,45 @@ struct LinkHistoryTests {
     let receiver = pairedReceiver()
     #expect(await fetching(use, receiver) == .done)
     #expect(historyAsker.asked.count == 1)
+  }
+
+  @Test("a code that lapsed while it was dialled is not kept: the next try asks for another")
+  func aLapsedCodeIsNotKept() async throws {
+    historyAsker.reply = Self.code
+    let receiver = pairedReceiver()
+    let timer = TestClock()
+    let use = fetch(timer)
+    async let first = attempt(use)
+    await waitUntil { receiver.calls.contains(.awaitChannel) }
+    timer.advance(by: .seconds(TransferTiming.qrTtlSeconds))
+    receiver.fail(with: .unreachable)
+    #expect(await first == .notOnNetwork)
+
+    failsToConnect()
+    #expect(await attempt(use) == .notOnNetwork)
+
+    #expect(historyAsker.asked.count == 2)
+  }
+
+  @Test("the erase drops the code that is held for another dial")
+  func eraseDropsTheHeldCode() async throws {
+    historyAsker.reply = Self.code
+    failsToConnect()
+    let use = fetch()
+    #expect(await attempt(use) == .notOnNetwork)
+
+    await use.forget()
+    failsToConnect()
+    #expect(await attempt(use) == .notOnNetwork)
+
+    #expect(historyAsker.asked.count == 2)
+  }
+
+  /// The next dial does not reach the main device.
+  private func failsToConnect() {
+    let unreachable = FakeTransferReceiver()
+    unreachable.failConnect(with: .unreachable)
+    sessions.enqueue(unreachable)
   }
 
   @Test("a device on no local network asks for nothing and dials nothing")
@@ -231,7 +270,7 @@ struct LinkHistoryTests {
     #expect(await waitUntil { receiver.calls.contains(.cancel) })
     _ = await attempt.value
     #expect(!workHold.isActive)
-    #expect(try !arrival.hasArrived())
+    #expect(try arrival.isOwed())
   }
 
   // MARK: The word code
@@ -381,7 +420,9 @@ private final class ScriptedHistoryAsker: HistoryAsking {
     state.withLock { $0.hurried += 1 }
   }
 
-  func historyAnswer(timeout: Duration) async -> RootRequests.Reply? { reply }
+  func historyAnswer(timeout: Duration) async -> (reply: RootRequests.Reply, age: Duration)? {
+    reply.map { ($0, .zero) }
+  }
 }
 
 private final class RecordingLinkArchive: LinkArchive {

@@ -1,13 +1,14 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxFoundation
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// Linking, unlinking and asking the main device: the main device's use cases over a fake link
 /// transport and a scripted wire.
@@ -627,6 +628,41 @@ struct LinkDevicesTests {
     #expect(try await answer(at: now - 11 * 60 * 1_000) == "stale")
   }
 
+  @Test("a removed device whose queue cannot be read is not taken as told")
+  func unreadableQueueKeepsTheUnlinkOwed() async throws {
+    _ = await linker().link(code())
+    // The row is queued and sent, is not confirmed, and cannot be read back from then on
+    wire.answer(.unconfirmed)
+    wire.onSend { [database = storage.database] in
+      try? await database.write {
+        try $0.execute(
+          sql: """
+            ALTER TABLE sync_outbox ADD COLUMN unreadable INTEGER \
+            GENERATED ALWAYS AS (abs(-9223372036854775808 + id * 0)) VIRTUAL
+            """)
+      }
+    }
+
+    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
+      Self.nonce)
+
+    #expect(outcome == .removedUnreached)
+    #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
+    #expect(!transport.retired.contains("did:peer:new"))
+  }
+
+  @Test("the erase drops the code of the erased account's main device")
+  func eraseDropsHistoryAnswers() async throws {
+    try await mainDevice()
+    let requests = requests()
+    await requests.onAnswer(
+      Answer(id: "old", ok: true, result: JSONObject(["qr": .string("lan-qr")])))
+
+    await requests.forgetAll()
+
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == nil)
+  }
+
   @Test("the main device answers a history ask with the QR text of the LAN transfer")
   func mainAnswersHistory() async throws {
     let device = try await linkedDevice()
@@ -672,15 +708,35 @@ struct LinkDevicesTests {
     await requests.onAnswer(Answer(id: "old", ok: false, result: refusal))
     #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == nil)
     await requests.onAnswer(Answer(id: "old", ok: true, result: code))
-    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .done(code))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50))?.reply == .done(code))
     await requests.onAnswer(Answer(id: first, ok: false, result: refusal))
-    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .failed("failed"))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50))?.reply == .failed("failed"))
 
     // One that came when nobody waited is dialled before another is asked for
     await requests.onAnswer(Answer(id: first, ok: true, result: code))
     #expect(try await requests.askForHistory(byPerson: true, nowMs: 2))
     #expect(wire.sent.count == 1)
-    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == .done(code))
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50))?.reply == .done(code))
+  }
+
+  @Test("a code that waited out its life is not handed over, and the next try asks anew")
+  func aKeptCodeLapses() async throws {
+    try await mainDevice()
+    let arrival = MemoryHistoryArrival()
+    let started = ContinuousClock.now
+    let passed = OSAllocatedUnfairLock(initialState: Duration.zero)
+    let requests = requests(arrival: arrival, now: { started + passed.withLock { $0 } })
+    let code = JSONObject(["qr": .string("lan-qr")])
+    #expect(try await requests.askForHistory(byPerson: true, nowMs: 1))
+    let first = try #require(try arrival.ask()?.id)
+
+    await requests.onAnswer(Answer(id: first, ok: true, result: code))
+    #expect(try arrival.ask() == nil, "answered: nothing stands")
+    passed.withLock { $0 = .seconds(TransferTiming.qrTtlSeconds) }
+
+    #expect(try await requests.askForHistory(byPerson: true, nowMs: 2))
+    #expect(wire.sent.count == 2)
+    #expect(await requests.historyAnswer(timeout: .milliseconds(50)) == nil)
   }
 
   private static func group(_ id: String) -> Ask {
@@ -811,11 +867,12 @@ struct LinkDevicesTests {
 
   private func requests(
     anonymity: Bool = false, ops: FakeRootOps = FakeRootOps(),
-    arrival: MemoryHistoryArrival = MemoryHistoryArrival()
+    arrival: MemoryHistoryArrival = MemoryHistoryArrival(),
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
   ) -> RootRequests {
     RootRequests(
       store: store, directory: directory, outbox: outbox, ops: ops,
-      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival)
+      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, now: now)
   }
 }
 

@@ -117,6 +117,20 @@ public actor LinkDeviceUseCase {
     return .linked
   }
 
+  /// The erase of the phone: the graph lives on, and the link under way was of the account that is
+  /// going. Its rows went with the database, so there is nothing to undo.
+  public func forget() {
+    watch?.cancel()
+    watch = nil
+    refusal?.cancel()
+    refusal = nil
+    current = nil
+    reported = nil
+    toldNonce = nil
+    joinerAtMaximum = false
+    stage.value = .idle
+  }
+
   /// Ends the link by hand: the snapshot stops, the pair is dropped and the screen is back to its
   /// start. A device that is on a list is linked, and stays.
   public func cancel() async {
@@ -240,10 +254,11 @@ public actor LinkDeviceUseCase {
       case .waiting:
         if quiet >= LinkCodec.acceptTimeout { return await fail(device) }
       case .sending:
+        // A queue that cannot be read neither emptied nor moved
         let left = await outbox.owedCount(deviceId: device.id)
         if left == 0 {
           if stage.value == .sending { stage.value = .settling }
-        } else if left != owed {
+        } else if let left, left != owed {
           owed = left
           quiet = .zero
         } else if quiet >= LinkCodec.snapshotStall {

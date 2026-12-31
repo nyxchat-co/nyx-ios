@@ -118,6 +118,72 @@ struct JoinStartOverTests {
     #expect(await waitUntil { rig.progress.step == .idle })
   }
 
+  @Test(
+    "after a join that started over, the unlink of the next one is not swallowed",
+    arguments: [JoinStage?.none, .filed])
+  func unlinkAfterAStartOver(next: JoinStage?) async throws {
+    try await givenPair(main: true)
+    try await givenAChat()
+    let rig = rig(stage: .filed)
+    #expect(await rig.join.showCode() == nil)
+    #expect(await waitUntil { rig.progress.step == .idle })
+    // The second join, complete or still being filed
+    if let next { try rig.marker.mark(next) }
+
+    let swallowed = try await rig.join.resetBeforeDone()
+
+    #expect(swallowed == (next != nil))
+    if swallowed {
+      #expect(await waitUntil { rig.leaver.notices == [.linkUnfinished, .linkUnfinished] })
+    }
+  }
+
+  @Test("an unlink while an undo finds the join complete after all still leaves the account")
+  func unlinkDuringASettlingUndo() async throws {
+    try await givenPair(main: true)
+    try await givenAChat()
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.root, deviceDid: "did:mb:me", ik: Data(repeating: 1, count: 32),
+        thisDevice: true))
+    try await db.deviceStore.putList(
+      DeviceListRecord(
+        rootDid: Self.root, own: true, version: 2, tag: "t",
+        blob: FakeDeviceVerifier.blob(root: Self.root, version: 2, devices: ["did:mb:me"])))
+    let rig = rig(stage: .filed, setupComplete: true)
+
+    _ = await rig.join.showCode()
+    // As `LinkSyncItems` does with it
+    if try await !rig.join.resetBeforeDone() { await rig.leaver.leave(notice: nil) }
+
+    #expect(await waitUntil { rig.leaver.notices == [nil] })
+  }
+
+  @Test("a graph built while the mark could not be read does not hold a join for good")
+  func unreadMarkThatWasNotThere() async throws {
+    let rig = rig(stage: nil)
+    rig.progress.set(.startingOver)
+
+    await rig.join.settleUnread()
+
+    #expect(rig.progress.step == .done)
+  }
+
+  @Test("a second join that has to start over in the same process does too")
+  func startsOverTwice() async throws {
+    try await givenPair(main: true)
+    try await givenAChat()
+    let rig = rig(stage: .filed)
+    #expect(await rig.join.showCode() == nil)
+    #expect(await waitUntil { rig.progress.step == .idle })
+
+    try rig.marker.mark(.filed)
+    #expect(await rig.join.showCode() == nil)
+
+    #expect(await waitUntil { rig.leaver.notices == [.linkUnfinished, .linkUnfinished] })
+    #expect(await waitUntil { rig.progress.step == .idle })
+  }
+
   @Test("a process that ended with a pair and nothing filed starts over from a new code")
   func diedPaired() async throws {
     try await givenPair(main: true)

@@ -434,15 +434,19 @@ struct ChatsStateView: View {
     switch state.history {
     case .receiving:
       WhistleBanner(message: L10n.string(.linkedHistoryReceiving))
-    case .trying, .waiting:
-      Button(action: actions.onHistoryClicked) {
-        WhistleBanner(message: L10n.string(.linkedHistoryBanner))
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
+    case .trying, .waiting: historyButton(.linkedHistoryBanner)
+    case .needsTap: historyButton(.linkedHistoryTap)
     case .settled, nil:
       EmptyView()
     }
+  }
+
+  private func historyButton(_ message: L10nKey) -> some View {
+    Button(action: actions.onHistoryClicked) {
+      WhistleBanner(message: L10n.string(message))
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   /// The column's rest, Android's `weight(1f)`.

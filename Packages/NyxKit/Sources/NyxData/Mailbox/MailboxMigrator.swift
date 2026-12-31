@@ -369,6 +369,12 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     await mintDevice()
   }
 
+  /// The erase of the phone: a wait after the erased account's tries does not hold the next one's.
+  public func forgetMintWait() {
+    mintRestDue = 0
+    mintRestWait = .zero
+  }
+
   private func mintRest() async {
     guard now() >= mintRestDue, await devicesPending() > 0 else { return }
     mintRestWait =

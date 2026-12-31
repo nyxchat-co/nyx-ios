@@ -515,6 +515,26 @@ final class BackupHistoryTests {
     #expect(Self.staged(linked).isEmpty)
   }
 
+  @Test("rows that do not commit take back every file placed, one a row already names too")
+  func takesBackWithoutAsking() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await giveChats()
+    // A row of this device names the file of a message the history brings, and the file is not here
+    try await say(linked, "own", at: 500)
+    let held = Seed.attachment("held", "own", 0, "AVAILABLE", localFile: "11111111-1111.nyxb")
+    try await linked.put(held.table, held.values)
+    try await linked.backupDatabase.write {
+      try $0.execute(
+        "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'no'); END")
+    }
+
+    await #expect(throws: BackupException.self) {
+      try await linked.restoreHistory(try await main.historyBackup())
+    }
+
+    #expect(linked.attachmentFiles().isEmpty)
+  }
+
   @Test("a history there is no room for is given up before the disk is full")
   func givesUpWithoutRoom() async throws {
     try await Seed.populate(main, whistle: false)

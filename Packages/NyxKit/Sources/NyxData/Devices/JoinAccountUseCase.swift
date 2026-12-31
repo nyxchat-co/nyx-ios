@@ -22,13 +22,16 @@ public struct DeviceMinter: Sendable {
   private let store: DeviceStore
   private let outbox: SyncOutbox
   private let directory: DeviceDirectory
+  /// Read before each DID: the level can reach Maximum while a pass runs.
+  private let anonymity: any MaximumAnonymityRepository
   /// One pass at a time: two would each make a DID for the same root.
   private let pass = AsyncLock()
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
-    directory: DeviceDirectory
+    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository
   ) {
+    self.anonymity = anonymity
     self.directory = directory
     self.roots = roots
     self.transport = transport
@@ -54,7 +57,7 @@ public struct DeviceMinter: Sendable {
     let done = Set(try await store.thisDevices().map(\.rootDid))
     var count = 0
     for chat in try await roots.all() where !done.contains(chat.root) {
-      if count >= limit { break }
+      if count >= (anonymity.isOn ? min(limit, Self.chatsAtMaximum) : limit) { break }
       guard let did = await transport.mintDeviceDid(conversation: chat.conversationId) else {
         continue
       }
@@ -126,6 +129,8 @@ public actor JoinAccountUseCase: JoinFlow {
   /// The import and what follows it. It outlives the frame that brought the last chunk.
   private var filing: Task<Void, Never>?
   private var undoing: Task<Void, Never>?
+  /// The main device removed this one while an undo was under way.
+  private var unlinked = false
   private let log = NyxLog(.chat)
 
   public init(
@@ -251,6 +256,17 @@ public actor JoinAccountUseCase: JoinFlow {
     }
   }
 
+  /// A graph built while the mark could not be read holds a join under way (`JoinProgress`), and
+  /// with it the lock's close of the session: it ends here once the mark reads as absent.
+  public func settleUnread() {
+    guard undoing == nil, progress.step == .startingOver else { return }
+    do {
+      if try marker.stage() == nil { progress.settle() }
+    } catch {
+      log.warning("The mark of a join was not read: \(errorTypeName(error))")
+    }
+  }
+
   /// An `unlink` came before the join was done: the main device undid the link, so the join starts
   /// over and no account is deleted. False when the join was done or never ran here, and the unlink
   /// is a real one.
@@ -259,6 +275,9 @@ public actor JoinAccountUseCase: JoinFlow {
     case nil:
       return false
     case .filed:
+      // Taken for the undo, which runs from here: one that finds the join complete after all leaves
+      // the account then
+      unlinked = true
       startOver(tell: false)
     case .code, .paired:
       assembler.reset()
@@ -411,6 +430,7 @@ public actor JoinAccountUseCase: JoinFlow {
   private func confirm() async {
     guard progress.advance(from: .importing, to: .minting) else { return }
     var complete = await confirmation.wait()
+    if Task.isCancelled { return }
     if complete { complete = await finishMark() }
     if Task.isCancelled { return }
     if complete {
@@ -443,6 +463,11 @@ public actor JoinAccountUseCase: JoinFlow {
   }
 
   private func undo(tell: Bool, problem: JoinProblem?) async {
+    // Also after an erase: the next account's join is undone on this use case too
+    defer {
+      undoing = nil
+      unlinked = false
+    }
     filing?.cancel()
     await filing?.value
     await confirmation.stop()
@@ -451,12 +476,25 @@ public actor JoinAccountUseCase: JoinFlow {
         // Nothing is left to hold a session open for
         progress.set(.idle)
       } else {
-        undoing = nil
         progress.settle()
+        if unlinked { await unfinished.leave() }
       }
     } catch {
-      undoing = nil
+      // Cancelled: the mark stays for the next look
     }
+  }
+
+  /// The erase of the phone: the graph lives on and serves the next account, so what is held here
+  /// of the one that is going is forgotten. An undo that runs erased the phone itself and ends by
+  /// its own hand.
+  public func forget() async {
+    assembler.reset()
+    codeShownAt = nil
+    guard undoing == nil else { return }
+    filing?.cancel()
+    filing = nil
+    progress.set(.idle)
+    await confirmation.reset()
   }
 
   /// Mints the DIDs of the roots this linked device has none under yet; the main device has

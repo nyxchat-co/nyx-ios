@@ -109,6 +109,21 @@ struct JoinRestoreTests {
     #expect(rig.leaver.notices.isEmpty)
   }
 
+  @Test("an erase from elsewhere ends a join that was making its DIDs, and nothing of it goes on")
+  func eraseEndsTheJoin() async throws {
+    try await givenChats(3)
+    try await givenAPairedMain()
+    let rig = rig(level: .standard)
+    await rig.join.onSnapshot(snapshot)
+    #expect(await waitUntil { transport.conversations.count == 3 })
+
+    await rig.join.forget()
+    await rig.join.onLists(naming)
+
+    #expect(await !waitUntil(timeout: .seconds(2)) { rig.progress.step == .done })
+    #expect(rig.progress.step == .idle)
+  }
+
   @Test("a main device that stays quiet after the snapshot ends the join with an erase")
   func quietAfterSnapshot() async throws {
     try await givenChats(1)
@@ -151,6 +166,30 @@ struct JoinRestoreTests {
     await rig.join.onSnapshot(snapshot)
 
     #expect(await waitUntil { rig.leaver.notices == [.linkNoSpace] })
+  }
+
+  @Test(
+    "a join that starts over after a failed one does not leave the next unlink swallowed",
+    arguments: [false, true])
+  func unlinkAfterAFailedJoin(timedOut: Bool) async throws {
+    try await givenChats(1)
+    try await givenAPairedMain()
+    let clock = TestClock()
+    let rig =
+      timedOut
+      ? rig(level: .standard, sleeper: clock)
+      : rig(level: .standard, restored: .failed(.noSpace), restorePending: true)
+    await rig.join.onSnapshot(snapshot)
+    #expect(
+      await waitUntil(timeout: .seconds(30)) {
+        clock.advance(by: .seconds(5))
+        return rig.leaver.notices.count == 1 && rig.progress.step == .idle
+      })
+
+    try rig.marker.mark(.filed)
+    #expect(try await rig.join.resetBeforeDone())
+
+    #expect(await waitUntil { rig.leaver.notices.count == 2 })
   }
 
   @Test("an unlink while the snapshot is filed undoes the join, and no DONE follows it")

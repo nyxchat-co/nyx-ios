@@ -158,6 +158,27 @@ struct LinkJoinViewModelTests {
     #expect(history.awaited.last == false)
   }
 
+  @Test("nobody waits while the screen is away or the app is behind, whatever the history does")
+  func onlyAScreenInFrontWaits() async {
+    progress.set(.done)
+    history.set(.receiving)
+    viewModel.start()
+    #expect(await waitUntil { viewModel.state.history == .receiving })
+
+    viewModel.onForegroundChanged(false)
+    history.set(.needsTap)
+    #expect(await waitUntil { viewModel.state.canGoOn && viewModel.state.history == .needsTap })
+    #expect(history.awaited.last == false)
+
+    viewModel.onForegroundChanged(true)
+    #expect(history.awaited.last == true)
+
+    viewModel.onScreenGone()
+    history.set(.waiting)
+    #expect(await waitUntil { viewModel.state.history == .waiting })
+    #expect(history.awaited.last == false)
+  }
+
   @Test("messages that are tried for before the join is complete are no matter of this screen")
   func noWaitBeforeTheJoinIsDone() async {
     history.set(.settled)

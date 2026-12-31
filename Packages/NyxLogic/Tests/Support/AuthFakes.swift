@@ -686,7 +686,7 @@ public final class MemoryJoinMarker: JoinMarker {
 /// for a store the lock has closed.
 public final class MemoryHistoryArrival: HistoryArrival {
   private struct State {
-    var arrived = false
+    var owed = true
     var ask: HistoryAsk?
     var failsToRead = false
   }
@@ -697,14 +697,14 @@ public final class MemoryHistoryArrival: HistoryArrival {
 
   public func failsToRead(_ fails: Bool) { state.withLock { $0.failsToRead = fails } }
 
-  public func hasArrived() throws -> Bool {
+  public func isOwed() throws -> Bool {
     try state.withLock {
       if $0.failsToRead { throw TestFailure("locked") }
-      return $0.arrived
+      return $0.owed
     }
   }
 
-  public func markArrived() throws { state.withLock { $0.arrived = true } }
+  public func markArrived() throws { state.withLock { $0.owed = false } }
 
   public func ask() throws -> HistoryAsk? {
     try state.withLock {

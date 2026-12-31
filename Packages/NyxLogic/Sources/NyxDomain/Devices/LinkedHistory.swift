@@ -41,10 +41,12 @@ public struct HistoryAsk: Sendable, Equatable {
 }
 
 /// Where this device keeps what it knows of the history of its account, across restarts. A
-/// sign-out and an erase clear it, no backup carries it, and a join that completes forgets it.
+/// sign-out and an erase clear it, no backup carries it, and a join that completes writes it anew.
 public protocol HistoryArrival: Sendable {
-  /// Whether the history is here.
-  func hasArrived() throws -> Bool
+  /// Whether this device joined with a version that brings the history by itself, and the history
+  /// is not here yet. A device linked before that has no mark and asks for nothing by itself: a chat
+  /// cleared there left no tombstones for our own messages, which would come back.
+  func isOwed() throws -> Bool
 
   func markArrived() throws
 
@@ -61,7 +63,23 @@ public enum HistoryState: Sendable, Equatable {
   case trying
   /// The main device was not reached, and is tried again by itself.
   case waiting
+  /// Above Standard nothing crosses the local network unasked: a tap brings it.
+  case needsTap
   case receiving
+}
+
+/// The level as it bears on what may cross the local network. `MediatorRouteStore` is one.
+public protocol HistoryRoute: Sendable {
+  var privacyLevel: PrivacyLevel { get }
+
+  /// Whether the level is read as Standard, chosen, and no raise of it is under way.
+  var knownDirect: Bool { get }
+
+  /// `privacyLevel`, the current value first and then each change.
+  func observePrivacyLevel() -> AsyncStream<PrivacyLevel>
+
+  /// Runs `send` only while `knownDirect` holds, and cancels it when a raise starts.
+  func whileDirect(_ send: @escaping @Sendable () async -> Void) async
 }
 
 /// What a screen reads and does of `OwedHistory`.
@@ -85,7 +103,10 @@ public protocol HistoryWatching: Sendable {
 /// right after the join, and where that did not work in every open session after it until it is
 /// here (`HistoryArrival`). It follows the session: a lock ends the try at hand, and the next PIN
 /// starts another. One try runs at a time. A try nobody waits for dials no mailbox.
-/// nyx-android's `OwedHistory`.
+///
+/// Above Standard, with all chats over Tor, a try neither asks nor dials unless the person started
+/// it: a screen that waits (`setAwaited`) or a tap (`tryNow`). The level is read at each try, and a
+/// try ends when it is raised. nyx-android's `OwedHistory`.
 public final class OwedHistory: HistoryWatching {
   /// How long the first try waits for an answer before the person is told what to do.
   static let firstAnswer: Duration = .seconds(20)
@@ -106,6 +127,7 @@ public final class OwedHistory: HistoryWatching {
   }
 
   private let fetcher: any HistoryFetcher
+  private let route: any HistoryRoute
   private let isOwed: @Sendable () async throws -> Bool
   private let observeOpen: @Sendable () -> AsyncStream<Bool>
   private let waitUntilOpen: @Sendable () async throws -> Void
@@ -114,6 +136,7 @@ public final class OwedHistory: HistoryWatching {
   private let state = StateCell<HistoryState?>(nil)
   private let wishes = StateCell(0)
   private let flags = OSAllocatedUnfairLock(initialState: Flags())
+  private let tries = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
   /// - Parameters:
   ///   - isOwed: whether this is a linked device whose join is complete and whose history has not
@@ -122,13 +145,15 @@ public final class OwedHistory: HistoryWatching {
   ///   - waitUntilOpen: returns once the open session can be used.
   ///   - observeNetwork: an element whenever this device may be on another network.
   public init(
-    fetcher: any HistoryFetcher, isOwed: @escaping @Sendable () async throws -> Bool,
+    fetcher: any HistoryFetcher, route: any HistoryRoute,
+    isOwed: @escaping @Sendable () async throws -> Bool,
     observeOpen: @escaping @Sendable () -> AsyncStream<Bool>,
     waitUntilOpen: @escaping @Sendable () async throws -> Void,
     observeNetwork: @escaping @Sendable () -> AsyncStream<Void>,
     sleeper: any Clock<Duration> = ContinuousClock()
   ) {
     self.fetcher = fetcher
+    self.route = route
     self.isOwed = isOwed
     self.observeOpen = observeOpen
     self.waitUntilOpen = waitUntilOpen
@@ -163,17 +188,27 @@ public final class OwedHistory: HistoryWatching {
     }
     guard first else { return }
     Task { [self] in
-      var tries: Task<Void, Never>?
       var wasOpen = false
       for await open in observeOpen() where open != wasOpen {
         wasOpen = open
-        tries?.cancel()
-        await tries?.value
+        await endTry()
         state.value = nil
-        tries = open ? Task { await bring() } : nil
+        let next = open ? Task { await bring() } : nil
+        tries.withLock { $0 = next }
       }
-      tries?.cancel()
+      tries.withLock { $0 }?.cancel()
     }
+  }
+
+  /// The erase: ends the try at hand and waits for it, so that it files nothing into what goes.
+  public func stopForErase() async {
+    await endTry()
+  }
+
+  private func endTry() async {
+    let running = tries.withLock { $0 }
+    running?.cancel()
+    await running?.value
   }
 
   private var isAwaited: Bool { flags.withLock { $0.awaited } }
@@ -202,20 +237,21 @@ public final class OwedHistory: HistoryWatching {
     var closely = isAwaited
     while !Task.isCancelled {
       if takeWish() { wished = true }
-      let outcome: HistoryFetchOutcome
-      do {
-        outcome = try await tryOnce(byPerson: wished || isAwaited)
-      } catch {
-        // What cannot be read now, as when the database closed under the try, is read by the next
-        outcome = .failed
-      }
+      let outcome = await tryOnce(byPerson: wished || isAwaited)
       if Task.isCancelled { return }
       if outcome == .done || outcome == .noMainDevice {
         state.value = .settled
         return
       }
-      state.value = .waiting
       wished = false
+      // Where nothing follows by itself the strip says so at once
+      guard let outcome, isAwaited || route.knownDirect else {
+        state.value = .needsTap
+        wished = await untilTapOrStandard()
+        failures = 0
+        continue
+      }
+      state.value = .waiting
       // An ask with no answer stands, so the next round only goes on waiting for it
       if outcome != .mainAway {
         if closely != isAwaited { failures = 0 }
@@ -226,19 +262,62 @@ public final class OwedHistory: HistoryWatching {
     }
   }
 
-  private func tryOnce(byPerson: Bool) async throws -> HistoryFetchOutcome {
-    guard try await isOwed() else { return .done }
+  /// Nil where the level takes the person for it and they did not start it.
+  private func tryOnce(byPerson: Bool) async -> HistoryFetchOutcome? {
+    do {
+      guard try await isOwed() else { return .done }
+    } catch {
+      // What cannot be read now, as when the database closed under the try, is read by the next
+      return .failed
+    }
+    if byPerson { return await attempt(byPerson: true) }
+    let unasked = OSAllocatedUnfairLock<HistoryFetchOutcome?>(initialState: nil)
+    await route.whileDirect { [self] in
+      let outcome = await attempt(byPerson: false)
+      unasked.withLock { $0 = outcome }
+    }
+    return unasked.withLock { $0 }
+  }
+
+  private func attempt(byPerson: Bool) async -> HistoryFetchOutcome {
     let first = state.value == nil
-    if first { state.value = .trying }
-    return await withTaskGroup(of: Void.self) { group in
+    if first || state.value == .needsTap { state.value = .trying }
+    let before = route.privacyLevel
+    return await withTaskGroup(of: HistoryFetchOutcome?.self) { group in
+      group.addTask { [fetcher, state] in
+        await fetcher.fetch(
+          answerWithin: first ? Self.firstAnswer : Self.answer, byPerson: byPerson,
+          onReceiving: { state.value = .receiving })
+      }
       group.addTask { [self] in
         while await nextWish() { await fetcher.askNow() }
+        return nil
       }
-      let outcome = await fetcher.fetch(
-        answerWithin: first ? Self.firstAnswer : Self.answer, byPerson: byPerson,
-        onReceiving: { [state] in state.value = .receiving })
-      group.cancelAll()
+      group.addTask { [route] in
+        for await level in route.observePrivacyLevel() where level > before { break }
+        return nil
+      }
+      // The first to end is the try, or a raise of the level, which ends the try
+      var outcome = HistoryFetchOutcome.failed
+      for await ended in group {
+        if let ended { outcome = ended }
+        group.cancelAll()
+      }
       return outcome
+    }
+  }
+
+  /// Returns with a tap, true, or once the level lets a try go unasked.
+  private func untilTapOrStandard() async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+      group.addTask { [self] in await nextWish() }
+      group.addTask { [route] in
+        for await _ in route.observePrivacyLevel() where route.knownDirect { break }
+        return false
+      }
+      let tapped = await group.next() ?? false
+      group.cancelAll()
+      return tapped
     }
   }
 

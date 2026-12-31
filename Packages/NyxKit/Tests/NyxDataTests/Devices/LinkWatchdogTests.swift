@@ -1,12 +1,13 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxFoundation
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// The main device's end of a link: Cancel, and the three ways a link fails when nothing moves.
 @Suite(.timeLimit(.minutes(1)))
@@ -90,7 +91,7 @@ struct LinkWatchdogTests {
     _ = await clock.waitForSleepers(1, timeout: .milliseconds(500))
   }
 
-  private func owed() async -> Int { await outbox.owedCount(deviceId: Self.nonce) }
+  private func owed() async -> Int { await outbox.owedCount(deviceId: Self.nonce) ?? -1 }
 
   @Test("Cancel drops the pair, retires its DID and stops the snapshot")
   func cancelCleansUp() async throws {
@@ -250,6 +251,29 @@ struct LinkWatchdogTests {
     #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) == nil)
     #expect(try await storage.deviceStore.owedUnlinks().map(\.id) == [Self.nonce])
     #expect(transport.retired.isEmpty)
+  }
+
+  @Test("an erase forgets the link under way: nothing of it is cancelled after")
+  func eraseForgetsTheLink() async throws {
+    await linkAndAccept()
+
+    await linker.forget()
+    await linker.cancel()
+
+    #expect(linker.stage.value == .idle)
+    #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) != nil, "the wipe takes it")
+    #expect(try await storage.deviceStore.owedUnlinks().isEmpty)
+  }
+
+  @Test("a queue that cannot be read is not taken as sent")
+  func unreadableQueueIsNotSent() async throws {
+    await linkAndAccept()
+    #expect(linker.stage.value == .sending)
+
+    try await storage.database.write { try $0.execute(sql: "DROP TABLE sync_outbox") }
+    await pass(15)
+
+    #expect(linker.stage.value == .sending)
   }
 
   /// The process after the one `linker` ran in: it has the database and the mark, and no link.

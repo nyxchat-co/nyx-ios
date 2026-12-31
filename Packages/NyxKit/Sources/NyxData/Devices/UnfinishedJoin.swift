@@ -79,6 +79,9 @@ public struct UnfinishedJoin: Sendable {
   /// Sends the `left` that `dropPair` owes; what does not go now goes at the next connect.
   func tellLeft() async { await owed.tellMain() }
 
+  /// What the `unlink` of a complete join does: this install leaves the account.
+  func leave() async { await leaver().leave(notice: nil) }
+
   /// Whether an import that failed took back all it filed.
   func isUntouched() async throws -> Bool {
     if recovery.isPending() { return false }

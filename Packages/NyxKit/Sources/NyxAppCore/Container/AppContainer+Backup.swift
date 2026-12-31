@@ -77,6 +77,7 @@ extension AppContainer {
     single {
       OwedHistory(
         fetcher: SessionHistoryFetcher { [unowned self] in session().fetchHistory },
+        route: mediatorRouteStore,
         isOwed: { [unowned self] in try await session().owesHistory() },
         observeOpen: { [unowned self] in observeHistoryOpen() },
         waitUntilOpen: { [authentication = authenticationStateManager] in
@@ -101,7 +102,9 @@ extension AppContainer {
           continue
         }
         // The session's own objects are asked for only once a session is open
-        let steps = session().joinProgress.observe()
+        let progress = session().joinProgress
+        if progress.step == .startingOver { await session().joinAccount.settleUnread() }
+        let steps = progress.observe()
         following = Task {
           for await step in steps {
             continuation.yield(!step.underway)
@@ -273,6 +276,7 @@ extension AppContainer {
     // The rings first: the one that waits for its start is shown by the answers
     if singles.isBuilt("groupRings") { await groupRings.forget() }
     if singles.isBuilt("groupCallAnswer") { await groupCallAnswer.forget() }
+    if singles.isBuilt("owedHistory") { await owedHistory.stopForErase() }
     if singles.isBuilt("sendTransferRun") { await sendTransferRun.stopForErase() }
     if singles.isBuilt("backupWriteRun") { await backupWriteRun.stopForErase() }
   }
@@ -320,7 +324,7 @@ extension AppContainer {
         await torController.wipe()
         await noteReminderScheduler.cancelAll()
         await closeSessionStores()
-        if isSessionOpened { await session().rootRequests.forgetAll() }
+        if isSessionOpened { await session().forgetErasedAccount() }
       },
       directories: { [unowned self] in wipedDirectories },
       leftovers: { [unowned self] in wipedLeftovers },
