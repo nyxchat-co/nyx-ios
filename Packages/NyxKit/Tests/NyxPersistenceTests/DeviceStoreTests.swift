@@ -105,10 +105,14 @@ struct MainDeviceLevelTests {
     for row in table {
       let directory = try TestDirectory()
       let store = DeviceStore(database: try openDatabase(in: directory))
-      if let told = row.told { try await store.noteMainLevel(told.level, rev: told.rev) }
+      if let told = row.told {
+        try await store.noteMainLevel(told.level, rev: told.rev, now: 0)
+      }
 
       try await store.noteRaisedLevel(row.raised.level, rev: row.raised.rev)
-      if let later = row.later { try await store.noteMainLevel(later.level, rev: later.rev) }
+      if let later = row.later {
+        try await store.noteMainLevel(later.level, rev: later.rev, now: 0)
+      }
 
       #expect(try await store.mainLevel() == row.held, "\(row.name)")
       withExtendedLifetime(directory) {}
@@ -119,11 +123,27 @@ struct MainDeviceLevelTests {
   func ordered() async throws {
     let directory = try TestDirectory()
     let store = DeviceStore(database: try openDatabase(in: directory))
-    #expect(try await store.noteMainLevel(1, rev: 5))
+    #expect(try await store.noteMainLevel(1, rev: 5, now: 0))
 
-    #expect(try await !store.noteMainLevel(2, rev: 4))
-    #expect(try await store.noteMainLevel(1, rev: 5))
+    #expect(try await !store.noteMainLevel(2, rev: 4, now: 0))
+    #expect(try await store.noteMainLevel(1, rev: 5, now: 0))
     #expect(try await store.mainLevel() == 1)
+    withExtendedLifetime(directory) {}
+  }
+
+  @Test("a level told under a revision that is no clock's is not held")
+  func farAhead() async throws {
+    let directory = try TestDirectory()
+    let store = DeviceStore(database: try openDatabase(in: directory))
+    let ceiling = 1_000 + SyncStore.maxRevAhead
+
+    #expect(try await !store.noteMainLevel(2, rev: ceiling + 1, now: 1_000))
+    #expect(try await store.mainLevel() == nil)
+    #expect(try await store.noteMainLevel(1, rev: ceiling, now: 1_000))
+
+    // The clock was set back since: what is held is now too far ahead, and is written over
+    #expect(try await store.noteMainLevel(0, rev: 500, now: 0))
+    #expect(try await store.mainLevel() == 0)
     withExtendedLifetime(directory) {}
   }
 
@@ -131,12 +151,15 @@ struct MainDeviceLevelTests {
   func forgotten() async throws {
     let directory = try TestDirectory()
     let store = DeviceStore(database: try openDatabase(in: directory))
-    try await store.noteMainLevel(1, rev: 5)
+    try await store.noteMainLevel(1, rev: 5, now: 0)
     try await store.noteRaisedLevel(2, rev: 9)
+    try await store.noteSentLevel(1)
+    #expect(try await store.sentLevel() == 1)
 
     try await store.deleteAllOwnDevices()
 
     #expect(try await store.mainLevel() == nil)
+    #expect(try await store.sentLevel() == nil)
     withExtendedLifetime(directory) {}
   }
 }

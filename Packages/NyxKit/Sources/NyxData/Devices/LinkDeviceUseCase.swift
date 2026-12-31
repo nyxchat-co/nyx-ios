@@ -153,7 +153,7 @@ public actor LinkDeviceUseCase {
     if stage.value == .waiting { stage.value = .preparing }
     // The new device may lower no further than this one, so it is told the level. Queued first:
     // the snapshot's send takes it along
-    await outbox.settingsChanged(name: nil, level: (await env.level()).backupName)
+    await outbox.tellLevel((await env.level()).backupName)
     guard await snapshots.send(deviceId: device.id) else {
       log.warning("The snapshot of a new device could not be made")
       if let current { await undo(current, then: .failed) }

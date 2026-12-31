@@ -55,6 +55,8 @@ public protocol SyncRecording: Sendable {
 
   /// The account's name or privacy level (`standard`, `medium`, `maximum`) was changed here.
   func settingsChanged(name: String?, level: String?) async
+  /// The level in force on the main device, said to the linked devices with no change under way.
+  func tellLevel(_ level: String) async
 
   /// Sends what is queued, except what goes on an isolated mailbox (`IsolatedMailboxes`). Called
   /// at connect.

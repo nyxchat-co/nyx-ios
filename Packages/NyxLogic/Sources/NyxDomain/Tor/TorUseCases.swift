@@ -193,7 +193,11 @@ public final class SetPrivacyLevelUseCase: Sendable {
 
   /// Queues the level in force for the account's other devices, with no change under way.
   public func tellInForce() async {
-    _ = await serialized { await tell(routes.privacyLevel) }
+    _ = await serialized {
+      let recorder = syncRecorder.withLock { $0 }
+      let level = routes.privacyLevel.backupName
+      await Task { await recorder?.tellLevel(level) }.value
+    }
   }
 
   /// Tells the other devices of the account about a level the person chose here

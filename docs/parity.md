@@ -6789,12 +6789,16 @@ A linked device goes down to the level of its main device and no lower; picking 
 `privacy_lower_on_main`. What the main device told and what was raised on the linked device are
 held apart, each with the rev of its `settings` item (`DeviceStore.mainLevel`, in `sync_revs`,
 which no backup carries): what was told when that has the higher rev, else the higher of the two.
-The main device queues its level for a device it links, ahead of the snapshot, and answers a
-linked device's level with its own, applied or not (nyx-android's `docs/protocols/groups.md`).
+A level told under a rev more than 366 days past the receiver's clock is refused. The main device
+queues its level for a device it links, ahead of the snapshot, answers a linked device's level with
+its own, applied or not, and tells it as a session opens when the one it last told is missing or
+another (`AccountLevelCatchUp`, which on a linked device takes a higher level of the main device
+over instead). What it says so by itself takes the rev it holds plus one, without the clock, so it
+outranks no change a linked device made meanwhile; a name that waits in its queue is rewritten to
+one it takes from a linked device (nyx-android's `docs/protocols/groups.md`).
 
 iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
-Android keeps it after; a raise of the main device that could not be taken over fails the frame,
-which the inbox journal then runs again; a level or a role that cannot be read lowers nothing.
+Android keeps it after; a level or a role that cannot be read lowers nothing.
 
 ## Before launch
 

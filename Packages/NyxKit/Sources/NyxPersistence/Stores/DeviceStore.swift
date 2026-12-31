@@ -519,6 +519,7 @@ public struct DeviceStore: Sendable {
   // which a backup and the link snapshot never carry.
   private static let toldKeys = (level: "main-level", rev: "main-level-rev")
   private static let raisedKeys = (level: "raised-level", rev: "raised-level-rev")
+  private static let sentLevelKey = "sent-level"
 
   private struct LevelEntry {
     let index: Int
@@ -545,11 +546,17 @@ public struct DeviceStore: Sendable {
 
   /// Keeps the level the main device told in a `settings` item of `rev`.
   ///
-  /// - Returns: false when a level it told under a higher rev is held, and nothing changes.
+  /// - Returns: false, and nothing changes, when a level it told under a higher rev is held or
+  ///   `rev` is more than `SyncStore.maxRevAhead` past `now`.
   @discardableResult
-  public func noteMainLevel(_ index: Int, rev: Int64) async throws -> Bool {
+  public func noteMainLevel(_ index: Int, rev: Int64, now: Int64) async throws -> Bool {
     try await database.write { db in
-      if let told = try Self.entry(Self.toldKeys, db), rev < told.rev { return false }
+      // A rev that is no clock's would outrank every later raise made here
+      let ceiling = now + SyncStore.maxRevAhead
+      if rev > ceiling { return false }
+      if let told = try Self.entry(Self.toldKeys, db), rev < told.rev, told.rev <= ceiling {
+        return false
+      }
       try Self.keep(LevelEntry(index: index, rev: rev), Self.toldKeys, db)
       return true
     }
@@ -564,6 +571,22 @@ public struct DeviceStore: Sendable {
       if let raised, rev <= raised.rev { return }
       let higher = max(index, raised?.standing(over: told)?.index ?? index)
       try Self.keep(LevelEntry(index: higher, rev: rev), Self.raisedKeys, db)
+    }
+  }
+
+  /// On the main device, the level it last queued for its linked devices; nil until it has.
+  public func sentLevel() async throws -> Int? {
+    try await database.read { db in
+      try Int.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [Self.sentLevelKey])
+    }
+  }
+
+  public func noteSentLevel(_ index: Int) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [Self.sentLevelKey, index])
     }
   }
 
@@ -647,8 +670,8 @@ public struct DeviceStore: Sendable {
 
   private static func forgetLevels(_ db: Database) throws {
     try db.execute(
-      sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?)",
-      arguments: [toldKeys.level, toldKeys.rev, raisedKeys.level, raisedKeys.rev])
+      sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?)",
+      arguments: [toldKeys.level, toldKeys.rev, raisedKeys.level, raisedKeys.rev, sentLevelKey])
   }
 
   /// The removed devices whose `unlink` is still owed, each with the pair it is owed over.

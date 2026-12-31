@@ -193,6 +193,21 @@ struct SyncOutboxTests {
     #expect(try await storage.deviceStore.mainLevel() == maximum)
   }
 
+  @Test("the main device keeps the level it told last; a linked one tells none as the main one")
+  func sentLevelKept() async throws {
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
+    try await link("d2")
+    await outbox.settingsChanged(name: "Ana", level: nil)
+    #expect(try await storage.deviceStore.sentLevel() == nil)
+    await outbox.settingsChanged(name: nil, level: "maximum")
+    #expect(try await storage.deviceStore.sentLevel() == maximum)
+
+    try await link("d2", main: true)
+    let before = try await store.pending(deviceId: "d2").map(\.body)
+    await outbox.tellLevel("standard")
+    #expect(try await store.pending(deviceId: "d2").map(\.body) == before)
+  }
+
   @Test("a message relayed for a stale sender waits for a frame as well")
   func relayWaits() async throws {
     try await seedChat()

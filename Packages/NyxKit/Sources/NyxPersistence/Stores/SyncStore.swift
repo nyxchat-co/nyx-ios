@@ -140,6 +140,20 @@ public struct SyncStore: Sendable {
     }
   }
 
+  /// Writes `name`, one just taken from another device, into every queued `settings` item that
+  /// names one: a later item keeps the queued name under a newer rev and would bring the old one
+  /// back.
+  public func renameQueuedSettings(to name: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE sync_outbox SET body = json_set(body, '$.name', :name) \
+          WHERE kind = 'settings' AND json_extract(body, '$.name') IS NOT NULL
+          """,
+        arguments: ["name": name])
+    }
+  }
+
   /// Removes the rows `ids`, the ones a frame carried that the mediator took.
   public func remove(ids: [Int64]) async throws {
     if ids.isEmpty { return }
@@ -175,27 +189,50 @@ public struct SyncStore: Sendable {
   /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was. One
   /// more than `maxRevAhead` past `now` is not taken, and a stored one that far is written over.
   public func raiseRev(_ key: String, to rev: Int64, now: Int64) async throws -> Bool {
-    let ceiling = now + Self.maxRevAhead
-    if rev > ceiling { return false }
-    return try await database.write { db in
-      let stored = try Int64.fetchOne(
-        db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
-      if let stored, stored >= rev, stored <= ceiling { return false }
+    try await database.write { db in
+      guard try Self.isNewer(rev, than: key, now: now, db) else { return false }
       try SyncRevRecord(key: key, rev: rev).insert(db, onConflict: .replace)
       return true
     }
+  }
+
+  /// Whether `raiseRev` would take `rev`, for what keeps it only once its effect is done.
+  public func wouldRaiseRev(_ key: String, to rev: Int64, now: Int64) async throws -> Bool {
+    try await database.read { db in try Self.isNewer(rev, than: key, now: now, db) }
+  }
+
+  private static func isNewer(_ rev: Int64, than key: String, now: Int64, _ db: Database) throws
+    -> Bool
+  {
+    let ceiling = now + maxRevAhead
+    if rev > ceiling { return false }
+    let stored = try Int64.fetchOne(
+      db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key])
+    guard let stored else { return true }
+    return stored < rev || stored > ceiling
   }
 
   /// The next revision to write under `key` at `now`: above the stored one and never behind the
   /// clock, so a later change on any device outranks an earlier one made elsewhere. A stored one
   /// more than `maxRevAhead` past `now` counts for nothing.
   public func nextRev(_ key: String, now: Int64) async throws -> Int64 {
+    try await advanceRev(key, now: now, atLeast: now)
+  }
+
+  /// The revision of what the main device says by itself, with no change a person made: one above
+  /// the stored one, without the clock, so it outranks no change another device made that is still
+  /// on its way. A stored one more than `maxRevAhead` past `now` counts for nothing.
+  public func followingRev(_ key: String, now: Int64) async throws -> Int64 {
+    try await advanceRev(key, now: now, atLeast: 0)
+  }
+
+  private func advanceRev(_ key: String, now: Int64, atLeast: Int64) async throws -> Int64 {
     let ceiling = now + Self.maxRevAhead
     return try await database.write { db in
       let stored =
         try Int64.fetchOne(
           db, sql: "SELECT rev FROM sync_revs WHERE key = :key", arguments: ["key": key]) ?? 0
-      let next = stored > ceiling ? now : max(stored + 1, now)
+      let next = stored > ceiling ? now : max(stored + 1, atLeast)
       try SyncRevRecord(key: key, rev: next).insert(db, onConflict: .replace)
       return next
     }

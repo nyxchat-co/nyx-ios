@@ -355,7 +355,6 @@ public final class SessionContainer: Sendable {
             try await incomingGroupMessageHandler.handleMessage(document)
             try await incomingControlFrameHandler.handleMessage(document)
           },
-          currentLevel: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
           applySettings: { [unowned self] name, level in
             if let name {
               try await accountStore.setDisplayName(name)
@@ -363,9 +362,9 @@ public final class SessionContainer: Sendable {
             }
             guard let level else { return }
             switch await app.setPrivacyLevel.takeOver(level) {
-            case .applied, .notSaved: break
-            // Unacknowledged, so the frame comes again and the raise is tried again
-            case .notChanged, .failed, .belowMain: throw PrivacyLevelNotTakenError()
+            case .applied: break
+            // Unacknowledged, so the frame comes again: one not stored is taken again after a kill
+            case .notSaved, .notChanged, .failed, .belowMain: throw PrivacyLevelNotTakenError()
             }
           },
           tellLevel: { [unowned app] in await app.setPrivacyLevel.tellInForce() },

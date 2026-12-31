@@ -13,8 +13,6 @@ public struct SyncEffects: Sendable {
   /// Hands the handler document of a message a peer sent through the handlers of the socket, as if
   /// it had arrived here.
   public var inbound: @Sendable (_ document: String) async throws -> Void
-  /// The privacy level this device runs at.
-  public var currentLevel: @Sendable () async -> PrivacyLevel
   /// Sets the account's name here, and raises the level, without telling the peers or the other
   /// devices.
   public var applySettings: @Sendable (_ name: String?, _ level: PrivacyLevel?) async throws -> Void
@@ -49,7 +47,6 @@ public struct SyncEffects: Sendable {
   public init(
     readvertise: @escaping @Sendable (String) async throws -> Void,
     inbound: @escaping @Sendable (String) async throws -> Void,
-    currentLevel: @escaping @Sendable () async -> PrivacyLevel,
     applySettings: @escaping @Sendable (String?, PrivacyLevel?) async throws -> Void,
     tellLevel: @escaping @Sendable () async -> Void,
     linking: @escaping @Sendable (SyncItem, OwnDeviceRecord) async throws -> Void = { _, _ in },
@@ -71,7 +68,6 @@ public struct SyncEffects: Sendable {
   ) {
     self.readvertise = readvertise
     self.inbound = inbound
-    self.currentLevel = currentLevel
     self.applySettings = applySettings
     self.tellLevel = tellLevel
     self.linking = linking
@@ -203,6 +199,8 @@ public final class SyncApplier: SyncFramesRepository {
     }
     try await SyncOutbox.$applyingRemote.withValue(true) {
       var late: Set<String> = []
+      // A level that could not be taken holds up nothing else: the frame fails once the rest is in
+      var untaken: (any Error)?
       for item in SyncBody.decode(frame.body) {
         guard
           Self.allows(item.kind, senderIsMain: sender.main, receiverIsMain: receiverIsMain)
@@ -211,9 +209,14 @@ public final class SyncApplier: SyncFramesRepository {
             "A sync item that this device may not send was dropped: \(item.kind.rawValue)")
           continue
         }
-        if let chat = try await apply(item, from: sender) { late.insert(chat) }
+        do {
+          if let chat = try await apply(item, from: sender) { late.insert(chat) }
+        } catch  where item.kind == .settings {
+          untaken = error
+        }
       }
       try await tellOfLate(late)
+      if let untaken { throw untaken }
     }
   }
 
@@ -286,16 +289,17 @@ public final class SyncApplier: SyncFramesRepository {
     // Applied or not: the linked device does not know what became of its raise, and the other
     // linked ones did not hear of it. Only a main device answers
     if state.level != nil, try await !devices.ownDevices().contains(where: \.main) {
-      await SyncOutbox.$applyingRemote.withValue(false) { await effects.tellLevel() }
+      await effects.tellLevel()
     }
   }
 
   private func followMain(_ state: SyncSettingsState) async throws {
     guard let level = state.level.flatMap(PrivacyLevel.init(backupName:)),
       let index = PrivacyLevel.allCases.firstIndex(of: level),
-      try await devices.noteMainLevel(index, rev: state.rev),
-      level > (await effects.currentLevel())
+      try await devices.noteMainLevel(index, rev: state.rev, now: clock.currentTimeMillis)
     else { return }
+    // Not only when it is higher than ours: the takeover compares under its own lock, where a
+    // lowering under way cannot slip past it
     try await effects.applySettings(nil, level)
   }
 
@@ -581,18 +585,18 @@ public final class SyncApplier: SyncFramesRepository {
     _ = try await deletion.deleteForMe(conversationId: conv, messageIds: rows.map(\.id))
   }
 
+  /// The revision is kept after the effect, so one that failed is done when its frame runs again.
   private func applySettings(_ state: SyncSettingsState) async throws {
     let now = clock.currentTimeMillis
-    guard try await store.raiseRev("settings", to: state.rev, now: now) else { return }
-    var raised: PrivacyLevel?
-    if let named = state.level.flatMap(PrivacyLevel.init(backupName:)),
-      named > (await effects.currentLevel())
-    {
-      raised = named
-    }
+    guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return }
+    let level = state.level.flatMap(PrivacyLevel.init(backupName:))
     let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
-    if name == nil && raised == nil { return }
-    try await effects.applySettings(name, raised)
+    if name != nil || level != nil {
+      // A level that is not above ours changes nothing
+      try await effects.applySettings(name, level)
+      if let name { try await store.renameQueuedSettings(to: name) }
+    }
+    _ = try await store.raiseRev("settings", to: state.rev, now: now)
   }
 
   /// The parts of a handler document a `sync` frame is read by.

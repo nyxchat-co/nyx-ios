@@ -195,7 +195,8 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(sync.levels.isEmpty)
     await useCase.tellInForce()
 
-    #expect(sync.levels == ["maximum"])
+    // Said as the level in force, not as a change the person made
+    #expect(sync.levels == ["in force maximum"])
   }
 }
 
@@ -206,6 +207,10 @@ private final class LevelSyncLog: SyncRecording {
 
   func settingsChanged(name: String?, level: String?) async {
     if let level { told.withLock { $0.append(level) } }
+  }
+
+  func tellLevel(_ level: String) async {
+    told.withLock { $0.append("in force \(level)") }
   }
 
   func sent(conversationId: String, inner: String) async {}

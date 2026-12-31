@@ -26,6 +26,7 @@ struct SyncApplierTests {
   private let effects = EffectLog()
   private let applier: SyncApplier
   private let store: SyncStore
+  private let outbox: SyncOutbox
 
   init() async throws {
     db = try TestDatabase()
@@ -44,7 +45,7 @@ struct SyncApplierTests {
       outgoingAttachments: FakeOutgoingAttachments(), transaction: transaction, clock: clock,
       deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
       log: RecordingLogSink().log(.persistence))
-    let outbox = SyncOutbox(
+    outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
     let relay = StaleListRelay(
@@ -58,11 +59,13 @@ struct SyncApplierTests {
       effects: SyncEffects(
         readvertise: { log.add("readvertise \($0)") },
         inbound: { log.add("inbound \($0)") },
-        currentLevel: { .tor },
         applySettings: { name, level in
           try log.settings("settings \(name ?? "-") \(level?.rawValue ?? "-")")
         },
-        tellLevel: { log.add("tell") },
+        tellLevel: {
+          log.add("tell")
+          await log.told()
+        },
         linking: { item, _ in
           if case .linking(let kind, _) = item { log.add("linking \(kind.rawValue)") }
         },
@@ -315,7 +318,8 @@ struct SyncApplierTests {
     try await apply([.settings(SyncSettingsState(rev: 5, name: "  ", level: nil))])
 
     // The pair is a linked device and we are the main one, which answers each level
-    #expect(effects.events == ["settings Ana maximum", "tell", "settings Bo -", "tell", "tell"])
+    #expect(
+      effects.events == ["settings Ana maximum", "tell", "settings Bo standard", "tell", "tell"])
   }
 
   private func pairMain() async throws {
@@ -344,7 +348,8 @@ struct SyncApplierTests {
     try await apply([.settings(SyncSettingsState(rev: 4, level: "maximum"))])
     try await apply([.settings(SyncSettingsState(rev: 6, name: "Bo"))])
     #expect(try await db.deviceStore.mainLevel() == medium)
-    #expect(effects.events == ["settings - maximum", "settings Bo -"])
+    // The takeover compares under its own lock, so a level not above ours is handed to it too
+    #expect(effects.events == ["settings - maximum", "settings - tor", "settings Bo -"])
 
     // A replaced main device has said nothing yet
     #expect(
@@ -398,6 +403,77 @@ struct SyncApplierTests {
     try await apply([.settings(SyncSettingsState(rev: 3_000, level: "maximum"))])
 
     #expect(!effects.events.contains("tell"))
+  }
+
+  private func queuedSettings() async throws -> [JSONObject] {
+    try await store.pending(deviceId: "d2").filter { $0.kind == "settings" }
+      .map { try JSONObject(parsing: $0.body) }
+  }
+
+  @Test("an answer to a linked device outranks no change that device made later")
+  func answerOutranksNothing() async throws {
+    effects.onTell { [outbox] in await outbox.tellLevel("medium") }
+    // Both made while this main device was away, and taken one after the other
+    try await apply([.settings(SyncSettingsState(rev: 5_000, level: "medium"))])
+    // One above what was held, not the clock, which says 10 000
+    #expect(try await queuedSettings().map { $0.optLong("rev") } == [5_001])
+    effects.reset()
+
+    try await apply([.settings(SyncSettingsState(rev: 6_000, name: "Bo"))])
+    try await apply([.settings(SyncSettingsState(rev: 6_500, level: "maximum"))])
+
+    #expect(effects.events == ["settings Bo -", "settings - maximum", "tell"])
+    #expect(try await queuedSettings().map { $0.optLong("rev") } == [6_501])
+  }
+
+  @Test("an answer counts on a linked device that has a newer revision of its own")
+  func answerCounts() async throws {
+    let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))
+    try await pairMain()
+    _ = try await store.raiseRev("settings", to: 9_000, now: 0)
+
+    try await apply([.settings(SyncSettingsState(rev: 5_001, level: "maximum"))])
+
+    #expect(effects.events == ["settings - maximum"])
+    #expect(try await db.deviceStore.mainLevel() == maximum)
+  }
+
+  @Test("a name that waits is rewritten to the one taken, so no later item brings it back")
+  func queuedNameFollows() async throws {
+    await outbox.settingsChanged(name: "Old", level: nil)
+
+    try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New"))])
+
+    #expect(try await queuedSettings().map { $0.optString("name") } == ["New"])
+  }
+
+  @Test("a linked device's raise that could not be taken is taken when its frame comes again")
+  func mainRetriesARaise() async throws {
+    effects.failSettings(true)
+    await #expect(throws: (any Error).self) {
+      try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+    }
+    effects.failSettings(false)
+
+    try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
+
+    #expect(effects.events == ["settings - maximum", "tell"])
+  }
+
+  @Test("a level that could not be taken leaves the other items of its frame applied")
+  func otherItemsSurvive() async throws {
+    try await pairMain()
+    effects.failSettings(true)
+
+    await #expect(throws: (any Error).self) {
+      try await apply([
+        .settings(SyncSettingsState(rev: 3, level: "maximum")),
+        .conv(SyncConversationState(conv: Self.chat, rev: 4, muteUntil: 0, archived: true)),
+      ])
+    }
+
+    let row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.isArchived)
   }
 
   @Test("local-delete removes the messages here and nothing else")
@@ -547,6 +623,12 @@ final class EffectLog: Sendable {
   func reset() { lines.withLock { $0 = [] } }
 
   func failSettings(_ fails: Bool) { settingsFail.withLock { $0 = fails } }
+
+  private let telling = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  func onTell(_ action: @escaping @Sendable () async -> Void) { telling.withLock { $0 = action } }
+
+  func told() async { await telling.withLock { $0 }?() }
 
   func settings(_ line: String) throws {
     if settingsFail.withLock({ $0 }) { throw CancellationError() }
