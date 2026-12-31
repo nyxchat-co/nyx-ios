@@ -61,6 +61,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// advance would tell when the mailbox was made.
   static let reportDelay = 3 * hour...24 * hour
   static let reportGap = 6 * hour...18 * hour
+  /// How long a report that could go waits for a link-up of the sweep before any link-up of its
+  /// pair carries it.
+  static let reportLate = 72 * hour...120 * hour
 
   /// The draws of a running app.
   public static let systemDraw: @Sendable (ClosedRange<Int64>) -> Int64 = { Int64.random(in: $0) }
@@ -84,7 +87,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     /// mailbox or is no mailbox, and no link is brought up for them.
     case reached(String?)
     /// What was queued for one mailbox when its link authenticated. `reports` is true where the
-    /// sweep dialled that link (`SweptLinkUp`).
+    /// sweep dialled that link (`SweptLinkUp`); without it only a report that is late by days goes.
     case mailbox(String, authenticatedAt: Int64, reports: Bool)
     /// A frame arrived on the mailbox of a link pair: what the pair owes, but the DIDs a linked
     /// device made, which wait for the pair's own link-up.
@@ -879,24 +882,39 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     return .moveOn
   }
 
-  /// The report of this device's keys a pass of `scope` sends to `device`, if any. It goes when the
-  /// link of the pair came up by itself, or with the pass at connect where the pair is no mailbox:
-  /// anything else would tie it in time to what caused the pass.
+  /// The report of this device's keys a pass of `scope` sends to `device` at Maximum, if any. It
+  /// goes when the link of the pair came up for the sweep: anything else would tie it in time to
+  /// what caused the pass. A report that is late by days goes with any link-up of the pair. A pair
+  /// that is no mailbox carries none here.
   private func reportDue(to device: OwnDeviceRecord, within scope: Scope) async -> Int64? {
     let our = device.linkOurDid
-    let latest: Int64
-    switch scope {
-    case .all:
-      if await routes.isIsolated(our) { return nil }
-      latest = clock.currentTimeMillis
-    case .mailbox(let did, let authenticatedAt, true) where did.utf8.elementsEqual(our.utf8):
-      latest = authenticatedAt
-    case .mailbox, .conversation, .leaving, .linking, .unaskedLinking, .reached, .heard:
-      return nil
+    guard case .mailbox(let did, let authenticatedAt, let swept) = scope,
+      did.utf8.elementsEqual(our.utf8)
+    else { return nil }
+    var rows = (try? await store.pending(deviceId: device.id, conversationId: nil)) ?? []
+    rows = rows.filter { $0.kind == SyncKind.deviceKeys.rawValue }
+    if !swept, !(await isLate(rows, on: our)) { return nil }
+    return await dueReport(among: rows, on: our, by: authenticatedAt)
+  }
+
+  /// Whether one of `reports` could have gone for as long as was drawn for their link pair `our`.
+  private func isLate(_ reports: [SyncOutboxRecord], on our: String) async -> Bool {
+    do {
+      var since: Int64?
+      for row in reports { since = min(since ?? .max, try await releaseTime(of: row)) }
+      guard let since else { return false }
+      let from = max(since, try await store.rev(Self.reportGapPrefix + our) ?? 0)
+      let key = Self.reportLatePrefix + our
+      var late = try await store.rev(key) ?? 0
+      if !Self.reportLate.contains(late) {
+        late = draw(Self.reportLate)
+        try await store.putRev(key, late)
+      }
+      return clock.currentTimeMillis - from >= late
+    } catch {
+      log.warning("A key report could not be timed: \(errorTypeName(error))")
+      return false
     }
-    let rows = (try? await store.pending(deviceId: device.id, conversationId: nil)) ?? []
-    return await dueReport(
-      among: rows.filter { $0.kind == SyncKind.deviceKeys.rawValue }, on: our, by: latest)
   }
 
   /// Whether `row` is a report that keeps a time of its own.
@@ -1004,6 +1022,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   static let keptReportAt = "kept_report_at"
   /// The `sync_revs` key prefix of when the next report may go on a link pair, by our DID.
   private static let reportGapPrefix = "report-gap:"
+  /// The `sync_revs` key prefix of the wait drawn for the next late report of a link pair.
+  private static let reportLatePrefix = "report-late:"
 
   private func keptRoute(in rows: [SyncOutboxRecord]) -> (our: String, peer: String)? {
     for row in rows {
@@ -1042,6 +1062,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     do {
       try await store.putRev(
         Self.reportGapPrefix + our, clock.currentTimeMillis + draw(Self.reportGap))
+      try await store.putRev(Self.reportLatePrefix + our, 0)
     } catch {
       log.warning("The gap after a key report was not kept: \(errorTypeName(error))")
     }

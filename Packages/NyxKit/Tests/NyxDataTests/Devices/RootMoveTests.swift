@@ -202,7 +202,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { true })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.pending() == 2)
     #expect(try await minter.mintAll(limit: 1) == 1)
@@ -242,7 +242,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: anonymity, levelChosen: { true })
+      anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)
 
@@ -255,7 +255,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { true })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.pending() == 0)
   }

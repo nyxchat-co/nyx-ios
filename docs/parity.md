@@ -6804,11 +6804,16 @@ makes none, and a `contact` item marks its new chat or rejoined group (`new-chat
 in `sync_revs`, which no backup carries). The DIDs are made one per gap of the chat moves, the
 latest chat first; the chats of the snapshot get none. Until a chat has its DID, a line stands in
 place of the composer (`linked_chat_not_set_up`, `linked_chat_being_set_up`). A `device-keys` report
-goes three hours after it was queued or later, one root's per pass and device, and only on a
-link-up the sweep dialled (`SweptLinkUp`, `SweepDials`); the sweep takes the link pair for one
-overdue for a drawn 1 to 4 h of open app (`LinkReportSweep`). A new mailbox is written from a
-drawn 2 to 8 h after the list first names it (`FirstWriteWait`), and none is made while the link
-pair was just up (`LinkPairQuiet`).
+goes three hours after it was queued or later, one root's per pass and device, at Maximum on a
+link-up the sweep dialled (`SweptLinkUp`, `MailboxDialMarks`), or on any link-up of the pair once
+it has been late for a drawn 3 to 5 days (`SyncOutbox.reportLate`). The sweep takes the link pair
+for one overdue for a drawn 1 to 4 h of open app, each stretch counting 10 minutes at least, after
+10 minutes open, or after 2 to 3 where the wait was used up before (`LinkReportSweep`). A new
+mailbox is written from a drawn 2 to 8 h after the list first names it (`FirstWriteWait`), on a
+link-up of the sweep or on the one opening its chat dialled (`OpenedLinkUp`). None is made while
+the link pair was up in a drawn 10 to 40 minutes; while one is ready and waits for that, the app
+does not dial the pair by itself for up to three sessions (`LinkPairQuiet`). A linked device
+whose link pair is no mailbox makes none at Maximum and reports none (`DeviceMinter`).
 
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends

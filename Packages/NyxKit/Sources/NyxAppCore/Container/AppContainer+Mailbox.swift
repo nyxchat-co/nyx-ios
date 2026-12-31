@@ -17,9 +17,9 @@ extension AppContainer {
     WakeTagRegistry(store: wakeTagStore, registered: { [unowned self] in scheduleWakeRefresh() })
   }
 
-  /// Which mailbox links the sweep is dialling now.
-  var sweepDials: SweepDials {
-    single { SweepDials() }
+  /// Which dials the next link-ups of the mailboxes answer.
+  var mailboxDialMarks: MailboxDialMarks {
+    single { MailboxDialMarks() }
   }
 
   /// The scheduler that opens the mailbox links for a wake, a send and the sweep.
@@ -29,7 +29,7 @@ extension AppContainer {
         dialer: MailboxLinksDialer(
           links: mailboxLinks, directory: { [unowned self] in session().mailboxRepository },
           closeDue: { [unowned self] in await session().mailboxCloser.closeNextDue() },
-          dials: sweepDials,
+          marks: mailboxDialMarks,
           report: { [unowned self] in await session().linkReportSweep.due(openFor: $0) },
           leftAlone: { [unowned self] in await session().linkPairQuiet.held() },
           askOwed: { [unowned self] in await session().firstWriteWait.owed() }))
@@ -89,7 +89,7 @@ extension AppContainer {
             }
           }
         },
-        sweepDials: sweepDials,
+        dialMarks: mailboxDialMarks,
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
             $0 == mailbox.did
@@ -299,7 +299,7 @@ final class MailboxMaintenance: WhistleSession {
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
   private let replayOutbox: @Sendable (String) async -> Void
-  private let sweepDials: SweepDials
+  private let dialMarks: MailboxDialMarks
   private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let replays = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
@@ -321,13 +321,13 @@ final class MailboxMaintenance: WhistleSession {
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
-    replayOutbox: @escaping @Sendable (String) async -> Void, sweepDials: SweepDials,
+    replayOutbox: @escaping @Sendable (String) async -> Void, dialMarks: MailboxDialMarks,
     dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
     follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
     self.replayOutbox = replayOutbox
-    self.sweepDials = sweepDials
+    self.dialMarks = dialMarks
     self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
@@ -401,6 +401,8 @@ final class MailboxMaintenance: WhistleSession {
       $0 = demandTask
     }
     Task {
+      // Before the hits: what this session holds back is counted first
+      await migrator().sessionOpened()
       await scheduler.start()
       // Picked before the migrator makes any mailbox, so a new one is never taken for a leftover
       await closeOrphans()
@@ -437,15 +439,12 @@ final class MailboxMaintenance: WhistleSession {
   /// What the mailbox owes besides its messages goes on its link, in a task of its own, so no mailbox
   /// waits for another.
   private func replayOutboxLater(of did: String) {
-    // Read as the link authenticates: a later link-up of the same mailbox is not the sweep's
-    let swept = sweepDials.take(did)
-    let task = Task { [replayOutbox] in
-      await SweptLinkUp.$active.withValue(swept) { await replayOutbox(did) }
-    }
+    let task = dialMarks.linkUp(of: did, replayOutbox)
     replays.withLock { $0.updateValue(task, forKey: did) }?.cancel()
   }
 
   func onSessionClosed() async {
+    dialMarks.reset()
     replays.withLock { tasks in
       for task in tasks.values { task.cancel() }
       tasks.removeAll()

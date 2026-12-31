@@ -4,12 +4,17 @@ import NyxFoundation
 import os
 
 /// What keeps a linked device's new mailbox apart in time from its link pair, both of which speak
-/// from this device. No mailbox is made soon after the pair was up or while a wake for it waits,
-/// and after one is made the app does not dial the pair for a while.
+/// from this device. No mailbox is made soon after the pair was up or while a wake for it is about
+/// to dial it. While one is ready and waits for that, and for a while after one is made, the app
+/// does not dial the pair by itself.
 public struct LinkPairQuiet: Sendable {
   private static let minute: Int64 = 60 * 1_000
   static let quiet: ClosedRange<Int64> = 10 * minute...40 * minute
   static let heldKey = "link_pair_held_until"
+  /// The sessions in which a ready mailbox may keep the app off the pair, and where the count of
+  /// them is kept.
+  static let heldSessions: Int64 = 3
+  static let sessionsKey = "link_pair_held_sessions"
 
   private let pairs: @Sendable () async -> [String]
   private let lastUp: @Sendable (_ did: String) async -> Int64
@@ -42,10 +47,12 @@ public struct LinkPairQuiet: Sendable {
     self.draw = draw
   }
 
-  /// Whether the link pair was up too recently, or is about to be.
+  /// Whether the link pair was up too recently, or is about to be. A wake for a pair the app leaves
+  /// alone dials nothing.
   func busy() async -> Bool {
+    let left = holds()
     for did in await pairs() {
-      if await hitPending(did) { return true }
+      if !left, await hitPending(did) { return true }
       let up = await lastUp(did)
       if up == 0 { continue }
       let length = window.withLock { kept in
@@ -60,22 +67,44 @@ public struct LinkPairQuiet: Sendable {
   }
 
   /// A mailbox is being made: the pair is not dialled by the app itself for a while.
-  func hold() {
+  func hold() { keep(Self.heldKey, now() + draw(Self.quiet)) }
+
+  /// The DIDs of the link pair while the app leaves it alone.
+  public func held() async -> Set<String> {
+    guard anonymity.isOn, holds() else { return [] }
+    return Set(await pairs())
+  }
+
+  /// A mailbox is ready and the pair is busy: the app leaves it alone, so that a quiet time comes.
+  func mintWaits() {
+    guard (try? times.due(Self.sessionsKey)) == 0 else { return }
+    keep(Self.sessionsKey, 1)
+  }
+
+  /// Nothing waits for the pair any more.
+  func release() {
+    guard let sessions = try? times.due(Self.sessionsKey), sessions != 0 else { return }
+    keep(Self.sessionsKey, 0)
+  }
+
+  /// A session opened. After `heldSessions` of them the app dials the pair again.
+  func sessionStarted() {
+    guard let sessions = try? times.due(Self.sessionsKey), sessions != 0 else { return }
+    keep(Self.sessionsKey, sessions < Self.heldSessions ? sessions + 1 : 0)
+  }
+
+  /// A count or a time that cannot be read holds.
+  private func holds() -> Bool {
+    guard let sessions = try? times.due(Self.sessionsKey), let until = try? times.due(Self.heldKey)
+    else { return true }
+    return sessions != 0 || (1...Self.quiet.upperBound).contains(until - now())
+  }
+
+  private func keep(_ key: String, _ value: Int64) {
     do {
-      try times.keep(Self.heldKey, now() + draw(Self.quiet))
+      try times.keep(key, value)
     } catch {
       NyxLog(.chat).warning("The hold of the link pair was not kept: \(errorTypeName(error))")
     }
-  }
-
-  /// The DIDs of the link pair while the app leaves it alone. A hold that cannot be read holds.
-  public func held() async -> Set<String> {
-    guard anonymity.isOn else { return [] }
-    if let until = try? times.due(Self.heldKey),
-      !(1...Self.quiet.upperBound).contains(until - now())
-    {
-      return []
-    }
-    return Set(await pairs())
   }
 }

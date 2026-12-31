@@ -4,13 +4,29 @@ import NyxFoundation
 import NyxWake
 import NyxWhistle
 
+/// What the dialer and a chat on screen ask of the mailbox links (`MailboxLinks`).
+protocol MailboxLinkControl: Sendable {
+  func isUp(_ mailboxDid: String) -> Bool
+  func hasRow(_ mailboxDid: String) async -> Bool
+  func wake(_ mailboxDid: String)
+  func awaitUp(_ mailboxDid: String, timeout: Duration) async -> Bool
+  func pin(_ mailboxDid: String)
+  func unpin(_ mailboxDid: String)
+  func hangUp(_ mailboxDid: String)
+  func torReady() -> Bool
+  func awaitTor() async
+  func giveUp(_ mailboxDid: String)
+}
+
+extension MailboxLinks: MailboxLinkControl {}
+
 /// The scheduler's hands on the mailbox links: which mailboxes this phone has, and a dial or a hang
 /// up of one. A mailbox counts as last connected and last in traffic when it last authenticated.
 struct MailboxLinksDialer: MailboxDialer {
-  let links: MailboxLinks
+  let links: any MailboxLinkControl
   let directory: @Sendable () -> any MailboxDirectory
   let closeDue: @Sendable () async -> Bool
-  let dials: SweepDials
+  let marks: MailboxDialMarks
   let report: @Sendable (_ openFor: Duration) async -> String?
   let leftAlone: @Sendable () async -> Set<String>
   let askOwed: @Sendable () async -> Set<String>
@@ -32,16 +48,16 @@ struct MailboxLinksDialer: MailboxDialer {
   }
 
   func dial(_ did: String) async -> Bool {
-    dials.drop(did)
+    marks.notSweeping(did)
     return await bring(did)
   }
 
   func dialForSweep(_ did: String) async -> Bool {
     // The link-up of a link that is up already was not the sweep's
     if links.isUp(did) { return true }
-    dials.mark(did)
+    marks.sweeping(did)
     let up = await bring(did)
-    if !up { dials.drop(did) }
+    if !up { marks.notSweeping(did) }
     return up
   }
 
@@ -51,9 +67,7 @@ struct MailboxLinksDialer: MailboxDialer {
     return await links.awaitUp(did, timeout: AppConstants.Mailbox.bringUpTimeout)
   }
 
-  func woken(_ dids: Set<String>) async {
-    for did in dids { dials.drop(did) }
-  }
+  func woken(_ dids: Set<String>) async { marks.woken(dids) }
 
   func reportDue(openFor age: Duration) async -> String? { await report(age) }
 

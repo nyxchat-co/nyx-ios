@@ -166,10 +166,10 @@ extension AppContainer {
           guard let did = try? await session().mailboxRepository.mailboxDid(conversationId: id)
           else { return }
           if open {
-            mailboxLinks.pin(did)
+            mailboxDialMarks.openChat(did, links: mailboxLinks)
             await mailboxScheduler.pin(did)
           } else {
-            mailboxLinks.unpin(did)
+            mailboxDialMarks.closeChat(did, links: mailboxLinks)
             await mailboxScheduler.pin(nil)
           }
         },

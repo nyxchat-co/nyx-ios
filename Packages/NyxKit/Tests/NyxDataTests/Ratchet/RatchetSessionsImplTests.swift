@@ -176,8 +176,10 @@ struct RatchetSessionsImplTests {
     #expect(alice.initSender.all.first?.reason == .restored)
   }
 
-  @Test("a linked device asks its root for a session when the DID its list names is reached")
-  func aNamedDidAsksItsRoot() async throws {
+  @Test(
+    "a linked device asks its root for a session when the DID its list names is reached",
+    arguments: [false, true])
+  func aNamedDidAsksItsRoot(opening: Bool) async throws {
     let (alice, bob) = try peers()
     let held = sessions(
       alice, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
@@ -193,7 +195,9 @@ struct RatchetSessionsImplTests {
     _ = await held.serveMailbox(alice.did)
     #expect(alice.initSender.all.isEmpty)
 
-    await SweptLinkUp.$active.withValue(true) { _ = await held.serveMailbox(alice.did) }
+    // The sweep's link-up, or the one opening the chat made
+    let value = opening ? OpenedLinkUp.$active : SweptLinkUp.$active
+    await value.withValue(true) { _ = await held.serveMailbox(alice.did) }
     #expect(alice.initSender.all.map(\.peerDid) == [bob.did])
     #expect(alice.initSender.all.first?.reason == .new)
   }

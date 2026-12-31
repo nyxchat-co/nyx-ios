@@ -226,20 +226,37 @@ struct KeyReportTests {
     #expect(reports.isEmpty)
   }
 
-  @Test("where the link pair is no mailbox the pass at connect takes the report, and no other")
+  @Test("at Maximum a link pair that is no mailbox carries no report, whatever runs")
   func pairThatIsNoMailbox() async throws {
     try await pair(Self.plainLink)
     let outbox = outbox()
     try await keep("r1", in: outbox)
-    clock.advance(by: hours(3))
+    clock.advance(by: hours(24 * 10))
 
+    await outbox.flush()
     await outbox.flush(.linking)
     await outbox.flush(.unaskedLinking)
     await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
     await outbox.linkPairHeard()
+
+    #expect(reports.isEmpty)
+  }
+
+  @Test(
+    "a report late by the drawn days leaves on any link-up of the pair",
+    arguments: [(false, 72), (true, 120)])
+  func lateReport(longest: Bool, late: Int) async throws {
+    let outbox = try await waiting(["r1"]) {
+      longest && $0 == SyncOutbox.reportLate ? $0.upperBound : $0.lowerBound
+    }
+    // It could go 3 h after it was queued, and counts as late from then
+    clock.advance(by: hours(3 + late) - .milliseconds(1))
+    await otherLinkUp(outbox)
     #expect(reports.isEmpty)
 
-    await outbox.flush()
+    clock.advance(by: .milliseconds(1))
+    await otherLinkUp(outbox)
+
     #expect(reports.count == 1)
   }
 

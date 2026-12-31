@@ -157,16 +157,19 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// and kept under `owedKey` in milliseconds, so that short sessions add up to it.
   static let owedKey = "device_new_mint_owed_ms"
   static let owedWait: ClosedRange<Double> = 5 * 60...40 * 60
-  /// Since when a mailbox that is due has waited for the link pair, and the longest it does: a pair
-  /// that every session finds busy would keep its chats not set up for good.
-  static let blockedKey = "device_new_mint_blocked_at"
-  static let longestBlocked: Duration = .seconds(3 * 24 * 60 * 60)
+  /// How long the app is open at a stretch before a mailbox that was ready when the stretch began
+  /// is made, drawn from these seconds: not beside what a session dials as it opens.
+  static let readyFloor: ClosedRange<Double> = 2 * 60...3 * 60
   /// How often the owed time is counted while the app is open. Two of them with no look: the app did
   /// not run in between.
   private static let owedStep: Duration = .seconds(15)
   private var mintSeen = false
   /// When the owed time was last counted; nil before the first time since the app opened.
   private var owedCounted: Int64?
+  /// How long the app has been open at a stretch while a mailbox waited, and the least it has to
+  /// be in this stretch, both in milliseconds.
+  private var openStretch: Int64 = 0
+  private var stretchFloor: Int64 = 0
   private let linkPair: LinkPairQuiet
   private let firstWrites: FirstWriteWait
   private var task: Task<Void, Never>?
@@ -299,6 +302,13 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     task = nil
   }
 
+  /// A session opened: the times of a linked device's mailbox start a stretch of their own.
+  public func sessionOpened() {
+    mintSeen = false
+    owedCounted = nil
+    linkPair.sessionStarted()
+  }
+
   /// One pass: confirms what the peer answered, closes the old DIDs that are due, sends again what
   /// nobody answered, and starts the next move when its time has come: onto a mailbox at Maximum,
   /// back to the main account below it.
@@ -412,7 +422,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     guard let owed = try? times.due(Self.owedKey) else { return }
     if owed != 0 {
       guard countedDown(owed, at: current) else { return }
-      if await heldBack(at: current) { return owe(at: current) }
+      if await linkPair.busy() { return linkPair.mintWaits() }
       guard keepOwed(0) else { return }
       return await mint()
     }
@@ -421,9 +431,19 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     {
       return owe(at: current)
     }
-    let gap = Self.mintGapMin + Self.gap(chatsLeft: waiting, unit: unit())
+    var gap = Self.mintGapMin + Self.gap(chatsLeft: waiting, unit: unit())
+    // A wait past the longest is drawn again: cut down to it, it would be one time of day later
+    for _ in 0..<8 where gap > Self.longest(.mint) {
+      gap = Self.mintGapMin + Self.gap(chatsLeft: waiting, unit: unit())
+    }
     guard isDue(.mint, at: current, gap: gap) else { return }
-    if await heldBack(at: current) { return owe(at: current) }
+    if await linkPair.busy() {
+      // Ready: it waits for the pair alone from here on
+      guard keepOwed(1) else { return }
+      forget(.mint)
+      owedCounted = current
+      return linkPair.mintWaits()
+    }
     guard keep(.mint, current, gap) else { return }
     await mint()
   }
@@ -431,8 +451,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private func forgetOwedMint() {
     forget(.mint)
     forget(Self.owedKey)
-    forget(Self.blockedKey)
     owedCounted = nil
+    linkPair.release()
   }
 
   /// Draws the open-app time a mailbox that is due still waits, in place of its time of day.
@@ -447,26 +467,23 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Takes the time the app was open off what is owed; true once it is used up.
   private func countedDown(_ owed: Int64, at current: Int64) -> Bool {
     var left = min(owed, Int64(Self.owedWait.upperBound) * 1_000)
-    let lived = owedCounted.map { current - $0 } ?? 0
-    if (0...2 * Self.owedStep.wholeMilliseconds).contains(lived) { left -= lived }
+    let lived = owedCounted.map { current - $0 }
+    if let lived, (0...2 * Self.owedStep.wholeMilliseconds).contains(lived) {
+      left -= lived
+      openStretch += lived
+    } else {
+      openStretch = 0
+      let range = Self.readyFloor
+      let floor = range.lowerBound + unit() * (range.upperBound - range.lowerBound)
+      stretchFloor = owed <= 1 ? Int64(floor * 1_000) : 0
+    }
     owedCounted = current
     // Used up is kept as the least there is: 0 is nothing owed
-    return keepOwed(max(left, 1)) && left <= 0
-  }
-
-  /// Whether a mailbox that is due waits for the link pair to have been quiet.
-  private func heldBack(at current: Int64) async -> Bool {
-    guard await linkPair.busy() else { return false }
-    guard let since = try? times.due(Self.blockedKey) else { return true }
-    if since == 0 || since > current {
-      try? times.keep(Self.blockedKey, current)
-      return true
-    }
-    return current - since <= Self.longestBlocked.wholeMilliseconds
+    return keepOwed(max(left, 1)) && left <= 0 && openStretch >= stretchFloor
   }
 
   private func mint() async {
-    forget(Self.blockedKey)
+    linkPair.release()
     linkPair.hold()
     await mintDevice()
   }

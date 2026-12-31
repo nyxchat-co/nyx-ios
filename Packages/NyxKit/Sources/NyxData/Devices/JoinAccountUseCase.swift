@@ -13,7 +13,9 @@ import NyxProtocol
 /// At Maximum each DID is a mailbox, and mailboxes made in a burst, or one for every chat of the
 /// account, would tie those chats together for the mediator. There only a chat made after the link
 /// gets one, on the schedule of the chat moves (`MailboxMigrator`); the chats the link brought get
-/// none by themselves.
+/// none by themselves. A device whose link pair is no mailbox, as one linked below Maximum and
+/// raised later, makes none there: its pair is on the main connection, and a mailbox made beside it
+/// would be tied to the account.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
   static let chatsAtMaximum = 1
@@ -27,16 +29,20 @@ public struct DeviceMinter: Sendable {
   private let anonymity: any MaximumAnonymityRepository
   /// Whether the person or the main device has chosen a level: until then none is below Maximum.
   private let levelChosen: @Sendable () -> Bool
+  /// Whether our DID of the link pair is a mailbox.
+  private let pairIsMailbox: @Sendable (_ ourDid: String) async -> Bool
   /// One pass at a time: two would each make a DID for the same root.
   private let pass = AsyncLock()
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
     directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository,
-    levelChosen: @escaping @Sendable () -> Bool
+    levelChosen: @escaping @Sendable () -> Bool,
+    pairIsMailbox: @escaping @Sendable (String) async -> Bool
   ) {
     self.anonymity = anonymity
     self.levelChosen = levelChosen
+    self.pairIsMailbox = pairIsMailbox
     self.directory = directory
     self.roots = roots
     self.transport = transport
@@ -53,11 +59,14 @@ public struct DeviceMinter: Sendable {
   }
 
   /// The roots with no DID of this device that it makes one for: every one, and at Maximum only
-  /// those of the chats made after the link.
+  /// those of the chats made after the link, none where the link pair is no mailbox.
   private func waiting() async throws -> [OwnRootChat] {
     let done = Set(try await store.thisDevices().map(\.rootDid))
     let chats = try await roots.all().filter { !done.contains($0.root) }
     guard atMaximum else { return chats }
+    guard let main = try await store.ownDevices().first(where: \.main),
+      await pairIsMailbox(main.linkOurDid)
+    else { return [] }
     let new = Set(try await store.newChats().map(CodeUnitKey.init))
     return chats.filter { new.contains(CodeUnitKey($0.conversationId)) }
   }

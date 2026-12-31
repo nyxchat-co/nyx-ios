@@ -42,7 +42,10 @@ extension SessionContainer {
       DeviceMinter(
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
         directory: deviceDirectory, anonymity: app.maximumAnonymity,
-        levelChosen: { [unowned self] in app.mediatorRouteStore.isLevelChosen })
+        levelChosen: { [unowned self] in app.mediatorRouteStore.isLevelChosen },
+        pairIsMailbox: { [unowned self] did in
+          (try? await mailboxStore.get(did: did)) != nil
+        })
     }
   }
 

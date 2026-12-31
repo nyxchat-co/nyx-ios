@@ -37,7 +37,7 @@ struct NewChatTests {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: anonymity, levelChosen: { true })
+      anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
   }
 
   private func linkTo(main: Bool) async throws {
@@ -260,6 +260,25 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("c1")))
   }
 
+  @Test("at Maximum a device whose link pair is no mailbox makes none, and the chat stays unready")
+  func pairOnTheMainConnection() async throws {
+    try await linkTo(main: true)
+    try await chat("new")
+    try await markNew("new")
+    let minter = DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: FixedAnonymity(isOn: true), levelChosen: { true },
+      pairIsMailbox: { $0 != "l-ours" })
+
+    #expect(try await minter.pending() == 0)
+    #expect(try await minter.mintAll() == 0)
+    #expect(transport.conversations.isEmpty)
+    #expect(
+      await ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+        .isNotReady("new"))
+  }
+
   @Test("until a level is chosen a mailbox is made as at Maximum, for a new chat only")
   func unchosenLevel() async throws {
     try await linkTo(main: true)
@@ -268,7 +287,7 @@ struct NewChatTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { false })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)
     #expect(transport.conversations == ["new"])

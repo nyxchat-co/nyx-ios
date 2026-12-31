@@ -29,14 +29,11 @@ struct LinkTimingTests {
 
   private func advance(_ millis: Int64) { wall.withLock { $0 += millis } }
 
-  private func sweep(
-    _ times: MailboxMoveTimes, since: Int64 = LinkTimingTests.start,
-    overdue: Bool = true
-  ) -> LinkReportSweep {
-    let wall = wall
+  private func sweep(_ times: MailboxMoveTimes, overdue: Bool = true) -> LinkReportSweep {
+    let since = Self.start
     return LinkReportSweep(
       overdue: { overdue ? (pair: "did:mb:link", since: since) : nil }, times: times,
-      now: { wall.withLock { $0 } }, draw: { $0.lowerBound })
+      draw: { $0.lowerBound })
   }
 
   /// Looks once a minute, the first a minute after the session opened; the minute the pair was due
@@ -53,18 +50,24 @@ struct LinkTimingTests {
     #expect(await firstDue(sweep(.inMemory()), minutes: 90) == 60)
   }
 
-  @Test("short sessions count towards the wait, and after three days the pair is due in any")
-  func shortSessions() async {
+  @Test("a session counts for ten minutes of the wait, and one used up is due after minutes")
+  func shortSessions() async throws {
     let times = MailboxMoveTimes.inMemory()
-    for _ in 0..<20 {
+    for _ in 0..<6 {
       #expect(await firstDue(sweep(times), minutes: 5) == nil)
     }
-    // The wait is used up, and a session of ten minutes is due at once
-    #expect(await firstDue(sweep(times), minutes: 15) == 10)
+    #expect(try times.due("device_report_wait_ms") == 1)
 
-    advance(3 * 24 * Self.hour + 1)
+    #expect(await firstDue(sweep(times), minutes: 5) == 2)
+  }
 
-    #expect(await firstDue(sweep(times), minutes: 5) == 1)
+  @Test(
+    "a session is ten minutes old before the pair is due for a wait that was not yet used up",
+    arguments: [(1, 2), (300_000, 10)] as [(Int64, Int)])
+  func ageAtAStretch(left: Int64, minute: Int) async {
+    let kept = MailboxMoveTimes.inMemory(["device_report_wait_ms": left])
+
+    #expect(await firstDue(sweep(kept), minutes: 20) == minute)
   }
 
   @Test("time between two looks in which the app did not run is not counted")
@@ -76,11 +79,11 @@ struct LinkTimingTests {
     _ = await sweep.due(openFor: .seconds(10 * 60 * 60))
 
     #expect(await sweep.due(openFor: .seconds(10 * 60 * 60 + 60)) == nil)
-    // 1 min before it and 1 min after it, of the hour that is drawn
-    #expect(try times.due("device_report_wait_ms") == 58 * 60 * 1_000)
+    // Ten minutes for each of the two stretches, of the hour that is drawn
+    #expect(try times.due("device_report_wait_ms") == 40 * 60 * 1_000)
   }
 
-  @Test("an app back from the background counts its ten minutes again")
+  @Test("an app back from the background is open a while before the pair is due")
   func backFromTheBackground() async {
     let sweep = sweep(.inMemory(["device_report_wait_ms": 1]))
 
@@ -90,7 +93,7 @@ struct LinkTimingTests {
       if await sweep.due(openFor: .seconds(10 * 60 * 60 + 60 * minute)) != nil { due = minute }
     }
 
-    #expect(due == 10)
+    #expect(due == 2)
   }
 
   @Test("with no report overdue the wait is drawn again")
@@ -165,6 +168,29 @@ struct LinkTimingTests {
     advance(10 * 60 * 1_000)
 
     #expect(!(await recent.busy()))
+  }
+
+  @Test("a ready mailbox keeps the app off the pair for three sessions, and a wake dials nothing")
+  func mintWaits() async {
+    let pair = quiet(lastUp: 0, pending: true)
+    pair.sessionStarted()
+    #expect(await pair.held().isEmpty)
+
+    pair.mintWaits()
+    for _ in 0..<2 {
+      pair.sessionStarted()
+      pair.mintWaits()
+    }
+    #expect(await pair.held() == ["did:mb:link"])
+    #expect(!(await pair.busy()))
+
+    pair.sessionStarted()
+    #expect(await pair.held().isEmpty)
+    #expect(await pair.busy())
+
+    pair.mintWaits()
+    pair.release()
+    #expect(await pair.held().isEmpty)
   }
 
   @Test("a new mailbox leaves the pair alone for the drawn minutes, at Maximum only")

@@ -330,9 +330,11 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   /// A linked device starts the session between its DID of a chat and our root once that root's
   /// list names the DID: the main device asks none of a device, and what it keeps of the chat for
   /// this one waits for it. Asked again after a day when no answer made the session. Only on a
-  /// link-up the sweep dialled, and only once the DID may be written from.
+  /// link-up the sweep dialled or the one opening the chat dialled, and only once the DID may be
+  /// written from.
   private func askOwnRoot(from did: String) async {
-    guard SweptLinkUp.active, !(await firstWriteHeld(did)), let root = await ownRootNaming(did)
+    guard SweptLinkUp.active || OpenedLinkUp.active, !(await firstWriteHeld(did)),
+      let root = await ownRootNaming(did)
     else { return }
     do {
       let ratchet = service()

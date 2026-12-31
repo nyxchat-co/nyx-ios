@@ -28,7 +28,7 @@ struct JoinRig {
       roots: roots, transport: transport, store: db.deviceStore, outbox: outbox,
       directory: db.devices,
       anonymity: FixedAnonymity(isOn: (env as? LevelEnvironment)?.chosen == .maximum),
-      levelChosen: { true })
+      levelChosen: { true }, pairIsMailbox: { _ in true })
     let stage = try? marker.stage()
     let progress = JoinProgress(
       workHold: BackupWorkHold(), startsOver: stage == .paired || stage == .filed)
