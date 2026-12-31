@@ -179,6 +179,8 @@ struct DidRebindRepositoryImplTests {
   @Test("a bundle with the ML-KEM prekey starts the new session and moves the chat")
   func movesTheChatWithAWholeBundle() async throws {
     try await givenDirectChat()
+    try await storage.conversations.setContactPicture(
+      conversationId: Self.conversationId, jpeg: Data([0xFF, 0xD8, 0xFF, 1]), now: 1)
 
     try await repository.applyDidRebind(
       messageJson: rebind(rk: .object(testInviterBundle.encoded())))
@@ -192,6 +194,10 @@ struct DidRebindRepositoryImplTests {
     #expect(try await peerDid() == Self.newDid)
     // The peer's old DID is closed, so no renewal puts a mark on it
     #expect(forgotten.withLock { $0 } == [Self.oldDid])
+    // Our picture of them is the chat's, so it stays through their move
+    #expect(
+      try await storage.conversations.contactPictureJpeg(conversationId: Self.conversationId)
+        != nil)
   }
 
   @Test(

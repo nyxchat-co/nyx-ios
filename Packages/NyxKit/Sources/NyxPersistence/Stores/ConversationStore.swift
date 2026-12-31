@@ -211,6 +211,37 @@ public struct ConversationStore: Sendable {
     }
   }
 
+  /// The picture the user put on the contact of the chat `conversationId`, a JPEG, or nil when
+  /// there is none. It never leaves this account: only the screens and a backup read it.
+  public func contactPictureJpeg(conversationId: String) async throws -> Data? {
+    try await database.read { db in
+      try Data.fetchOne(
+        db, sql: "SELECT jpeg FROM contact_pictures WHERE conversation_id = :id",
+        arguments: ["id": conversationId])
+    }
+  }
+
+  /// Puts `jpeg` on the contact of the direct chat `conversationId`, or takes the picture off when
+  /// nil. Its revision, `now` or one past the one it replaces, is only the identity of the image.
+  /// Nothing happens for a chat that is gone or is not a direct one.
+  public func setContactPicture(conversationId: String, jpeg: Data?, now: Int64) async throws {
+    try await database.write { db in
+      guard let jpeg else {
+        return try db.execute(
+          sql: "DELETE FROM contact_pictures WHERE conversation_id = :id",
+          arguments: ["id": conversationId])
+      }
+      try db.execute(
+        sql: """
+          INSERT OR REPLACE INTO contact_pictures (conversation_id, jpeg, rev) \
+          SELECT id, :jpeg, max(:now, coalesce( \
+          (SELECT rev + 1 FROM contact_pictures WHERE conversation_id = :id), :now)) \
+          FROM conversations WHERE id = :id AND type = 'DIRECT'
+          """,
+        arguments: ["id": conversationId, "jpeg": jpeg, "now": now])
+    }
+  }
+
   /// Sets whether our picture goes to the peer of the direct chat `conversationId`.
   public func setShareAvatar(conversationId: String, share: Bool) async throws {
     try await execute(

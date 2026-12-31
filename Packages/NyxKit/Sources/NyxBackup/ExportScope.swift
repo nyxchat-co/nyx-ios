@@ -204,6 +204,7 @@ struct ExportScope: Sendable {
       "mailboxes", "conversation IS NULL OR conversation IN (\(plainConversations))",
       didColumn: "did"),
     TableSpec("conversation_avatars", "conversation_id IN (\(plainConversations))"),
+    TableSpec("contact_pictures", "conversation_id IN (\(plainConversations))"),
     TableSpec("account_avatar", nil),
     TableSpec("messages", carriedMessage),
     TableSpec("message_reactions", "message_id IN (\(plainMessages))"),
@@ -243,7 +244,8 @@ struct ExportScope: Sendable {
   /// codes and the mailboxes stay on the main device. So does the pair secret of a chat: only
   /// the main device shows and scans codes, and an unlinked device would keep it.
   private static let linkTableNames: Set<String> = [
-    "contacts", "conversations", "conversation_avatars", "account_avatar", "message_tombstones",
+    "contacts", "conversations", "conversation_avatars", "contact_pictures", "account_avatar",
+    "message_tombstones",
     "device_lists", "devices", "own_devices", "group_invites", "incoming_group_invites",
     "group_members", "ended_group_memberships",
   ]

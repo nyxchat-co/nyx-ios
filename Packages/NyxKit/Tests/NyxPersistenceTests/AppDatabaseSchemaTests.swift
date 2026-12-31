@@ -245,15 +245,44 @@ struct AppDatabaseSchemaTests {
       ])
   }
 
+  @Test("a 1.0.2 database keeps its chats and learns contact pictures, which go with their chat")
+  func shippedDatabaseLearnsContactPictures() async throws {
+    let directory = try TestDirectory()
+    try plantShipped(in: directory)
+    try withFile(of: directory) { queue in
+      try queue.write { db in
+        try insertConversation(db, id: "conversation-1")
+        try insertMessage(db, id: "message-1", conversationId: "conversation-1")
+      }
+    }
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    #expect(try await database.read { db in try userVersion(db) } == AppDatabaseSchema.version)
+    #expect(try await database.read { db in try count(db, "messages") } == 1)
+    let store = ConversationStore(database: database)
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 1])
+    try await store.setContactPicture(conversationId: "conversation-1", jpeg: jpeg, now: 100)
+    #expect(try await store.contactPictureJpeg(conversationId: "conversation-1") == jpeg)
+
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM conversations WHERE id = 'conversation-1'")
+    }
+    #expect(try await database.read { db in try count(db, "contact_pictures") } == 0)
+  }
+
   /// A file as 1.0.2 left it, with a group and three calls of it.
   private func plantShipped(in directory: TestDirectory) throws {
     let shipped = [
       AppDatabaseSchema.statements, AppDatabaseSchema.callStatements,
       AppDatabaseSchema.payStatements, AppDatabaseSchema.mailboxStatements,
       AppDatabaseSchema.deviceStatements, AppDatabaseSchema.diagStatements,
-    ].flatMap { $0 }.map {
-      $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
-    }
+    ].flatMap { $0 }
+      .filter { !$0.hasPrefix("CREATE TABLE IF NOT EXISTS `contact_pictures`") }
+      .map {
+        $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
+      }
     // Byte for byte what a build at 41 ran
     let digest = SHA256.hash(data: Data(shipped.joined(separator: "\n").utf8))
       .map { String(format: "%02x", $0) }.joined()

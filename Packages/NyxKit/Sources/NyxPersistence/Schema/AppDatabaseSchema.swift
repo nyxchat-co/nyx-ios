@@ -54,19 +54,19 @@ import NyxFoundation
 /// filled in, as nyx-android's own migrations copy theirs: every column with its type (Room writes
 /// each column's affinity as its type), `NOT NULL` and default, the primary key, the foreign keys
 /// with their `ON UPDATE` and `ON DELETE` actions, and the indices and unique indices under Room's
-/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_35.json` in NyxCore)
+/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_36.json` in NyxCore)
 /// and compares it with the statements and with what SQLite reports of a database they created.
 ///
 /// Room's `room_master_table`, which holds its identity hash, is not created: the file's
 /// `PRAGMA user_version` holds `version`, as Room keeps its own there.
 enum AppDatabaseSchema {
   /// The schema version of this build, stored in the file's `PRAGMA user_version`.
-  static let version = 42
+  static let version = 43
 
-  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 35)`.
+  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 36)`.
   /// It rises with Android's: an archive of a newer schema is refused, so a number left behind stops
   /// every restore and transfer from an Android phone.
-  static let androidVersion = 35
+  static let androidVersion = 36
 
   /// The `CREATE TABLE` and `CREATE INDEX` statements, in the order Room creates them: each table
   /// of `entities` in turn, followed by its indices.
@@ -425,6 +425,12 @@ enum AppDatabaseSchema {
     """
     CREATE INDEX IF NOT EXISTS `index_calls_conversation_id` ON `calls` (`conversation_id`)
     """,
+    // contact_pictures
+    """
+    CREATE TABLE IF NOT EXISTS `contact_pictures` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB \
+    NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) \
+    REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+    """,
   ]
 
   /// The call-id dedupe set (`docs/protocols/calls.md`, "On the device"), which differs from Room's
@@ -636,7 +642,16 @@ enum AppDatabaseSchema {
     // read the table would fail for good on one damaged page of it. A new row stores its own value.
     Migration(from: 41, to: 42, rebuilds: []) { db in
       try db.execute(sql: "ALTER TABLE `group_calls` ADD COLUMN `joined_at` INTEGER DEFAULT -1")
-    }
+    },
+    // The picture the user puts on a contact. A new table only, so no row is read
+    Migration(from: 42, to: 43, rebuilds: []) { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE IF NOT EXISTS `contact_pictures` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB \
+          NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) \
+          REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+          """)
+    },
   ]
 
   /// Leaves the database `writer` opens at `version`, with everything it held.
