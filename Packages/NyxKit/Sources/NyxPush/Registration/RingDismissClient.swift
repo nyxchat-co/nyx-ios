@@ -10,8 +10,9 @@ import NyxPushCore
 ///
 /// It runs on a locked phone: it reads the level and the push state, which are readable there, and
 /// opens no key, database or socket. It posts only while the level is positively Standard, since the
-/// request shows the mediator this phone's address. It has a session of its own, pinned, with no
-/// redirect, cookie or cache, gives up after `timeout`, never asks twice and reads no answer.
+/// request shows the mediator this phone's address, and a raise cancels a post under way. It has a
+/// session of its own, pinned, with no redirect, cookie or cache, gives up after `timeout`, never
+/// asks twice and reads no answer.
 public final class RingDismissClient: RingDismisser {
   static let path = "/ring/v1/dismiss"
   static let timeout = Duration.seconds(4)
@@ -51,13 +52,13 @@ public final class RingDismissClient: RingDismisser {
 
   public func dismiss(_ token: DismissToken) async {
     defer { token.wipe() }
-    await inBackgroundTime { await self.post(token) }
+    // A raise of the level that starts meanwhile cancels the post
+    await inBackgroundTime { await self.route.whileDirect { await self.post(token) } }
   }
 
-  /// Whether this phone may show the mediator its address for a dismiss: Standard, and registered
-  /// for pushes, with no logout or withdrawal owed.
-  private func mayPost() -> Bool {
-    guard route.knownDirect else { return false }
+  /// Whether this install is registered for pushes, with no logout or withdrawal owed. That the
+  /// level is Standard, which shows the mediator this phone's address, is the route store's to say.
+  private func isRegistered() -> Bool {
     let state = store.read()
     return !state.pendingLogoutCleanUp && !state.pendingUnregister
       && (state.currentKey != nil || state.voip?.key != nil)
@@ -73,7 +74,7 @@ public final class RingDismissClient: RingDismisser {
   }
 
   private func post(_ token: DismissToken) async {
-    guard mayPost(), let url = endpoint(),
+    guard isRegistered(), let url = endpoint(),
       var body = token.withBytes({ Data(Base64Url.encode(Data($0)).utf8) })
     else { return }
     defer { body.resetBytes(in: 0..<body.count) }

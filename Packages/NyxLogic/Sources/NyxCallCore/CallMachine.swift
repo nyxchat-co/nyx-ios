@@ -409,6 +409,10 @@ public struct CallMachine: Sendable {
       dismissable = nil
       fx.append(.dismissRing(token))
     }
+    // An Answer that has sent nothing yet is turned down, not cancelled
+    if state.phase == .accepting, state.direction == .incoming {
+      return decline(busy: false, now, &fx)
+    }
     hangUp(now, &fx)
   }
 

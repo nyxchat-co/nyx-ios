@@ -81,6 +81,24 @@ struct SetPrivacyLevelUseCaseTests {
     #expect(lowered.raisePendingCalls.isEmpty)
   }
 
+  @Test("a raise made past the change is marked, and takes the ring dismiss off before it writes")
+  func raisingWithdrawsFirst() async {
+    let routes = FakeMediatorRouteRepository()
+    let seen = OSAllocatedUnfairLock(initialState: [String]())
+    registration.stub {
+      $0.withdrawRingDismiss = {
+        seen.withLock { $0.append("withdrawn \(routes.raisePendingCalls)") }
+      }
+    }
+
+    await useCase(routes).raising {
+      seen.withLock { $0.append("written \(routes.raisePendingCalls)") }
+    }
+
+    #expect(seen.withLock { $0 } == ["withdrawn [true]", "written [true]"])
+    #expect(routes.raisePendingCalls == [true, false])
+  }
+
   @Test("a push that cannot be moved puts the level back")
   func failedPush() async {
     registration.stub { $0.pushAllowanceChanged = { _ in throw TestFailure("read-only") } }

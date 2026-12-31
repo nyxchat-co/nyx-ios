@@ -187,6 +187,18 @@ public final class SetPrivacyLevelUseCase: Sendable {
     await inTurn(target, ifAt: expected, leaving: leaving)
   }
 
+  /// A raise made past the change above: a restore takes its file's level, and never puts it back,
+  /// which a change does when the push cannot follow. The ring dismiss is taken back first, as for
+  /// any raise; `raise` writes the level, cancelled or not.
+  public func raising(_ raise: () -> Void) async {
+    let locked = (try? await lock.lock()) != nil
+    defer { if locked { lock.unlock() } }
+    routes.setRaisePending(true)
+    defer { routes.setRaisePending(false) }
+    await push.withdrawRingDismiss()
+    raise()
+  }
+
   /// One change at a time. Nil only when the level is not `expected`.
   private func inTurn(
     _ target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?

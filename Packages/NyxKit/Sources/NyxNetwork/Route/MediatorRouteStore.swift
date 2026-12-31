@@ -62,6 +62,9 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     var unwritten = false
     /// A raise of the level is under way, which starts before the level moves.
     var raisePending = false
+    /// The requests that only Standard allows, still under way (`whileDirect`).
+    var directSends: [Int: Task<Void, Never>] = [:]
+    var lastDirectSend = 0
   }
 
   private let preferences: any AutoDownloadPreferences
@@ -151,15 +154,36 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   /// A raise of the level starts (`true`) or is over, done or not. From the start until then the
   /// level is not Standard for `knownDirect`, in this process and in one started meanwhile.
   public func setRaisePending(_ pending: Bool) {
-    let resolved = state.withLock {
+    let (resolved, sends) = state.withLock {
       $0.raisePending = pending
-      return $0.resolved
+      return ($0.resolved, pending ? Array($0.directSends.values) : [])
     }
+    for send in sends { send.cancel() }
     if pending {
       pushMirror?.saveDirect(false)
     } else if resolved {
       pushMirror?.saveDirect(isStandardChosen)
     }
+  }
+
+  /// Runs `send`, a request that only Standard allows: not at all unless `knownDirect` holds, and
+  /// cancelled by a raise that starts while it is under way.
+  public func whileDirect(_ send: @escaping @Sendable () async -> Void) async {
+    guard knownDirect else { return }
+    let started: (id: Int, task: Task<Void, Never>)? = state.withLock { state in
+      guard !state.raisePending else { return nil }
+      state.lastDirectSend += 1
+      let task = Task { await send() }
+      state.directSends[state.lastDirectSend] = task
+      return (state.lastDirectSend, task)
+    }
+    guard let started else { return }
+    await withTaskCancellationHandler {
+      await started.task.value
+    } onCancel: {
+      started.task.cancel()
+    }
+    state.withLock { _ = $0.directSends.removeValue(forKey: started.id) }
   }
 
   private var isStandardChosen: Bool {

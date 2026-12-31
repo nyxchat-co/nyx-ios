@@ -150,6 +150,27 @@ struct RingDismissClientTests {
     #expect(server.requestCount == 1)
   }
 
+  @Test("a raise ends a post that still waits for its answer")
+  func raiseCancels() async throws {
+    let server = try await server()
+    defer { server.stop() }
+    var silent = LoopbackHTTPServer.Response(204)
+    silent.withholdsHead = true
+    server.enqueue(silent)
+    let route = MediatorRouteStore(preferences: preferences, pushMirror: mirror)
+    let sender = client(server.origin, route: route)
+    let token = try #require(DismissToken(Self.bytes))
+    let post = Task { await sender.dismiss(token) }
+    _ = try await server.takeRequest()
+    let begun = ContinuousClock.now
+
+    route.setRaisePending(true)
+    await post.value
+
+    #expect(ContinuousClock.now - begun < .seconds(2))
+    #expect(token.isWiped)
+  }
+
   @Test("waits for no answer longer than four seconds")
   func givesUp() async throws {
     let server = try await server()

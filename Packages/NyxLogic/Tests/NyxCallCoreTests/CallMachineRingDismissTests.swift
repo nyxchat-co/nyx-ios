@@ -120,6 +120,21 @@ struct CallMachineRingDismissTests {
     #expect(duringCall.isWiped)
   }
 
+  @Test("a Decline right after an Answer that sent nothing yet declines, and does not cancel")
+  func declineAfterAnswer() {
+    var rig = Rig()
+    rig.send(
+      .offerReceived(
+        peer: Self.alice, signal: CallMachineTests.offer(Self.callID), ageMs: 0))
+    rig.send(.accept(media: [.audio]))
+    #expect(rig.phase == .accepting)
+
+    let fx = rig.send(.declineTapped)
+
+    #expect(CallMachineTests.sentSignals(fx).map(\.payload) == [.end(.declined)])
+    #expect(rig.machine.state.outcome == .declined)
+  }
+
   @Test("the system ending a named ring tells the caller nothing and leaves a missed call")
   func systemEndOfNamedRing() {
     var rig = Rig()

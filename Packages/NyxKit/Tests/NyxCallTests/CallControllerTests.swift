@@ -1,3 +1,4 @@
+import CallKit
 import Foundation
 import NyxCallCore
 import NyxCallProtocol
@@ -344,7 +345,7 @@ private func makeController(
   _ recorder: Recorder, foreground: Foreground? = nil, reportFailure: (any Error)? = nil,
   muted: Set<String> = [], mailboxes: Set<String> = [], hasty: Bool = false,
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
-  grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
+  grantGate: AsyncStream<Void>? = nil, system: (any CallSystem)? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
   isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
   dismisser: FakeDismisser? = nil
@@ -875,6 +876,27 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await !recorder.filed.isEmpty })
     let told = source == .system ? [] : [CallSignal.Payload.end(.declined)]
     #expect(await eventually { await recorder.relayed.map(\.payload) == told })
+  }
+
+  @Test("a Decline in the first seconds of a ring still declines on an unlocked phone")
+  func quickDecline() async {
+    let recorder = Recorder()
+    let dismisser = FakeDismisser()
+    let provider = RingProvider(configuration: CallKitSystem.configuration())
+    let system = CallKitSystem(
+      provider: provider, controller: AcceptingCallController(), watchMayBePaired: { false },
+      outputs: { [.builtInReceiver] }, calls: FakePhoneCalls(), nowMs: { 10_000 })
+    let controller = makeController(recorder, system: system, dismisser: dismisser)
+    await controller.bind()
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 0))
+    #expect(await eventually { provider.reported.count == 1 })
+
+    system.provider(provider, perform: CXEndCallAction(call: provider.reported[0]))
+
+    #expect(await eventually { await recorder.relayed.map(\.payload) == [.end(.declined)] })
+    #expect(await controller.state.outcome == .declined)
+    #expect(dismisser.all.isEmpty)
   }
 
   @Test("the app's Decline dismisses, and the system's echo of it says nothing of its own")
