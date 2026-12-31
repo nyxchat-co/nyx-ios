@@ -136,6 +136,14 @@ unpin with a huge counter. A call-lane frame without an integer `age_ms` is stal
 grant is accepted only with `ice_transport_policy` set to `relay`, and every call candidate that is not a relay is
 removed, so a call never shows a peer the phone's address.
 
+## A linked device in the maximum anonymity mode
+
+It writes in a chat only once it has a DID of its own there. It makes one by itself only for chats made after it was
+linked, one at a time with waits between them. The main device is told of a new one 3 to 24 hours after it was made,
+when the link of the two devices comes up by itself, and hears of the next one 6 to 18 hours later at the earliest.
+Every such report is filled to one size; a group of more than eight members still takes several. The protocol is
+described in `nyx-android`'s `SECURITY.md`.
+
 ## Extensions
 
 The notification service extension is key-free by construction: it links no Navia, database or vault code, and can
