@@ -55,6 +55,8 @@ actor GroupCallKeys {
   private var roster: GroupCallRoster
   private let now: @Sendable () -> Int64
   private let provenChanged: @Sendable ([String: GroupCallSeat]) async -> Void
+  /// Called once a need of this linked device has been sealed for a member's main seat.
+  private let asked: @Sendable (_ pid: String, _ member: String) async -> Void
   private var members: [String: GroupCallSeat] = [:]
   /// The pids in the room that are seats of our own account.
   private var own: Set<String> = []
@@ -72,6 +74,7 @@ actor GroupCallKeys {
     media: any GroupCallMedia, channel: any GroupCallKeyChannel, secret: GroupCallSecret,
     callId: String, ownPid: String, ourSeat: String, ourRoot: String, roster: GroupCallRoster,
     provenChanged: @escaping @Sendable ([String: GroupCallSeat]) async -> Void = { _ in },
+    asked: @escaping @Sendable (_ pid: String, _ member: String) async -> Void = { _, _ in },
     now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
   ) {
     self.media = media
@@ -84,6 +87,7 @@ actor GroupCallKeys {
     self.ourRoot = ourRoot
     self.roster = roster
     self.provenChanged = provenChanged
+    self.asked = asked
     self.now = now
   }
 
@@ -337,6 +341,11 @@ actor GroupCallKeys {
       return
     }
     try? await media.send(packet, to: pid)
+    // An app from before device seats drops what a linked device sends, so an ask of ours that
+    // stays unanswered is what shows it
+    if case .need = message, ourSeat != ourRoot, seat.did == seat.member {
+      await asked(pid, seat.member)
+    }
   }
 
   private func sendCover(to pid: String) async {

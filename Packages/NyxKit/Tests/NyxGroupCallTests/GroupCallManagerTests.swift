@@ -57,6 +57,10 @@ struct GroupCallManagerTests {
   private let pairs = OSAllocatedUnfairLock(initialState: [String]())
   private let isOnMailbox = OSAllocatedUnfairLock(initialState: false)
   private var seats: StubSeats { StubSeats(lists: lists, feed: identities) }
+  /// The secret of the call we started.
+  private let ourSecret = OSAllocatedUnfairLock<GroupCallSecret?>(initialState: nil)
+  /// Whether this device has a session to seal in.
+  private let canSeal = OSAllocatedUnfairLock(initialState: true)
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
@@ -90,7 +94,9 @@ struct GroupCallManagerTests {
           hits: OSAllocatedUnfairLock(initialState: 0)))
     let members = roster.stream
     let manager = GroupCallManager(
-      gate: gate, store: StubStore(log: log, rows: rows, joinable: joinable, before: before),
+      gate: gate,
+      store: StubStore(
+        log: log, rows: rows, joinable: joinable, before: before, ourSecret: ourSecret),
       outbox: StubOutbox(log: log, release: blockFlush ? flushRelease.stream : nil),
       context: { [contextRelease = contextRelease.stream, holdsContext, log] _ in
         if holdsContext.withLock({ $0 }) {
@@ -108,7 +114,7 @@ struct GroupCallManagerTests {
         made.withLock { $0.append(next) }
         return next
       },
-      makeChannel: { _ in IdentityChannel() },
+      makeChannel: { [canSeal] _ in IdentityChannel(canSeal: canSeal) },
       system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), seats: seats,
       isOnMailbox: { [isOnMailbox] _ in isOnMailbox.withLock { $0 } },
       keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
@@ -228,7 +234,7 @@ struct GroupCallManagerTests {
   static let refusals: [Refusal] = [
     Refusal(
       testDescription: "linked device", linked: true, busy: true, gone: true, alone: true,
-      start: .failed(.mainDeviceOnly), join: .failed(.mainDeviceOnly)),
+      start: .failed(.mainDeviceOnly), join: .failed(.busy)),
     Refusal(
       testDescription: "another call is on", busy: true, gone: true, alone: true,
       start: .failed(.busy), join: .failed(.busy)),
@@ -253,6 +259,186 @@ struct GroupCallManagerTests {
     #expect(log.withLock { !$0.contains("reportStarted") })
     #expect(await !manager.isInCall)
   }
+
+  struct Seated: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var linked = true
+    var seat: String? = "did:me-linked"
+    let start: GroupCallEntry?
+    let join: GroupCallEntry
+  }
+
+  static let seated: [Seated] = [
+    Seated(
+      testDescription: "a linked device", start: .failed(.mainDeviceOnly),
+      join: .started(callId: "c")),
+    Seated(
+      testDescription: "a linked device the group has no DID of", seat: nil,
+      start: .failed(.mainDeviceOnly), join: .failed(.notReady)),
+    Seated(
+      testDescription: "no seat on the main device", linked: false, seat: nil,
+      start: .failed(.unavailable), join: .failed(.notReady)),
+  ]
+
+  @Test(
+    "a linked device joins and starts nothing, and without a seat neither does", arguments: seated)
+  func joinsFromItsSeat(row: Seated) async {
+    lists.withLock {
+      $0.ours = row.seat
+      $0.hasNone = row.seat == nil
+    }
+    let (manager, _) = manager(blockConnect: false, linked: row.linked, joinable: Self.videoCall)
+
+    if let start = row.start {
+      #expect(await manager.start(groupId: "g", video: false, warned: false) == start)
+    }
+    #expect(await manager.join(callId: "c", warned: false) == row.join)
+    await manager.hangUp()
+  }
+
+  /// This device as a linked one, with a seat of its own.
+  private func linkedManager() -> (GroupCallManager, StubMedia) {
+    lists.withLock { $0.ours = "did:me-linked" }
+    return manager(blockConnect: false, linked: true, joinable: Self.videoCall)
+  }
+
+  private static let silent = GroupCallPeerSnapshot(
+    pid: "x", muted: false, camera: false, speaking: false)
+
+  @Test(
+    "our other device in the room keeps a joiner past the proof wait, which starts anew after it")
+  func ourDeviceIsSomebody() async {
+    lists.withLock { $0.siblings = ["did:me-other"] }
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { begun(30_000) == 2 }
+    let sibling = Self.siblingPid
+    await say([.peers([Self.snapshot(sibling), Self.silent]), .peerPresent(sibling)], in: media)
+
+    await endWait(of: 30_000)
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    await say([.peerLeft(sibling), .peers([Self.silent])], in: media)
+    await waitUntil { begun(30_000) == 3 }
+    await endWait(of: 30_000)
+    await waitUntil { await !manager.isIn(callId: "c") }
+
+    #expect(hidden.withLock { $0 } == ["c"])
+    #expect(log.withLock { !$0.contains("oweEnd") })
+  }
+
+  @Test(
+    "a linked device waits five minutes from its first connection for a member it asked",
+    arguments: [false, true])
+  func waitsForAsked(reconnects: Bool) async {
+    let (manager, media) = linkedManager()
+    _ = await manager.join(callId: "c", warned: false)
+    await say([.peers([Self.peer]), .peerJoined(Self.ana)], in: media)
+    await waitUntil { begun(GroupCallLimits.proofAskedMs) == 1 && begun(30_000) == 3 }
+    if reconnects {
+      await say([.reconnecting, .reconnected(present: [Self.ana])], in: media)
+      await waitUntil { begun(30_000) == 4 }
+    }
+
+    await endWait(of: 30_000)
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+    #expect(begun(GroupCallLimits.proofAskedMs) == 1)
+
+    await endWait(of: GroupCallLimits.proofAskedMs)
+    await waitUntil { await !manager.isIn(callId: "c") }
+    #expect(hidden.withLock { $0 } == ["c"])
+    #expect(log.withLock { !$0.contains("oweEnd") })
+  }
+
+  @Test(
+    "after an asked seat leaves the call stays twenty seconds more, and a linked device starts none",
+    arguments: [false, true])
+  func askedSeatLeaves(someoneStays: Bool) async {
+    let (manager, media) = linkedManager()
+    _ = await manager.join(callId: "c", warned: false, from: .callButton(video: false))
+    let others = someoneStays ? [Self.silent] : []
+    await say([.peers([Self.peer] + others), .peerJoined(Self.ana)], in: media)
+    await waitUntil { begun(GroupCallLimits.proofAskedMs) == 1 && begun(30_000) == 3 }
+    // The proof wait is over, and only the ask keeps the call
+    if someoneStays {
+      await endWait(of: 30_000)
+      await drain()
+    }
+
+    await say([.peerLeft(Self.ana), .peers(others)], in: media)
+    await waitUntil { begun(20_000) == 1 }
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    await endWait(of: 20_000)
+    await waitUntil { await !manager.isInCall }
+    #expect(hidden.withLock { $0 } == (someoneStays ? ["c"] : []))
+    #expect(log.withLock { !$0.contains("oweStart") })
+  }
+
+  struct Note: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var linked = true
+    var canSeal = true
+    let isNamed: Bool
+  }
+
+  static let notes: [Note] = [
+    Note(testDescription: "a linked device", isNamed: true),
+    Note(testDescription: "the main device", linked: false, isNamed: false),
+    Note(testDescription: "no session to the member", canSeal: false, isNamed: false),
+  ]
+
+  @Test(
+    "a linked device names a member who did not answer its ask, until a seat of theirs proves",
+    arguments: notes)
+  func namesTheOutdated(row: Note) async {
+    canSeal.withLock { $0 = row.canSeal }
+    let (manager, media) =
+      row.linked ? linkedManager() : manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false)
+    await say([.peers([Self.peer]), .peerJoined(Self.ana)], in: media)
+    if row.isNamed { await waitUntil { begun(30_000) == 3 } }
+    await endWait(of: 30_000)
+
+    guard row.isNamed else {
+      // Nothing was asked, so it leaves as any joiner who met nobody
+      await waitUntil { await !manager.isIn(callId: "c") }
+      #expect(await manager.observe().first { _ in true }?.needsUpdate == nil)
+      return
+    }
+    let ana = GroupCallOutdated(memberDid: "did:a", name: "Ana")
+    await waitUntil { await manager.observe().first { _ in true }?.needsUpdate == ana }
+    await say([Self.proof(to: media.ownPid.withLock { $0 })], in: media)
+    await waitUntil { await manager.observe().first { _ in true }?.needsUpdate == nil }
+    await manager.hangUp()
+  }
+
+  @Test("our other device in the room keeps nobody from the lower call, and no end is told over it")
+  func movesPastOurDevice() async {
+    lists.withLock { $0.siblings = ["did:me-other"] }
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    await waitUntil { log.withLock { $0.contains("oweStart") } }
+    guard let secret = ourSecret.withLock({ $0 }) else {
+      Issue.record("Our call was not stored")
+      return
+    }
+    let sibling = GroupCallPid.make(secret: secret, groupDid: "did:me-other")
+    await say([.peers([Self.snapshot(sibling)]), .peerPresent(sibling)], in: media)
+    peeks.withLock { $0 = [Self.someoneIn] }
+
+    await tell([Self.videoCall.under(Self.lowest)])
+
+    await waitUntil { await manager.isIn(callId: Self.lowest) }
+    #expect(log.withLock { !$0.contains("oweEnd") })
+    await manager.hangUp()
+  }
+
+  private static let siblingPid = GroupCallPid.make(
+    secret: videoCall.secret!, groupDid: "did:me-other")
 
   @Test("under a mailbox DID a start and a join ask the IP question, at every level")
   func mailboxAsks() async {
@@ -1506,7 +1692,10 @@ final class StubMedia: GroupCallMedia, @unchecked Sendable {
 }
 
 private struct IdentityChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for seatDid: String) async -> Data? { plaintext }
+  let canSeal: OSAllocatedUnfairLock<Bool>
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? {
+    canSeal.withLock { $0 } ? plaintext : nil
+  }
   func open(
     _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
   ) async -> Data? {
@@ -1521,11 +1710,15 @@ struct StubSeats: GroupCallSeats {
     var devices: [String: String] = [:]
     var siblings: Set<String> = []
     var ours: String?
+    /// A linked device the group has no DID of yet.
+    var hasNone = false
   }
   let lists: OSAllocatedUnfairLock<Lists>
   let feed: Feed<[String: Data]>
 
-  func ours(root: String) async -> String? { lists.withLock { $0.ours } ?? root }
+  func ours(root: String) async -> String? {
+    lists.withLock { $0.hasNone ? nil : $0.ours ?? root }
+  }
   func of(roots: [String]) async -> [String: String] {
     let devices = lists.withLock { $0.devices }.filter { roots.contains($0.value) }
     return Dictionary(uniqueKeysWithValues: roots.map { ($0, $0) }).merging(devices) { $1 }
@@ -1540,9 +1733,11 @@ private struct StubStore: GroupCallStore {
   let rows: Feed<[GroupCall]>
   let joinable: GroupCall?
   let before: OSAllocatedUnfairLock<[GroupCall]>
+  let ourSecret: OSAllocatedUnfairLock<GroupCallSecret?>
 
   func insertIfAbsent(_ call: GroupCall) async throws -> Bool {
     log.withLock { $0.append("insert") }
+    ourSecret.withLock { $0 = call.secret }
     return true
   }
   func call(callId: String) async throws -> GroupCall? {

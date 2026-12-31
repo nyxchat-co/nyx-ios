@@ -48,6 +48,13 @@ public struct GroupCallMemberInfo: Sendable, Equatable {
 /// whoever sits in the room, tells nobody, and is not offered the call again. The person who tapped
 /// a call button then goes, under the same system call, to a call of the group that is on, or
 /// to a new one.
+///
+/// Only the main device starts a call; a linked one joins. Another device of our account in the
+/// room is somebody: it is never shown, but a joiner waits with it and no end is told over its
+/// head. An app from before device seats drops what a linked device sends, so while the main device
+/// of a member it asked is in the room and nobody has proved, a linked device waits
+/// `GroupCallLimits.proofAskedMs` from its first connection, and after
+/// `GroupCallLimits.outdatedAfterMs` names the member until a seat of theirs proves.
 public actor GroupCallManager {
   /// Who else is in the room of the current seat.
   private indirect enum Room: Equatable {
@@ -74,6 +81,15 @@ public actor GroupCallManager {
     case concluded(toldOver: Bool)
     /// Nothing: no member proved themself, or our DID left the group.
     case silent
+  }
+
+  /// A member's main device this linked device asked for a key.
+  private struct Ask {
+    let pid: String
+    let member: String
+    /// Says when the ask has stayed unanswered long enough.
+    let wait: Task<Void, Never>
+    var isOverdue = false
   }
 
   /// One call from its start or join to the end of its last effect. What still waits on a call that
@@ -142,6 +158,23 @@ public actor GroupCallManager {
     var deadline: Task<Void, Never>?
     /// Ends the wait of a joiner for a first member to prove themself.
     var proofDeadline: Task<Void, Never>?
+    /// When that wait ends, and whether it has.
+    var proofAt: Int64 = 0
+    var isProofOver = false
+    /// Ends the longer wait of a linked device for a member it asked, from its first connection.
+    var askDeadline: Task<Void, Never>?
+    var isAskOver = false
+    /// When the wait in an empty room ends, and the earliest it may end since an asked seat left.
+    var emptyAt: Int64?
+    var emptyFloor: Int64 = 0
+    /// The pids in the room that are not of our own seat.
+    var present: Set<String> = []
+    /// The pids that have left the room. An ask of one can come in after its leave.
+    var departed: Set<String> = []
+    /// The seats in the room this linked device asked for a key, the first one first.
+    var asks: [Ask] = []
+    /// The members a seat of whom has proved in this call.
+    var proved: Set<String> = []
     var room = Room.unknown
     /// How many proven participants the call showed last.
     var provenCount = 0
@@ -438,8 +471,7 @@ public actor GroupCallManager {
     isWanted: @escaping @Sendable () -> Bool
   ) async -> GroupCallEntry {
     await entering(isWanted: isWanted) {
-      if await isLinked() { return .failed(.mainDeviceOnly) }
-      return await enter(
+      await enter(
         callId: callId, warned: warned, from: origin, muted: muted, goesOn: goesOn,
         isWanted: isWanted)
     }
@@ -453,9 +485,8 @@ public actor GroupCallManager {
     if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
-    guard let context = await context(call.groupId), let place = await place(in: context) else {
-      return .failed(.unavailable)
-    }
+    guard let context = await context(call.groupId) else { return .failed(.unavailable) }
+    guard let place = await place(in: context) else { return .failed(.notReady) }
     if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     var system = replacing?.uuid ?? origin.ring?.system
     if replacing == nil, origin.ring == nil { system = await takeRing(callId) }
@@ -671,6 +702,9 @@ public actor GroupCallManager {
   private func takeSeat(_ run: Run) {
     run.seat += 1
     if !run.ownPid.isEmpty { run.leftPids.insert(run.ownPid) }
+    run.present = []
+    run.departed = []
+    forgetAsks(of: run)
     run.ownPid = GroupCallPid.make(secret: run.secret, groupDid: run.seatDid)
     run.room.show(.unknown)
     let (id, seat, media) = (run.id, run.seat, makeMedia())
@@ -678,7 +712,8 @@ public actor GroupCallManager {
     run.keys = GroupCallKeys(
       media: media, channel: makeChannel(run.seatDid), secret: run.secret, callId: run.call.callId,
       ownPid: run.ownPid, ourSeat: run.seatDid, ourRoot: run.ourDid, roster: run.roster,
-      provenChanged: { [weak self] in await self?.provenChanged($0, of: id, seat: seat) })
+      provenChanged: { [weak self] in await self?.provenChanged($0, of: id, seat: seat) },
+      asked: { [weak self] in await self?.asked($0, member: $1, of: id, seat: seat) })
     run.pump = Task { [weak self] in
       for await event in media.events { await self?.mediaEvent(event, of: id, seat: seat) }
     }
@@ -716,8 +751,60 @@ public actor GroupCallManager {
     if !proven.isEmpty {
       run.hasMet = true
       run.proofDeadline?.cancel()
+      run.askDeadline?.cancel()
     }
+    run.proved.formUnion(proven.values.map(\.member))
     await handle(.proven(proven), of: run)
+    await showOutdated(of: run)
+  }
+
+  private func asked(_ pid: String, member: String, of id: UUID, seat: Int) async {
+    guard let run = latest(id), run.seat == seat, !run.departed.contains(pid),
+      !run.asks.contains(where: { $0.pid == pid })
+    else { return }
+    let wait = Task { [sleep] in
+      await sleep(GroupCallLimits.outdatedAfterMs)
+      guard !Task.isCancelled else { return }
+      inOwnTask { await $0.askOverdue(pid, of: id) }
+    }
+    run.asks.append(Ask(pid: pid, member: member, wait: wait))
+  }
+
+  private func askOverdue(_ pid: String, of id: UUID) async {
+    guard let run = latest(id), let index = run.asks.firstIndex(where: { $0.pid == pid })
+    else { return }
+    run.asks[index].isOverdue = true
+    await showOutdated(of: run)
+  }
+
+  /// Names the member who has to update, if there is one.
+  private func showOutdated(of run: Run) async {
+    let outdated = run.asks.first { $0.isOverdue && !run.proved.contains($0.member) }?.member
+    guard outdated != run.machine.state.needsUpdate?.memberDid else { return }
+    await handle(.outdated(outdated), of: run)
+  }
+
+  private func forgetAsks(of run: Run) {
+    for ask in run.asks { ask.wait.cancel() }
+    run.asks = []
+  }
+
+  /// `pid` is gone from the room. A seat we asked for its key may only be reconnecting, so the
+  /// call is not given up at once.
+  private func gone(_ pid: String, of run: Run) async {
+    guard let index = run.asks.firstIndex(where: { $0.pid == pid }) else { return }
+    run.asks.remove(at: index).wait.cancel()
+    waitForReturn(run)
+    await showOutdated(of: run)
+  }
+
+  /// Whether `pid` is another device of our account.
+  private func isSibling(_ pid: String, of run: Run) -> Bool {
+    GroupCallPid.member(of: pid, secret: run.secret, roster: Array(run.roster.siblings)) != nil
+  }
+
+  private func isSiblingHere(of run: Run) -> Bool {
+    run.present.contains { isSibling($0, of: run) }
   }
 
   /// Follows the members of the group and the devices of each for as long as the call lasts, one
@@ -880,7 +967,10 @@ public actor GroupCallManager {
   /// Leaves our own call, quietly unless its start already went, and joins `lower`, unless
   /// somebody came to ours.
   private func yield(_ id: UUID, to lower: String) async {
-    guard let run = latest(id), isInCall, run.room.now != .withOthers else { return }
+    // Another device of ours in the room keeps nobody from the call everyone goes to
+    guard let run = latest(id), isInCall,
+      run.room.now != .withOthers || run.present.allSatisfy({ isSibling($0, of: run) })
+    else { return }
     let muted = run.machine.state.controls.muted
     await handle(.hangUp, of: run)
     // The IP warning was accepted for our call only: where it is needed, the strip joins this one
@@ -894,19 +984,69 @@ public actor GroupCallManager {
     guard let origin = run.origin, !run.hasMet, run.room.now != .withOthers,
       run.machine.state.phase == .active
     else { return }
-    setDeadline(of: run, ms: origin.emptyRoomMs)
+    setEmptyDeadline(of: run, ms: max(origin.emptyRoomMs, run.emptyFloor - nowMs()))
+  }
+
+  private func setEmptyDeadline(of run: Run, ms: Int64) {
+    run.emptyAt = nowMs() + ms
+    setDeadline(of: run, ms: ms)
   }
 
   /// Gives a joiner `GroupCallLimits.proofMs` from our own connection to meet a member. Unlike the
-  /// wait for somebody in the room, nothing but that connection starts it anew.
+  /// wait for somebody in the room, only that connection and the leave of another device of ours
+  /// start it anew. A linked device also counts its longer wait, from the first connection only.
   private func waitForProof(_ run: Run) {
     guard run.origin != nil, !run.hasMet, run.machine.state.phase == .active else { return }
-    run.proofDeadline?.cancel()
-    run.proofDeadline = Task { [sleep, id = run.id] in
-      await sleep(GroupCallLimits.proofMs)
+    setProofDeadline(of: run, ms: GroupCallLimits.proofMs)
+    guard run.seatDid != run.ourDid, run.askDeadline == nil else { return }
+    run.askDeadline = Task { [sleep, id = run.id] in
+      await sleep(GroupCallLimits.proofAskedMs)
       guard !Task.isCancelled else { return }
-      inOwnTask { if let run = $0.latest(id) { await $0.leaveEmptyRoom(run, unproven: true) } }
+      inOwnTask { await $0.askOver(id) }
     }
+  }
+
+  private func setProofDeadline(of run: Run, ms: Int64) {
+    run.proofDeadline?.cancel()
+    run.isProofOver = false
+    run.proofAt = nowMs() + ms
+    run.proofDeadline = Task { [sleep, id = run.id] in
+      await sleep(ms)
+      guard !Task.isCancelled else { return }
+      inOwnTask { await $0.proofOver(id) }
+    }
+  }
+
+  private func proofOver(_ id: UUID) async {
+    guard let run = latest(id) else { return }
+    run.isProofOver = true
+    await leaveIfUnproven(run)
+  }
+
+  private func askOver(_ id: UUID) async {
+    guard let run = latest(id) else { return }
+    run.isAskOver = true
+    await leaveIfUnproven(run)
+  }
+
+  private func leaveIfUnproven(_ run: Run) async {
+    guard run.isProofOver, !isSiblingHere(of: run), run.asks.isEmpty || run.isAskOver else {
+      return
+    }
+    await leaveEmptyRoom(run, unproven: true)
+  }
+
+  /// An asked seat left: the call stays at least as long as a join waits in an empty room.
+  private func waitForReturn(_ run: Run) {
+    guard run.origin != nil, !run.hasMet, run.machine.state.phase == .active else { return }
+    let wait = GroupCallLimits.emptyRoomJoinMs
+    let until = nowMs() + wait
+    // Read by the wait in the empty room that the leave is about to begin
+    run.emptyFloor = until
+    if let at = run.emptyAt, at < until, run.room.now != .withOthers {
+      setEmptyDeadline(of: run, ms: wait)
+    }
+    if run.isProofOver || run.proofAt < until { setProofDeadline(of: run, ms: wait) }
   }
 
   /// Nobody is in the room, so the call is over for the group; or, with `unproven`, no member has
@@ -964,6 +1104,7 @@ public actor GroupCallManager {
         callId: found, warned: run.warned, from: .callButton(video: controls.camera),
         replacing: run)
     }
+    if await isLinked() { return .failed(.mainDeviceOnly) }
     return await open(
       groupId: run.call.groupId, controls: controls, video: controls.camera, warned: run.warned,
       adopting: run.uuid)
@@ -1097,15 +1238,19 @@ public actor GroupCallManager {
     case .reconnecting:
       run.deadline?.cancel()
       run.proofDeadline?.cancel()
+      run.isProofOver = false
       if run.room == .withOthers { run.room = .lostOthers(now: .withOthers) }
       await handle(.reconnecting, of: run)
     case .reconnected(let present):
       // A list of nobody says nothing while the room has not said who is in it
       let isEmpty = present.allSatisfy { isOurSeat($0, of: run) }
+      run.present = Set(present.filter { !isOurSeat($0, of: run) })
+      run.departed.subtract(present)
       run.room = !isEmpty ? .withOthers : run.room.now == .unknown ? .unknown : .alone
       await handle(.reconnected, of: run)
       waitForSomeone(run)
       waitForProof(run)
+      for ask in run.asks where !run.present.contains(ask.pid) { await gone(ask.pid, of: run) }
       await run.keys?.reconnected(present: present)
       leaveIfOver(run)
     case .keyFailed(let pid): await run.keys?.keyFailed(pid)
@@ -1113,15 +1258,24 @@ public actor GroupCallManager {
     case .relayCheckFailed: await handle(.failed(.relayRequired), of: run)
     case .peers(let peers):
       let hadOthers = run.room.now == .withOthers
+      let hadSibling = isSiblingHere(of: run)
+      run.present = Set(peers.map(\.pid).filter { !isOurSeat($0, of: run) })
       let isEmpty = peers.allSatisfy { isOurSeat($0.pid, of: run) }
       run.room.show(isEmpty ? .alone : .withOthers)
       // Somebody who left without proving themself may be all that was left of a call that is over
       if isEmpty, hadOthers { waitForSomeone(run) }
+      // The wait for a proof did not run while our own device was there
+      if hadSibling, !isSiblingHere(of: run) { waitForProof(run) }
       await handle(.peers(peers), of: run)
       leaveIfOver(run)
     case .peerPresent(let pid): await run.keys?.peerPresent(pid)
-    case .peerJoined(let pid): await run.keys?.peerJoined(pid)
-    case .peerLeft(let pid): await run.keys?.peerLeft(pid)
+    case .peerJoined(let pid):
+      run.departed.remove(pid)
+      await run.keys?.peerJoined(pid)
+    case .peerLeft(let pid):
+      run.departed.insert(pid)
+      await run.keys?.peerLeft(pid)
+      await gone(pid, of: run)
     case .data(let pid, let payload): await run.keys?.received(payload, from: pid)
     }
   }
@@ -1139,6 +1293,8 @@ public actor GroupCallManager {
     run.membership?.cancel()
     run.deadline?.cancel()
     run.proofDeadline?.cancel()
+    run.askDeadline?.cancel()
+    forgetAsks(of: run)
     await leaveSeat(run)
   }
 

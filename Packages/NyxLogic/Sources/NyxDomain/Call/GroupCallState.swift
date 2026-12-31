@@ -26,6 +26,8 @@ public enum GroupCallFailure: Sendable, Equatable {
   case connectionLost
   /// This is a linked device: the members send the call's keys to the root alone.
   case mainDeviceOnly
+  /// This linked device has no DID in the group yet, so it has no seat in the call.
+  case notReady
 }
 
 /// One tile of the call: a participant whose pid was proven to belong to `memberDid` by a message
@@ -79,11 +81,15 @@ public struct GroupCallState: Sendable, Equatable {
   /// The pseudonym of the participant whose screen is shown large, nil when none shares. At most
   /// one does: a new sharer replaces the old.
   public var screenSharer: String?
+  /// A member this linked device asked for a key and no seat of whom has proved, long enough to
+  /// say that their app is too old for it.
+  public var needsUpdate: GroupCallOutdated?
 
   public init(
     phase: GroupCallPhase = .idle, callId: String = "", groupId: String = "",
     participants: [GroupCallParticipant] = [], controls: GroupCallControls = GroupCallControls(),
-    failure: GroupCallFailure? = nil, screenSharer: String? = nil
+    failure: GroupCallFailure? = nil, screenSharer: String? = nil,
+    needsUpdate: GroupCallOutdated? = nil
   ) {
     self.phase = phase
     self.callId = callId
@@ -92,7 +98,24 @@ public struct GroupCallState: Sendable, Equatable {
     self.controls = controls
     self.failure = failure
     self.screenSharer = screenSharer
+    self.needsUpdate = needsUpdate
   }
+}
+
+/// Who `GroupCallState.needsUpdate` names.
+public struct GroupCallOutdated: Sendable, Equatable, CustomStringConvertible,
+  CustomReflectable
+{
+  public let memberDid: String
+  public let name: String
+
+  public init(memberDid: String, name: String) {
+    self.memberDid = memberDid
+    self.name = name
+  }
+
+  public var description: String { "GroupCallOutdated" }
+  public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
 /// How asking to start or join ended, before any media.
@@ -141,7 +164,7 @@ public protocol GroupCallsFacade: Sendable {
   /// The group's calls, live and ended, for the rows of its thread.
   func observeCalls(groupId: String) -> AsyncStream<[GroupCall]>
 
-  /// Whether this device can be in a group call: only the main one can.
+  /// Whether this device can start a group call: only the main one can. A linked one joins.
   func worksHere() async -> Bool
 
   /// The call of `groupId` that a start joins instead, nil when a start opens a new one.

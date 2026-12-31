@@ -61,6 +61,11 @@ public enum GroupCallLimits {
   /// How long a join waits, from each connection, for a member to prove themself, whoever is in
   /// the room.
   public static let proofMs: Int64 = 30_000
+  /// How long a linked device stays, from its first connection, while a member's main device it
+  /// asked for a key is in the room and nobody has proved.
+  public static let proofAskedMs: Int64 = 300_000
+  /// How long after its first ask a linked device says that the member has to update.
+  public static let outdatedAfterMs: Int64 = 30_000
   /// How long after the mediator took a member's start the end of the call leaves by itself; a
   /// later one goes behind another frame.
   public static let endAtOnceMs: Int64 = 60_000

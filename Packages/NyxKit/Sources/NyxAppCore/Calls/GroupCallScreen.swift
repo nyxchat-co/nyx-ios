@@ -293,7 +293,16 @@ public final class GroupCallScreenModel {
     case .relayRequired: .groupCallRelayRequired
     case .connectionLost: .groupCallConnectionLost
     case .mainDeviceOnly: .gcallMainDeviceOnly
+    case .notReady: .gcallNotReadyHere
     }
+  }
+
+  /// The member to say has to update, by the name the group's member list shows; nil when there
+  /// is none, and while the app is locked.
+  var outdatedName: String? {
+    guard !isLocked, let outdated = state.needsUpdate else { return nil }
+    let name = people[outdated.memberDid]?.nickname ?? outdated.name
+    return name.isEmpty ? L10n.string(.groupCallUnknownParticipant) : name
   }
 
   /// The tiles in pages of six, so a large call is paged instead of shrunk.
@@ -520,6 +529,14 @@ struct GroupCallScreen: View {
   /// on its left, the camera and its flip on its right.
   private var controls: some View {
     VStack(spacing: 0) {
+      if let name = model.outdatedName {
+        Text(L10n.string(.gcallNeedsUpdate, name))
+          .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colors.content.copy(alpha: 0.7).color)
+          .multilineTextAlignment(.center)
+          .padding(.top, NyxDimensions.spacingMedium)
+          .padding(.horizontal, NyxDimensions.spacingLarge)
+      }
       if model.state.controls.muted {
         Text(L10n.string(.gcallMicrophoneOff))
           .nyxTextStyleInLineBox(NyxTypography.bodyMedium)

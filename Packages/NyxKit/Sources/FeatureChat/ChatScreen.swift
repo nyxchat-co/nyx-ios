@@ -1004,14 +1004,13 @@ public struct ChatScreen: View {
     }
     guard case .start(let video) = request else { return ask(request) }
     Task { @MainActor in
-      guard await groupCalls.worksHere() else {
-        callBlockedText = GroupCallText.failure(.mainDeviceOnly)
-        return
-      }
       if let open = await groupCalls.openCall(groupId: viewModel.conversationId) {
         ask(.join(callId: open, from: .callButton(video: video)))
-      } else {
+      } else if await groupCalls.worksHere() {
         afterSubscriptionCheck { ask(request) }
+      } else {
+        // Only the main device starts one
+        callBlockedText = GroupCallText.failure(.mainDeviceOnly)
       }
     }
   }

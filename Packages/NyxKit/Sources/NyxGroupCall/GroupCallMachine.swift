@@ -26,6 +26,8 @@ struct GroupCallMachine: Sendable {
     case proven([String: GroupCallSeat])
     /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
+    /// The member to say has to update, nil once there is none.
+    case outdated(String?)
     case hangUp
     case setMuted(Bool)
     case setCamera(Bool)
@@ -50,6 +52,7 @@ struct GroupCallMachine: Sendable {
   private(set) var handover: GroupCallState?
   var shown: GroupCallState { handover ?? state }
   private var members: [String: Member]
+  private var outdated: String?
   private var proven: [String: GroupCallSeat] = [:]
   /// The pids whose seat has proved under a newer one.
   private var replaced: Set<String> = []
@@ -112,6 +115,11 @@ struct GroupCallMachine: Sendable {
       self.members = members
       refresh()
       return []
+    case (.joining, .outdated(let member)), (.active, .outdated(let member)),
+      (.reconnecting, .outdated(let member)):
+      outdated = member
+      refresh()
+      return []
     case (.joining, .setMuted(let muted)):
       state.controls.muted = muted
       return []
@@ -172,6 +180,9 @@ struct GroupCallMachine: Sendable {
     let sharing = shown.filter(\.screen).map(\.pid)
     sharers = sharers.filter(sharing.contains) + sharing.filter { !sharers.contains($0) }
     state.screenSharer = sharers.last
+    state.needsUpdate = outdated.map {
+      GroupCallOutdated(memberDid: $0, name: self.members[$0]?.name ?? "")
+    }
   }
 
   private func participant(_ peer: GroupCallPeerSnapshot, otherDevice: Bool)

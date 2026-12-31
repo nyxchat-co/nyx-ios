@@ -65,9 +65,11 @@ private final class RecordingMedia: GroupCallMedia, @unchecked Sendable {
 private struct PrefixChannel: GroupCallKeyChannel {
   /// What a session opened and the caller then refused, which the real channel rolls back.
   var refused = OSAllocatedUnfairLock(initialState: 0)
+  /// Whether there is a session to seal in.
+  var canSeal = true
 
   func seal(_ plaintext: Data, for seatDid: String) async -> Data? {
-    Data("\(seatDid)|".utf8) + plaintext
+    canSeal ? Data("\(seatDid)|".utf8) + plaintext : nil
   }
   func open(
     _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
@@ -113,17 +115,19 @@ private struct PrefixChannel: GroupCallKeyChannel {
   }
 
   private func harness(
-    seats: GroupCallRoster? = nil, ourSeat: String = "did:me",
+    seats: GroupCallRoster? = nil, ourSeat: String = "did:me", canSeal: Bool = true,
+    asked: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     now: @escaping @Sendable () -> Int64 = { 0 }
   ) -> Harness {
     let media = RecordingMedia()
     let published = OSAllocatedUnfairLock(initialState: [[String: GroupCallSeat]]())
-    let channel = PrefixChannel()
+    let channel = PrefixChannel(canSeal: canSeal)
     let keys = GroupCallKeys(
       media: media, channel: channel, secret: secret, callId: "call",
       ownPid: ownPid, ourSeat: ourSeat, ourRoot: "did:me",
       roster: seats ?? Self.seats(roster),
-      provenChanged: { proven in published.withLock { $0.append(proven) } }, now: now)
+      provenChanged: { proven in published.withLock { $0.append(proven) } }, asked: asked,
+      now: now)
     return Harness(
       keys: keys, media: media, pidA: GroupCallPid.make(secret: secret, groupDid: "did:a"),
       pidB: GroupCallPid.make(secret: secret, groupDid: "did:b"), published: published,
@@ -557,6 +561,34 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(h.media.log.withLock { $0.keys.isEmpty } != row.isTaken)
     // Refused where the session is stored, so it leaves nothing there either
     #expect(h.channel.refused.withLock { $0 } == (row.isTaken ? 0 : 1))
+  }
+
+  struct Asking: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var ourSeat = "did:me2"
+    var peer = "did:a"
+    var canSeal = true
+    let isTold: Bool
+  }
+
+  static let asking: [Asking] = [
+    Asking(testDescription: "a linked device asks a main device", isTold: true),
+    Asking(testDescription: "the main device", ourSeat: "did:me", isTold: false),
+    Asking(testDescription: "a linked seat of a member", peer: "did:a2", isTold: false),
+    Asking(testDescription: "no session", canSeal: false, isTold: false),
+  ]
+
+  @Test("only a need a linked device sealed for a member's main seat is told", arguments: asking)
+  func asksAreTold(row: Asking) async {
+    let asked = OSAllocatedUnfairLock(initialState: [String]())
+    let h = harness(
+      seats: Self.seats(roster, devices: ["did:a2": "did:a"]), ourSeat: row.ourSeat,
+      canSeal: row.canSeal,
+      asked: { _, member in asked.withLock { $0.append(member) } })
+
+    await h.keys.peerPresent(GroupCallPid.make(secret: secret, groupDid: row.peer))
+
+    #expect(asked.withLock { $0 } == (row.isTold ? ["did:a"] : []))
   }
 
   @Test(

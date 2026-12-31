@@ -177,15 +177,17 @@ struct GroupCallScreenTests {
     state.phase = .active
     state.callId = "c"
     state.groupId = "g"
+    state.needsUpdate = GroupCallOutdated(memberDid: "did:a", name: "Ana")
     let model = GroupCallScreenModel(
       calls: RunningFacade(state: state), groupName: { _ in "Family" }, locked: locks,
       onNeedsSubscription: {})
     let observing = Task { await model.observe() }
     await waitUntil { model.title == "Family" }
+    #expect(model.outdatedName == "Ana")
 
     lock.yield(true)
     await waitUntil { model.isLocked }
-    #expect(model.title == nil)
+    #expect(model.title == nil && model.outdatedName == nil)
     #expect(model.isVisible && model.state.phase == .active)
 
     lock.yield(false)
