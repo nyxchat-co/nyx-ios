@@ -1620,7 +1620,9 @@ struct CallMachineTests {
     rig.send(.offerReceived(peer: Self.bob, signal: Self.offer(Self.ids[1]), ageMs: 1_000))
     let fx = rig.send(.hangUp, advance: 49_000)
     #expect(rig.phase == .ended)
-    #expect(fx.filter(Self.isNotice) == [.notifyMissed(media: [.audio], peer: Self.bob)])
+    #expect(
+      fx.filter(Self.isNotice)
+        == [.notifyMissed(media: [.audio], peer: Self.bob, callID: Self.ids[1])])
   }
 
   @Test("a waiting call goes on waiting when the first peer calls anew")
@@ -1715,7 +1717,9 @@ struct CallMachineTests {
     #expect(rig.phase == .idle)
     #expect(Self.sentSignals(fx).isEmpty)
     #expect(fx.filter { Self.isFile($0, .missed) }.count == 1)
-    #expect(fx.filter(Self.isNotice) == [.notifyMissed(media: [.audio], peer: Self.alice)])
+    #expect(
+      fx.filter(Self.isNotice)
+        == [.notifyMissed(media: [.audio], peer: Self.alice, callID: Self.ids[0])])
   }
 
   private static func endFromBob(_ reason: EndReason) -> CallEvent {
@@ -1737,7 +1741,9 @@ struct CallMachineTests {
     #expect(rig.machine.state.waiting == nil)
     for later in WaitingEnd.allCases where later != first { fx += rig.send(later.event) }
 
-    #expect(fx.filter(Self.isNotice) == [.notifyMissed(media: [.audio], peer: Self.bob)])
+    #expect(
+      fx.filter(Self.isNotice)
+        == [.notifyMissed(media: [.audio], peer: Self.bob, callID: Self.ids[1])])
     let rows = fx.compactMap { effect -> CallRecord? in
       if case .file(let record) = effect, record.callID == Self.ids[1] { record } else { nil }
     }

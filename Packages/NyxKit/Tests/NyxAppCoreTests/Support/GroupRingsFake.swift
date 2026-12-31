@@ -42,8 +42,9 @@ extension GroupRings.Ports {
     monotonicMs: @escaping @Sendable () -> Int64 = { 0 },
     nowMs: @escaping @Sendable () -> Int64 = { 100_000 },
     watchPeriodMs: @escaping @Sendable () -> Int64 = { 60_000 },
-    tell: @escaping @Sendable (CallHandledBody, String, Int64) -> Void = { _, _, _ in },
-    withdraw: @escaping @Sendable (NotificationKind) -> Void = { _ in }
+    notifyMissed: (@Sendable (String) -> Void)? = nil,
+    withdrawMissed: @escaping @Sendable (String) -> Void = { _ in },
+    tell: @escaping @Sendable (CallHandledBody, String, Int64) async -> Void = { _, _, _ in }
   ) -> GroupRings.Ports {
     GroupRings.Ports(
       takeRing: takeRing, ringOutcome: ringOutcome, readRing: readRing, call: call,
@@ -53,8 +54,10 @@ extension GroupRings.Ports {
       answerSystem: answerSystem, end: end,
       waits: waits,
       waitIsOver: waitIsOver, answered: answered, failed: failed, callEnded: { _ in },
-      notify: notify, clearStray: clearStray, tell: tell, withdraw: withdraw, peek: peek,
-      holdRoute: holdRoute,
+      notify: notify, clearStray: clearStray,
+      // A test that reads the kinds posted sees a missed group call among them
+      notifyMissed: notifyMissed ?? { _ in notify(.missedGroupCall) },
+      withdrawMissed: withdrawMissed, tell: tell, peek: peek, holdRoute: holdRoute,
       releaseRoute: releaseRoute, holdSession: holdSession, monotonicMs: monotonicMs,
       nowMs: nowMs, watchPeriodMs: watchPeriodMs, busyWaitMs: 5)
   }

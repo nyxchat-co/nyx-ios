@@ -5,11 +5,28 @@ import NyxProtocol
 /// A call turned down or joined on one of the account's devices, told to the others so that they
 /// stop ringing (`CallHandledBody`).
 extension AppContainer {
-  /// What says whether such a word may leave: the level, read fresh, and the DID the call is on.
+  /// What says whether such a word may leave: the level, read fresh, and the DIDs the call is on.
   var callWordGate: CallWordGate {
     CallWordGate(
       usesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
-      isMailbox: { [unowned self] in (try? await accountLinks.carries($0)) ?? true })
+      isMailbox: { [unowned self] in await isCallOnMailbox(root: $0) })
+  }
+
+  /// Whether `did` of ours is a mailbox. A registry that cannot tell counts it as one.
+  func isOnMailbox(_ did: String) async -> Bool {
+    if (try? await session().mailboxStore.get(did: did)) != nil { return true }
+    return (try? await naviaManager.isMailboxDidIfOpen(did)) ?? true
+  }
+
+  /// Whether a call on the chat where we are `root` is on a mailbox: that DID, or the one this
+  /// device itself uses under it. A device that cannot tell its own counts as on one.
+  func isCallOnMailbox(root: String) async -> Bool {
+    let seats = DeviceGroupCallSeats(
+      directory: session().deviceDirectory, store: session().deviceStore)
+    guard let seat = await seats.ours(root: root) else { return true }
+    if await isOnMailbox(root) { return true }
+    if seat.utf8.elementsEqual(root.utf8) { return false }
+    return await isOnMailbox(seat)
   }
 
   /// Tells the other devices of a call on the chat `conversationId`, where we are `ourDid`, which

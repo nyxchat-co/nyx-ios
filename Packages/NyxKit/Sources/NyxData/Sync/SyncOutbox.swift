@@ -101,9 +101,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
-  /// The gate of the words about calls (`sendingCallWords`), and whether one may be queued from a
-  /// time it was open.
-  private let callWords = OSAllocatedUnfairLock(initialState: CallWords())
+  /// The gate of the words about calls (`sendingCallWords`).
+  private let callWordGate = OSAllocatedUnfairLock<CallWordGate?>(initialState: nil)
 
   public init(
     store: SyncStore, devices: DeviceStore, conversations: ConversationStore,
@@ -666,7 +665,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private func pass(_ scope: Scope) async {
-    await dropCallWords()
+    guard await dropCallWords() else { return }
     do {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
     } catch {
@@ -938,15 +937,9 @@ extension SyncOutbox {
   /// How long after a call began the other devices may still ring for it.
   static let callWordMaxAgeMs: Int64 = 45_000
 
-  private struct CallWords {
-    var gate: CallWordGate?
-    /// Also true at launch: one of an earlier run may wait.
-    var mayBeQueued = true
-  }
-
   /// Opens the words about calls, which none leaves without.
   public func sendingCallWords(_ gate: CallWordGate) -> SyncOutbox {
-    callWords.withLock { $0.gate = gate }
+    callWordGate.withLock { $0 = gate }
     return self
   }
 
@@ -977,26 +970,23 @@ extension SyncOutbox {
   }
 
   private func maySendCallWord(ourDid: String) async -> Bool {
-    guard let gate = callWords.withLock({ $0.gate }), !gate.usesTor(),
-      !(await gate.isMailbox(ourDid))
-    else { return false }
-    callWords.withLock { $0.mayBeQueued = true }
-    return true
+    guard let gate = callWordGate.withLock({ $0 }), !gate.usesTor() else { return false }
+    return !(await gate.isMailbox(ourDid))
   }
 
-  /// A word about a call that was queued before Tor came into use, and has not left, does not
-  /// leave on it.
-  private func dropCallWords() async {
-    let isDue = callWords.withLock { $0.mayBeQueued && $0.gate?.usesTor() == true }
-    guard isDue else { return }
+  /// While Tor is in use no word about a call leaves: one that was queued before it is dropped.
+  /// False where that could not be done, and then nothing of the queue is to be sent.
+  private func dropCallWords() async -> Bool {
+    guard callWordGate.withLock({ $0 })?.usesTor() == true else { return true }
     do {
-      for device in await ownDevices() {
+      for device in try await devices.ownDevices() {
         let words = try await store.pending(deviceId: device.id).filter(isCallWord)
         try await store.remove(ids: words.compactMap(\.id))
       }
-      callWords.withLock { $0.mayBeQueued = false }
+      return true
     } catch {
       log.warning("A word about a call was not dropped: \(errorTypeName(error))")
+      return false
     }
   }
 

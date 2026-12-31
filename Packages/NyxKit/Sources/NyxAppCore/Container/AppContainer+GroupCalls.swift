@@ -171,10 +171,15 @@ extension AppContainer {
           callEnded: { [answer = groupCallAnswer] in await answer.callEnded($0) },
           notify: { [notifier = incomingNotifier] in notifier.notifyIncoming($0) },
           clearStray: { [unowned self] in await clearReadChatNotice() },
-          tell: { [unowned self] word, groupId, ageMs in
-            Task { await tellCallHandled(word, groupId: groupId, ageMs: ageMs) }
+          notifyMissed: { [notifier = incomingNotifier] in
+            notifier.notifyMissed(.missedGroupCall, callID: $0)
           },
-          withdraw: { [notifier = incomingNotifier] in notifier.clearIncoming([$0]) },
+          withdrawMissed: { [notifier = incomingNotifier] in
+            notifier.withdrawMissed(.missedGroupCall, callID: $0)
+          },
+          tell: { [unowned self] word, groupId, ageMs in
+            await tellCallHandled(word, groupId: groupId, ageMs: ageMs)
+          },
           peek: { [unowned self] in await groupCallManager.peek($0) },
           holdRoute: { [unowned self] in await groupCallManager.holdRoute(of: $0) },
           releaseRoute: { [unowned self] in await groupCallManager.releaseRoute(of: $0) },
@@ -281,11 +286,7 @@ extension AppContainer {
           DeviceGroupCallSeats(
             directory: session().deviceDirectory, store: session().deviceStore)
         }),
-        isOnMailbox: { [unowned self] did in
-          // A registry that cannot tell counts as a mailbox
-          if (try? await session().mailboxStore.get(did: did)) != nil { return true }
-          return (try? await naviaManager.isMailboxDidIfOpen(did)) ?? true
-        },
+        isOnMailbox: { [unowned self] in await isOnMailbox($0) },
         keepPairsHeld: { [unowned self] in session().ratchetService.keepHeld() },
         releasePairs: { [unowned self] in await session().ratchetService.releaseHeld() },
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },

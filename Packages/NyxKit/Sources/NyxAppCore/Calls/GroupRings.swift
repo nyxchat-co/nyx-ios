@@ -66,11 +66,13 @@ actor GroupRings {
     let notify: @Sendable (NotificationKind) -> Void
     /// Takes back a "New message" that a wake of the start put beside its ring.
     let clearStray: @Sendable () async -> Void
+    /// Posts the missed group call notification for the call.
+    let notifyMissed: @Sendable (_ callId: String) -> Void
+    /// The missed group call notification need not stand for the call any more.
+    let withdrawMissed: @Sendable (_ callId: String) -> Void
     /// Tells the other devices of the account that the person turned down, or joined, a call of
-    /// the group, which began `ageMs` ago. It does not wait for the word to leave.
-    let tell: @Sendable (_ word: CallHandledBody, _ groupId: String, _ ageMs: Int64) -> Void
-    /// Takes the notification of a kind off the screen.
-    let withdraw: @Sendable (NotificationKind) -> Void
+    /// the group, which began `ageMs` ago. It returns once the word is on its way.
+    let tell: @Sendable (_ word: CallHandledBody, _ groupId: String, _ ageMs: Int64) async -> Void
     let peek: @Sendable (GroupCall) async -> GroupCallPeek
     let holdRoute: @Sendable (GroupCall) async -> Void
     let releaseRoute: @Sendable (GroupCall) async -> Void
@@ -143,8 +145,6 @@ actor GroupRings {
   /// The calls another device of ours turned down or joined, the newest last: nothing of them
   /// rings or is noticed here.
   private var elsewhere: [String] = []
-  /// The calls the missed-call notice was posted for, the newest last.
-  private var noticed: [String] = []
   /// The calls of the deliveries being worked on, whose starts are left to them.
   private(set) var taking: [String] = []
   private var takenWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -392,7 +392,9 @@ actor GroupRings {
     if ports.isLocked(), awaited(generic.uuid)?.answered == false { await appLocked() }
     // The app locked during the wait, which ended the ring
     guard let taken = awaited(generic.uuid) else {
-      if account == self.account, !elsewhere.contains(call.callId) { notifyMissed(call.callId) }
+      if account == self.account, !elsewhere.contains(call.callId) {
+        ports.notifyMissed(call.callId)
+      }
       return
     }
     if taken.answered {
@@ -544,9 +546,9 @@ actor GroupRings {
         settle(waited.callId)
         // An end of the system's own, for another call say, is no word of the person
         if source == .unattributed {
-          ports.tell(
+          tell(
             CallHandledBody(groupId: waited.groupId, callId: waited.callId, how: .declined),
-            waited.groupId, ports.monotonicMs() - waited.sentAt)
+            ageMs: ports.monotonicMs() - waited.sentAt, groupId: waited.groupId)
         }
       }
       await ports.waitIsOver(uuid)
@@ -616,9 +618,18 @@ actor GroupRings {
   }
 
   private func tell(_ how: CallHandledBody.How, of call: GroupCall) {
-    ports.tell(
-      CallHandledBody(groupId: call.groupId, callId: call.callId, how: how), call.groupId,
-      ports.nowMs() - call.startedAt)
+    tell(
+      CallHandledBody(groupId: call.groupId, callId: call.callId, how: how),
+      ageMs: ports.nowMs() - call.startedAt, groupId: call.groupId)
+  }
+
+  /// The session is held until the word has left, as the ring that held it is over.
+  private func tell(_ word: CallHandledBody, ageMs: Int64, groupId: String) {
+    ports.holdSession(true)
+    Task { [ports] in
+      await ports.tell(word, groupId, ageMs)
+      ports.holdSession(false)
+    }
   }
 
   /// Another device of ours turned `callId` down, or joined it: nothing of it rings or is noticed
@@ -640,10 +651,7 @@ actor GroupRings {
       await ports.end(waited.uuid, reason)
     }
     await end(ring, reason)
-    if let index = noticed.firstIndex(of: callId) {
-      noticed.remove(at: index)
-      if noticed.isEmpty { ports.withdraw(.missedGroupCall) }
-    }
+    ports.withdrawMissed(callId)
     await ports.clearStray()
   }
 
@@ -664,7 +672,6 @@ actor GroupRings {
     unrung = []
     settled = []
     elsewhere = []
-    noticed = []
     joined = nil
     unwatchDeclined()
     if let waited = stopWaiting() {
@@ -681,7 +688,7 @@ actor GroupRings {
     if awaited?.answered == false, let waited = stopWaiting() {
       claim(waited.callId)
       await ports.end(waited.uuid, .unanswered)
-      notifyMissed(waited.callId)
+      ports.notifyMissed(waited.callId)
     }
     await miss(.unanswered)
   }
@@ -782,12 +789,7 @@ actor GroupRings {
   private func missed(_ ring: Ringing?, _ reason: CallSystemEndReason) async {
     guard let ring, ring.system != nil else { return }
     await end(ring, reason)
-    notifyMissed(ring.call.callId)
-  }
-
-  private func notifyMissed(_ callId: String) {
-    Self.note(callId, in: &noticed)
-    ports.notify(.missedGroupCall)
+    ports.notifyMissed(ring.call.callId)
   }
 
   private func updateHold() {

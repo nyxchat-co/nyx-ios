@@ -26,6 +26,15 @@ struct GroupRingsHandledElsewhereTests {
     var told: [String] { all.filter { $0.hasPrefix("tell") } }
   }
 
+  /// Waits until `condition` holds, as a word is told on a task of its own.
+  private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+  }
+
   private static func call(_ id: String = callId, own: Bool = false) -> GroupCall {
     GroupCall(
       callId: id, groupId: "g1", starterDid: member,
@@ -72,7 +81,8 @@ struct GroupRingsHandledElsewhereTests {
         tell: { word, groupId, ageMs in
           record.add("tell \(word.how.rawValue) \(word.callId) \(groupId) \(ageMs)")
         },
-        withdraw: { record.add("withdraw \($0)") }))
+        notifyMissed: { record.add("missed \($0)") },
+        withdrawMissed: { record.add("withdraw \($0)") }))
     box.withLock { $0 = rings }
     return rings
   }
@@ -99,9 +109,8 @@ struct GroupRingsHandledElsewhereTests {
         await rings.dismiss(Self.callId)
       }
 
-      #expect(
-        record.told == (source == .system ? [] : ["tell declined call-1 g1 2000"]),
-        "\(String(describing: source))")
+      let expected = source == .system ? [] : ["tell declined call-1 g1 2000"]
+      #expect(await eventually { record.told == expected }, "\(String(describing: source))")
       await rings.forget()
     }
   }
@@ -115,7 +124,7 @@ struct GroupRingsHandledElsewhereTests {
 
     await rings.received(delivery)
 
-    #expect(record.told == ["tell declined call-1 g1 1000"])
+    #expect(await eventually { record.told == ["tell declined call-1 g1 1000"] })
   }
 
   @Test("a join is told once however often the call's state comes, a call we started never")
@@ -124,10 +133,13 @@ struct GroupRingsHandledElsewhereTests {
     let joined = rings(record)
     await joined.joined(Self.callId)
     await joined.joined(Self.callId)
+    #expect(await eventually { !record.told.isEmpty })
+    try? await Task.sleep(for: .milliseconds(50))
     #expect(record.told == ["tell joined call-1 g1 2000"])
 
     let ownRecord = Record()
     await rings(ownRecord, own: true).joined(Self.callId)
+    try? await Task.sleep(for: .milliseconds(50))
     #expect(ownRecord.told.isEmpty)
   }
 
@@ -143,7 +155,9 @@ struct GroupRingsHandledElsewhereTests {
 
     #expect(await rings.currentOffer == nil)
     #expect(
-      record.all == [how == .joined ? "end answeredElsewhere" : "end declinedElsewhere"])
+      record.all == [
+        how == .joined ? "end answeredElsewhere" : "end declinedElsewhere", "withdraw call-1",
+      ])
     await rings.forget()
   }
 
@@ -155,6 +169,8 @@ struct GroupRingsHandledElsewhereTests {
 
     await rings.handledElsewhere(Self.callId, .declined)
 
+    #expect(await eventually { !record.all.isEmpty })
+    try? await Task.sleep(for: .milliseconds(50))
     #expect(record.all == ["tell joined call-1 g1 2000"])
   }
 
@@ -172,7 +188,7 @@ struct GroupRingsHandledElsewhereTests {
 
     #expect(await rings.currentOffer == nil)
     try? await Task.sleep(for: .milliseconds(50))
-    #expect(record.all.isEmpty)
+    #expect(record.all == ["withdraw call-1"])
   }
 
   @Test("heard before the gcall-ring is read, its generic ring is not taken over to ring")
@@ -183,7 +199,7 @@ struct GroupRingsHandledElsewhereTests {
     await rings.handledElsewhere(Self.callId, .joined)
     await rings.received(delivery)
 
-    #expect(record.all.isEmpty)
+    #expect(record.all == ["withdraw call-1"])
   }
 
   @Test("heard during the wait for the start, the wait ends, unless the person answered here")
@@ -197,22 +213,39 @@ struct GroupRingsHandledElsewhereTests {
       await rings.received(delivery)
 
       #expect(record.all.first == (answered ? "answered" : "end declinedElsewhere"))
-      #expect(!record.all.contains { $0.hasPrefix("notify") })
+      #expect(!record.all.contains { $0.hasPrefix("missed") })
     }
   }
 
-  @Test("the missed notice goes once every call it was posted for is told of")
+  @Test("a missed call's notice names its call, and a word for it withdraws it")
   func withdrawsTheNotice() async {
     let record = Record()
     let rings = rings(record)
     await rings.started(Self.start())
     await rings.appLocked()
-    await rings.started(Self.start("call-2"))
-    await rings.appLocked()
+    #expect(record.all.contains("missed call-1"))
 
     await rings.handledElsewhere(Self.callId, .declined)
-    #expect(!record.all.contains("withdraw missedGroupCall"))
-    await rings.handledElsewhere("call-2", .joined)
-    #expect(record.all.last == "withdraw missedGroupCall")
+
+    #expect(record.all.contains("withdraw call-1"))
+  }
+
+  @Test("the session is held until a decline's word has left")
+  func holdsTheSessionForTheWord() async {
+    let holds = OSAllocatedUnfairLock(initialState: 0)
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+    let rings = GroupRings(
+      ports: .fake(
+        holdSession: { held in holds.withLock { $0 += held ? 1 : -1 } },
+        tell: { _, _, _ in for await _ in gate {} }))
+    await rings.started(Self.start())
+
+    await rings.dismiss(Self.callId)
+    // The ring's own hold is gone, or goes with the watch that is left
+    await rings.forget()
+    #expect(holds.withLock { $0 } == 1)
+
+    open.finish()
+    #expect(await eventually { holds.withLock { $0 } == 0 })
   }
 }

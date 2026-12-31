@@ -167,33 +167,41 @@ struct CallMachineHandledElsewhereTests {
     #expect(!fx.contains(where: Self.isNotice))
   }
 
-  @Test("the notice of a missed call goes once every call it was posted for is told of")
+  @Test("a missed call's notice names its call, and a decline told for it withdraws it")
   func withdrawsTheNotice() {
     var rig = Rig()
     _ = Self.offer(&rig)
     #expect(
-      rig.send(.timerFired(.ringDeadline), advance: 50_000).contains(where: Self.isNotice))
-    _ = Self.offer(&rig, Self.other, from: Self.bob)
-    #expect(
-      rig.send(.timerFired(.ringDeadline), advance: 50_000).contains(where: Self.isNotice))
+      rig.send(.timerFired(.ringDeadline), advance: 50_000).contains(
+        .notifyMissed(media: [.audio], peer: Self.alice, callID: Self.call)))
 
-    #expect(!Self.elsewhere(&rig).contains(.withdrawMissed))
-    #expect(
-      Self.elsewhere(&rig, Self.other, conversation: Self.bob.conversationID)
-        .contains(.withdrawMissed))
-    #expect(Self.elsewhere(&rig).isEmpty)
+    #expect(Self.elsewhere(&rig) == [.withdrawMissed(callID: Self.call)])
   }
 
-  @Test("a notice that also stands for a call never read is not withdrawn")
-  func unnamedNoticeStays() {
+  @Test("the candidates that came while a drained offer was held answer a call back with it")
+  func heldCandidates() {
     var rig = Rig()
-    _ = Self.offer(&rig)
-    rig.send(.timerFired(.ringDeadline), advance: 50_000)
-    rig.send(.ringWake(deadlineMs: 40_000, id: Self.ringID))
-    #expect(
-      rig.send(.timerFired(.ringDeadline), advance: 50_000).contains(where: Self.isNotice))
+    let theirs = "00000000-0000-4000-8000-000000000000"
+    _ = Self.offer(&rig, theirs, ageMs: 4_000)
+    #expect(rig.phase == .idle)
+    let candidate = CallCandidate(candidate: "candidate:held", sdpMid: "0", sdpMLineIndex: 0)
+    rig.send(
+      .signalReceived(
+        peer: Self.alice,
+        signal: CallSignal(
+          callId: theirs, seq: 2,
+          payload: .ice(ufrag: "Xy7q", candidates: [candidate], complete: false))))
+    _ = Self.elsewhere(&rig, theirs)
 
-    #expect(!Self.elsewhere(&rig).contains(.withdrawMissed))
+    var fx = rig.send(.start(peer: Self.alice, media: [.audio]), advance: 1_000)
+    let token = CallMachineTests.token(of: fx)!
+    fx = rig.send(.grantReceived(token: token, grant: CallMachineTests.grant))
+
+    let added = fx.flatMap { effect -> [CallCandidate] in
+      guard case .addRemoteCandidates(_, let candidates, _) = effect else { return [] }
+      return candidates
+    }
+    #expect(added == [candidate])
   }
 
   @Test("an erase forgets what other devices said")

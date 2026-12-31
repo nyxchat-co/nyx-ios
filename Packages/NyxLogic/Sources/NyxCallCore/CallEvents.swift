@@ -153,7 +153,7 @@ public enum CallEffect: Sendable, Equatable {
   case markSeen(callID: String, ended: Bool)
   /// A generic "Missed call" notification: it never names the caller, like a message's. `peer` is
   /// only for the mute of its chat, nil for a ring that never got its offer.
-  case notifyMissed(media: Set<CallMedia>, peer: CallPeer?)
+  case notifyMissed(media: Set<CallMedia>, peer: CallPeer?, callID: String?)
   /// The ring `id` a push woke is over, however it ended: the push state records it, so a cancel
   /// for it shows "Call ended" and the same push replayed rings nothing.
   case ringFinished(id: String)
@@ -161,9 +161,8 @@ public enum CallEffect: Sendable, Equatable {
   /// The person turned `callID` down here: their other devices are to stop ringing for it. It began
   /// to ring at `startedAtMs`, on the clock of the machine's events.
   case tellOwnDevices(callID: String, peer: CallPeer, startedAtMs: Int64)
-  /// The calls the missed-call notice was posted for were all turned down on another device: it
-  /// goes.
-  case withdrawMissed
+  /// `callID` was turned down on another device: a missed-call notice need not stand for it.
+  case withdrawMissed(callID: String)
   /// The Answer of a ring that had to wait for the PIN or its offer was taken: a group ring that
   /// still sounds beside it ends as missed.
   case missGroupRings

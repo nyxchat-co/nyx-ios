@@ -108,7 +108,12 @@ extension AppContainer {
             await tellCallHandled(
               word, conversationId: conversationId, ourDid: ourDid, ageMs: ageMs)
           },
-          clearMissed: { [notifier = incomingNotifier] in notifier.clearIncoming([.missedCall]) }),
+          postMissed: { [notifier = incomingNotifier] in
+            notifier.postMissed(.missedCall, callID: $0, post: $1)
+          },
+          clearMissed: { [notifier = incomingNotifier] in
+            notifier.withdrawMissed(.missedCall, callID: $0)
+          }),
         clock: ContinuousCallClock(),
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
         answerNeedsApp: ringOpensApp,

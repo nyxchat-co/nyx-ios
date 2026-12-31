@@ -614,4 +614,102 @@ final class SystemIncomingNotifierTests {
     #expect(center.shown.map(\.kind) == [.whistle])
     #expect(center.added.map(\.kind) == [.chat, .whistle])
   }
+
+  // MARK: - Missed calls, taken back by call
+
+  private static let missedID = SystemIncomingNotifier.identifier(for: .missedCall)
+
+  private var isMissedShown: Bool {
+    center.onScreen.contains { $0.identifier == Self.missedID }
+  }
+
+  private func missed(_ callIDs: String?...) async {
+    for callID in callIDs { notifier.notifyMissed(.missedCall, callID: callID) }
+    await notifier.idle()
+  }
+
+  private func withdraw(_ callIDs: String...) async {
+    for callID in callIDs { notifier.withdrawMissed(.missedCall, callID: callID) }
+    await notifier.idle()
+  }
+
+  @Test("a missed call's notification goes once every call it stands for is withdrawn")
+  func withdrawnByCall() async {
+    await missed("a", "b")
+
+    await withdraw("a", "other")
+    #expect(isMissedShown)
+    await withdraw("b")
+    #expect(!isMissedShown)
+  }
+
+  /// How a notification comes to stand for a call that nothing can name.
+  enum Unnamed: CaseIterable {
+    case noCallID, pushWake, shownBeforeThisRun
+  }
+
+  @Test(
+    "a notification that stands for a call nothing names stays",
+    arguments: Unnamed.allCases)
+  func staysForAnUnnamedCall(_ from: Unnamed) async throws {
+    switch from {
+    case .noCallID: await missed(nil)
+    case .pushWake:
+      notifier.notifyWake([.missedCall])
+      await notifier.idle()
+    case .shownBeforeThisRun:
+      try await center.add(
+        LocalNotification(
+          identifier: Self.missedID, kind: .missedCall, body: "Missed call",
+          threadIdentifier: "t", alerts: true))
+    }
+
+    await missed("a")
+    await withdraw("a")
+
+    #expect(isMissedShown)
+  }
+
+  @Test("one swiped away or cleared stands for nothing any more", arguments: [true, false])
+  func forgottenOnceGone(swiped: Bool) async {
+    await missed(nil, "a")
+    if swiped {
+      center.dismissAll()
+    } else {
+      notifier.clearIncoming([.missedCall])
+    }
+
+    await missed("b")
+    await withdraw("b")
+
+    #expect(!isMissedShown)
+  }
+
+  @Test("withdrawing leaves the extension's wake alert on screen")
+  func leavesTheWakeAlert() async {
+    center.deliverWakeAlert(
+      .kinds([.missedCall], unrecorded: []), identifier: "wake-alert")
+
+    await missed("a")
+    await withdraw("a")
+
+    #expect(center.onScreen.map(\.identifier) == ["wake-alert"])
+  }
+
+  @Test("a notification the caller posts is withdrawn behind it, in the order of the calls")
+  func postedByTheCaller() async {
+    let center = center
+    notifier.postMissed(.missedCall, callID: "a") {
+      await Task.yield()
+      try? await center.add(
+        LocalNotification(
+          identifier: Self.missedID, kind: .missedCall, body: "Missed call",
+          threadIdentifier: "t", alerts: true))
+    }
+    notifier.withdrawMissed(.missedCall, callID: "a")
+    await notifier.idle()
+
+    #expect(center.added.map(\.identifier) == [Self.missedID])
+    #expect(!isMissedShown)
+  }
 }

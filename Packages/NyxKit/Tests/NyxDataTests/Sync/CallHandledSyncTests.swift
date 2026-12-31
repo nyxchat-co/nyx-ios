@@ -178,6 +178,43 @@ struct CallHandledSyncTests {
     #expect(try await store.pending(deviceId: "d2").isEmpty)
   }
 
+  @Test("every pass under Tor drops the word, one queued since the pass before included")
+  func droppedAtEveryPass() async throws {
+    try await link("d2")
+    usesTor.withLock { $0 = true }
+    await outbox.flush()
+
+    usesTor.withLock { $0 = false }
+    wire.answer(.held)
+    await tell()
+    usesTor.withLock { $0 = true }
+    wire.reset()
+    wire.answer(.acked)
+    await outbox.flush()
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.pending(deviceId: "d2").isEmpty)
+  }
+
+  @Test("a pass that cannot drop the word sends nothing")
+  func nothingGoesPastAFailedDrop() async throws {
+    try await link("d2")
+    wire.answer(.held)
+    await tell()
+    await outbox.read(conversationId: Self.chat, until: 5)
+    try await db.database.write {
+      try $0.execute(
+        sql: "CREATE TRIGGER keep BEFORE DELETE ON sync_outbox BEGIN SELECT RAISE(ABORT, 'x'); END")
+    }
+
+    usesTor.withLock { $0 = true }
+    wire.reset()
+    wire.answer(.acked)
+    await outbox.flush()
+
+    #expect(wire.sent.isEmpty)
+  }
+
   @Test("the main device passes a linked device's word to its other linked devices alone")
   func passedOn() async throws {
     try await link("d2")

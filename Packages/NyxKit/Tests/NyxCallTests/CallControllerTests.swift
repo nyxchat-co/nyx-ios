@@ -93,8 +93,13 @@ private struct FakeSignaling: CallSignaling {
   var grantGate: AsyncStream<Void>?
   /// Whether an `ice` batch waits, as one with no connection does, until its task is cancelled.
   var iceWaits = false
+  /// When set, an `answer` is answered with what the test sends here, once it does.
+  var answers: AsyncStream<CallRelayResult>?
   func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
     await recorder.relayed(signal)
+    if let answers, signal.kind == .answer {
+      for await result in answers { return result }
+    }
     if iceWaits, signal.kind == .ice {
       try? await Task.sleep(for: .seconds(3_600))
       return .failed(.unavailable, mayBeQueued: true)
@@ -218,13 +223,15 @@ private struct FakeEnvironment: CallEnvironment {
   func missGroupRings() async { await recorder.groupRingMissed() }
   func dialAndDrain() async {}
   func redial() async {}
-  func notifyMissed(media: Set<CallMedia>) async { await recorder.missedPosted() }
+  func notifyMissed(media: Set<CallMedia>, callID: String?) async {
+    await recorder.missedPosted()
+  }
   func showSilentIncoming(_ shown: Bool) async { await recorder.notice(shown) }
   func showConfirmNeeded(_ shown: Bool) async { await recorder.confirmNotice(shown) }
   func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async {
     await recorder.toldOfDecline("\(callID) \(conversationID) \(ourDid) \(ageMs)")
   }
-  func withdrawMissed() async { await recorder.withdrew() }
+  func withdrawMissed(callID: String) async { await recorder.withdrew() }
   func wallClockMs() -> Int64 { 1_000_000 }
 }
 
@@ -342,10 +349,12 @@ private func makeController(
   clock: (any CallClock)? = nil, holds: LinkHolds? = nil, leavesTor: Bool = false,
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
-  isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil
+  isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
+  answers: AsyncStream<CallRelayResult>? = nil
 ) -> CallController {
   CallController(
-    signaling: FakeSignaling(recorder: recorder, grantGate: grantGate, iceWaits: iceWaits),
+    signaling: FakeSignaling(
+      recorder: recorder, grantGate: grantGate, iceWaits: iceWaits, answers: answers),
     engines: FakeEngines(recorder: recorder),
     system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
     store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
@@ -2141,5 +2150,30 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await recorder.ended.map(\.1) == [.declinedElsewhere] })
     #expect(await recorder.missed == 0)
     #expect(await recorder.turnedDown.isEmpty)
+  }
+
+  @Test(
+    "candidates reach the relay only once it has taken the answer", arguments: [true, false])
+  func candidatesBehindTheAnswer(isTaken: Bool) async {
+    let recorder = Recorder()
+    let (answers, answer) = AsyncStream.makeStream(of: CallRelayResult.self)
+    let controller = makeController(recorder, foreground: Foreground(true), answers: answers)
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    await controller.handle(.accept(media: [.audio]))
+    #expect(await eventually { await recorder.relayed.contains { $0.kind == .answer } })
+    await controller.handle(.localCandidates(ufrag: "a", candidates: [], complete: true))
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(await !recorder.relayed.contains { $0.kind == .ice })
+
+    answer.yield(isTaken ? .acked : .failed(.unavailable, mayBeQueued: true))
+
+    if isTaken {
+      #expect(await eventually { await recorder.relayed.contains { $0.kind == .ice } })
+    } else {
+      #expect(await eventually { await controller.state.phase == .ended })
+      try? await Task.sleep(for: .milliseconds(50))
+      #expect(await !recorder.relayed.contains { $0.kind == .ice })
+    }
   }
 }
