@@ -308,6 +308,21 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Forgets the uploads of our items in the chat of `did` that are not through: their grant and
+  /// target are of the account the chat ran on, so each is begun again on the one it runs on now.
+  private static func forgetUnfinishedUploads(of did: String, _ db: Database) throws {
+    try db.execute(
+      sql: """
+        UPDATE attachments SET blob_id = NULL, upload_url = NULL, transferred_bytes = 0, \
+        transfer_state = CASE WHEN transfer_state = 'UPLOADING' THEN 'ENCRYPTED' \
+        ELSE transfer_state END \
+        WHERE uploaded_at IS NULL AND upload_url IS NOT NULL \
+        AND conversation_id = (SELECT conversation FROM mailboxes WHERE did = :did) \
+        AND message_id IN (SELECT id FROM messages WHERE wire_id = id)
+        """,
+      arguments: ["did": did])
+  }
+
   /// Marks the uploaded items of the chat of `did` as no account's to delete any more
   /// (`AttachmentStore.deletableBlob`): the account it goes to did not upload them, and naming one
   /// would tie it to the one that did. They expire. `before` leaves out the items made since.
@@ -340,7 +355,11 @@ public struct MailboxStore: Sendable {
           "pending": MailboxState.pending.rawValue,
         ])
       let changed = db.changesCount
-      if changed > 0 { try Self.leaveBlobsToExpire(of: did, db) }
+      if changed > 0 {
+        // First: a forgotten item has no blob, so the mark below passes it over
+        try Self.forgetUnfinishedUploads(of: did, db)
+        try Self.leaveBlobsToExpire(of: did, db)
+      }
       return changed
     }
   }
@@ -557,7 +576,11 @@ public struct MailboxStore: Sendable {
           """,
         arguments: ["close": closeOldAt, "confirmed": confirmedAt, "did": did])
       let changed = db.changesCount
-      if changed > 0 { try Self.leaveBlobsToExpire(of: did, db) }
+      if changed > 0 {
+        // First: a forgotten item has no blob, so the mark below passes it over
+        try Self.forgetUnfinishedUploads(of: did, db)
+        try Self.leaveBlobsToExpire(of: did, db)
+      }
       return changed
     }
   }
