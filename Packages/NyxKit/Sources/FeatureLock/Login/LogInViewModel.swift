@@ -100,13 +100,15 @@ public struct LogInUiState: Sendable, Hashable, CustomStringConvertible,
 /// - Biometric unlock (`BiometricVault`): with biometrics on and a biometric block in the vault,
 ///   the system prompt opens by itself once per visit to this screen (not during a lockout). The
 ///   fingerprint button and the PIN pad's biometric key open it again. A prompt never comes over
-///   digits being typed or checked, nor once this pad has opened the session. One the system
-///   refuses for now is asked for once more, quietly, a moment after the app is active; typing, a
-///   tap, a lockout, another prompt, the app being left and the pad going drop that, and a pad
-///   that was left has it again. A refused tap says so on the PIN pad. Biometrics on with no block
-///   yet, which a change of the enrolled biometrics leaves, get one enrolment after the PIN
-///   login (`BiometricVault.enrol()`). A block the system invalidated turns biometrics off,
-///   removes the block and says so on the PIN pad; one that cannot be enrolled turns them off.
+///   digits being typed or checked, nor once this pad has opened the session. One nobody tapped
+///   for comes only for the pad in front (`LoginPads`), with no PIN under way on either pad, no
+///   modal up and no session open or parked. One the system refuses for now is asked for once
+///   more, quietly, a moment after the app is active; typing, a tap, a lockout, another prompt,
+///   the app being left and the pad going drop that, and a pad that was left has it again. A
+///   refused tap says so on the PIN pad. Biometrics on with no block yet, which a change of the
+///   enrolled biometrics leaves, get one enrolment after the PIN login
+///   (`BiometricVault.enrol()`). A block the system invalidated turns biometrics off, removes the
+///   block and says so on the PIN pad; one that cannot be enrolled turns them off.
 /// - Either login is one step with the start of the session
 ///   (`AuthenticationStateManager.unlockAndStartSession`), so the close of a lock cannot zero the
 ///   keys between the unlock and the session, and `loginSuccess` turns true only once the session
@@ -141,6 +143,10 @@ public final class LogInViewModel: BaseViewModel {
   private let clock: any Clock<Duration>
   private let usesFaceID: @Sendable () -> Bool
   private let untilAppIsActive: @MainActor () async -> Void
+  private let isAppActive: @MainActor () -> Bool
+  let pads: LoginPads
+  /// The call's pad, which lies over the login's.
+  let isOverCall: Bool
   let onUnlocked: @MainActor () -> Void
 
   @ObservationIgnored private var isObservingPinAttempts = false
@@ -171,6 +177,8 @@ public final class LogInViewModel: BaseViewModel {
   @ObservationIgnored private var promptPad: Int?
   /// The prompt that is up, which goes with its pad.
   @ObservationIgnored private var prompt: Task<BiometricUnlockPreparation, Never>?
+  /// Nobody tapped for that prompt, so another pad that comes in front takes it down.
+  @ObservationIgnored private var isPromptByItself = false
   /// A second prompt beside the one of the pad on screen would take both down.
   private var isPromptUnderWay: Bool { promptPad == padsGone }
   /// The pad whose biometric grant is being used: what is typed on it meanwhile is not checked.
@@ -180,6 +188,15 @@ public final class LogInViewModel: BaseViewModel {
   /// Digits are typed or being checked, or the session is open.
   private var isPinUnderWay: Bool {
     state.pinLength > 0 || isValidating || loggedInPad == padsGone
+  }
+  /// Open, or parked and about to be resumed.
+  private var isSessionHeld: Bool {
+    authStateManager.isParked || (authStateManager.isAuthenticated && !authStateManager.isLocked)
+  }
+  /// Whether a prompt that nobody tapped for may come.
+  private var mayRaiseByItself: Bool {
+    pads.isInFront(self) && !pads.isPinUnderWay && !isSessionHeld && !state.isLockedOut
+      && !(state.showWrongPinModal || state.chatsUnreadable || state.chatsDamaged)
   }
 
   /// The biometric key was tapped while a prompt the screen raised by itself was on its way, so
@@ -208,10 +225,15 @@ public final class LogInViewModel: BaseViewModel {
     authStateManager: AuthenticationStateManager,
     recoverInterruptedRestore: RecoverInterruptedRestoreUseCase,
     repairSetupFlag: any NoParamsUseCase<Void>,
+    pads: LoginPads,
+    isOverCall: Bool,
     globalErrorHandler: (any ErrorHandler)? = nil,
     clock: any Clock<Duration> = ContinuousClock(),
     usesFaceID: @escaping @Sendable () -> Bool = LogInViewModel.deviceUsesFaceID,
     untilAppIsActive: @escaping @MainActor () async -> Void = LogInViewModel.untilActive,
+    isAppActive: @escaping @MainActor () -> Bool = {
+      UIApplication.shared.applicationState == .active
+    },
     onUnlocked: @escaping @MainActor () -> Void = {}
   ) {
     self.getLockScreenProfileUseCase = getLockScreenProfileUseCase
@@ -226,6 +248,9 @@ public final class LogInViewModel: BaseViewModel {
     self.clock = clock
     self.usesFaceID = usesFaceID
     self.untilAppIsActive = untilAppIsActive
+    self.isAppActive = isAppActive
+    self.pads = pads
+    self.isOverCall = isOverCall
     self.onUnlocked = onUnlocked
     super.init(logCategory: .lock, globalErrorHandler: globalErrorHandler)
   }
@@ -380,6 +405,7 @@ public final class LogInViewModel: BaseViewModel {
   /// spinner and nothing else: the return to the foreground resumes the session and puts the
   /// screens back, or gives the ticket up, and only then does the screen load.
   public func loadUserData() {
+    pads.show(self)
     let pad = padsGone
     launchWithErrorHandling { [self] in
       if try await waitWhileParked() { return }
@@ -427,8 +453,9 @@ public final class LogInViewModel: BaseViewModel {
     // Read from the attempts themselves: the observed lockout may not have arrived yet, and a
     // biometric unlock ends a lockout. Attempts that cannot be read count as locked out.
     let lockedOut = (try? await firstPinAttemptInfo().isLockedOut) ?? true
-    // No prompt for a pad that has gone, and none beside another; the offer is not spent then
-    if lockedOut || isPromptUnderWay || pad != padsGone { return }
+    // No prompt for a pad that has gone, none beside another and none that may not come by itself;
+    // the offer is not spent then
+    if lockedOut || isPromptUnderWay || pad != padsGone || !mayRaiseByItself { return }
     promptPad = pad
     await authenticateWithBiometrics(pad: pad, byItself: true)
   }
@@ -459,8 +486,10 @@ public final class LogInViewModel: BaseViewModel {
         isTapWaiting = false
       }
     }
-    // The pad can go, and a PIN can get under way, before its prompt is up
+    // The pad can go, a PIN get under way and another pad come in front before its prompt is up
     if pad != padsGone || isPinUnderWay { return }
+    if byItself && !isTapWaiting && !mayRaiseByItself { return }
+    isPromptByItself = byItself
     // A prompt that is shown is the visit's offer, whoever asked for it
     biometricPromptOffered = true
     isRefusedForNow = false
@@ -524,15 +553,19 @@ public final class LogInViewModel: BaseViewModel {
     if isSecondTrySpent { return }
     isSecondTrySpent = true
     secondTry = launchWithErrorHandling { [self] in
-      await untilAppIsActive()
-      try Task.checkCancellation()
-      try await clock.sleep(for: FeatureConstants.biometricSecondTryDelay)
-      let lockedOut = (try? await firstPinAttemptInfo().isLockedOut) ?? true
-      // The pad of a call can lie over the login screen, and only one of them has a prompt
-      let isPrompting = await biometricVault.isPrompting()
-      try Task.checkCancellation()
-      if lockedOut || state.isLockedOut || isPrompting || isPromptUnderWay || isPinUnderWay
-        || state.offeredBiometry == nil || pad != padsGone
+      var lockedOut: Bool
+      var isPrompting: Bool
+      repeat {
+        await untilAppIsActive()
+        try Task.checkCancellation()
+        try await clock.sleep(for: FeatureConstants.biometricSecondTryDelay)
+        lockedOut = (try? await firstPinAttemptInfo().isLockedOut) ?? true
+        isPrompting = await biometricVault.isPrompting()
+        try Task.checkCancellation()
+        // An app that is away as the wait ends is waited for again, and the try is not spent
+      } while !isAppActive()
+      if lockedOut || isPrompting || isPromptUnderWay || isPinUnderWay
+        || state.offeredBiometry == nil || pad != padsGone || !mayRaiseByItself
       {
         return
       }
@@ -561,9 +594,25 @@ public final class LogInViewModel: BaseViewModel {
     }
   }
 
-  /// The app went to the background: a waiting second prompt is dropped, and a pad whose prompt
-  /// was refused for now has one again once the app is back.
+  /// The app is on screen again, and so is this pad.
+  public func onAppReturned() {
+    pads.show(self)
+  }
+
+  /// A prompt that nobody tapped for comes down.
+  func takeDownOwnPrompt() {
+    if isPromptByItself && !isTapWaiting { prompt?.cancel() }
+  }
+
+  /// Digits are typed on this pad while it is up, or a PIN or a biometric unlock of it runs.
+  func holdsAPin(isShown: Bool) -> Bool {
+    isValidating || unlockingPad != nil || (isShown && state.pinLength > 0)
+  }
+
+  /// The app went to the background: every pad leaves the front, a waiting second prompt is
+  /// dropped, and a pad whose prompt was refused for now has one again once the app is back.
   public func onAppLeft() {
+    pads.hideAll()
     dropSecondTry()
     isSecondTrySpent = false
     if isRefusedForNow { tryAgainLater(pad: padsGone) }
@@ -820,6 +869,7 @@ public final class LogInViewModel: BaseViewModel {
   /// message go, its biometric prompt comes down, and a check still running opens nothing.
   /// Android's `forgetTypedPin()`.
   public func forgetTypedPin() {
+    pads.hide(self)
     padsGone += 1
     prompt?.cancel()
     prompt = nil

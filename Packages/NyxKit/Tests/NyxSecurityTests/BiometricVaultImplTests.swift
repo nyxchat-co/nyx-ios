@@ -510,7 +510,7 @@ struct BiometricVaultImplTests {
 }
 
 /// A prompt that answers what the test says, and records what it was asked.
-private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
+final class StubPrompt: BiometricPrompting, @unchecked Sendable {
   struct Call: Equatable, Sendable {
     let reason: String
     let cancelTitle: String
@@ -523,10 +523,13 @@ private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
   private var staysUp = false
   private var upNow = 0
   private var upAtMost = 0
+  private var takenDownCount = 0
 
   var calls: [Call] { lock.withLock { recorded } }
   var up: Int { lock.withLock { upNow } }
   var mostUp: Int { lock.withLock { upAtMost } }
+  /// The prompts that were taken down while up.
+  var takenDown: Int { lock.withLock { takenDownCount } }
 
   /// Every prompt from now on stays up until its task is cancelled, as the system's does until
   /// the person answers.
@@ -546,7 +549,11 @@ private final class StubPrompt: BiometricPrompting, @unchecked Sendable {
     defer { lock.withLock { upNow -= 1 } }
     if stays {
       // The test's own end of a prompt that nobody takes down
-      try? await Task.sleep(for: .seconds(20))
+      do {
+        try await Task.sleep(for: .seconds(20))
+      } catch {
+        lock.withLock { takenDownCount += 1 }
+      }
     }
     return lock.withLock { next }
   }

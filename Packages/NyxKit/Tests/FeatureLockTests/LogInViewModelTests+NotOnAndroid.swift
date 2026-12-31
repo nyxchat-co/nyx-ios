@@ -541,6 +541,7 @@ extension LogInViewModelTests {
   func makeViewModel(
     usesFaceID: Bool = false,
     untilAppIsActive: @escaping @MainActor () async -> Void = {},
+    isAppActive: @escaping @MainActor () -> Bool = { true },
     onUnlocked: @escaping @MainActor () -> Void = {}
   ) -> LogInViewModel {
     let viewModel = LogInViewModel(
@@ -553,10 +554,13 @@ extension LogInViewModelTests {
       authStateManager: session.manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: recovery),
       repairSetupFlag: repairSetupFlag,
+      pads: pads,
+      isOverCall: false,
       globalErrorHandler: errorHandler,
       clock: clock,
       usesFaceID: { usesFaceID },
       untilAppIsActive: untilAppIsActive,
+      isAppActive: isAppActive,
       onUnlocked: onUnlocked
     )
     viewModel.start()

@@ -60,7 +60,10 @@ public struct LoginView: View {
     }
     // The call screen can show this on a locked phone, where the attempts cannot be read yet
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { viewModel.start() }
+      if phase == .active {
+        viewModel.onAppReturned()
+        viewModel.start()
+      }
       // Not `.inactive`, which the system's own biometric prompt brings
       if phase == .background { viewModel.onAppLeft() }
     }

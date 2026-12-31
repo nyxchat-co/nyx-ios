@@ -48,8 +48,8 @@ struct LoginScreenTests {
       >(.success),
       biometricVault: vault, authStateManager: session.manager,
       recoverInterruptedRestore: RecoverInterruptedRestoreUseCase(recovery: FakeRestoreRecovery()),
-      repairSetupFlag: StubNoParamsUseCase<Void>(()), globalErrorHandler: nil, clock: clock,
-      untilAppIsActive: {})
+      repairSetupFlag: StubNoParamsUseCase<Void>(()), pads: LoginPads(), isOverCall: false,
+      globalErrorHandler: nil, clock: clock, untilAppIsActive: {}, isAppActive: { true })
   }
 
   @Test("a PIN still being checked as the screen goes opens nothing")
@@ -301,8 +301,11 @@ struct LoginScreenTests {
     await settle()
     #expect(vault.calls.count == prompts)
 
+    // Back again: the pad lost the front as the app was left, and takes it on the way back
     try view.inspect().find(LoginContent.self).callOnChange(
       oldValue: ScenePhase.inactive, newValue: ScenePhase.background)
+    try view.inspect().find(LoginContent.self).callOnChange(
+      oldValue: ScenePhase.background, newValue: ScenePhase.active)
     await settle()
     #expect(vault.calls.count > prompts)
   }

@@ -51,6 +51,7 @@ final class LogInViewModelTests {
   let recovery = FakeRestoreRecovery()
   let errorHandler = RecordingErrorHandler()
   let clock = TestClock()
+  let pads = LoginPads()
 
   /// Opens once the lock's close has closed Navia.
   let naviaClosing = TestGate()

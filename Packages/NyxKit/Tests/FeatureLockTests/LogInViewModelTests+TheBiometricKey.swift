@@ -242,6 +242,7 @@ extension LogInViewModelTests {
     clock.advance(by: FeatureConstants.biometricSecondTryDelay)
     await letQueuedWorkRun()
     #expect(prepareCount == 1)
+    viewModel.onAppReturned()
     back.open()
     await advanceUntilIdle(viewModel)
 
@@ -264,10 +265,77 @@ extension LogInViewModelTests {
     await letQueuedWorkRun()
     #expect(prepareCount == 2)
     #expect(clock.sleeperCount == 0)
+    viewModel.onAppReturned()
     back.open()
     await advanceUntilIdle(viewModel)
 
     #expect(prepareCount == 3)
+  }
+
+  @Test("a try that finds the app away as its delay ends waits for it, and is not spent")
+  func awayAtTheEndOfTheDelay() async {
+    refuse(mayPass: true)
+    let back = TestGate()
+    let isActive = StateValue(true)
+    let viewModel = makeViewModel(
+      untilAppIsActive: { if !isActive.value { try? await back.wait() } },
+      isAppActive: { isActive.value })
+    await loadUpToTheWait(viewModel)
+
+    isActive.value = false
+    clock.advance(by: FeatureConstants.biometricSecondTryDelay)
+    await letQueuedWorkRun()
+    #expect(prepareCount == 1)
+    isActive.value = true
+    back.open()
+    await advanceUntilIdle(viewModel)
+
+    #expect(prepareCount == 2)
+  }
+
+  // MARK: - Over a modal, or a session that is open
+
+  @Test(
+    "no prompt nobody tapped for comes over a modal",
+    arguments: [Modal.wrongPin, .chatsUnreadable, .chatsDamaged])
+  func noPromptOverAModal(modal: Modal) async {
+    refuse(mayPass: true)
+    switch modal {
+    case .wrongPin:
+      validatePinUseCase.stub(.invalidPin)
+      securityRepository.stubPinAttemptInfo {
+        TestStreams.of(PinAttemptInfo(remainingAttempts: 1))
+      }
+    case .chatsUnreadable: validatePinUseCase.stub(throwing: ChatsUnreadableError())
+    case .chatsDamaged: validatePinUseCase.stub(throwing: ChatsDamagedError())
+    }
+    let viewModel = makeViewModel()
+    await load(viewModel)
+    #expect(prepareCount == 2)
+    viewModel.onPinChange(Self.pin)
+    await advanceUntilIdle(viewModel)
+    #expect(
+      viewModel.state.showWrongPinModal || viewModel.state.chatsUnreadable
+        || viewModel.state.chatsDamaged)
+
+    // A refusal is owed its try again as the app comes back, and a reload has an offer to make
+    viewModel.onAppLeft()
+    viewModel.onAppReturned()
+    await advanceUntilIdle(viewModel)
+    viewModel.onScreenAppeared()
+    await advanceUntilIdle(viewModel)
+
+    #expect(prepareCount == 2)
+  }
+
+  @Test("no prompt nobody tapped for comes while the session is open")
+  func noPromptOverAnOpenSession() async throws {
+    try await session.signIn()
+    let viewModel = makeViewModel()
+
+    await load(viewModel)
+
+    #expect(prepareCount == 0)
   }
 
   // MARK: - A PIN under way
@@ -389,6 +457,10 @@ extension LogInViewModelTests {
   }
 
   // MARK: - Support
+
+  enum Modal: Sendable {
+    case wrongPin, chatsUnreadable, chatsDamaged
+  }
 
   enum Interruption: Sendable {
     case aDigit, aDigitErased, thePadGone, theAppLeft, aLockout, anotherPrompt
