@@ -230,6 +230,13 @@ public final class SecurePreferences: Sendable {
   /// and `value is String`. A key starts with the prefix when its UTF-8 begins with the prefix's,
   /// as Kotlin compares code units, where Swift's `hasPrefix` takes canonically equivalent text
   /// for the same. A value that is a number or a flag is left out.
+  /// Stores every value in one write of the item: all of them or none.
+  public func saveStrings(_ strings: [String: String]) throws {
+    try file.edit { values in
+      for (key, value) in strings { values[key] = .string(value) }
+    }
+  }
+
   public func getStringsWithPrefix(_ prefix: String) throws -> [String: String] {
     let prefixBytes = Array(prefix.utf8)
     var found: [String: String] = [:]

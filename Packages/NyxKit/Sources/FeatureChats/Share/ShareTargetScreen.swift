@@ -4,7 +4,7 @@ import NyxL10n
 import SwiftUI
 
 /// "Share to": the conversations a share can go into, nyx-android's `ShareTargetScreen`. The
-/// arrow of the search bar is the screen's back, which drops the share.
+/// arrow of the search bar is the screen's back: it leaves a selection first, then drops the share.
 ///
 /// The screen keeps the first view model it is given and starts it as it first appears. Its events
 /// go to `onEvent`, the composition root's navigation.
@@ -23,11 +23,15 @@ public struct ShareTargetScreen: View {
       state: viewModel.state,
       onQueryChange: viewModel.onQueryChanged,
       onTargetClick: viewModel.onTargetClicked,
-      onCancel: viewModel.onCancel
+      onCancel: viewModel.onCancel,
+      onTargetSelect: viewModel.onTargetSelected,
+      onTextChange: viewModel.onTextChanged,
+      onSend: viewModel.onSend
     )
     .conversationSelectionDialogs(viewModel.selection)
     .onAppear { viewModel.onAppear() }
     .onChange(of: noteTitle, initial: true) { viewModel.onNoteTitleChanged(noteTitle) }
+    .task { await viewModel.followShare() }
     .task {
       for await event in viewModel.events {
         onEvent(event)
@@ -43,6 +47,9 @@ struct ShareTargetContent: View {
   let onQueryChange: (String) -> Void
   let onTargetClick: (String) -> Void
   let onCancel: () -> Void
+  var onTargetSelect: (String) -> Void = { _ in }
+  var onTextChange: (String) -> Void = { _ in }
+  var onSend: () -> Void = {}
 
   /// What the screen shows under its title: the branches of Android's `when`, in its order.
   enum Path: Hashable {
@@ -145,16 +152,49 @@ struct ShareTargetContent: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .bottomActionBar(isVisible: state.isSelecting) { sendToSelected }
     .background(theme.colors.background.color.ignoresSafeArea())
   }
 
+  /// The text that goes with the share and the button for the chats picked: it sends to several,
+  /// and opens a lone one.
+  @ViewBuilder
+  private var sendToSelected: some View {
+    let count = state.selectedIds.count
+    GlassTextField(
+      placeholder: L10n.string(.forwardCommentHint),
+      text: Binding(get: { state.text }, set: { onTextChange($0) }),
+      error: state.error.map { L10n.string($0) },
+      axis: .vertical, lineLimit: Self.textMaxLines, blocksKeyboards: true)
+    GlassButton(
+      count == 1
+        ? L10n.string(.contactExistsOpenChat) : L10n.plural(.forwardSendTo, count: count),
+      size: .large, fillsWidth: true, enabled: !state.isSending, fitsOneLine: true,
+      action: onSend)
+  }
+
+  private static let textMaxLines = 3
+
+  /// A row that takes no tap, dimmed as a member who cannot be picked.
+  private static let unavailableAlpha = 0.5
+
+  /// A chat of the picker. A long press picks it, and so does VoiceOver's "Select". A whistle
+  /// thread takes a share only alone: it is never picked, and while others are it takes no tap.
   private func row(_ conversation: Conversation) -> some View {
-    ChatItem(
+    let picks = conversation.type != .whistle
+    let selected = state.isSelected(conversation)
+    let unavailable = state.isSelecting && !picks
+    let selectable = !selected && state.selectedIds.count < ForwardRules.maxTargets
+    return ChatItem(
       ChatItemModel(conversation: conversation),
       searchQuery: state.query,
+      isSelected: selected,
       onTap: { onTargetClick(conversation.id) },
-      onLongPress: nil
+      onLongPress: picks ? { onTargetSelect(conversation.id) } : nil,
+      longPressActionLabel: selectable ? .shareTargetSelect : nil
     )
+    .opacity(unavailable ? Self.unavailableAlpha : 1)
+    .disabled(unavailable)
   }
 }
 

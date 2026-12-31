@@ -93,6 +93,14 @@ final class BackupPrefsTests {
     }
   }
 
+  @Test("the level left through the offer of Standard stays on the phone")
+  func returnLevelIsNotCarried() {
+    var prefs = BackupPrefs()
+    prefs.strings["privacy_level_return"] = "tor:1700000000000"
+
+    #expect(BackupPrefKeys.filter(prefs) == BackupPrefs())
+  }
+
   @Test("the store reads the carried settings and nothing else, with Android's defaults")
   func reads() async throws {
     let read = try #require(try fixture("prefs").optJSONObject("read"))
