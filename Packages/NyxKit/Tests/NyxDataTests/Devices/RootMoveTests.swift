@@ -167,16 +167,10 @@ struct RootMoveTests {
     "a list that names our device DID under another root is that root's move: the device follows")
   func listsMoveTheRoot() async throws {
     try await givenOurDirectChat()
-    let join = JoinAccountUseCase(
-      env: StillEnvironment(), transport: StillTransport(), store: db.deviceStore,
-      archive: StillArchive(),
-      minter: DeviceMinter(
-        roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-        transport: StillTransport(), store: db.deviceStore, outbox: outbox,
-        directory: db.devices, anonymity: FixedAnonymity(isOn: false)),
-      signer: signer, ratchet: { fatalError("no spare to start") }, progress: JoinProgress(),
-      rootMover: linkedMove())
-
+    let join = JoinRig(
+      db: db, outbox: outbox, transport: StillTransport(), env: StillEnvironment(),
+      archive: StillArchive(), signer: signer, rootMover: linkedMove()
+    ).join
     await join.onLists(
       OwnLists(
         lists: [OwnList(root: Self.new, blob: signer.blob(root: Self.new, devices: [Self.phone]))],
@@ -208,7 +202,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false))
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true })
 
     #expect(try await minter.pending() == 2)
     #expect(try await minter.mintAll(limit: 1) == 1)
@@ -218,12 +212,42 @@ struct RootMoveTests {
     #expect(try await db.deviceStore.thisDevices().count == 1)
   }
 
+  @Test(
+    "at Maximum a pass makes one mailbox, whether the level was there or came during it",
+    arguments: [true, false])
+  func maximumEndsThePass(fromTheStart: Bool) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "Phone", platform: "ios", main: true, linkOurDid: "l-ours",
+        linkPeerDid: "l-peer"))
+    for (id, root) in [("c1", "did:peer:2.EzRoot1"), ("c2", "did:peer:2.EzRoot2")] {
+      try await db.insert(
+        conversationRecord(
+          id: id,
+          participants: [
+            participant(root, "Me", isCurrentUser: true),
+            participant("did:peer:2.Ez\(id)", "Ana", isCurrentUser: false),
+          ]))
+    }
+    let anonymity = FlippableAnonymity(isOn: fromTheStart)
+    let transport = StillTransport(onMint: { anonymity.isOn = true })
+    let minter = DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      anonymity: anonymity, levelChosen: { true })
+
+    #expect(try await minter.mintAll() == 1)
+
+    #expect(transport.conversations.count == 1)
+    #expect(try await minter.pending() == 1)
+  }
+
   @Test("the main device has no DID of its own to make")
   func mainDeviceMintsNothing() async throws {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false))
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true })
 
     #expect(try await minter.pending() == 0)
   }
@@ -258,6 +282,11 @@ private final class CountingSigner: ListSigner {
 
 private final class StillTransport: DeviceLinkTransport {
   private let made = OSAllocatedUnfairLock(initialState: [String]())
+  private let onMint: @Sendable () -> Void
+
+  init(onMint: @escaping @Sendable () -> Void = {}) {
+    self.onMint = onMint
+  }
 
   var conversations: [String] { made.withLock { $0 } }
 
@@ -265,7 +294,8 @@ private final class StillTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? {
-    made.withLock {
+    onMint()
+    return made.withLock {
       $0.append(conversation)
       return "did:mb:device-\($0.count)"
     }
@@ -291,7 +321,9 @@ private struct StillArchive: LinkArchive {
   func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
-  func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+  func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<
     BackupSummary
   > { .failed(.io(cause: nil)) }
 }

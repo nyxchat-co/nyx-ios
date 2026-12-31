@@ -46,6 +46,16 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
     }
   }
 
+  public func applyParked() async throws {
+    try await transaction { [self] in
+      let now = clock.currentTimeMillis
+      for stored in try await messageStore.getMessagesWithPendingOps() {
+        try await MessageControlOps.applyParked(
+          messageStore: messageStore, stored: stored, now: now)
+      }
+    }
+  }
+
   public func applyPeerName(
     conversationId: String, peerDid: String, name: ProfileName, receivedAt: Int64
   ) async throws -> Bool {

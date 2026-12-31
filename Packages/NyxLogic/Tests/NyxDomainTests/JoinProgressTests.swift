@@ -8,7 +8,11 @@ import Testing
 struct JoinProgressTests {
   private let clock = TestClock()
 
-  private func progress() -> JoinProgress { JoinProgress(sleeper: clock) }
+  private let workHold = BackupWorkHold()
+
+  private func progress(startsOver: Bool = false) -> JoinProgress {
+    JoinProgress(workHold: workHold, startsOver: startsOver, sleeper: clock)
+  }
 
   @Test("a join whose main device went quiet fails")
   func quietMainDevice() async {
@@ -59,5 +63,38 @@ struct JoinProgressTests {
 
     progress.set(.showingCode)
     #expect(progress.step == .showingCode)
+  }
+
+  @Test("the session is held from the pair until the join ends, and while one is undone")
+  func holdsTheSession() {
+    let progress = progress()
+    progress.set(.showingCode)
+    #expect(!workHold.isActive)
+
+    for step in [JoinStep.paired, .receiving, .importing, .minting] {
+      progress.set(step)
+      #expect(workHold.isActive)
+    }
+    progress.set(.done)
+    #expect(!workHold.isActive)
+
+    progress.set(.startingOver)
+    #expect(workHold.isActive)
+    progress.set(.idle)
+    #expect(!workHold.isActive)
+  }
+
+  @Test("a join left by the process before takes only a new start, and settles as done")
+  func startsOver() {
+    let progress = progress(startsOver: true)
+    #expect(progress.step == .startingOver)
+
+    progress.set(.paired)
+    progress.fail()
+    #expect(progress.step == .startingOver)
+
+    progress.settle()
+    #expect(progress.step == .done)
+    #expect(!workHold.isActive)
   }
 }

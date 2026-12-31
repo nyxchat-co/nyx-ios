@@ -46,7 +46,8 @@ extension AppShell {
     screen(entry) {
       WelcomeRestoreViewModel(
         getStartDestinationUseCase: GetStartDestinationUseCase(
-          userRepository: app.userRepository, pinProtector: app.keyVault),
+          userRepository: app.userRepository, pinProtector: app.keyVault,
+          joinMarker: app.joinMarker),
         flow: app.restoreFlowStore, erasedNotice: app.erasedNoticeStore,
         globalErrorHandler: app.errorHandler)
     }
@@ -69,7 +70,8 @@ extension AppShell {
     screen(entry) {
       WelcomeViewModel(
         getStartDestinationUseCase: GetStartDestinationUseCase(
-          userRepository: app.userRepository, pinProtector: app.keyVault),
+          userRepository: app.userRepository, pinProtector: app.keyVault,
+          joinMarker: app.joinMarker),
         getAvailableLanguagesUseCase: GetAvailableLanguagesUseCase(
           languageRepository: app.languageRepository),
         setLanguageUseCase: SetLanguageUseCase(languageRepository: app.languageRepository),
@@ -150,6 +152,7 @@ extension AppShell {
       authStateManager: app.authenticationStateManager,
       recoverInterruptedRestore: app.recoverInterruptedRestore,
       repairSetupFlag: RepairSetupFlagUseCase(userRepository: app.userRepository),
+      isJoinPending: { [app] in await app.isJoinPending() },
       pads: app.loginPads, isOverCall: isOverCall,
       globalErrorHandler: app.errorHandler,
       onUnlocked: onUnlocked)
@@ -273,6 +276,7 @@ extension AppShell {
           directory: session.mailboxRepository),
         observeMoveProgress: ObserveMailboxMigrationUseCase(directory: session.mailboxRepository),
         observePrivacyLevel: ObservePrivacyLevelUseCase(repository: app.mediatorRouteRepository),
+        owedHistory: app.owedHistory,
         globalErrorHandler: app.errorHandler)
     }
   }
@@ -559,6 +563,13 @@ extension AppShell {
 // MARK: - Backup, transfer and restore
 
 extension AppShell {
+  /// Whether the mark of a join that has not ended is there, asked after an unlock: the login took
+  /// a mark that is over off already.
+  var isJoinMarked: Bool {
+    let stage = try? container.joinMarker.stage()
+    return stage != nil
+  }
+
   /// The screen the user comes back to after an unlock: the lock clears the screens, but a device
   /// transfer or a backup write goes on without them, or ended with an outcome nobody has seen.
   var workToResume: NavigationEvent? {
@@ -616,7 +627,9 @@ extension AppShell {
       return LinkJoinViewModel(
         join: session.joinAccount, progress: session.joinProgress,
         qrRenderer: container.qrCodeRenderer, setupCompletion: container.authenticationStateManager,
-        flow: container.restoreFlowStore, prepare: container.openSessionDatabase,
+        flow: container.restoreFlowStore, history: container.owedHistory,
+        prepare: container.openSessionDatabase,
+        sessionOpen: container.authenticationStateManager.isAuthenticated,
         globalErrorHandler: container.errorHandler)
     }
   }
@@ -624,7 +637,7 @@ extension AppShell {
   func linkedDevicesViewModel(_ entry: BackStackEntry) -> LinkedDevicesViewModel? {
     sessionScreen(entry) { session in
       LinkedDevicesViewModel(
-        service: session.linkedDevices, pinStepUp: pinStepUp, history: session.fetchHistory,
+        service: session.linkedDevices, pinStepUp: pinStepUp,
         globalErrorHandler: container.errorHandler)
     }
   }

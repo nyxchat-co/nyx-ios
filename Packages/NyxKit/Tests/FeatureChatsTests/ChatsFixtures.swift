@@ -181,6 +181,8 @@ struct ChatsFixture {
   >(answer: { TestStreams.of(Set<String>()) })
   let clock = TestClock()
   let errorHandler = RecordingErrorHandler()
+  /// The history owed to a linked device, none unless a test sets one.
+  var owedHistory: (any HistoryWatching)?
 
   var deleteConversation:
     StubUseCase<DeleteConversationUseCase.Params, DeleteConversationUseCase.Result>
@@ -216,6 +218,7 @@ struct ChatsFixture {
       getConversationForContactUseCase: getConversationForContact,
       getLeftGroupMemberNamesUseCase: getLeftGroupMemberNames,
       getGroupsWeWereRemovedFromUseCase: getGroupsWeWereRemovedFrom,
+      owedHistory: owedHistory,
       clock: clock,
       globalErrorHandler: errorHandler
     )

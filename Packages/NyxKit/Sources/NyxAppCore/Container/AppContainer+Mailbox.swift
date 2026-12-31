@@ -62,7 +62,7 @@ extension AppContainer {
         },
         closeOrphans: { [unowned self] in await session().closeOrphanMailboxes() },
         renewMarks: { [unowned self] did in await session().pay.engine.renewMailbox(did) },
-        retryUnlinks: { [unowned self] did in await session().owedUnlinks.run(onLink: did) },
+        retryUnlinks: { [unowned self] did in await session().linkPairUpkeep.run(onLink: did) },
         replayOutbox: { [unowned self] did in
           // A link that came up is something of this mailbox: nothing here writes another
           await MailboxReach.$current.withValue(MailboxReach(mailbox: did)) {

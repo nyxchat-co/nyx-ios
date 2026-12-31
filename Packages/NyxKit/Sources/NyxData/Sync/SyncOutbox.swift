@@ -445,7 +445,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// for it alone. An item the device may not take, and one already queued for it, is left out.
   /// `send` says when they go. True when every item is queued or was before.
   @discardableResult
-  public func queueFor(deviceId: String, items: [SyncItem], send: Send = .now) async -> Bool {
+  public func queueFor(
+    deviceId: String, items: [SyncItem], send: Send = .now,
+    onQueued: @Sendable () -> Void = {}
+  ) async -> Bool {
     let own = await ownDevices()
     guard let device = own.first(where: { $0.id == deviceId }) else { return false }
     let main = !own.contains { $0.main }
@@ -464,6 +467,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
       return false
     }
+    onQueued()
     switch send {
     case .now: await flush(.linking)
     case .unasked: await flush(.unaskedLinking)
@@ -520,10 +524,26 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// How many items of linking are still owed to `deviceId`. A chat's item is no part of it: at
   /// Maximum it waits for a mailbox of its chat that the device may not have made yet, and a link
   /// does not wait on that.
-  public func owedCount(deviceId: String) async -> Int {
-    let owed = (try? await store.pending(deviceId: deviceId, conversationId: nil)) ?? []
+  public func owedCount(deviceId: String) async -> Int? {
+    guard let owed = try? await store.pending(deviceId: deviceId, conversationId: nil) else {
+      return nil
+    }
     // A report of this device's keys waits for its own time, and a sign-out does not wait for it
     return owed.filter { $0.kind != SyncKind.deviceKeys.rawValue }.count
+  }
+
+  /// The erase of the phone: what is kept in memory of the account's chats and devices.
+  public func forgetAll() {
+    let soon = state.withLock { state in
+      defer {
+        state.requested = []
+        state.recorded = []
+        state.soon = nil
+        state.gone = [:]
+      }
+      return state.soon
+    }
+    soon?.cancel()
   }
 
   /// Drops what is owed to `deviceId`: a device that is going has no use for it, and it would only
@@ -846,8 +866,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         group =
           (try? await store.pending(deviceId: device.id, conversationId: conversation)) ?? []
       }
+      group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report }
+      // The report was picked by its own time: a clock set back would otherwise hold it for good
       if case .mailbox(_, let authenticatedAt, _) = allowed {
-        group = group.filter { $0.queuedAt <= authenticatedAt }
+        group = group.filter { $0.id == report || $0.queuedAt <= authenticatedAt }
       }
       group = group.filter { $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report }
       if group.isEmpty { continue }

@@ -1,5 +1,12 @@
 import NyxProtocol
 
+/// How long what a removed message leaves behind is kept.
+public enum MessageRetention {
+  /// How long a tombstone gates a resend. The mediator holds a frame for its devices for less than
+  /// this.
+  public static let tombstoneMs: Int64 = 35 * 24 * 60 * 60 * 1_000
+}
+
 /// What the receiver did with a control frame.
 public enum ControlOutcome: String, Sendable, Hashable {
   /// The frame changed a row.
@@ -94,6 +101,10 @@ public protocol MessageControlRepository: Sendable {
   func applyEdit(
     conversationId: String, authorDid: String, body: MessageEditBody, payload: String
   ) async throws -> ControlOutcome
+
+  /// Applies what is parked for messages that are stored by now: a history that was filed brings
+  /// messages that never arrived one by one.
+  func applyParked() async throws
 
   /// Removes the parked ops older than their retention, the tombstones past their `purge_at` and
   /// the group frames kept for senders no roster named, past their age.

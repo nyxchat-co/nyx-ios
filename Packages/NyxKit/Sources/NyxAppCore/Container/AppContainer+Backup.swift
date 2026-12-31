@@ -63,6 +63,71 @@ extension AppContainer {
     }
   }
 
+  /// The mark of a join as a linked device that has not ended, readable before the PIN.
+  public var joinMarker: PreferenceJoinMarker {
+    PreferenceJoinMarker(preferences: securePreferences)
+  }
+
+  public var historyArrival: PreferenceHistoryArrival {
+    PreferenceHistoryArrival(preferences: securePreferences)
+  }
+
+  /// Brings the history of the account to a linked device, in every open session until it is here.
+  public var owedHistory: OwedHistory {
+    single {
+      OwedHistory(
+        fetcher: SessionHistoryFetcher { [unowned self] in session().fetchHistory },
+        route: mediatorRouteStore,
+        isOwed: { [unowned self] in try await session().owesHistory() },
+        observeOpen: { [unowned self] in observeHistoryOpen() },
+        waitUntilOpen: { [authentication = authenticationStateManager] in
+          try await authentication.waitUntilSessionOpen()
+        },
+        observeNetwork: { NetworkPathChanges.stream() })
+    }
+  }
+
+  /// Whether a session is open, unlocked and in no join, then each change.
+  private func observeHistoryOpen() -> AsyncStream<Bool> {
+    let (stream, continuation) = AsyncStream.makeStream(of: Bool.self)
+    let unlocked = authenticationStateManager.observeIsUnlocked()
+    let task = Task { [self] in
+      var following: Task<Void, Never>?
+      for await open in unlocked {
+        following?.cancel()
+        await following?.value
+        following = nil
+        guard open else {
+          continuation.yield(false)
+          continue
+        }
+        // The session's own objects are asked for only once a session is open
+        let progress = session().joinProgress
+        if progress.step == .startingOver { await session().joinAccount.settleUnread() }
+        let steps = progress.observe()
+        following = Task {
+          for await step in steps {
+            continuation.yield(!step.underway)
+          }
+        }
+      }
+      following?.cancel()
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
+  }
+
+  /// Whether a join as a linked device is still to be finished or undone, asked once the key gate
+  /// is open. A mark whose join turns out to be complete goes here, so the chats open after it.
+  func isJoinPending() async -> Bool {
+    do {
+      guard try joinMarker.stage() != nil else { return false }
+    } catch {
+      return true
+    }
+    return await session().joinAccount.isPending()
+  }
+
   /// The archive over the app's stores, before the database opens for it.
   var backupArchiveImpl: BackupArchiveImpl {
     single {
@@ -207,6 +272,7 @@ extension AppContainer {
     // The rings first: the one that waits for its start is shown by the answers
     if singles.isBuilt("groupRings") { await groupRings.forget() }
     if singles.isBuilt("groupCallAnswer") { await groupCallAnswer.forget() }
+    if singles.isBuilt("owedHistory") { await owedHistory.stopForErase() }
     if singles.isBuilt("sendTransferRun") { await sendTransferRun.stopForErase() }
     if singles.isBuilt("backupWriteRun") { await backupWriteRun.stopForErase() }
   }
@@ -254,7 +320,7 @@ extension AppContainer {
         await torController.wipe()
         await noteReminderScheduler.cancelAll()
         await closeSessionStores()
-        if isSessionOpened { await session().rootRequests.forgetAll() }
+        if isSessionOpened { await session().forgetErasedAccount() }
       },
       directories: { [unowned self] in wipedDirectories },
       leftovers: { [unowned self] in wipedLeftovers },

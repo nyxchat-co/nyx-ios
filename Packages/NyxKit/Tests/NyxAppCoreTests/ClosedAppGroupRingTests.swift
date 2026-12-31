@@ -10,6 +10,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxPush
 import NyxPushCore
+import NyxSecurity
 import NyxTestSupport
 import Testing
 import os
@@ -39,6 +40,10 @@ struct ClosedAppGroupRingTests {
     try await anEarlierProcess()
     let harness = try ContainerHarness()
     let container = harness.container
+    // The Keychain of an unsigned test host refuses every item, and a join mark that cannot be read
+    // holds the connection, so the preferences are over a store of memory
+    let keychain = MemoryKeychain()
+    _ = container.singles.value("securePreferences") { SecurePreferences(keychain: keychain) }
     mediator.serve(container)
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(

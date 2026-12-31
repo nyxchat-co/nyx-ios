@@ -436,24 +436,28 @@ final class StorageRepositoryImplTests: Sendable {
     #expect(try await db.conversations.getConversationById("b")?.unreadCount == 4)
   }
 
-  @Test("clearing a chat leaves a tombstone for a received message only")
-  func clearingTombstonesReceivedMessages() async throws {
+  @Test("clearing a chat leaves a tombstone for each message but none for a line about the chat")
+  func clearingTombstonesMessagesNotLines() async throws {
     try await conversation("a", "A")
     try await db.messages.insertMessage(
       MessageRecord(
         id: "local-1", wireId: "wire-1", conversationId: "a", senderId: "did:peer:2.Ez6LSpeer",
         content: "", timestamp: old, status: MessageStatus.delivered.rawValue, type: "FILE"))
     try await message("own-1", "a")
+    try await db.messages.insertMessage(
+      MessageRecord(
+        id: "line-1", wireId: "line-1", conversationId: "a", senderId: "did:peer:2.Ez6LSpeer",
+        content: "", timestamp: old, status: MessageStatus.delivered.rawValue,
+        type: MessageType.system.rawValue))
 
     _ = try await repository.clearChat(conversationId: "a")
 
     let now = 1_000 * Self.day
-    #expect(
-      try await db.messages.isTombstoned(
-        senderDid: "did:peer:2.Ez6LSpeer", wireId: "wire-1", now: now))
-    #expect(
-      try await !db.messages.isTombstoned(
-        senderDid: "did:peer:2.Ez6LSpeer", wireId: "own-1", now: now))
+    for (wireId, held) in [("wire-1", true), ("own-1", true), ("line-1", false)] {
+      #expect(
+        try await db.messages.isTombstoned(
+          senderDid: "did:peer:2.Ez6LSpeer", wireId: wireId, now: now) == held, "\(wireId)")
+    }
   }
 
   @Test("clearing a chat leaves a message still sending")

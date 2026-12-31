@@ -14,6 +14,7 @@ public final class TransferSessionsImpl: TransferSessions {
   private let onFinished: @Sendable () -> Void
   private let addressSource: @Sendable () async -> [TransferAddress]
   private let access: any LocalNetworkAccess
+  private let networks = LocalAddresses.networks()
 
   public init(
     onStart: @escaping @Sendable (_ sending: Bool) -> Void = { _ in },
@@ -33,6 +34,11 @@ public final class TransferSessionsImpl: TransferSessions {
 
   public func newReceiver(skipSas: Bool) -> any TransferReceiver {
     onStart(false)
-    return TransferClient(onFinished: onFinished, skipSas: skipSas)
+    return TransferClient(
+      onFinished: onFinished, skipSas: skipSas, networks: skipSas ? networks : nil)
+  }
+
+  public func hasLocalNetwork() async -> Bool {
+    await !networks().isEmpty
   }
 }

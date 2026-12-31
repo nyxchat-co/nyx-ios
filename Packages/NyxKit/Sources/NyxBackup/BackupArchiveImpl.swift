@@ -184,16 +184,16 @@ extension BackupArchiveImpl {
     }
   }
 
-  public func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async
-    -> BackupResult<BackupSummary>
-  {
+  public func restoreHistory(
+    input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+  ) async -> BackupResult<BackupSummary> {
     let cancel = CancelFlag()
     do {
       let summary = try await withTaskCancellationHandler {
         try await importer.restoreHistory(
           input: input,
           source: .session(BackupKeySource.SessionKey(key.withUnsafeBytes { Array($0) })),
-          cancel: cancel, progress: { _ in })
+          cancel: cancel, onTaken: onTaken, progress: { _ in })
       } onCancel: {
         cancel.cancel()
         input.cancel()

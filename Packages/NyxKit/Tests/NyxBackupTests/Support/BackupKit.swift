@@ -66,12 +66,16 @@ final class BackupKit: @unchecked Sendable {
       deviceEpoch: epoch, appVersionCode: appVersionCode, now: { [clock] in clock.withLock { $0 } })
   }
 
-  func importer(fileStore: (any BackupFileStore)? = nil) -> BackupImporter {
+  func importer(
+    fileStore: (any BackupFileStore)? = nil,
+    freeBytes: @escaping @Sendable (URL) -> Int64 = { _ in Int64.max }
+  ) -> BackupImporter {
     BackupImporter(
       database: backupDatabase, navia: navia, crypto: crypto, fileStore: fileStore ?? files,
       prefs: prefs,
       userRepository: users, onboarding: onboarding, deviceEpoch: epoch, marker: marker,
-      history: history, stagingRoot: stagingRoot, now: { [clock] in clock.withLock { $0 } })
+      history: history, stagingRoot: stagingRoot, now: { [clock] in clock.withLock { $0 } },
+      freeBytes: freeBytes)
   }
 
   func close() {

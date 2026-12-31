@@ -65,12 +65,13 @@ final class LoopbackRig: Sendable {
     onFinished: @escaping @Sendable () -> Void = {},
     target: @escaping @Sendable (TransferEndpoint) -> TransferEndpoint = { $0 },
     pairingKeys: PairingCrypto.KeyPair? = nil,
-    skipSas: Bool = false
+    skipSas: Bool = false,
+    networks: (@Sendable () async -> [LocalNetwork])? = nil
   ) -> TransferClient {
     TransferClient(
       clock: clock, wallClock: wallClock, policy: policy, connectTimeout: connectTimeout,
       idle: idle, firstByte: firstByte, onFinished: onFinished, target: target,
-      pairingKeys: pairingKeys, skipSas: skipSas)
+      pairingKeys: pairingKeys, skipSas: skipSas, networks: networks)
   }
 
   /// The first endpoint of `qr`.

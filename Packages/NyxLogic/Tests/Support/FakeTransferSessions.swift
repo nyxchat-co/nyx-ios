@@ -353,11 +353,21 @@ public final class FakeTransferSessions: TransferSessions {
     var madeSenders: [FakeTransferSender] = []
     var madeReceivers: [FakeTransferReceiver] = []
     var skipSasCalls: [Bool] = []
+    var onNetwork = true
   }
 
   private let fields = OSAllocatedUnfairLock(initialState: Fields())
 
   public init() {}
+
+  /// What `hasLocalNetwork()` answers from here on.
+  public func setOnNetwork(_ onNetwork: Bool) {
+    fields.withLock { $0.onNetwork = onNetwork }
+  }
+
+  public func hasLocalNetwork() async -> Bool {
+    fields.withLock { $0.onNetwork }
+  }
 
   /// Queues `sender` for the next `newSender()`.
   public func enqueue(_ sender: FakeTransferSender) {

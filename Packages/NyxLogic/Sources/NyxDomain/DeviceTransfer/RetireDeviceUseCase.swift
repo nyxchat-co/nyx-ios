@@ -79,7 +79,7 @@ public struct RetireDeviceUseCase: Sendable {
       log.warning("Socket not disconnected: \(errorTypeName(error))")
     }
     try await wipe.wipe()
-    if notice { erasedNotice.mark() }
+    if notice { erasedNotice.mark(.moved) }
     routing.routeToWelcome()
   }
 }

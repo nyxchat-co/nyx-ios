@@ -1,12 +1,13 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxFoundation
-import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
 
 @testable import NyxData
+@testable import NyxPersistence
 
 /// The main device's end of a link: Cancel, and the three ways a link fails when nothing moves.
 @Suite(.timeLimit(.minutes(1)))
@@ -17,6 +18,7 @@ struct LinkWatchdogTests {
   private let wire = ScriptedControlWire()
   private let transport = FakeDeviceLinkTransport()
   private let clock = TestClock()
+  private let pending = MemoryPendingLink()
   private let outbox: SyncOutbox
   private let linker: LinkDeviceUseCase
 
@@ -30,7 +32,9 @@ struct LinkWatchdogTests {
     func createHistory(output: any ArchiveByteSink, key: SecretBytes) async -> BackupResult<
       BackupSummary
     > { .failed(.io(cause: nil)) }
-    func restoreHistory(input: any ArchiveByteSource, key: SecretBytes) async -> BackupResult<
+    func restoreHistory(
+      input: any ArchiveByteSource, key: SecretBytes, onTaken: @Sendable () -> Void
+    ) async -> BackupResult<
       BackupSummary
     > { .failed(.io(cause: nil)) }
   }
@@ -47,7 +51,8 @@ struct LinkWatchdogTests {
       directory: DeviceDirectory(store: storage.deviceStore),
       snapshots: SnapshotSender(archive: BigArchive(), outbox: outbox), outbox: outbox,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport), sleeper: clock)
+      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
+      pending: pending, isolated: LinkPairSyncRoutes(), sleeper: clock)
   }
 
   /// At Maximum a chat's item leaves only on a mailbox of that chat, which a new device has not made
@@ -87,7 +92,7 @@ struct LinkWatchdogTests {
     _ = await clock.waitForSleepers(1, timeout: .milliseconds(500))
   }
 
-  private func owed() async -> Int { await outbox.owedCount(deviceId: Self.nonce) }
+  private func owed() async -> Int { await outbox.owedCount(deviceId: Self.nonce) ?? -1 }
 
   @Test("Cancel drops the pair, retires its DID and stops the snapshot")
   func cancelCleansUp() async throws {
@@ -223,7 +228,7 @@ struct LinkWatchdogTests {
       snapshots: SnapshotSender(archive: BigArchive(), outbox: maximum), outbox: maximum,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       unlink: unlinkUseCase(storage: storage, outbox: maximum, transport: transport),
-      sleeper: clock)
+      pending: MemoryPendingLink(), isolated: LinkPairSyncRoutes(), sleeper: clock)
     _ = await use.link(code)
     await use.accepted(
       peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Desk", platform: "ios"))
@@ -238,21 +243,116 @@ struct LinkWatchdogTests {
     #expect(try await sync.pending(deviceId: Self.nonce).count == 1)
   }
 
-  @Test("an undone link of a device that answered takes it out of the lists and owes it the unlink")
+  @Test("Cancel on a link whose device answered owes it the unlink")
   func undoOwesTheUnlink() async throws {
     try await givenAChat()
     await linkAndAccept()
+
+    await linker.cancel()
+
+    #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) == nil)
+    #expect(try await storage.deviceStore.owedUnlinks().map(\.id) == [Self.nonce])
+    #expect(transport.retired.isEmpty)
+  }
+
+  @Test("an erase forgets the link under way: nothing of it is cancelled after")
+  func eraseForgetsTheLink() async throws {
+    await linkAndAccept()
+
+    await linker.forget()
+    await linker.cancel()
+
+    #expect(linker.stage.value == .idle)
+    #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) != nil, "the wipe takes it")
+    #expect(try await storage.deviceStore.owedUnlinks().isEmpty)
+  }
+
+  @Test("a queue that cannot be read is not taken as sent")
+  func unreadableQueueIsNotSent() async throws {
+    await linkAndAccept()
+    #expect(linker.stage.value == .sending)
+
+    try await storage.database.write { try $0.execute(sql: "DROP TABLE sync_outbox") }
+    await pass(15)
+
+    #expect(linker.stage.value == .sending)
+  }
+
+  /// The process after the one `linker` ran in: it has the database and the mark, and no link.
+  private func nextProcess() -> LinkDeviceUseCase {
+    LinkDeviceUseCase(
+      env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
+      directory: DeviceDirectory(store: storage.deviceStore),
+      snapshots: SnapshotSender(archive: BigArchive(), outbox: outbox), outbox: outbox,
+      roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
+      unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
+      pending: pending, isolated: LinkPairSyncRoutes(), sleeper: TestClock())
+  }
+
+  private func listTheNewDevice() async throws {
     try await storage.deviceStore.putThisDevice(
       DeviceRecord(
         rootDid: "did:peer:2.EzRoot", deviceDid: "did:mb:joiner", ik: Data(repeating: 4, count: 32),
         ownerDeviceId: Self.nonce))
+  }
+
+  /// Where the process of a link ended.
+  enum Died: CaseIterable {
+    case beforeTheAccept, snapshotQueued, deviceListed
+  }
+
+  @Test("the next process ends the link the one before began", arguments: Died.allCases)
+  func takesUpALink(_ died: Died) async throws {
+    try await givenAChat()
+    if died == .beforeTheAccept {
+      _ = await linker.link(code)
+    } else {
+      await linkAndAccept()
+    }
+    if died == .deviceListed { try await listTheNewDevice() }
+    let next = nextProcess()
+
+    await next.resume()
+
+    let devices = try await storage.deviceStore.ownDevices().map(\.id)
+    switch died {
+    case .beforeTheAccept:
+      // Its snapshot can never leave whole
+      #expect(devices.isEmpty)
+      #expect(try pending.get() == nil)
+    case .snapshotQueued:
+      #expect(devices == [Self.nonce])
+      #expect(next.stage.value == .sending)
+      #expect(try pending.get()?.sent == true)
+    case .deviceListed:
+      #expect(devices == [Self.nonce])
+      #expect(next.stage.value == .idle)
+      #expect(try pending.get() == nil)
+    }
+  }
+
+  @Test("a device that is on a list is linked: Cancel does not remove it")
+  func cancelKeepsAListedDevice() async throws {
+    try await givenAChat()
+    await linkAndAccept()
+    try await listTheNewDevice()
 
     await linker.cancel()
 
-    #expect(try await storage.deviceStore.devices(ownedBy: Self.nonce).isEmpty)
-    #expect(try await storage.deviceStore.ownDevice(id: Self.nonce) == nil)
-    #expect(try await storage.deviceStore.owedUnlinks().map(\.id) == [Self.nonce])
-    #expect(transport.retired.isEmpty)
+    #expect(try await storage.deviceStore.ownDevices().map(\.id) == [Self.nonce])
+    #expect(try await storage.deviceStore.devices(ownedBy: Self.nonce).count == 1)
+    #expect(linker.stage.value == .idle)
+    #expect(try pending.get() == nil)
+  }
+
+  @Test("a device that says it left ends the link it was made by")
+  func leftEndsTheLink() async throws {
+    await linkAndAccept()
+
+    await linker.left(deviceId: Self.nonce)
+
+    #expect(linker.stage.value == .failed)
+    #expect(try pending.get() == nil)
   }
 
   @Test("a pending pair that no running link owns is dropped, and a named one stays")

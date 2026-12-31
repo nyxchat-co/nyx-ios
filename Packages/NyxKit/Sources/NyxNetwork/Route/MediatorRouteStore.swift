@@ -385,3 +385,5 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
     }
   }
 }
+
+extension MediatorRouteStore: HistoryRoute {}

@@ -37,7 +37,7 @@ struct NewChatTests {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: anonymity)
+      anonymity: anonymity, levelChosen: { true })
   }
 
   private func linkTo(main: Bool) async throws {

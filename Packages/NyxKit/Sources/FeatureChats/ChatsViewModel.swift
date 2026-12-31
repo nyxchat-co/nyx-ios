@@ -61,6 +61,7 @@ public final class ChatsViewModel: BaseViewModel {
   private let observeMailboxChats: ObserveMailboxConversationsUseCase?
   private let observeMoveProgress: ObserveMailboxMigrationUseCase?
   private let observePrivacyLevel: ObservePrivacyLevelUseCase?
+  private let owedHistory: (any HistoryWatching)?
   @ObservationIgnored private var atMaximum = false
   @ObservationIgnored private var moveProgress: MailboxMigrationProgress?
   private let getGroupsWeWereRemovedFromUseCase:
@@ -134,12 +135,14 @@ public final class ChatsViewModel: BaseViewModel {
     observeMailboxChats: ObserveMailboxConversationsUseCase? = nil,
     observeMoveProgress: ObserveMailboxMigrationUseCase? = nil,
     observePrivacyLevel: ObservePrivacyLevelUseCase? = nil,
+    owedHistory: (any HistoryWatching)? = nil,
     clock: any Clock<Duration> = ContinuousClock(),
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.observeMailboxChats = observeMailboxChats
     self.observeMoveProgress = observeMoveProgress
     self.observePrivacyLevel = observePrivacyLevel
+    self.owedHistory = owedHistory
     self.getUserProfileUseCase = getUserProfileUseCase
     self.getConversationsUseCase = getConversationsUseCase
     self.filterConversationsUseCase = filterConversationsUseCase
@@ -187,6 +190,7 @@ public final class ChatsViewModel: BaseViewModel {
     loadGroupsWeWereRemovedFrom()
     loadMailboxChats()
     loadMoveProgress()
+    loadHistoryState()
   }
 
   private func loadUserProfile() {
@@ -301,6 +305,22 @@ public final class ChatsViewModel: BaseViewModel {
         state.mailboxChatIds = ids
       }
     }
+  }
+
+  /// Follows where the messages of a linked device are, for the strip above the list.
+  private func loadHistoryState() {
+    guard let owedHistory else { return }
+    followStream { [self] in
+      for await history in owedHistory.observeHistoryState() {
+        try Task.checkCancellation()
+        state.history = history
+      }
+    }
+  }
+
+  /// A tap on the strip: the messages are tried for now.
+  public func onHistoryClicked() {
+    owedHistory?.tryNow()
   }
 
   /// Follows the move of the chats between the main account and mailboxes, for the strip above the

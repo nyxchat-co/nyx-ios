@@ -30,8 +30,8 @@ struct SupersededViewModelTests {
   }
 
   private struct Notice: ErasedNoticeStore {
-    func mark() {}
-    func consume() -> Bool { false }
+    func mark(_ notice: ErasedNotice) {}
+    func consume() -> ErasedNotice? { nil }
   }
 
   private struct Routing: ErasedPhoneRouting {

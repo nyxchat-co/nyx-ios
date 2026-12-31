@@ -26,10 +26,11 @@ import Testing
 struct GetStartDestinationUseCaseTests {
   private let pinProtector = FakePinProtector()
   private let userRepository = FakeUserRepository()
+  private let joinMarker = MemoryJoinMarker()
 
   private func getStartDestination() async throws -> GetStartDestinationUseCase.Result {
     try await GetStartDestinationUseCase(
-      userRepository: userRepository, pinProtector: pinProtector)()
+      userRepository: userRepository, pinProtector: pinProtector, joinMarker: joinMarker)()
   }
 
   private func stubSetupComplete(_ complete: Bool) {
@@ -221,5 +222,43 @@ struct GetStartDestinationUseCaseTests {
     pinProtector.stub { $0.hasCommittedVault = { throw CancellationError() } }
 
     await #expect(throws: CancellationError.self) { try await getStartDestination() }
+  }
+
+  @Test(
+    "a join a main device paired with opens the login, set up or not",
+    arguments: [JoinStage.paired, .filed], [false, true])
+  func pendingJoin(stage: JoinStage, setupComplete: Bool) async throws {
+    try joinMarker.mark(stage)
+    stubSetupComplete(setupComplete)
+    pinProtector.stub { $0.hasVault = { true } }
+
+    let result = try await getStartDestination()
+
+    #expect(result.destination == .login)
+    #expect(joinMarker.current == stage, "the login decides what becomes of it")
+  }
+
+  @Test("a code nobody scanned leaves no mark, and setup starts over")
+  func unscannedCode() async throws {
+    try joinMarker.mark(.code)
+    stubSetupComplete(false)
+    pinProtector.stub { $0.hasVault = { false } }
+
+    let result = try await getStartDestination()
+
+    #expect(result.destination == .welcome)
+    #expect(joinMarker.current == nil)
+  }
+
+  @Test("a mark that cannot be read opens welcome as a failed check, and stays")
+  func unreadableMark() async throws {
+    try joinMarker.mark(.paired)
+    joinMarker.failsToRead(true)
+
+    let result = try await getStartDestination()
+
+    #expect(result.checkFailed)
+    joinMarker.failsToRead(false)
+    #expect(joinMarker.current == .paired)
   }
 }
