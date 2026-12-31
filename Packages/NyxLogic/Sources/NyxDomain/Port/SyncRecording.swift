@@ -53,6 +53,10 @@ public protocol SyncRecording: Sendable {
   /// Sends what `memberRemoved`, `groupLeft` and `rosterSent` queued in `conversationId`.
   func flushChat(_ conversationId: String) async
 
+  /// The person picked another level on this device: on the main one, a linked device's raise still
+  /// to be taken is let go. Called before the level moves, which a kill or a lock can cut off.
+  func levelPicked() async
+
   /// The account's name or privacy level (`standard`, `medium`, `maximum`) was changed here.
   func settingsChanged(name: String?, level: String?) async
   /// The level in force on the main device, said to the linked devices with no change under way.

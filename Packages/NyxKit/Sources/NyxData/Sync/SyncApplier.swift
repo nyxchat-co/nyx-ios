@@ -289,7 +289,12 @@ public final class SyncApplier: SyncFramesRepository {
       try await applySettings(SyncSettingsState(rev: state.rev, name: state.name, level: nil))
       return
     }
-    try await applySettings(state)
+    do {
+      try await applySettings(state)
+    } catch {
+      try await keepUntaken(state)
+      throw error
+    }
     // Applied or not: the linked device does not know what became of its raise, and the other
     // linked ones did not hear of it. Only a main device answers
     if state.level != nil, try await !devices.ownDevices().contains(where: \.main) {
@@ -297,8 +302,18 @@ public final class SyncApplier: SyncFramesRepository {
     }
   }
 
+  /// A linked device's raise that this main device could not take, which its session's start tries
+  /// again: the frame runs a bounded number of times, and one that was taken but not stored is in
+  /// force by its next run, so nothing else would.
+  private func keepUntaken(_ state: SyncSettingsState) async throws {
+    guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
+      let index = PrivacyLevel.allCases.firstIndex(of: level)
+    else { return }
+    try await devices.noteUntakenLevel(index)
+  }
+
   private func followMain(_ state: SyncSettingsState) async throws {
-    guard let level = state.level.flatMap(PrivacyLevel.init(backupName:)),
+    guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
       let index = PrivacyLevel.allCases.firstIndex(of: level),
       try await devices.noteMainLevel(index, rev: state.rev, now: clock.currentTimeMillis)
     else { return }
@@ -630,14 +645,24 @@ public final class SyncApplier: SyncFramesRepository {
   private func applySettings(_ state: SyncSettingsState) async throws {
     let now = clock.currentTimeMillis
     guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return }
-    let level = state.level.flatMap(PrivacyLevel.init(backupName:))
+    let level = state.level.flatMap(PrivacyLevel.init(deviceName:))
     let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
     if name != nil || level != nil {
       // A level that is not above ours changes nothing
       try await effects.applySettings(name, level)
+      if let level { try await forgetTaken(level) }
       if let name { try await store.renameQueuedSettings(to: name) }
     }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
+  }
+
+  /// A raise kept from a run that failed is in force and stored once a level as high has been
+  /// taken over.
+  private func forgetTaken(_ level: PrivacyLevel) async throws {
+    guard let index = PrivacyLevel.allCases.firstIndex(of: level),
+      let owed = try await devices.untakenLevel(), owed <= index
+    else { return }
+    try await devices.forgetUntakenLevel()
   }
 
   /// The parts of a handler document a `sync` frame is read by.
