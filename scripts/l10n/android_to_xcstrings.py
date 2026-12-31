@@ -127,6 +127,10 @@ ANDROID_ONLY_KEYS = {
     "desktop_key_esc",
     # The backup that left damaged messages out; iOS's backup has no such notice.
     "backup_create_done_incomplete",
+    # Headings of the licences screen that only Android's and the desktop's notices have.
+    "licences_section_android",
+    "licences_section_play_only",
+    "licences_section_ffmpeg",
 }
 
 # The choice of a push provider, UnifiedPush or Google, and the push switches. iOS has APNs only,

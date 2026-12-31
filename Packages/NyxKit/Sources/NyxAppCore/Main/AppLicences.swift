@@ -5,7 +5,7 @@ import NyxTor
 /// What the licences screen shows: the repository's `THIRD_PARTY_NOTICES.md`, bundled in
 /// `Resources/Licenses`, and under it the texts of go-pt's Go modules, which the notices point to.
 enum AppLicences {
-  static let blocks = LicenceBlocks.parse(text)
+  static let blocks = LicenceBlocks.shown(LicenceBlocks.parse(text))
 
   static var text: String {
     let notices = Bundle.module.url(

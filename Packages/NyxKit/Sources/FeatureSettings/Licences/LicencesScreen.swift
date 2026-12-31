@@ -19,6 +19,7 @@ public struct LicencesScreen: View {
   public var body: some View {
     BackupScaffold(title: L10n.string(.settingsAboutLicences), onBack: onBack) {
       LazyVStack(alignment: .leading, spacing: 0) {
+        blockView(.paragraph(L10n.string(.licencesIntro)))
         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
           blockView(block)
         }
@@ -32,7 +33,7 @@ public struct LicencesScreen: View {
   private func blockView(_ block: LicenceBlock) -> some View {
     switch block {
     case .heading(let level, let text):
-      inline(text, style: Self.headingStyle(level))
+      inline(Self.localized(text, LicenceBlocks.headingKey), style: Self.headingStyle(level))
         .padding(.top, NyxDimensions.sectionGap)
         .padding(.bottom, NyxDimensions.textGap)
     case .tableRow(let cells, let isHeader):
@@ -63,7 +64,8 @@ public struct LicencesScreen: View {
     }
   }
 
-  private func tableRow(_ cells: [String], isHeader: Bool) -> some View {
+  private func tableRow(_ row: [String], isHeader: Bool) -> some View {
+    let cells = isHeader ? row.map { Self.localized($0, LicenceBlocks.columnKey) } : row
     let cell = { (index: Int) in cells.indices.contains(index) ? cells[index] : "" }
     let color =
       isHeader ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.onBackground
@@ -95,6 +97,10 @@ public struct LicencesScreen: View {
     Text(Self.attributed(text, linkColor: theme.colorScheme.primary.color))
       .settingsTextStyle(style)
       .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private static func localized(_ text: String, _ key: (String) -> L10nKey?) -> String {
+    key(text).map { L10n.string($0) } ?? text
   }
 
   private static let versionWidth: CGFloat = .ui(64)

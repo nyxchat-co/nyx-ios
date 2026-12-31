@@ -5073,9 +5073,10 @@ Each entry: what Android does, what iOS does instead, and why.
   enrolment, which Android's `ACTION_BIOMETRIC_ENROLL` opens, so "Go to Settings" opens the app's
   page in the Settings app. A locked-out sensor reads as available, so the prompt is offered, and
   its start then fails with `biometryLockout`; Android's prompt reports a lockout through
-  `onAuthenticationError` with the system's text, which the screen shows as it is, so iOS reports
-  that refusal as the same error with the system's text (LocalAuthentication's description of the
-  lockout), not as "Failed to start biometric authentication". Android's state for a prompt it
+  `onAuthenticationError`, so iOS reports that refusal as the same error, not as "Failed to start
+  biometric authentication". The setup screen words every such error with
+  `biometric_error_authentication_failed`: LocalAuthentication's own text follows the phone's
+  language, not the one picked in Nyx. Android's state for a prompt it
   could not build (`biometric_error_not_available`) has no iOS case: `LAContext` always builds
   one. The screen reads the state again each time the app becomes active, where Android reads it
   on each resume of the screen (`repeatOnLifecycle(RESUMED)`); coming back from the Settings app is
@@ -6419,7 +6420,8 @@ Each entry: what Android does, what iOS does instead, and why.
     is gone: one name for an error everywhere, so Navia's errors read by their case on the socket
     too.
   - `localizedDescription` is read where the system's own text of a biometric prompt is the
-    message (`BiometricsDevice`), which Android's `errString` is; the guard lists it.
+    message (`BiometricsDevice`), which Android's `errString` is; the guard lists it. No screen
+    shows it.
   - The R8 rule of `20a8474` (`-keepnames class * extends java.lang.Throwable`, which keeps the
     class names a release log carries) has no iOS counterpart: Swift keeps its type names, and a
     release log reads them as a debug one does.

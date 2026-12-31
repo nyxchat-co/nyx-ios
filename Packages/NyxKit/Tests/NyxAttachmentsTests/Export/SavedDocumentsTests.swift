@@ -28,13 +28,21 @@ struct SavedDocumentsTests {
   private static let ods = "application/vnd.oasis.opendocument.spreadsheet"
 
   private func file(_ name: String, _ claimedType: String, _ sniffed: SniffedType) -> SaveDocument {
-    SavedDocuments.of(kind: .file, claimedType: claimedType, sniffedType: sniffed, filename: name)
+    SavedDocuments.of(
+      claimedType: claimedType, sniffedType: sniffed, filename: name, kindWord: "file")
   }
+
+  /// The words the callers pass, short ones here so a name shows which was taken.
+  private static let words: [AttachmentKind: String] = [
+    .image: "photo", .video: "video", .voice: "voice-message", .file: "file",
+  ]
 
   private func unnamed(_ kind: AttachmentKind, _ claimedType: String, _ sniffed: SniffedType)
     -> SaveDocument
   {
-    SavedDocuments.of(kind: kind, claimedType: claimedType, sniffedType: sniffed, filename: nil)
+    SavedDocuments.of(
+      claimedType: claimedType, sniffedType: sniffed, filename: nil,
+      kindWord: Self.words[kind] ?? "")
   }
 
   private func doc(_ fileName: String, _ mediaType: String) -> SaveDocument {
@@ -169,7 +177,8 @@ struct SavedDocumentsTests {
   func blankName() {
     for blank in ["  ", ""] {
       #expect(
-        SavedDocuments.of(kind: .file, claimedType: Self.pdf, sniffedType: .pdf, filename: blank)
+        SavedDocuments.of(
+          claimedType: Self.pdf, sniffedType: .pdf, filename: blank, kindWord: "file")
           == doc("file.pdf", Self.pdf))
     }
   }

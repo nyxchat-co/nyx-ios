@@ -307,7 +307,7 @@ struct BiometricsScreenModelTests {
     #expect(model.errorMessage == L10n.string(.biometricErrorAuthenticationFailed))
   }
 
-  @Test("should say nothing when the prompt is cancelled, and the system's reason otherwise")
+  @Test("should say nothing when the prompt is cancelled, and the app's own error otherwise")
   func promptErrors() async {
     let cancelled = appeared(
       FakeBiometricsDevice(outcome: .error(message: "Cancel", isCancellation: true)))
@@ -318,7 +318,7 @@ struct BiometricsScreenModelTests {
     await lockedOut.handleBiometricsDialog {}
 
     #expect(cancelled.errorMessage == nil)
-    #expect(lockedOut.errorMessage == "Too many tries")
+    #expect(lockedOut.errorMessage == L10n.string(.biometricErrorAuthenticationFailed))
   }
 
   @Test("should say the prompt could not start")

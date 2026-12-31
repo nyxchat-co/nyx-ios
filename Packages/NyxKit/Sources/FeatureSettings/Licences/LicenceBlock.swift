@@ -1,4 +1,5 @@
 import Foundation
+import NyxL10n
 
 /// One piece of the notices the licences screen draws, cut from the Markdown subset of
 /// `THIRD_PARTY_NOTICES.md`: headings, pipe tables, list items, fenced code and paragraphs.
@@ -14,6 +15,60 @@ public enum LicenceBlocks {
   /// A fenced licence text of hundreds of lines is cut into runs of this many, so that no block is
   /// one text the layout has to take at once.
   static let maxCodeLines = 40
+
+  /// The notes of the file for a reader of the repository (build commands, file paths, versions),
+  /// each by how it begins. None holds a copyright line or a notice a licence asks for. A paragraph
+  /// that is not named here is shown, so a new or reworded one is never left out unseen.
+  static let readerNotes = [
+    "The Nyx iOS app is under the GNU Affero General Public License",
+    "The Swift packages the app resolves",
+    "The SQLite toolkit of the app's database",
+    "The encrypted SQLite of the app's database",
+    "The 2048 words of the backup's recovery phrase",
+    "The emoji of the full reaction picker",
+    "The icons of the app",
+    "The Snowflake (BSD-3-Clause) and webtunnel (MIT) bridge clients",
+  ]
+
+  /// What the screen draws of the file: everything but its title, for which the screen has its own
+  /// title and introduction, and the notes for a reader of the repository.
+  public static func shown(_ blocks: [LicenceBlock]) -> [LicenceBlock] {
+    blocks.filter { block in
+      switch block {
+      case .heading(level: 1, text: "Third-party notices"): false
+      case .paragraph(let text): !readerNotes.contains { text.hasPrefix($0) }
+      default: true
+      }
+    }
+  }
+
+  /// The text of the app's language for a heading of the file; nil for the name of a product or a
+  /// licence, shown as it is.
+  static func headingKey(_ heading: String) -> L10nKey? {
+    switch heading {
+    case "Native code: Navia": .licencesSectionNative
+    case "Rust crates of navia": .licencesSectionRust
+    case "Go modules of go-pt": .licencesSectionGo
+    case "Fonts": .licencesSectionFonts
+    case "BIP-39 English word list": .licencesSectionWordList
+    case "Unicode emoji data": .licencesSectionEmoji
+    case "Licence texts": .licencesSectionTexts
+    case "Licence texts of the Go modules": .licencesSectionGoTexts
+    default: nil
+    }
+  }
+
+  /// The text of the app's language for a column header of the file's tables.
+  static func columnKey(_ header: String) -> L10nKey? {
+    switch header {
+    case "Library": .licencesColumnLibrary
+    case "Crate", "Module": .licencesColumnPackage
+    case "Version": .licencesColumnVersion
+    case "Licence": .licencesColumnLicence
+    case "Copyright": .licencesColumnCopyright
+    default: nil
+    }
+  }
 
   public static func parse(_ text: String) -> [LicenceBlock] {
     var parser = Parser()
@@ -42,7 +97,8 @@ public enum LicenceBlocks {
         code = []
         return
       }
-      if trimmed.isEmpty {
+      // The markers of the generated parts are comments, which Markdown does not show
+      if trimmed.isEmpty || (trimmed.hasPrefix("<!--") && trimmed.hasSuffix("-->")) {
         endParagraph()
         inTable = false
         return
