@@ -768,6 +768,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case gcallMainDeviceOnly = "gcall_main_device_only"
   case gcallMicrophoneOff = "gcall_microphone_off"
   case gcallMuted = "gcall_muted"
+  case gcallOtherDevice = "gcall_other_device"
   case gcallParticipants = "gcall_participants"
   case gcallParticipantsCount = "gcall_participants_count"
   case gcallReturn = "gcall_return"

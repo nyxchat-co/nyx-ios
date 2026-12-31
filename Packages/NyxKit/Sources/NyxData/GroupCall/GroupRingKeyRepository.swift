@@ -135,7 +135,9 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
 
   private func watchSessions() async {
     for await ready in sessionsReady() {
-      guard (try? await store.clearSent(did: ready.peerDid)) == true else { continue }
+      // A pair held since a call had its mark cleared as the session was made
+      let cleared = (try? await store.clearSent(did: ready.peerDid)) == true
+      guard cleared || ready.wasHeld else { continue }
       await reconcileAll()
     }
   }

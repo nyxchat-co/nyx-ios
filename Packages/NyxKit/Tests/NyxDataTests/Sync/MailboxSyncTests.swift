@@ -311,7 +311,7 @@ struct MailboxSyncTests {
       log: RecordingLogSink().log(.persistence))
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
-      outbox: outbox(routes), oweList: { _, _, _ in }, clock: clock)
+      outbox: outbox(routes), oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
     return SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,

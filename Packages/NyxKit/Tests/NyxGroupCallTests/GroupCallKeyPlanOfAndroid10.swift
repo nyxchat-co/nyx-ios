@@ -63,6 +63,8 @@ struct GroupCallKeyPlanOfAndroid10: Sendable {
     case .keyReceived(let pid): received(pid, key: true)
     case .needReceived(let pid, _): received(pid, key: false)
     case .keyFailed(let pid, let now): keyMissing(pid, now)
+    // A 1.0 app knows no seat of our own account
+    case .own: []
     case .reconnected(let now): resend(now)
     case .tick(let now): tick(now)
     }

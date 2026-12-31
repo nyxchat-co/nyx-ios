@@ -40,10 +40,12 @@ public struct GroupCallParticipant: Sendable, Equatable, Identifiable {
   public let muted: Bool
   public let camera: Bool
   public let speaking: Bool
+  /// The member is in the call on another device as well, which was there before this one.
+  public let otherDevice: Bool
 
   public init(
     pid: String, memberDid: String, name: String, picture: AttachmentImageRef? = nil, muted: Bool,
-    camera: Bool, speaking: Bool
+    camera: Bool, speaking: Bool, otherDevice: Bool = false
   ) {
     self.pid = pid
     self.memberDid = memberDid
@@ -52,6 +54,7 @@ public struct GroupCallParticipant: Sendable, Equatable, Identifiable {
     self.muted = muted
     self.camera = camera
     self.speaking = speaking
+    self.otherDevice = otherDevice
   }
 }
 

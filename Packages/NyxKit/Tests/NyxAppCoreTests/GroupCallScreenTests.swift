@@ -106,6 +106,22 @@ struct GroupCallScreenTests {
     #expect(GroupCallScreenModel.elapsed(3_661) == "61:01")
   }
 
+  @Test("a second device of a member is told apart, and only its name can be shortened")
+  func secondDevice() {
+    let participant = GroupCallParticipant(
+      pid: "p", memberDid: "did:a", name: "Ana", muted: false, camera: false, speaking: false,
+      otherDevice: true)
+    let label = GroupCallTile.label(participant)
+
+    #expect(label == L10n.string(.gcallOtherDevice, "Ana"))
+    #expect(label != "Ana")
+    for text in [label, L10n.string(.gcallScreenOf, label)] {
+      let parts = GroupCallNameLine.parts(text, name: "Ana")
+      #expect(parts.name == "Ana")
+      #expect(parts.before + parts.name + parts.after == text)
+    }
+  }
+
   @Test("a tile of a member whose profile is not known shows the unknown label")
   func unknownName() {
     let nameless = GroupCallParticipant(

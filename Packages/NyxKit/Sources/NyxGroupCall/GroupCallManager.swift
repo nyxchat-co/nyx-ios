@@ -82,9 +82,20 @@ public actor GroupCallManager {
     let id = UUID()
     let call: GroupCall
     let secret: GroupCallSecret
+    /// Our DID in the group.
     let ourDid: String
+    /// The DID we sit under in the room: `ourDid` on the main device, this device's own DID on a
+    /// linked one.
+    let seatDid: String
+    /// Whether that DID is a mailbox, or cannot be told from one.
+    let isOnMailbox: Bool
     /// Every member of the group when it began, ours included.
-    let roster: Set<String>
+    let memberDids: Set<String>
+    /// Who may take which seat, as of the last look.
+    var roster: GroupCallRoster
+    /// The identity keys seen pinned for our seat during the call, by peer DID. What a pair
+    /// forgot stays, so it is not taken for a new key when it comes back.
+    var identities: [String: Data] = [:]
     /// Our pseudonym in the room.
     var ownPid = ""
     /// Our pseudonyms of earlier places. The room may show one for a while after its connection
@@ -146,13 +157,16 @@ public actor GroupCallManager {
     var look: Task<String?, Never>?
 
     init(
-      call: GroupCall, secret: GroupCallSecret, context: GroupCallContext,
+      call: GroupCall, secret: GroupCallSecret, context: GroupCallContext, place: Place,
       origin: GroupCallOrigin?, warned: Bool, adopting system: UUID?, isReplacement: Bool
     ) {
       self.call = call
       self.secret = secret
       ourDid = context.ourDid
-      roster = Set(context.members.keys)
+      seatDid = place.seatDid
+      isOnMailbox = place.isOnMailbox
+      roster = place.roster
+      memberDids = Set(context.members.keys)
       self.origin = origin
       self.warned = warned
       uuid = system ?? UUID()
@@ -161,6 +175,28 @@ public actor GroupCallManager {
       machine = GroupCallMachine(
         callId: call.callId, groupId: call.groupId,
         members: GroupCallManager.memberViews(context))
+    }
+  }
+
+  /// Where this device would sit in a call of one group, and among whom.
+  private struct Place: Sendable, CustomStringConvertible {
+    let seatDid: String
+    let isOnMailbox: Bool
+    let roster: GroupCallRoster
+
+    var description: String { "Place(mailbox: \(isOnMailbox), \(roster))" }
+  }
+
+  /// What the membership of a running call is told.
+  private enum RosterNews: Sendable, CustomStringConvertible {
+    case members(Set<String>)
+    case identities([String: Data])
+
+    var description: String {
+      switch self {
+      case .members(let set): "members(\(set.count))"
+      case .identities(let keys): "identities(\(keys.count))"
+      }
     }
   }
 
@@ -176,6 +212,13 @@ public actor GroupCallManager {
   private let makeMedia: @Sendable () -> any GroupCallMedia
   private let makeChannel: @Sendable (_ ourDid: String) -> any GroupCallKeyChannel
   private let system: any GroupCallSystem
+  private let seats: any GroupCallSeats
+  /// Whether a DID of ours is a mailbox, or cannot be told from one: a call under it shows the
+  /// person's IP address to the media server, at every level.
+  private let isOnMailbox: @Sendable (_ did: String) async -> Bool
+  /// What a pair made in the room of a call is owed waits until after it.
+  private let keepPairsHeld: @Sendable () -> Void
+  private let releasePairs: @Sendable () async -> Void
   /// Whether this is a linked device, which can be in no group call: the members send the call's
   /// keys to the root alone.
   public nonisolated let isLinked: @Sendable () async -> Bool
@@ -223,7 +266,11 @@ public actor GroupCallManager {
     members: @escaping @Sendable (String) -> AsyncStream<Set<String>>,
     makeMedia: @escaping @Sendable () -> any GroupCallMedia,
     makeChannel: @escaping @Sendable (_ ourDid: String) -> any GroupCallKeyChannel,
-    system: any GroupCallSystem, isLinked: @escaping @Sendable () async -> Bool,
+    system: any GroupCallSystem, seats: any GroupCallSeats,
+    isOnMailbox: @escaping @Sendable (_ did: String) async -> Bool,
+    keepPairsHeld: @escaping @Sendable () -> Void,
+    releasePairs: @escaping @Sendable () async -> Void,
+    isLinked: @escaping @Sendable () async -> Bool,
     leavesTor: @escaping @Sendable () -> Bool,
     isLocked: @escaping @Sendable () -> Bool,
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
@@ -246,6 +293,10 @@ public actor GroupCallManager {
     self.makeMedia = makeMedia
     self.makeChannel = makeChannel
     self.system = system
+    self.seats = seats
+    self.isOnMailbox = isOnMailbox
+    self.keepPairsHeld = keepPairsHeld
+    self.releasePairs = releasePairs
     self.isLinked = isLinked
     self.leavesTor = leavesTor
     self.isLocked = isLocked
@@ -332,6 +383,7 @@ public actor GroupCallManager {
     let entry = await enter()
     if case .started = entry { return entry }
     leaveGate()
+    releaseIfIdle()
     return entry
   }
 
@@ -347,7 +399,8 @@ public actor GroupCallManager {
     guard let context = await context(groupId), context.members.count > 1 else {
       return .failed(.unavailable)
     }
-    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
+    guard let place = await place(in: context) else { return .failed(.unavailable) }
+    if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     let before = (try? await store.live(groupId: groupId)) ?? []
     guard isWanted() else { return .replaced }
     if let system, endedEarly.contains(system) { return .replaced }
@@ -359,8 +412,8 @@ public actor GroupCallManager {
       callId: GroupCallId.make(), groupId: groupId, starterDid: context.ourDid, secret: secret,
       video: video, startedAt: nowMs(), endedAt: nil, own: true)
     let run = Run(
-      call: call, secret: secret, context: context, origin: nil, warned: warned, adopting: system,
-      isReplacement: system != nil)
+      call: call, secret: secret, context: context, place: place, origin: nil, warned: warned,
+      adopting: system, isReplacement: system != nil)
     run.before = Set(before.map(\.callId))
     run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
     return await begin(run, controls: controls)
@@ -400,8 +453,10 @@ public actor GroupCallManager {
     if origin.ring == nil, await isBusy(callId) { return .failed(.busy) }
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
-    guard let context = await context(call.groupId) else { return .failed(.unavailable) }
-    if !Self.mayLeaveTor(leavesTor: leavesTor(), warned: warned) { return .needsIpWarning }
+    guard let context = await context(call.groupId), let place = await place(in: context) else {
+      return .failed(.unavailable)
+    }
+    if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     var system = replacing?.uuid ?? origin.ring?.system
     if replacing == nil, origin.ring == nil { system = await takeRing(callId) }
     guard isWanted() else {
@@ -419,7 +474,7 @@ public actor GroupCallManager {
       return .failed(.unavailable)
     }
     let run = Run(
-      call: call, secret: secret, context: context, origin: origin, warned: warned,
+      call: call, secret: secret, context: context, place: place, origin: origin, warned: warned,
       adopting: system, isReplacement: replacing != nil)
     return await begin(
       run,
@@ -441,9 +496,9 @@ public actor GroupCallManager {
   /// The route of the account moved: at a level whose route is Tor a call lasts only with its IP
   /// warning accepted.
   public func routeChanged() async {
-    guard let current, !Self.mayLeaveTor(leavesTor: leavesTor(), warned: current.warned) else {
-      return
-    }
+    guard let current,
+      !mayShowAddress(onMailbox: current.isOnMailbox, warned: current.warned)
+    else { return }
     await hangUp()
   }
 
@@ -541,6 +596,33 @@ public actor GroupCallManager {
     await setMuted(muted)
   }
 
+  // MARK: - Seats
+
+  private func place(in context: GroupCallContext) async -> Place? {
+    let root = context.ourDid
+    guard let seat = await seats.ours(root: root) else { return nil }
+    let roster = await roster(root: root, seat: seat, members: Set(context.members.keys))
+    return Place(seatDid: seat, isOnMailbox: await isOnMailbox(seat), roster: roster)
+  }
+
+  /// The members' seats, none of our own among them, whoever's list names one.
+  private func roster(root: String, seat: String, members: Set<String>) async -> GroupCallRoster {
+    let siblings = await seats.siblings(root: root, ours: seat)
+    let others = await seats.of(roots: members.subtracting([root]).sorted())
+    return GroupCallRoster(
+      seats: others.filter { $0.key != seat && !siblings.contains($0.key) }, siblings: siblings)
+  }
+
+  /// Whether `pid` is one of our own seat: what is left of us, and nobody.
+  private func isOurSeat(_ pid: String, of run: Run) -> Bool {
+    GroupCallPid.member(of: pid, secret: run.secret, roster: [run.seatDid]) != nil
+  }
+
+  private func releaseIfIdle() {
+    guard !isInCall else { return }
+    Task { [releasePairs] in await releasePairs() }
+  }
+
   // MARK: - Run
 
   /// The run `id` while it is the latest.
@@ -557,6 +639,8 @@ public actor GroupCallManager {
     // One that takes another's place has what the person turned until now
     let controls = run.isReplacement ? state.controls : controls
     gate.hold(secret: run.secret)
+    // A pair of an earlier call that still waits to be released waits for this one as well
+    keepPairsHeld()
     holding.insert(id)
     holdSession(true)
     takeSeat(run)
@@ -578,10 +662,7 @@ public actor GroupCallManager {
           calls.filter { $0.isLive && !$0.own && $0.callId < call.callId }, of: id)
       }
     }
-    let sets = members(call.groupId)
-    run.membership = Task { [weak self] in
-      for await set in sets { await self?.membersChanged(set, of: id) }
-    }
+    run.membership = followRoster(of: run)
     await perform(effects, of: run)
     return .started(callId: call.callId)
   }
@@ -590,14 +671,13 @@ public actor GroupCallManager {
   private func takeSeat(_ run: Run) {
     run.seat += 1
     if !run.ownPid.isEmpty { run.leftPids.insert(run.ownPid) }
-    run.ownPid = GroupCallPid.make(secret: run.secret, groupDid: run.ourDid)
+    run.ownPid = GroupCallPid.make(secret: run.secret, groupDid: run.seatDid)
     run.room.show(.unknown)
     let (id, seat, media) = (run.id, run.seat, makeMedia())
     run.media = media
     run.keys = GroupCallKeys(
-      media: media, channel: makeChannel(run.ourDid), secret: run.secret, callId: run.call.callId,
-      ownPid: run.ownPid,
-      roster: Array((run.lastMembers ?? run.roster).subtracting([run.ourDid])),
+      media: media, channel: makeChannel(run.seatDid), secret: run.secret, callId: run.call.callId,
+      ownPid: run.ownPid, ourSeat: run.seatDid, ourRoot: run.ourDid, roster: run.roster,
       provenChanged: { [weak self] in await self?.provenChanged($0, of: id, seat: seat) })
     run.pump = Task { [weak self] in
       for await event in media.events { await self?.mediaEvent(event, of: id, seat: seat) }
@@ -629,7 +709,7 @@ public actor GroupCallManager {
     context.members.mapValues { GroupCallMachine.Member(name: $0.name) }
   }
 
-  private func provenChanged(_ proven: [String: String], of id: UUID, seat: Int) async {
+  private func provenChanged(_ proven: [String: GroupCallSeat], of id: UUID, seat: Int) async {
     guard let run = latest(id), run.seat == seat else { return }
     if proven.count > run.provenCount, run.ending == .toldOver { run.ending = .live }
     run.provenCount = proven.count
@@ -640,6 +720,27 @@ public actor GroupCallManager {
     await handle(.proven(proven), of: run)
   }
 
+  /// Follows the members of the group and the devices of each for as long as the call lasts, one
+  /// change at a time.
+  private func followRoster(of run: Run) -> Task<Void, Never> {
+    let (news, continuation) = AsyncStream.makeStream(of: RosterNews.self)
+    let sets = members(run.call.groupId)
+    let identities = seats.changes(ours: run.seatDid)
+    let feeds = [
+      Task { for await set in sets { continuation.yield(.members(set)) } },
+      Task { for await keys in identities { continuation.yield(.identities(keys)) } },
+    ]
+    return Task { [weak self, id = run.id] in
+      defer { for feed in feeds { feed.cancel() } }
+      for await next in news {
+        switch next {
+        case .members(let set): await self?.membersChanged(set, of: id)
+        case .identities(let keys): await self?.identitiesChanged(keys, of: id)
+        }
+      }
+    }
+  }
+
   private func membersChanged(_ set: Set<String>, of id: UUID) async {
     guard let run = latest(id), set != run.lastMembers else { return }
     run.lastMembers = set
@@ -648,10 +749,31 @@ public actor GroupCallManager {
       await handle(.hangUp, of: run)
       return
     }
-    await run.keys?.membersChanged(set.subtracting([run.ourDid]))
+    await seatsChanged(of: run)
     if let context = await context(run.call.groupId) {
       await handle(.members(Self.memberViews(context)), of: run)
     }
+  }
+
+  /// A device list or a pinned identity key changed.
+  private func identitiesChanged(_ identities: [String: Data], of id: UUID) async {
+    guard let run = latest(id) else { return }
+    let renewed = Set(
+      identities.filter { did, key in run.identities[did].map { $0 != key } ?? false }.keys)
+    run.identities.merge(identities) { _, new in new }
+    await seatsChanged(of: run, renewed: renewed)
+  }
+
+  /// A device that left its member's list, or a member who left the group, takes its seat with
+  /// it; a changed identity key of a root or a seat takes theirs, to be proven again.
+  private func seatsChanged(of run: Run, renewed: Set<String> = []) async {
+    let next = await roster(
+      root: run.ourDid, seat: run.seatDid, members: run.lastMembers ?? run.memberDids)
+    let rekeyed = Set(
+      run.roster.seats.filter { renewed.contains($0.key) || renewed.contains($0.value) }.keys)
+    guard latest(run.id) != nil, next != run.roster || !rekeyed.isEmpty else { return }
+    run.roster = next
+    await run.keys?.rosterChanged(next, rekeyed: rekeyed)
   }
 
   /// The row of the call was closed by an end from the group, or by its age.
@@ -822,6 +944,7 @@ public actor GroupCallManager {
     if hungUp { last.failure = nil }
     show(last)
     current = nil
+    releaseIfIdle()
     await system.reportEnded(uuid: run.uuid, failed: !hungUp)
   }
 
@@ -921,9 +1044,14 @@ public actor GroupCallManager {
   /// switch of Tor-for-all after the check ends the call instead of opening a clear connection.
   static func mayLeaveTor(leavesTor: Bool, warned: Bool) -> Bool { !leavesTor || warned }
 
+  /// As for Tor, so under a mailbox DID, whose calls show the person's IP address too.
+  private func mayShowAddress(onMailbox: Bool, warned: Bool) -> Bool {
+    Self.mayLeaveTor(leavesTor: leavesTor() || onMailbox, warned: warned)
+  }
+
   private func connect(_ run: Run) async {
     guard let keys = run.keys, let grant = run.grant else { return }
-    guard Self.mayLeaveTor(leavesTor: leavesTor(), warned: run.warned) else {
+    guard mayShowAddress(onMailbox: run.isOnMailbox, warned: run.warned) else {
       log.debug("Group call connect refused: the route left Tor after the check")
       await handle(.failed(.unavailable), of: run)
       return
@@ -973,7 +1101,8 @@ public actor GroupCallManager {
       await handle(.reconnecting, of: run)
     case .reconnected(let present):
       // A list of nobody says nothing while the room has not said who is in it
-      run.room = !present.isEmpty ? .withOthers : run.room.now == .unknown ? .unknown : .alone
+      let isEmpty = present.allSatisfy { isOurSeat($0, of: run) }
+      run.room = !isEmpty ? .withOthers : run.room.now == .unknown ? .unknown : .alone
       await handle(.reconnected, of: run)
       waitForSomeone(run)
       waitForProof(run)
@@ -984,9 +1113,10 @@ public actor GroupCallManager {
     case .relayCheckFailed: await handle(.failed(.relayRequired), of: run)
     case .peers(let peers):
       let hadOthers = run.room.now == .withOthers
-      run.room.show(peers.isEmpty ? .alone : .withOthers)
+      let isEmpty = peers.allSatisfy { isOurSeat($0.pid, of: run) }
+      run.room.show(isEmpty ? .alone : .withOthers)
       // Somebody who left without proving themself may be all that was left of a call that is over
-      if peers.isEmpty, hadOthers { waitForSomeone(run) }
+      if isEmpty, hadOthers { waitForSomeone(run) }
       await handle(.peers(peers), of: run)
       leaveIfOver(run)
     case .peerPresent(let pid): await run.keys?.peerPresent(pid)
@@ -1024,6 +1154,7 @@ public actor GroupCallManager {
     // Sending the end can take a while, and the next call may have begun meanwhile
     if run === current, run.machine.handover == nil { current = nil }
     giveSessionBack(run.id)
+    releaseIfIdle()
   }
 
   private func giveSessionBack(_ id: UUID) {

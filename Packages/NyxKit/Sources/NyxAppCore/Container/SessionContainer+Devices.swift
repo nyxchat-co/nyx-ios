@@ -67,14 +67,19 @@ extension SessionContainer {
           try await !conversationStore.findAnyConversationCandidates(did).isEmpty
         },
         release: { [unowned self] conversationId, recipient in
-          // At Maximum a frame sent to every chat at once would tie the mailboxes together in time:
-          // the row waits for a frame of its chat
-          if await !syncRoutes.perConversation() {
-            await controlOutboxRepository.releaseDevices(
-              conversationId: conversationId, recipient: recipient)
-          }
+          await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
         clock: app.systemClock)
+    }
+  }
+
+  /// Sends the `devices` row owed to `recipient` at once, below Maximum: there a frame sent to one
+  /// chat alone, or to every chat at once, would tie the mailboxes together in time, so the row
+  /// waits for a frame of its chat.
+  func releaseDeviceList(conversationId: String, recipient: String) async {
+    if await !syncRoutes.perConversation() {
+      await controlOutboxRepository.releaseDevices(
+        conversationId: conversationId, recipient: recipient)
     }
   }
 

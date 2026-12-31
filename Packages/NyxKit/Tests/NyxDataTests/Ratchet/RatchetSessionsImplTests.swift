@@ -129,6 +129,48 @@ struct RatchetSessionsImplTests {
     #expect(try await bob.service.owedOf(ourDid: bob.did, peerDid: alice.did) == nil)
   }
 
+  @Test("a connect in a call sends nothing to a pair made in its room, and all of it after")
+  func heldPairWaits() async throws {
+    let (alice, bob) = try peers()
+    let pair = RatchetPair(ourDid: bob.did, peerDid: alice.did)
+    let bundle = try await bob.service.mintBundle(ourDid: bob.did)
+    _ = try await bob.service.startOutbound(
+      ourDid: bob.did, peerDid: alice.did,
+      bundle: try await alice.service.mintBundle(ourDid: alice.did))
+    _ = try await alice.service.startOutbound(ourDid: alice.did, peerDid: bob.did, bundle: bundle)
+    let ct = try await alice.seal("m-1", to: bob)
+    _ = await bob.service.openLive(
+      ourDid: bob.did, peerDid: alice.did, ciphertext: ct, accept: { _ in true }, held: { _ in })
+    bob.directory.setPeers([pair])
+    let messages = FakeMessageRepository()
+    messages.stub { $0.pairsAwaitingSession = { [pair] } }
+    let parked = OSAllocatedUnfairLock(initialState: 0)
+    let sessions = RatchetSessionsImpl(
+      service: { bob.service }, messages: { messages }, directory: bob.directory,
+      initSender: { StubHelloSender() }, control: { FakeControlOutboxRepository() },
+      parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock)
+    let swept = OSAllocatedUnfairLock(initialState: 0)
+    let flush = Task { await sessions.flushUntilCancelled { swept.withLock { $0 += 1 } } }
+    defer { flush.cancel() }
+    let flushed = { @Sendable in
+      messages.calls.contains { if case .flushAwaitingSession = $0 { true } else { false } }
+    }
+    let deadline = ContinuousClock.now + .seconds(20)
+    while swept.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+
+    #expect(!flushed())
+    #expect(parked.withLock { $0 } == 0)
+
+    await bob.service.releaseHeld()
+    while parked.withLock({ $0 }) == 0, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(flushed())
+    #expect(parked.withLock { $0 } == 1)
+  }
+
   @Test("a hello the mediator did not take stays owed, and the outbox is still served")
   func helloNotTakenStaysOwed() async throws {
     let (alice, bob) = try await accepted(.new)

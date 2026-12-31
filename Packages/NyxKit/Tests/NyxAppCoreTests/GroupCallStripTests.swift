@@ -152,7 +152,8 @@ struct GroupCallRequestTests {
         onion: route),
       store: StubGroupCalls(), outbox: NoOutbox(), context: { _ in nil },
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
-      makeChannel: { _ in NoChannel() }, system: NoSystem(), isLinked: { false },
+      makeChannel: { _ in NoChannel() }, system: NoSystem(), seats: RootSeats(),
+      isOnMailbox: { _ in false }, keepPairsHeld: {}, releasePairs: {}, isLinked: { false },
       leavesTor: { true }, isLocked: { false })
   }
 }
@@ -187,8 +188,20 @@ struct NoOutbox: GroupCallOutbox {
 }
 
 private struct NoChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { nil }
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { nil }
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? { nil }
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? { nil }
+}
+
+/// Every member sits under its root, as on an account of one device.
+struct RootSeats: GroupCallSeats {
+  func ours(root: String) async -> String? { root }
+  func of(roots: [String]) async -> [String: String] {
+    Dictionary(uniqueKeysWithValues: roots.map { ($0, $0) })
+  }
+  func siblings(root: String, ours: String) async -> Set<String> { [] }
+  func changes(ours: String) -> AsyncStream<[String: Data]> { AsyncStream { $0.finish() } }
 }
 
 struct NoSystem: GroupCallSystem {

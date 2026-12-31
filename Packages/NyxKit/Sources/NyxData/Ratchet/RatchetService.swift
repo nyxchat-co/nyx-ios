@@ -25,10 +25,13 @@ public enum InitReason: String, Sendable, Hashable, CaseIterable {
 public struct SessionReady: Sendable, Hashable, CustomStringConvertible {
   public let ourDid: String
   public let peerDid: String
+  /// The session was held since a call (`RatchetService.releaseHeld()`), and is told of only now.
+  public let wasHeld: Bool
 
-  public init(ourDid: String, peerDid: String) {
+  public init(ourDid: String, peerDid: String, wasHeld: Bool = false) {
     self.ourDid = ourDid
     self.peerDid = peerDid
+    self.wasHeld = wasHeld
   }
 
   public var description: String { "SessionReady" }
@@ -164,6 +167,23 @@ public final class RatchetService: RatchetReceiving, Sendable {
     let peerDid: String
   }
 
+  /// Why nothing is sent to a pair whose session was made in the room of a call: what is owed to a
+  /// seat that is new there would leave as it appears, and tell the mediator whose seat it is.
+  private enum Hold: Equatable {
+    /// A call is on, or nothing has released it yet.
+    case inCall
+    /// The call is over and the wait of this release runs.
+    case releasing(Int)
+  }
+
+  /// The held pairs, in memory only: a new process holds nothing.
+  private let holds = OSAllocatedUnfairLock<(next: Int, pairs: [PairKey: Hold])>(
+    initialState: (0, [:]))
+  private let holdSleep: @Sendable (Duration) async -> Void
+
+  /// The bounds of the random wait of each held pair after its call.
+  static let heldWaitSeconds: ClosedRange<Int64> = 30...300
+
   /// A roster of a full group makes up to 99 sessions at once.
   private static let readyBuffer = 256
 
@@ -177,8 +197,12 @@ public final class RatchetService: RatchetReceiving, Sendable {
     deviceIntake: DeviceListIntake? = nil,
     initSender: @escaping @Sendable () -> any RatchetInitSending,
     clock: any NyxClock = SystemClock(),
-    newID: @escaping @Sendable () -> String = WireLimits.newID
+    newID: @escaping @Sendable () -> String = WireLimits.newID,
+    holdSleep: @escaping @Sendable (Duration) async -> Void = {
+      try? await Task.sleep(for: $0)
+    }
   ) {
+    self.holdSleep = holdSleep
     self.deviceStore = deviceStore
     self.deviceIntake = deviceIntake
     self.store = store
@@ -225,14 +249,28 @@ public final class RatchetService: RatchetReceiving, Sendable {
   ///   engine refuses.
   public func encrypt(ourDid: String, peerDid: String, plaintext: Data) async throws -> Data {
     try await transaction {
-      guard let session = try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid).first else {
-        throw RatchetNoSessionError()
-      }
-      let encrypted = try cryptoProvider.get().encrypt(
-        session: session.session, plaintext: plaintext)
-      try await store.updateSession(sessionId: session.sessionId, session: encrypted.session)
-      return encrypted.ct
+      try await encryptLocked(ourDid: ourDid, peerDid: peerDid, plaintext: plaintext)
     }
+  }
+
+  /// `encrypt(ourDid:peerDid:plaintext:)` for everything but the keys of a call: a held pair has
+  /// no session yet as far as this goes. Read inside the write, which a hold is made in.
+  func encryptUnlessHeld(ourDid: String, peerDid: String, plaintext: Data) async throws -> Data {
+    try await transaction {
+      if isHeld(ourDid: ourDid, peerDid: peerDid) { throw RatchetNoSessionError() }
+      return try await encryptLocked(ourDid: ourDid, peerDid: peerDid, plaintext: plaintext)
+    }
+  }
+
+  private func encryptLocked(ourDid: String, peerDid: String, plaintext: Data) async throws -> Data
+  {
+    guard let session = try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid).first else {
+      throw RatchetNoSessionError()
+    }
+    let encrypted = try cryptoProvider.get().encrypt(
+      session: session.session, plaintext: plaintext)
+    try await store.updateSession(sessionId: session.sessionId, session: encrypted.session)
+    return encrypted.ct
   }
 
   /// Whether `ciphertext` is a pre-key message, the first of a session.
@@ -248,44 +286,121 @@ public final class RatchetService: RatchetReceiving, Sendable {
   /// store and never asks for a reset: the carrier must not be able to reset or replace a session
   /// by sending garbage.
   ///
-  /// - Returns: the plaintext, or nil when no session opens the message.
-  public func openLive(ourDid: String, peerDid: String, ciphertext: Data) async -> Data? {
+  /// - Parameters:
+  ///   - accept: judges what a session opened, inside the write that stores it: a refused message
+  ///     makes no session, spends no one-time key and moves no session on.
+  ///   - held: given for a message out of a call's room. A session it makes is held
+  ///     (`isHeld(ourDid:peerDid:)`), nothing is told of it, and `held` runs in the same write.
+  /// - Returns: the plaintext, or nil when no session opens the message or `accept` refuses it.
+  public func openLive(
+    ourDid: String, peerDid: String, ciphertext: Data,
+    accept: @Sendable (Data) -> Bool,
+    held: (@Sendable (_ peerDid: String) async throws -> Void)?
+  ) async -> Data? {
     do {
       let crypto = try cryptoProvider.get()
       let (plaintext, made) = try await transaction { () async throws -> (Data?, SessionReady?) in
-        let sessions = try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid)
-        if crypto.isPreKey(ciphertext) {
-          guard let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid),
-            peer.peerIk != nil
-          else { return (nil, nil) }
-          do {
-            let sessionId = try crypto.preKeySessionId(ciphertext)
-            if let existing = sessions.first(where: { $0.sessionId == sessionId }) {
-              return (try await decryptOn(crypto, existing, ciphertext), nil)
-            }
-            let frame = RatchetFrame(
-              ourDid: ourDid, peerDid: peerDid, to: [], ct: ciphertext, frameDigest: "",
-              createdTimeSeconds: 0)
-            let accepted = try await acceptPreKey(crypto, frame: frame, peer: peer)
-            return (accepted.plaintext, accepted.made)
-          } catch is RatchetCryptoError {
-            return (nil, nil)
-          }
-        }
-        for session in sessions {
-          do {
-            return (try await decryptOn(crypto, session, ciphertext), nil)
-          } catch let error as RatchetCryptoError {
-            if error.failure == .duplicate { return (nil, nil) }
-          }
-        }
-        return (nil, nil)
+        let (opened, made) = try await openLiveLocked(
+          crypto, ourDid: ourDid, peerDid: peerDid, ciphertext: ciphertext)
+        guard let opened else { return (nil, nil) }
+        guard accept(opened) else { throw RefusedLiveMessage() }
+        guard made != nil, let held else { return (opened, made) }
+        // Before the commit, so nothing can be sealed for the pair between the two
+        holds.withLock { $0.pairs[PairKey(ourDid: ourDid, peerDid: peerDid)] = .inCall }
+        try await held(peerDid)
+        return (opened, nil)
       }
       if let made { emit(made) }
       return plaintext
     } catch {
       return nil
     }
+  }
+
+  private struct RefusedLiveMessage: Error {}
+
+  private func openLiveLocked(
+    _ crypto: any RatchetCrypto, ourDid: String, peerDid: String, ciphertext: Data
+  ) async throws -> (Data?, SessionReady?) {
+    let sessions = try await store.sessionsOf(ourDid: ourDid, peerDid: peerDid)
+    if crypto.isPreKey(ciphertext) {
+      guard let peer = try await store.getPeer(ourDid: ourDid, peerDid: peerDid),
+        peer.peerIk != nil
+      else { return (nil, nil) }
+      do {
+        let sessionId = try crypto.preKeySessionId(ciphertext)
+        if let existing = sessions.first(where: { $0.sessionId == sessionId }) {
+          return (try await decryptOn(crypto, existing, ciphertext), nil)
+        }
+        let frame = RatchetFrame(
+          ourDid: ourDid, peerDid: peerDid, to: [], ct: ciphertext, frameDigest: "",
+          createdTimeSeconds: 0)
+        let accepted = try await acceptPreKey(crypto, frame: frame, peer: peer)
+        return (accepted.plaintext, accepted.made)
+      } catch is RatchetCryptoError {
+        return (nil, nil)
+      }
+    }
+    for session in sessions {
+      do {
+        return (try await decryptOn(crypto, session, ciphertext), nil)
+      } catch let error as RatchetCryptoError {
+        if error.failure == .duplicate { return (nil, nil) }
+      }
+    }
+    return (nil, nil)
+  }
+
+  // MARK: - Held pairs
+
+  /// Whether nothing is to be sealed for the pair yet: its session was made in the room of a call.
+  public func isHeld(ourDid: String, peerDid: String) -> Bool {
+    holds.withLock { $0.pairs[PairKey(ourDid: ourDid, peerDid: peerDid)] != nil }
+  }
+
+  /// A call starts: what is held stays held however long it lasts.
+  public func keepHeld() {
+    holds.withLock { holds in
+      for pair in holds.pairs.keys { holds.pairs[pair] = .inCall }
+    }
+  }
+
+  /// The call is over: each held pair is told of as a ready session after a random wait of its
+  /// own, or with the next frame from it. Returns once all are.
+  public func releaseHeld() async {
+    let due = holds.withLock { holds in
+      holds.pairs.filter { $0.value == .inCall }.keys.map { pair in
+        holds.next += 1
+        holds.pairs[pair] = .releasing(holds.next)
+        return (pair: pair, token: holds.next)
+      }
+    }
+    await withTaskGroup(of: Void.self) { group in
+      for (pair, token) in due {
+        group.addTask { [self] in
+          await holdSleep(.seconds(Int64.random(in: Self.heldWaitSeconds)))
+          release(pair, waiting: .releasing(token))
+        }
+      }
+    }
+  }
+
+  private func release(_ pair: PairKey, waiting: Hold) {
+    let released = holds.withLock { holds in
+      guard holds.pairs[pair] == waiting else { return false }
+      holds.pairs[pair] = nil
+      return true
+    }
+    if released {
+      emit(SessionReady(ourDid: pair.ourDid, peerDid: pair.peerDid, wasHeld: true))
+    }
+  }
+
+  /// A frame of the pair came over the mediator: with no call on, it is free at once.
+  private func releaseOnFrame(ourDid: String, peerDid: String) {
+    let pair = PairKey(ourDid: ourDid, peerDid: peerDid)
+    guard let hold = holds.withLock({ $0.pairs[pair] }), hold != .inCall else { return }
+    release(pair, waiting: hold)
   }
 
   /// The identity key pinned for `peerDid` under `ourDid`, or nil when none is.
@@ -442,6 +557,7 @@ public final class RatchetService: RatchetReceiving, Sendable {
       try await store.deleteAccount(ourDid)
     }
     initTakenAt.withLock { taken in taken = taken.filter { $0.key.ourDid != ourDid } }
+    holds.withLock { holds in holds.pairs = holds.pairs.filter { $0.key.ourDid != ourDid } }
   }
 
   /// Drops the sessions and record of one peer of `ourDid`, so it runs inside the transaction that
@@ -452,7 +568,9 @@ public final class RatchetService: RatchetReceiving, Sendable {
       try await store.deleteSessionsOf(ourDid: ourDid, peerDid: peerDid)
       try await store.deletePeer(ourDid: ourDid, peerDid: peerDid)
     }
-    _ = initTakenAt.withLock { $0.removeValue(forKey: PairKey(ourDid: ourDid, peerDid: peerDid)) }
+    let pair = PairKey(ourDid: ourDid, peerDid: peerDid)
+    _ = initTakenAt.withLock { $0.removeValue(forKey: pair) }
+    _ = holds.withLock { $0.pairs.removeValue(forKey: pair) }
   }
 
   // MARK: - Receive
@@ -492,6 +610,7 @@ public final class RatchetService: RatchetReceiving, Sendable {
       }
       return .dropped(reason)
     case .done(let outcome):
+      releaseOnFrame(ourDid: frame.ourDid, peerDid: frame.peerDid)
       if let handler = arrivalHandler.withLock({ $0 }) {
         let (ours, peer) = (frame.ourDid, frame.peerDid)
         Task { await handler(ours, peer) }

@@ -265,10 +265,23 @@ extension AppContainer {
           return stream
         },
         makeMedia: { LiveKitGroupCallMedia() },
-        makeChannel: { [unowned self] ourDid in
-          RatchetGroupCallKeyChannel(service: session().ratchetService, ourDid: ourDid)
+        makeChannel: { [unowned self] seatDid in
+          RatchetGroupCallKeyChannel(
+            service: session().ratchetService, ringKeys: session().groupRingKeyStore,
+            ourDid: seatDid)
         },
         system: CallKitGroupCallSystem(system: callKitSystem),
+        seats: SessionGroupCallSeats(seats: { [unowned self] in
+          DeviceGroupCallSeats(
+            directory: session().deviceDirectory, store: session().deviceStore)
+        }),
+        isOnMailbox: { [unowned self] did in
+          // A registry that cannot tell counts as a mailbox
+          if (try? await session().mailboxStore.get(did: did)) != nil { return true }
+          return (try? await naviaManager.isMailboxDidIfOpen(did)) ?? true
+        },
+        keepPairsHeld: { [unowned self] in session().ratchetService.keepHeld() },
+        releasePairs: { [unowned self] in await session().ratchetService.releaseHeld() },
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
         isLocked: isAppLocked,
@@ -324,18 +337,36 @@ struct CallKitGroupCallSystem: GroupCallSystem {
   func isOn(uuid: UUID) async -> Bool { system.isOn(uuid: uuid) }
 }
 
-/// `GroupCallKeyChannel` over the pairwise ratchet sessions of our DID in the group.
+/// `GroupCallKeyChannel` over the pairwise ratchet sessions of the DID we sit under. A session a
+/// member's first key makes is held until after the call, and owes its pair our ring key again.
 struct RatchetGroupCallKeyChannel: GroupCallKeyChannel {
   let service: RatchetService
+  let ringKeys: GroupRingKeyStore
   let ourDid: String
 
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? {
-    try? await service.encrypt(ourDid: ourDid, peerDid: memberDid, plaintext: plaintext)
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? {
+    try? await service.encrypt(ourDid: ourDid, peerDid: seatDid, plaintext: plaintext)
   }
 
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? {
-    await service.openLive(ourDid: ourDid, peerDid: memberDid, ciphertext: ciphertext)
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? {
+    await service.openLive(
+      ourDid: ourDid, peerDid: seatDid, ciphertext: ciphertext, accept: accept,
+      held: { [ringKeys] peer in _ = try await ringKeys.clearSent(did: peer) })
   }
+}
+
+/// `GroupCallSeats` over the session's database, which exists only once the session does.
+struct SessionGroupCallSeats: GroupCallSeats {
+  let seats: @Sendable () -> DeviceGroupCallSeats
+
+  func ours(root: String) async -> String? { await seats().ours(root: root) }
+  func of(roots: [String]) async -> [String: String] { await seats().of(roots: roots) }
+  func siblings(root: String, ours: String) async -> Set<String> {
+    await seats().siblings(root: root, ours: ours)
+  }
+  func changes(ours: String) -> AsyncStream<[String: Data]> { seats().changes(ours: ours) }
 }
 
 /// `GroupCallStore` over the session's database, which exists only once the session does.

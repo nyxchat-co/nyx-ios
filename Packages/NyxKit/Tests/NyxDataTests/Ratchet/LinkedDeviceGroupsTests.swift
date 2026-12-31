@@ -97,6 +97,7 @@ struct LinkedDeviceGroupsTests {
   private func opened(
     _ ciphertext: Data, at device: RatchetPeer, as ourDid: String, from peerDid: String
   ) async -> Data? {
-    await device.service.openLive(ourDid: ourDid, peerDid: peerDid, ciphertext: ciphertext)
+    await device.service.openLive(
+      ourDid: ourDid, peerDid: peerDid, ciphertext: ciphertext, accept: { _ in true }, held: nil)
   }
 }

@@ -51,6 +51,12 @@ struct GroupCallManagerTests {
   /// Whether the look at the group of a new call waits, and for what.
   private let holdsContext = OSAllocatedUnfairLock(initialState: false)
   private let contextRelease = AsyncStream.makeStream(of: Void.self)
+  private let lists = OSAllocatedUnfairLock(initialState: StubSeats.Lists())
+  private let identities = Feed<[String: Data]>()
+  /// What the manager did with the pairs a call holds, in order.
+  private let pairs = OSAllocatedUnfairLock(initialState: [String]())
+  private let isOnMailbox = OSAllocatedUnfairLock(initialState: false)
+  private var seats: StubSeats { StubSeats(lists: lists, feed: identities) }
 
   private func manager(
     blockConnect: Bool, linked: Bool = false, joinable: GroupCall? = nil, blockFlush: Bool = false,
@@ -103,7 +109,10 @@ struct GroupCallManagerTests {
         return next
       },
       makeChannel: { _ in IdentityChannel() },
-      system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), isLinked: { linked },
+      system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), seats: seats,
+      isOnMailbox: { [isOnMailbox] _ in isOnMailbox.withLock { $0 } },
+      keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
+      releasePairs: { [pairs] in pairs.withLock { $0.append("release") } }, isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } }, isLocked: { [isLocked] in isLocked.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
@@ -171,13 +180,19 @@ struct GroupCallManagerTests {
 
   /// The packet that proves Ana's pid to us, who are `ownPid`.
   private static func proof(to ownPid: String) -> GroupCallMediaEvent {
+    proof(of: ana, to: ownPid)
+  }
+
+  private static func proof(of pid: String, root: String? = nil, to ownPid: String)
+    -> GroupCallMediaEvent
+  {
     let secret = videoCall.secret!
     let key = GroupCallDataMessage.key(
-      call: "c", pid: ana, index: 0, key: Data(repeating: 5, count: 32))
+      call: "c", pid: pid, index: 0, key: Data(repeating: 5, count: 32))
     return .data(
-      from: ana,
+      from: pid,
       payload: GroupCallPacket.seal(
-        key.encoded(), key: secret.dcKey, sender: ana,
+        key.encoded(root: root), key: secret.dcKey, sender: pid,
         recipient: ownPid)!)
   }
 
@@ -237,6 +252,69 @@ struct GroupCallManagerTests {
 
     #expect(log.withLock { !$0.contains("reportStarted") })
     #expect(await !manager.isInCall)
+  }
+
+  @Test("under a mailbox DID a start and a join ask the IP question, at every level")
+  func mailboxAsks() async {
+    let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
+    isOnMailbox.withLock { $0 = true }
+
+    #expect(await manager.start(groupId: "g", video: false, warned: false) == .needsIpWarning)
+    #expect(await manager.join(callId: "c", warned: false) == .needsIpWarning)
+    #expect(await manager.join(callId: "c", warned: true) == .started(callId: "c"))
+    // The word given holds through a change of route
+    await manager.routeChanged()
+    #expect(await manager.isInCall)
+    await manager.hangUp()
+  }
+
+  @Test("pairs made in the room stay held while a call is on and are released after it")
+  func holdsPairs() async {
+    let (manager, _) = manager(blockConnect: false)
+
+    _ = await manager.start(groupId: "g", video: false, warned: false)
+    #expect(pairs.withLock { $0 } == ["keep"])
+
+    await manager.hangUp()
+    await waitUntil { pairs.withLock { $0.last == "release" } }
+  }
+
+  struct Loss: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var devices = ["did:a2": "did:a"]
+    var key = 1
+  }
+
+  static let losses: [Loss] = [
+    Loss(testDescription: "the device left its member's list", devices: [:]),
+    Loss(testDescription: "the root has a new identity key", key: 2),
+  ]
+
+  @Test("a seat that left the list or whose root was rekeyed leaves the screen", arguments: losses)
+  func seatGoes(row: Loss) async {
+    lists.withLock { $0.devices = ["did:a2": "did:a"] }
+    let (manager, media) = manager(blockConnect: false, joinable: Self.videoCall)
+    _ = await manager.join(callId: "c", warned: false)
+    let pid = GroupCallPid.make(secret: Self.videoCall.secret!, groupDid: "did:a2")
+    identities.send(["did:a": Data([1])])
+    await waitUntil { identities.isHandled }
+    await say(
+      [
+        .peers([Self.snapshot(pid)]), .peerPresent(pid),
+        Self.proof(
+          of: pid, root: "did:a", to: media.ownPid.withLock { $0 }),
+      ], in: media)
+    await waitUntil { await shown(by: manager) == [pid] }
+
+    lists.withLock { $0.devices = row.devices }
+    identities.send(["did:a": Data([UInt8(row.key)])])
+
+    await waitUntil { await shown(by: manager).isEmpty }
+    await manager.hangUp()
+  }
+
+  private func shown(by manager: GroupCallManager) async -> [String] {
+    await manager.observe().first { _ in true }?.participants.map(\.pid) ?? []
   }
 
   @Test("a call that is on refuses the next, and a join without a room by its deadline is given up")
@@ -1428,8 +1506,32 @@ final class StubMedia: GroupCallMedia, @unchecked Sendable {
 }
 
 private struct IdentityChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? { plaintext }
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? { ciphertext }
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? { plaintext }
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? {
+    accept(ciphertext) ? ciphertext : nil
+  }
+}
+
+/// The seats of the device lists, as a test sets them.
+struct StubSeats: GroupCallSeats {
+  struct Lists: Sendable {
+    /// The seats besides the members' roots, seat DID to root.
+    var devices: [String: String] = [:]
+    var siblings: Set<String> = []
+    var ours: String?
+  }
+  let lists: OSAllocatedUnfairLock<Lists>
+  let feed: Feed<[String: Data]>
+
+  func ours(root: String) async -> String? { lists.withLock { $0.ours } ?? root }
+  func of(roots: [String]) async -> [String: String] {
+    let devices = lists.withLock { $0.devices }.filter { roots.contains($0.value) }
+    return Dictionary(uniqueKeysWithValues: roots.map { ($0, $0) }).merging(devices) { $1 }
+  }
+  func siblings(root: String, ours: String) async -> Set<String> { lists.withLock { $0.siblings } }
+  func changes(ours: String) -> AsyncStream<[String: Data]> { feed.read() }
 }
 
 private struct StubStore: GroupCallStore {

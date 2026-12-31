@@ -582,11 +582,12 @@ struct GroupCallScreen: View {
           AvatarImage(
             name: GroupCallTile.name(participant), seed: model.seed(of: participant),
             picture: participant.picture, size: .ui(40), cornerRadius: .ui(20))
-          Text(GroupCallTile.name(participant))
-            .nyxTextStyleInLineBox(NyxTypography.bodyLarge)
-            .foregroundStyle(theme.colors.content.color)
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+          GroupCallNameLine(
+            text: GroupCallTile.label(participant), name: GroupCallTile.name(participant),
+            style: NyxTypography.bodyLarge
+          )
+          .foregroundStyle(theme.colors.content.color)
+          .frame(maxWidth: .infinity, alignment: .leading)
           if participant.muted {
             NyxIconView(icon: .microphoneOffFilled, size: .ui(20))
               .foregroundStyle(theme.colors.content.color)
@@ -614,6 +615,12 @@ struct GroupCallTile: View {
       ? L10n.string(.groupCallUnknownParticipant) : participant.name
   }
 
+  /// What is written under a participant: a member's second device is told apart from the first.
+  static func label(_ participant: GroupCallParticipant) -> String {
+    participant.otherDevice
+      ? L10n.string(.gcallOtherDevice, name(participant)) : name(participant)
+  }
+
   var body: some View {
     ZStack(alignment: .bottomLeading) {
       RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusXLarge)
@@ -636,9 +643,9 @@ struct GroupCallTile: View {
           NyxIconView(icon: .microphoneOffFilled, size: .ui(16))
             .accessibilityLabel(L10n.string(.gcallMuted))
         }
-        Text(Self.name(participant))
-          .nyxTextStyleInLineBox(NyxTypography.bodySmall)
-          .lineLimit(1)
+        GroupCallNameLine(
+          text: Self.label(participant), name: Self.name(participant),
+          style: NyxTypography.bodySmall)
       }
       .foregroundStyle(theme.colors.content.color)
       .padding(NyxDimensions.spacingSmall)
@@ -655,6 +662,37 @@ struct GroupCallTile: View {
   }
 }
 
+/// A line that says who is shown. Where it is too long the name in it is shortened, and what the
+/// line says beside the name stays whole.
+struct GroupCallNameLine: View {
+  let text: String
+  let name: String
+  let style: NyxTextStyle
+
+  /// `text` cut around the first place `name` stands in it; all of it as the name when it does
+  /// not.
+  static func parts(_ text: String, name: String) -> (before: String, name: String, after: String) {
+    guard let range = text.range(of: name, options: .literal) else { return ("", text, "") }
+    return (String(text[..<range.lowerBound]), name, String(text[range.upperBound...]))
+  }
+
+  var body: some View {
+    let parts = Self.parts(text, name: name)
+    HStack(spacing: 0) {
+      if !parts.before.isEmpty { line(parts.before).fixedSize() }
+      line(parts.name)
+      if !parts.after.isEmpty { line(parts.after).fixedSize() }
+    }
+    // Read by VoiceOver as one label
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(text)
+  }
+
+  private func line(_ part: String) -> some View {
+    Text(part).nyxTextStyleInLineBox(style).lineLimit(1)
+  }
+}
+
 /// The one screen of the call, drawn whole and large, with the name of whoever shares it.
 struct GroupCallScreenTile: View {
   @Environment(\.nyxTheme) private var theme
@@ -668,11 +706,12 @@ struct GroupCallScreenTile: View {
         GroupCallScreenVideo(pid: sharer.pid)
       }
       .clipShape(RoundedRectangle(cornerRadius: NyxDimensions.cornerRadiusXLarge))
-      Text(L10n.string(.gcallScreenOf, GroupCallTile.name(sharer)))
-        .nyxTextStyleInLineBox(NyxTypography.bodySmall)
-        .foregroundStyle(theme.colors.content.color)
-        .lineLimit(1)
-        .padding(NyxDimensions.spacingSmall)
+      GroupCallNameLine(
+        text: L10n.string(.gcallScreenOf, GroupCallTile.label(sharer)),
+        name: GroupCallTile.name(sharer), style: NyxTypography.bodySmall
+      )
+      .foregroundStyle(theme.colors.content.color)
+      .padding(NyxDimensions.spacingSmall)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

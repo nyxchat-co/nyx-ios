@@ -309,8 +309,11 @@ public final class SessionContainer: Sendable {
         devices: deviceStore, conversations: conversationStore, groupMembers: groupMemberStore,
         outbox: syncOutbox,
         oweList: { [unowned self] conversationId, recipient, list in
-          try await controlOutboxRepository.oweDevices(
+          try await controlOutboxRepository.oweDevicesUnlessQueued(
             conversationId: conversationId, recipient: recipient, body: list)
+        },
+        release: { [unowned self] conversationId, recipient in
+          await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         }, clock: app.systemClock)
     }
   }

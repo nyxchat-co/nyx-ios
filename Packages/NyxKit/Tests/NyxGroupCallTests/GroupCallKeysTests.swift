@@ -63,13 +63,23 @@ private final class RecordingMedia: GroupCallMedia, @unchecked Sendable {
 /// A channel whose "ciphertext" is the plaintext behind a prefix naming the pair, so the tests
 /// see who a message was sealed for.
 private struct PrefixChannel: GroupCallKeyChannel {
-  func seal(_ plaintext: Data, for memberDid: String) async -> Data? {
-    Data("\(memberDid)|".utf8) + plaintext
+  /// What a session opened and the caller then refused, which the real channel rolls back.
+  var refused = OSAllocatedUnfairLock(initialState: 0)
+
+  func seal(_ plaintext: Data, for seatDid: String) async -> Data? {
+    Data("\(seatDid)|".utf8) + plaintext
   }
-  func open(_ ciphertext: Data, from memberDid: String) async -> Data? {
-    let prefix = Data("\(memberDid)|".utf8)
+  func open(
+    _ ciphertext: Data, from seatDid: String, accept: @escaping @Sendable (Data) -> Bool
+  ) async -> Data? {
+    let prefix = Data("\(seatDid)|".utf8)
     guard ciphertext.starts(with: prefix) else { return nil }
-    return ciphertext.dropFirst(prefix.count)
+    let plain = Data(ciphertext.dropFirst(prefix.count))
+    guard accept(plain) else {
+      refused.withLock { $0 += 1 }
+      return nil
+    }
+    return plain
   }
 }
 
@@ -79,25 +89,45 @@ private struct PrefixChannel: GroupCallKeyChannel {
   private let roster = ["did:a", "did:b"]
   private let ownPid = GroupCallPid.make(secret: Self.sharedSecret, groupDid: "did:me")
 
+  /// A roster of members who sit under their roots, with `devices` as further seats.
+  private static func seats(_ members: [String], devices: [String: String] = [:])
+    -> GroupCallRoster
+  {
+    GroupCallRoster(
+      seats: Dictionary(uniqueKeysWithValues: members.map { ($0, $0) }).merging(devices) { $1 })
+  }
+
   private struct Harness {
     let keys: GroupCallKeys
     let media: RecordingMedia
     let pidA: String
     let pidB: String
-    let published: OSAllocatedUnfairLock<[[String: String]]>
-    var proven: [String: String] { published.withLock { $0.last } ?? [:] }
+    let published: OSAllocatedUnfairLock<[[String: GroupCallSeat]]>
+    let channel: PrefixChannel
+    var proven: [String: String] {
+      published.withLock { $0.last }?.mapValues(\.member) ?? [:]
+    }
+    var provenSeats: [String: String] {
+      published.withLock { $0.last }?.mapValues(\.did) ?? [:]
+    }
   }
 
-  private func harness(now: @escaping @Sendable () -> Int64 = { 0 }) -> Harness {
+  private func harness(
+    seats: GroupCallRoster? = nil, ourSeat: String = "did:me",
+    now: @escaping @Sendable () -> Int64 = { 0 }
+  ) -> Harness {
     let media = RecordingMedia()
-    let published = OSAllocatedUnfairLock(initialState: [[String: String]]())
+    let published = OSAllocatedUnfairLock(initialState: [[String: GroupCallSeat]]())
+    let channel = PrefixChannel()
     let keys = GroupCallKeys(
-      media: media, channel: PrefixChannel(), secret: secret, callId: "call",
-      ownPid: ownPid, roster: roster,
+      media: media, channel: channel, secret: secret, callId: "call",
+      ownPid: ownPid, ourSeat: ourSeat, ourRoot: "did:me",
+      roster: seats ?? Self.seats(roster),
       provenChanged: { proven in published.withLock { $0.append(proven) } }, now: now)
     return Harness(
       keys: keys, media: media, pidA: GroupCallPid.make(secret: secret, groupDid: "did:a"),
-      pidB: GroupCallPid.make(secret: secret, groupDid: "did:b"), published: published)
+      pidB: GroupCallPid.make(secret: secret, groupDid: "did:b"), published: published,
+      channel: channel)
   }
 
   /// What we sent to `pid`: nil for a cover, the message otherwise.
@@ -107,16 +137,17 @@ private struct PrefixChannel: GroupCallKeyChannel {
     guard
       let body = GroupCallPacket.open(
         sent.payload, key: secret.dcKey, sender: ownPid, recipient: sent.pid),
-      !body.isEmpty, let plain = await PrefixChannel().open(body, from: member)
+      !body.isEmpty,
+      let plain = await PrefixChannel().open(body, from: member, accept: { _ in true })
     else { return nil }
     return GroupCallDataMessage.decode(plain)
   }
 
   /// A packet from `pid`, as the SFU delivers it to us.
-  private func packet(_ message: GroupCallDataMessage, from pid: String, member: String) async
-    -> Data
-  {
-    let sealed = await PrefixChannel().seal(message.encoded(), for: member)!
+  private func packet(
+    _ message: GroupCallDataMessage, from pid: String, member: String, root: String? = nil
+  ) async -> Data {
+    let sealed = await PrefixChannel().seal(message.encoded(root: root), for: member)!
     return GroupCallPacket.seal(sealed, key: secret.dcKey, sender: pid, recipient: ownPid)!
   }
 
@@ -310,7 +341,7 @@ private struct PrefixChannel: GroupCallKeyChannel {
     await prove(h, h.pidB, member: "did:b")
     let before = h.media.log.withLock { $0.sent.count }
 
-    await h.keys.membersChanged(["did:b"])
+    await h.keys.rosterChanged(Self.seats(["did:b"]))
     #expect(h.media.log.withLock { $0.dropped } == [h.pidA])
     #expect(h.proven == [h.pidB: "did:b"])
     clock.withLock { $0 = 3_000 }
@@ -336,7 +367,7 @@ private struct PrefixChannel: GroupCallKeyChannel {
     let pidNew = GroupCallPid.make(secret: secret, groupDid: "did:new")
     await h.keys.peerPresent(pidNew)
 
-    await h.keys.membersChanged(["did:a", "did:b", "did:new"])
+    await h.keys.rosterChanged(Self.seats(["did:a", "did:b", "did:new"]))
     let sent = try #require(h.media.log.withLock { $0.sent }.last)
     #expect(sent.pid == pidNew)
     #expect(await message(sent, member: "did:new") != nil)
@@ -370,7 +401,7 @@ private struct PrefixChannel: GroupCallKeyChannel {
     let clock = OSAllocatedUnfairLock(initialState: Int64(0))
     let h = harness(now: { clock.withLock { $0 } })
     let pidC = GroupCallPid.make(secret: secret, groupDid: "did:c")
-    await h.keys.membersChanged(["did:a", "did:b", "did:c"])
+    await h.keys.rosterChanged(Self.seats(["did:a", "did:b", "did:c"]))
     await h.keys.peerPresent(h.pidA)
     await h.keys.peerPresent(pidC)
     await prove(h, h.pidA, member: "did:a")
@@ -486,5 +517,136 @@ private struct PrefixChannel: GroupCallKeyChannel {
     let sent = Array(h.media.log.withLock { $0.sent }.dropFirst(before))
     #expect(sent.count == 2)
     #expect(await message(sent[0], member: "did:a") == .need(call: "call", pid: ownPid))
+  }
+
+  private func sent(_ h: Harness) -> [(pid: String, payload: Data)] {
+    h.media.log.withLock { $0.sent }
+  }
+
+  struct Claim: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var call = "call"
+    var pid: String?
+    var root: String?
+    var isTaken = false
+  }
+
+  static let claims: [Claim] = [
+    Claim(testDescription: "the root its member's list gives", root: "did:a", isTaken: true),
+    Claim(testDescription: "no root"),
+    Claim(testDescription: "another member's root", root: "did:b"),
+    Claim(testDescription: "another call", call: "other", root: "did:a"),
+    Claim(testDescription: "another pseudonym", pid: "someone", root: "did:a"),
+  ]
+
+  @Test(
+    "a device's seat is taken only for a message of this call and pid that names its root",
+    arguments: claims)
+  func deviceSeat(row: Claim) async throws {
+    let h = harness(seats: Self.seats(roster, devices: ["did:a2": "did:a"]))
+    let pid = GroupCallPid.make(secret: secret, groupDid: "did:a2")
+    await h.keys.peerPresent(pid)
+
+    let key = GroupCallDataMessage.key(
+      call: row.call, pid: row.pid ?? pid, index: 0, key: Data(repeating: 5, count: 32))
+    await h.keys.received(
+      await packet(key, from: pid, member: "did:a2", root: row.root), from: pid)
+
+    #expect(h.proven == (row.isTaken ? [pid: "did:a"] : [:]))
+    #expect(h.provenSeats == (row.isTaken ? [pid: "did:a2"] : [:]))
+    #expect(h.media.log.withLock { $0.keys.isEmpty } != row.isTaken)
+    // Refused where the session is stored, so it leaves nothing there either
+    #expect(h.channel.refused.withLock { $0 } == (row.isTaken ? 0 : 1))
+  }
+
+  @Test(
+    "a sender under its device DID names its root, one under its root does not",
+    arguments: [("did:me", false), ("did:me2", true)])
+  func rootNamed(ourSeat: String, names: Bool) async throws {
+    let h = harness(ourSeat: ourSeat)
+    await h.keys.peerPresent(h.pidA)
+    let item = try #require(sent(h).first)
+    let body = try #require(
+      GroupCallPacket.open(item.payload, key: secret.dcKey, sender: ownPid, recipient: item.pid))
+    let plain = try #require(
+      await PrefixChannel().open(body, from: "did:a", accept: { _ in true }))
+
+    #expect(String(decoding: plain, as: UTF8.self).contains(#""root":"did:me""#) == names)
+  }
+
+  @Test("a seat of our own account gets a cover as it appears and one after the batch, and no more")
+  func ownSeatGetsCovers() async throws {
+    let clock = OSAllocatedUnfairLock(initialState: Int64(0))
+    var seats = Self.seats(roster)
+    seats.siblings = ["did:me2"]
+    let h = harness(seats: seats, now: { clock.withLock { $0 } })
+    let own = GroupCallPid.make(secret: secret, groupDid: "did:me2")
+    await h.keys.peerJoined(own)
+    #expect(sent(h).map(\.pid) == [own])
+    clock.withLock { $0 = GroupCallKeyPlan.joinBatchMs }
+    await h.keys.tick()
+    #expect(sent(h).map(\.pid) == [own, own])
+
+    // Whatever it says, it is nobody to us
+    await prove(h, own, member: "did:me2")
+    clock.withLock { $0 = 20_000 }
+    await h.keys.tick()
+    #expect(sent(h).count == 2)
+    #expect(h.proven.isEmpty)
+    #expect(h.media.log.withLock { $0.ratchets } == 0)
+
+    // Its leave turns our key, as that of anyone we sent packets to
+    let made = h.media.log.withLock { $0.made.count }
+    await h.keys.peerLeft(own)
+    clock.withLock { $0 = 30_000 }
+    await h.keys.tick()
+    #expect(h.media.log.withLock { $0.made.count } == made + 1)
+  }
+
+  struct Change: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var roster = ["did:a", "did:b"]
+    var devices = ["did:a2": "did:a"]
+    var rekeyed: Set<String> = []
+    let stillProven: [String]
+  }
+
+  static let changes: [Change] = [
+    Change(testDescription: "nothing changed", stillProven: ["did:a", "did:a2"]),
+    Change(testDescription: "the device left the list", devices: [:], stillProven: ["did:a"]),
+    Change(
+      testDescription: "another list names the device", devices: ["did:a2": "did:b"],
+      stillProven: ["did:a"]),
+    Change(
+      testDescription: "a new identity key of the device", rekeyed: ["did:a2"],
+      stillProven: ["did:a"]),
+    Change(testDescription: "a new identity key of the root", rekeyed: ["did:a"], stillProven: []),
+  ]
+
+  @Test(
+    "a seat that left, moved or was rekeyed is dropped as a leaver and the key turns",
+    arguments: changes)
+  func seatsChange(row: Change) async {
+    let clock = OSAllocatedUnfairLock(initialState: Int64(0))
+    let h = harness(
+      seats: Self.seats(roster, devices: ["did:a2": "did:a"]), now: { clock.withLock { $0 } })
+    let device = GroupCallPid.make(secret: secret, groupDid: "did:a2")
+    await h.keys.peerPresent(h.pidA)
+    await h.keys.peerPresent(device)
+    await prove(h, h.pidA, member: "did:a")
+    let key = GroupCallDataMessage.key(
+      call: "call", pid: device, index: 0, key: Data(repeating: 5, count: 32))
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:a"), from: device)
+    let made = h.media.log.withLock { $0.made.count }
+
+    await h.keys.rosterChanged(
+      Self.seats(row.roster, devices: row.devices), rekeyed: row.rekeyed)
+    clock.withLock { $0 = 30_000 }
+    await h.keys.tick()
+
+    #expect(h.provenSeats.values.sorted() == row.stillProven)
+    let turned = row.stillProven.count < 2
+    #expect((h.media.log.withLock { $0.made.count } > made) == turned)
   }
 }

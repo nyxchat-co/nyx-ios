@@ -49,7 +49,7 @@ struct SyncApplierTests {
       contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
-      outbox: outbox, oweList: { _, _, _ in }, clock: clock)
+      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
     let log = effects
     applier = SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,
@@ -346,6 +346,21 @@ struct SyncApplierTests {
     #expect(effects.events.count == 1)
     #expect(effects.events.first?.hasPrefix("inbound ") == true)
     #expect(effects.events.first?.contains(Self.peer) == true)
+  }
+
+  @Test("a relayed call start goes through the handlers")
+  func relayedCallStart() async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
+        linkPeerDid: "m-peer"))
+    let start = SyncItem.recv(
+      conv: Self.chat, from: Self.peer, receivedAt: 700, inner: inner("m1", .gcallStart, "{}"))
+
+    try await applier.applySync(
+      messageJson: SyncBody.frameOf([start], from: "m-peer", to: "m-ours"))
+
+    #expect(effects.events.map { $0.hasPrefix("inbound ") } == [true])
   }
 
   @Test("a frame from a DID that is no own device changes nothing")

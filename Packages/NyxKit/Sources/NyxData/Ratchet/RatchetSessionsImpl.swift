@@ -124,7 +124,9 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         let wait = try await serve(ratchet, ourDid: next.ourDid, peerDid: next.peerDid)
         later.after(RatchetPair(ourDid: next.ourDid, peerDid: next.peerDid), wait)
         // A device of ours linked later starts its session to the peer from this spare
-        await parkSpare(next.ourDid, next.peerDid)
+        if !ratchet.isHeld(ourDid: next.ourDid, peerDid: next.peerDid) {
+          await parkSpare(next.ourDid, next.peerDid)
+        }
         await onSessionReady()
       } catch is CancellationError {
         return
@@ -222,7 +224,9 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
       }
       // A session made while nothing collected `sessionReady` still parks its spare
       for peer in try await directory.allPeers() {
-        if try await ratchet.hasSession(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid) {
+        if !ratchet.isHeld(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid),
+          try await ratchet.hasSession(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid)
+        {
           await parkSpare(peer.pair.ourDid, peer.pair.peerDid)
         }
       }
@@ -246,6 +250,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     _ ratchet: RatchetService, ourDid: String, peerDid: String, due: Bool = false
   ) async throws -> Int64 {
     try await serving.withLock {
+      // Served when the hold is released, which nudges again
+      if ratchet.isHeld(ourDid: ourDid, peerDid: peerDid) { return 0 }
       let owed = try await ratchet.owedOf(ourDid: ourDid, peerDid: peerDid)
       if owed?.hello == true, try await initSender().sendHello(ourDid: ourDid, peerDid: peerDid) {
         try await ratchet.helloDone(ourDid: ourDid, peerDid: peerDid)

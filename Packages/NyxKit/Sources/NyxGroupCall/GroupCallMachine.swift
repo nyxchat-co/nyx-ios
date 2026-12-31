@@ -4,7 +4,8 @@ import NyxDomain
 /// The state of one group call as a value: events in, effects out, so every transition is a table
 /// row in the tests. `GroupCallManager` feeds it from the room and the screen and carries out the
 /// effects. A participant is shown, and its screen share taken, only once its pid is proven: a
-/// message of it opened in the ratchet session of the member its tag names.
+/// message of it opened in the ratchet session of the seat its tag names. Two devices of a member
+/// are two participants; a seat that proved again under a newer pid replaces the older one.
 struct GroupCallMachine: Sendable {
   struct Member: Sendable, Equatable {
     let name: String
@@ -21,8 +22,8 @@ struct GroupCallMachine: Sendable {
     case reconnected
     case disconnected(failed: Bool)
     case peers([GroupCallPeerSnapshot])
-    /// The proven pids with the member each belongs to, after any of them changed.
-    case proven([String: String])
+    /// The proven pids with the seat each belongs to, after any of them changed.
+    case proven([String: GroupCallSeat])
     /// The members of the group with the name to show, after any of them changed.
     case members([String: Member])
     case hangUp
@@ -49,8 +50,12 @@ struct GroupCallMachine: Sendable {
   private(set) var handover: GroupCallState?
   var shown: GroupCallState { handover ?? state }
   private var members: [String: Member]
-  private var proven: [String: String] = [:]
+  private var proven: [String: GroupCallSeat] = [:]
+  /// The pids whose seat has proved under a newer one.
+  private var replaced: Set<String> = []
   private var peers: [GroupCallPeerSnapshot] = []
+  /// The pids in the room, in the order they were first seen there.
+  private var arrivals: [String] = []
   /// The participants that share a screen, the one that started last at the end.
   private var sharers: [String] = []
 
@@ -70,6 +75,8 @@ struct GroupCallMachine: Sendable {
     case (.joining, .tryAgain):
       peers = []
       proven = [:]
+      replaced = []
+      arrivals = []
       return [.requestGrant]
     case (.joining, .connected):
       state.phase = .active
@@ -84,10 +91,19 @@ struct GroupCallMachine: Sendable {
     case (.joining, .peers(let peers)), (.active, .peers(let peers)),
       (.reconnecting, .peers(let peers)):
       self.peers = peers
+      let here = Set(peers.map(\.pid))
+      arrivals.removeAll { !here.contains($0) }
+      arrivals += peers.map(\.pid).filter { !arrivals.contains($0) }.sorted()
       refresh()
       return []
     case (.joining, .proven(let proven)), (.active, .proven(let proven)),
       (.reconnecting, .proven(let proven)):
+      for (pid, seat) in proven where self.proven[pid] == nil {
+        for (older, held) in self.proven where older != pid && held.did == seat.did {
+          replaced.insert(older)
+        }
+        replaced.remove(pid)
+      }
       self.proven = proven
       refresh()
       return []
@@ -143,18 +159,28 @@ struct GroupCallMachine: Sendable {
 
   private mutating func refresh() {
     guard state.phase == .active || state.phase == .reconnecting else { return }
-    let shown = peers.filter { proven[$0.pid] != nil }
-    state.participants = shown.compactMap(participant)
+    let shown = peers.filter { proven[$0.pid] != nil && !replaced.contains($0.pid) }
+    let pids = Set(shown.map(\.pid))
+    var members: Set<String> = []
+    // Of two devices of a member, the one that came later is told apart
+    let later = Set(
+      arrivals.filter { pid in
+        guard pids.contains(pid), let seat = proven[pid] else { return false }
+        return !members.insert(seat.member).inserted
+      })
+    state.participants = shown.compactMap { participant($0, otherDevice: later.contains($0.pid)) }
     let sharing = shown.filter(\.screen).map(\.pid)
     sharers = sharers.filter(sharing.contains) + sharing.filter { !sharers.contains($0) }
     state.screenSharer = sharers.last
   }
 
-  private func participant(_ peer: GroupCallPeerSnapshot) -> GroupCallParticipant? {
-    guard let did = proven[peer.pid] else { return nil }
+  private func participant(_ peer: GroupCallPeerSnapshot, otherDevice: Bool)
+    -> GroupCallParticipant?
+  {
+    guard let did = proven[peer.pid]?.member else { return nil }
     let member = members[did]
     return GroupCallParticipant(
       pid: peer.pid, memberDid: did, name: member?.name ?? "",
-      muted: peer.muted, camera: peer.camera, speaking: peer.speaking)
+      muted: peer.muted, camera: peer.camera, speaking: peer.speaking, otherDevice: otherDevice)
   }
 }

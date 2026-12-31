@@ -571,6 +571,22 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
   }
 
+  /// `oweDevices`, unless a row is queued for the recipient already: that one is current and may
+  /// carry the bundle of a new device, which a list alone must not replace.
+  public func oweDevicesUnlessQueued(
+    conversationId: String, recipient: String, body: DevicesBody
+  ) async throws {
+    try await transaction { [self] in
+      let queued = try await outboxStore.queuedAt(
+        kind: ControlOutboxKind.devices.rawValue, conversationId: conversationId,
+        targetSenderDid: "", targetWireId: "", recipientDid: recipient)
+      guard queued == nil else { return }
+      try await queue(
+        .devices, conversationId: conversationId, recipient: recipient,
+        now: clock.currentTimeMillis, payload: body.encoded().serialized())
+    }
+  }
+
   /// The `devices` row owed to `recipient` in `conversationId` is sent at once, not behind the next
   /// frame to it.
   public func releaseDevices(conversationId: String, recipient: String) async {
