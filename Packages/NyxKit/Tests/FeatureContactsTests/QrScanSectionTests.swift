@@ -104,10 +104,16 @@ struct InviteLinkTextTests {
       (.conversationCreateFailed, .qrScanErrorChatCreateFailed),
       (.invitationSendFailed, .qrScanErrorInviteSendFailed),
       (.linkInvalid, .inviteLinkInvalid),
+      (.mainOnly, .maximumFromMainDevice),
     ])
   func errorLines(error: QrScanError, key: L10nKey) {
     #expect(error.messageKey == key)
     #expect(L10n.string(key) != key.rawValue)
+  }
+
+  @Test("the code sheet of a linked device at Maximum sends the person to the main device")
+  func codeSheetMainOnly() {
+    #expect(CodeEntrySheet.text(.mainOnly) == L10n.string(.maximumFromMainDevice))
   }
 
   @Test("the confirmation's title names the inviter inside an isolate")

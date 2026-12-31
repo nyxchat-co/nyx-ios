@@ -215,8 +215,8 @@ public protocol CodeRelay: Sendable {
   /// Asks the main device to take the code written as `words`, and waits for its answer.
   func take(words: String) async -> CodeRelayAnswer
 
-  /// Asks the main device for a new invite code to show: the text its QR code carries.
-  func showCode() async -> String?
+  /// Asks the main device for a new invite code to show.
+  func showCode() async -> CodeRelayShown
 
   /// Asks the main device to take the invite a QR code or link carried, as `text`.
   func scan(text: String) async -> CodeRelayAnswer
@@ -233,11 +233,20 @@ public protocol CodeRelay: Sendable {
 
 /// A linked device holds no root key: what it does not override, the main device refuses.
 extension CodeRelay {
-  public func showCode() async -> String? { nil }
+  public func showCode() async -> CodeRelayShown { .failed }
   public func scan(text: String) async -> CodeRelayAnswer { .refused }
   public func createGroup(name: String) async -> CodeRelayAnswer { .refused }
   public func acceptGroup(id: String) async -> CodeRelayAnswer { .refused }
   public func inviteToGroup(id: String, pairwiseDid: String) async -> CodeRelayAnswer { .refused }
+}
+
+/// What came of asking the main device for a code to show.
+public enum CodeRelayShown: Sendable, Equatable {
+  /// The text the code's QR carries.
+  case code(String)
+  /// The main device does this only when the person asks it there.
+  case mainOnly
+  case failed
 }
 
 public enum CodeRelayAnswer: Sendable, Equatable {

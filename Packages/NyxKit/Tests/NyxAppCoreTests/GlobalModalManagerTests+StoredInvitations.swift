@@ -439,7 +439,8 @@ extension GlobalModalManagerTests {
     resolved: NameLog,
     recording: Bool,
     acceptBuildFails: Bool = false,
-    pendingInvites: FakeGroupRepository? = nil
+    pendingInvites: FakeGroupRepository? = nil,
+    relay: (any CodeRelay)? = nil
   ) -> GlobalModalManager {
     let pendingInvites = pendingInvites ?? groups
     let requireConnection = RequireConnectionUseCase(webSocketRepository: socket)
@@ -462,7 +463,7 @@ extension GlobalModalManagerTests {
       generateInviteQrCode: built("generateInviteQrCode") {
         GenerateInviteQrCodeWithRetryUseCase(
           inviteRepository: invites, qrCodeRenderer: FailingQrCodeRenderer(),
-          requireConnection: requireConnection)
+          requireConnection: requireConnection, relay: relay)
       },
       createGroup: built("createGroup") {
         CreateGroupUseCase(groupRepository: groups, requireConnection: requireConnection)
@@ -482,7 +483,8 @@ extension GlobalModalManagerTests {
       },
       dismissPendingInvitation: built("dismissPendingInvitation") {
         DismissPendingInvitationUseCase(inviteRepository: invites)
-      })
+      },
+      relay: { relay })
     return GlobalModalManager(useCases: useCases, session: session, navigationHandler: navigation)
   }
 

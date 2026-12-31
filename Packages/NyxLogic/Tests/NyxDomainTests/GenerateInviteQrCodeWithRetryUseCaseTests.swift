@@ -49,6 +49,21 @@ struct GenerateInviteQrCodeWithRetryUseCaseTests {
     inviteRepository.calls.filter { $0 == .generateInviteLink(contactName: Self.contact) }.count
   }
 
+  @Test("a linked device whose main device keeps the code to itself says so, and makes none")
+  func mainKeepsTheCode() async throws {
+    let linked = GenerateInviteQrCodeWithRetryUseCase(
+      inviteRepository: inviteRepository, qrCodeRenderer: qrCodeRenderer,
+      requireConnection: requireConnection, relay: MainKeepsTheCode())
+
+    let result = try await linked(contactName: Self.contact)
+
+    guard case .mainOnly = result else {
+      Issue.record("Expected mainOnly but was \(result)")
+      return
+    }
+    #expect(inviteRepository.calls.isEmpty)
+  }
+
   @Test("link and render succeed on the first attempt")
   func firstAttempt() async throws {
     givenLinks(.success(Self.link))
@@ -242,4 +257,10 @@ struct GenerateInviteQrCodeWithRetryUseCaseTests {
     #expect(time.now == .zero)
     #expect(sink.messages == ["Attempt 1 of 3 to generate the QR code"])
   }
+}
+
+private struct MainKeepsTheCode: CodeRelay {
+  func isLinked() async -> Bool { true }
+  func take(words: String) async -> CodeRelayAnswer { .mainOnly }
+  func showCode() async -> CodeRelayShown { .mainOnly }
 }

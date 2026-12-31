@@ -327,6 +327,50 @@ struct LinkDevicesTests {
     #expect(wire.sent.count == 2, "an answered ask is over, so this is a new one")
   }
 
+  private static let mainOnlyOps = [
+    Ask.showCode, Ask.takeCode, Ask.createGroup, Ask.acceptGroup, Ask.inviteGroup,
+  ]
+
+  @Test(
+    "at Maximum the main device runs nothing for a linked one and answers main-only",
+    arguments: mainOnlyOps)
+  func mainKeepsItsAsksAtMaximum(op: String) async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let args = JSONObject([
+      "code": .string("good words"), "name": .string("Friends"), "group_id": .string("g1"),
+      "members": .array(JSONArray([.string("did:peer:ana")])),
+      "at": .integer(SystemClock().currentTimeMillis),
+    ])
+
+    await requests(anonymity: true, ops: ops).take(from: device, Ask(id: "a8", op: op, args: args))
+
+    #expect(ops.ran.isEmpty)
+    #expect(wire.sent.count == 1 && wire.sent[0].envelope.contains("main-only"))
+  }
+
+  @Test("at Maximum a linked device queues no ask for what only the main device does")
+  func linkedSendsNoAskAtMaximum() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+    let requests = requests(anonymity: true)
+
+    for op in Self.mainOnlyOps {
+      #expect(await requests.ask(op, timeout: .milliseconds(50)) == .failed("main-only"))
+      #expect(
+        await requests.askOnce(op, args: JSONObject(), timeout: .milliseconds(50))
+          == .failed("main-only"))
+    }
+    #expect(wire.sent.isEmpty)
+    #expect(try await SyncStore(database: storage.database).pending(deviceId: "main").isEmpty)
+
+    // What makes no DID at the main device still goes
+    _ = await requests.ask(Ask.history, timeout: .milliseconds(50))
+    #expect(wire.sent.count == 1)
+  }
+
   @Test("the main device answers an ask from a linked device with its own use case")
   func mainAnswersAsk() async throws {
     let device = OwnDeviceRecord(
@@ -373,12 +417,12 @@ struct LinkDevicesTests {
   func mainInvitesIntoAGroup() async throws {
     let device = try await linkedDevice()
     let now = SystemClock().currentTimeMillis
-    func answer(at: Int64?, anonymity: Bool = false) async throws -> String? {
+    func answer(at: Int64?) async throws -> String? {
       var args = JSONObject([
         "group_id": .string("g1"), "members": .array(JSONArray([.string("did:peer:ana")])),
       ])
       if let at { args.put("at", at) }
-      await requests(anonymity: anonymity).take(
+      await requests().take(
         from: device, Ask(id: "a6", op: Ask.inviteGroup, args: args))
       let envelope = try #require(wire.sent.last).envelope
       return ["failed", "stale", "main-only"].first(where: envelope.contains)
@@ -389,21 +433,18 @@ struct LinkDevicesTests {
     for at in [now - 11 * 60 * 1_000, now + 11 * 60 * 1_000, nil] {
       #expect(try await answer(at: at) == "stale")
     }
-    #expect(
-      try await answer(at: now, anonymity: true) == "main-only",
-      "the invite would follow the request onto the contact's mailbox")
   }
 
-  @Test("the main device invites with a new group, not at Maximum, and makes none for an old ask")
+  @Test("the main device invites with a new group, and makes none for an old ask")
   func mainCreatesAGroup() async throws {
     let device = try await linkedDevice()
     let now = SystemClock().currentTimeMillis
-    func answer(at: Int64?, anonymity: Bool = false) async throws -> String? {
+    func answer(at: Int64?) async throws -> String? {
       var args = JSONObject([
         "name": .string("Friends"), "members": .array(JSONArray([.string("did:peer:ana")])),
       ])
       if let at { args.put("at", at) }
-      await requests(anonymity: anonymity).take(
+      await requests().take(
         from: device, Ask(id: "a7", op: Ask.createGroup, args: args))
       let envelope = try #require(wire.sent.last).envelope
       return ["stale", "group-of-1", "group-of-0"].first(where: envelope.contains)
@@ -412,7 +453,6 @@ struct LinkDevicesTests {
     #expect(try await answer(at: now) == "group-of-1")
     #expect(try await answer(at: nil) == "group-of-1", "1.0 names no time")
     #expect(try await answer(at: now - 11 * 60 * 1_000) == "stale")
-    #expect(try await answer(at: now, anonymity: true) == "group-of-0")
   }
 
   @Test("the main device answers a history ask with the QR text of the LAN transfer")
@@ -431,9 +471,11 @@ struct LinkDevicesTests {
     return device
   }
 
-  private func requests(anonymity: Bool = false) -> RootRequests {
+  private func requests(anonymity: Bool = false, ops: FakeRootOps = FakeRootOps())
+    -> RootRequests
+  {
     RootRequests(
-      store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
+      store: store, directory: directory, outbox: outbox, ops: ops,
       anonymity: FixedAnonymity(isOn: anonymity))
   }
 }
@@ -466,10 +508,21 @@ struct FakeLinkSigner: ListSigner {
   func tag(of blob: Data) async throws -> String { "t" }
 }
 
-private struct FakeRootOps: RootOps {
-  func showCode() async -> String? { "code" }
+private final class FakeRootOps: RootOps {
+  private let calls = OSAllocatedUnfairLock(initialState: [String]())
+
+  /// What the main device was made to do.
+  var ran: [String] { calls.withLock { $0 } }
+
+  private func record(_ call: String) { calls.withLock { $0.append(call) } }
+
+  func showCode() async -> String? {
+    record("showCode")
+    return "code"
+  }
   func takeCode(_ code: String) async -> TakeCodeOutcome {
-    switch code {
+    record("takeCode")
+    return switch code {
     case "good words": .sent("conv-1")
     case "known code": .known
     case "no code": .invalid
@@ -477,11 +530,16 @@ private struct FakeRootOps: RootOps {
     }
   }
   func createGroup(name: String, members: [String]) async -> String? {
-    "group-of-\(members.count)"
+    record("createGroup")
+    return "group-of-\(members.count)"
   }
-  func acceptGroup(_ groupId: String) async -> Bool { false }
+  func acceptGroup(_ groupId: String) async -> Bool {
+    record("acceptGroup")
+    return false
+  }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
-    groupId == "g1" && members == ["did:peer:ana"]
+    record("inviteToGroup")
+    return groupId == "g1" && members == ["did:peer:ana"]
   }
   func history() async -> String? { "lan-qr" }
 }

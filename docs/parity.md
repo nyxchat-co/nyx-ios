@@ -6725,6 +6725,16 @@ chat list, the Whistles list and the hidden list select several rows at once.
   is what `NoPersonalizedLearning` is on Android; the chat-list search bar takes the same two
   settings, since the code is typed into it.
 
+## Linked devices at Maximum
+
+At Maximum a linked device asks the main device for no invite code to show, no scan or word code,
+no new group and no joined group, as it asks for no group invite: each ask on the link pair, with
+the DID or the frame the main device makes right after it, would tie the two for the mediator.
+`RootRequests` holds it on both ends (a level that cannot be read is Maximum): the linked device
+sends nothing, and the main device, also for a 1.0 linked device, answers `main-only` before any
+work. The buttons stay, and the tap says `maximum_from_main_device`; a group invite keeps its own
+`group_invite_from_main_device`. nyx-android makes the same change.
+
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:

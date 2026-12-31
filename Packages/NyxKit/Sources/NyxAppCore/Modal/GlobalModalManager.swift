@@ -349,6 +349,10 @@ public final class GlobalModalManager: BaseViewModel {
         inviteModalState.isLoading = false
         inviteModalState.error = .errorNeedsConnection
         inviteModalState.errorAttempts = nil
+      case .mainOnly:
+        inviteModalState.isLoading = false
+        inviteModalState.error = .maximumFromMainDevice
+        inviteModalState.errorAttempts = nil
       }
     }
   }
@@ -549,6 +553,7 @@ public final class GlobalModalManager: BaseViewModel {
         createGroupModalState.error =
           switch answer {
           case .mainAway: .wordCodeErrorMainDevice
+          case .mainOnly: .maximumFromMainDevice
           case .clocksDiffer: .deviceClocksDiffer
           default: .createGroupErrorFailed
           }
@@ -689,12 +694,14 @@ public final class GlobalModalManager: BaseViewModel {
     launchWithErrorHandling { [weak self] in
       guard let self else { return }
       if let relay = await useCases.relay(), await relay.isLinked() {
-        if await relay.acceptGroup(id: inviteId) == .taken {
+        let answer = await relay.acceptGroup(id: inviteId)
+        if answer == .taken {
           markHandled(invite)
           hideGroupInviteModal()
         } else {
           groupInviteModalState.isLoading = false
-          groupInviteModalState.error = .groupInviteErrorAcceptFailed
+          groupInviteModalState.error =
+            answer == .mainOnly ? .maximumFromMainDevice : .groupInviteErrorAcceptFailed
         }
         return
       }

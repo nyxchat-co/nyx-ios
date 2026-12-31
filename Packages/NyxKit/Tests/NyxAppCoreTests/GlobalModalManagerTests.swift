@@ -133,6 +133,40 @@ struct GlobalModalManagerTests {
     #expect(!invites.calls.contains { if case .generateInviteLink = $0 { true } else { false } })
   }
 
+  @Test("a linked device at Maximum says on each sheet to do it on the main device")
+  func mainOnlySheets() async {
+    let manager = Self.managerOver(
+      FakeSessionState(authenticated: true), invites: invites, groups: groups, users: users,
+      socket: socket, navigation: navigation, resolved: resolved, recording: false,
+      relay: MainKeepsEverything())
+
+    manager.showInviteModal(contactName: "Alice")
+    manager.generateInviteQrCode()
+    await advanceUntilIdle(manager)
+    #expect(manager.inviteModalState.error == .maximumFromMainDevice)
+    #expect(!manager.inviteModalState.isLoading)
+
+    manager.showCreateGroupModal()
+    manager.updateGroupName("Team")
+    manager.createGroup()
+    await advanceUntilIdle(manager)
+    #expect(manager.createGroupModalState.error == .maximumFromMainDevice)
+    #expect(!manager.createGroupModalState.isLoading)
+
+    manager.showGroupInviteModal(Self.incomingInvite())
+    manager.acceptGroupInvite()
+    await advanceUntilIdle(manager)
+    #expect(manager.groupInviteModalState.error == .maximumFromMainDevice)
+    #expect(!manager.groupInviteModalState.isLoading)
+    // Nothing was done on this device in the main device's place
+    #expect(!groups.calls.contains(.createGroup(groupName: "Team")))
+    #expect(
+      !groups.calls.contains {
+        if case .acceptIncomingInvite = $0 { true } else { false }
+      })
+    #expect(!invites.calls.contains(.generateInviteLink(contactName: "Alice")))
+  }
+
   @Test("should make one invite code for two taps in a row")
   func generateInviteIgnoresASecondTap() async {
     manager.showInviteModal(contactName: "Alice")
@@ -671,4 +705,13 @@ struct FailingQrCodeRenderer: QrCodeRenderer {
   func render(content: String, sizePixels: Int) throws -> CGImage {
     throw TestFailure("no QR rendering in these tests")
   }
+}
+
+/// A linked device's relay at Maximum: the main device keeps every ask to itself.
+private struct MainKeepsEverything: CodeRelay {
+  func isLinked() async -> Bool { true }
+  func take(words: String) async -> CodeRelayAnswer { .mainOnly }
+  func showCode() async -> CodeRelayShown { .mainOnly }
+  func createGroup(name: String) async -> CodeRelayAnswer { .mainOnly }
+  func acceptGroup(id: String) async -> CodeRelayAnswer { .mainOnly }
 }
