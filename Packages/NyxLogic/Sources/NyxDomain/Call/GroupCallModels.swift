@@ -57,6 +57,12 @@ public enum GroupCallLimits {
   /// key. A higher one is cut down to this: as the higher `n` is kept, it would otherwise stand over
   /// every later key.
   public static let ringKeyMaxAheadMs: Int64 = 24 * 60 * 60 * 1_000
+  /// How often a main device raises the `n` of its ring key where a linked device was ever listed.
+  public static let ringKeyRaiseMs: Int64 = 7 * 24 * 60 * 60 * 1_000
+  /// How long after a linked device queued its ring key to a member it owes it again, drawn for
+  /// each: 5 to 9 days.
+  public static let ringKeyAgainMs: ClosedRange<Int64> =
+    (5 * 24 * 60 * 60 * 1_000)...(9 * 24 * 60 * 60 * 1_000)
   /// How long a tap on a call button waits in a room nobody else is in, before it gets a call of
   /// its own.
   public static let emptyRoomMs: Int64 = 8_000

@@ -14,6 +14,7 @@ import os
 @Suite(.timeLimit(.minutes(1)))
 struct GroupRingKeyRepositoryTests {
   static let now: Int64 = 1_700_000_000_000
+  static let hour = now - now % (60 * 60 * 1_000)
   static let ana = "did:peer:2.EzAna"
   static let gone = "did:peer:2.EzGone"
 
@@ -130,13 +131,54 @@ struct GroupRingKeyRepositoryTests {
     try await until { advertised.withLock { $0.filter { $0 == "g2" }.count } == 2 }
     await repository.reconcile("g2")
     #expect(try await own()?.key == nil)
-    #expect(try await own()?.n == Self.now)
+    #expect(try await own()?.n == Self.hour)
 
     maximum.withLock { $0 = false }
     level.yield(false)
-    try await until { try await own()?.n == Self.now + 1 }
+    try await until { try await own()?.n == Self.hour + 1 }
     level.finish()
     sessions.finish()
+  }
+
+  @Test("a key made as the level went to Maximum is taken back at once")
+  func maximumDuringAReconcile() async throws {
+    let me = "did:peer:2.EzMe"
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox, transaction: GRDBTransactionRunner(database: db.database),
+      wire: ScriptedControlWire(), removePacked: { _ in },
+      clock: ManualClock(wallMillis: Self.now), log: RecordingLogSink().log(.chat))
+    outbox.setGroupRingKeys(keys)
+    // Below Maximum when the reconcile asks first, at it afterwards
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let repository = GroupRingKeyRepository(
+      store: keys, groupMembers: db.groupMembers, mailboxes: MailboxStore(database: db.database),
+      devices: nil, outbox: { outbox }, sessionsReady: { AsyncStream { $0.finish() } },
+      readvertise: { _ in }, clock: ManualClock(wallMillis: Self.now),
+      isMaximum: {
+        asked.withLock {
+          $0 += 1
+          return $0 > 1
+        }
+      })
+    try await db.insert(
+      conversationRecord(
+        id: "g2", type: .group, name: "Work",
+        participants: [
+          participant(me, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.ana, "Ana", isCurrentUser: false),
+        ]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: me, displayName: "Me", isSelf: true, addedAt: 1))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: Self.ana, displayName: "Ana", addedAt: 1))
+
+    await repository.reconcile("g2")
+
+    let own = try #require(try await keys.rows(groupId: "g2").first { $0.did == me })
+    #expect(own.key == nil)
   }
 
   private func until(_ holds: () async throws -> Bool) async throws {

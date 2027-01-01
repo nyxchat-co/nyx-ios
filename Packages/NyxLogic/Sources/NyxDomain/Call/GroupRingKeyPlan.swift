@@ -7,6 +7,8 @@ import Foundation
 /// - A DID that was sent our key and is no longer among the start's recipients (it left, was
 ///   removed, moved or was unlinked) makes a new key with a higher `n`: every row is owed again,
 ///   and the DID is advertised anew so the mediator drops the old verifier.
+/// - `n` is the hour the key was made at, or one above the last, so that members of two of our
+///   groups learn nothing finer of when we made theirs.
 /// - Rows of DIDs that are no recipients any more are deleted.
 /// - In a group of at most `GroupCallLimits.ringMaxMembers`, ourselves included, every recipient
 ///   that has not been queued the current key is queued it; a larger group is queued nothing.
@@ -27,10 +29,12 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
   ///   - sent: each peer row's DID with its `sent_n`.
   ///   - recipients: the DIDs a `gcall-start` of the group fans out to now.
   ///   - members: the group's members, ourselves included.
+  ///   - raise: a member may hold another of our devices' keys under us, so our `n` goes a day past
+  ///     the hour, the key staying.
   ///   - newKey: makes the bytes of a new key.
   public static func of(
     own: (key: Data?, n: Int64)?, sent: [String: Int64?], recipients: [String], members: Int,
-    now: Int64, newKey: () -> Data
+    now: Int64, raise: Bool = false, newKey: () -> Data
   ) -> GroupRingKeyPlan {
     let wanted = Set(recipients)
     let gone = sent.keys.filter { !wanted.contains($0) }.sorted()
@@ -40,8 +44,11 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
     var renewed = false
     if key == nil || departed {
       key = newKey()
-      n = max(now, n + 1)
       renewed = true
+    }
+    if renewed || raise {
+      let hour = now - now % hourMs
+      n = max(n + 1, raise ? hour + GroupCallLimits.ringKeyMaxAheadMs : hour)
     }
     let queue =
       members <= GroupCallLimits.ringMaxMembers
@@ -49,4 +56,6 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
     return GroupRingKeyPlan(
       key: key ?? Data(), n: n, renewed: renewed, delete: gone, queue: queue)
   }
+
+  private static let hourMs: Int64 = 60 * 60 * 1_000
 }

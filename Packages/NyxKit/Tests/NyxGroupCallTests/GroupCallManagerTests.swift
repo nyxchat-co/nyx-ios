@@ -2,6 +2,7 @@ import Foundation
 import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
+import NyxTestSupport
 import Testing
 import os
 
@@ -78,7 +79,10 @@ struct GroupCallManagerTests {
     joinTakes: Duration = .zero, blockLook: Bool = false,
     joinAnswers: Result<GroupCallJoinReply, GroupCallJoinRouteError> = .success(
       GroupCallJoinReply(status: 200, body: Data(grantBody.utf8))),
-    onion: ScriptedRoute? = nil
+    onion: ScriptedRoute? = nil,
+    control: ScriptedControl = ScriptedControl([.acked]),
+    isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in true },
+    packer: FakeFramePacker = FakeFramePacker()
   ) -> (GroupCallManager, StubMedia) {
     let log = log
     let isTor = isTor
@@ -93,15 +97,18 @@ struct GroupCallManagerTests {
     }
     let media = room()
     let rooms = OSAllocatedUnfairLock(initialState: [media])
+    let writer = FakeConnectionWriter()
+    writer.answer { _ in false }
     let gate = scriptedGate(
-      control: ScriptedControl([.acked]), isMailbox: { _ in true },
+      control: control, isMailbox: isMailbox,
       clearnet: ScriptedRoute(
         reply: joinAnswers, hits: joinHits, delay: joinTakes, cancelled: joinCancelled,
         peeks: peeks, pids: pids),
       onion: onion
         ?? ScriptedRoute(
           reply: .success(GroupCallJoinReply(status: 404, body: Data())),
-          hits: OSAllocatedUnfairLock(initialState: 0)))
+          hits: OSAllocatedUnfairLock(initialState: 0)),
+      writer: writer, packer: packer)
     let members = roster.stream
     let manager = GroupCallManager(
       gate: gate,
@@ -314,6 +321,46 @@ struct GroupCallManagerTests {
     #expect(
       await manager.start(groupId: "g", video: false, warned: false) == .failed(.notReady))
     #expect(log.withLock { !$0.contains("reportStarted") })
+  }
+
+  struct Opened: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var mailbox = false
+    var held = false
+  }
+
+  static let opened: [Opened] = [
+    Opened(testDescription: "at Standard"),
+    Opened(testDescription: "of a chat on a mailbox", mailbox: true),
+    Opened(testDescription: "not ready to write at Maximum", mailbox: true, held: true),
+  ]
+
+  @Test(
+    "a linked device opens its room as its seat, and on the main socket only at Standard",
+    arguments: opened)
+  func opensAsTheSeat(row: Opened) async {
+    lists.withLock { $0.ours = "did:me-linked" }
+    isHeld.withLock { $0 = row.held }
+    let control = ScriptedControl([.acked])
+    let packer = FakeFramePacker()
+    let mailbox = row.mailbox
+    let (manager, _) = manager(
+      blockConnect: false, control: control,
+      isMailbox: { mailbox && $0 == "did:me-linked" }, packer: packer)
+
+    let entry = await manager.start(groupId: "g", video: false, warned: true)
+
+    let onMain = { packer.plaintexts.compactMap { $0.optJSONObject("body")?.optString("did") } }
+    if row.held {
+      #expect(entry == .failed(.notReady))
+    } else {
+      await waitUntil { !control.asked.isEmpty || !onMain().isEmpty }
+    }
+    #expect(onMain() == (row.mailbox || row.held ? [] : ["did:me-linked"]))
+    #expect(
+      control.asked.map { $0.members.optString("did") }
+        == (row.mailbox && !row.held ? ["did:me-linked"] : []))
+    await manager.hangUp()
   }
 
   struct Told: Sendable, CustomTestStringConvertible {

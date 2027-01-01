@@ -84,6 +84,40 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
+  /// Our key in `groupId` goes on under a higher `n`. Who was sent it stays known: they hold it
+  /// still, and its leaver still gets a new one made.
+  public func renumber(groupId: String, did: String, n: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_ring_keys SET n = ? WHERE group_id = ? AND did = ?",
+        arguments: [n, groupId, did])
+    }
+  }
+
+  /// Whether the `n` of our key in `groupId` is to be raised now: at most once in `every`,
+  /// counted by a note in `sync_revs`, which it writes.
+  public func takeRaise(groupId: String, now: Int64, every: Int64) async throws -> Bool {
+    try await database.write { db in
+      let note = "ring-key:\(groupId)"
+      let last = try Int64.fetchOne(
+        db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [note])
+      if let last, (0..<every).contains(now - last) { return false }
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [note, now])
+      return true
+    }
+  }
+
+  /// What was queued to `did` was refused: it is owed again. Not NULL, as the member may hold the
+  /// key from before, and our key must be made anew when it leaves.
+  public func markUnsent(groupId: String, did: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "UPDATE group_ring_keys SET sent_n = 0 WHERE group_id = ? AND did = ?",
+        arguments: [groupId, did])
+    }
+  }
+
   public func delete(groupId: String, dids: [String]) async throws {
     guard !dids.isEmpty else { return }
     try await database.write { db in

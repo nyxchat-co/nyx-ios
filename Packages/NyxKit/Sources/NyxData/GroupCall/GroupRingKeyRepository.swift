@@ -123,7 +123,11 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     guard isMaximum() == false else { return }
     do {
       if try await staysOffMain(groupId) { return }
-      if try await outbox().reconcileGroupRingKey(groupId: groupId) {
+      let changed = try await outbox().reconcileGroupRingKey(groupId: groupId)
+      // The level may have gone up while it ran, past the withdrawal
+      if isMaximum() == true {
+        await withdraw()
+      } else if changed {
         await readvertise(groupId)
       }
     } catch is CancellationError {

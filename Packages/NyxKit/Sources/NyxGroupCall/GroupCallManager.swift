@@ -438,8 +438,11 @@ public actor GroupCallManager {
     guard let context = await context(groupId), context.members.count > 1 else {
       return .failed(.unavailable)
     }
-    // A linked device the group has no DID of has no seat to start from
-    guard let place = await place(in: context) else { return .failed(.notReady) }
+    // A linked device the group has no DID of, or one that may not write from it yet, has no seat
+    // to start from
+    guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
+      return .failed(.notReady)
+    }
     if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     let before = (try? await store.live(groupId: groupId)) ?? []
     guard isWanted() else { return .replaced }
@@ -455,7 +458,8 @@ public actor GroupCallManager {
       call: call, secret: secret, context: context, place: place, origin: nil, warned: warned,
       adopting: system, isReplacement: system != nil)
     run.before = Set(before.map(\.callId))
-    run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: context.ourDid) }
+    // The room is opened as the seat: the group's root is the main device's to name, and its queue
+    run.opening = Task { [gate] in await gate.open(secret: secret, ourDid: place.seatDid) }
     return await begin(run, controls: controls)
   }
 

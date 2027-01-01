@@ -18,6 +18,8 @@ import os
 @Suite(.timeLimit(.minutes(1)))
 struct ControlOutboxGroupCallTests {
   private static let now: Int64 = 1_700_000_000_000
+  private static let hourMs: Int64 = 60 * 60 * 1_000
+  private static let hour = now - now % hourMs
   private static let groupMe = "did:peer:2.EzGroupMe"
   private static let ana = "did:peer:2.EzAna"
   private static let ben = "did:peer:2.EzBen"
@@ -265,7 +267,75 @@ struct ControlOutboxGroupCallTests {
     #expect(frame.optString("from") == Self.groupMe)
     let body = try #require(GroupRingKeyBody.decode(frame.opt("body")))
     #expect(body.key == (try await keys.key(groupId: "g1", did: Self.groupMe)))
-    #expect(body.n == Self.now)
+    #expect(body.n == Self.hour)
+  }
+
+  @Test("a ring key frame that was refused is owed again")
+  func refusedRingKeyIsOwedAgain() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    repository.setGroupRingKeys(keys)
+    _ = try await repository.reconcileGroupRingKey(groupId: "g1")
+    wire.answer(.refused)
+    _ = try await repository.releaseBehind(Self.ana)
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ben)"])
+
+    _ = try await repository.reconcileGroupRingKey(groupId: "g1")
+
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
+  }
+
+  @Test(
+    "where a linked device was listed the main device keeps its key and raises its n once a week",
+    // A group of three is queued the key again, one of nine is queued nothing
+    arguments: [0, 6])
+  func raisedWhereALinkedDeviceWas(more: Int) async throws {
+    for index in 0..<more {
+      try await db.groupMembers.insertMember(
+        GroupMemberRecord(
+          groupId: "g1", groupDid: "did:peer:2.EzMore\(index)", displayName: "More", addedAt: 1))
+    }
+    let keys = GroupRingKeyStore(database: db.database)
+    _ = try await db.deviceStore.apply(
+      DeviceListRecord(rootDid: Self.groupMe, own: true, version: 1, tag: "t", blob: Data()),
+      devices: [
+        DeviceRecord(
+          rootDid: Self.groupMe, deviceDid: "did:peer:2.EzGroupMe-tablet",
+          ik: Data(repeating: 1, count: 32))
+      ], now: 1)
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      devices: db.devices, removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    outbox.setGroupRingKeys(keys)
+    let key = Data(repeating: 3, count: 32)
+    // An `n` above the hour, with a key every member was queued
+    try await keys.renew(groupId: "g1", did: Self.groupMe, key: key, n: Self.now)
+    try await keys.markSent(groupId: "g1", did: Self.ana, n: Self.now)
+    try await keys.markSent(groupId: "g1", did: Self.ben, n: Self.now)
+    func own() async throws -> GroupRingKeyRecord? {
+      try await keys.rows(groupId: "g1").first { $0.did == Self.groupMe }
+    }
+    let raised = Self.hour + GroupCallLimits.ringKeyMaxAheadMs
+
+    #expect(try await outbox.reconcileGroupRingKey(groupId: "g1") == false)
+    #expect(try await own()?.n == raised)
+    #expect(try await own()?.key == key)
+    #expect(
+      try await owed
+        == (more == 0 ? ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"] : []))
+    // Who holds the key is not forgotten, or a leaver would keep one that still rings
+    #expect(
+      try await keys.rows(groupId: "g1").first { $0.did == Self.ana }?.sentN
+        == (more == 0 ? raised : Self.now))
+    clock.advance(by: .seconds(6 * 24 * 60 * 60))
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await own()?.n == raised)
+    clock.advance(by: .seconds(24 * 60 * 60))
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await own()?.n == raised + 7 * 24 * Self.hourMs)
   }
 
   @Test(
@@ -306,9 +376,16 @@ struct ControlOutboxGroupCallTests {
     #expect(frame.optString("type") == DIDCommType.gcallRingKeyDevice.rawValue)
     #expect(frame.optString("from") == Self.groupMe)
     #expect(try #require(GroupRingKeyBody.decode(frame.opt("body"))).n == 7)
-    // Queued once: the next look owes Ana nothing
+    // Queued once: the next look owes Ana nothing, and nor does one four days on
     _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
     #expect(try await owed == ["GCALL_RING_KEY|\(Self.ben)"])
+    clock.advance(by: .seconds(4 * 24 * 60 * 60))
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ben)"])
+    // Nine days on it is owed again, in case the member could not read it then
+    clock.advance(by: .seconds(5 * 24 * 60 * 60))
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
   }
 
   @Test("a member's first key has ours go to that member once more, and no later one does")

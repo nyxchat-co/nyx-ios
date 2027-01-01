@@ -875,28 +875,39 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         let party = try await partyOf(ConversationMapper.toDomainModel(entity))
       else { return false }
       guard let ours = try await devices.speakingDid(party.ourDid) else { return false }
-      // A linked device marks what it queued with the number negated. A positive one went in the
-      // plain frame, which a member drops from a linked device, and is owed again
       let linked = !KotlinText.equals(ours, party.ourDid)
+      let now = clock.currentTimeMillis
+      // A member may have filed a linked device's key under us, and keeps the higher `n`
+      var raise = false
+      if !linked, try await devices.hadDevices(party.ourDid) {
+        raise = try await store.takeRaise(
+          groupId: groupId, now: now, every: GroupCallLimits.ringKeyRaiseMs)
+      }
       let rows = try await store.rows(groupId: groupId)
       let own = rows.first { KotlinText.equals($0.did, ours) }
       var sent: [String: Int64?] = [:]
       for row in rows where !KotlinText.equals(row.did, ours) {
-        sent[row.did] = linked ? row.sentN.map { $0 < 0 ? -$0 : 0 } : row.sentN
+        // A linked device keeps, negated, when it owes the member the same key again: one too old
+        // to read its frame may have been updated since. Anything else it holds is owed now
+        sent[row.did] =
+          linked ? row.sentN.map { $0 < 0 && now < -$0 ? own?.n ?? 0 : 0 } : row.sentN
       }
-      let now = clock.currentTimeMillis
       let plan = GroupRingKeyPlan.of(
         own: own.flatMap { row in row.n.map { (key: row.key, n: $0) } },
         sent: sent, recipients: party.recipients,
         members: try await groupMemberStore.getMemberCount(groupId: groupId), now: now,
-        newKey: GroupRingKeyBody.newKey)
+        raise: raise, newKey: GroupRingKeyBody.newKey)
       if plan.renewed {
         try await store.renew(groupId: groupId, did: ours, key: plan.key, n: plan.n)
+      } else if plan.n != own?.n {
+        try await store.renumber(groupId: groupId, did: ours, n: plan.n)
       }
       try await store.delete(groupId: groupId, dids: plan.delete)
       for recipient in plan.queue {
         try await queue(.gcallRingKey, conversationId: groupId, recipient: recipient, now: now)
-        try await store.markSent(groupId: groupId, did: recipient, n: linked ? -plan.n : plan.n)
+        let mark =
+          linked ? -(max(now, plan.n) + Int64.random(in: GroupCallLimits.ringKeyAgainMs)) : plan.n
+        try await store.markSent(groupId: groupId, did: recipient, n: mark)
       }
       return plan.renewed
     }
@@ -1467,6 +1478,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       tally.sent += 1
     case .refused:
       state.withLock { $0.attempts[key] = nil }
+      // Else the member counts as sent and is never owed the key again
+      if row.kind == ControlOutboxKind.gcallRingKey.rawValue {
+        try await ringKeys.withLock({ $0 })?.markUnsent(
+          groupId: row.conversationId, did: row.recipientDid)
+      }
       tally.dropped += try await drop(row)
       tally.owed -= 1
     case .noSession:
