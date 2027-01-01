@@ -181,6 +181,14 @@ struct LoginContent: View {
   static let fingerprintInstructionStyle = NyxTypography.ambient.merging(
     fontFamily: .inter, fontWeight: .normal, fontSize: .ui(16), lineHeight: .ui(20))
 
+  /// `instruction` with a no-break space inside each biometry name, so no line splits one.
+  static func keepingBiometryNamesWhole(_ instruction: String) -> String {
+    DeviceBiometry.allCases.reduce(instruction) { text, biometry in
+      text.replacingOccurrences(
+        of: biometry.name, with: biometry.name.replacingOccurrences(of: " ", with: "\u{00A0}"))
+    }
+  }
+
   let state: LogInUiState
   let onPinChange: (String) -> Void
   let onPinResetHandled: () -> Void
@@ -373,9 +381,10 @@ struct LoginFingerprint: View {
               .frame(height: .ui(20))
 
             BalancedText(
-              DeviceBiometry.currentText(
-                named: .loginTouchBiometricInstructionDevice,
-                generic: .loginTouchFingerprintInstruction),
+              LoginContent.keepingBiometryNamesWhole(
+                DeviceBiometry.currentText(
+                  named: .loginTouchBiometricInstructionDevice,
+                  generic: .loginTouchFingerprintInstruction)),
               style: LoginContent.fingerprintInstructionStyle
             )
             .foregroundStyle(theme.colors.contentSecondary)

@@ -6,7 +6,7 @@ import SwiftUI
 /// Compose's `LineBreak.Heading`, which SwiftUI lacks. It is one `Text`, drawn in `style` as
 /// `nyxTextStyle(_:)` draws it, and aligned by `multilineTextAlignment`.
 public struct BalancedText: View {
-  private let text: String
+  let text: String
   private let style: NyxTextStyle
 
   /// One point, scaled with Dynamic Type along the style's curve.
@@ -42,6 +42,8 @@ struct BalancedLines {
   /// `maxWidth` does and splits no word, and of those the narrowest that leaves no line a single
   /// word and none ending on a hyphen, when there is one.
   func width(within maxWidth: CGFloat) -> CGFloat {
+    // A line break in the text makes two lines at any width, and there is no end to count down from
+    guard maxWidth.isFinite else { return maxWidth }
     let string = attributed(text)
     let typesetter = CTTypesetterCreateWithAttributedString(string)
     let count = lines(of: string, typesetter, at: maxWidth).count
