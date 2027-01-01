@@ -417,7 +417,8 @@ extension SessionContainer {
     single {
       ContactSync(
         store: deviceStore, directory: deviceDirectory, source: app.backupArchiveImpl,
-        roots: ownRoots, outbox: syncOutbox)
+        roots: ownRoots, outbox: syncOutbox,
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil })
     }
   }
 

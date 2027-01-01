@@ -4,17 +4,20 @@ import NyxL10n
 import SwiftUI
 import UIKit
 
-/// Asks the person to unlink the devices that were linked before maximum. A tap beside the sheet
-/// keeps them, as "Not now" does.
+/// Asks the person to unlink the devices that were linked before maximum. Only "Not now" keeps
+/// them for good; a tap beside the sheet puts the question off.
 struct RelinkSheet: View {
   @Environment(\.nyxTheme) private var theme
 
   let devices: [RelinkDevice]
+  /// The sheet came on screen, or a system controller is over it.
+  var onShown: () -> Void = {}
   let onUnlink: () -> Void
   let onKeep: () -> Void
+  let onDismiss: () -> Void
 
   var body: some View {
-    BottomSheetModal(title: L10n.string(.maxAnonTitle), onDismiss: onKeep) {
+    BottomSheetModal(title: L10n.string(.maxAnonTitle), onDismiss: onDismiss) {
       VStack(alignment: .leading, spacing: NyxDimensions.textGap) {
         ForEach(Self.paragraphs(devices), id: \.self) { paragraph in
           Text(paragraph)
@@ -33,6 +36,7 @@ struct RelinkSheet: View {
       }
       .padding(.horizontal, NyxDimensions.spacingSmall)
     }
+    .background { FrontWatch(onShown: onShown) }
     // The sheet comes unasked: a keyboard left up would cover it and type into what is behind it
     .onAppear {
       UIApplication.shared.sendAction(

@@ -6834,16 +6834,26 @@ A device linked below Maximum has a link pair that is no mailbox, and gets one o
 again (`RelinkAtMaximum`, as nyx-android's). The sheet of a raise names such devices, and its yes
 asks for the PIN; the yes is noted before the level changes (`relink-owed:<id>` in `sync_revs`) and
 the devices are unlinked once `storeRaise` holds, at the change or at the next session
-(`AccountLevelCatchUp`). A level that did not take unlinks nothing. An account at Maximum already is
-asked once (`RelinkSheet`, over the app past the PIN); "Not now" keeps the device
-(`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices. No chat moves
-either way while an unlink is owed or a device is not asked about. Linked devices do not follow from
-a root that is no mailbox onto a mailbox: their rows are retired and no list under the new root
-names them. A removal signs no list of a root no chat has, and a list of a move is signed anew when
-the devices it names are no longer the ones there are (`list-resigned:<root>`), which the contacts
-are then owed. iOS differs: a linked device has no Unlink button on Linked devices, so the note there
-stands alone; and if the list of that sheet's devices cannot be read, the raise shows no sheet and
-says it failed.
+(`AccountLevelCatchUp`). A level that did not take unlinks nothing. A yes for a device that is gone
+already, or that the removal refuses, is forgotten; one that could not be carried out stays. An
+account at Maximum already is asked once (`RelinkSheet`, over the app past the PIN); "Not now" keeps
+the device (`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices.
+No chat moves either way while an unlink is owed or a device is not asked about. Linked devices do
+not follow from a root that is no mailbox onto a mailbox: their rows are retired and no list under
+the new root names them. A root that is a mailbox is told to no device whose pair is none: no
+`contact` item of its chat, no DID of the device filed under it, no list. A removal signs no list of
+a root no chat has, and a list of a move is signed anew when the devices it names are no longer the
+ones there are (`list-resigned:<root>`), which the contacts are then owed. A move whose list was not
+settled before the session ended is settled by the next (`list-unsettled:<root>`). At Maximum a
+removal writes the pair of the removed device at once, and what the other devices are owed waits for
+their own turn.
+
+iOS differs: a linked device has no Unlink button on Linked devices, so the note there stands alone;
+if the list of that sheet's devices cannot be read, the raise shows no sheet and says it failed; a
+tap beside the asking sheet, or a swipe, answers nothing and it asks again when the session next
+opens, and the sheet takes no tap in its first second in front. nyx-android keeps the device on a
+swipe (`RelinkSheet.kt`), tells a device whose pair is no mailbox of a mailbox root (`SyncOutbox`,
+`OwnDeviceLists`), and dials every pair at a removal; the same changes are owed there.
 
 ## Linking a computer
 

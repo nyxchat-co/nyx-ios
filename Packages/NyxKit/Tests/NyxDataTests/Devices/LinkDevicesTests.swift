@@ -357,6 +357,22 @@ struct LinkDevicesTests {
     #expect(again?.version == list.version, "a named one is not signed again")
   }
 
+  @Test("a removal that cannot be stored is not said to be refused, and the device stays")
+  func removalNotStored() async throws {
+    _ = await linker().link(code())
+    try await storage.database.write { db in
+      try db.execute(
+        sql: "CREATE TRIGGER keep_device BEFORE DELETE ON own_devices "
+          + "BEGIN SELECT RAISE(ABORT, 'no'); END")
+    }
+
+    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
+      Self.nonce)
+
+    #expect(outcome == .failed)
+    #expect(try await store.ownDevice(id: Self.nonce) != nil)
+  }
+
   @Test("removing a device forgets its sessions and no one else's")
   func unlinkForgetsItsSessions() async throws {
     _ = await linker().link(code())

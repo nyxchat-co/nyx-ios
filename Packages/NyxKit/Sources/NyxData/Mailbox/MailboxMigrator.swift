@@ -127,6 +127,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   /// Whether no chat is to move yet, either way (`RelinkAtMaximum.holdsMoves`). A move already sent
   /// goes on.
   private let movesHeld: @Sendable () async -> Bool
+  /// Whether this session has yet to settle the lists an earlier one left.
+  private var listsLeft = true
   private let devicesPending: @Sendable () async -> Int
   private let mintDevice: @Sendable () async -> Void
   private let mintDevices: @Sendable () async -> Int
@@ -313,6 +315,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
 
   /// A session opened: the times of a linked device's mailbox start a stretch of their own.
   public func sessionOpened() {
+    listsLeft = true
     mintSeen = false
     owedCounted = nil
     linkPair.sessionStarted()
@@ -325,6 +328,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     await firstWrites.release()
     await hastenOldDids()
     await confirmAnswered()
+    if listsLeft { await settleLeftLists() }
     await closeDue()
     let silent = await silentRebinds()
     let due = silent + (await unansweredMembers()) + owedDevices
@@ -870,6 +874,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       }
     } catch {
       log.warning("A moved chat was not recorded yet: \(errorTypeName(error))")
+    }
+  }
+
+  private func settleLeftLists() async {
+    do {
+      try await moving.withLock { try await lists.settleLeft() }
+      listsLeft = false
+    } catch {
+      log.warning("The lists of moved roots were not read: \(errorTypeName(error))")
     }
   }
 

@@ -542,6 +542,8 @@ public enum UnlinkOutcome: Sendable, Equatable {
   case removedUnreached
   /// This device is not the main one, or the device is not one of the account's.
   case refused
+  /// The removal could not be read or stored: the device stays.
+  case failed
 }
 
 /// What the Linked devices screen reads and does, on the main device.

@@ -16,6 +16,9 @@ public protocol RebindLists: Sendable {
   /// there, one reported while the answer was awaited, is signed anew.
   func settle(new: String) async throws
 
+  /// `settle` for every move a run ended before it had settled.
+  func settleLeft() async throws
+
   /// The rebind to `new` was given up: the list signed for it goes.
   func dropped(new: String) async throws
 }
@@ -29,6 +32,8 @@ public struct NoRebindLists: RebindLists {
   public func moved(old: String, new: String) async throws {}
 
   public func settle(new: String) async throws {}
+
+  public func settleLeft() async throws {}
 
   public func dropped(new: String) async throws {}
 }

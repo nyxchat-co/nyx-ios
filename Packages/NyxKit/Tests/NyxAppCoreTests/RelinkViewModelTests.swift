@@ -15,6 +15,7 @@ struct RelinkViewModelTests {
   private let relink = FakeRelinkService(
     RelinkNeed(devices: [RelinkDevice(id: "d1", name: "Tablet")]))
   private let unlinked = OSAllocatedUnfairLock(initialState: [[String]]())
+  private let clock = TestClock()
 
   private func viewModel() -> RelinkViewModel {
     RelinkViewModel(
@@ -23,7 +24,13 @@ struct RelinkViewModelTests {
       unasked: { [relink] in try await relink.unasked() },
       keep: { [relink] in try await relink.keep($0) },
       unlink: { [unlinked] ids in unlinked.withLock { $0.append(ids) } },
-      pinStepUp: PinStepUpTesting.stepUp())
+      pinStepUp: PinStepUpTesting.stepUp(), clock: clock)
+  }
+
+  /// The sheet on screen for longer than its dead time.
+  private func inFront(_ vm: RelinkViewModel) {
+    vm.onShown()
+    clock.advance(by: .seconds(2))
   }
 
   private func waits(_ condition: @MainActor () -> Bool) async {
@@ -57,6 +64,7 @@ struct RelinkViewModelTests {
     defer { observing.cancel() }
     open.continuation.yield(true)
     await waits { !vm.asked.isEmpty }
+    inFront(vm)
 
     vm.onUnlink()
     #expect(vm.stepUp.state != nil)
@@ -76,11 +84,36 @@ struct RelinkViewModelTests {
     defer { observing.cancel() }
     open.continuation.yield(true)
     await waits { !vm.asked.isEmpty }
+    inFront(vm)
 
     vm.onKeep()
 
     #expect(vm.asked.isEmpty)
     await waits { relink.kept == ["d1"] }
     #expect(unlinked.withLock { $0 }.isEmpty)
+  }
+
+  @Test("a tap as the sheet comes up does nothing, and one beside it puts the question off")
+  func dismissAnswersNothing() async {
+    let vm = viewModel()
+    let observing = Task { await vm.observe() }
+    defer { observing.cancel() }
+    open.continuation.yield(true)
+    await waits { !vm.asked.isEmpty }
+
+    vm.onShown()
+    vm.onKeep()
+    vm.onDismiss()
+    vm.onUnlink()
+    #expect(!vm.asked.isEmpty && vm.stepUp.state == nil)
+
+    inFront(vm)
+    vm.onDismiss()
+    #expect(vm.asked.isEmpty)
+
+    open.continuation.yield(false)
+    open.continuation.yield(true)
+    await waits { !vm.asked.isEmpty }
+    #expect(relink.kept.isEmpty)
   }
 }
