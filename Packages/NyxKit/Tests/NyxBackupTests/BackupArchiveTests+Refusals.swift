@@ -85,6 +85,33 @@ extension BackupArchiveTests {
     #expect(try await target.dump("mailboxes").map { $0["gen"] } == [.integer(3)])
   }
 
+  @Test("a link leaves the language and the look the setup stored, a restore takes the archive's")
+  func linkKeepsTheAnswersOfTheSetup() async throws {
+    source.prefs.current.strings["theme_mode"] = "LIGHT"
+    let snapshot = try await linkSnapshot()
+    let archive = try await source.backup()
+    func written(
+      _ bytes: [UInt8], link: Bool, held: [String: String]
+    ) async throws -> [String: String] {
+      let kit = try BackupKit(prefs: BackupPrefs(strings: held))
+      defer { kit.close() }
+      _ = try await kit.importer().restore(
+        input: MemorySource(bytes), source: BackupKit.key(), link: link, cancel: CancelFlag(),
+        progress: { _ in })
+      return try #require(kit.prefs.written).strings
+    }
+    let held = ["language_code": "de", "theme_mode": "DARK", "voice_playback_speed": "2.0"]
+
+    let answered = try await written(snapshot, link: true, held: held)
+    let fresh = try await written(snapshot, link: true, held: [:])
+    let restored = try await written(archive, link: false, held: held)
+
+    #expect(answered["language_code"] == nil && answered["theme_mode"] == nil)
+    #expect(answered["voice_playback_speed"] == "1.5")
+    #expect([fresh["language_code"], fresh["theme_mode"]] == ["sr", "LIGHT"])
+    #expect([restored["language_code"], restored["theme_mode"]] == ["sr", "LIGHT"])
+  }
+
   @Test("what a broken off link left goes before the next one, and the link pair stays")
   func interruptedLinkKeepsThePair() async throws {
     try await target.put(

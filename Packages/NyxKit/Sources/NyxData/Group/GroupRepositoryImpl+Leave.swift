@@ -433,6 +433,10 @@ extension GroupRepositoryImpl {
     try await groupLeaveOutboxStore.getGroupsWithQueuedLeave()
   }
 
+  public func getPendingLeaveDids(groupId: String) async throws -> [String] {
+    distinctTexts(try await groupLeaveOutboxStore.getQueued(groupId: groupId).map(\.ourGroupDid))
+  }
+
   public func resendPendingLeave(groupId: String, from ourDid: String?) async
     -> AppResult<GroupFanOutResult>
   {

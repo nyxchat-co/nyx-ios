@@ -27,6 +27,16 @@ public struct EndedGroupMembershipStore: Sendable {
     }
   }
 
+  /// The group DIDs of ended memberships whose keys are still here: the mediator may still have
+  /// them bound to this account.
+  public func getDidsWithKeys() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: "SELECT our_group_did FROM ended_group_memberships WHERE keys_deleted_at IS NULL")
+    }
+  }
+
   /// The memberships that ended before `endedBefore` whose DID still has its keys in Navia, oldest
   /// first.
   public func getWithKeysEndedBefore(endedBefore: Int64) async throws

@@ -164,19 +164,19 @@
   "login_touch_biometric_instruction_device": {
     "comment": "iOS only: the lock screen line above the biometric button, naming the device's biometry.",
     "text": {
-      "ar": "انقر على الزر أدناه\nللتحقق باستخدام %1$@.",
-      "de": "Tippe unten, um dich mit\n%1$@ zu bestätigen.",
-      "en": "Tap the button below\nto verify with %1$@.",
-      "es": "Toca el botón de abajo\npara verificar con %1$@.",
-      "fa": "برای تأیید با %1$@،\nروی دکمهٔ زیر ضربه بزنید.",
-      "fr": "Touchez le bouton ci-dessous\npour vérifier avec %1$@.",
-      "it": "Tocca il pulsante qui sotto\nper verificare con %1$@.",
-      "ja": "下のボタンをタップして\n%1$@で認証してください。",
-      "ko": "아래 버튼을 눌러\n%1$@로 인증하세요.",
-      "pt": "Toque no botão abaixo\npara verificar com %1$@.",
-      "ru": "Нажмите кнопку ниже,\nчтобы подтвердить с помощью %1$@.",
-      "sr-Latn": "Dodirnite dugme ispod\nda potvrdite pomoću %1$@-a.",
-      "zh-Hans": "点击下方按钮,\n使用 %1$@ 验证。"
+      "ar": "انقر على الزر أدناه للتحقق باستخدام %1$@.",
+      "de": "Tippe unten, um dich mit %1$@ zu bestätigen.",
+      "en": "Tap the button below to verify with %1$@.",
+      "es": "Toca el botón de abajo para verificar con %1$@.",
+      "fa": "برای تأیید با %1$@، روی دکمهٔ زیر ضربه بزنید.",
+      "fr": "Touchez le bouton ci-dessous pour vérifier avec %1$@.",
+      "it": "Tocca il pulsante qui sotto per verificare con %1$@.",
+      "ja": "下のボタンをタップして%1$@で認証してください。",
+      "ko": "아래 버튼을 눌러 %1$@로 인증하세요.",
+      "pt": "Toque no botão abaixo para verificar com %1$@.",
+      "ru": "Нажмите кнопку ниже, чтобы подтвердить с помощью %1$@.",
+      "sr-Latn": "Dodirnite dugme ispod da potvrdite pomoću %1$@-a.",
+      "zh-Hans": "点击下方按钮,使用 %1$@ 验证。"
     }
   },
   "max_anon_off_note": {

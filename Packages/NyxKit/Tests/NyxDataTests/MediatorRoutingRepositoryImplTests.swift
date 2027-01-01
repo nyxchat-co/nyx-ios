@@ -37,6 +37,7 @@ struct MediatorRoutingRepositoryImplTests {
     storage = try TestDatabase()
     repository = MediatorRoutingRepositoryImpl(
       conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+      endedMemberships: EndedGroupMembershipStore(database: storage.database),
       deviceStore: storage.deviceStore, mediatorAuthAdvertiser: advertiser,
       clock: ManualClock(wallMillis: Self.now))
   }

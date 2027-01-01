@@ -54,6 +54,7 @@ public final class FakeGroupRepository: GroupRepository {
     case handGroupTo(groupId: String, successor: String)
     case leaveGroupErasing(groupId: String)
     case getGroupsWithPendingLeave
+    case getPendingLeaveDids(groupId: String)
     case resendPendingLeave(groupId: String)
     case broadcastMemberList(groupId: String)
     case getGroupsWithPendingRoster
@@ -168,6 +169,9 @@ public final class FakeGroupRepository: GroupRepository {
       _ in notStubbed("leaveGroup")
     }
     public var getGroupsWithPendingLeave: @Sendable () async throws -> [String] = { [] }
+    public var getPendingLeaveDids: @Sendable (_ groupId: String) async throws -> [String] = { _ in
+      []
+    }
     public var resendPendingLeave:
       @Sendable (_ groupId: String) async -> AppResult<GroupFanOutResult> =
         { _ in notStubbed("resendPendingLeave") }
@@ -411,6 +415,10 @@ public final class FakeGroupRepository: GroupRepository {
 
   public func getGroupsWithPendingLeave() async throws -> [String] {
     try await record(.getGroupsWithPendingLeave, \.getGroupsWithPendingLeave)()
+  }
+
+  public func getPendingLeaveDids(groupId: String) async throws -> [String] {
+    try await record(.getPendingLeaveDids(groupId: groupId), \.getPendingLeaveDids)(groupId)
   }
 
   public func resendPendingLeave(groupId: String) async -> AppResult<GroupFanOutResult> {
