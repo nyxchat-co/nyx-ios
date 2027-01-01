@@ -18,7 +18,7 @@ public struct AccountRootOps: RootOps {
   private let requestWithScan: RequestWithScanUseCase?
   private let historyServer: HistoryServer
   private let spread: @Sendable ([String]) async -> Void
-  private let releaseLists: @Sendable (_ conversationId: String) async -> Bool
+  private let releaseLists: @Sendable (_ conversationId: String) async throws -> [String]
   private let log = NyxLog(.chat)
 
   public init(
@@ -27,7 +27,7 @@ public struct AccountRootOps: RootOps {
     messages: any MessageRepository, requestWithCode: RequestWithCodeUseCase,
     requestWithScan: RequestWithScanUseCase? = nil, historyServer: HistoryServer,
     spread: @escaping @Sendable ([String]) async -> Void,
-    releaseLists: @escaping @Sendable (String) async -> Bool
+    releaseLists: @escaping @Sendable (String) async throws -> [String]
   ) {
     self.releaseLists = releaseLists
     self.spread = spread
@@ -62,8 +62,8 @@ public struct AccountRootOps: RootOps {
 
   public func history() async -> String? { await historyServer.open() }
 
-  public func announce(conversationId: String) async -> Bool {
-    await releaseLists(conversationId)
+  public func announce(conversationId: String) async throws -> [String] {
+    try await releaseLists(conversationId)
   }
 
   public func createGroup(name: String, members: [String]) async -> String? {

@@ -6833,15 +6833,24 @@ the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.a
 
 Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row
 quietly, as nyx-android does, and it goes behind the next frame to that peer. Two things release it
-sooner: a linked device's ask `announce {conv}` (`RootRequests`, `releaseDevices(conversationId:)`;
-`later` while a row stays queued, `main-only` at Maximum), and a message of that peer the mediator
-took within 10 s by this phone's clock (`StaleListRelay`). A removed device's list still leaves at
-once below Maximum.
+sooner: a linked device's ask `announce {conv, at}`, and a message of that peer the mediator took
+within 10 s by this phone's clock (`StaleListRelay`). A removed device's list still leaves at once
+below Maximum.
+
+The main device serves `announce` outside the inbound pipeline, one at a time for a chat
+(`RootRequests`). The answer is `{}`, or `{owed}` naming whose list could not leave: nothing is
+packed for a recipient with no session (`releaseDevices(conversationId:)`). An ask more than 10
+minutes old releases nothing and is answered `stale` with this phone's `now`, by which the next one
+is written; at Maximum the answer is `main-only`.
 
 Until the contact can know it, a linked device sends it no `init` and offers it no call
 (`Introductions`): it has been heard from, or the main device has answered `announce` for the chat
-(`unsupported` counts: such a main device announces at linking). A join of a group call asks first,
-for up to 3 s, and goes on. At Maximum and on the main device nothing waits.
+without naming it (`unsupported` counts: such a main device announces at linking). A contact still
+owed is asked for again after 30 s, doubling to 15 minutes; an answer that comes late counts, unless
+the app was locked since. A message that waits looks unsent on the linked device. Nothing of this
+is stored: each connect finds the waiting pairs in the stored messages, and a contact that does not
+answer is sent an `init` once on the first day and then once in seven. A join of a group call asks
+first, for up to 3 s, and goes on. At Maximum and on the main device nothing waits.
 
 A callee that was offline can still get a linked device's offer ahead of the list queued for it, and
 drops it as an offer of an unknown DID: `CallInbox` does not hold such an offer until the queue of

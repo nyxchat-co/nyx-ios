@@ -110,6 +110,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private let devices: DeviceDirectory?
   private let isolated: any IsolatedMailboxes
   private let wire: any ControlWire
+  /// Whether a frame from our DID to a recipient waits for a session.
+  private let awaits: @Sendable (_ from: String, _ to: String) async throws -> Bool
   private let removePacked: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
   private let log: NyxLog
@@ -205,6 +207,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       removePacked: { id in
         try await navia().removeIfOpen(category: MessageRepositoryImpl.backupCategory, key: id)
       },
+      awaits: { from, to in try await navia().awaitsRatchetSession(from: from, to: to) },
       clock: clock, log: NyxLog(.chat))
   }
 
@@ -215,9 +218,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     chatDeletes: ChatDeleteOutboxStore, transaction: any DatabaseTransactionRunner,
     wire: any ControlWire, devices: DeviceDirectory? = nil,
     isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
-    removePacked: @escaping @Sendable (String) async throws -> Void, clock: any NyxClock,
-    log: NyxLog
+    removePacked: @escaping @Sendable (String) async throws -> Void,
+    awaits: @escaping @Sendable (_ from: String, _ to: String) async throws -> Bool = { _, _ in
+      false
+    },
+    clock: any NyxClock, log: NyxLog
   ) {
+    self.awaits = awaits
     self.devices = devices
     self.conversationStore = conversationStore
     self.messageStore = messageStore
@@ -619,29 +626,53 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   /// The `devices` row owed to `recipient` in `conversationId` is sent at once, not behind the next
   /// frame to it.
-  public func releaseDevices(conversationId: String, recipient: String) async {
+  ///
+  /// - Returns: whether it left.
+  @discardableResult
+  public func releaseDevices(conversationId: String, recipient: String) async -> Bool {
     let key = "\(ControlOutboxKind.devices.rawValue)|\(conversationId)|||\(recipient)"
     oweAtOnce([CodeUnitKey(key)])
-    _ = try? await flush()
+    do {
+      _ = try await flush()
+      // A pass that ran already sends it in its next round, which has to be waited for
+      await idle()
+      return try await outboxStore.queuedAt(
+        kind: ControlOutboxKind.devices.rawValue, conversationId: conversationId,
+        targetSenderDid: "", targetWireId: "", recipientDid: recipient) == nil
+    } catch {
+      log.warning("A list was not released (\(errorTypeName(error)))")
+      return false
+    }
   }
 
   /// Every `devices` row owed in `conversationId` is sent at once, and no row of another kind or
   /// chat moves with it: a linked device asked for the list of this chat.
   ///
-  /// - Returns: whether none is left queued.
-  public func releaseDevices(conversationId: String) async -> Bool {
-    do {
-      let owed = try await devicesRows(conversationId)
-      if owed.isEmpty { return true }
-      oweAtOnce(owed.map(keyOf))
-      _ = try await flush()
-      // A pass that ran already sends them in its next round, which has to be waited for
-      await idle()
-      return try await devicesRows(conversationId).isEmpty
-    } catch {
-      log.warning("The lists of a chat were not released (\(errorTypeName(error)))")
-      return false
+  /// A row whose pair waits for a session is not sent: packing it would ask for one, which wakes a
+  /// contact each time this is called.
+  ///
+  /// - Returns: the recipients whose list is still queued.
+  public func releaseDevices(conversationId: String) async throws -> [String] {
+    // Waits for a pass that runs, which would leave the answer below to guess what it does
+    await idle()
+    var open: [CodeUnitKey] = []
+    for row in try await devicesRows(conversationId) {
+      if let frame = try await frameFor(row), try await awaits(frame.from, row.recipientDid) {
+        continue
+      }
+      open.append(keyOf(row))
     }
+    if !open.isEmpty {
+      oweAtOnce(open)
+      _ = try await flush()
+      await idle()
+    }
+    let owed = try await devicesRows(conversationId)
+    // Not left marked: a later pass would send it alone, with nobody waiting for it any more
+    let marked = owed.map(keyOf)
+    state.withLock { $0.immediate.subtract(marked) }
+    var seen: Set<CodeUnitKey> = []
+    return owed.map(\.recipientDid).filter { seen.insert(CodeUnitKey($0)).inserted }
   }
 
   private func devicesRows(_ conversationId: String) async throws -> [MessageControlOutboxRecord] {

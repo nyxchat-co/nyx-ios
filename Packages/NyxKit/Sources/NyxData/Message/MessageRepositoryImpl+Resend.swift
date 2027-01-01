@@ -356,6 +356,32 @@ extension MessageRepositoryImpl {
     return try await navia.awaitsRatchetSession(from: own, to: other)
   }
 
+  /// Whether `entity` waits for a contact that cannot know this linked device yet
+  /// (`Introductions`): nothing has been asked of that contact, so it is this phone that holds the
+  /// message.
+  private func awaitsAnnouncing(_ entity: MessageRecord) async throws -> Bool {
+    guard let told = introductions.withLock({ $0 })?(),
+      let conversation = try await conversationStore.getConversationById(entity.conversationId),
+      let ourRoot = try await copyOwnDid(of: entity.conversationId)
+    else { return false }
+    var waitsFor = try await messageStore.getRecipients(entity.id)
+      .filter {
+        KotlinText.equals($0.status, MessageRecipientStatus.awaitingSession.rawValue)
+      }
+      .map(\.recipientDid)
+    if !KotlinText.equals(conversation.type, ConversationType.group.rawValue),
+      let other = ConversationMapper.toDomainModel(conversation).participants
+        .first(where: { !$0.isCurrentUser })?.userId,
+      try await navia.awaitsRatchetSession(from: ourRoot, to: other)
+    {
+      waitsFor.append(other)
+    }
+    for did in waitsFor {
+      if try await !told.knownFrom(ourRoot: ourRoot, peerDid: did) { return true }
+    }
+    return false
+  }
+
   public func waitsForPeer(_ messageId: String) async throws -> Bool {
     guard let entity = try await messageStore.getMessageById(messageId),
       KotlinText.equals(entity.status, MessageStatus.sending.rawValue)
@@ -377,7 +403,9 @@ extension MessageRepositoryImpl {
     if message.attachments.contains(where: { $0.transferState != .uploaded }) { return message }
     if try await isLiveWhistle(message.conversationId) { return message }
     let entity = MessageMapper.toEntity(message)
-    if try await awaitsSession(entity) { return message.with(status: .sent) }
+    if try await awaitsSession(entity), !(try await awaitsAnnouncing(entity)) {
+      return message.with(status: .sent)
+    }
     return try await awaitsFirstMember(entity) ? message.with(status: .sent) : message
   }
 

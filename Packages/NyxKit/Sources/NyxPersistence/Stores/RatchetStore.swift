@@ -51,6 +51,21 @@ public struct RatchetStore: Sendable {
     }
   }
 
+  /// Whether a frame or an `init` of `peerDid` to `ourDid` was ever taken. A session made only to
+  /// send says nothing, and one renewed by their own `init` has opened nothing yet.
+  public func heardFrom(ourDid: String, peerDid: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(SELECT 1 FROM ratchet_sessions WHERE our_did = :ourDid \
+          AND peer_did = :peerDid AND last_rx_at > 0) OR EXISTS(SELECT 1 FROM ratchet_peers \
+          WHERE our_did = :ourDid AND peer_did = :peerDid AND last_init_time > 0)
+          """,
+        arguments: ["ourDid": ourDid, "peerDid": peerDid]) ?? false
+    }
+  }
+
   public func sessionCount(ourDid: String, peerDid: String) async throws -> Int {
     try await database.read { db in
       try Int.fetchOne(

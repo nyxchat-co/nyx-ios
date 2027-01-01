@@ -90,11 +90,13 @@ extension SessionContainer {
   /// Sends the `devices` row owed to `recipient` at once, below Maximum: there a frame sent to one
   /// chat alone, or to every chat at once, would tie the mailboxes together in time, so the row
   /// waits for a frame of its chat.
-  func releaseDeviceList(conversationId: String, recipient: String) async {
-    if await !syncRoutes.perConversation() {
-      await controlOutboxRepository.releaseDevices(
-        conversationId: conversationId, recipient: recipient)
-    }
+  ///
+  /// - Returns: whether it left.
+  @discardableResult
+  func releaseDeviceList(conversationId: String, recipient: String) async -> Bool {
+    if await syncRoutes.perConversation() { return false }
+    return await controlOutboxRepository.releaseDevices(
+      conversationId: conversationId, recipient: recipient)
   }
 
   var snapshotSender: SnapshotSender {
@@ -200,17 +202,13 @@ extension SessionContainer {
             == PrivacyLevel.allCases.firstIndex(of: .maximum)
         },
         heard: { [unowned self] ours, peer in
-          try await ratchetStore.sessionsOf(ourDid: ours, peerDid: peer).contains {
-            $0.lastRxAt > 0
-          }
+          try await ratchetStore.heardFrom(ourDid: ours, peerDid: peer)
         },
         chatOf: { [unowned self] ours, peer in
           try await ratchetPeerDirectory.conversationOf(ourDid: ours, peerDid: peer)
         },
-        askSession: { [unowned self] ours, peer in
-          guard (try? await ratchetService.hasSession(ourDid: ours, peerDid: peer)) == false
-          else { return }
-          await ratchetService.requestReset(ourDid: ours, peerDid: peer, reason: .new)
+        changed: { [unowned self] conversationId in
+          try await messageStore.touchSending(conversationId: conversationId)
         })
     }
   }
@@ -232,7 +230,7 @@ extension SessionContainer {
           messages: messageRepository, requestWithCode: requestWithCode,
           requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats,
           releaseLists: { [unowned self] conversationId in
-            await controlOutboxRepository.releaseDevices(conversationId: conversationId)
+            try await controlOutboxRepository.releaseDevices(conversationId: conversationId)
           }),
         anonymity: app.maximumAnonymity,
         arrival: app.historyArrival)

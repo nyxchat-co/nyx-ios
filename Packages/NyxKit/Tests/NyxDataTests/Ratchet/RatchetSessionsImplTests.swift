@@ -58,7 +58,7 @@ struct RatchetSessionsImplTests {
     control: FakeControlOutboxRepository = FakeControlOutboxRepository(),
     sleeper: TestClock = TestClock(), isMain: Bool = true,
     isolated: any IsolatedMailboxes = NoIsolatedMailboxes(), rootNaming: [String: String] = [:],
-    firstWriteHeld: Set<String> = [],
+    firstWriteHeld: Set<String> = [], introductions: Introductions? = nil,
     asked: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
   ) -> RatchetSessionsImpl {
     RatchetSessionsImpl(
@@ -66,7 +66,78 @@ struct RatchetSessionsImplTests {
       initSender: { hello }, control: { control }, isMain: { isMain }, isolated: isolated,
       clock: clock, sleeper: sleeper, ownRootNaming: { rootNaming[$0] },
       firstWriteHeld: { firstWriteHeld.contains($0) },
-      firstWriteAsked: { did in asked.withLock { $0.append(did) } })
+      firstWriteAsked: { did in asked.withLock { $0.append(did) } },
+      introductions: introductions.map { known in { known } })
+  }
+
+  private static let root = "did:peer:2.EzAliceRoot"
+  private static let phoneDid = "did:peer:2.EzAlicePhone"
+
+  /// A linked device of `root`, whose contacts are all heard from.
+  private func linked() async throws -> (device: RatchetPeer, introductions: Introductions) {
+    let device = try RatchetPeer(did: Self.phoneDid, clock: clock, seed: 4)
+    try await device.storage.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "l-ours",
+        linkPeerDid: "l-peer"))
+    _ = try await device.storage.deviceStore.apply(
+      DeviceListRecord(rootDid: Self.root, own: true, version: 1, tag: "t", blob: Data([1])),
+      devices: [
+        DeviceRecord(
+          rootDid: Self.root, deviceDid: Self.phoneDid, ik: Data(count: 32), thisDevice: true)
+      ], now: 1)
+    let introductions = Introductions(
+      directory: device.storage.devices,
+      requests: { fatalError("nothing is asked of the main device") }, atMaximum: { false },
+      heard: { _, _ in true }, chatOf: { _, _ in "chat-1" }, changed: { _ in })
+    return (device, introductions)
+  }
+
+  @Test("a connect of a linked device asks for a waiting pair with no session, as it speaks")
+  func waitingPairAskedAtConnect() async throws {
+    let (device, introductions) = try await linked()
+    let bob = "did:peer:2.EzBob"
+    let messages = FakeMessageRepository()
+    // The outbox names our root, and the sessions live under the device DID
+    messages.stub { $0.pairsAwaitingSession = { [RatchetPair(ourDid: Self.root, peerDid: bob)] } }
+    let connect = sessions(
+      device, messages: messages, hello: StubHelloSender(), isMain: false,
+      introductions: introductions)
+
+    try await runFlush(connect) { !device.initSender.all.isEmpty }
+
+    #expect(device.initSender.all.map(\.ourDid) == [Self.phoneDid])
+    #expect(device.initSender.all.map(\.peerDid) == [bob])
+  }
+
+  @Test(
+    "a contact that never answers gets one init in the first day, and one in seven days after",
+    arguments: [Int64(0), 30])
+  func silentContactAskedSeldom(daysPaired: Int64) async throws {
+    let (device, introductions) = try await linked()
+    let pair = RatchetPair(ourDid: Self.phoneDid, peerDid: "did:peer:2.EzBob")
+    let connects = sessions(
+      device, messages: FakeMessageRepository(), hello: StubHelloSender(), isMain: false,
+      introductions: introductions)
+    let hour: Int64 = 60 * 60 * 1_000
+    let since = clock.currentTimeMillis - daysPaired * 24 * hour
+    var inits: [Int64] = []
+
+    // A connect an hour, for eight days
+    for connect in 0..<(8 * 24) {
+      let before = device.initSender.all.count
+      await connects.askAgain(device.service, introductions, pair, since: since)
+      if device.initSender.all.count > before {
+        inits.append(Int64(connect))
+        // What the sender does with the ask: the init is built, which is what the pace counts from
+        _ = try await device.service.buildInit(
+          ourDid: pair.ourDid, peerDid: pair.peerDid, reason: .new)
+      }
+      clock.advance(by: .seconds(60 * 60))
+    }
+
+    #expect(inits.filter { $0 < 24 } == [0])
+    #expect(inits.count == 2)
   }
 
   /// Every one of `dids` is a mailbox of its own.
@@ -321,7 +392,7 @@ struct RatchetSessionsImplTests {
       initSender: { StubHelloSender() }, control: { FakeControlOutboxRepository() },
       parkSpare: { _, _ in parked.withLock { $0 += 1 } }, clock: clock, ownRootNaming: { _ in nil },
       firstWriteHeld: { _ in false },
-      firstWriteAsked: { _ in })
+      firstWriteAsked: { _ in }, introductions: nil)
     let swept = OSAllocatedUnfairLock(initialState: 0)
     let flush = Task { await sessions.flushUntilCancelled { swept.withLock { $0 += 1 } } }
     defer { flush.cancel() }

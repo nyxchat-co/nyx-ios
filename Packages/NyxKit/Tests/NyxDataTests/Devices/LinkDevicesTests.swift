@@ -627,27 +627,158 @@ struct LinkDevicesTests {
     #expect(written == fixture)
   }
 
+  struct Announced: Sendable, CustomTestStringConvertible {
+    /// The answer of the fixture.
+    let testDescription: String
+    var maximum = false
+    var owes = false
+    /// How long after the ask was made the main device takes it.
+    var after: Int64 = 0
+    var sends = true
+    var op = Ask.announce
+  }
+
   @Test(
-    "the main device answers announce as the fixture does, and releases nothing it refuses",
+    "the main device answers announce as the fixture does, and sends nothing it refuses",
     arguments: [
-      (false, Ask.announce, "c1", "announce c1", "done"),
-      (false, Ask.announce, "stuck", "announce stuck", "later"),
-      (true, Ask.announce, "c1", "", "main_only"),
-      (false, "not-an-ask", "c1", "", "unsupported"),
+      Announced(testDescription: "done"),
+      Announced(testDescription: "owed", owes: true, after: 10 * 60_000),
+      Announced(testDescription: "stale", after: 10 * 60_000 + 1, sends: false),
+      Announced(testDescription: "main_only", maximum: true, sends: false),
+      Announced(testDescription: "unsupported", sends: false, op: "not-an-ask"),
     ])
-  func announceAnswers(
-    atMaximum: Bool, op: String, conv: String, ran: String, answer: String
-  ) async throws {
+  func announceAnswers(row: Announced) async throws {
     let fixture = try Self.announceFixture()
-    let id = try #require(fixture.optJSONObject("ask")).optString("id")
+    let ask = try #require(fixture.optJSONObject("ask"))
+    let args = try #require(ask.optJSONObject("args"))
     let device = try await linkedDevice()
     let ops = FakeRootOps()
+    if row.owes {
+      let owed = try #require(
+        fixture.optJSONObject("owed")?.optJSONObject("result")?.optJSONArray("owed"))
+      ops.owes((0..<owed.count).compactMap { owed.optNonEmptyString($0) })
+    }
+    let requests = requests(
+      anonymity: row.maximum, ops: ops,
+      clock: ManualClock(wallMillis: args.optLong("at") + row.after))
 
-    await requests(anonymity: atMaximum, ops: ops).take(
-      from: device, Ask(id: id, op: op, args: JSONObject(["conv": .string(conv)])))
+    await requests.take(from: device, Ask(id: ask.optString("id"), op: row.op, args: args))
+    await requests.announcementsEnd()
 
-    #expect(ops.ran == (ran.isEmpty ? [] : [ran]))
-    #expect(try sentItem() == fixture.optJSONObject(answer))
+    #expect(ops.ran == (row.sends ? ["announce \(args.optString("conv"))"] : []))
+    #expect(try sentItem() == fixture.optJSONObject(row.testDescription))
+  }
+
+  private static func announce(_ id: String, _ conv: String = "c1") -> Ask {
+    Ask(
+      id: id, op: Ask.announce,
+      args: JSONObject([
+        "conv": .string(conv), "at": .integer(SystemClock().currentTimeMillis),
+      ]))
+  }
+
+  @Test("an announce does not hold up the caller, runs one at a time for a chat and ends at a lock")
+  func announceBesideTheRest() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+    ops.hold()
+
+    await requests.take(from: device, Self.announce("a1"))
+    await requests.take(from: device, Self.announce("a2"))
+    #expect(await waitUntil { ops.ran == ["announce c1"] })
+    #expect(wire.sent.isEmpty)
+    ops.release()
+    await requests.announcementsEnd()
+    #expect(ops.ran.count == 2, "the second ran after the first")
+    #expect(wire.sent.count == 2)
+
+    ops.hold()
+    await requests.take(from: device, Self.announce("a3"))
+    #expect(await waitUntil { ops.ran.count == 3 })
+    await requests.onLocked()
+    ops.release()
+    await requests.take(from: device, Self.announce("a4", "c2"))
+    await requests.announcementsEnd()
+    #expect(wire.sent.count == 3, "the run the lock ended answers nothing")
+    #expect(try sentItem().optString("id") == "a4")
+  }
+
+  private func putMainDevice() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+  }
+
+  /// The ids of the asks that left, in order.
+  private func askIds() throws -> [String] {
+    try wire.sent.map { frame in
+      let envelope = try JSONObject(parsing: frame.envelope)
+      let body =
+        try envelope.optJSONObject("body") ?? JSONObject(parsing: envelope.optString("body"))
+      return try #require(body.optJSONArray("items")?.optJSONObject(0)).optString("id")
+    }
+  }
+
+  @Test("an announce of one chat is not forgotten for an ask of another, and a lock forgets it")
+  func announceKeptAcrossChats() async throws {
+    try await putMainDevice()
+    let clock = ManualClock(wallMillis: 1_800_000_000_000)
+    let requests = requests(clock: clock)
+    let late = OSAllocatedUnfairLock(initialState: [String]())
+    func announce(_ chat: String) async {
+      _ = await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(chat)]), timeout: .milliseconds(20),
+        later: { _ in late.withLock { $0.append(chat) } })
+    }
+
+    await announce("c1")
+    clock.advance(by: .seconds(11 * 60))
+    await announce("c2")
+    await requests.onAnswer(Answer(id: try askIds()[0], ok: true, result: JSONObject()))
+    #expect(await waitUntil { late.withLock { $0 } == ["c1"] })
+
+    // Answered, so the next of it is a new ask; and one of before a lock is nobody's
+    await announce("c1")
+    #expect(wire.sent.count == 3)
+    await requests.onLocked()
+    await announce("c2")
+    await requests.onAnswer(Answer(id: try askIds()[1], ok: true, result: JSONObject()))
+    #expect(wire.sent.count == 4)
+    #expect(late.withLock { $0 } == ["c1"])
+  }
+
+  @Test("a stale answer says whether the ask had lain long, and the next is written by its time")
+  func staleAnswerTellsTheTime() async throws {
+    try await putMainDevice()
+    let wall = ManualClock(wallMillis: 1_800_000_000_000)
+    let monotonic = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+    let requests = requests(now: { monotonic.withLock { $0 } }, clock: wall)
+    let told = OSAllocatedUnfairLock(initialState: [RootRequests.Reply]())
+    func announce(_ chat: String) async {
+      _ = await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(chat)]), timeout: .milliseconds(20),
+        later: { reply in told.withLock { $0.append(reply) } })
+    }
+    let ahead: Int64 = 3 * 60 * 60_000
+
+    for (chat, lay) in [("c1", Duration.seconds(601)), ("c2", Duration.seconds(600))] {
+      await announce(chat)
+      monotonic.withLock { $0 += lay }
+      await requests.onAnswer(
+        Answer(
+          id: try #require(try askIds().last), ok: false,
+          result: JSONObject([
+            "error": .string("stale"), "now": .integer(wall.currentTimeMillis + ahead),
+          ])))
+      #expect(await waitUntil { told.withLock { $0.count } == (chat == "c1" ? 1 : 2) })
+    }
+    await announce("c3")
+
+    #expect(told.withLock { $0 } == [.lapsed, .failed("stale")])
+    let at = try #require(try sentItem().optJSONObject("args")).optLong("at")
+    #expect(at == wall.currentTimeMillis + ahead)
   }
 
   @Test("the main device reads what an accept-group ask names, and a 1.0 ask with a row alone")
@@ -994,11 +1125,12 @@ struct LinkDevicesTests {
   private func requests(
     anonymity: Bool = false, ops: FakeRootOps = FakeRootOps(),
     arrival: MemoryHistoryArrival = MemoryHistoryArrival(),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    clock: any NyxClock = SystemClock()
   ) -> RootRequests {
     RootRequests(
       store: store, directory: directory, outbox: outbox, ops: ops,
-      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, now: now)
+      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, now: now, clock: clock)
   }
 }
 
@@ -1087,10 +1219,15 @@ private final class FakeRootOps: RootOps {
     record("acceptGroup \(inviteId) \(groupId ?? "-") \(inviterGroupDid ?? "-")")
     return true
   }
-  /// A list of the chat "stuck" cannot leave.
-  func announce(conversationId: String) async -> Bool {
+  private let owed = OSAllocatedUnfairLock(initialState: [String]())
+
+  /// Whose list `announce` cannot send.
+  func owes(_ recipients: [String]) { owed.withLock { $0 = recipients } }
+
+  func announce(conversationId: String) async throws -> [String] {
     record("announce \(conversationId)")
-    return conversationId != "stuck"
+    while held.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+    return owed.withLock { $0 }
   }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
     record("inviteToGroup")

@@ -56,6 +56,11 @@ extension MessageRepositoryImpl {
     historyOwed.withLock { $0 = owed }
   }
 
+  /// What says whether a contact can know this linked device yet (`Introductions`).
+  public func setIntroductions(_ introductions: @escaping @Sendable () -> Introductions) {
+    self.introductions.withLock { $0 = introductions }
+  }
+
   func recordRead(_ conversationId: String, wireIds: [String]) async {
     await syncRecorder.withLock { $0 }?.read(
       conversationId: conversationId, until: clock.currentTimeMillis, wireIds: wireIds)

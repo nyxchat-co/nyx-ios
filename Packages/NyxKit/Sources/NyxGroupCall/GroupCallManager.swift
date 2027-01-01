@@ -256,6 +256,9 @@ public actor GroupCallManager {
   private let releasePairs: @Sendable () async -> Void
   /// Whether this is a linked device, which starts no group call and joins one that is on.
   public nonisolated let isLinked: @Sendable () async -> Bool
+  /// Has the members of a group told of this device before it takes a seat among them, where it is a
+  /// linked one they cannot know yet (`Introductions`). The join goes on whatever came of it.
+  private let introduce: @Sendable (_ groupId: String) async -> Void
   /// Whether the app is locked at this moment; a park is no lock.
   private let isLocked: @Sendable () -> Bool
   private let leavesTor: @Sendable () -> Bool
@@ -491,6 +494,7 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
     guard let context = await context(call.groupId) else { return .failed(.unavailable) }
+    await introduce(call.groupId)
     guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
       return .failed(.notReady)
     }

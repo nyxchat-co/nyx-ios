@@ -53,9 +53,7 @@ extension AppContainer {
         service: { [unowned self] in session().ratchetService },
         devices: { [unowned self] in session().deviceDirectory },
         firstWriteHeld: { [unowned self] did in await session().firstWriteWait.holds(did) },
-        mayOpen: { [unowned self] from, to in
-          await session().introductions.mayOpen(ourDid: from, peerDid: to)
-        })
+        introductions: { [unowned self] in session().introductions })
     }
   }
   var naviaRepository: NaviaRepositoryImpl {

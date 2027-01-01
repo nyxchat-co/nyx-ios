@@ -79,7 +79,7 @@ public struct MainDeviceCodeRelay: CodeRelay {
     case .failed(RootRequests.errorKnown): .known
     case .failed(RootRequests.errorUnsupported): .outdated
     case .failed(RootRequests.errorMainOnly): .mainOnly
-    case .failed(RootRequests.errorStale): .clocksDiffer
+    case .failed(RootRequests.errorStale), .lapsed: .clocksDiffer
     case .failed: .refused
     }
   }

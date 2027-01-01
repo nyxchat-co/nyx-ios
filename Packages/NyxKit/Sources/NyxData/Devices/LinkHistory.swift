@@ -164,7 +164,7 @@ public actor FetchHistoryUseCase: HistoryFetcher {
       return await dial(Code(qr: qr, came: elapsed() - age), mayDial, onReceiving)
     case .noMainDevice: return .noMainDevice
     case .timedOut: return .mainAway
-    case .failed: return .notOnNetwork
+    case .failed, .lapsed: return .notOnNetwork
     }
   }
 

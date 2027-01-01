@@ -27,6 +27,8 @@ struct ControlOutboxQuietTests {
   private let clock = ManualClock(wallMillis: ControlOutboxQuietTests.now)
   private let repository: ControlOutboxRepositoryImpl
   private let follows = OSAllocatedUnfairLock(initialState: true)
+  /// The recipients whose pair waits for a session.
+  private let noSession = OSAllocatedUnfairLock(initialState: Set<String>())
 
   init() async throws {
     let db = try TestDatabase()
@@ -34,6 +36,7 @@ struct ControlOutboxQuietTests {
     self.db = db
     let box = OSAllocatedUnfairLock<ControlOutboxRepositoryImpl?>(initialState: nil)
     let follows = follows
+    let noSession = noSession
     let following = FollowingWire(wire) { follows.withLock { $0 } ? box.withLock { $0 } : nil }
     let repository = ControlOutboxRepositoryImpl(
       conversationStore: db.conversations, messageStore: db.messages,
@@ -41,7 +44,8 @@ struct ControlOutboxQuietTests {
       groupMemberStore: db.groupMembers, accountStore: db.account,
       chatDeletes: db.chatDeleteOutbox,
       transaction: GRDBTransactionRunner(database: db.database), wire: following,
-      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+      removePacked: { _ in }, awaits: { _, to in noSession.withLock { $0.contains(to) } },
+      clock: clock, log: RecordingLogSink().log(.chat))
     box.withLock { $0 = repository }
     self.repository = repository
     try await db.account.setDisplayName("Old")
@@ -118,19 +122,41 @@ struct ControlOutboxQuietTests {
       caps: 0)
     try await repository.oweSpare(ourDid: Self.ours, peerDid: Self.ana, spare: spare)
     try await enqueue(.profileName, "d1", Self.ana)
-    wire.leaveUnpaid([Self.ana])
 
-    #expect(await repository.releaseDevices(conversationId: "d1") == false)
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [])
 
-    wire.leaveUnpaid([])
-    wire.reset()
-    #expect(await repository.releaseDevices(conversationId: "d1"))
     #expect(try types == [DIDCommType.devices.rawValue])
     #expect(
       try await owed == [
         "DEVICES|\(Self.ben)", "PROFILE_NAME|\(Self.ana)", "SPARE|\(Self.ana)",
       ])
-    #expect(await repository.releaseDevices(conversationId: "d1"), "nothing owed is done")
+    #expect(
+      try await repository.releaseDevices(conversationId: "d1") == [], "nothing owed is done")
+  }
+
+  @Test("a list that cannot leave is named, is not packed with no session, and stays quiet")
+  func listThatCannotLeave() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    noSession.withLock { $0 = [Self.ana] }
+
+    // Packing it would ask for a session each time
+    for _ in 0..<2 {
+      #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+    }
+    #expect(try types == [])
+
+    noSession.withLock { $0 = [] }
+    wire.leaveUnpaid([Self.ana])
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+
+    // Not left marked: a later pass does not send it alone
+    wire.leaveUnpaid([])
+    wire.reset()
+    _ = try await repository.flush()
+    #expect(try types == [])
+    #expect(try await owed == ["DEVICES|\(Self.ana)"])
   }
 
   @Test("an announce that finds a pass running waits for it to send the lists")
@@ -145,11 +171,13 @@ struct ControlOutboxQuietTests {
     let pass = Task { [repository] in _ = try await repository.flush() }
     #expect(await waitUntil { wire.sent.count == 1 })
 
-    let announce = Task { [repository] in await repository.releaseDevices(conversationId: "d1") }
+    let announce = Task { [repository] in
+      try await repository.releaseDevices(conversationId: "d1")
+    }
     #expect(await waitUntil { repository.idleWaiterCount == 1 })
     gate.complete(true)
 
-    #expect(await announce.value)
+    #expect(try await announce.value == [])
     try await pass.value
   }
 

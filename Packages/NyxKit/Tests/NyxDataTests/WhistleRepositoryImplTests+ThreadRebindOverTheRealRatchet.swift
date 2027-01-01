@@ -205,7 +205,7 @@ extension WhistleRepositoryImplTests {
         service: { scene.service }, messages: { messages }, directory: scene.directory,
         initSender: { hello }, control: { FakeControlOutboxRepository() },
         ownRootNaming: { _ in nil }, firstWriteHeld: { _ in false },
-        firstWriteAsked: { _ in }
+        firstWriteAsked: { _ in }, introductions: nil
       ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))
@@ -260,7 +260,7 @@ extension WhistleRepositoryImplTests {
         service: { scene.service }, messages: { messages }, directory: scene.directory,
         initSender: { hello }, control: { FakeControlOutboxRepository() },
         ownRootNaming: { _ in nil }, firstWriteHeld: { _ in false },
-        firstWriteAsked: { _ in }
+        firstWriteAsked: { _ in }, introductions: nil
       ).flushUntilCancelled {}
     }
     try await Task.sleep(for: .milliseconds(100))

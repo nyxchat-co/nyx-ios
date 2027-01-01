@@ -16,13 +16,10 @@ import os
 struct RatchetSealerTests {
   let clock = ManualClock(wallMillis: 1_800_000_000_000)
 
-  private func sealer(
-    for peer: RatchetPeer, held: Set<String> = [],
-    mayOpen: @escaping @Sendable (String, String) async -> Bool = { _, _ in true }
-  ) -> RatchetSealer {
+  private func sealer(for peer: RatchetPeer, held: Set<String> = []) -> RatchetSealer {
     RatchetSealer(
       service: { peer.service }, devices: { peer.storage.devices },
-      firstWriteHeld: { held.contains($0) }, mayOpen: mayOpen, clock: clock)
+      firstWriteHeld: { held.contains($0) }, introductions: nil, clock: clock)
   }
 
   private func peers() throws -> (alice: RatchetPeer, bob: RatchetPeer) {
