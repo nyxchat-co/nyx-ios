@@ -205,7 +205,7 @@ struct VoiceRecordButtonTests {
   func recordingIndicator() {
     let meter = VoiceMeter()
     meter.add(elapsedMs: 42_400, level: 0)
-    #expect(VoiceRecordingIndicator(meter: meter).timeText == "0:42")
+    #expect(VoiceRecordingIndicator(meter: meter, onDiscard: {}).timeText == "0:42")
     #expect(L10n.string(.attachmentVoiceSlideToCancel) == "Slide to cancel")
   }
 

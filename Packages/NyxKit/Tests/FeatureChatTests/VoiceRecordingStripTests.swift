@@ -7,6 +7,7 @@ import Observation
 import SwiftUI
 import Testing
 import UIKit
+import ViewInspector
 import os
 
 @testable import FeatureChat
@@ -50,7 +51,7 @@ struct VoiceRecordingStripTests {
     await sample(vm, elapsedMs: 100, level: 0.25)
 
     #expect(vm.voiceMeter.reading.levels == [255, 127])
-    let strip = VoiceRecordingIndicator(meter: vm.voiceMeter, locked: false)
+    let strip = VoiceRecordingIndicator(meter: vm.voiceMeter, locked: false, onDiscard: {})
     #expect(strip.showsSlideCue)
     #expect(!strip.showsBin)
     #expect(strip.lockedValue == "")
@@ -85,9 +86,9 @@ struct VoiceRecordingStripTests {
   }
 
   @Test(
-    "the waveform draws as many bars as fit, one at least",
+    "the waveform draws as many bars as fit, none where not one does",
     arguments: [
-      (0.0, 1), (5.0, 1), (60.0, 10), (10_000.0, 128),
+      (0.0, 0), (5.0, 0), (60.0, 10), (10_000.0, 128),
     ])
   func barsThatFit(pitches: Double, expected: Int) {
     // Widths in points before the UI scale, six to a bar
@@ -108,7 +109,7 @@ struct VoiceRecordingStripTests {
     #expect(vm.state.isRecordingVoice)
     #expect(vm.state.voiceCapture == .locked)
     #expect(vm.voiceMeter.reading.levels.count == 2)
-    let strip = VoiceRecordingIndicator(meter: vm.voiceMeter, locked: true)
+    let strip = VoiceRecordingIndicator(meter: vm.voiceMeter, locked: true, onDiscard: {})
     #expect(!strip.showsSlideCue)
     #expect(strip.showsBin)
     #expect(strip.lockedValue == L10n.string(.attachmentVoiceLocked))
@@ -189,10 +190,25 @@ struct VoiceRecordingStripTests {
     #expect(composer.takes("a"))
   }
 
+  @Test("locked in the composer: the strip's bin cancels the recording")
+  func binCancels() throws {
+    let composer = try Composer()
+    composer.model.state.isRecordingVoice = true
+    composer.model.state.voiceCapture = .locked
+    let label = L10n.string(.attachmentVoiceRecordCancel)
+
+    try Probe(model: composer.model).inspect()
+      .find(ViewType.Button.self) { try $0.accessibilityLabel().string() == label }
+      .tap()
+
+    #expect(composer.model.cancels == 1)
+  }
+
   @Observable
   @MainActor
   final class Model {
     var state = ChatUiState()
+    var cancels = 0
   }
 
   private struct Probe: View {
@@ -207,7 +223,7 @@ struct VoiceRecordingStripTests {
           onRemoveAttachment: { _ in }, onSendAsFileChange: { _, _ in }, onViewOnceChange: { _ in },
           onRemoveVoiceNote: {},
           onVoiceDraftPlay: {}, onVoiceDraftSeek: { _ in }, onVoiceSpeedCycle: {},
-          onVoicePress: {}, onVoiceRelease: {}, onVoiceCancel: {},
+          onVoicePress: {}, onVoiceRelease: {}, onVoiceCancel: { model.cancels += 1 },
           onVoiceLock: {}, onVoiceSend: {}, onAllowMicrophone: {},
           onImagePaste: { _ in }, onPickMention: { _ in }),
         voiceMeter: VoiceMeter(), microphoneRefusal: nil, onMessageChange: { _ in }, onSend: {},

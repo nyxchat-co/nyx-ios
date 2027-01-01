@@ -6270,8 +6270,9 @@ Each entry: what Android does, what iOS does instead, and why.
   while the mic is held; once locked the bin stands first and Send in the mic's slot. The Android
   phone keeps its own row (the dot, the time, the cue, and Cancel once locked). iOS differs from
   the desktop in the phone's own parts: the dot pulses, and the strip comes only once the press has
-  lasted a long press, so a tap shows "Hold to record" alone, and at the accessibility text sizes
-  the cue takes a line of its own. Held, VoiceOver cancels through the
+  lasted a long press, so a tap shows "Hold to record" alone. The cue keeps its size: the
+  waveform gives way to it, down to nothing, and where it still does not fit (large text, a narrow
+  phone in a long language) it takes a line of its own. Held, VoiceOver cancels through the
   mic's "Cancel recording" action. The field stays under the strip, hidden and taking nothing
   typed, so the keyboard stays up (`ComposerTextView.takesInput`). The time and the levels are in
   `VoiceMeter`, not in `ChatUiState`, so a sample redraws the strip alone; it keeps 128 levels,
