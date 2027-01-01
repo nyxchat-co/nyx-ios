@@ -91,6 +91,7 @@ public struct DeviceListIntake: Sendable {
       Diag.event(.deviceListRefused, (.reason, 1))
       return .refused
     case .applied(let removed):
+      try await store.forgetClosed(root: root)
       await onApplied()
       return .applied(removed: removed)
     }
@@ -131,6 +132,7 @@ public struct DeviceListIntake: Sendable {
     }
     let removed = try await store.startGeneration(
       root: root, ourDid: ourDid, list: list, devices: keptRows, now: clock.currentTimeMillis)
+    try await store.forgetClosed(root: root)
     if list != nil { await onApplied() }
     return removed
   }

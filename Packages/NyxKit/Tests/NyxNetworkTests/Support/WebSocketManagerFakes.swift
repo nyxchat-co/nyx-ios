@@ -350,8 +350,11 @@ final class SpyAckTracker: AckTracking {
 
   func unregister(_ id: String) { real.unregister(id) }
 
-  func onNackReceived(_ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?) -> Int {
-    real.onNackReceived(nackedIDs, code: code, retryAfterSeconds: retryAfterSeconds)
+  func onNackReceived(
+    _ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?, closed: Bool
+  ) -> Int {
+    real.onNackReceived(
+      nackedIDs, code: code, retryAfterSeconds: retryAfterSeconds, closed: closed)
   }
 
   func onAckReceived(_ ackedIDs: [String]) -> Int {
@@ -442,7 +445,8 @@ final class ManagerFixture: Sendable {
     inboundLimits: (frames: Int, chars: Int)? = nil,
     ratchet: (any RatchetReceiving)? = nil,
     isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil,
-    closedRefusal: any ClosedRefusal = NoClosedRefusal()
+    closedRefusal: any ClosedRefusal = NoClosedRefusal(),
+    closedDestination: @escaping @Sendable (String) async -> Void = { _ in }
   ) -> WebSocketManager {
     let didStore = didStore
     let journal = journal
@@ -458,7 +462,7 @@ final class ManagerFixture: Sendable {
       ackTracker: ackTracker, controlCorrelator: correlator, lockDeadlineCheck: deadline,
       keyGate: keyGate, isInForeground: { [state] in state.withLock { $0.foreground } },
       deviceEpoch: deviceEpoch, supersededState: supersededState, buildNumber: buildNumber,
-      closedRefusal: closedRefusal,
+      closedRefusal: closedRefusal, closedDestination: closedDestination,
       inboundLimits: inboundLimits
         ?? (
           AppConstants.WebSocket.maxInboundQueuedFrames,
@@ -600,15 +604,16 @@ final class ManagerFixture: Sendable {
   /// The mediator's direct NACK of `ids`, as the frame shape its ACK has too.
   func deliverMediatorNack(
     _ socket: FakeWebSocketTransport, ids: [String], code: NackCode,
-    retryAfterSeconds: Int64? = nil, frame: String = "nack-frame"
+    retryAfterSeconds: Int64? = nil, closed: Bool = false, frame: String = "nack-frame"
   ) {
     let list = ids.map { "\"\($0)\"" }.joined(separator: ",")
     let retry = retryAfterSeconds.map { #","retry_after_s":\#($0)"# } ?? ""
+    let mark = closed ? #","closed":true"# : ""
     navia.stubUnpack(
       frame,
       to: Self.message(
         id: "nack-id-\(frame)", type: Self.nackType,
-        body: #"{"ids":[\#(list)],"code":"\#(code.rawValue)"\#(retry)}"#))
+        body: #"{"ids":[\#(list)],"code":"\#(code.rawValue)"\#(retry)\#(mark)}"#))
     socket.emit(.text(frame))
   }
 
@@ -644,10 +649,11 @@ final class ManagerFixture: Sendable {
   /// `session` when one is given.
   func authenticatedManager(
     session: String? = nil, ackTracker: any AckTracking = AckTracker(),
+    closedDestination: @escaping @Sendable (String) async -> Void = { _ in },
     sourceLocation: SourceLocation = #_sourceLocation
   ) async throws -> WebSocketManager {
     mediatorDIDs.did = Self.socketDID
-    let manager = manager(ackTracker: ackTracker)
+    let manager = manager(ackTracker: ackTracker, closedDestination: closedDestination)
     manager.connect()
     try await waitForDials(1, sourceLocation: sourceLocation)
     try await openAndAuthenticate(

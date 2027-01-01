@@ -53,6 +53,7 @@ public enum MediatorDirectFrame {
   /// The longest frame read as a `closed` refusal: a closing of a DID of 1000 bytes is 1428
   /// characters.
   private static let maxClosedFrameLength = 2048
+  private static let fieldClosed = "closed"
 
   /// The largest `min_client` the wire carries: a `u32`.
   private static let maxMinClient: Int64 = 0xFFFF_FFFF
@@ -74,10 +75,14 @@ public enum MediatorDirectFrame {
     /// (`NackCode.mayCarryRetryAfter`); nil otherwise.
     public let retryAfterSeconds: Int64?
 
-    public init(ids: [String], code: NackCode, retryAfterSeconds: Int64?) {
+    /// `closed`, beside `gone`: the DID forwarded to was closed by its own signature.
+    public let closed: Bool
+
+    public init(ids: [String], code: NackCode, retryAfterSeconds: Int64?, closed: Bool = false) {
       self.ids = ids
       self.code = code
       self.retryAfterSeconds = retryAfterSeconds
+      self.closed = closed
     }
 
     /// The code, the number of ids and the wait; the ids themselves stay out of the log.
@@ -205,7 +210,9 @@ public enum MediatorDirectFrame {
     {
       retryAfter = seconds
     }
-    return Nack(ids: MediatorEnvelope.ackIDs(body), code: code, retryAfterSeconds: retryAfter)
+    return Nack(
+      ids: MediatorEnvelope.ackIDs(body), code: code, retryAfterSeconds: retryAfter,
+      closed: code == .gone && fields?.opt(fieldClosed) == .bool(true))
   }
 
   /// The `request_id` by which a content reply names the request it answers, or nil when it is

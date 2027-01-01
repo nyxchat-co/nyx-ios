@@ -14,6 +14,7 @@ import NyxProtocol
 public struct DeviceDirectory: Sendable {
   private let store: DeviceStore
   private let clock: any NyxClock
+  private let log = NyxLog(.chat)
 
   public init(store: DeviceStore, clock: any NyxClock = SystemClock()) {
     self.store = store
@@ -21,16 +22,20 @@ public struct DeviceDirectory: Sendable {
   }
 
   /// The root `did` is a device of, or `did` itself when no current list names it. A device the
-  /// root removed has no root any more, so what it sends comes from no known peer.
+  /// root removed has no root any more, and nor has one the mediator answered as closed, so what
+  /// it sends comes from no known peer.
   public func rootOf(_ did: String) async throws -> String {
-    guard let device = try await store.device(did), device.retiredAt == nil else { return did }
+    guard let device = try await store.device(did), device.retiredAt == nil,
+      try await !store.isClosed(did)
+    else { return did }
     return device.rootDid
   }
 
   /// The DIDs of the linked devices `root`'s list names, oldest first. The root itself is always
-  /// a device too and is not among them.
+  /// a device too and is not among them, and nor is one the mediator answered as closed.
   public func peerDevices(_ root: String) async throws -> [String] {
-    try await store.devices(root: root).map(\.deviceDid)
+    let closed = try await store.closedDids()
+    return try await store.devices(root: root).map(\.deviceDid).filter { !closed.contains($0) }
   }
 
   /// Each of `roots`, in order, followed by its live linked devices: the DIDs a copy has to go to.
@@ -41,9 +46,11 @@ public struct DeviceDirectory: Sendable {
     let linked = Dictionary(grouping: try await store.devices(roots: roots), by: \.rootDid)
     var seen = Set<String>()
     let asked = Set(roots)
+    let closed = try await store.closedDids()
     var targets: [DeviceTarget] = []
     for root in roots {
-      let devices = (linked[root] ?? []).map(\.deviceDid).filter { !asked.contains($0) }
+      let devices = (linked[root] ?? []).map(\.deviceDid)
+        .filter { !asked.contains($0) && !closed.contains($0) }
       for did in [root] + devices where seen.insert(did).inserted {
         targets.append(DeviceTarget(did: did, root: root))
       }
@@ -125,9 +132,25 @@ public struct DeviceDirectory: Sendable {
     }
   }
 
-  /// Whether the list of `root` retired `did`.
+  /// Whether the list of `root` retired `did`, or the mediator answered it as closed.
   public func isRetired(_ did: String) async throws -> Bool {
-    try await store.device(did)?.retiredAt != nil
+    if try await store.device(did)?.retiredAt != nil { return true }
+    return try await store.isClosed(did)
+  }
+
+  /// The mediator says `did` is closed. A linked device of a peer is left out until a list of its
+  /// root is applied; our own devices are removed by our own list, and no list of a peer's would
+  /// clear the mark.
+  public func closed(_ did: String) async {
+    do {
+      guard let device = try await store.device(did), !device.thisDevice,
+        device.ownerDeviceId == nil, device.rootDid != did,
+        try await store.list(root: device.rootDid)?.own != true
+      else { return }
+      try await store.noteClosed(did)
+    } catch {
+      log.warning("A closed device was not noted: \(errorTypeName(error))")
+    }
   }
 }
 

@@ -242,7 +242,7 @@ public struct MediatorAuthenticator: Sendable {
     let result: AckResult
     switch answer {
     case .acked: result = .acked
-    case .nacked(let code, let retryAfterSeconds):
+    case .nacked(let code, let retryAfterSeconds, _):
       result = .nacked(code: code, retryAfterSeconds: retryAfterSeconds)
     case .failed(let reason): result = .failed(reason: reason)
     case nil: result = .timedOut
@@ -284,8 +284,9 @@ public enum AckWait: Sendable, Equatable {
   /// The mediator ACKed the message.
   case acked
 
-  /// The mediator refused the message with a NACK: the code, and the `retry_after_s` it carried.
-  case nacked(code: NackCode, retryAfterSeconds: Int64?)
+  /// The mediator refused the message with a NACK: the code, the `retry_after_s` it carried, and
+  /// whether it says the DID forwarded to is closed.
+  case nacked(code: NackCode, retryAfterSeconds: Int64?, closed: Bool = false)
 
   /// The socket dropped while the message waited, for `reason`: what `AckTracker.failAll` fails
   /// its waiters with.

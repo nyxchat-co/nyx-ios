@@ -3,8 +3,8 @@ import NyxDomain
 import NyxFoundation
 import NyxPersistence
 import NyxProtocol
-import os
 import Testing
+import os
 
 @testable import NyxData
 
@@ -35,7 +35,9 @@ struct OwedClosesTests {
       clock: clock)
   }
 
-  private func hold(_ did: String, via: String = "did:root", account: Bool = false, link: Bool = false)
+  private func hold(
+    _ did: String, via: String = "did:root", account: Bool = false, link: Bool = false
+  )
     async throws
   {
     try await store.put(
@@ -65,18 +67,20 @@ struct OwedClosesTests {
     #expect(wire.presented.count == 6)
   }
 
-  @Test(
-    "what the mediator did with a closing decides when it goes again",
-    arguments: [
-      (CloseAnswer.answered([.invalid], retryAfterSeconds: nil), 4 * 24 * 3600, 9 * 24 * 3600),
-      (.answered([.later], retryAfterSeconds: 120), 119, 120),
-      (.rateLimited(retryAfterSeconds: nil), 3599, 3600),
-      (.unavailable(retryAfterSeconds: nil), 59, 60),
-      // Nothing is known to have been done: the next connect takes it
-      (.notTaken, -1, 0),
-      // A wait of the server's that no clock can count is cut short
-      (.rateLimited(retryAfterSeconds: Int64.max), 4 * 24 * 3600, 9 * 24 * 3600),
-    ])
+  /// The mediator's answer, and the seconds before and at which the closing goes again; a first
+  /// wait below zero says the next pass takes it.
+  private static let waits: [(CloseAnswer, Int, Int)] = [
+    (.answered([.invalid], retryAfterSeconds: nil), 4 * 86_400, 9 * 86_400),
+    (.answered([.later], retryAfterSeconds: 120), 119, 120),
+    (.rateLimited(retryAfterSeconds: nil), 3_599, 3_600),
+    (.unavailable(retryAfterSeconds: nil), 59, 60),
+    // Nothing is known to have been done: the next connect takes it
+    (.notTaken, -1, 0),
+    // A wait of the server's that no clock can count is cut short
+    (.rateLimited(retryAfterSeconds: Int64.max), 4 * 86_400, 9 * 86_400),
+  ]
+
+  @Test("what the mediator did with a closing decides when it goes again", arguments: waits)
   func again(answer: CloseAnswer, notYet: Int, then: Int) async throws {
     try await hold("b-chat")
     let owed = closes()

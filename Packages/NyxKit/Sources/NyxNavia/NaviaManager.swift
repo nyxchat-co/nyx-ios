@@ -768,10 +768,12 @@ public actor NaviaManager {
       log.warning("Routed frame refused: the recipient names another mediator")
       throw ForeignMediatorError()
     }
-    return RoutedFrame(
+    var routed = RoutedFrame(
       frame: packed.frame, ackId: packed.ackId,
       payRequired: payTo.map { [PayMark(did: $0, kind: .in)] } ?? [],
       payOptional: payFrom.map { [PayMark(did: $0, kind: .in)] } ?? [])
+    routed.destination = payTo
+    return routed
   }
 
   /// The time `message` was written, when its envelope names one (a resend or a replay); nil

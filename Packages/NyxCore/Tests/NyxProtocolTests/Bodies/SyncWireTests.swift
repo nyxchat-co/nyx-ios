@@ -88,7 +88,8 @@ struct SyncWireTests {
     #expect(kind.sender == sender)
   }
 
-  @Test("a report carries its closing, and closings are read up to 64 rows, each no longer than one")
+  @Test(
+    "a report carries its closing, and closings are read up to 64 rows, each no longer than one")
   func closings() throws {
     let close = Data("close".utf8)
     let keys = DeviceKeys(

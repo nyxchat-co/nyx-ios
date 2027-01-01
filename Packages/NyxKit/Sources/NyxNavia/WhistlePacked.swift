@@ -11,9 +11,13 @@ public struct WhistlePacked: Sendable, CustomStringConvertible, CustomDebugStrin
   /// The id the mediator's ACK or NACK names, for a routed frame; nil for a direct one.
   public let ackId: String?
 
+  /// The peer's DID a mailbox's forward is for (`RoutedFrame.destination`); nil otherwise.
+  public let destination: String?
+
   private let text: String
 
-  init(whistleDid: String, text: String, ackId: String?) {
+  init(whistleDid: String, text: String, ackId: String?, destination: String? = nil) {
+    self.destination = destination
     self.whistleDid = whistleDid
     self.text = text
     self.ackId = ackId

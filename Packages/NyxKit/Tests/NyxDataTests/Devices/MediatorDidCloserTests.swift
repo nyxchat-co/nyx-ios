@@ -2,8 +2,8 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxProtocol
-import os
 import Testing
+import os
 
 @testable import NyxData
 
@@ -48,10 +48,14 @@ struct MediatorDidCloserTests {
   @Test(
     "only a did-closed with one result for each closing settles any",
     arguments: [
-      (#"{"results":["ok","invalid","later","new"]}"#,
-       CloseAnswer.answered([.ok, .invalid, .later, .later], retryAfterSeconds: nil)),
-      (#"{"results":["ok","ok","ok","later"],"retry_after_s":30}"#,
-       .answered([.ok, .ok, .ok, .later], retryAfterSeconds: 30)),
+      (
+        #"{"results":["ok","invalid","later","new"]}"#,
+        CloseAnswer.answered([.ok, .invalid, .later, .later], retryAfterSeconds: nil)
+      ),
+      (
+        #"{"results":["ok","ok","ok","later"],"retry_after_s":30}"#,
+        .answered([.ok, .ok, .ok, .later], retryAfterSeconds: 30)
+      ),
       (#"{"results":["ok"]}"#, .notTaken), (#"{}"#, .notTaken), ("no", .notTaken),
     ])
   func replies(body: String, answer: CloseAnswer) {

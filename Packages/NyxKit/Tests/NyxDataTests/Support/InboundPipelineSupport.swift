@@ -57,7 +57,8 @@ final class InboundPipelineFixture: Sendable {
       ackTracker: AckTracker(), controlCorrelator: ControlCorrelator(),
       lockDeadlineCheck: FakeLockDeadlineCheck(), keyGate: fakes.keyGate,
       isInForeground: { true }, deviceEpoch: FakeDeviceEpoch(), supersededState: FakeSuperseded(),
-      buildNumber: 1, ratchet: ratchet, isBlockedPeer: isBlockedPeer)
+      buildNumber: 1, closedRefusal: NoClosedRefusal(), closedDestination: { _ in },
+      ratchet: ratchet, isBlockedPeer: isBlockedPeer)
     self.manager = manager
     let repository = WebSocketRepositoryImpl(webSocketManager: manager)
     let fakes = fakes

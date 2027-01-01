@@ -54,7 +54,7 @@ public struct CallChats: Sendable, Equatable {
 /// The device tables (`device_lists`, `devices`, `spares_in`, `spares_out`, `own_devices`): what a
 /// device knows of the devices of each root, its own account's included.
 public struct DeviceStore: Sendable {
-  private let database: NyxDatabase
+  let database: NyxDatabase
 
   public init(database: NyxDatabase) {
     self.database = database

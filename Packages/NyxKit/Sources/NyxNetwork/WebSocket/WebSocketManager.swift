@@ -189,6 +189,8 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
   let isBlockedPeer: (@Sendable (String) async throws -> Bool)?
   /// Takes a `closed` refusal of an AUTH.
   let closedRefusal: any ClosedRefusal
+  /// Takes the DID of a routed forward that was refused because that DID is closed.
+  let closedDestination: @Sendable (String) async -> Void
 
   let newID: @Sendable () -> String
   /// A number in [0, 1) that spreads each reconnect wait (`ReconnectBackoff.nextDelay(random:)`).
@@ -327,6 +329,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     supersededState: any AccountSupersededRepository,
     buildNumber: Int64,
     closedRefusal: any ClosedRefusal,
+    closedDestination: @escaping @Sendable (String) async -> Void,
     ratchet: (any RatchetReceiving)? = nil,
     isBlockedPeer: (@Sendable (String) async throws -> Bool)? = nil
   ) {
@@ -338,7 +341,8 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
       ackTracker: ackTracker as any AckTracking, controlCorrelator: controlCorrelator,
       lockDeadlineCheck: lockDeadlineCheck, keyGate: keyGate, isInForeground: isInForeground,
       deviceEpoch: deviceEpoch, supersededState: supersededState, buildNumber: buildNumber,
-      closedRefusal: closedRefusal, ratchet: ratchet, isBlockedPeer: isBlockedPeer, clock: ContinuousClock(),
+      closedRefusal: closedRefusal, closedDestination: closedDestination, ratchet: ratchet,
+      isBlockedPeer: isBlockedPeer, clock: ContinuousClock(),
       wallClock: SystemClock(), newID: WireLimits.newID,
       log: NyxLog(.websocket), inboundLog: NyxLog(.inbound),
       reconnectRandom: { .random(in: 0..<1) })
@@ -364,6 +368,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     supersededState: (any AccountSupersededRepository)? = nil,
     buildNumber: Int64 = 0,
     closedRefusal: any ClosedRefusal = NoClosedRefusal(),
+    closedDestination: @escaping @Sendable (String) async -> Void = { _ in },
     inboundLimits: (frames: Int, chars: Int) = (
       AppConstants.WebSocket.maxInboundQueuedFrames, AppConstants.WebSocket.maxInboundQueuedChars
     ),
@@ -396,6 +401,7 @@ public final class WebSocketManager: MediatorConnectionWriter, InboundDeliveries
     self.supersededState = supersededState
     self.buildNumber = buildNumber
     self.closedRefusal = closedRefusal
+    self.closedDestination = closedDestination
     self.ratchet = ratchet
     self.isBlockedPeer = isBlockedPeer
     self.clock = clock

@@ -96,7 +96,11 @@ extension WebSocketManager {
       for (index, (ackID, waiter)) in waiters.enumerated() {
         group.addTask { [self] in
           guard index < reached else { return (index, .notConnected) }
-          return (index, try await awaitAnswer(ackID, waiter, timeout: timeout))
+          return (
+            index,
+            try await awaitAnswer(
+              ackID, waiter, timeout: timeout, destination: frames[index].destination)
+          )
         }
       }
       var results = [AckResult](repeating: .notConnected, count: waiters.count)
@@ -123,15 +127,18 @@ extension WebSocketManager {
   /// answered: `.acked` for the mediator's ACK, `.nacked` for its NACK, `.timedOut` when neither
   /// came, `.failed` when the socket dropped first.
   private func awaitAnswer(
-    _ messageID: String, _ waiter: AsyncOneShot<AckWait>, timeout: Duration
+    _ messageID: String, _ waiter: AsyncOneShot<AckWait>, timeout: Duration,
+    destination: String? = nil
   ) async throws -> AckResult {
     let answer = try await withTimeoutOrNil(timeout, clock: clock) { try await waiter.value() }
     switch answer {
     case .acked:
       log.info("ACK matched for a message")
       return .acked
-    case .nacked(let code, let retryAfterSeconds):
+    case .nacked(let code, let retryAfterSeconds, let closed):
       log.warning("NACK matched for a message: \(code.rawValue)")
+      // Before the caller acts on the refusal: it must find the device left out
+      if closed, let destination { await closedDestination(destination) }
       return .nacked(code: code, retryAfterSeconds: retryAfterSeconds)
     case .failed(let reason):
       return .failed(reason: reason)

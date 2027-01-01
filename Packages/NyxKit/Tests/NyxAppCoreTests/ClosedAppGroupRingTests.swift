@@ -667,7 +667,8 @@ private final class ScriptedMediator: MediatorSocketDialer {
         ackTracker: AckTracker(), controlCorrelator: container.controlCorrelator,
         lockDeadlineCheck: container.appLockObserver, keyGate: container.keyGate,
         isInForeground: { monitor.isInForeground }, deviceEpoch: FakeDeviceEpoch(),
-        supersededState: FakeSuperseded(), buildNumber: 1)
+        supersededState: FakeSuperseded(), buildNumber: 1, closedRefusal: NoClosedRefusal(),
+        closedDestination: { _ in })
     }
   }
 

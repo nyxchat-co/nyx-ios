@@ -37,7 +37,8 @@ struct NewChatTests {
   ) -> DeviceMinter {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
   }
 
@@ -120,6 +121,13 @@ struct NewChatTests {
     try await linkTo(main: true)
     try await chat("c1", at: 1)
     try await chat("c2", at: 2)
+    // The wire takes nothing, so the report stays in the outbox, where it is read
+    let wire = ScriptedControlWire()
+    wire.answer(.held)
+    let outbox = SyncOutbox(
+      store: SyncStore(database: db.database), devices: db.deviceStore,
+      conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
+      clock: ManualClock(wallMillis: 10_000))
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
@@ -439,7 +447,8 @@ struct NewChatTests {
     try await markNew("new")
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: true), levelChosen: { true },
       pairIsMailbox: { $0 != "l-ours" })
 
@@ -460,7 +469,8 @@ struct NewChatTests {
     try await markNew("new")
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices, closer: FakeCloser(),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, pairIsMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)

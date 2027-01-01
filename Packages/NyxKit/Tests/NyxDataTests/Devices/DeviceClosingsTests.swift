@@ -28,7 +28,10 @@ struct DeviceClosingsTests {
   private func closings(outbox: SyncOutbox? = nil) -> DeviceClosings {
     DeviceClosings(
       devices: devices, closings: store, closer: FakeCloser(), accountDid: { "did:ours" },
-      outbox: { outbox ?? preconditionFailure("nothing is sent") }, clock: clock)
+      outbox: {
+        guard let outbox else { preconditionFailure("nothing is sent") }
+        return outbox
+      }, clock: clock)
   }
 
   private func file(_ did: String, owner: String = "d1", root: String = "did:root") async throws {

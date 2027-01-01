@@ -43,8 +43,8 @@ public struct LinkedClosings: Sendable {
     let link = try await closer.sign(device.linkOurDid)
     var seen = Set<CodeUnitKey>()
     var rows: [Data] = []
-    for made in try await store.thisDevices() where seen.insert(CodeUnitKey(made.deviceDid)).inserted
-    {
+    for made in try await store.thisDevices()
+    where seen.insert(CodeUnitKey(made.deviceDid)).inserted {
       if let closing = try await closer.sign(made.deviceDid) { rows.append(closing) }
     }
     var first = 0

@@ -115,6 +115,21 @@ struct DeviceFramesTests {
     directory.know(Self.ours, Self.newRoot)
   }
 
+  @Test("the next list of its root takes back a device the mediator called closed")
+  func aListTakesBackAClosedDevice() async throws {
+    _ = try await intake.apply(list(3, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+    await storage.devices.closed(Self.phone)
+    #expect(try await storage.devices.peerDevices(Self.root) == [Self.laptop])
+
+    // A list that is no news says nothing about the device
+    _ = try await intake.apply(list(3, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+    #expect(try await storage.devices.peerDevices(Self.root) == [Self.laptop])
+
+    _ = try await intake.apply(list(4, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+
+    #expect(try await storage.devices.peerDevices(Self.root) == [Self.phone, Self.laptop])
+  }
+
   @Test("a rebound root's devices follow it, and the list it came with replaces the old one")
   func reboundListIsApplied() async throws {
     try await givenAMovedRoot()

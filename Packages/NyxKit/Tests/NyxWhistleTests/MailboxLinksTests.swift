@@ -34,7 +34,8 @@ struct MailboxLinksTests {
 
   init(
     funding: (any PayFunding)? = nil, maximum: Bool = true,
-    closedRefusal: any ClosedRefusal = NoClosedRefusal()
+    closedRefusal: any ClosedRefusal = NoClosedRefusal(),
+    closedDestination: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
     sockets.greet(with: ScriptedSockets.hello(box: Self.box))
     links = MailboxLinks(
@@ -42,7 +43,8 @@ struct MailboxLinksTests {
       deliveries: deliveries, visibility: visibility, registry: { [registry] in registry },
       receipts: RecordingDeliveredReceiptQueue(), payFunding: { funding },
       mediatorDID: Self.mediator, clock: clock, wallClock: clocks, randomUnit: { 0.5 },
-      log: RecordingLogSink().log(.whistles), maximum: { maximum }, closedRefusal: closedRefusal)
+      log: RecordingLogSink().log(.whistles), maximum: { maximum }, closedRefusal: closedRefusal,
+      closedDestination: closedDestination)
   }
 
   /// The AUTH the first socket was written with.
@@ -760,6 +762,26 @@ struct MailboxLinksTests {
     #expect(try await sending.value == answer)
   }
 
+  @Test("a mailbox's send to a DID the mediator calls closed hands that DID over")
+  func sendToAClosedDid() async throws {
+    let handed = Recorded<String>()
+    let rig = Self(closedDestination: { handed.append($0) })
+    rig.dial()
+    try await rig.acknowledgeAuth()
+    #expect(await rig.links.awaitUp(Self.did, timeout: .seconds(60)))
+    let socket = rig.sockets.sockets[0]
+
+    let sending = Task {
+      try await rig.links.send(
+        mailboxDid: Self.did, to: "did:peer:2.peer", envelope: #"{"id":"m-1"}"#, openNavia: false)
+    }
+    #expect(await waitUntil { socket.sent.count == 2 })
+    socket.push(rig.mediatorNack(for: "m-1", to: Self.did, code: .gone, closed: true))
+
+    #expect(try await sending.value == .nacked(code: .gone, retryAfterSeconds: nil))
+    #expect(handed.values == ["did:peer:2.peer"])
+  }
+
   // MARK: Support
 
   private struct FixedFunding: PayFunding {
@@ -768,8 +790,11 @@ struct MailboxLinksTests {
     func fund(required: [PayMark], optional: [PayMark]) async -> PayFundResult { result }
   }
 
-  func mediatorNack(for id: String, to did: String, code: NackCode) -> String {
-    #"{"id":"nack-\#(id)","type":"\#(MediatorPlaintext.typeNack)","from":"\#(Self.mediator)","to":["\#(did)"],"body":{"ids":["\#(id)"],"code":"\#(code.rawValue)"}}"#
+  func mediatorNack(for id: String, to did: String, code: NackCode, closed: Bool = false) -> String
+  {
+    let mark = closed ? #","closed":true"# : ""
+    return
+      #"{"id":"nack-\#(id)","type":"\#(MediatorPlaintext.typeNack)","from":"\#(Self.mediator)","to":["\#(did)"],"body":{"ids":["\#(id)"],"code":"\#(code.rawValue)"\#(mark)}}"#
   }
 
   struct RecordingActivity: MailboxLinkActivity {
