@@ -136,6 +136,26 @@ unpin with a huge counter. A call-lane frame without an integer `age_ms` is stal
 grant is accepted only with `ice_transport_policy` set to `relay`, and every call candidate that is not a relay is
 removed, so a call never shows a peer the phone's address.
 
+## Linked devices
+
+An account runs on one main device and at most four linked devices. Each device has its own DIDs,
+ratchet sessions and keys, and no key is copied between them.
+
+- **History.** A linked device takes the message history from the main device straight over the local
+  network, never over a server. The code a camera would read comes over the pair of the two devices,
+  so no digits are compared.
+- **Copies the main device keeps.** A received message that a sender did not send to a linked device,
+  and what another linked device did, wait in the main device's encrypted database until they have
+  left for that device, for at most 30 days. Deleting or expiring the message removes the copy.
+
+## Calls
+
+- **A declined call.** A decline is not told to the caller or to a group. The server that carries the
+  connection may still infer it from when the phone goes offline.
+- **The account's other devices.** At the Standard level a decline, or a group call joined, is told to
+  the account's other devices so that they stop ringing. The mediator can then tell that a call was
+  declined on an account with several devices.
+
 ## A linked device in the maximum anonymity mode
 
 It writes in a chat only once it has a DID of its own there, and a further 2 to 8 hours after the main device's list
@@ -151,7 +171,14 @@ sessions. A device linked below Maximum, whose link to the main device runs on t
 main device is told of a new one 3 to 24 hours after it was made, on a connection of that link that the app makes at a
 time it drew itself, and hears of the next one 6 to 18 hours later at the earliest. A report that has waited 3 to 5
 days longer goes on the next connection of the link, whatever made it. Every such report is filled to one size; a
-group of more than eight members still takes several. The protocol is described in `nyx-android`'s `SECURITY.md`.
+group of more than eight members still takes several.
+
+The person can ask for one chat that does not work there yet, where the link to the main device is a
+mailbox and the main device keeps the report of a chat it has not moved yet. The app says first what it
+costs: the DID is made, reported and answered one right after another, so the mediator can tell that
+the chats asked for belong to one person, and probably those the device set up by itself. The report
+of such a chat is filled to the same size and waits for none of the times above. The protocol is
+described in `nyx-android`'s `docs/protocols/mailboxes.md`.
 
 ## Extensions
 
