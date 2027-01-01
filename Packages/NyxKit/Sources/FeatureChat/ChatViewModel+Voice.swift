@@ -20,8 +20,8 @@ extension ChatViewModel {
     }
   }
 
-  /// Follows the recording for the pill's time. One that ended by itself, at the 30-minute limit
-  /// or because the microphone failed, is kept as if the mic had been let go.
+  /// Follows the recording for the strip's time and waveform. One that ended by itself, at the
+  /// 30-minute limit or because the microphone failed, is kept as if the mic had been let go.
   func observeVoiceRecording() {
     launchWithErrorHandling { [self] in
       let recordings: AsyncStream<VoiceRecordingState>
@@ -35,11 +35,7 @@ extension ChatViewModel {
         try Task.checkCancellation()
         switch recording {
         case .recording(let elapsedMs, let level):
-          if state.isRecordingVoice {
-            state.voiceRecordingMs = elapsedMs
-            let bar = Int((level.squareRoot() * Float(AttachmentUi.maxLevel)).rounded(.towardZero))
-            state.voiceLevels = Array((state.voiceLevels + [bar]).suffix(Self.voiceLevelBars))
-          }
+          if state.isRecordingVoice { voiceMeter.add(elapsedMs: elapsedMs, level: level) }
         case .paused:
           break
         case .ended:
@@ -89,7 +85,8 @@ extension ChatViewModel {
       ownsVoiceRecording = true
       let started = try await startVoiceRecordingUseCase()
       if started == .started {
-        state.voiceRecordingMs = 0
+        voiceMeter.clear()
+        state.isRecordingVoice = true
         state.voiceCapture = state.voiceCapture.after(.press)
         return
       }
@@ -122,7 +119,7 @@ extension ChatViewModel {
       let release = Task { @MainActor [self] in
         let result = try await stopVoiceRecordingUseCase()
         ownsVoiceRecording = false
-        state.recordingEnded()
+        recordingEnded()
         switch result {
         case .recorded(let draft):
           keepVoiceDraft(draft)
@@ -147,7 +144,7 @@ extension ChatViewModel {
       guard state.isRecordingVoice else { return }
       try discardVoiceRecordingUseCase()
       ownsVoiceRecording = false
-      state.recordingEnded()
+      recordingEnded()
     }
   }
 
@@ -348,6 +345,13 @@ extension ChatViewModel {
     }
   }
 
+  /// No recording is left: the strip goes, and what it showed with it.
+  private func recordingEnded() {
+    state.isRecordingVoice = false
+    state.voiceCapture = state.voiceCapture.after(.end)
+    voiceMeter.clear()
+  }
+
   /// Runs `block` after every press, release and cancel before it. A failure of the recording
   /// leaves no recording behind in the state and says the item could not be prepared.
   private func launchVoice(_ block: @escaping @MainActor () async throws -> Void) {
@@ -361,18 +365,10 @@ extension ChatViewModel {
       } catch {
         // The type only
         log.warning("Voice recording failed: \(errorTypeName(error))")
-        state.recordingEnded()
+        recordingEnded()
         messageSource.send(.attachmentErrorPrepare)
       }
     }
-  }
-}
-
-extension ChatUiState {
-  fileprivate mutating func recordingEnded() {
-    voiceRecordingMs = nil
-    voiceCapture = voiceCapture.after(.end)
-    voiceLevels = []
   }
 }
 

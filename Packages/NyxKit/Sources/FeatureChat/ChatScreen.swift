@@ -114,6 +114,8 @@ public struct ChatScreen: View {
   /// Links ask first over Tor, and until the route answers.
   @State private var torForAll: Bool
   @State private var callAvailability: CallAvailability = .notOffered
+  /// False where this linked device offers no call, a group's included; the past calls stay.
+  @State private var callsHere = true
   @State private var isPrivate = false
   @State private var callBlockedText: String?
   @State private var ipCall = CallIpPrompt()
@@ -283,7 +285,8 @@ public struct ChatScreen: View {
               onScheduledClick: viewModel.onScheduledMessageClicked,
               selection: selection?.messages, calls: callEntries, groupCalls: groupCallRows,
               // The row of the call the strip offers, joined as from the strip
-              liveCallID: state.isBlocked || !state.takesActions ? nil : joinable?.callId,
+              liveCallID: state.isBlocked || !state.takesActions || !callsHere
+                ? nil : joinable?.callId,
               onJoinCall: { callId in
                 if callId != engagedCallId {
                   requestGroupCall(.join(callId: callId, from: .strip))
@@ -316,7 +319,7 @@ public struct ChatScreen: View {
                   ? { unpinTarget = pin.messageId } : nil)
             }
             // The call strip floats under the header, over the rows, as on Android
-            if state.isGroup, let joinable, !state.isBlocked, state.takesActions {
+            if state.isGroup, let joinable, !state.isBlocked, state.takesActions, callsHere {
               let inIt = joinable.callId == engagedCallId
               // The call's own screen is over the app while this device is in it
               GroupCallToast(inIt: inIt) {
@@ -458,6 +461,12 @@ public struct ChatScreen: View {
         engagedCallId = [.idle, .ended].contains(next.phase) ? nil : next.callId
       }
     }
+    .task(id: state.isGroup) {
+      guard state.isGroup, let calls else { return }
+      for await next in calls.observeCallsHere(conversationID: viewModel.conversationId) {
+        callsHere = next
+      }
+    }
     .task {
       guard let calls else { return }
       for await next in calls.observeCallable(conversationID: viewModel.conversationId) {
@@ -562,7 +571,7 @@ public struct ChatScreen: View {
   }
 
   private func groupCallHeader(_ state: ChatUiState) -> GroupCallHeader {
-    guard state.isGroup, state.takesActions else { return .hidden }
+    guard state.isGroup, state.takesActions, callsHere else { return .hidden }
     return GroupCallHeader.of(
       offered: groupCalls != nil && state.conversation?.status == .active,
       blocked: state.isBlocked, joinable: joinable)

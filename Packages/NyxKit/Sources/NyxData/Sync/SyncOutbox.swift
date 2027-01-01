@@ -605,6 +605,40 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// The account's name and level, queued once more for `deviceId` alone, for one that lost the
+  /// item that told them. The revision is the one already held, so a device that has both sees no
+  /// change, and only what that revision can stand for goes: the name where it says when it was
+  /// chosen, and the level as it was told, while it is the one in force (`levelInForce`, nil for a
+  /// guess). With neither to tell, and with nothing ever told, the item still goes: a device linked
+  /// earlier learns from it what every item of a main device says (`holds_unmoved`). Nothing is
+  /// sent here. False when storage failed.
+  func queueSettingsAgain(deviceId: String, levelInForce: String?) async -> Bool {
+    do {
+      return try await numbering.withLock {
+        // With none held, nothing was ever told, and an item under 0 changes neither
+        let rev = try await store.rev("settings")
+        let nameRev: Int64? =
+          if rev != nil { try await store.accountNameRev() } else { nil }
+        let name: String? = if nameRev != nil { try await store.accountName() } else { nil }
+        let told: Int? = if rev != nil { try await devices.sentLevel() } else { nil }
+        let level = levelInForce.flatMap { inForce in
+          PrivacyLevel(backupName: inForce).flatMap(PrivacyLevel.allCases.firstIndex(of:)) == told
+            ? inForce : nil
+        }
+        return await queueFor(
+          deviceId: deviceId,
+          items: [
+            .settings(
+              SyncSettingsState(
+                rev: rev ?? 0, name: name, level: level, nameRev: name == nil ? nil : nameRev))
+          ], send: .later)
+      }
+    } catch {
+      log.warning("A settings item could not be queued: \(errorTypeName(error))")
+      return false
+    }
+  }
+
   private func queueSettings(_ state: SyncSettingsState) async {
     let own = await ownDevices()
     let isLinked = own.contains(where: \.main)
@@ -1111,8 +1145,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         let our = device.linkOurDid
         guard await routes.isIsolated(our), try await gapPassed(our) else { continue }
         var since: Int64?
-        for row in try await store.pending(deviceId: device.id, conversationId: nil)
-        where row.kind == SyncKind.deviceKeys.rawValue {
+        let pending = try await store.pending(deviceId: device.id, conversationId: nil)
+        for row in await reportsOfMailboxes(pending) {
           since = min(since ?? .max, try await releaseTime(of: row))
         }
         guard let since else { continue }
@@ -1176,6 +1210,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       try await store.dropStaleCopies(now: clock.currentTimeMillis)
       try await devices.pruneNewChats()
       try await devices.pruneMovedRoots()
+      try await devices.pruneRingKeyTimes()
     } catch {
       log.warning("Old queued copies were not dropped: \(errorTypeName(error))")
     }
@@ -1321,8 +1356,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private static func awaitsSweep(_ row: SyncOutboxRecord) -> Bool {
-    row.kind == SyncKind.lists.rawValue
-      && (try? JSONObject(parsing: row.body))?.has(keptForSweep) == true
+    (try? JSONObject(parsing: row.body))?.has(keptForSweep) == true
   }
 
   /// Whether a pass of `scope` may put `row` on a mailbox pair: what a move queued (`Send.swept`)
@@ -1343,16 +1377,22 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       did.utf8.elementsEqual(our.utf8)
     else { return nil }
     let pending = (try? await store.pending(deviceId: device.id, conversationId: nil)) ?? []
-    // A DID that is no mailbox, one made below Maximum, is not told of here
-    var rows: [SyncOutboxRecord] = []
-    for row in pending where row.kind == SyncKind.deviceKeys.rawValue && !Self.isAsked(row) {
+    let rows = await reportsOfMailboxes(pending).filter { !Self.isAsked($0) }
+    if !swept, !(await isLate(rows, on: our)) { return nil }
+    return await dueReport(among: rows, on: our, by: authenticatedAt)
+  }
+
+  /// The reports of keys among `rows` that may be told at Maximum: those of a DID that is a
+  /// mailbox. One made below it is not told of here.
+  private func reportsOfMailboxes(_ rows: [SyncOutboxRecord]) async -> [SyncOutboxRecord] {
+    var reports: [SyncOutboxRecord] = []
+    for row in rows where row.kind == SyncKind.deviceKeys.rawValue {
       guard let body = try? JSONObject(parsing: row.body),
         await routes.isMailbox(body.optString("did"))
       else { continue }
-      rows.append(row)
+      reports.append(row)
     }
-    if !swept, !(await isLate(rows, on: our)) { return nil }
-    return await dueReport(among: rows, on: our, by: authenticatedAt)
+    return reports
   }
 
   /// Whether one of `reports` could have gone for as long as was drawn for their link pair `our`.
@@ -1552,9 +1592,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
       var bytes = row.body.utf8.count
       // What a row keeps for this phone does not travel
-      if case .linking(.lists, var lists) = item {
-        lists.remove(Self.keptForSweep)
-        item = .linking(.lists, lists)
+      if case .linking(let kind, var body) = item {
+        body.remove(Self.keptForSweep)
+        item = .linking(kind, body)
       }
       // A report's time stays on this phone. One that keeps the rules of a mailbox is filled to one
       // size: its own would tell how many members a group has

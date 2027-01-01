@@ -29,6 +29,12 @@ public struct SyncEffects: Sendable {
   public var retellPicture: @Sendable (_ conversationId: String?) async -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
+  /// The level this linked device knows its main device at is another one now, by which its DIDs
+  /// are advertised.
+  public var mainLevelMoved: @Sendable () async -> Void
+  /// The linked device `deviceId` wrote this main device an item that only an app which keeps
+  /// ring tokens writes (`RingTokenSync.giveAgain`).
+  public var heardRingKeeper: @Sendable (_ deviceId: String) async -> Void
   /// An item that linking owns, from the device `device` that may send it.
   public var linking: @Sendable (_ item: SyncItem, _ device: OwnDeviceRecord) async throws -> Void
   /// Deletes the direct chat the way a `chat-delete` of its peer does, without telling anyone.
@@ -78,6 +84,7 @@ public struct SyncEffects: Sendable {
     inbound: @escaping @Sendable (String) async throws -> Void,
     applySettings: @escaping @Sendable (String?, PrivacyLevel?) async throws -> Void,
     tellLevel: @escaping @Sendable () async -> Void,
+    mainLevelMoved: @escaping @Sendable () async -> Void,
     linking: @escaping @Sendable (SyncItem, OwnDeviceRecord) async throws -> Void = { _, _ in },
     deleteChat: @escaping @Sendable (String) async throws -> Void = { _ in },
     leaveGroup: @escaping @Sendable (String, Bool, HeardAction) async throws -> Void = {
@@ -105,8 +112,10 @@ public struct SyncEffects: Sendable {
     groupCallStarted:
       @escaping @Sendable (GroupCallStartBody, String, String, Int64) async throws -> Void = {
         _, _, _, _ in
-      }
+      },
+    heardRingKeeper: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
+    self.heardRingKeeper = heardRingKeeper
     self.groupCallStarted = groupCallStarted
     self.retellPicture = retellPicture
     self.makeAvatar = makeAvatar
@@ -119,6 +128,7 @@ public struct SyncEffects: Sendable {
     self.inbound = inbound
     self.applySettings = applySettings
     self.tellLevel = tellLevel
+    self.mainLevelMoved = mainLevelMoved
     self.linking = linking
     self.deleteChat = deleteChat
     self.leaveGroup = leaveGroup
@@ -262,6 +272,7 @@ public final class SyncApplier: SyncFramesRepository {
       var late: Set<String> = []
       // A level that could not be taken holds up nothing else: the frame fails once the rest is in
       var untaken: (any Error)?
+      var keepsRings = false
       for item in SyncBody.decode(frame.body) {
         guard
           Self.allows(item.kind, senderIsMain: sender.main, receiverIsMain: receiverIsMain)
@@ -270,12 +281,14 @@ public final class SyncApplier: SyncFramesRepository {
             "A sync item that this device may not send was dropped: \(item.kind.rawValue)")
           continue
         }
+        if !sender.main, Self.isOfRingKeeper(item) { keepsRings = true }
         do {
           if let chat = try await apply(item, from: sender) { late.insert(chat) }
         } catch  where item.kind == .settings {
           untaken = error
         }
       }
+      if keepsRings { await effects.heardRingKeeper(sender.id) }
       try await tellOfLate(late)
       if let untaken { throw untaken }
     }
@@ -290,6 +303,7 @@ public final class SyncApplier: SyncFramesRepository {
   ) async throws {
     try await SyncOutbox.$applyingRemote.withValue(true) {
       var late: Set<String> = []
+      var keepsRings = false
       for item in SyncBody.decode(body) {
         let ofChat: Bool
         switch item.kind {
@@ -307,9 +321,21 @@ public final class SyncApplier: SyncFramesRepository {
           log.warning("A member list of a linked device was dropped")
           continue
         }
+        if Self.isOfRingKeeper(item) { keepsRings = true }
         if let chat = try await applyItem(item, linked: linked) { late.insert(chat) }
       }
+      if keepsRings, let linked { await effects.heardRingKeeper(linked) }
       try await tellOfLate(late)
+    }
+  }
+
+  /// A `read` that names the messages and a `sent` that says when: members that came with the
+  /// keeping of ring tokens.
+  private static func isOfRingKeeper(_ item: SyncItem) -> Bool {
+    switch item {
+    case .read(_, _, let ids): ids != nil
+    case .sent(_, _, let sentAt): sentAt != nil
+    default: false
     }
   }
 
@@ -403,10 +429,13 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   private func followMain(_ state: SyncSettingsState) async throws {
+    let known = try await devices.mainLevel()
     guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
       let index = PrivacyLevel.allCases.firstIndex(of: level),
       try await devices.noteMainLevel(index, rev: state.rev, now: clock.currentTimeMillis)
     else { return }
+    // Ahead of the takeover: one that fails leaves the level noted, and finds no change next time
+    if try await devices.mainLevel() != known { await effects.mainLevelMoved() }
     // Not only when it is higher than ours: the takeover compares under its own lock, where a
     // lowering under way cannot slip past it
     try await effects.applySettings(nil, level)

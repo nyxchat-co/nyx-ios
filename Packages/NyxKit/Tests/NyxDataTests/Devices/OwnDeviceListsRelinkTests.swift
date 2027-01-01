@@ -314,6 +314,26 @@ struct OwnDeviceListsRelinkTests {
     #expect(try await waitsForTheSweep(tablet))
   }
 
+  @Test(
+    "at Maximum a removal leaves what the other devices are owed for their own turn",
+    arguments: [true, false])
+  func removalWritesNoOtherPair(atMaximum: Bool) async throws {
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "Mac", platform: "desktop", main: false, linkOurDid: "o2",
+        linkPeerDid: "p2"))
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    maximum.withLock { $0 = atMaximum }
+
+    try await tablet.lists.withdraw(ownDeviceId: tablet.device.id)
+
+    let owed = try await SyncStore(database: db.database).pending(deviceId: "d2")
+    #expect(tablet.sentTo.contains("p2") == !atMaximum)
+    #expect(owed.isEmpty == !atMaximum)
+  }
+
   @Test("a removal signs no list of a root no chat has, and signs off what an earlier one left")
   func withdrawal() async throws {
     let gone = "did:peer:2.EzRootGone"

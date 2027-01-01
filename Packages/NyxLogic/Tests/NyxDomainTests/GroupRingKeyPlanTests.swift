@@ -29,7 +29,7 @@ struct GroupRingKeyPlanTests {
   static let rows: [Row] = [
     Row(
       name: "the first reconcile makes a key and queues it to every recipient", own: nil,
-      sent: [:], recipients: ["a", "b"], members: 3, n: 5 * hour, renewed: true, delete: [],
+      sent: [:], recipients: ["a", "b"], members: 3, n: 29 * hour + 1, renewed: true, delete: [],
       queue: ["a", "b"]),
     Row(
       name: "a newcomer is queued the same key, nobody else", own: 5,
@@ -59,13 +59,17 @@ struct GroupRingKeyPlanTests {
 
   /// The `n` of the key before, if any, and of the one made now.
   static let numbers: [(Int64?, Int64)] = [
+    // The first one here, above a raised number of before a restore
+    (nil, 29 * hour + 1),
     // The hour, not the millisecond the clock is at
-    (nil, 5 * hour), (5_000, 5 * hour),
+    (5_000, 5 * hour),
     // A second key within the hour, and one after an `n` that still had its milliseconds
     (5 * hour, 5 * hour + 1), (5 * hour + 7, 5 * hour + 8), (9 * hour, 9 * hour + 1),
   ]
 
-  @Test("the n of a new key is the hour, and above the one before", arguments: numbers)
+  @Test(
+    "the n of a new key is the hour and above the one before, the first a day on",
+    arguments: numbers)
   func newNumber(previous: Int64?, n: Int64) {
     let plan = GroupRingKeyPlan.of(
       own: previous.map { (key: nil, n: $0) }, sent: ["a": previous], recipients: ["a"],

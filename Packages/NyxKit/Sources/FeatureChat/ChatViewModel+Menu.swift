@@ -148,13 +148,14 @@ extension ChatViewModel {
     state.showChatSetup = state.canAskForChat
   }
 
-  /// The word is closed, by either answer or without one. Where it offered the setup, it does not
-  /// come up by itself again for this chat; one that could only explain is not that word.
+  /// The word is closed, by either answer or without one: that one, offering or only explaining,
+  /// does not come up by itself again for this chat.
   public func onChatSetupClosed() {
+    let offered = state.chatSetupOffered
     state.showChatSetup = false
-    guard state.chatSetupOffered, let chatAsks else { return }
+    guard let chatAsks else { return }
     let id = conversationId
-    Task { await chatAsks.explained(id) }
+    Task { await chatAsks.shown(id, offer: offered) }
   }
 
   /// Yes. An ask that cannot be made now says so; one that is made goes on when the screen is left.

@@ -63,6 +63,9 @@ public enum GroupCallLimits {
   /// And how long after a raise the next one is, drawn anew: 5 to 9 days.
   public static let ringKeyRaiseMs: ClosedRange<Int64> =
     (5 * 24 * 60 * 60 * 1_000)...(9 * 24 * 60 * 60 * 1_000)
+  /// The account raises at most one group's `n` in this long, so that no two groups get their
+  /// numbers together.
+  public static let ringKeyRaiseGapMs: Int64 = 24 * 60 * 60 * 1_000
   /// How long after a linked device queued its ring key to a member it owes it again, drawn for
   /// each: 5 to 9 days.
   public static let ringKeyAgainMs: ClosedRange<Int64> =

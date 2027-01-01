@@ -47,6 +47,7 @@ public struct OwnDeviceLists: RebindLists {
   private let spares: SpareSource
   private let usedLocally: UsedLocally
   private let forgetDevice: @Sendable (String) async throws -> Void
+  private let rings: RingTokenSync?
   private let isMailbox: IsMailbox
   private let isMaximum: @Sendable () -> Bool
   private let transaction: any DatabaseTransactionRunner
@@ -61,8 +62,9 @@ public struct OwnDeviceLists: RebindLists {
     isMailbox: @escaping IsMailbox, isMaximum: @escaping @Sendable () -> Bool,
     transaction: any DatabaseTransactionRunner,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
-    clock: any NyxClock = SystemClock()
+    rings: RingTokenSync? = nil, clock: any NyxClock = SystemClock()
   ) {
+    self.rings = rings
     self.release = release
     self.store = store
     self.roots = roots
@@ -222,9 +224,10 @@ public struct OwnDeviceLists: RebindLists {
         }
       }
       if !lists.isEmpty {
+        // At Maximum a send would write the other pairs right behind the one that went
         await outbox.queueFor(
           deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])),
-          send: .unasked)
+          send: isMaximum() ? .later : .unasked)
       }
     }
     return changed
@@ -299,6 +302,7 @@ public struct OwnDeviceLists: RebindLists {
   {
     if try await !store.ownDevices().isEmpty {
       try await store.noteMovedRoot(from: old, to: new)
+      await rings?.forgetGiven(movedRoot: new)
     }
     let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     // With no list under `new`, a device reported while the answer was awaited still follows
@@ -345,6 +349,8 @@ public struct OwnDeviceLists: RebindLists {
   /// removed since is still named. Either is signed anew, and the contacts are owed it, as they are
   /// one `listFor` signed again.
   public func settle(new: String) async throws {
+    // What `moved` forgot is queued again here, outside the transaction of the move
+    await rings?.give(flush: false, ofMove: true)
     try await signAndOwe(new)
     try await store.forgetUnsettled(root: new)
   }

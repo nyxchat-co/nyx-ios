@@ -17,6 +17,7 @@ struct PaySubscriptionServiceTests {
       var entitlement: StoreEntitlement?
       var purchaseResult = SubscriptionPurchaseResult.purchased
       var synced = 0
+      var redemptions = 0
       var reachable = true
       var boughtFirstFamily = false
       var onTransaction: (@Sendable () async -> Void)?
@@ -43,6 +44,7 @@ struct PaySubscriptionServiceTests {
       }
     }
     func showManageSubscriptions() async {}
+    func showOfferCodeRedemption() async { state.withLock { $0.redemptions += 1 } }
     func credentials() async -> [PayCredential] { [] }
     func familyCredential() async -> PayCredential? { nil }
     func boughtFirstFamily(since start: Date) async -> Bool {
@@ -113,6 +115,20 @@ struct PaySubscriptionServiceTests {
     #expect(status.tier == .active)
     #expect(status.plan == .yearly)
     #expect(status.tokensLeft == 2)
+  }
+
+  @Test("a restored Lifetime beside a renewing plan is said, and its code sheet is the store's")
+  func lifetimeFromTheStore() async {
+    let (service, _) = service()
+    billing.state.withLock {
+      $0.entitlement = StoreEntitlement(plan: .yearly, autoRenews: true, lifetimeBeside: true)
+    }
+
+    #expect(await service.restore() == .restored)
+    #expect(await service.status().lifetimeBeside)
+
+    await service.redeemStoreCode()
+    #expect(billing.state.withLock { $0.redemptions } == 1)
   }
 
   @Test("only a first family plan bought here lets the first code be made unasked")

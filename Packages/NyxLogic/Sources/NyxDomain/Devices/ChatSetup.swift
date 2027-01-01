@@ -29,18 +29,25 @@ public protocol ChatSetupDirectory: Sendable {
   /// though the screen is left. False where it cannot be made.
   func ask(_ conversationId: String) async -> Bool
 
-  /// Whether the person has closed the word on what an ask costs in the chat `conversationId`.
-  func isExplained(_ conversationId: String) async -> Bool
+  /// Whether the person has closed the word on the chat `conversationId` that offers to set it up
+  /// (`offer`), or the one that only explains: that one does not come up by itself again. The two
+  /// are kept apart.
+  func isShown(_ conversationId: String, offer: Bool) async -> Bool
 
-  /// It was closed: it does not come up by itself for this chat again.
-  func explained(_ conversationId: String) async
+  /// That word was closed.
+  func shown(_ conversationId: String, offer: Bool) async
+
+  /// The chats no call is offered in here: those of `observeNotReady`, and any this device may not
+  /// call from.
+  func observeNoCall() -> AsyncStream<Set<String>>
 }
 
 extension ChatSetupDirectory {
   public func offersAsk() async -> Bool { false }
   public func ask(_ conversationId: String) async -> Bool { false }
-  public func isExplained(_ conversationId: String) async -> Bool { true }
-  public func explained(_ conversationId: String) async {}
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool { true }
+  public func shown(_ conversationId: String, offer: Bool) async {}
+  public func observeNoCall() -> AsyncStream<Set<String>> { observeNotReady() }
 }
 
 /// `ChatSetupDirectory.observe(_:)`.
@@ -66,13 +73,13 @@ public struct ObserveChatSetupUseCase: Sendable {
   /// `ChatSetupDirectory.ask(_:)`.
   public func ask(_ conversationId: String) async -> Bool { await directory.ask(conversationId) }
 
-  /// `ChatSetupDirectory.isExplained(_:)`.
-  public func isExplained(_ conversationId: String) async -> Bool {
-    await directory.isExplained(conversationId)
+  /// `ChatSetupDirectory.isShown(_:offer:)`.
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool {
+    await directory.isShown(conversationId, offer: offer)
   }
 
-  /// `ChatSetupDirectory.explained(_:)`.
-  public func explained(_ conversationId: String) async {
-    await directory.explained(conversationId)
+  /// `ChatSetupDirectory.shown(_:offer:)`.
+  public func shown(_ conversationId: String, offer: Bool) async {
+    await directory.shown(conversationId, offer: offer)
   }
 }

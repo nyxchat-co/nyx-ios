@@ -267,6 +267,8 @@ struct KeyReportTests {
     try await keep("r1", mailbox: false, in: outbox)
 
     clock.advance(by: hours(24))
+    // Nor is a link brought up for it
+    #expect(await outbox.overdueReport() == nil)
     await linkUp(outbox)
     clock.advance(by: hours(200))
     await otherLinkUp(outbox)
@@ -285,9 +287,11 @@ struct KeyReportTests {
         linkPeerDid: Self.peerLink))
     let outbox = outbox()
     let list = OwnList(root: "did:peer:r", blob: Data([1]))
+    let ring = RingGift(callee: "did:peer:c", token: Data(count: 32))
     #expect(
       await outbox.queueFor(
-        deviceId: "d1", items: [LinkItems.lists(OwnLists(lists: [list], spares: []))],
+        deviceId: "d1",
+        items: [LinkItems.lists(OwnLists(lists: [list], spares: [])), RingItems.item(ring)],
         send: .swept))
 
     await outbox.flush()
@@ -304,7 +308,8 @@ struct KeyReportTests {
       await linkUp(outbox)
     }
 
-    #expect(wire.sent.count == 1)
+    // One frame for the root, one for the token
+    #expect(wire.sent.count == 2)
     #expect(!wire.sent.map(\.envelope).joined().contains("kept_for_sweep"))
   }
 

@@ -143,7 +143,7 @@ struct ChatViewModelSetupTests {
     #expect(ChatStatusBannerContent(state: vm.state) == .chatUseHere)
     vm.onChatSetupClosed()
     #expect(!vm.state.showChatSetup)
-    #expect(await waitUntil { asks.explainedChats.contains(ChatFixture.didConversation().id) })
+    #expect(await waitUntil { asks.offeredChats.contains(ChatFixture.didConversation().id) })
     #expect(asks.asked.isEmpty)
 
     // A stream has one reader: the chat opened again reads its own
@@ -157,22 +157,31 @@ struct ChatViewModelSetupTests {
     #expect(again.state.showChatSetup)
   }
 
-  @Test("closing a word that could not offer the setup leaves the offer to come up by itself")
-  func explanationAloneIsNotTheWord() async {
+  @Test("the word with no offer comes up once, and the offer still once when it can be made")
+  func explanationAndOfferApart() async {
     let asks = StubChatSetups()
-    let vm = await chat(asking: asks)
-    await says(.notSetUp, to: vm)
-    #expect(await waitUntil { vm.state.showChatSetup })
+    // A stream has one reader: the chat opened again reads its own
+    func opened() async -> ChatViewModel {
+      fixture.chatSetup = AsyncStream<ChatSetup?>.makeStream()
+      let vm = await chat(asking: asks)
+      await says(.notSetUp, to: vm)
+      // A later reading is taken only once the first one is done with
+      await says(.waitingForMain, to: vm)
+      return vm
+    }
+    let explaining = await opened()
+    #expect(explaining.state.showChatSetup)
+    explaining.onChatSetupClosed()
+    #expect(await waitUntil { asks.explainedChats.count == 1 })
+    #expect(asks.offeredChats.isEmpty)
+    #expect(!(await opened()).state.showChatSetup)
 
-    vm.onChatSetupClosed()
-
-    // The chat opened again, once it can be asked for
     asks.offers = true
-    fixture.chatSetup = AsyncStream<ChatSetup?>.makeStream()
-    let again = await chat(asking: asks)
-    await says(.notSetUp, to: again)
-    #expect(await waitUntil { again.state.showChatSetup })
-    #expect(asks.explainedChats.isEmpty)
+    let offering = await opened()
+    #expect(offering.state.showChatSetup)
+    offering.onChatSetupClosed()
+    #expect(await waitUntil { asks.offeredChats.count == 1 })
+    #expect(!(await opened()).state.showChatSetup)
   }
 
   @Test("yes asks for the chat, and an ask that cannot be made says so")

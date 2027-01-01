@@ -215,14 +215,12 @@ public struct ChatUiState: Sendable {
   /// after a process restart: the transfer layer keeps the reasons in memory only.
   public var attachmentSendFailures: [String: AttachmentSendFailure] = [:]
   /// A voice note is being recorded from the composer's mic (`docs/protocols/attachments.md`, "On
-  /// the device"): how long so far, which the pill shows in place of the field. Nil while none is.
-  public var voiceRecordingMs: Int64?
-  /// Whether the recording is held under a finger, locked hands-free or paused; the pill and the
+  /// the device"): the strip stands in the field meanwhile. Its time and loudness are in the view
+  /// model's `voiceMeter`.
+  public var isRecordingVoice = false
+  /// Whether the recording is held under a finger, locked hands-free or paused; the strip and the
   /// mic follow it.
   public var voiceCapture: VoiceCapture = .idle
-  /// The loudness of the last moments of the recording, 0 to `AttachmentUi.maxLevel`, for the
-  /// locked bar's waveform.
-  public var voiceLevels: [Int] = []
   /// The recorded voice note the composer holds to send, alone, with the draft as its caption
   ///; nil while it holds none. The draft and its key stay in the view model.
   public var pendingVoiceNote: PendingVoiceNote?
@@ -460,9 +458,6 @@ public struct ChatUiState: Sendable {
     }
     return AttachmentSendAvailability.of(conversation)
   }
-
-  /// Whether a voice note is being recorded (`voiceRecordingMs`).
-  public var isRecordingVoice: Bool { voiceRecordingMs != nil }
 
   /// Whether this conversation takes a voice note from the mic: as for the attach control. In a
   /// whistle thread, while its record receives `voice`.

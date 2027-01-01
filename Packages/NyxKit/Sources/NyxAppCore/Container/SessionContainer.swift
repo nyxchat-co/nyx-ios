@@ -195,7 +195,8 @@ public final class SessionContainer: Sendable {
       ReceiveDidAttributesReader(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
         callStore: callStore, deviceStore: deviceStore, mailboxStore: mailboxStore,
-        ringKeys: groupRingKeyStore)
+        ringKeys: groupRingKeyStore,
+        mayCall: { [unowned self] in await linkedCallRule.allows($0) })
     }
   }
   var contactRepository: ContactRepositoryImpl {
@@ -380,6 +381,10 @@ public final class SessionContainer: Sendable {
             }
           },
           tellLevel: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
+          mainLevelMoved: { [unowned self] in
+            // Apart from the frame, which does not wait for a pass over every DID
+            Task { [readvertise = readvertiseReceiveDidsUseCase] in _ = try? await readvertise() }
+          },
           linking: { [unowned self] item, device in try await linkSyncItems.take(item, from: device)
           },
           deleteChat: { [unowned self] conversationId in
@@ -445,7 +450,8 @@ public final class SessionContainer: Sendable {
             else { return }
             _ = try await groupCallRepository.applyStart(
               start, from: ourDid, conversation: conversation, receivedAt: at)
-          }),
+          },
+          heardRingKeeper: { [unowned self] in await ringTokenSync.giveAgain(deviceId: $0) }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
   }

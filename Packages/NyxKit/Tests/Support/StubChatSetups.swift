@@ -10,7 +10,8 @@ public final class StubChatSetups: ChatSetupDirectory {
     var offers = false
     var answers = true
     var asked: [String] = []
-    var explained: Set<String> = []
+    var shownOffers: Set<String> = []
+    var shownWords: Set<String> = []
   }
 
   /// Whether a chat can be asked for here.
@@ -28,8 +29,11 @@ public final class StubChatSetups: ChatSetupDirectory {
   /// The chats asked for, in order.
   public var asked: [String] { word.withLock { $0.asked } }
 
-  /// The chats whose word was closed.
-  public var explainedChats: Set<String> { word.withLock { $0.explained } }
+  /// The chats whose offer was closed.
+  public var offeredChats: Set<String> { word.withLock { $0.shownOffers } }
+
+  /// The chats whose word with no offer was closed.
+  public var explainedChats: Set<String> { word.withLock { $0.shownWords } }
 
   public func offersAsk() async -> Bool { offers }
 
@@ -40,12 +44,18 @@ public final class StubChatSetups: ChatSetupDirectory {
     }
   }
 
-  public func isExplained(_ conversationId: String) async -> Bool {
-    word.withLock { $0.explained.contains(conversationId) }
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool {
+    word.withLock { (offer ? $0.shownOffers : $0.shownWords).contains(conversationId) }
   }
 
-  public func explained(_ conversationId: String) async {
-    word.withLock { _ = $0.explained.insert(conversationId) }
+  public func shown(_ conversationId: String, offer: Bool) async {
+    word.withLock {
+      if offer {
+        $0.shownOffers.insert(conversationId)
+      } else {
+        $0.shownWords.insert(conversationId)
+      }
+    }
   }
 
   public init(_ notReady: Set<String> = []) {

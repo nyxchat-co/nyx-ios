@@ -11,6 +11,8 @@ public protocol CallDevices: Sendable {
   /// The DID this device speaks as where a chat names us `root`; nil on a linked device with no
   /// DID of its own there, and when that cannot be read.
   func ourDid(_ root: String) async -> String?
+  /// Whether anything of a call may be written from `wireDid`, a DID this device speaks as.
+  func mayCall(from wireDid: String) async -> Bool
 }
 
 /// What the receiving side of the call lane asks before it hands a signal to the call: whether it

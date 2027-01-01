@@ -46,13 +46,15 @@ public struct ChatSetups: ChatSetupDirectory {
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
   private let asked = OSAllocatedUnfairLock(initialState: Asked())
+  private let mayCall: @Sendable (_ did: String) async -> Bool
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, anonymity: any MaximumAnonymityRepository,
     isMailbox: @escaping @Sendable (String) async -> Bool,
     asking: (@Sendable () -> Asking)? = nil,
-    clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock()
+    clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock(),
+    mayCall: @escaping @Sendable (String) async -> Bool = { _ in true }
   ) {
     self.store = store
     self.anonymity = anonymity
@@ -60,6 +62,7 @@ public struct ChatSetups: ChatSetupDirectory {
     self.asking = asking
     self.clock = clock
     self.sleeper = sleeper
+    self.mayCall = mayCall
   }
 
   public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
@@ -80,6 +83,20 @@ public struct ChatSetups: ChatSetupDirectory {
         if await shows(chat, atMaximum: atMaximum) { shown.insert(id) }
       }
       return shown
+    }
+  }
+
+  /// With `mayCall`, which is `LinkedCallRule.allows`, asked of the DID of this device.
+  public func observeNoCall() -> AsyncStream<Set<String>> {
+    atLevel(store.observeCallChats()) { chats, atMaximum in
+      var none: Set<String> = []
+      for (id, chat) in chats.missing {
+        if await shows(chat, atMaximum: atMaximum) { none.insert(id) }
+      }
+      for (id, did) in chats.ownDids {
+        if !(await mayCall(did)) { none.insert(id) }
+      }
+      return none
     }
   }
 
@@ -136,18 +153,18 @@ public struct ChatSetups: ChatSetupDirectory {
     return await run.value
   }
 
-  public func isExplained(_ conversationId: String) async -> Bool {
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool {
     do {
-      return try await store.isSetupSeen(conversationId)
+      return try await store.isSetupShown(conversationId, offer: offer)
     } catch {
       log.warning("Whether an ask was explained was not read: \(errorTypeName(error))")
       return true
     }
   }
 
-  public func explained(_ conversationId: String) async {
+  public func shown(_ conversationId: String, offer: Bool) async {
     do {
-      try await store.noteSetupSeen(conversationId)
+      try await store.noteSetupShown(conversationId, offer: offer)
     } catch {
       log.warning("That an ask was explained was not kept: \(errorTypeName(error))")
     }

@@ -43,7 +43,7 @@ struct ComposerKeyboardBlockTests {
           onVoicePress: {}, onVoiceRelease: {}, onVoiceCancel: {},
           onVoiceLock: {}, onVoiceSend: {}, onAllowMicrophone: {},
           onImagePaste: { _ in }, onPickMention: { _ in }),
-        microphoneRefusal: nil, onMessageChange: { _ in }, onSend: {},
+        voiceMeter: VoiceMeter(), microphoneRefusal: nil, onMessageChange: { _ in }, onSend: {},
         onScheduleSend: {}
       )
       .nyxTheme()

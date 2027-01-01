@@ -48,6 +48,12 @@ struct DeviceGroupCallSeatsTests {
 
     try await apply(Self.root, own: true, thisDevice: true, devices: ["did:peer:2.EzDesk"])
     #expect(await seats.ours(root: Self.root) == "did:peer:2.EzDesk")
+
+    // A DID no call is taken from is no seat
+    let refusing = DeviceGroupCallSeats(
+      directory: storage.devices, store: storage.deviceStore, mayCall: { _ in false })
+    #expect(await refusing.ours(root: Self.root) == nil)
+    #expect(await refusing.standing(root: Self.root) == "did:peer:2.EzDesk")
   }
 
   @Test("the members' seats are their roots and listed devices, our own are apart")

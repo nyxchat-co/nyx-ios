@@ -56,7 +56,20 @@ extension SessionContainer {
         asking: { [unowned self] in
           ChatSetups.Asking(minter: deviceMinter, waits: firstWriteWait)
         },
-        clock: app.systemClock)
+        clock: app.systemClock,
+        mayCall: { [unowned self] in await linkedCallRule.allows($0) })
+    }
+  }
+
+  /// Which DID of this device anything of a call may be written from.
+  var linkedCallRule: LinkedCallRule {
+    single {
+      LinkedCallRule(
+        directory: deviceDirectory, store: deviceStore,
+        isMaximum: { [unowned app] in app.maximumAnonymity.isOn },
+        isMailbox: { [naviaManager = app.naviaManager] in
+          try await naviaManager.isMailboxDid($0)
+        })
     }
   }
 
@@ -88,7 +101,7 @@ extension SessionContainer {
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
-        clock: app.systemClock)
+        rings: ringTokenSync, clock: app.systemClock)
     }
   }
 
@@ -421,6 +434,11 @@ extension SessionContainer {
     single {
       RingTokenSync(
         store: deviceStore, directory: deviceDirectory, roots: ownRoots, outbox: syncOutbox,
+        level: { [unowned app] in
+          app.mediatorRouteRepository.isLevelKnown
+            ? app.mediatorRouteRepository.privacyLevel.backupName : nil
+        },
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
         derive: { [naviaManager = app.naviaManager] ours, callee in
           try await naviaManager.ringToken(ownDid: ours, peerDid: callee)
         })

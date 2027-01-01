@@ -307,6 +307,8 @@ struct GroupCallManagerTests {
     let (manager, _) = manager(blockConnect: false, joinable: Self.videoCall)
 
     #expect(await manager.join(callId: "c", warned: false) == row.join)
+    // Only a join that has its seat tells the members of this device
+    #expect(introduced.withLock { $0 } == (row.join == .started(callId: "c") ? ["g"] : []))
     await manager.hangUp()
   }
 
@@ -578,12 +580,16 @@ struct GroupCallManagerTests {
     #expect(hidden.withLock { $0 } == ["c"])
   }
 
-  @Test("a linked device stays in the call when the chat's root moves, and leaves once it is out")
-  func rootMovesUnderTheCall() async {
+  @Test(
+    "a linked device stays in the call when the chat's root moves, and leaves once it is out",
+    arguments: [false, true])
+  func rootMovesUnderTheCall(refusedSince: Bool) async {
     let (manager, _) = linkedManager()
     _ = await manager.join(callId: "c", warned: false)
     await waitUntil { begun(30_000) > 0 }
 
+    // The level was raised during the call, which goes on
+    lists.withLock { $0.refused = refusedSince }
     groupDid.withLock { $0 = "did:me-new" }
     roster.continuation.yield(["did:me-new", "did:a"])
     await drain()
@@ -1908,11 +1914,16 @@ struct StubSeats: GroupCallSeats {
     var ours: String?
     /// A linked device the group has no DID of yet.
     var hasNone = false
+    /// No call is taken from our DID now.
+    var refused = false
   }
   let lists: OSAllocatedUnfairLock<Lists>
   let feed: Feed<[String: Data]>
 
   func ours(root: String) async -> String? {
+    lists.withLock { $0.hasNone || $0.refused ? nil : $0.ours ?? root }
+  }
+  func standing(root: String) async -> String? {
     lists.withLock { $0.hasNone ? nil : $0.ours ?? root }
   }
   func of(roots: [String]) async -> [String: String] {

@@ -431,6 +431,8 @@ struct MailboxMigratorTests {
     let (chat, peer) =
       rotation.oldDid == Self.ourOne ? ("chat-1", Self.peerOfOne) : ("chat-2", Self.peerOfTwo)
     try await tablet.report(root: rotation.oldDid, peer: peer)
+    // Signed with the rebind, so the write of the move has a list to queue
+    _ = try await tablet.lists.listFor(old: rotation.oldDid, new: rotation.mailboxDid)
     // Whether each frame of the move left after it was committed: a reader outside the
     // transaction sees nothing of it before that
     let committed = OSAllocatedUnfairLock(initialState: [Bool]())

@@ -282,8 +282,9 @@ extension ChatViewModel {
   }
 
   /// Follows whether this linked device can write in the chat. A composer that comes back takes
-  /// the chat's draft. The first reading is the opening of the chat, which explains a chat that is
-  /// not set up here until the person has closed the word once.
+  /// the chat's draft. The first reading is the opening of the chat, which brings up the word on a
+  /// chat that is not set up here: the one that only explains once, and the one that offers it
+  /// once.
   func followChatSetup() {
     launchWithErrorHandling { [self] in
       var isOpening = true
@@ -312,7 +313,8 @@ extension ChatViewModel {
   /// is nothing to say yes to. Nothing comes up over another sheet.
   private func explainChatSetup(_ setup: ChatSetup?, offered: Bool) async {
     guard setup == .notSetUp || (setup == .beingSetUp && offered), let chatAsks,
-      !(await chatAsks.isExplained(conversationId)), !Task.isCancelled, !state.isAnyModalShowing
+      !(await chatAsks.isShown(conversationId, offer: offered)), !Task.isCancelled,
+      !state.isAnyModalShowing
     else { return }
     state.showChatSetup = true
   }

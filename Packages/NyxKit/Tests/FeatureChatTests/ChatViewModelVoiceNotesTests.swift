@@ -119,9 +119,10 @@ struct ChatViewModelVoiceNotesTests {
     #expect(await settle(vm, open: 1))
 
     // Then recording, and the time follows the recorder
-    #expect(vm.state.voiceRecordingMs == 0)
+    #expect(vm.state.isRecordingVoice)
+    #expect(vm.voiceMeter.reading == VoiceMeter.Reading())
     recording.value = .recording(elapsedMs: 3_050)
-    #expect(await waitUntil { vm.state.voiceRecordingMs == 3_050 })
+    #expect(await waitUntil { vm.voiceMeter.reading.elapsedMs == 3_050 })
     #expect(vm.state.showsVoiceRecorder)
     #expect(!vm.state.canSendDraft)
 
@@ -130,7 +131,7 @@ struct ChatViewModelVoiceNotesTests {
     #expect(await settle(vm, open: 1))
 
     // Then the note is held, Send replaces the mic, and nothing was discarded
-    #expect(vm.state.voiceRecordingMs == nil)
+    #expect(!vm.state.isRecordingVoice)
     #expect(vm.state.pendingVoiceNote == Self.held(draft))
     #expect(!vm.state.showsVoiceRecorder)
     #expect(vm.state.canSendDraft)
@@ -204,7 +205,7 @@ struct ChatViewModelVoiceNotesTests {
 
     // Then the recording is locked, with the bar of the square root of that, of 255
     #expect(vm.state.voiceCapture == .locked)
-    #expect(await waitUntil { vm.state.voiceLevels == [127] })
+    #expect(await waitUntil { vm.voiceMeter.reading.levels == [127] })
 
     // When paused and resumed
     vm.onVoicePauseToggled()
@@ -223,8 +224,8 @@ struct ChatViewModelVoiceNotesTests {
 
     // Then nothing of it is left
     #expect(vm.state.voiceCapture == .idle)
-    #expect(vm.state.voiceLevels.isEmpty)
-    #expect(vm.state.voiceRecordingMs == nil)
+    #expect(vm.voiceMeter.reading == VoiceMeter.Reading())
+    #expect(!vm.state.isRecordingVoice)
   }
 
   @Test("should chain to the next voice note, but not while recording or out of sight")

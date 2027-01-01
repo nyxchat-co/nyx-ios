@@ -66,7 +66,7 @@ struct CallHandledSyncTests {
       transaction: transaction, control: control, deletion: deletion,
       effects: SyncEffects(
         readvertise: { _ in }, inbound: { _ in heard.withLock { $0.append("inbound") } },
-        applySettings: { _, _ in }, tellLevel: {}, quietNotice: { _ in },
+        applySettings: { _, _ in }, tellLevel: {}, mainLevelMoved: {}, quietNotice: { _ in },
         callHandled: { conv, word in
           heard.withLock { $0.append("\(conv) \(word.callId) \(word.how.rawValue)") }
         },

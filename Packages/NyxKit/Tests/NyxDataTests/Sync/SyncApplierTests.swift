@@ -80,6 +80,7 @@ struct SyncApplierTests {
           log.add("tell")
           await log.told()
         },
+        mainLevelMoved: { log.add("level moved") },
         linking: { item, _ in
           if case .linking(let kind, _) = item { log.add("linking \(kind.rawValue)") }
         },
@@ -526,7 +527,10 @@ struct SyncApplierTests {
     try await apply([.settings(SyncSettingsState(rev: 6, name: "Bo"))])
     #expect(try await db.deviceStore.mainLevel() == medium)
     // The takeover compares under its own lock, so a level not above ours is handed to it too
-    #expect(effects.events == ["settings - maximum", "settings - tor", "settings Bo -"])
+    #expect(
+      effects.events == [
+        "level moved", "settings - maximum", "level moved", "settings - tor", "settings Bo -",
+      ])
 
     // A replaced main device has said nothing yet
     #expect(
@@ -563,7 +567,7 @@ struct SyncApplierTests {
 
     try await apply([.settings(SyncSettingsState(rev: 8, level: "maximum"))])
 
-    #expect(effects.events == ["settings - maximum"])
+    #expect(effects.events == ["level moved", "settings - maximum"])
     #expect(try await db.deviceStore.mainLevel() == maximum)
   }
 
@@ -578,7 +582,7 @@ struct SyncApplierTests {
 
     try await apply([.settings(SyncSettingsState(rev: 3, level: "maximum"))])
 
-    #expect(effects.events == ["settings - maximum"])
+    #expect(effects.events == ["level moved", "settings - maximum"])
   }
 
   @Test("the main device answers a linked device's level, applied or dropped; a linked one never")
@@ -628,7 +632,7 @@ struct SyncApplierTests {
 
     try await apply([.settings(SyncSettingsState(rev: 5_001, level: "maximum"))])
 
-    #expect(effects.events == ["settings - maximum"])
+    #expect(effects.events == ["level moved", "settings - maximum"])
     #expect(try await db.deviceStore.mainLevel() == maximum)
   }
 
@@ -718,7 +722,7 @@ struct SyncApplierTests {
 
     let index = level.flatMap(PrivacyLevel.allCases.firstIndex(of:))
     #expect(try await db.deviceStore.mainLevel() == index)
-    #expect(effects.events == (level == nil ? [] : ["settings - tor"]))
+    #expect(effects.events == (level == nil ? [] : ["level moved", "settings - tor"]))
   }
 
   @Test(

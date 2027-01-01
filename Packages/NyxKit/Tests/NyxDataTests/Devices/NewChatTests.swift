@@ -371,6 +371,24 @@ struct NewChatTests {
     #expect(!(await setups.isNotReady("c1")))
   }
 
+  @Test(
+    "a chat whose DID of ours takes no call has none, beside the chats not set up",
+    arguments: [(true, ["new"]), (false, ["c1", "new"])] as [(Bool, Set<String>)])
+  func noCall(mayCall: Bool, without: Set<String>) async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await fileDevice(of: "c1")
+    try await nameDevice(of: "c1")
+    try await chat("new")
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true },
+      mayCall: { _ in mayCall })
+
+    var values = setups.observeNoCall().makeAsyncIterator()
+
+    #expect(await values.next() == without)
+  }
+
   @Test("a chat the list names is being set up until its mailbox may be written from")
   func heldMailbox() async throws {
     try await linkTo(main: true)
@@ -593,19 +611,22 @@ struct NewChatTests {
     #expect(transport.conversations.isEmpty)
   }
 
-  @Test("the word on an ask is explained once for a chat, and its mark goes with the chat")
-  func explainedOnce() async throws {
+  @Test(
+    "a closed word is marked for its chat, the offer apart, and its mark goes with the chat",
+    arguments: [true, false])
+  func shownOnce(offer: Bool) async throws {
     try await chat("c1")
     let setups = asking()
-    #expect(!(await setups.isExplained("c1")))
+    #expect(!(await setups.isShown("c1", offer: offer)))
 
-    await setups.explained("c1")
-    await setups.explained("gone")
+    await setups.shown("c1", offer: offer)
+    await setups.shown("gone", offer: offer)
 
-    #expect(await setups.isExplained("c1"))
+    #expect(await setups.isShown("c1", offer: offer))
+    #expect(!(await setups.isShown("c1", offer: !offer)))
     try await db.deviceStore.pruneNewChats()
-    #expect(await setups.isExplained("c1"))
-    #expect(!(await setups.isExplained("gone")))
+    #expect(await setups.isShown("c1", offer: offer))
+    #expect(!(await setups.isShown("gone", offer: offer)))
   }
 
   @Test("a DID a newer list names no more is forgotten, and one it never named stays")
