@@ -198,6 +198,22 @@ struct OwedClosesTests {
     #expect(erased.withLock { $0 })
   }
 
+  @Test("at Maximum an account DID that was put off still goes once the others were taken")
+  func accountPutOff() async throws {
+    maximum = true
+    try await hold("a-account", account: true)
+    try await hold("b-older")
+    try await closes().owe(ownDeviceId: "d1", atOnce: true)
+    wire.answer(.answered([.ok, .later], retryAfterSeconds: 120))
+    await closes().run()
+
+    clock.advance(by: .seconds(120))
+    // Another process: nothing is kept but what is stored
+    await closes().run()
+
+    #expect(wire.frames.map(\.dids) == [["b-older", "a-account"], ["a-account"]])
+  }
+
   @Test("what waited at Maximum is owed once the level is lowered")
   func loweredLevel() async throws {
     maximum = true
