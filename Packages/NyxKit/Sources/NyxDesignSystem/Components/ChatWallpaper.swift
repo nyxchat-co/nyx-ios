@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The night-doodle wallpaper behind the messages of a chat: one tile repeated over the whole
+/// The space wallpaper behind the messages of a chat: one tile repeated over the whole
 /// screen, fixed to it so it does not move with the list. It is the theme's content colour at
 /// `alpha`, over the background the screen draws first.
 public struct ChatWallpaper: View {
