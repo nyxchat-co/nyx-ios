@@ -26,20 +26,24 @@ struct LinkedTablet {
   /// The contacts whose `devices` row left at once, and those owed one.
   var released: [String] { releasedLog.withLock { $0 } }
   var owed: [String] { owedLog.withLock { $0 } }
+  /// The frames that went on the link pair.
+  var sent: [String] { wire.sent.map(\.envelope) }
 
   static func link(
-    to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false }
+    to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    isMaximum: @escaping @Sendable () -> Bool = { false }
   ) async throws -> LinkedTablet {
     let device = OwnDeviceRecord(
       id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: "l-ours",
       linkPeerDid: "l-peer")
     try await db.deviceStore.putOwnDevice(device)
-    return LinkedTablet(db: db, device: device, mailboxes: mailboxes)
+    return LinkedTablet(db: db, device: device, mailboxes: mailboxes, isMaximum: isMaximum)
   }
 
   init(
     db: TestDatabase, device: OwnDeviceRecord,
-    mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false }
+    mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    isMaximum: @escaping @Sendable () -> Bool = { false }
   ) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
@@ -59,7 +63,8 @@ struct LinkedTablet {
         clock: ManualClock(wallMillis: 10_000)),
       oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: mailboxes,
+      isMailbox: mailboxes, isMaximum: isMaximum,
+      transaction: GRDBTransactionRunner(database: db.database),
       release: { _, recipient in released.withLock { $0.append(recipient) } })
   }
 

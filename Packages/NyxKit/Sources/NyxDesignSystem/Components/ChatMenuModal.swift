@@ -78,7 +78,9 @@ public struct ChatMenuModal: View {
   let onReport: (() -> Void)?
   let actions: [ConversationAction]?
   let onConversationAction: (ConversationAction) -> Void
+  let onUseHere: (() -> Void)?
 
+  /// `onUseHere` asks for a chat that does not work on this linked device yet, and heads the list.
   /// `onVoiceCall` and `onVideoCall` head the list when given; `callsDimmed` draws them dimmed for
   /// a call that cannot be placed right now, and their callbacks then say why.
   /// `onCloseWhistle` and `onLeaveGroup` nil leave their entries out: off the Chats tab, off
@@ -109,8 +111,10 @@ public struct ChatMenuModal: View {
     onUnblock: (() -> Void)? = nil,
     onReport: (() -> Void)? = nil,
     actions: [ConversationAction]? = nil,
-    onConversationAction: @escaping (ConversationAction) -> Void = { _ in }
+    onConversationAction: @escaping (ConversationAction) -> Void = { _ in },
+    onUseHere: (() -> Void)? = nil
   ) {
+    self.onUseHere = onUseHere
     self.chat = chat
     self.onDismiss = onDismiss
     self.onAction = onAction
@@ -200,6 +204,8 @@ public struct ChatMenuModal: View {
   /// keeps the conversation readable, and leaving keeps the group's history on the device.
   var entries: [Entry] {
     var entries: [Entry] = []
+    // What stands between the person and the rest of the chat
+    if onUseHere != nil { entries.append(.useHere) }
     if onVoiceCall != nil { entries.append(.voiceCall) }
     if onVideoCall != nil { entries.append(.videoCall) }
     if onSearch != nil { entries.append(.search) }
@@ -221,6 +227,7 @@ public struct ChatMenuModal: View {
   /// Unmute and Delete hand `onAction` their action.
   func select(_ entry: Entry) {
     switch entry {
+    case .useHere: onUseHere?()
     case .voiceCall: onVoiceCall?()
     case .videoCall: onVideoCall?()
     case .search: onSearch?()
@@ -240,6 +247,7 @@ public struct ChatMenuModal: View {
 
   /// One entry of the list under the header (`MenuItemsList`).
   enum Entry: Hashable {
+    case useHere
     case voiceCall
     case videoCall
     case search
@@ -258,6 +266,7 @@ public struct ChatMenuModal: View {
     /// The key of the entry's label.
     var labelKey: L10nKey {
       switch self {
+      case .useHere: return .linkedChatUseHere
       case .voiceCall: return .callVoiceCall
       case .videoCall: return .callVideoCall
       case .search: return .chatMenuActionSearch
@@ -278,6 +287,7 @@ public struct ChatMenuModal: View {
     /// The glyph of the entry.
     var icon: NyxIcon {
       switch self {
+      case .useHere: return .deviceLaptop
       case .voiceCall: return .phone
       case .videoCall: return .video
       case .search: return .search

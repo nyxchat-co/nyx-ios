@@ -182,6 +182,11 @@ public struct ChatUiState: Sendable {
   public var wasRemovedFromGroup = false
   /// Why this linked device cannot write in the chat yet, or nil.
   public var chatSetup: ChatSetup?
+  /// Whether the chat of `chatSetup` can be asked for on this device.
+  public var chatSetupOffered = false
+  /// The word on `chatSetup` is up: at the first opening of the chat, and whenever the person asks
+  /// from its menu.
+  public var showChatSetup = false
   public var memberPendingRemoval: GroupMemberUi?
   public var isRemovingMember = false
   /// Send was pressed on a whistle draft over `messageLimit`. The draft stays, and the composer
@@ -526,7 +531,12 @@ public struct ChatUiState: Sendable {
       || memberPendingRemoval != nil || showLeaveGroupConfirmation || showChatMenu
       || showTimerSheet || showMuteSheet || showCloseWhistleConfirmation || showDeleteConfirmation
       || showBlockConfirmation || showReportSheet || showDeleteUnreachable || showDeleteProgress
-      || showsVoiceWarningDialog
+      || showsVoiceWarningDialog || showChatSetup
+  }
+
+  /// Whether the chat's menu offers to use it on this device: not while an ask is on its way.
+  public var canAskForChat: Bool {
+    chatSetupOffered && chatSetup != nil && chatSetup != .settingUp && !isBlocked
   }
 
   /// Whether the held voice note's chip says "Your voice can identify you": in a whistle

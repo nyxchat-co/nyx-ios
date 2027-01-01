@@ -4,6 +4,10 @@ public enum ChatSetup: Sendable, Equatable {
   case notSetUp
   /// A chat that waits for its turn, or for the main device to name its new DID.
   case beingSetUp
+  /// One the person asked for, for the first minutes: it is on its way.
+  case settingUp
+  /// One the person asked for that the main device has not answered: it has to be open.
+  case waitingForMain
 }
 
 public protocol ChatSetupDirectory: Sendable {
@@ -16,6 +20,27 @@ public protocol ChatSetupDirectory: Sendable {
 
   /// Whether the chat `conversationId` has such a reason now.
   func isNotReady(_ conversationId: String) async -> Bool
+
+  /// Whether a chat with such a reason can be asked for: on a linked device at Maximum whose pair
+  /// with the main one is a mailbox, and whose main one keeps a report until the chat has moved.
+  func offersAsk() async -> Bool
+
+  /// The person asks for the chat `conversationId` to be set up on this device now. The ask goes on
+  /// though the screen is left. False where it cannot be made.
+  func ask(_ conversationId: String) async -> Bool
+
+  /// Whether the person has closed the word on what an ask costs in the chat `conversationId`.
+  func isExplained(_ conversationId: String) async -> Bool
+
+  /// It was closed: it does not come up by itself for this chat again.
+  func explained(_ conversationId: String) async
+}
+
+extension ChatSetupDirectory {
+  public func offersAsk() async -> Bool { false }
+  public func ask(_ conversationId: String) async -> Bool { false }
+  public func isExplained(_ conversationId: String) async -> Bool { true }
+  public func explained(_ conversationId: String) async {}
 }
 
 /// `ChatSetupDirectory.observe(_:)`.
@@ -33,5 +58,21 @@ public struct ObserveChatSetupUseCase: Sendable {
   /// `ChatSetupDirectory.observeNotReady()`.
   public func notReady() -> AsyncStream<Set<String>> {
     directory.observeNotReady()
+  }
+
+  /// `ChatSetupDirectory.offersAsk()`.
+  public func offersAsk() async -> Bool { await directory.offersAsk() }
+
+  /// `ChatSetupDirectory.ask(_:)`.
+  public func ask(_ conversationId: String) async -> Bool { await directory.ask(conversationId) }
+
+  /// `ChatSetupDirectory.isExplained(_:)`.
+  public func isExplained(_ conversationId: String) async -> Bool {
+    await directory.isExplained(conversationId)
+  }
+
+  /// `ChatSetupDirectory.explained(_:)`.
+  public func explained(_ conversationId: String) async {
+    await directory.explained(conversationId)
   }
 }

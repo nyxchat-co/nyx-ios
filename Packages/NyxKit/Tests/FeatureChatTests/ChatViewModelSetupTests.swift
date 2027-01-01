@@ -41,6 +41,8 @@ struct ChatViewModelSetupTests {
     arguments: [
       (ChatSetup.notSetUp, ChatStatusBannerContent.chatNotSetUp),
       (.beingSetUp, .chatBeingSetUp),
+      (.settingUp, .chatSettingUp),
+      (.waitingForMain, .chatFinishOnPhone),
     ])
   func noComposer(setup: ChatSetup, banner: ChatStatusBannerContent) async {
     let vm = await chat { $0.draftText = "half typed" }
@@ -100,6 +102,72 @@ struct ChatViewModelSetupTests {
     await says(nil, to: vm)
     #expect(vm.state.messageInput == "half typed")
     #expect(draftWrites.isEmpty)
+  }
+
+  /// A chat on a device that can ask for it where `asks` says so.
+  private func chat(asking asks: StubChatSetups) async -> ChatViewModel {
+    let vm = await chat()
+    vm.chatAsks = ObserveChatSetupUseCase(directory: asks)
+    return vm
+  }
+
+  private static let openings: [(ChatSetup, Bool, Bool)] = [
+    (.notSetUp, true, true), (.notSetUp, false, true), (.beingSetUp, true, true),
+    (.beingSetUp, false, false), (.settingUp, true, false), (.waitingForMain, true, false),
+  ]
+
+  @Test(
+    "the word on a chat that is not set up comes up by itself at its opening", arguments: openings)
+  func comesUpByItself(setup: ChatSetup, offered: Bool, shows: Bool) async {
+    let asks = StubChatSetups()
+    asks.offers = offered
+    let vm = await chat(asking: asks)
+
+    await says(setup, to: vm)
+    // A later reading is taken only once the first one is done with
+    await says(setup == .waitingForMain ? .beingSetUp : .waitingForMain, to: vm)
+
+    #expect(vm.state.showChatSetup == shows)
+    #expect(vm.state.canAskForChat == offered)
+  }
+
+  @Test("once closed the word does not come up by itself again, and the menu still opens it")
+  func explainedOnce() async {
+    let asks = StubChatSetups()
+    asks.offers = true
+    let vm = await chat(asking: asks)
+    await says(.notSetUp, to: vm)
+    #expect(await waitUntil { vm.state.showChatSetup })
+    #expect(ChatStatusBannerContent(state: vm.state) == .chatUseHere)
+    vm.onChatSetupClosed()
+    #expect(!vm.state.showChatSetup)
+    #expect(await waitUntil { asks.explainedChats.contains(ChatFixture.didConversation().id) })
+    #expect(asks.asked.isEmpty)
+
+    let again = await chat(asking: asks)
+    await says(.notSetUp, to: again)
+    await says(.beingSetUp, to: again)
+    #expect(!again.state.showChatSetup)
+
+    again.onChatSetupRequested()
+    #expect(again.state.showChatSetup)
+  }
+
+  @Test("yes asks for the chat, and an ask that cannot be made says so")
+  func accepted() async {
+    let asks = StubChatSetups()
+    asks.offers = true
+    asks.answers = false
+    let vm = await chat(asking: asks)
+    var said = vm.transientMessages.makeAsyncIterator()
+    await says(.notSetUp, to: vm)
+    #expect(await waitUntil { vm.state.showChatSetup })
+
+    vm.onChatSetupAccepted()
+
+    #expect(!vm.state.showChatSetup)
+    #expect(await said.next() == .errorNeedsConnection)
+    #expect(asks.asked == [ChatFixture.didConversation().id])
   }
 
   @Test("a blocked contact's chat says it is blocked, not that it is not set up")

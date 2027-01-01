@@ -18,6 +18,10 @@ public protocol RebindLists: Sendable {
 
   /// The rebind to `new` was given up: the list signed for it goes.
   func dropped(new: String) async throws
+
+  /// Takes the reports of linked devices that were kept until their chat had moved, where they may
+  /// be taken now.
+  func takeHeld() async throws
 }
 
 /// An account with no linked devices.
@@ -31,4 +35,6 @@ public struct NoRebindLists: RebindLists {
   public func settle(new: String) async throws {}
 
   public func dropped(new: String) async throws {}
+
+  public func takeHeld() async throws {}
 }

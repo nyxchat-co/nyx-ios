@@ -58,6 +58,7 @@ struct MailboxMigratorTests {
     linkedDevices: @escaping @Sendable (String) async -> [String] = { _ in [] },
     oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     times: MailboxMoveTimes = .passed(), linkPair: LinkPairQuiet? = nil,
+    closeUnnamed: @escaping @Sendable () async -> Void = {},
     unit: @escaping @Sendable () -> Double = { 1 - exp(-1.0) }
   ) -> MailboxMigrator {
     let clock = clock
@@ -71,7 +72,8 @@ struct MailboxMigratorTests {
       movesHeld: movesHeld,
       linkPair: linkPair ?? .none(), firstWrites: .none(storage),
       devicesPending: devicesPending,
-      mintDevice: mintDevice, mintDevices: mintDevices, isMain: { isMain },
+      mintDevice: mintDevice, mintDevices: mintDevices, closeUnnamed: closeUnnamed,
+      isMain: { isMain },
       backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } },
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
@@ -376,6 +378,29 @@ struct MailboxMigratorTests {
     await migrator(on: on, devicesPending: { waiting }, isMain: false, times: times).run()
 
     #expect(try times.due("device_next_new_mint_at") == 0)
+  }
+
+  @Test(
+    "below Maximum a run of the main device takes the reports that were kept",
+    arguments: [(false, true, 1), (true, true, 0), (false, false, 0)])
+  func takesHeldReports(on: Bool, isMain: Bool, expected: Int) async {
+    let lists = RecordingRebindLists()
+
+    await migrator(on: on, lists: lists, isMain: isMain).run()
+
+    #expect(lists.taken.withLock { $0 } == expected)
+  }
+
+  @Test("a session that opens closes the mailboxes no row names and takes what was kept")
+  func cutShortIsSeenToAtStart() async {
+    let lists = RecordingRebindLists()
+    let closed = OSAllocatedUnfairLock(initialState: 0)
+    let migrator = migrator(lists: lists, closeUnnamed: { closed.withLock { $0 += 1 } })
+
+    await migrator.start()
+
+    #expect(await waitUntil { closed.withLock { $0 } == 1 && lists.taken.withLock { $0 } == 1 })
+    await migrator.stop()
   }
 
   @Test("a rebind carries the list for the new root, and the devices follow once the peer answers")
@@ -790,6 +815,7 @@ final class MintingReceiveDids: ReceiveDidFactory {
 final class RecordingRebindLists: RebindLists {
   let listed = OSAllocatedUnfairLock(initialState: [String]())
   let moves = OSAllocatedUnfairLock(initialState: [String]())
+  let taken = OSAllocatedUnfairLock(initialState: 0)
 
   func listFor(old: String, new: String) async throws -> Data? {
     listed.withLock { $0.append("\(old) \(new)") }
@@ -805,4 +831,8 @@ final class RecordingRebindLists: RebindLists {
   }
 
   func dropped(new: String) async throws {}
+
+  func takeHeld() async throws {
+    taken.withLock { $0 += 1 }
+  }
 }

@@ -282,19 +282,39 @@ extension ChatViewModel {
   }
 
   /// Follows whether this linked device can write in the chat. A composer that comes back takes
-  /// the chat's draft.
+  /// the chat's draft. The first reading is the opening of the chat, which explains a chat that is
+  /// not set up here until the person has closed the word once.
   func followChatSetup() {
     launchWithErrorHandling { [self] in
+      var isOpening = true
       for await setup in observeChatSetup(conversationId) {
+        try Task.checkCancellation()
+        var offered = false
+        if setup != nil { offered = await chatAsks?.offersAsk() ?? false }
         try Task.checkCancellation()
         let cameBack = state.chatSetup != nil && setup == nil
         state.chatSetup = setup
+        state.chatSetupOffered = offered
+        if setup == nil || setup == .settingUp { state.showChatSetup = false }
         if cameBack, draftRestored, state.showsComposer { fillComposerWithDraft() }
         chatSetupKnown()
+        if isOpening {
+          isOpening = false
+          await explainChatSetup(setup, offered: offered)
+        }
       }
       // A directory with no answer leaves the chat as any other
       chatSetupKnown()
     }
+  }
+
+  /// A chat that waits for a mailbox is only explained where it can be asked for: elsewhere there
+  /// is nothing to say yes to. Nothing comes up over another sheet.
+  private func explainChatSetup(_ setup: ChatSetup?, offered: Bool) async {
+    guard setup == .notSetUp || (setup == .beingSetUp && offered), let chatAsks,
+      !(await chatAsks.isExplained(conversationId)), !Task.isCancelled, !state.isAnyModalShowing
+    else { return }
+    state.showChatSetup = true
   }
 
   private func chatSetupKnown() {

@@ -70,8 +70,7 @@ extension ChatViewModel {
 
   private func deliverSharedIn(_ content: SharedContent) {
     if let setup = state.chatSetup {
-      messageSource.send(
-        setup == .beingSetUp ? .linkedChatBeingSetUp : .linkedChatNotSetUp)
+      messageSource.send(ChatStatusBannerContent(setup: setup, offered: false).messageKey)
       if let handBackShare {
         handBackShare(content)
       } else {

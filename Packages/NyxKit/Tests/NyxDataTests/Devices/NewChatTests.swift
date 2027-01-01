@@ -478,6 +478,139 @@ struct NewChatTests {
     #expect(await values.next() == .some(nil))
   }
 
+  /// What a chat is asked for with, over `clock` for the times and `sleeper` for the wait.
+  private func asking(
+    maximum: Bool = true, mailbox: Bool = true,
+    clock: ManualClock = ManualClock(wallMillis: 10_000),
+    sleeper: TestClock = TestClock()
+  ) -> ChatSetups {
+    let minter = minter(maximum: true)
+    let waits = FirstWriteWait(store: db.deviceStore, isolated: EveryMailbox(), clock: clock)
+    return ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: maximum), isMailbox: { _ in mailbox },
+      asking: { ChatSetups.Asking(minter: minter, waits: waits) }, clock: clock, sleeper: sleeper)
+  }
+
+  @Test("a chat is asked for once the main device keeps reports, and then waits for its answer")
+  func asked() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    let sleeper = TestClock()
+    let setups = asking(sleeper: sleeper)
+    #expect(!(await setups.offersAsk()))
+    #expect(!(await setups.ask("c1")))
+    #expect(transport.conversations.isEmpty)
+    try await db.deviceStore.noteMainHoldsUnmoved()
+    #expect(await setups.offersAsk())
+    var values = setups.observe("c1").makeAsyncIterator()
+    #expect(await values.next() == .some(.notSetUp))
+
+    #expect(await setups.ask("c1"))
+
+    #expect(transport.conversations == ["c1"])
+    #expect(try await db.deviceStore.isSetupAsked("did:mb:device-1"))
+    #expect(await values.next() == .some(.settingUp))
+    // Two minutes for an answer
+    await sleeper.waitForSleepers(1)
+    #expect(sleeper.nextDeadline == .at(.milliseconds(120_000)))
+    sleeper.advance(by: .milliseconds(120_000))
+    #expect(await values.next() == .some(.waitingForMain))
+  }
+
+  @Test("a chat whose ask is on its way says it is being set up before its DID is made")
+  func settingUpFromTheTap() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await db.deviceStore.noteMainHoldsUnmoved()
+    let held = AsyncStream<Void>.makeStream()
+    let setups = asking()
+    var values = setups.observe("c1").makeAsyncIterator()
+    #expect(await values.next() == .some(.notSetUp))
+    transport.hold(held.stream)
+    let ask = Task { await setups.ask("c1") }
+
+    #expect(await values.next() == .some(.settingUp))
+    // A second press is the first one's
+    #expect(await setups.ask("c1"))
+    #expect(try await db.deviceStore.thisDevices().isEmpty)
+    held.continuation.finish()
+
+    #expect(await ask.value)
+    #expect(transport.conversations == ["c1"])
+  }
+
+  @Test(
+    "nothing is offered below Maximum, nor where the link pair is no mailbox",
+    arguments: [(false, true), (true, false)])
+  func offersNothing(maximum: Bool, mailbox: Bool) async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await db.deviceStore.noteMainHoldsUnmoved()
+    let setups = asking(maximum: maximum, mailbox: mailbox)
+
+    #expect(!(await setups.offersAsk()))
+    #expect(!(await setups.ask("c1")))
+    #expect(transport.conversations.isEmpty)
+  }
+
+  @Test("the word on an ask is explained once for a chat, and its mark goes with the chat")
+  func explainedOnce() async throws {
+    try await chat("c1")
+    let setups = asking()
+    #expect(!(await setups.isExplained("c1")))
+
+    await setups.explained("c1")
+    await setups.explained("gone")
+
+    #expect(await setups.isExplained("c1"))
+    try await db.deviceStore.pruneNewChats()
+    #expect(await setups.isExplained("c1"))
+    #expect(!(await setups.isExplained("gone")))
+  }
+
+  @Test("a DID a newer list names no more is forgotten, and one it never named stays")
+  func droppedDid() async throws {
+    try await chat("c1")
+    let root = "did:peer:2.EzMec1"
+    try await fileDevice(of: "c1")
+    func list(_ version: UInt32, _ devices: [String]) -> Data {
+      FakeDeviceVerifier.blob(root: root, version: version, devices: devices)
+    }
+    // The held list does not name it: it may still be on its way there
+    try await db.deviceStore.putList(
+      DeviceListRecord(rootDid: root, own: true, version: 1, tag: "a", blob: list(1, [])))
+    #expect(
+      try await db.deviceStore.forgetDroppedDid(root: root, version: 2, blob: list(2, [])) == nil)
+    try await nameDevice(of: "c1")
+    // No newer than the one held
+    #expect(
+      try await db.deviceStore.forgetDroppedDid(root: root, version: 1, blob: list(1, [])) == nil)
+
+    let dropped = try await db.deviceStore.forgetDroppedDid(
+      root: root, version: 2, blob: list(2, []))
+
+    #expect(dropped == "did:mb:c1")
+    #expect(try await db.deviceStore.thisDevices().isEmpty)
+  }
+
+  @Test("a chat mailbox that no device row names is closed on a linked device, and no other")
+  func closesUnnamed() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await fileDevice(of: "c1")
+    let store = MailboxStore(database: db.database)
+    for row in [
+      MailboxRecord(did: "did:mb:c1", conversation: "c1", wakeKey: Data([1])),
+      MailboxRecord(did: "did:mb:lost", conversation: "c1", wakeKey: Data([2])),
+      MailboxRecord(did: "did:mb:pair", wakeKey: Data([3])),
+      MailboxRecord(did: "did:mb:moving", conversation: "c1", wakeKey: Data([4]), movesTo: "x"),
+    ] { try await store.insert(row) }
+
+    try await minter(maximum: true).closeUnnamed()
+
+    #expect(transport.discarded == ["did:mb:lost"])
+  }
+
   @Test("a linked device counts no chat that moves, the main device does")
   func linkedCountsNoMove() async throws {
     try await chat("c1")
@@ -491,12 +624,24 @@ struct NewChatTests {
   }
 }
 
+private struct EveryMailbox: IsolatedMailboxes {
+  func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+  func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
+}
+
 private final class MintingTransport: DeviceLinkTransport {
   private let made = OSAllocatedUnfairLock(initialState: [String]())
   private let kept = OSAllocatedUnfairLock(initialState: [[String]]())
   /// Given the number of DIDs made before this one.
   private let onMint: @Sendable (Int) -> Void
   private let advertiser: (any MediatorAdvertising)?
+  private let gone = OSAllocatedUnfairLock(initialState: [String]())
+  private let gate = OSAllocatedUnfairLock(initialState: AsyncStream<Void>?.none)
+
+  /// Keeps the next mint waiting until `stream` ends.
+  func hold(_ stream: AsyncStream<Void>) { gate.withLock { $0 = stream } }
+
+  var discarded: [String] { gone.withLock { $0 } }
 
   init(
     advertiser: (any MediatorAdvertising)? = nil,
@@ -514,10 +659,13 @@ private final class MintingTransport: DeviceLinkTransport {
     advertiser?.advertiseLater(inTurn: dids)
   }
 
+  func discardDeviceDid(_ did: String) async { gone.withLock { $0.append(did) } }
+
   func mintLinkDid() async -> String? { nil }
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? {
+    if let held = gate.withLock({ $0 }) { for await _ in held {} }
     onMint(made.withLock { $0.count })
     return made.withLock {
       $0.append(conversation)

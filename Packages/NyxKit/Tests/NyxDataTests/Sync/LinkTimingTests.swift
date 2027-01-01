@@ -158,6 +158,30 @@ struct LinkTimingTests {
     #expect(await waits.owed().isEmpty)
   }
 
+  @Test("a mailbox the person asked for waits no hours, and is owed its link once")
+  func asked() async throws {
+    let db = try TestDatabase()
+    let waits = FirstWriteWait(
+      store: db.deviceStore, isolated: Mailboxes(), clock: ManualClock(wallMillis: Self.start),
+      draw: { $0.lowerBound })
+    try await waits.begin(["did:mb:new", "did:mb:later"])
+    try await db.deviceStore.noteSetupAsked("did:mb:new", at: Self.start)
+    try await db.deviceStore.noteSetupAsked("did:mb:later", at: Self.start)
+    var owed = db.deviceStore.observeAskedFirstWrites().makeAsyncIterator()
+    #expect(try await owed.next() == [])
+
+    // Asked for after a list had named it, and asked for before one did
+    try await waits.hasten("did:mb:new")
+    #expect(try await owed.next() == ["did:mb:new"])
+    try await waits.begin(["did:mb:fresh"])
+    try await db.deviceStore.noteSetupAsked("did:mb:asked", at: Self.start)
+    try await waits.begin(["did:mb:asked"])
+
+    #expect(try await db.deviceStore.firstWrite("did:mb:asked") == 0)
+    #expect(try await db.deviceStore.firstWrite("did:mb:later") != 0)
+    #expect(await waits.awaitingLinkUp() == ["did:mb:new", "did:mb:asked"])
+  }
+
   @Test("a level lowered ends the wait of a new mailbox at once")
   func firstWriteBelowMaximum() async throws {
     let db = try TestDatabase()

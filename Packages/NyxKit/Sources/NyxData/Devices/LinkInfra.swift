@@ -116,6 +116,10 @@ public struct NaviaLinkTransport: DeviceLinkTransport {
     advertiser.advertiseLater(inTurn: dids)
   }
 
+  public func discardDeviceDid(_ did: String) async {
+    await closer.closeMailbox(ourDid: did, peerDids: [])
+  }
+
   public func mintBundle(ourDid: String) async -> PeerBundle? {
     guard case .success(let bundle) = await navia.mintRatchetBundle(did: ourDid) else {
       return nil

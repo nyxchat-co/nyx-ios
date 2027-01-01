@@ -35,7 +35,9 @@ public struct RelinkAtMaximum: RelinkService, RelinkOnRaise {
     let own = try await store.ownDevices()
     guard try await directory.isMain() else {
       guard let main = own.first(where: \.main) else { return RelinkNeed() }
-      return RelinkNeed(thisDevice: try await !isMailbox(main.linkOurDid))
+      return RelinkNeed(
+        thisDevice: try await !isMailbox(main.linkOurDid),
+        asksByChat: try await store.mainHoldsUnmoved())
     }
     var devices: [RelinkDevice] = []
     // One that has not answered yet has no name and nothing on it

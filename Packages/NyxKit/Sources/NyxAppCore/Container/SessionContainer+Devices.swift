@@ -54,7 +54,11 @@ extension SessionContainer {
     single {
       ChatSetups(
         store: deviceStore, anonymity: app.maximumAnonymity,
-        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) })
+        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) },
+        asking: { [unowned self] in
+          ChatSetups.Asking(minter: deviceMinter, waits: firstWriteWait)
+        },
+        clock: app.systemClock)
     }
   }
 
@@ -81,6 +85,8 @@ extension SessionContainer {
         },
         forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
         isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        isMaximum: { [unowned self] in app.maximumAnonymity.isOn },
+        transaction: transaction,
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
@@ -341,6 +347,7 @@ extension SessionContainer {
     if singles.isBuilt("joinAccount") { await joinAccount.forget() }
     if singles.isBuilt("linkDeviceUseCase") { await linkDeviceUseCase.forget() }
     if singles.isBuilt("fetchHistory") { await fetchHistory.forget() }
+    if singles.isBuilt("chatSetups") { chatSetups.forget() }
     if singles.isBuilt("rootRequests") { await rootRequests.forgetAll() }
     if singles.isBuilt("introductions") { introductions.forget() }
     if singles.isBuilt("syncOutbox") { syncOutbox.forgetAll() }

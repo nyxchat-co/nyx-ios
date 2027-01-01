@@ -104,6 +104,20 @@ struct ComponentModelTests {
     #expect(actions.isEmpty)
   }
 
+  @Test("should offer Use on this device first when the screen gives it, and call it")
+  @MainActor
+  func offersUseHere() {
+    var asks = 0
+    let menu = ChatMenuModal(
+      chat: Self.menuChat, onDismiss: {}, onAction: { _ in }, onUseHere: { asks += 1 })
+
+    #expect(menu.entries == [.useHere, .mute, .delete])
+    #expect(menu.entries.first?.labelKey == .linkedChatUseHere)
+    menu.select(.useHere)
+
+    #expect(asks == 1)
+  }
+
   @Test("should leave Leave group out when the screen does not give it")
   @MainActor
   func leavesLeaveGroupOut() {

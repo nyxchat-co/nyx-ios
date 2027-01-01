@@ -9,7 +9,8 @@ import NyxPersistence
 /// write first: one the sweep dialled, or the one opening the chat dialled. A frame that answers a
 /// wake or a redial would leave at a time the app did not draw. The chat is being set up until then.
 /// The time is drawn once and kept, and a level below Maximum ends the wait. Once the hours are
-/// over, the sweep owes the mailbox a turn to ask our root for a session.
+/// over, the sweep owes the mailbox a turn to ask our root for a session. A mailbox the person asked
+/// for waits no hours: it is owed its link as soon as a list names it.
 public struct FirstWriteWait: Sendable {
   private static let hour: Int64 = 60 * 60 * 1_000
   static let wait: ClosedRange<Int64> = 2 * hour...8 * hour
@@ -32,7 +33,16 @@ public struct FirstWriteWait: Sendable {
   /// Starts the wait of each of `dids` that is a mailbox and has none yet.
   func begin(_ dids: [String]) async throws {
     for did in dids where await isolated.isIsolated(did) {
-      try await store.holdFirstWrite(did, until: clock.currentTimeMillis + draw(Self.wait))
+      let until =
+        try await store.isSetupAsked(did) ? 0 : clock.currentTimeMillis + draw(Self.wait)
+      try await store.holdFirstWrite(did, until: until)
+    }
+  }
+
+  /// Ends the hours of a wait that `did` is in: the person asked for its chat.
+  func hasten(_ did: String) async throws {
+    if let until = try await store.firstWrite(did), until > 0 {
+      try await store.endFirstWriteWait(did)
     }
   }
 

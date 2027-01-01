@@ -195,6 +195,40 @@ struct KeyReportTests {
     #expect(await outbox.overdueReport()?.since == clock.currentTimeMillis)
   }
 
+  @Test("a report the person asked for waits for no hour and no gap, and starts none")
+  func asked() async throws {
+    let outbox = try await waiting(["r1", "r2"])
+
+    #expect(try await outbox.releaseReports("did:mb:r2"))
+    #expect(try await !outbox.releaseReports("did:mb:none"))
+    await outbox.sendAsked()
+
+    #expect(reports.count == 1)
+    #expect(reports.joined().contains("did:mb:r2"))
+    #expect(!reports.joined().contains("kept_report"))
+    // The other one keeps its own time, and no gap holds it from then on
+    clock.advance(by: hours(3))
+    await linkUp(outbox)
+    #expect(reports.count == 2)
+  }
+
+  @Test("a report asked for is not sent as it is kept, and any link-up carries it")
+  func keptAsked() async throws {
+    try await pair()
+    routes.maximum.withLock { $0 = false }
+    let outbox = outbox()
+    let keys = report("r1")
+    try await outbox.keep(
+      DeviceRecord(rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, thisDevice: true),
+      reports: [keys], madeFor: "r1", asked: true)
+    #expect(reports.isEmpty)
+    routes.maximum.withLock { $0 = true }
+
+    await otherLinkUp(outbox)
+
+    #expect(reports.count == 1)
+  }
+
   @Test("a report queued with a clock that ran ahead still leaves once the clock is set back")
   func clockSetBack() async throws {
     try await pair()

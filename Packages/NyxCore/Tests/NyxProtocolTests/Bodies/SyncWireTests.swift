@@ -11,7 +11,7 @@ struct SyncWireTests {
     "bc9abc048224db7a0ebf0b5f1a50025bb2ff9fbf51647f58f6c772723994d266"
 
   private static let stateSha256 =
-    "fec8e0c27b85f0c71a3142c0725da4ec596ac1deb7f1f91679a162bf95bb8007"
+    "58ea577f2b7aa8347978efbc63b1be082329d45df9e0ad6bb19280a7dbc367ac"
 
   private func fixtureItems(_ name: String = "sync_v1.json") throws -> [JSONObject] {
     let text = String(decoding: try Fixtures.data(name), as: UTF8.self)
@@ -105,6 +105,23 @@ struct SyncWireTests {
     #expect(
       SyncItem.settings(SyncSettingsState(rev: 1, level: "medium", nameRev: 5)).encoded()
         .serialized() == #"{"t":"settings","rev":1,"level":"medium"}"#)
+  }
+
+  @Test(
+    "only a holds_unmoved that is true says the main device keeps reports",
+    arguments: [
+      (#""holds_unmoved":true"#, true), (#""holds_unmoved":false"#, false),
+      (#""holds_unmoved":"true""#, false), (#""holds_unmoved":1"#, false), ("", false),
+    ])
+  func holdsUnmoved(members: String, holds: Bool) throws {
+    let comma = members.isEmpty ? "" : ","
+    let object = try JSONObject(parsing: #"{"t":"settings","rev":1\#(comma)\#(members)}"#)
+    guard case .settings(let state)? = SyncItem.decode(object) else {
+      Issue.record("no settings item")
+      return
+    }
+    #expect(state.holdsUnmoved == holds)
+    #expect(SyncItem.settings(state).encoded().has("holds_unmoved") == holds)
   }
 
   @Test(

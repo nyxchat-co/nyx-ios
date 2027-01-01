@@ -6825,6 +6825,18 @@ the link pair was up in a drawn 10 to 40 minutes; while one is ready and waits f
 does not dial the pair by itself for up to three sessions (`LinkPairQuiet`). A linked device
 whose link pair is no mailbox makes none at Maximum and reports none (`DeviceMinter`).
 
+At Maximum the person of a linked device may ask for one chat that is not set up (`ChatSetups.ask`,
+`DeviceMinter.ask`), from "Use on this device" in its menu or from the dialog that also opens by itself at the
+first opening of such a chat (`setup-seen:<conversation id>`). It is offered where the link pair is a mailbox and
+the main device has said in a `settings` item that it keeps reports (`holds_unmoved`, noted as
+`main-holds-unmoved`). The report of an ask keeps no time and moves no gap (`kept_report_asked`), and neither the
+report nor the new mailbox waits (`setup-asked:<DID>`, `FirstWriteWait.hasten`, `MailboxScheduler.serve`). The
+chat says "Setting up…" from the tap on, and two minutes after the ask that the app has to be opened on the main
+device. The ask runs in its own task, so leaving the chat takes nothing back. A mailbox made for a chat that no
+device row names is closed when the next session opens (`DeviceMinter.closeUnnamed`). At Maximum the main device
+keeps a report for a root that is no mailbox (`held-keys:` in `sync_revs`) and takes it once the chat has moved or
+the level is lower (`OwnDeviceLists.takeHeld`).
+
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
@@ -6839,7 +6851,9 @@ asked once (`RelinkSheet`, over the app past the PIN); "Not now" keeps the devic
 (`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices. No chat moves
 either way while an unlink is owed or a device is not asked about. Linked devices do not follow from
 a root that is no mailbox onto a mailbox: their rows are retired and no list under the new root
-names them. A removal signs no list of a root no chat has, and a list of a move is signed anew when
+names them. The write that moves them queues the old root's list naming none, which at Maximum waits
+for the pair's own link; a linked device forgets and closes a DID of its own that a newer list names
+no more (`DeviceStore.forgetDroppedDid`), and the chat can be asked for again. A removal signs no list of a root no chat has, and a list of a move is signed anew when
 the devices it names are no longer the ones there are (`list-resigned:<root>`), which the contacts
 are then owed. iOS differs: a linked device has no Unlink button on Linked devices, so the note there
 stands alone; and if the list of that sheet's devices cannot be read, the raise shows no sheet and

@@ -65,10 +65,13 @@ enum TorSettingsCopy {
   }
 
   /// The lines of the sheet that asks before maximum is entered or left.
-  static func anonymityLines(entering: Bool) -> [L10nKey] {
+  static func anonymityLines(entering: Bool, asksByChat: Bool = false) -> [L10nKey] {
     entering
       ? [
-        .maxAnonSheetDelay, .maxAnonSheetCalls, .maxAnonSheetBattery, .maxAnonSheetMoving,
+        .maxAnonSheetDelay, .maxAnonSheetCalls, .maxAnonSheetBattery,
+        // A linked device moves no chats, and loses the ones the main device moves until they are
+        // asked for
+        asksByChat ? .maxAnonymityCostExistingLinked : .maxAnonSheetMoving,
         .maxAnonSheetTiming,
       ]
       : [.maxAnonOffNote]

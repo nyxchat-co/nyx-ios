@@ -1,6 +1,8 @@
 import NyxDomain
+import NyxFoundation
 import NyxProtocol
 import Testing
+import os
 
 @testable import NyxData
 @testable import NyxPersistence
@@ -20,8 +22,26 @@ struct OwnDeviceListsRelinkTests {
     db = try TestDatabase()
   }
 
+  private let maximum = OSAllocatedUnfairLock(initialState: false)
+
   private func tablet() async throws -> LinkedTablet {
-    try await LinkedTablet.link(to: db, mailboxes: { $0.hasPrefix("did:peer:2.EzMb") })
+    let maximum = maximum
+    return try await LinkedTablet.link(
+      to: db, mailboxes: { $0.hasPrefix("did:peer:2.EzMb") },
+      isMaximum: { maximum.withLock { $0 } })
+  }
+
+  /// The roots and devices of the lists queued for the tablet.
+  private func queuedLists(_ tablet: LinkedTablet) async throws -> [String: [String]] {
+    var queued: [String: [String]] = [:]
+    for row in try await SyncStore(database: db.database).pending(deviceId: tablet.device.id)
+    where row.kind == SyncKind.lists.rawValue {
+      guard let item = SyncItem.decode(try JSONObject(parsing: row.body)),
+        let lists = LinkItems.lists(of: item)
+      else { continue }
+      for list in lists.lists { queued[list.root] = DeviceListBlob.devices(of: list.blob) }
+    }
+    return queued
   }
 
   /// Our chat with Ana, speaking from `root`.
@@ -65,6 +85,69 @@ struct OwnDeviceListsRelinkTests {
     #expect(try await tablet.devices(of: Self.plain).isEmpty)
     #expect(try await named(Self.mailbox) == nil)
     #expect(try await named(Self.plain) == nil)
+  }
+
+  @Test("at Maximum a report for a chat that has not moved is kept, and filed under the new root")
+  func heldUntilMoved() async throws {
+    try await chat(from: Self.plain)
+    maximum.withLock { $0 = true }
+    let tablet = try await tablet()
+
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+
+    #expect(try await db.deviceStore.device(LinkedTablet.did) == nil)
+    #expect(tablet.owed.isEmpty)
+    #expect(tablet.sent.isEmpty)
+    // Still not moved: it stays kept
+    try await tablet.lists.takeHeld()
+    #expect(try await db.deviceStore.device(LinkedTablet.did) == nil)
+
+    try await speak(from: Self.mailbox)
+    try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+
+    #expect(try await tablet.devices(of: Self.mailbox) == [LinkedTablet.did])
+    #expect(try await named(Self.mailbox) == [LinkedTablet.did])
+    #expect(tablet.owed == [Self.ana])
+    #expect(try await db.deviceStore.heldKeys().isEmpty)
+    // The answer waits for its pair's own link, not sent with the move
+    #expect(try await queuedLists(tablet)[Self.mailbox] == [LinkedTablet.did])
+    #expect(tablet.sent.isEmpty)
+  }
+
+  @Test("the devices left behind get the old root's list naming none, sent with nothing")
+  func toldTheyAreLeft() async throws {
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    maximum.withLock { $0 = true }
+    let sent = tablet.sent.count
+
+    try await speak(from: Self.mailbox)
+    try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+
+    #expect(try await queuedLists(tablet)[Self.plain] == [])
+    #expect(tablet.sent.count == sent)
+  }
+
+  @Test("a move whose notice to the devices left behind cannot be queued does not happen to them")
+  func noticeAndMoveTogether() async throws {
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    try await db.database.write { database in
+      try database.execute(
+        sql: """
+          CREATE TRIGGER no_notice BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT, 'no'); END
+          """)
+    }
+    try await speak(from: Self.mailbox)
+
+    await #expect(throws: (any Error).self) {
+      try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+    }
+
+    #expect(try await tablet.devices(of: Self.plain) == [LinkedTablet.did])
+    #expect(try await named(Self.plain) == [LinkedTablet.did])
   }
 
   @Test("between two mailboxes the linked devices follow")
