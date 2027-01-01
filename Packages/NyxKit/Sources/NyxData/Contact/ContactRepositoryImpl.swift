@@ -222,9 +222,11 @@ public final class ContactRepositoryImpl: ContactRepository {
   public func setPicture(conversationId: String, jpeg: Data?) async throws {
     try await conversationStore.setContactPicture(
       conversationId: conversationId, jpeg: jpeg, now: clock.currentTimeMillis)
+    await syncRecorder.withLock { $0 }?.pictureChanged(conversationId: conversationId)
   }
 
-  /// Tells the other devices of the account about a nickname set here (`SyncRecording`).
+  /// Tells the other devices of the account about a nickname or a picture set here
+  /// (`SyncRecording`).
   public func setSyncRecorder(_ recorder: any SyncRecording) {
     syncRecorder.withLock { $0 = recorder }
   }

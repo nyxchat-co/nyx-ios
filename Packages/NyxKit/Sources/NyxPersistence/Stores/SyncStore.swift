@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxDomain
 import NyxProtocol
 
 /// The sync tables (`sync_outbox`, `sync_revs`): the queue of items owed to each other device of the
@@ -252,6 +253,19 @@ public struct SyncStore: Sendable {
   /// The account's name as it is stored on this device, or nil when there is none.
   public func accountName() async throws -> String? {
     try await AccountStore(database: database).get()?.displayName
+  }
+
+  /// Our picture (`conversationId` nil) or the one chosen for the contact of that direct chat, as
+  /// it is now, with its own revision; nil for a chat that takes none.
+  public func picture(of conversationId: String?) async throws -> (rev: Int64, jpeg: Data?)? {
+    guard let conversationId else {
+      let account = AccountStore(database: database)
+      return (try await account.get()?.avatarRev ?? 0, try await account.avatarJpeg())
+    }
+    let conversations = ConversationStore(database: database)
+    let chat = try await conversations.getConversationById(conversationId)
+    guard chat?.type == ConversationType.direct.rawValue else { return nil }
+    return (0, try await conversations.contactPictureJpeg(conversationId: conversationId))
   }
 
   /// The profile revision of `accountName`, nil while it has none.

@@ -265,11 +265,18 @@ public struct ConversationStore: Sendable {
 
   /// Moves the picture put on the contact of the chat `from` to the chat `conversationId`, unless
   /// that one has its own, which stays.
-  public func takeContactPicture(from: String, conversationId: String) async throws {
-    try await execute(
-      "UPDATE OR IGNORE contact_pictures SET conversation_id = :conversationId "
-        + "WHERE conversation_id = :from",
-      ["from": from, "conversationId": conversationId])
+  /// - Returns: whether one was moved.
+  @discardableResult
+  public func takeContactPicture(from: String, conversationId: String) async throws -> Bool {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE OR IGNORE contact_pictures SET conversation_id = :conversationId \
+          WHERE conversation_id = :from
+          """,
+        arguments: ["from": from, "conversationId": conversationId])
+      return db.changesCount > 0
+    }
   }
 
   /// Sets whether our picture goes to the peer of the direct chat `conversationId`.

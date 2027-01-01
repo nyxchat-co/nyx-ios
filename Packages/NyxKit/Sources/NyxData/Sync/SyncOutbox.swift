@@ -21,8 +21,8 @@ import os
 /// on purpose (`queueFor`).
 ///
 /// A row is removed when the mediator took the frame, or refused it for good. A frame that found no
-/// session, or no connection, leaves its rows, and the next pass sends them. A `read`, `conv` or
-/// `settings` row replaces the older one of its chat, as only the last state matters.
+/// session, or no connection, leaves its rows, and the next pass sends them. A `read`, `conv`,
+/// `settings` or `picture` row replaces the older one of its chat, as only the last state matters.
 public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// What one frame's items add up to, as text, at most: a frame is sealed and padded, and the
   /// onion limit is 262,144 bytes.
@@ -211,6 +211,26 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         conv: conv, rev: rev, muteUntil: record.mutedUntil ?? 0, pinned: record.isPinned,
         archived: record.isArchived, blocked: record.blocked, nickname: nickname)
       await queue(.conv(state), replacing: true)
+    }
+  }
+
+  /// Where the revisions of a picture are counted: one place for ours, one for each chat.
+  static func pictureKey(_ conversationId: String?) -> String {
+    "picture:\(conversationId ?? "")"
+  }
+
+  public func pictureChanged(conversationId: String?) async {
+    guard !Self.applyingRemote, !(await ownDevices()).isEmpty else { return }
+    try? await numbering.withLock {
+      guard let picture = try? await store.picture(of: conversationId) else { return }
+      let key = Self.pictureKey(conversationId)
+      let now = clock.currentTimeMillis
+      guard let next = try? await store.nextRev(key, now: now) else { return }
+      // Not under the picture's own revision, which the other devices hold as theirs
+      let rev = max(next, Revisions.held(picture.rev, now: now))
+      try? await store.putRev(key, rev)
+      await queue(
+        .picture(conv: conversationId, rev: rev, jpeg: picture.jpeg), replacing: true)
     }
   }
 
@@ -613,7 +633,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     // Only the last of these matters
     let replacing =
       switch item {
-      case .read, .settings: true
+      case .read, .settings, .picture: true
       default: false
       }
     try await queue(

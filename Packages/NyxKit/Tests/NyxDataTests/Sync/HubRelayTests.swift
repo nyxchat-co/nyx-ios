@@ -114,7 +114,10 @@ struct HubRelayTests {
           try await outbox.takeName(name, in: transaction) {
             try await account.takeDisplayName(name, rev: rev)
           }
-        }),
+        },
+        // Stands in for the decoder: a mark of 0 is refused, any other comes out changed
+        makeAvatar: { $0.last == 0 ? nil : $0 + Data([7]) },
+        takeAvatar: { try await account.takeAvatar($0, rev: $1) }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -379,6 +382,111 @@ struct HubRelayTests {
     // The one passed on joins ours: the later rev, and the name chosen last
     #expect(try await owed("d2") == [settings(10_000, "Ana", nameRev: 9)])
     #expect(try await owed("d1") == [settings(10_000, "Ana", nameRev: 9)])
+  }
+
+  private static func jpeg(_ mark: UInt8) -> Data { Data([0xFF, 0xD8, 0xFF, mark]) }
+  private static func made(_ mark: UInt8) -> Data { jpeg(mark) + Data([7]) }
+
+  private func picture(_ conv: String?, _ rev: Int64, _ mark: UInt8?) -> SyncItem {
+    .picture(conv: conv, rev: rev, jpeg: mark.map(Self.jpeg))
+  }
+
+  private func contactPicture() async throws -> Data? {
+    try await db.conversations.contactPictureJpeg(conversationId: Self.chat)
+  }
+
+  @Test("a picture is stored as made anew here and passed on so; a refused or older one is not")
+  func pictures() async throws {
+    let applier = applier(outbox())
+
+    // Refused by the decoder, of a chat we do not hold, too far past our clock
+    try await fromD1(
+      applier,
+      [
+        picture(nil, 9_000, 0), picture("c9", 9_000, 1),
+        picture(Self.chat, 10_000 + Revisions.maxAhead + 1, 1),
+      ])
+    #expect(try await owed("d2").isEmpty)
+    #expect(try await db.account.avatarJpeg() == nil)
+    #expect(try await contactPicture() == nil)
+
+    try await fromD1(applier, [picture(nil, 9_000, 1), picture(Self.chat, 9_001, 2)])
+
+    #expect(try await db.account.avatarJpeg() == Self.made(1))
+    #expect(try await db.account.get()?.avatarRev == 9_000)
+    #expect(try await contactPicture() == Self.made(2))
+    let stored: [SyncItem] = [
+      .picture(conv: nil, rev: 9_000, jpeg: Self.made(1)),
+      .picture(conv: Self.chat, rev: 9_001, jpeg: Self.made(2)),
+    ]
+    #expect(try await owed("d2") == stored)
+
+    try await fromD1(applier, [picture(nil, 8_999, nil), picture(Self.chat, 9_000, nil)])
+    #expect(try await db.account.avatarJpeg() == Self.made(1))
+    #expect(try await owed("d2") == stored)
+
+    try await fromD1(applier, [picture(Self.chat, 9_002, nil)])
+    #expect(try await contactPicture() == nil)
+    #expect(try await owed("d2") == [stored[0], picture(Self.chat, 9_002, nil)])
+  }
+
+  @Test("at Maximum a contact's picture comes on the chat's mailbox, and our own never does")
+  func pictureOnMailbox() async throws {
+    let applier = applier(outbox(Isolated()), routes: Isolated())
+
+    try await applier.applySync(
+      messageJson: onChatMailbox(
+        [picture(nil, 9_000, 1), picture(Self.chat, 9_000, 2)], via: "did:mb:unknown"))
+
+    #expect(try await db.account.avatarJpeg() == nil)
+    #expect(try await contactPicture() == Self.made(2))
+  }
+
+  @Test("a picture changed here is queued under no less than its own revision, the newest alone")
+  func pictureQueued() async throws {
+    let outbox = outbox()
+    wire.answer(.held)
+    try await db.account.setAvatarJpeg(Self.jpeg(1), rev: 70_000)
+    await outbox.pictureChanged(conversationId: nil)
+    #expect(try await owed("d2") == [picture(nil, 70_000, 1)])
+
+    try await db.account.setAvatarJpeg(nil, rev: 70_001)
+    await outbox.pictureChanged(conversationId: nil)
+    await outbox.pictureChanged(conversationId: "c9")
+
+    #expect(try await owed("d2") == [picture(nil, 70_001, nil)])
+  }
+
+  @Test("the picture of a chat goes with the chat, ours stays")
+  func pictureGone() async throws {
+    let outbox = outbox()
+    wire.answer(.held)
+    try await db.conversations.setContactPicture(
+      conversationId: Self.chat, jpeg: Self.jpeg(1), now: 1)
+    try await db.account.setAvatarJpeg(Self.jpeg(2), rev: 5)
+    await outbox.pictureChanged(conversationId: Self.chat)
+    await outbox.pictureChanged(conversationId: nil)
+    #expect(try await owed("d2").count == 2)
+
+    try await db.messages.deleteMessagesForConversation(Self.chat)
+
+    #expect(try await owed("d2") == [picture(nil, 10_000, 2)])
+  }
+
+  @Test("the largest picture leaves in a frame of its own, within the onion limit")
+  func largestPicture() async throws {
+    let jpeg = Data(
+      [0xFF, 0xD8, 0xFF] + [UInt8](repeating: 1, count: ProfileCodec.maxAvatarBytes - 3))
+    try await db.account.setAvatarJpeg(jpeg, rev: 5)
+    let outbox = outbox()
+    _ = await outbox.queueFor(deviceId: "d2", items: [state(100)], send: .later)
+    await outbox.pictureChanged(conversationId: nil)
+
+    await outbox.flush()
+
+    let toD2 = wire.sent.filter { $0.to == "link-d2" }
+    #expect(toD2.count == 2)
+    #expect(toD2.allSatisfy { $0.envelope.utf8.count < 65_536 })
   }
 
   private func onChatMailbox(_ items: [SyncItem], via: String) throws -> String {

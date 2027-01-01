@@ -38,6 +38,8 @@ final class RecordingSync: SyncRecording {
 
   func conversationChanged(_ conversationId: String) async { add("conv \(conversationId)") }
 
+  func pictureChanged(conversationId: String?) async { add("picture \(conversationId ?? "own")") }
+
   func localDelete(conversationId: String, wireIds: [String]) async {
     add("local-delete \(conversationId) \(wireIds.count)")
   }
@@ -206,6 +208,24 @@ struct SyncHooksTests {
       sync.calls.filter { $0.hasPrefix("ended") } == [
         "ended deleted moved=false", "ended sibling moved=false", "ended unsent moved=false",
         "ended folded moved=false", "ended moved moved=true",
+      ])
+  }
+
+  @Test("a chat folded into another tells the state of the one that stays, and a moved picture")
+  func foldReports() async throws {
+    try await other("plain", status: .active)
+    try await other("pictured", status: .active)
+    let contacts = ContactRepositoryImpl(
+      contactStore: harness.db.contacts, conversationStore: harness.db.conversations)
+    contacts.setSyncRecorder(sync)
+    try await contacts.setPicture(conversationId: "pictured", jpeg: Data([1]))
+
+    _ = try await harness.repository.foldDirectConversation("plain", into: Self.chat)
+    _ = try await harness.repository.foldDirectConversation("pictured", into: Self.chat)
+
+    #expect(
+      sync.calls.filter { $0.hasPrefix("conv") || $0.hasPrefix("picture") } == [
+        "picture pictured", "conv \(Self.chat)", "conv \(Self.chat)", "picture \(Self.chat)",
       ])
   }
 

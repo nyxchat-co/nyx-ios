@@ -788,13 +788,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   public func setAvatar(_ jpeg: Data?) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as `setDisplayName` does
-    try await Task { [self] () async throws -> Bool in
+    let outcome = try await Task { [self] () async throws -> (ok: Bool, changed: Bool) in
       try await transaction { [self] in
         let held = try await accountStore.avatarJpeg()
-        if jpeg == nil && held == nil { return true }
-        if let jpeg, jpeg == held { return true }
+        if jpeg == nil && held == nil { return (true, false) }
+        if let jpeg, jpeg == held { return (true, false) }
         guard let rev = nextProfileRev(try await accountStore.get()?.avatarRev ?? 0) else {
-          return false
+          return (false, false)
         }
         try await accountStore.setAvatarJpeg(jpeg, rev: rev)
 
@@ -810,9 +810,24 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
               .profileAvatar, conversationId: entity.id, recipient: recipient, now: now)
           }
         }
-        return true
+        return (true, true)
       }
     }.value
+    // Queued for our devices before the caller flushes what the contacts are owed, which may wait
+    if outcome.changed {
+      await syncRecorder.withLock { $0 }?.pictureChanged(conversationId: nil)
+    }
+    return outcome.ok
+  }
+
+  /// Writes the picture another device of ours set, nil for none, under `rev` or the newer one
+  /// held, and owes no contact a frame.
+  public func takeAvatar(_ jpeg: Data?, rev: Int64) async throws {
+    try await transaction { [self] in
+      let held = Revisions.held(
+        try await accountStore.get()?.avatarRev ?? 0, now: clock.currentTimeMillis)
+      try await accountStore.setAvatarJpeg(jpeg, rev: max(held, rev))
+    }
   }
 
   public func setShareAvatar(conversationId: String, share: Bool) async throws -> Bool {

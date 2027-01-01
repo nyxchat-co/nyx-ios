@@ -298,6 +298,19 @@ struct ControlOutboxProfileTests {
     #expect(sync.calls.count == 3)
   }
 
+  @Test("our other devices are told of our picture when it changes, and not when it does not")
+  func tellsOurOtherDevicesOfOurPicture() async throws {
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+
+    _ = try await repository.setAvatar(Data([1]))
+    _ = try await repository.setAvatar(Data([1]))
+    _ = try await repository.setAvatar(nil)
+    _ = try await repository.setAvatar(nil)
+
+    #expect(sync.calls == ["picture own", "picture own"])
+  }
+
   @Test("nobody else renames: not a member, not an active group, not to a blank or the same name")
   func refusals() async throws {
     try await group("theirs", others: ["did:peer:2.EzX"], creator: false)

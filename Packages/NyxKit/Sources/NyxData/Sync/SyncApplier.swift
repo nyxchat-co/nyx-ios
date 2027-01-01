@@ -19,6 +19,11 @@ public struct SyncEffects: Sendable {
   /// Takes a name that says when it was chosen (`rev`), with all of a rename made here but the
   /// frames to the contacts. False where the one held here is newer.
   public var takeName: @Sendable (_ name: String, _ rev: Int64) async throws -> Bool
+  /// A picture another device sent, decoded and encoded again; nil when these bytes are refused.
+  public var makeAvatar: @Sendable (_ jpeg: Data) async -> Data?
+  /// Stores the account's picture another device set (`rev`), nil for none, and owes no contact a
+  /// frame.
+  public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64) async throws -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
   /// An item that linking owns, from the device `device` that may send it.
@@ -84,8 +89,12 @@ public struct SyncEffects: Sendable {
       _, _, _, _ in
     },
     passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in },
-    takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false }
+    takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false },
+    makeAvatar: @escaping @Sendable (Data) async -> Data? = { _ in nil },
+    takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in }
   ) {
+    self.makeAvatar = makeAvatar
+    self.takeAvatar = takeAvatar
     self.takeName = takeName
     self.passOn = passOn
     self.callHandled = callHandled
@@ -127,6 +136,8 @@ public struct SyncEffects: Sendable {
 /// - `recv` is a message of a peer that a stale sender did not fan out to this device; it goes
 ///   through the handlers as if it had arrived, and they dedupe it on (root, id).
 /// - `read` marks the chat read up to `until`; a lifetime that starts at read starts there.
+/// - `picture` is our own picture or the one chosen for a contact, made anew here and under a `rev`
+///   of its own; the contacts are owed nothing.
 /// - `conv` and `settings` carry the state with a `rev`; the highest `rev` seen wins, and one that
 ///   is not higher changes nothing, nor does one `SyncStore.maxRevAhead` past this device's clock.
 /// - `local-delete` removes the messages here only.
@@ -266,7 +277,8 @@ public final class SyncApplier: SyncFramesRepository {
       for item in SyncBody.decode(body) {
         let ofChat: Bool
         switch item.kind {
-        case .sent, .recv, .read, .conv, .localDelete: ofChat = item.conversationId == conversation
+        case .sent, .recv, .read, .conv, .localDelete, .picture:
+          ofChat = item.conversationId == conversation
         default: ofChat = false
         }
         guard ofChat,
@@ -410,6 +422,12 @@ public final class SyncApplier: SyncFramesRepository {
       taken = try await applyLocalDelete(conv: conv, wireIds: ids)
     case .settings(let state):
       _ = try await applySettings(state)
+      return nil
+    case .picture(let conv, let rev, let jpeg):
+      // What is passed on is the picture as it is stored here, not as it came
+      if let stored = try await applyPicture(conv: conv, rev: rev, jpeg: jpeg), let linked {
+        try await effects.passOn(stored, linked)
+      }
       return nil
     case .linking:
       return nil
@@ -727,6 +745,33 @@ public final class SyncApplier: SyncFramesRepository {
       }
     }
     return found.values.compactMap { $0.count == 1 ? $0[0] : nil }
+  }
+
+  /// Takes our picture (`named` nil) or the one of a direct chat's contact, ordered apart from all
+  /// else. The item as it was stored, or nil when nothing of it was.
+  private func applyPicture(conv named: String?, rev: Int64, jpeg: Data?) async throws -> SyncItem?
+  {
+    if let named {
+      guard
+        try await conversations.getConversationById(named)?.type
+          == ConversationType.direct.rawValue
+      else { return nil }
+    }
+    let key = SyncOutbox.pictureKey(named)
+    let now = clock.currentTimeMillis
+    guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return nil }
+    var made: Data?
+    if let jpeg {
+      guard let anew = await effects.makeAvatar(jpeg) else { return nil }
+      made = anew
+    }
+    if let named {
+      try await conversations.setContactPicture(conversationId: named, jpeg: made, now: now)
+    } else {
+      try await effects.takeAvatar(made, rev)
+    }
+    _ = try await store.raiseRev(key, to: rev, now: now)
+    return .picture(conv: named, rev: rev, jpeg: made)
   }
 
   /// The revision is kept after the effects, so a change that failed or was cut short is applied

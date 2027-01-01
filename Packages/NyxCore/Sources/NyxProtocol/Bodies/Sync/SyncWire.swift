@@ -19,6 +19,7 @@ public enum SyncKind: String, Sendable, Hashable, CaseIterable {
   case conv
   case localDelete = "local-delete"
   case settings
+  case picture
   case contact
   case deviceKeys = "device-keys"
   case lists
@@ -34,7 +35,7 @@ public enum SyncKind: String, Sendable, Hashable, CaseIterable {
   /// Which device may send an item of this kind. A receiver drops an item from any other.
   public var sender: SyncSender {
     switch self {
-    case .sent, .read, .conv, .localDelete, .settings, .contact: .any
+    case .sent, .read, .conv, .localDelete, .settings, .picture, .contact: .any
     case .recv, .lists, .snapshot, .answer, .tokens, .ring, .unlink, .accountDelete: .main
     case .deviceKeys, .ask, .left: .linked
     }
@@ -97,6 +98,9 @@ public enum SyncItem: Sendable, Equatable {
   case conv(SyncConversationState)
   case localDelete(conv: String, ids: [String])
   case settings(SyncSettingsState)
+  /// The account's own profile picture (`conv` nil), or the one the person chose for the contact of
+  /// `conv`. No `jpeg` removes it.
+  case picture(conv: String?, rev: Int64, jpeg: Data?)
   case linking(SyncKind, JSONObject)
 
   public var kind: SyncKind {
@@ -107,6 +111,7 @@ public enum SyncItem: Sendable, Equatable {
     case .conv: .conv
     case .localDelete: .localDelete
     case .settings: .settings
+    case .picture: .picture
     case .linking(let kind, _): kind
     }
   }
@@ -118,6 +123,7 @@ public enum SyncItem: Sendable, Equatable {
       .localDelete(let conv, _):
       conv
     case .conv(let state): state.conv
+    case .picture(let conv, _, _): conv
     case .settings, .linking: nil
     }
   }
@@ -161,6 +167,10 @@ public enum SyncItem: Sendable, Equatable {
         if let nameRev = state.nameRev { json.put("name_rev", nameRev) }
       }
       if let level = state.level { json.put("level", level) }
+    case .picture(let conv, let rev, let jpeg):
+      if let conv { json.put(Self.fieldConv, conv) }
+      json.put("rev", rev)
+      if let jpeg { json.put("jpeg", jpeg.base64EncodedString()) }
     case .linking(_, let body):
       for entry in body.entries { try? json.put(entry.name, entry.value) }
     }
@@ -209,6 +219,8 @@ public enum SyncItem: Sendable, Equatable {
           rev: json.optLong("rev"),
           name: json.optNonEmptyString("name").map { String($0.prefix(SyncBody.maxText)) },
           level: json.optNonEmptyString("level"), nameRev: revision(json.opt("name_rev"))))
+    case .picture:
+      return decodePicture(json)
     case .contact, .deviceKeys, .lists, .snapshot, .ask, .answer, .tokens, .ring, .unlink,
       .accountDelete, .left:
       var body = JSONObject()
@@ -230,6 +242,27 @@ extension SyncItem {
       default: nil
       }
     return rev.flatMap { $0 >= 0 ? $0 : nil }
+  }
+
+  /// Nil for one whose `conv` names no chat, which must not read as the account's own picture, and
+  /// for a picture that is too large or no JPEG.
+  private static func decodePicture(_ json: JSONObject) -> SyncItem? {
+    let conv = json.has(fieldConv) ? json.optNonEmptyString(fieldConv) : nil
+    guard !json.has(fieldConv) || conv != nil, let rev = revision(json.opt("rev")) else {
+      return nil
+    }
+    switch json.opt("jpeg") {
+    case nil, .null?:
+      return .picture(conv: conv, rev: rev, jpeg: nil)
+    case .string(let encoded)?:
+      // Measured before it is decoded, so a huge string costs no allocation
+      guard encoded.utf16.count <= ProfileCodec.maxAvatarBase64Length,
+        let bytes = JavaBase64.decode(encoded), ProfileCodec.isAvatar(bytes)
+      else { return nil }
+      return .picture(conv: conv, rev: rev, jpeg: Data(bytes))
+    default:
+      return nil
+    }
   }
 
   /// A `read` naming the newest of `wireIds`, the newest last, that it has room for: a peer chooses

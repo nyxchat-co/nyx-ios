@@ -17,6 +17,10 @@ public protocol SyncRecording: Sendable {
   /// they stand now.
   func conversationChanged(_ conversationId: String) async
 
+  /// Our profile picture (`conversationId` nil), or the one we chose for the contact of that chat,
+  /// changed or went.
+  func pictureChanged(conversationId: String?) async
+
   /// The messages with these wire ids were deleted on this device only.
   func localDelete(conversationId: String, wireIds: [String]) async
 

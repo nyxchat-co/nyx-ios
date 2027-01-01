@@ -34,7 +34,8 @@ struct SyncWireTests {
   @Test("every item of the fixture decodes to its kind, and encodes back to the same object")
   func roundTrip() throws {
     let objects = try fixtureItems()
-    #expect(objects.count == SyncKind.allCases.count)
+    // `picture` is the app's own kind, which navia's fixture does not hold
+    #expect(objects.count == SyncKind.allCases.count - 1)
     for object in objects {
       let item = try #require(SyncItem.decode(object), "\(object.optString("t"))")
       #expect(item.kind.rawValue == object.optString("t"))
@@ -60,7 +61,8 @@ struct SyncWireTests {
     "who may send each kind",
     arguments: [
       (SyncKind.sent, SyncSender.any), (.recv, .main), (.read, .any), (.conv, .any),
-      (.localDelete, .any), (.settings, .any), (.contact, .any), (.deviceKeys, .linked),
+      (.localDelete, .any), (.settings, .any), (.picture, .any), (.contact, .any),
+      (.deviceKeys, .linked),
       (.lists, .main), (.snapshot, .main), (.ask, .linked), (.answer, .main), (.tokens, .main),
       (.ring, .main), (.unlink, .main), (.accountDelete, .main),
       (.left, .linked),
@@ -86,6 +88,29 @@ struct SyncWireTests {
     #expect(
       SyncItem.settings(SyncSettingsState(rev: 1, level: "medium", nameRev: 5)).encoded()
         .serialized() == #"{"t":"settings","rev":1,"level":"medium"}"#)
+  }
+
+  @Test(
+    "a picture that is too large or no JPEG, and one of a chat that is not named, refuse their item",
+    arguments: [
+      (#""jpeg":"/9j/2Q==""#, true), ("", true), (#""jpeg":null"#, true),
+      (#""jpeg":"not base64""#, false), (#""jpeg":"AAAA""#, false), (#""jpeg":5"#, false),
+      (#""conv":"","jpeg":"/9j/2Q==""#, false), (#""conv":null"#, false),
+    ])
+  func picture(members: String, read: Bool) throws {
+    let comma = members.isEmpty ? "" : ","
+    let object = try JSONObject(parsing: #"{"t":"picture","rev":1\#(comma)\#(members)}"#)
+    #expect((SyncItem.decode(object) != nil) == read)
+  }
+
+  @Test("the largest picture that may travel is read, and one byte more is not")
+  func largestPicture() throws {
+    func item(_ bytes: Int) -> SyncItem {
+      let jpeg = Data([0xFF, 0xD8, 0xFF] + [UInt8](repeating: 1, count: bytes - 3))
+      return .picture(conv: "c", rev: 1, jpeg: jpeg)
+    }
+    #expect(SyncItem.decode(item(32_768).encoded()) == item(32_768))
+    #expect(SyncItem.decode(item(32_769).encoded()) == nil)
   }
 
   @Test("an unknown kind and an item that lacks a member are skipped, the others are read")

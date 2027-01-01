@@ -264,7 +264,7 @@ extension MessageRepositoryImpl {
   {
     if KotlinText.equals(conversationId, keptId) { return false }
 
-    let removedDid: String? = try await transaction {
+    let folded: (did: String, pictured: Bool)? = try await transaction {
       guard let entity = try await conversationStore.getConversationById(conversationId),
         let kept = try await conversationStore.getConversationById(keptId),
         [entity, kept].allSatisfy({
@@ -281,16 +281,21 @@ extension MessageRepositoryImpl {
       }
       // What we named and drew them with goes to the row that stays, where that has neither
       try await contactStore.takeNickname(from: conversationId, contactId: keptId)
-      try await conversationStore.takeContactPicture(from: conversationId, conversationId: keptId)
+      let pictured = try await conversationStore.takeContactPicture(
+        from: conversationId, conversationId: keptId)
       try await contactStore.deleteContactById(conversationId)
       try await conversationStore.deleteConversationById(conversationId)
       await syncRecorder.withLock { $0 }?.chatEnded(
         conversationId: conversationId, moved: moved > 0)
-      return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?
-        .userId ?? ""
+      let ours = ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)
+      return (ours?.userId ?? "", pictured)
     }
-    guard let removedDid else { return false }
-    await syncRecorder.withLock { $0 }?.sendSoon()
+    guard let (removedDid, pictured) = folded else { return false }
+    // The name and the picture moved here; our other devices may hold them on the chat that is gone
+    let recorder = syncRecorder.withLock { $0 }
+    await recorder?.conversationChanged(keptId)
+    if pictured { await recorder?.pictureChanged(conversationId: keptId) }
+    await recorder?.sendSoon()
     try await endDid(removedDid, peerDids: [])
     return true
   }

@@ -313,7 +313,7 @@ enum SyncOutboxPurge {
     try db.execute(
       sql: """
         DELETE FROM sync_outbox WHERE conversation_id = :conversation AND kind <> 'sent' \
-        AND json_extract(body, '$.relayed') IS NOT NULL
+        AND (json_extract(body, '$.relayed') IS NOT NULL OR kind = 'picture')
         """,
       arguments: ["conversation": conv])
   }
@@ -324,7 +324,7 @@ enum SyncOutboxPurge {
     try remove(copies("queued_at < :time", ["time": time], relayedDeletes: true, db), db)
     try db.execute(
       sql: """
-        DELETE FROM sync_outbox WHERE kind IN ('conv', 'read', 'local-delete') \
+        DELETE FROM sync_outbox WHERE kind IN ('conv', 'read', 'local-delete', 'picture') \
         AND queued_at < :time AND conversation_id <> :noteToSelf \
         AND conversation_id NOT IN (SELECT id FROM conversations)
         """,
