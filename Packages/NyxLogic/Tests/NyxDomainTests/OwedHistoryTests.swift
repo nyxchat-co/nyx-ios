@@ -193,6 +193,30 @@ struct OwedHistoryTests {
     #expect(fetcher.mayDial == false)
   }
 
+  @Test(
+    "above Standard a screen that waits before the session opens is asked for, if it still waits",
+    arguments: [true, false])
+  func aScreenAheadOfTheSession(stays: Bool) async {
+    route.move(to: .maximum)
+    owed.start()
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    // The join that is about to end: no session to speak of yet
+    open.value = false
+    #expect(await waitUntil { owed.historyState == nil })
+
+    owed.setAwaited(true)
+    if !stays { owed.setAwaited(false) }
+    open.value = true
+
+    if stays {
+      #expect(await reaches(1))
+      #expect(fetcher.calls.map(\.byPerson) == [true])
+    } else {
+      #expect(await waitUntil { owed.historyState == .needsTap })
+      #expect(fetcher.calls.isEmpty)
+    }
+  }
+
   @Test("a tap older than a code when the session opens starts nothing")
   func aStaleTapIsNone() async {
     route.move(to: .maximum)

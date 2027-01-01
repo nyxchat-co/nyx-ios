@@ -42,6 +42,37 @@ public struct SyncStore: Sendable {
     }
   }
 
+  /// Queues an item that replaces the one of its `kind` and chat still queued for `deviceId`, with
+  /// `body` made from that one in the same transaction, so that none is dropped unread by it. Nil
+  /// leaves the queue as it is.
+  public func replace(
+    deviceId: String, kind: String, conversationId: String?, now: Int64,
+    body: @escaping @Sendable (_ queued: String?) -> String?
+  ) async throws {
+    try await database.write { db in
+      let chat: StatementArguments = [
+        "device": deviceId, "kind": kind, "conversation": conversationId,
+      ]
+      let queued = try String.fetchOne(
+        db,
+        sql: """
+          SELECT body FROM sync_outbox WHERE device_id = :device AND kind = :kind \
+          AND conversation_id IS :conversation ORDER BY id LIMIT 1
+          """,
+        arguments: chat)
+      guard let body = body(queued) else { return }
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE device_id = :device AND kind = :kind \
+          AND conversation_id IS :conversation
+          """,
+        arguments: chat)
+      var row = SyncOutboxRecord(
+        deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
+      try row.insert(db)
+    }
+  }
+
   /// Whether the `contact` item `body` tells of a chat this phone no longer has.
   private static func isOfGoneChat(_ body: String, _ db: Database) throws -> Bool {
     try Bool.fetchOne(

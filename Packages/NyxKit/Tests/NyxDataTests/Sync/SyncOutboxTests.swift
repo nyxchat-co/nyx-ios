@@ -5,6 +5,7 @@ import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
 import Testing
+import os
 
 @testable import NyxData
 
@@ -42,6 +43,37 @@ struct SyncOutboxTests {
       OwnDeviceRecord(
         id: id, name: id, platform: "ios", main: main, linkOurDid: "our-\(id)",
         linkPeerDid: "peer-\(id)"))
+  }
+
+  @Test("two marks at once leave one queued read, which names the messages of both")
+  func readsMarkedTogether() async throws {
+    try await seedChat()
+    try await link("d2")
+    let outbox = SyncOutbox(
+      store: store, devices: storage.deviceStore, conversations: storage.conversations,
+      contacts: ContactStore(database: storage.database), wire: wire, draw: { $0.lowerBound },
+      clock: ManualClock(wallMillis: 1_000), sleeper: TestClock())
+    let lookup =
+      "SELECT * FROM sync_outbox WHERE device_id = :device AND kind = :kind "
+      + "AND conversation_id IS :conversation ORDER BY id LIMIT 1"
+    let marks = OSAllocatedUnfairLock(initialState: [Task<Void, Never>]())
+
+    // The writer is held while both look for the queued read, where they look ahead of writing
+    try await GRDBTransactionRunner(database: storage.database)({
+      for (until, id) in [(Int64(10), "first"), (20, "second")] {
+        let mark = Task.detached {
+          await outbox.read(conversationId: Self.conversation, until: until, wireIds: [id])
+        }
+        marks.withLock { $0.append(mark) }
+      }
+      _ = await waitUntil(timeout: .milliseconds(500)) { storage.statements.count(lookup) >= 2 }
+    })
+    for mark in marks.withLock({ $0 }) { await mark.value }
+
+    let queued = try await store.pending(deviceId: "d2")
+    #expect(queued.count == 1)
+    let body = try #require(queued.first?.body)
+    #expect(body.contains("first") && body.contains("second"))
   }
 
   @Test("a single device queues nothing and sends nothing")

@@ -231,8 +231,10 @@ public final class OwedHistory: HistoryWatching {
     Task { [self] in
       var wasOpen: Bool?
       for await open in observeOpen() where open != wasOpen {
-        // A wish made in a session that ends, or while there was none, is over with it
-        if wasOpen != nil { _ = takeWish() }
+        // A wish of a session that ends is over with it, and so is one made while none was open,
+        // unless a screen still waits as one opens: at the end of a join the screen and the
+        // session hear of it in no set order
+        if wasOpen != nil && !(open && isAwaited) { _ = takeWish() }
         wasOpen = open
         await endTry()
         state.value = nil

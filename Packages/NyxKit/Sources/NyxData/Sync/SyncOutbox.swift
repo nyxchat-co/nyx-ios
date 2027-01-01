@@ -722,16 +722,25 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     // At Maximum the copies of a chat may wait for weeks, so there is a limit to them
     let capped = await self.routes.perConversation()
     for device in targets {
-      guard let merged = try await merged(item, for: device) else { continue }
-      var json = merged.encoded()
-      if let route = routes[device.id] {
-        json.put(Self.keptOurDid, route.our)
-        json.put(Self.keptPeerDid, route.peer)
+      let route = routes[device.id]
+      let body: @Sendable (String?) -> String? = { queued in
+        guard let merged = Self.merged(item, with: queued) else { return nil }
+        var json = merged.encoded()
+        if let route {
+          json.put(Self.keptOurDid, route.our)
+          json.put(Self.keptPeerDid, route.peer)
+        }
+        return json.serialized()
       }
-      guard let body = json.serialized() else { continue }
-      try await store.enqueue(
-        deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
-        body: body, now: now, replacing: replacing, capped: capped)
+      if replacing {
+        try await store.replace(
+          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+          now: now, body: body)
+      } else if let body = body(nil) {
+        try await store.enqueue(
+          deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
+          body: body, now: now, replacing: false, capped: capped)
+      }
     }
     if let sends {
       Task { [self] in await flush(sends) }
@@ -759,14 +768,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// `item` as it is queued for `device`: a `read` takes the later `until` and names the messages
   /// of both it and the one queued, a `settings` keeps the members the queued one holds and this one does not; nil when the queued
   /// item already says it.
-  private func merged(_ item: SyncItem, for device: OwnDeviceRecord) async throws -> SyncItem? {
+  private static func merged(_ item: SyncItem, with queued: String?) -> SyncItem? {
     switch item {
     case .read(let conv, let until, let ids):
-      guard
-        let queued = try await store.queued(
-          deviceId: device.id, kind: "read", conversationId: conv),
-        let existing = decode(queued), case .read(_, let before, let beforeIds) = existing
-      else { return item }
+      guard case .read(_, let before, let beforeIds)? = decode(queued) else { return item }
       let old = beforeIds ?? []
       let new = ids ?? []
       let named = Set(old.map { Array($0.utf8) })
@@ -775,11 +780,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         conv: conv, until: max(before, until),
         newestOf: before <= until ? old + new : new + old)
     case .settings(let state):
-      guard
-        let queued = try await store.queued(
-          deviceId: device.id, kind: "settings", conversationId: nil),
-        let existing = decode(queued), case .settings(let before) = existing
-      else { return item }
+      guard case .settings(let before)? = decode(queued) else { return item }
       return .settings(
         SyncSettingsState(
           rev: state.rev, name: state.name ?? before.name, level: state.level ?? before.level))
@@ -788,9 +789,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  private func decode(_ row: SyncOutboxRecord) -> SyncItem? {
-    (try? JSONObject(parsing: row.body)).flatMap(SyncItem.decode)
+  private static func decode(_ body: String?) -> SyncItem? {
+    body.flatMap { try? JSONObject(parsing: $0) }.flatMap(SyncItem.decode)
   }
+
+  private func decode(_ row: SyncOutboxRecord) -> SyncItem? { Self.decode(row.body) }
 
   // MARK: - Sending
 
