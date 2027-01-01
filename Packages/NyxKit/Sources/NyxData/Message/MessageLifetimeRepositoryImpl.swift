@@ -21,8 +21,9 @@ extension NaviaManager: LifetimeNavia {}
 /// ## Expiry
 /// A message's clock is `expires_at`, set by the write that starts it: our own message when the
 /// mediator takes it (`MessageStore.transitionStatus`), a received one when it is read
-/// (`MessageStore.markIncomingAsRead`). The sweep removes the due rows `batch` at a time. Each
-/// batch is one transaction that
+/// (`MessageStore.markIncomingAsRead`), one another device of ours sent when it is filed
+/// (`SyncApplier`, and `startMissingClocks()` for a row without a time). The sweep removes the due
+/// rows `batch` at a time. Each batch is one transaction that
 /// 1. collects the file names of the items,
 /// 2. leaves a tombstone for a received message, kept `MessageControlOps.tombstoneRetentionMs`, so a resend after a
 ///    ratchet reset cannot bring it back,
@@ -111,6 +112,11 @@ public final class MessageLifetimeRepositoryImpl: MessageLifetimeRepository {
     self.removePacked = removePacked
     self.inFlight = inFlight
     self.log = log
+  }
+
+  public func startMissingClocks() async throws {
+    let started = try await messageStore.startClocksOfSynced(now: clock.currentTimeMillis)
+    if started > 0 { log.debug("Started the clock of \(started) synced message(s)") }
   }
 
   public func observeNextExpiry() -> AsyncThrowingStream<Int64?, any Error> {

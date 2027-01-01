@@ -446,7 +446,8 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   /// The message another device of ours wrote, filed as ours and sent: the unread count, the
-  /// notifier and the receipt queue are not touched.
+  /// notifier and the receipt queue are not touched. Its clock runs from the send; one whose time
+  /// is over is not stored, and leaves what the sweep would.
   private func storeSent(
     _ record: ConversationRecord, ourDid: String, wireId: String, text: String, at time: Int64
   ) async throws {
@@ -478,9 +479,16 @@ public final class SyncApplier: SyncFramesRepository {
         messageStore: messages, reply: stored.replyTo, now: now)
       var row = MessageMapper.toEntity(withQuote)
       row.fromSync = true
-      try await messages.insertNewMessage(row)
-      if let thumb { try await messages.insertThumb(thumb) }
-      try await MessageControlOps.applyParked(messageStore: messages, stored: row, now: now)
+      row.expiresAt = MessageControlOps.expiryOfSent(
+        in: ConversationType(rawValue: record.type), ttlSecs: row.ttlSecs, sentAt: time, now: now)
+      if let expiresAt = row.expiresAt, expiresAt <= now {
+        try await MessageControlOps.removeRow(
+          messageStore: messages, row: row, now: now, purgingCopies: false)
+      } else {
+        try await messages.insertNewMessage(row)
+        if let thumb { try await messages.insertThumb(thumb) }
+        try await MessageControlOps.applyParked(messageStore: messages, stored: row, now: now)
+      }
       if let timer = split.timer {
         _ = try await MessageControlOps.adoptTimer(
           messageStore: messages, conversationStore: conversations, conversationId: record.id,

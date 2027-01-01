@@ -108,6 +108,24 @@ extension MessageStore {
       ["messageId": messageId])
   }
 
+  /// Starts the clock of every message of a direct or group chat that another device of ours sent
+  /// and that has a lifetime and no time: it goes that lifetime after it was sent, which is never
+  /// counted from later than `now`. One pass over the table: no index narrows these rows, and one
+  /// on `expires_at` would visit nearly all of them out of order.
+  ///
+  /// - Returns: how many clocks it started.
+  @discardableResult
+  public func startClocksOfSynced(now: Int64) async throws -> Int {
+    try await change(
+      """
+      UPDATE messages NOT INDEXED SET expires_at = MIN(timestamp, :now) + ttl_secs * 1000 \
+      WHERE from_sync = 1 AND expires_at IS NULL AND ttl_secs IS NOT NULL \
+      AND status IN ('SENT', 'DELIVERED', 'READ') \
+      AND conversation_id IN (SELECT id FROM conversations WHERE type IN ('DIRECT', 'GROUP'))
+      """,
+      ["now": now])
+  }
+
   /// Drops the copies of the messages `messageIds` that wait for another device, in one pass over
   /// that queue: what a removal of several does first, passing `purgingCopies: false` for each.
   public func purgeQueuedCopies(messageIds: [String]) async throws {

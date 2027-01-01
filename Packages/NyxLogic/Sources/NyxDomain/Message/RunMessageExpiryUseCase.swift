@@ -7,6 +7,7 @@ import NyxFoundation
 /// There is no background job and no alarm: without the PIN there is no database key, so nothing
 /// can be deleted. The work starts when the signed-in shell opens (the session open is awaited),
 /// and
+/// - starts the clocks that are missing (`MessageLifetimeRepository.startMissingClocks()`),
 /// - sweeps at once, which is what finishes a deadline that passed while the process was dead or
 ///   the app locked,
 /// - then waits for the earliest `expires_at` and sweeps when it comes, again whenever that moves
@@ -73,6 +74,7 @@ public struct RunMessageExpiryUseCase: Sendable {
   private func watchExpiry() async {
     do {
       let repository = try lifetimes()
+      await startMissingClocks(repository)
       // The repository emits again on every message change: only a move of the deadline counts
       try await collectLatest(distinctUntilChanged(repository.observeNextExpiry())) { next in
         guard let next else { return }
@@ -83,6 +85,17 @@ public struct RunMessageExpiryUseCase: Sendable {
     } catch {
       // The type only. The next unlock builds the shell, and this, again.
       log.error("Message expiry ended: \(errorTypeName(error))")
+    }
+  }
+
+  /// A failure leaves the sweep of the clocks that do run.
+  private func startMissingClocks(_ repository: any MessageLifetimeRepository) async {
+    do {
+      try await repository.startMissingClocks()
+    } catch is CancellationError {
+      return
+    } catch {
+      log.error("Starting missing clocks failed: \(errorTypeName(error))")
     }
   }
 

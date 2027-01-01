@@ -24,6 +24,7 @@ struct SyncApplierTests {
 
   private let db: TestDatabase
   private let effects = EffectLog()
+  private let clock = ManualClock(wallMillis: 10_000)
   private let applier: SyncApplier
   private let store: SyncStore
   private let outbox: SyncOutbox
@@ -31,7 +32,7 @@ struct SyncApplierTests {
   init() async throws {
     db = try TestDatabase()
     store = SyncStore(database: db.database)
-    let clock = ManualClock(wallMillis: 10_000)
+    let clock = self.clock
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
       messageStore: db.messages, conversationStore: db.conversations,
@@ -115,6 +116,45 @@ struct SyncApplierTests {
 
   private func incoming(_ id: String, at: Int64) async throws {
     try await db.store(message(id, in: Self.chat, from: Self.peer, at: at, status: .delivered))
+  }
+
+  private static func timed(_ text: String) -> String {
+    #"{"text":"\#(text)","timer":{"secs":60,"rev":1}}"#
+  }
+
+  @Test(
+    "a sent text with a timer goes that long after it was sent, never counted from later than now",
+    arguments: [(Int64(500), Int64(60_500)), (50_000, 70_000)])
+  func sentStartsItsClock(sentAt: Int64, goes: Int64) async throws {
+    try await apply([
+      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: sentAt))
+    ])
+
+    let row = try #require(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1"))
+    #expect(row.ttlSecs == 60 && row.expiresAt == goes)
+  }
+
+  @Test("a sent text whose time is over is not stored: what the sweep leaves behind is")
+  func sentAlreadyOverIsNotStored() async throws {
+    try await db.messages.upsertPendingOp(
+      MessagePendingOpRecord(
+        targetSenderDid: Self.ours, targetWireId: "w1", kind: PendingOpKind.reaction.rawValue,
+        actorDid: Self.peer, conversationId: Self.chat, payload: "{}", at: 1, receivedAt: 1))
+    clock.advance(by: .seconds(120))
+
+    try await apply([
+      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500))
+    ])
+
+    #expect(
+      try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1") == nil)
+    #expect(
+      try await db.messages.isTombstoned(senderDid: Self.ours, wireId: "w1", now: 130_000))
+    #expect(
+      try await db.messages.countPendingOps(conversationId: Self.chat, actorDid: Self.peer) == 0)
+    let chat = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(chat.disappearSecs == 60 && chat.timestamp == 500)
   }
 
   @Test("a note's sent text is filed in this device's own note, and its delete removes it")

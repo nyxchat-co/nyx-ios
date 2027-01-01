@@ -109,7 +109,8 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
 
   /// Stores the descriptor of a message another device of ours sent, as sent by `ourDid`: the row
   /// is `sent`, the unread count does not move, and the items wait to be downloaded like any
-  /// others (navia's `docs/protocol.md`, 7.7, `sent`).
+  /// others (navia's `docs/protocol.md`, 7.7, `sent`). Its clock runs from `at`; one whose time is
+  /// over is not stored, leaves what the sweep would and answers `.tombstoned`.
   public func storeSentDescriptor(
     conversation: Conversation, messageId: String, wireId: String, ourDid: String,
     body: JSONObject, bodyBytes: Int, at: Int64
@@ -167,8 +168,19 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
         _ = try await messageStore.clampUnreadCount(conversation.id)
         return .tombstoned
       }
-      try await messageStore.insertNewMessage(message)
-      try await MessageControlOps.applyParked(messageStore: messageStore, stored: message, now: now)
+      var row = message
+      if sentByUs {
+        row.expiresAt = MessageControlOps.expiryOfSent(
+          in: conversation.type, ttlSecs: row.ttlSecs, sentAt: receivedAt, now: now)
+      }
+      let expired = row.expiresAt.map { $0 <= now } ?? false
+      if expired {
+        try await MessageControlOps.removeRow(
+          messageStore: messageStore, row: row, now: now, purgingCopies: false)
+      } else {
+        try await messageStore.insertNewMessage(row)
+        try await MessageControlOps.applyParked(messageStore: messageStore, stored: row, now: now)
+      }
       // The setting its timer teaches, in the same transaction
       if let timer = descriptor.timer {
         _ = try await MessageControlOps.adoptTimer(
@@ -177,6 +189,7 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
       }
       try await conversationStore.updateTimestamp(
         conversationId: conversation.id, timestamp: receivedAt, now: now)
+      if expired { return .tombstoned }
       if !sentByUs { try await conversationStore.incrementUnreadCount(conversation.id) }
       try await attachmentStore.insertAttachments(items)
       for preview in previews { try await attachmentStore.insertPreview(preview) }
