@@ -37,6 +37,20 @@ struct StoreEntry: Sendable, Equatable {
 }
 
 enum StoreCredentials {
+  /// The credentials of the account, from `current` and, when nothing there is ours and live, from
+  /// the `latest` transaction of every product that pays.
+  static func of(current: [StoreEntry], latest: @Sendable (String) async -> StoreEntry?) async
+    -> [PayCredential]
+  {
+    var ended: [StoreEntry] = []
+    if !current.contains(where: { StoreProducts.plan(of: $0.productId) != nil && !$0.revoked }) {
+      for id in StoreProducts.entitling {
+        if let entry = await latest(id) { ended.append(entry) }
+      }
+    }
+    return of(current: current, latest: ended)
+  }
+
   /// The credentials of `current` (the entitlements StoreKit lists) that are verified, ours and not
   /// revoked, the one that ends last first. When there are none, the latest transaction of each
   /// product, marked stale: the issuer then says `not_entitled` for an expired or refunded
@@ -64,15 +78,17 @@ extension StoreCredentials {
 
 enum StoreEntitlements {
   /// What the account is shown to hold, of the plan it holds in `subscription` and of Lifetime.
-  /// A plan that still renews is the one shown, with Lifetime said beside it, so that the person
-  /// can cancel what they pay for nothing; otherwise Lifetime is.
+  /// A plan that may still renew is the one shown, and one that does is said to have Lifetime
+  /// beside it, so that the person can cancel what they pay for nothing. A family plan is shown
+  /// until it ends, as its codes are managed there. Otherwise Lifetime is shown.
   static func shown(subscription: StoreEntitlement?, holdsLifetime: Bool) -> StoreEntitlement? {
     guard holdsLifetime else { return subscription }
-    guard var renewing = subscription, renewing.autoRenews == true else {
+    // A renewal state that could not be verified is no cancellation
+    guard var held = subscription, held.autoRenews != false || held.plan == .family else {
       return StoreEntitlement(plan: .lifetime, autoRenews: nil)
     }
-    renewing.lifetimeBeside = true
-    return renewing
+    held.lifetimeBeside = held.autoRenews == true
+    return held
   }
 }
 
@@ -192,13 +208,9 @@ public actor StoreKitBilling: StoreBilling {
     for await result in Transaction.currentEntitlements {
       current.append(Self.entry(result))
     }
-    var latest: [StoreEntry] = []
-    if !current.contains(where: { StoreProducts.plan(of: $0.productId) != nil && !$0.revoked }) {
-      for id in StoreProducts.entitling {
-        if let result = await Transaction.latest(for: id) { latest.append(Self.entry(result)) }
-      }
+    return await StoreCredentials.of(current: current) { id in
+      await Transaction.latest(for: id).map(Self.entry)
     }
-    return StoreCredentials.of(current: current, latest: latest)
   }
 
   func lastBought() async -> SubscriptionPlan? {

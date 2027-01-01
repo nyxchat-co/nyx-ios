@@ -6938,8 +6938,9 @@ shows a nickname where there is one, where Android shows the name from the group
   Store code", which shows Apple's own sheet while the app is unlocked; a linked device and a Lifetime holder have no row.
   Android has no such product: its lifetime is a code of ours.
 - **On both apps.** Lifetime held beside a store plan that still renews says to cancel that one in its store
-  (`SubscriptionStatus.lifetimeBeside`). iOS shows Lifetime once the App Store's Lifetime is held and the plan no longer
-  renews; Android, and iOS with a lifetime code of ours, show the plan until it ends.
+  (`SubscriptionStatus.lifetimeBeside`). iOS shows Lifetime once the App Store's Lifetime is held and the plan is
+  cancelled, except a family plan, whose codes are managed in it until it ends; Android, and iOS with a lifetime code of
+  ours, show the plan until it ends.
 
 ## Before launch
 

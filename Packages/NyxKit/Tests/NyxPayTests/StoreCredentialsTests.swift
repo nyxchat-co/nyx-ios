@@ -95,14 +95,17 @@ struct StoreCredentialsTests {
   }
 
   @Test("a refunded Lifetime is a stale credential, for the issuer to say it ended")
-  func refundedLifetime() {
-    let credentials = StoreCredentials.of(
-      current: [], latest: [Self.entry(StoreProducts.lifetime, jws: "OLD", revoked: true)])
+  func refundedLifetime() async {
+    let refunded = Self.entry(StoreProducts.lifetime, jws: "OLD", revoked: true)
+
+    let credentials = await StoreCredentials.of(current: []) {
+      $0 == refunded.productId ? refunded : nil
+    }
 
     #expect(credentials == [PayCredential(kind: "apple", value: "OLD", stale: true)])
   }
 
-  @Test("a plan that renews is shown with Lifetime beside it; otherwise Lifetime is shown")
+  @Test("a plan that may renew and a family plan are shown beside Lifetime; others give way")
   func shownWithLifetime() {
     let renewing = StoreEntitlement(plan: .yearly, autoRenews: true)
     let cancelled = StoreEntitlement(plan: .yearly, autoRenews: false)
@@ -116,6 +119,10 @@ struct StoreCredentialsTests {
     #expect(shown(nil) == lifetime)
     #expect(shown(renewing) == beside)
     #expect(shown(cancelled) == lifetime)
+    let unknown = StoreEntitlement(plan: .yearly, autoRenews: nil)
+    #expect(shown(unknown) == unknown)
+    let family = StoreEntitlement(plan: .family, autoRenews: false)
+    #expect(shown(family) == family)
     #expect(shown(cancelled, false) == cancelled)
   }
 
