@@ -463,6 +463,18 @@ struct PresenceCheckTests {
     #expect(rig.store.state?.usedMs == 5 * Self.hour)
   }
 
+  @Test func afterARestartPastTheDeadlineOnlyTheFirstReminderIsDueAtOnce() {
+    let rig = rig(
+      Self.counting(),
+      at: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: 1_000_000 + 10 * Self.interval))
+
+    #expect(rig.check.check() == .clear)
+
+    let plan = rig.scheduler.last
+    #expect(plan?.reminders.map(\.stage) == [1, 2, 3])
+    #expect(plan?.reminders.map(\.delayMs) == [0, 18 * Self.hour, 23 * Self.hour])
+  }
+
   @Test func turningOnWritesAFreshCountAndTurningOffRemovesIt() {
     let rig = rig(nil, at: Self.later(0))
 
