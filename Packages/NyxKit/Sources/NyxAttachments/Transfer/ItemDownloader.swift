@@ -178,13 +178,17 @@ public final class ItemDownloader: Sendable {
     guard let origin = try await store.origin(item.messageId) else { return .gone }
     // A whistle thread's blob is fetched by its own lane, over the account's link and Tor, never
     // the main account's
-    let lane: DownloadLane
+    let lane: DownloadLane?
     if origin.lane == .whistle {
-      guard let whistle = try await whistleLanes.laneOf(conversationId: item.conversationId) else {
+      if let whistle = try await whistleLanes.laneOf(conversationId: item.conversationId) {
+        lane = DownloadLane(grants: whistle.grants, downloads: whistle.downloads)
+      } else if origin.waits {
+        // A chat waiting for a DID of this device: nothing is asked for it
+        lane = nil
+      } else {
         log.warning("Item's whistle thread has no blob lane; not downloaded")
         return try await stop(item)
       }
-      lane = DownloadLane(grants: whistle.grants, downloads: whistle.downloads)
     } else {
       lane = DownloadLane(grants: grants, downloads: downloads)
     }
@@ -201,6 +205,7 @@ public final class ItemDownloader: Sendable {
       let heldFile = try files.fileFor(heldName)
       if Self.isFile(heldFile) { return try await copy(named, heldFile) }
     }
+    guard let lane else { return .waitForConnection }
     return try await fetch(lane, named)
   }
 
@@ -292,6 +297,8 @@ public final class ItemDownloader: Sendable {
           held = HeldGrant(grant, issuedAt: clock())
           state.withLock { $0.heldGrants[key] = held }
         case .failed(let failure):
+          // A grant that was never asked for does not count against the item's
+          if case .notSent = failure { returnToBudget(key) }
           return try await refused(current, failure)
         }
       }
@@ -524,6 +531,13 @@ public final class ItemDownloader: Sendable {
       let taken = count < Self.grantBudget
       state.grantsAsked[key] = taken ? count + 1 : count
       return taken
+    }
+  }
+
+  /// Gives back the grant `takeFromBudget(_:)` counted.
+  private func returnToBudget(_ key: CodeUnitKey) {
+    state.withLock { state in
+      state.grantsAsked[key] = state.grantsAsked[key].map { $0 - 1 }
     }
   }
 

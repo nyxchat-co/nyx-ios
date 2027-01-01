@@ -46,13 +46,37 @@ struct MailboxMarkSocketTests {
   private var repository: MailboxRepositoryImpl {
     MailboxRepositoryImpl(
       store: mailboxes, conversationStore: db.conversations, groupMemberStore: db.groupMembers,
-      messages: { fatalError("not used") })
+      devices: db.devices, messages: { fatalError("not used") })
   }
 
   @Test("a mailbox's own DID and its peer's are on that mailbox")
   func mailboxAndPeer() async throws {
     #expect(try await repository.socket(ofMarkOn: Self.mailbox) == .mailbox(Self.mailbox))
     #expect(try await repository.socket(ofMarkOn: Self.mailboxPeer) == .mailbox(Self.mailbox))
+  }
+
+  @Test(
+    "a linked device gives the peer that may ring as it stands, and no change of it until asked again"
+  )
+  func linkedDeviceHoldsBackABlock() async throws {
+    var onMain = repository.callPeers(mailboxDid: Self.mailbox).makeAsyncIterator()
+    #expect(await onMain.next() == .some(Self.mailboxPeer))
+    try await db.conversations.setBlocked(conversationId: Self.mailboxChat, blocked: true)
+    #expect(await onMain.next() == .some(nil))
+    try await db.conversations.setBlocked(conversationId: Self.mailboxChat, blocked: false)
+
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:2.l1",
+        linkPeerDid: "did:peer:2.l2"))
+    var linked = repository.callPeers(mailboxDid: Self.mailbox).makeAsyncIterator()
+    #expect(await linked.next() == .some(Self.mailboxPeer))
+    try await db.conversations.setBlocked(conversationId: Self.mailboxChat, blocked: true)
+    #expect(await linked.next() == .none)
+
+    // The next link-up asks again
+    var again = repository.callPeers(mailboxDid: Self.mailbox).makeAsyncIterator()
+    #expect(await again.next() == .some(nil))
   }
 
   @Test("the DIDs of a chat on the main account are on the main socket")

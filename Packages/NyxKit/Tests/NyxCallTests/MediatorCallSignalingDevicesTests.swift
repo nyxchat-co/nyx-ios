@@ -32,10 +32,8 @@ private final class RelayLog: WhistleControl {
 }
 
 private struct FixedDevices: CallDevices {
-  let ours: String
   let peers: [String]
 
-  func ourDid(_ root: String) async -> String { ours }
   func peerDids(_ root: String) async -> [String] { peers }
 }
 
@@ -52,7 +50,8 @@ struct MediatorCallSignalingDevicesTests {
   private let packer = FakeFramePacker()
 
   private let peer = CallPeer(
-    conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana")
+    conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana",
+    deviceDid: Self.us)
 
   private func signaling() -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
@@ -70,7 +69,7 @@ struct MediatorCallSignalingDevicesTests {
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
       firstWriteHeld: { _ in false },
       isMailbox: { _ in true }, mailboxControl: log,
-      devices: FixedDevices(ours: Self.us, peers: [Self.root, Self.phone, Self.laptop]))
+      devices: FixedDevices(peers: [Self.root, Self.phone, Self.laptop]))
   }
 
   private static func signal(_ payload: CallSignal.Payload, seq: Int64 = 1) -> CallSignal {

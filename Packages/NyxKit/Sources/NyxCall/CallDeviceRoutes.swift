@@ -6,10 +6,6 @@ import os
 /// The devices behind the two ends of a call (navia's `docs/protocol.md`, 10.4, "Several
 /// devices"). A call is a conversation's, so its peer is a root; the wire is between devices.
 public protocol CallDevices: Sendable {
-  /// The DID this device speaks as for our root `root`: its own device DID on a linked device,
-  /// `root` on the main one.
-  func ourDid(_ root: String) async -> String
-
   /// The DIDs that ring for the peer root `root`: `root` itself and its linked devices.
   func peerDids(_ root: String) async -> [String]
 }

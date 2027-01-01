@@ -44,7 +44,7 @@ struct MailboxGroupsTests {
     let messages = messages
     let repository = MailboxRepositoryImpl(
       store: MailboxStore(database: storage.database), conversationStore: storage.conversations,
-      groupMemberStore: storage.groupMembers, messages: { messages })
+      groupMemberStore: storage.groupMembers, devices: storage.devices, messages: { messages })
 
     try await repository.onLinkUp(mailboxDid: Self.ourDid)
 

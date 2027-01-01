@@ -36,7 +36,8 @@ struct MailboxMoveLaneTests {
   private var transfers: TransferStore {
     TransferStore(
       attachmentStore: AttachmentStore(database: db.database), messageStore: db.messages,
-      mailboxStore: mailboxes, transaction: GRDBTransactionRunner(database: db.database))
+      mailboxStore: mailboxes, deviceStore: nil,
+      transaction: GRDBTransactionRunner(database: db.database), atMaximum: { false })
   }
 
   @Test("a queued message changes lane when its chat moves, and not before the peer answered")

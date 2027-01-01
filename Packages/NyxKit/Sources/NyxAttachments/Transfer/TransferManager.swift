@@ -12,6 +12,7 @@ protocol AutoDownloadsControl: Sendable {
   func resumeAfterPin() async throws
   func stop()
   func leaveToTap(_ itemId: String)
+  func retryWaiting()
 }
 
 extension AutoDownloads: AutoDownloadsControl {}
@@ -121,6 +122,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
   /// The task that follows the triggers.
   private let following = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
+  /// The task that follows the levels.
+  private let lowering = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
   /// The task that runs the watchdog.
   private let watching = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
@@ -143,6 +147,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     session: any SessionUsableCheck,
     webSocketRepository: any WebSocketRepository,
     foregroundStarts: any AppVisibility,
+    levels: AsyncStream<Bool>,
     whistleTransfers: @escaping @Sendable () throws -> any WhistleTransferDriver,
     whistleLanes: @escaping @Sendable () throws -> any WhistleBlobLanes
   ) {
@@ -157,6 +162,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       clock: { SystemClock().currentTimeMillis },
       visible: { foregroundStarts.isVisible() },
       connected: { webSocketRepository.isConnected }, watchdogClock: ContinuousClock(),
+      levels: levels,
       whistleTransfers: whistleTransfers, whistleLanes: whistleLanes)
   }
 
@@ -182,6 +188,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     visible: @escaping @Sendable () -> Bool,
     connected: @escaping @Sendable () -> Bool,
     watchdogClock: any Clock<Duration>,
+    levels: AsyncStream<Bool> = AsyncStream { $0.finish() },
     whistleTransfers: @escaping @Sendable () throws -> any WhistleTransferDriver = {
       NoWhistleTransfers()
     },
@@ -218,6 +225,20 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       }
     }
     following.withLock { $0 = follow }
+    let lowered = Task { [weak self] in
+      var wasMaximum = false
+      for await atMaximum in levels {
+        defer { wasMaximum = atMaximum }
+        guard wasMaximum, !atMaximum, let self else { continue }
+        // What waited for a DID of this device is the main account's again, with nothing else to
+        // say so
+        arm()
+        // What the automatic downloads left waiting, a chat with no DID here, is looked at again
+        (try? autoDownloads())?.retryWaiting()
+        if await !onTrigger() { return }
+      }
+    }
+    lowering.withLock { $0 = lowered }
     let watch = Task { [weak self, watchdog] in
       guard !Task.isCancelled else { return }
       await watchdog.run(
@@ -230,6 +251,7 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
 
   deinit {
     following.withLock { $0 }?.cancel()
+    lowering.withLock { $0 }?.cancel()
     watching.withLock { $0 }?.cancel()
   }
 
@@ -300,7 +322,8 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       _ = try await store().markExpired(messageId)
       return .expired
     }
-    let uploaded = items.allSatisfy { Self.stepOf($0) == .uploaded }
+    var uploaded = items.allSatisfy { Self.stepOf($0) == .uploaded }
+    if uploaded { uploaded = try await !store().holdsAccountBlobs(messageId) }
     return uploaded ? .send : .transfer
   }
 
@@ -322,7 +345,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     }
 
     failures.clear(messageId)
-    let items = try await store().resumeItems(messageId)
+    let resumed = try await store().resumeItems(messageId)
+    let again = try await store().encryptAccountBlobsAgain(messageId)
+    let items = again ? try await store().items(messageId) : resumed
     if !items.isEmpty && items.allSatisfy({ $0.isIn(.uploaded) }) { return .dispatch }
     if !visible() {
       log.info("Resend's transfer waits for the foreground")
@@ -736,7 +761,11 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     guard try await store.laneOf(messageId) == .whistle,
       let message = try await store.message(messageId)
     else { return }
-    try whistleTransfers().kick(conversationId: message.conversationId, for: work)
+    // A chat that waits for a DID of this device has no account to bring up: what the person did
+    // in it goes in its turn once it has one, not at once with that of the other chats that waited
+    let waits = try await store.waitsForOwnDid(conversation: message.conversationId)
+    try whistleTransfers().kick(
+      conversationId: message.conversationId, for: waits ? .queued : work)
   }
 
   /// Hands the platform what the queue holds: the preparation when an item waits for it, and the

@@ -72,8 +72,8 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
 
   public init(
     attachmentStore: AttachmentStore, messageStore: MessageStore, mailboxStore: MailboxStore? = nil,
-    deviceStore: DeviceStore? = nil, transaction: any DatabaseTransactionRunner,
-    clock: any NyxClock = SystemClock(), atMaximum: @escaping @Sendable () async -> Bool = { false }
+    deviceStore: DeviceStore?, transaction: any DatabaseTransactionRunner,
+    clock: any NyxClock = SystemClock(), atMaximum: @escaping @Sendable () async -> Bool
   ) {
     self.atMaximum = atMaximum
     self.attachmentStore = attachmentStore
@@ -172,10 +172,20 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
   /// The lane `messageId` is in: its conversation's.
   public func laneOf(_ messageId: String) async throws -> TransferLane {
     var mailbox = false
-    if let mailboxStore, let message = try await messageStore.getMessageById(messageId) {
-      mailbox = try await mailboxStore.runsOnMailbox(conversation: message.conversationId)
+    if let message = try await messageStore.getMessageById(messageId) {
+      mailbox = try await mailboxStore?.runsOnMailbox(conversation: message.conversationId) ?? false
+      if !mailbox { mailbox = try await waitsForOwnDid(conversation: message.conversationId) }
     }
     return TransferLane.of(try await conversationTypeOf(messageId), mailbox: mailbox)
+  }
+
+  /// Whether `conversationId` is a chat of this linked device that has no DID of its own there yet,
+  /// at Maximum. The account moves no file of such a chat, since each one would tie the account to
+  /// a chat on a mailbox: it is kept with the mailbox chats, where it asks for nothing and waits
+  /// for its own DID. Below Maximum, and on the main device, no chat waits.
+  public func waitsForOwnDid(conversation conversationId: String) async throws -> Bool {
+    guard await atMaximum(), let deviceStore else { return false }
+    return try await deviceStore.chatWithoutDevice(conversation: conversationId) != nil
   }
 
   /// The blobs of `messageId` the account its chat runs on may ask the mediator to delete
@@ -215,6 +225,52 @@ public final class TransferStore: BlobDeleteQueue, Sendable {
 
   public func item(_ itemId: String) async throws -> AttachmentRecord? {
     try await attachmentStore.getAttachment(itemId)
+  }
+
+  /// Whether `messageId`, one of ours, holds an object the account was granted, in a chat this
+  /// linked device has on a mailbox: queued before that chat's blobs went by the mailbox. The
+  /// mailbox names neither its target nor its blob.
+  public func holdsAccountBlobs(_ messageId: String) async throws -> Bool {
+    try await !accountBlobs(messageId).isEmpty
+  }
+
+  /// Takes each such item back to `PREPARING` from this device's own copy, to be encrypted under a
+  /// fresh key and uploaded by the mailbox, and leaves the old object to expire.
+  ///
+  /// - Returns: true when one moved.
+  public func encryptAccountBlobsAgain(_ messageId: String) async throws -> Bool {
+    let theirs = try await accountBlobs(messageId)
+    if theirs.isEmpty { return false }
+    return try await transaction {
+      var moved = false
+      for item in theirs {
+        var again = item
+        again.transferState = TransferState.preparing.rawValue
+        again.sourceUri = item.localFile
+        again.localFile = nil
+        again.digest = nil
+        again.blobId = nil
+        again.uploadUrl = nil
+        again.uploadedAt = nil
+        again.transferredBytes = 0
+        if try await self.write(again, from: item.transferState, preview: nil) { moved = true }
+      }
+      return moved
+    }
+  }
+
+  /// The items `holdsAccountBlobs(_:)` is about; none on the main device.
+  private func accountBlobs(_ messageId: String) async throws -> [AttachmentRecord] {
+    guard let mailboxStore, let deviceStore,
+      try await deviceStore.ownDevices().contains(where: \.main)
+    else { return [] }
+    let granted = try await attachmentStore.getAttachmentsForMessage(messageId).filter {
+      $0.blobId != nil && !UploadSession.byMailbox($0.uploadUrl)
+    }
+    guard let conversationId = granted.first?.conversationId,
+      try await mailboxStore.runsOnMailbox(conversation: conversationId)
+    else { return [] }
+    return granted
   }
 
   /// Writes `item` as it now is, by compare-and-set: only while its row is still in the state

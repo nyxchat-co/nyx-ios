@@ -127,6 +127,12 @@ public final class AutoDownloads: Sendable {
     try await engine.resumeAfterPin()
   }
 
+  /// The level was lowered: what waited for a DID of this device is looked at again, with what
+  /// was left until a new connection. Nothing starts while the app is locked.
+  public func retryWaiting() {
+    engine.retryWaiting()
+  }
+
   /// The app lock: every download in flight is cancelled, and nothing starts until
   /// `resumeAfterPin()`.
   public func stop() {
@@ -261,6 +267,11 @@ extension AutoDownloads {
         state.stalled.removeAll()
       }
       enabled.value = true
+      wake()
+    }
+
+    func retryWaiting() {
+      state.withLock { $0.stalled.removeAll() }
       wake()
     }
 
@@ -489,7 +500,8 @@ extension AutoDownloads {
       for messageId in state.withLock({ $0.pending.ids }) {
         try Task.checkCancellation()
         let origin = try await store.origin(messageId)
-        var open = false
+        // A chat that waits for a DID of this device is looked at again: a lowered level ends that
+        var open = origin?.waits == true
         // A whistle thread's items wait for a tap, whatever their state
         if let origin, origin.lane != .whistle {
           for item in try await store.items(messageId) {

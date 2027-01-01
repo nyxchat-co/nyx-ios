@@ -59,7 +59,8 @@ struct GroupRepositoryImplResendTests {
     let mailboxes = MailboxRepositoryImpl(
       store: MailboxStore(database: harness.testDatabase.database),
       conversationStore: harness.testDatabase.conversations,
-      groupMemberStore: harness.testDatabase.groupMembers, messages: { fatalError("not used") })
+      groupMemberStore: harness.testDatabase.groupMembers, devices: harness.testDatabase.devices,
+      messages: { fatalError("not used") })
     harness.funding.place(by: { try await mailboxes.socket(ofMarkOn: $0) })
 
     _ = try groupSuccess(
@@ -67,6 +68,20 @@ struct GroupRepositoryImplResendTests {
         groupId: Self.g1, contactPairwiseDid: Self.davidPairwiseDid, contactName: "David"))
 
     #expect(harness.funding.asked == [[PayMark(did: deviceDid, kind: .in)]])
+  }
+
+  @Test("an invite from a linked device with no DID of its own in the group marks nothing")
+  func linkedDeviceMarksNoRoot() async throws {
+    try await harness.testDatabase.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:2.l1",
+        linkPeerDid: "did:peer:2.l2"))
+
+    _ = try groupSuccess(
+      await harness.repository.sendGroupInvite(
+        groupId: Self.g1, contactPairwiseDid: Self.davidPairwiseDid, contactName: "David"))
+
+    #expect(harness.funding.asked.isEmpty)
   }
 
   @Test("should neither resend to a contact who is a member by now nor pack a bundle for them")

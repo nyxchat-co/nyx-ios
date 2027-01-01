@@ -52,6 +52,8 @@ struct GroupCallManagerTests {
   private let holdsContext = OSAllocatedUnfairLock(initialState: false)
   private let contextRelease = AsyncStream.makeStream(of: Void.self)
   private let lists = OSAllocatedUnfairLock(initialState: StubSeats.Lists())
+  /// Our DID in the group, which a move of the chat changes.
+  private let groupDid = OSAllocatedUnfairLock(initialState: "did:me")
   private let identities = Feed<[String: Data]>()
   /// What the manager did with the pairs a call holds, in order.
   private let pairs = OSAllocatedUnfairLock(initialState: [String]())
@@ -100,14 +102,15 @@ struct GroupCallManagerTests {
       store: StubStore(
         log: log, rows: rows, joinable: joinable, before: before, ourSecret: ourSecret),
       outbox: StubOutbox(log: log, release: blockFlush ? flushRelease.stream : nil),
-      context: { [contextRelease = contextRelease.stream, holdsContext, log] _ in
+      context: { [contextRelease = contextRelease.stream, holdsContext, log, groupDid] _ in
         if holdsContext.withLock({ $0 }) {
           log.withLock { $0.append("context") }
           for await _ in contextRelease { break }
         }
+        let ours = groupDid.withLock { $0 }
         return GroupCallContext(
-          ourDid: Self.mailbox,
-          members: [Self.mailbox: GroupCallMemberInfo(name: "Me")]
+          ourDid: ours,
+          members: [ours: GroupCallMemberInfo(name: "Me")]
             .merging(alone ? [:] : ["did:a": GroupCallMemberInfo(name: "Ana")]) { $1 })
       },
       members: { _ in members },
@@ -471,6 +474,40 @@ struct GroupCallManagerTests {
 
     await waitUntil { await !manager.isIn(callId: "c") }
     #expect(hidden.withLock { $0 } == ["c"])
+  }
+
+  @Test("a linked device stays in the call when the chat's root moves, and leaves once it is out")
+  func rootMovesUnderTheCall() async {
+    let (manager, _) = linkedManager()
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { begun(30_000) > 0 }
+
+    groupDid.withLock { $0 = "did:me-new" }
+    roster.continuation.yield(["did:me-new", "did:a"])
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    roster.continuation.yield(["did:a"])
+    await waitUntil { await !manager.isIn(callId: "c") }
+  }
+
+  @Test("two moves of the root in a row end nothing while the set of the first is read")
+  func twoMovesOfTheRoot() async {
+    let (manager, _) = linkedManager()
+    _ = await manager.join(callId: "c", warned: false)
+    await waitUntil { begun(30_000) > 0 }
+
+    // The second move is stored before the set of the first is handled
+    groupDid.withLock { $0 = "did:me-newer" }
+    roster.continuation.yield(["did:me-new", "did:a"])
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+    roster.continuation.yield(["did:me-newer", "did:a"])
+    await drain()
+    #expect(await manager.isIn(callId: "c"))
+
+    roster.continuation.yield(["did:a"])
+    await waitUntil { await !manager.isIn(callId: "c") }
   }
 
   @Test("our other device in the room keeps nobody from the lower call, and no end is told over it")

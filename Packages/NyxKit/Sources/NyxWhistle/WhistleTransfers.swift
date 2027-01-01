@@ -120,6 +120,7 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
   private let awaitUp: @Sendable (String) async -> Bool
   private let awaitUpInTurn: @Sendable (String) async -> Bool
   private let giveUp: @Sendable (String) -> Void
+  private let writesNothing: @Sendable (String) async -> Bool
   private let thread: @Sendable (String) async throws -> WhistleThread?
   private let maximum: @Sendable () -> Bool
   private let mainSending: @Sendable () async -> Bool
@@ -136,14 +137,15 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     isUp: @escaping @Sendable (String) -> Bool,
     awaitUp: @escaping @Sendable (String) async -> Bool,
     awaitUpInTurn: @escaping @Sendable (String) async -> Bool,
-    giveUp: @escaping @Sendable (String) -> Void, threads: any WhistleThreads,
+    giveUp: @escaping @Sendable (String) -> Void,
+    writesNothing: @escaping @Sendable (String) async -> Bool, threads: any WhistleThreads,
     maximum: @escaping @Sendable () -> Bool, mainSending: @escaping @Sendable () async -> Bool,
     turns: ChatTurns, tor: any WhistleTor
   ) {
     self.init(
       runner: runner, session: session, visibility: visibility,
       authentications: { control.authentications() }, isUp: isUp, awaitUp: awaitUp,
-      awaitUpInTurn: awaitUpInTurn, giveUp: giveUp,
+      awaitUpInTurn: awaitUpInTurn, giveUp: giveUp, writesNothing: writesNothing,
       thread: { try await threads.thread(conversationId: $0) }, maximum: maximum,
       mainSending: mainSending, turns: turns, tor: tor, clock: ContinuousClock())
   }
@@ -156,6 +158,7 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     awaitUp: @escaping @Sendable (String) async -> Bool,
     awaitUpInTurn: @escaping @Sendable (String) async -> Bool,
     giveUp: @escaping @Sendable (String) -> Void,
+    writesNothing: @escaping @Sendable (String) async -> Bool,
     thread: @escaping @Sendable (String) async throws -> WhistleThread?,
     maximum: @escaping @Sendable () -> Bool, mainSending: @escaping @Sendable () async -> Bool,
     turns: ChatTurns, tor: any WhistleTor, clock: any Clock<Duration>
@@ -168,6 +171,7 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     self.awaitUp = awaitUp
     self.awaitUpInTurn = awaitUpInTurn
     self.giveUp = giveUp
+    self.writesNothing = writesNothing
     self.thread = thread
     self.maximum = maximum
     self.mainSending = mainSending
@@ -397,6 +401,9 @@ public final class WhistleTransfers: WhistleTransferDriver, Sendable {
     var held: String?
     if let thread = try? await thread(conversationId), isHeld(thread) { held = thread.whistleDid }
     if let held {
+      // Nothing is asked of a mailbox that writes nothing yet: no link is dialled for it, and no
+      // turn rests on it. Its link-up that may write first takes the chat up again
+      if await writesNothing(held) { return .idle }
       guard await awaitUpInTurn(held) else {
         // A link left dialling through an outage would come up with every other one as Tor returns
         if tor.status != .ready { giveUp(held) }

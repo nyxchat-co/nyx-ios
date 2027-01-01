@@ -2,10 +2,14 @@ import Foundation
 import NyxCallCore
 import NyxCallProtocol
 import NyxDomain
+import NyxFoundation
+import NyxProtocol
+import NyxTestSupport
 import Testing
 import os
 
 @testable import NyxCall
+@testable import NyxNetwork
 
 private let peer = CallPeer(
   conversationID: "c1", ourDid: "did:peer:2.ours", peerDid: "did:peer:2.theirs", displayName: "Ana")
@@ -350,11 +354,12 @@ private func makeController(
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
   isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
-  answers: AsyncStream<CallRelayResult>? = nil
+  answers: AsyncStream<CallRelayResult>? = nil, signaling: (any CallSignaling)? = nil
 ) -> CallController {
   CallController(
-    signaling: FakeSignaling(
-      recorder: recorder, grantGate: grantGate, iceWaits: iceWaits, answers: answers),
+    signaling: signaling
+      ?? FakeSignaling(
+        recorder: recorder, grantGate: grantGate, iceWaits: iceWaits, answers: answers),
     engines: FakeEngines(recorder: recorder),
     system: system ?? FakeSystem(recorder: recorder, reportFailure: reportFailure),
     store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
@@ -365,6 +370,64 @@ private func makeController(
     isMailbox: { mailboxes.contains($0) },
     holdLink: { did, held in holds?.record(held ? "hold:\(did)" : "release:\(did)") },
     leavesTor: { usesTor?() ?? leavesTor }, isLocked: isLocked)
+}
+
+/// This device's own DID in the chat of `peer`, on a linked device.
+private let ownDevice = "did:peer:2.device"
+
+/// `peer` as a linked device resolves it: our root, and the DID it speaks as.
+private let linkedPeer = CallPeer(
+  conversationID: peer.conversationID, ourDid: peer.ourDid, peerDid: peer.peerDid,
+  displayName: peer.displayName, deviceDid: ownDevice)
+
+private struct LinkedDevices: CallDevices {
+  func peerDids(_ root: String) async -> [String] { [root] }
+}
+
+/// What is written on the mailbox links, and from which DID; a TURN request is answered.
+private final class MailboxWire: WhistleControl {
+  private let lines = OSAllocatedUnfairLock(initialState: [(did: String, type: String)]())
+  var dids: Set<String> { Set(lines.withLock { $0.map(\.did) }) }
+  var types: [String] { lines.withLock { $0.map(\.type) } }
+
+  func request(
+    whistleDid: String, type: String, requires: Set<MediatorFeature>, members: JSONObject,
+    id: String?, timeout: Duration
+  ) async throws -> ControlReply {
+    lines.withLock { $0.append((whistleDid, type)) }
+    let result: ControlResult =
+      type == CallRelay.typeIceServersRequest
+      ? .replied(
+        type: CallRelay.typeIceServers,
+        body: #"{"ice_transport_policy":"relay","ttl_s":600,"ice_servers":"#
+          + #"[{"urls":["turn:t.example:3478"],"username":"u","credential":"p"}]}"#)
+      : .acked
+    return ControlReply(result: result, connectionId: 1)
+  }
+
+  func authentications() -> AsyncStream<String> { AsyncStream { $0.finish() } }
+}
+
+/// The signaling of a linked device whose mailbox links are `mailbox`. The main socket is up and
+/// offers calls, so that whatever would go on it is seen in `main`.
+private func linkedSignaling(
+  mailbox: MailboxWire, main: FakeConnectionWriter
+) -> MediatorCallSignaling {
+  let correlator = ControlCorrelator()
+  correlator.onAuthenticated(
+    connectionID: 1,
+    session: MediatorSession(nonce: "nxOV5L-Q5IU1RQVVwZqaVg", features: [.call, .iceServers]))
+  let dids = FakeMediatorDidRepository()
+  dids.did = "did:peer:2.socket"
+  let packer = FakeFramePacker()
+  packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
+  let client = MediatorControlClient(
+    correlator: correlator, writer: { main }, packer: packer, mediatorDidRepository: dids,
+    lockDeadlineCheck: FakeLockDeadlineCheck(), mediatorDID: "did:peer:2.mediator")
+  return MediatorCallSignaling(
+    client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
+    firstWriteHeld: { _ in false }, isMailbox: { $0 == ownDevice }, mailboxControl: mailbox,
+    devices: LinkedDevices())
 }
 
 /// The holds and releases of a mailbox link the controller asked for, in order.
@@ -1388,6 +1451,38 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await eventually { await !recorder.releasedFrom.isEmpty })
     #expect(await recorder.releasedFrom.allSatisfy { $0 == peer.ourDid })
+  }
+
+  @Test(
+    "a linked device answers the call of a chat on its own mailbox: warned first, and everything goes from its own DID on that link"
+  )
+  func linkedDeviceAnswersOnItsMailbox() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let mailbox = MailboxWire()
+    let main = FakeConnectionWriter()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [ownDevice], holds: holds,
+      signaling: linkedSignaling(mailbox: mailbox, main: main))
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: linkedPeer, signal: ringingOffer, ageMs: 100))
+    #expect(await controller.needsMailboxWarning(controller.state.callID))
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(mailbox.types.isEmpty)
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    await controller.handle(.accept(media: [.audio]))
+    #expect(
+      await eventually {
+        mailbox.types == [CallRelay.typeIceServersRequest, CallRelay.typeRelay]
+      })
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { mailbox.types.contains(CallRelay.typeIceServersRelease) })
+    #expect(await eventually { mailbox.types.filter { $0 == CallRelay.typeRelay }.count == 2 })
+    #expect(mailbox.dids == [ownDevice])
+    #expect(main.writes.isEmpty)
+    #expect(await eventually { holds.all == ["hold:\(ownDevice)", "release:\(ownDevice)"] })
   }
 
   @Test("a system answer of a mailbox call is held: no TURN, no answer, a notice on a locked phone")

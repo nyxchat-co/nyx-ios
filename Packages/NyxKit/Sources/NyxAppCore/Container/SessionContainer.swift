@@ -551,7 +551,10 @@ public final class SessionContainer: Sendable {
     single {
       DownloadStore(
         attachmentStore: attachmentStore, messageStore: messageStore,
-        conversationStore: conversationStore, mailboxStore: mailboxStore, transaction: transaction)
+        conversationStore: conversationStore, mailboxStore: mailboxStore, transaction: transaction,
+        waitsForOwnDid: { [unowned self] in
+          try await transferStore.waitsForOwnDid(conversation: $0)
+        })
     }
   }
   var itemPreparer: ItemPreparer {
@@ -741,6 +744,9 @@ public final class SessionContainer: Sendable {
         grants: { [unowned app] in app.blobControl },
         whistleLanes: { [unowned app] in app.whistleBlobLanes }, mailboxStore: mailboxStore,
         mailboxLinkUps: { [unowned app] in app.accountLinks.authentications() },
+        waitsForOwnDid: { [unowned self] in
+          try await transferStore.waitsForOwnDid(conversation: $0)
+        },
         clearer: { [unowned app] in app.incomingNotifier })
       repository.setSyncRecorder(syncOutbox)
       return repository
@@ -963,7 +969,7 @@ public final class SessionContainer: Sendable {
     single {
       MailboxRepositoryImpl(
         store: mailboxStore, conversationStore: conversationStore,
-        groupMemberStore: groupMemberStore,
+        groupMemberStore: groupMemberStore, devices: deviceDirectory,
         messages: { [unowned self] in messageRepository })
     }
   }

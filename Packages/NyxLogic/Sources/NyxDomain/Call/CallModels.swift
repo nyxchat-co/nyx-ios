@@ -2,12 +2,20 @@ import NyxCallProtocol
 import NyxL10n
 
 /// The other side of a call: the `ACTIVE` `DIRECT` conversation it runs in, with the two pairwise
-/// DIDs the signals travel between (`docs/protocols/calls.md`, "The call protocol
+/// DIDs that name it (`docs/protocols/calls.md`, "The call protocol
 /// `navia-call/1.0`").
 public struct CallPeer: Sendable, Hashable {
   public let conversationID: String
-  /// Our DID in the conversation: `from` of what we send, `to[0]` of what we receive.
+  /// Our DID in the conversation, by which the chat is known here. On a linked device it is the
+  /// account's root, whose key the device does not hold.
   public let ourDid: String
+  /// The DID this device made under `ourDid` and speaks as, on a linked device; nil where it
+  /// speaks as `ourDid` itself. Set once, where the peer is resolved, so it holds for the call.
+  public var deviceDid: String?
+  /// The DID this device speaks as in the chat: `from` of what we send, `to[0]` of what we
+  /// receive. Every signal of a call is from it, and where it is a mailbox its link alone carries
+  /// them, is held for the call and is asked for the relay credentials.
+  public var wireDid: String { deviceDid ?? ourDid }
   /// The peer's DID: `next` of a relay, `from` of what we receive.
   public let peerDid: String
   /// The name the user knows the contact by, for the screens: the nickname, else the one the
@@ -20,8 +28,9 @@ public struct CallPeer: Sendable, Hashable {
 
   public init(
     conversationID: String, ourDid: String, peerDid: String, displayName: String,
-    picture: AttachmentImageRef? = nil, isHidden: Bool = false
+    picture: AttachmentImageRef? = nil, isHidden: Bool = false, deviceDid: String? = nil
   ) {
+    self.deviceDid = deviceDid
     self.conversationID = conversationID
     self.ourDid = ourDid
     self.peerDid = peerDid
@@ -148,12 +157,13 @@ public struct CallState: Sendable, Hashable {
 
   public var isNonTerminal: Bool { phase != .idle && phase != .ended }
 
-  /// The peer of this call when it is not over and its DIDs are `peerDid` and `ourDid`. The signals
-  /// of a live call keep the DIDs it started with, which no chat names once either end has moved.
+  /// The peer of this call when it is not over and its DIDs are `peerDid` and `ourDid`, ours being
+  /// our DID in the chat or the one this device speaks as. The signals of a live call keep the
+  /// DIDs it started with, which no chat names once either end has moved.
   public func liveCall(from peerDid: String, to ourDid: String) -> CallPeer? {
-    guard isNonTerminal, let peer, peer.peerDid == peerDid, peer.ourDid == ourDid else {
-      return nil
-    }
+    guard isNonTerminal, let peer, peer.peerDid == peerDid,
+      peer.ourDid == ourDid || peer.deviceDid == ourDid
+    else { return nil }
     return peer
   }
 

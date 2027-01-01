@@ -192,7 +192,7 @@ struct TransferStoreTests {
         linkPeerDid: "peer"))
     let linked = TransferStore(
       attachmentStore: db.attachments, messageStore: db.messages, deviceStore: devices,
-      transaction: db.transaction)
+      transaction: db.transaction, atMaximum: { false })
 
     #expect(try await !linked.staysLocal("note-message"))
     #expect(try await !linked.keepLocal("note-message"))

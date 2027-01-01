@@ -324,6 +324,19 @@ final class ItemUploaderTests: Sendable {
     #expect(item.uploadUrl == UploadSession.encode(testRelayTarget))
   }
 
+  @Test("should resume a target a mailbox was granted, and know that it was one")
+  func mailboxTargetIsRead() {
+    let stored = UploadSession.encode(testRelayTarget, mailbox: true)
+
+    #expect(
+      UploadSession.decode(stored).map { UploadSession.encode($0) }
+        == UploadSession.encode(testRelayTarget))
+    #expect(UploadSession.byMailbox(stored))
+    #expect(UploadSession.byMailbox(UploadSession.complete(mailbox: true)))
+    #expect(!UploadSession.byMailbox(UploadSession.encode(testRelayTarget)))
+    #expect(!UploadSession.byMailbox(nil))
+  }
+
   @Test("should wait for the next connection while blob-1 is missing on this one")
   func waitsWhileFeatureMissing() async throws {
     // Given

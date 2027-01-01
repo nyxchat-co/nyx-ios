@@ -29,14 +29,21 @@ struct TorWhistleBlobLanesTests {
   let keys = Recorded<String>()
   let released = Recorded<String>()
   let folder = TemporaryFolder()
+  /// The DIDs that write nothing yet.
+  let held = Recorded<String>()
+  /// Any entry makes the device one that leaves its mailboxes' blobs to expire.
+  let linked = Recorded<Bool>()
 
   func lanes() throws -> TorWhistleBlobLanes {
     let sender = sender
     let keys = keys
     let released = released
+    let held = held
+    let linked = linked
     return TorWhistleBlobLanes(
       threads: threads, control: control,
       onionHosts: try OnionHosts.parse(Self.hosts.joined(separator: ",")), foreground: { true },
+      firstWriteHeld: { held.values.contains($0) }, leavesBlobs: { !linked.values.isEmpty },
       newSender: { key in
         keys.append(key)
         return sender
@@ -316,6 +323,44 @@ struct TorWhistleBlobLanesTests {
 
     #expect(grant.failure == .featureMissing(permanent: false))
     #expect(sender.requests.last?.url?.host() == Self.hosts[0])
+  }
+
+  @Test("should ask nothing for a mailbox that writes nothing yet, neither a grant nor a delete")
+  func heldMailbox() async throws {
+    threads.set(
+      "c-1",
+      WhistleThread(
+        whistleDid: Self.firstDid, organisation: Self.opener, isOpen: true, isMailbox: true))
+    held.append(Self.firstDid)
+    // What the link would answer, had anything been asked of it
+    for connection in [1, 2] { control.answer(notListed(connection)) }
+    let lanes = try lanes()
+
+    let waiting = try await upload(try await lane(lanes))
+    let grants = try #require(lanes.grantsOf(mailboxDid: Self.firstDid))
+    _ = try await grants.delete(blobId: Self.handle)
+
+    #expect(waiting.failure == .notSent(.notConnected))
+    #expect(control.asked.isEmpty)
+  }
+
+  @Test("should ask no delete from a mailbox of a linked device, by its chat or by its DID")
+  func linkedDeviceKeepsBlobs() async throws {
+    threads.set(
+      "c-1",
+      WhistleThread(
+        whistleDid: Self.firstDid, organisation: Self.opener, isOpen: true, isMailbox: true))
+    linked.append(true)
+    for connection in [1, 2] { control.answer(notListed(connection)) }
+    let lanes = try lanes()
+
+    let byChat = try await lane(lanes).grants.delete(blobId: Self.handle)
+    let byDid = try await #require(lanes.grantsOf(mailboxDid: Self.firstDid))
+      .delete(blobId: Self.handle)
+
+    #expect(byChat.failure == nil)
+    #expect(byDid.failure == nil)
+    #expect(control.asked.isEmpty)
   }
 }
 

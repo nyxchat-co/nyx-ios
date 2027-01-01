@@ -76,7 +76,7 @@ extension AppContainer {
         bringUpMailbox: { [unowned self] in
           await mailboxLinks.awaitUp($0, timeout: AppConstants.Mailbox.bringUpTimeout)
         },
-        devices: SessionCallDevices(directory: { [unowned self] in session().deviceDirectory }))
+        devices: callDevices)
     }
   }
 
@@ -90,11 +90,16 @@ extension AppContainer {
     }
   }
 
+  private var callDevices: SessionCallDevices {
+    SessionCallDevices(directory: { [unowned self] in session().deviceDirectory })
+  }
+
   var callController: CallController {
     single {
       let controller = CallController(
         signaling: callSignaling, engines: WebRtcMediaEngineFactory(), system: callKitSystem,
-        store: SessionCallStoreAdapter(store: { [unowned self] in session().callStore }),
+        store: SessionCallStoreAdapter(
+          store: { [unowned self] in session().callStore }, devices: callDevices),
         environment: AppCallEnvironment(
           unlocked: { [unowned self] in authenticationStateManager.observeIsUnlocked() },
           connect: { [unowned self] in try? await webSocketRepository.connect() },
@@ -167,7 +172,7 @@ extension AppContainer {
     single {
       CallsService(
         controller: callController, signaling: callSignaling,
-        store: { [unowned self] in session().callStore },
+        store: { [unowned self] in session().callStore }, devices: callDevices,
         torForAll: { [unowned self] in mediatorRouteRepository.torForAll() },
         chats: { [unowned self] in session().chatSetups },
         isMailbox: { [unowned self] id in
@@ -421,8 +426,18 @@ extension AppContainer {
 struct SessionCallDevices: CallDevices {
   let directory: @Sendable () -> DeviceDirectory
 
-  func ourDid(_ root: String) async -> String {
-    (try? await directory().ourDeviceDid(root)) ?? root
+  /// `peer` with the DID this device speaks as in its chat, fixed from here on whatever moves
+  /// while the call lasts. `address` is the DID a signal arrived at. Nil on a linked device with
+  /// no DID of its own in the chat, and when that cannot be read: nothing of a call then goes.
+  func speaking(_ peer: CallPeer?, at address: String? = nil) async -> CallPeer? {
+    guard var peer else { return nil }
+    var wire = address
+    if wire.map({ $0.utf8.elementsEqual(peer.ourDid.utf8) }) ?? true {
+      wire = try? await directory().speakingDid(peer.ourDid)
+    }
+    guard let wire else { return nil }
+    peer.deviceDid = wire.utf8.elementsEqual(peer.ourDid.utf8) ? nil : wire
+    return peer
   }
 
   func peerDids(_ root: String) async -> [String] {
@@ -433,6 +448,7 @@ struct SessionCallDevices: CallDevices {
 /// `CallStore` over the session's database, which exists only once the session does.
 struct SessionCallStoreAdapter: CallStore {
   let store: @Sendable () -> GRDBCallStore
+  let devices: SessionCallDevices
 
   func file(_ entry: CallLogEntry) async throws { try await store().file(entry) }
   func observeLog() -> AsyncStream<[CallLogEntry]> { store().observeLog() }
@@ -445,7 +461,7 @@ struct SessionCallStoreAdapter: CallStore {
   func seen() async throws -> [String: Bool] { try await store().seen() }
   func inProgress() async throws -> [CallLogEntry] { try await store().inProgress() }
   func callPeer(conversationID: String) async throws -> CallPeer? {
-    try await store().callPeer(conversationID: conversationID)
+    await devices.speaking(try await store().callPeer(conversationID: conversationID))
   }
   func isMuted(conversationID: String) async -> Bool {
     await store().isMuted(conversationID: conversationID)
