@@ -32,6 +32,9 @@ struct LinkedCallPeerTests {
     manager.setSetupCompletedState(true)
     container.keyGate.load(.testKeys())
     try await manager.onLoginSuccess()
+    // Navia opens after the login returns, and until it does no ring token is derived and no DID
+    // can be told from a mailbox
+    try await manager.waitUntilSessionOpen()
     _ = container.singles.value("callKitSystem") {
       CallKitSystem(
         provider: QuietProvider(configuration: CallKitSystem.configuration()),
@@ -131,6 +134,9 @@ struct LinkedCallPeerTests {
     manager.setSetupCompletedState(true)
     container.keyGate.load(.testKeys())
     try await manager.onLoginSuccess()
+    // Navia opens after the login returns, and until it does no ring token is derived and no DID
+    // can be told from a mailbox
+    try await manager.waitUntilSessionOpen()
     let session = container.session()
     try await session.deviceStore.deleteAllOwnDevices()
     try await session.deviceStore.putOwnDevice(
