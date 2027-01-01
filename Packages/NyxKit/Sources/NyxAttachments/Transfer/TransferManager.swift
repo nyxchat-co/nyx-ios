@@ -12,6 +12,7 @@ protocol AutoDownloadsControl: Sendable {
   func resumeAfterPin() async throws
   func stop()
   func leaveToTap(_ itemId: String)
+  func retryWaiting()
 }
 
 extension AutoDownloads: AutoDownloadsControl {}
@@ -232,6 +233,8 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
         // What waited for a DID of this device is the main account's again, with nothing else to
         // say so
         arm()
+        // What the automatic downloads left waiting, a chat with no DID here, is looked at again
+        (try? autoDownloads())?.retryWaiting()
         if await !onTrigger() { return }
       }
     }

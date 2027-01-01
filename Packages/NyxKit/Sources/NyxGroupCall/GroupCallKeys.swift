@@ -108,18 +108,23 @@ actor GroupCallKeys {
   /// Who may sit where from now on. A seat that is gone from it, one that moved to another member
   /// and one in `rekeyed`, whose own or whose member's identity key changed, are dropped like
   /// leavers, and the rest get a fresh key. One that is still listed, as a member's other device is
-  /// after the member's DID moved, is looked at again at once and has to prove itself anew. A new
-  /// seat may claim pids that were in the room before.
+  /// after the member's DID moved, is looked at again at once and has to prove itself anew. A pid
+  /// that no seat tags stays known, like any other, so a later roster may name it again: the move
+  /// of a member's DID can reach the roster in two steps. A new seat may claim pids that were in
+  /// the room before.
   func rosterChanged(_ next: GroupCallRoster, rekeyed: Set<String> = []) async {
     roster = next
     var again: [String] = []
     for (pid, seat) in members.sorted(by: { $0.key < $1.key }) {
       let isRekeyed = rekeyed.contains(seat.did) || rekeyed.contains(seat.member)
       guard next.seats[seat.did] != seat.member || isRekeyed else { continue }
-      if next.seats[seat.did] != nil { again.append(pid) }
+      if next.seats[seat.did] != nil { again.append(pid) } else { unmapped[pid] = true }
       await drop(pid)
     }
-    for pid in own.sorted() where ownSeat(pid) == nil { await drop(pid) }
+    for pid in own.sorted() where ownSeat(pid) == nil {
+      unmapped[pid] = true
+      await drop(pid)
+    }
     for pid in again { await peerJoined(pid) }
     for (pid, joined) in unmapped.sorted(by: { $0.key < $1.key }) {
       if ownSeat(pid) != nil {

@@ -102,6 +102,7 @@ extension TransferManagerTests {
 
     // Then - with no new connection and no return to the foreground
     #expect(await waitUntil { scheduler.scheduled.count == 1 })
+    #expect(autoDownloads.retried == 1)
     withExtendedLifetime(manager) {}
   }
 

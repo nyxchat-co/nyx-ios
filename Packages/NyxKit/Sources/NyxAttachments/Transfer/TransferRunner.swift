@@ -309,6 +309,8 @@ public final class TransferRunner: TransferPassRunning, Sendable {
   public func needsNetwork(conversationId: String) async throws -> Bool {
     if !session.checkSessionUsable() { return false }
     let store = try store()
+    // A chat that waits for a DID of this device moves nothing: a turn for it would only stall
+    if try await store.waitsForOwnDid(conversation: conversationId) { return false }
     for messageId in try await store.queue(lane: lane, conversationId: conversationId) {
       let items = try await store.items(messageId)
       if items.contains(where: { $0.isIn([.encrypted, .uploading]) }) { return true }

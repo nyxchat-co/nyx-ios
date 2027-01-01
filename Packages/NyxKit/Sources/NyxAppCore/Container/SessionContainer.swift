@@ -744,6 +744,9 @@ public final class SessionContainer: Sendable {
         grants: { [unowned app] in app.blobControl },
         whistleLanes: { [unowned app] in app.whistleBlobLanes }, mailboxStore: mailboxStore,
         mailboxLinkUps: { [unowned app] in app.accountLinks.authentications() },
+        waitsForOwnDid: { [unowned self] in
+          try await transferStore.waitsForOwnDid(conversation: $0)
+        },
         clearer: { [unowned app] in app.incomingNotifier })
       repository.setSyncRecorder(syncOutbox)
       return repository

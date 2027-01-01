@@ -835,9 +835,15 @@ public actor GroupCallManager {
 
   private func membersChanged(_ set: Set<String>, of id: UUID) async {
     guard let run = latest(id), set != run.lastMembers else { return }
-    run.lastMembers = set
-    if !set.contains(run.ourDid) {
-      let followed = await followedMove(of: run, among: set)
+    if set.contains(run.ourDid) {
+      run.lastMembers = set
+    } else {
+      let root = await context(run.call.groupId)?.ourDid
+      guard latest(id) != nil else { return }
+      // Our DID moved again since this set was read: the set that holds the new one is to come
+      if let root, root != run.ourDid, !set.contains(root) { return }
+      run.lastMembers = set
+      let followed = await followedMove(of: run, to: root, among: set)
       guard latest(id) != nil else { return }
       guard followed else {
         run.ending = .silent
@@ -854,8 +860,8 @@ public actor GroupCallManager {
   /// Whether our DID in the group changed under the call while this device still sits under the
   /// same DID of its own, as a linked device's does when the chat's root moves: the call goes on,
   /// and what it says of itself names the new one.
-  private func followedMove(of run: Run, among set: Set<String>) async -> Bool {
-    guard let root = await context(run.call.groupId)?.ourDid, set.contains(root),
+  private func followedMove(of run: Run, to root: String?, among set: Set<String>) async -> Bool {
+    guard let root, set.contains(root),
       await seats.ours(root: root) == run.seatDid, latest(run.id) != nil
     else { return false }
     run.ourDid = root

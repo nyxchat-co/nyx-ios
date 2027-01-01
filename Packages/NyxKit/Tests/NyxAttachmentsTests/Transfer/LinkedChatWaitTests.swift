@@ -100,6 +100,23 @@ final class LinkedChatWaitTests: Sendable {
         digest: Data(count: 32), uploadedAt: Self.now)
     ])
     let db = db
+    let dispatch = FakeAttachmentDispatch()
+    let runner = whistleLaneRunner(dispatch) { conversationId in
+      if movesInThePass { try? await db.linkOnMailbox(conversationId) }
+      return true
+    }
+
+    // When
+    _ = try await runner.run([.upload])
+
+    // Then
+    #expect(dispatch.dispatched == [])
+  }
+
+  private func whistleLaneRunner(
+    _ dispatch: FakeAttachmentDispatch,
+    linkReady: @escaping @Sendable (String) async -> Bool = { _ in true }
+  ) -> TransferRunner {
     let store = store
     let downloadStore = downloadStore
     let session = session
@@ -107,8 +124,7 @@ final class LinkedChatWaitTests: Sendable {
     let uploads = uploads
     let files = testFileStore(noBackupDir)
     let downloader = downloader()
-    let dispatch = FakeAttachmentDispatch()
-    let runner = TransferRunner(
+    return TransferRunner(
       session: session, store: { store },
       preparer: { throw TestFailure("nothing is to be prepared") },
       uploader: {
@@ -119,16 +135,27 @@ final class LinkedChatWaitTests: Sendable {
       dispatch: { dispatch }, webSocketRepository: { FakeWebSocketRepository(connected: true) },
       downloads: { downloadStore }, downloader: { downloader }, tapped: TappedDownloads(),
       failures: TransferFailures(), sleep: { _ in }, clock: TestClock(), lane: .whistle,
-      linkReady: { conversationId in
-        if movesInThePass { try? await db.linkOnMailbox(conversationId) }
-        return true
-      })
+      linkReady: linkReady)
+  }
 
-    // When
-    _ = try await runner.run([.upload])
+  @Test("should give a waiting chat no turn of the link, whatever it has to send")
+  func waitingChatNeedsNoNetwork() async throws {
+    // Given - an upload left from before the level was raised
+    try await db.messages.insertMessage(testMessage(Self.message, status: .sending))
+    try await db.attachments.insertAttachments([
+      testItem(Self.item, Self.message, .encrypted, paddedSize: Self.padded, localFile: "a.nyxb")
+    ])
+    let runner = whistleLaneRunner(FakeAttachmentDispatch())
 
     // Then
-    #expect(dispatch.dispatched == [])
+    #expect(try await !runner.needsNetwork(conversationId: testConversationID))
+    // With a mailbox that the main device's list does not name yet it still waits
+    try await db.linkOnMailbox(testConversationID)
+    #expect(try await !runner.needsNetwork(conversationId: testConversationID))
+
+    // And below Maximum the chat on a mailbox has its turn
+    maximum.withLock { $0 = false }
+    #expect(try await runner.needsNetwork(conversationId: testConversationID))
   }
 
   @Test("should spend nothing of a tapped download, and leave it waiting")
@@ -158,8 +185,7 @@ final class LinkedChatWaitTests: Sendable {
       conditions: FakeDownloadConditions(foreground: true, network: .unmetered),
       connections: { AsyncStream { _ in } }, sleep: { _ in }, log: NyxLog(.attachments))
     auto.enqueue(Self.message)
-    try await auto.resumeAfterPin()
-    #expect(await waitUntil { auto.isIdle })
+    #expect(await waitUntil { auto.isIdle && auto.runningCount == 0 })
     #expect(grants.downloadRequests.isEmpty)
     #expect(try await db.stored(Self.item).transferState == TransferState.remote.rawValue)
 
@@ -167,12 +193,51 @@ final class LinkedChatWaitTests: Sendable {
     maximum.withLock { $0 = false }
     grants.grantDownload(ciphertextSize: sealed.ciphertextSize)
     downloads.serve(sealed.bytes)
-    try await auto.resumeAfterPin()
+    auto.retryWaiting()
 
     // Then
     while try await db.stored(Self.item).transferState != TransferState.available.rawValue {
       try await Task.sleep(for: .milliseconds(1))
     }
     #expect(grants.downloadRequests.count == 1)
+  }
+
+  @Test("should take up again a download that the raised level left waiting")
+  func stalledDownloadIsTakenUp() async throws {
+    // Given - the level is raised once, between the choice of the item and its download
+    maximum.withLock { $0 = false }
+    try await received(.remote)
+    let maximum = maximum
+    let raise = OSAllocatedUnfairLock(initialState: true)
+    let downloadStore = downloadStore
+    let downloader = downloader()
+    let auto = AutoDownloads(
+      session: session, store: { downloadStore },
+      downloader: {
+        if raise.withLock({ first in
+          defer { first = false }
+          return first
+        }) {
+          maximum.withLock { $0 = true }
+        }
+        return downloader
+      }, policy: testAutoDownloadPolicy { Self.now }, tapped: TappedDownloads(),
+      conditions: FakeDownloadConditions(foreground: true, network: .unmetered),
+      connections: { AsyncStream { _ in } }, sleep: { _ in }, log: NyxLog(.attachments))
+    auto.enqueue(Self.message)
+    #expect(await waitUntil { auto.isIdle && auto.runningCount == 0 })
+    #expect(grants.downloadRequests.isEmpty)
+    #expect(try await db.stored(Self.item).transferState == TransferState.downloading.rawValue)
+
+    // When - the level is lowered, with no new connection
+    maximum.withLock { $0 = false }
+    grants.grantDownload(ciphertextSize: sealed.ciphertextSize)
+    downloads.serve(sealed.bytes)
+    auto.retryWaiting()
+
+    // Then
+    while try await db.stored(Self.item).transferState != TransferState.available.rawValue {
+      try await Task.sleep(for: .milliseconds(1))
+    }
   }
 }

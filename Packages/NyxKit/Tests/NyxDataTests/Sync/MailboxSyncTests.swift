@@ -529,7 +529,8 @@ struct MailboxSyncTests {
       conversationStore: db.conversations, groupMemberStore: db.groupMembers,
       outboxStore: MessageControlOutboxStore(database: db.database),
       outgoingAttachments: FakeOutgoingAttachments(), transaction: transaction, clock: clock,
-      deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+      waitsForOwnDid: { _ in false }, deleteFiles: { _ in }, clearDecrypted: {},
+      removePacked: { _ in }, deleteBlobs: { _ in },
       log: RecordingLogSink().log(.persistence))
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
