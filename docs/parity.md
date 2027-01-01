@@ -6923,7 +6923,10 @@ The rules are nyx-android's (`docs/protocols/calls.md`).
 - At Maximum a linked device takes part in a call only from a mailbox of its own (`LinkedCallRule`):
   asked where a call is placed, answered, rung for or granted TURN (`SessionCallDevices`,
   `MediatorCallSignaling`), for a group seat (`DeviceGroupCallSeats`), by the call buttons
-  (`ChatSetupDirectory.observeNoCall`) and by the advertise (`ReceiveDidAttributesReader`).
+  (`ChatSetupDirectory.observeNoCall`) and by the advertise (`ReceiveDidAttributesReader`). A call
+  or a group ring to such a DID neither rings nor is noted as missed (`AppContainer.isCallHeld`),
+  and what the main device tells of its level advertises the DIDs again
+  (`SyncEffects.mainLevelMoved`).
 - A level raised during a 1:1 call refuses every signal after it, so no end reaches the other side,
   and media already connected runs until it drops. A group call already joined goes on.
 

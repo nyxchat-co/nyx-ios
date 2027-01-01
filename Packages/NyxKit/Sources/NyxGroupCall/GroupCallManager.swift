@@ -497,11 +497,12 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
     guard let context = await context(call.groupId) else { return .failed(.unavailable) }
-    // The members are to know a linked device before it takes a seat; the join goes on either way
-    _ = await introduce(call.groupId)
     guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
       return .failed(.notReady)
     }
+    // The members are to know a linked device before it takes its seat; the join goes on either
+    // way. Not before there is one: a join that fails sends no list
+    _ = await introduce(call.groupId)
     if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     var system = replacing?.uuid ?? origin.ring?.system
     if replacing == nil, origin.ring == nil { system = await takeRing(callId) }
@@ -872,7 +873,7 @@ public actor GroupCallManager {
   /// and what it says of itself names the new one.
   private func followedMove(of run: Run, to root: String?, among set: Set<String>) async -> Bool {
     guard let root, set.contains(root),
-      await seats.ours(root: root) == run.seatDid, latest(run.id) != nil
+      await seats.standing(root: root) == run.seatDid, latest(run.id) != nil
     else { return false }
     run.ourDid = root
     await run.keys?.rootMoved(to: root)

@@ -20,13 +20,18 @@ public struct DeviceGroupCallSeats: GroupCallSeats {
     self.mayCall = mayCall
   }
 
-  /// A store that cannot be read seats nobody: a linked device must not pass for the main one. Nor
-  /// is a DID no call is taken from a seat.
+  /// A DID of a linked device that no call is taken from is no seat.
   public func ours(root: String) async -> String? {
+    guard let seat = await standing(root: root) else { return nil }
+    // Only a main device sits under the root, and it takes a call from any
+    if seat.utf8.elementsEqual(root.utf8) { return seat }
+    return await mayCall(seat) ? seat : nil
+  }
+
+  /// A store that cannot be read seats nobody: a linked device must not pass for the main one.
+  public func standing(root: String) async -> String? {
     do {
-      if let device = try await store.thisDevice(root: root) {
-        return await mayCall(device) ? device : nil
-      }
+      if let device = try await store.thisDevice(root: root) { return device }
       return try await directory.isMain() ? root : nil
     } catch {
       return nil

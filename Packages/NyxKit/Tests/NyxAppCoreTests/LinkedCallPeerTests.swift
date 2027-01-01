@@ -20,6 +20,8 @@ struct LinkedCallPeerTests {
   private static let root = "did:peer:2.EzOurRoot"
   private static let seat = "did:peer:2.EzOurSeat"
   private static let theirs = "did:peer:2.EzTheirs"
+  private static let groupRoot = "did:peer:2.EzOurGroupRoot"
+  private static let groupSeat = "did:peer:2.EzOurGroupSeat"
 
   @Test("a call's peer is resolved with our own DID, and with none nothing of a call goes")
   func peerCarriesOurDid() async throws {
@@ -90,11 +92,24 @@ struct LinkedCallPeerTests {
     #expect(await container.callsService.isBlocked(from: Self.theirs, to: Self.seat))
     try await session.conversationStore.setBlocked(conversationId: Self.chat, blocked: false)
 
+    try await session.groupMemberStore.insertMember(
+      GroupMemberRecord(
+        groupId: "g1", groupDid: Self.groupRoot, displayName: "Me", isSelf: true, addedAt: 1))
+    try await session.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.groupRoot, deviceDid: Self.groupSeat, ik: Data(repeating: 1, count: 32),
+        thisDevice: true))
+    #expect(await !container.isCallHeld(at: Self.seat))
+    #expect(await !container.isGroupSeatHeld(groupId: "g1"))
+
     // The main device is at Maximum and this device's DID is no mailbox: it takes no part
     #expect(await container.callsService.peer(from: Self.theirs, to: Self.seat) != nil)
     _ = try await session.deviceStore.noteMainLevel(
       try #require(PrivacyLevel.allCases.firstIndex(of: .maximum)), rev: 1, now: 1)
     #expect(await container.callsService.peer(from: Self.theirs, to: Self.seat) == nil)
+    // Nothing rings for it and no missed call is noted, as for a DID that may not write yet
+    #expect(await container.isCallHeld(at: Self.seat))
+    #expect(await container.isGroupSeatHeld(groupId: "g1"))
 
     // The main device moved the root and the chat does not name the new one yet
     try await session.deviceStore.moveRoot(from: Self.root, to: "did:peer:2.EzMoved")

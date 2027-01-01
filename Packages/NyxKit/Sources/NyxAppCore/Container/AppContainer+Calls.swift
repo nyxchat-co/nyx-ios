@@ -317,6 +317,14 @@ extension AppContainer {
     }
   }
 
+  /// Whether nothing of a call is written from `did`, a DID of ours: one that may not write yet
+  /// (`FirstWriteWait`), or one no call is taken from (`LinkedCallRule`). A call to it neither
+  /// rings nor is noted here.
+  func isCallHeld(at did: String) async -> Bool {
+    if await session().firstWriteWait.holds(did) { return true }
+    return !(await session().linkedCallRule.allows(did))
+  }
+
   /// Starts everything calls need at launch: PushKit, the call lane and the follow of the
   /// session. Safe to call more than once.
   public func startCalls() {
@@ -328,7 +336,7 @@ extension AppContainer {
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
-        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
+        firstWriteHeld: { [unowned self] in await isCallHeld(at: $0) },
         inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile

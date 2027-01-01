@@ -29,6 +29,9 @@ public struct SyncEffects: Sendable {
   public var retellPicture: @Sendable (_ conversationId: String?) async -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
+  /// The level this linked device knows its main device at is another one now, by which its DIDs
+  /// are advertised.
+  public var mainLevelMoved: @Sendable () async -> Void
   /// The linked device `deviceId` wrote this main device an item that only an app which keeps
   /// ring tokens writes (`RingTokenSync.giveAgain`).
   public var heardRingKeeper: @Sendable (_ deviceId: String) async -> Void
@@ -81,6 +84,7 @@ public struct SyncEffects: Sendable {
     inbound: @escaping @Sendable (String) async throws -> Void,
     applySettings: @escaping @Sendable (String?, PrivacyLevel?) async throws -> Void,
     tellLevel: @escaping @Sendable () async -> Void,
+    mainLevelMoved: @escaping @Sendable () async -> Void,
     linking: @escaping @Sendable (SyncItem, OwnDeviceRecord) async throws -> Void = { _, _ in },
     deleteChat: @escaping @Sendable (String) async throws -> Void = { _ in },
     leaveGroup: @escaping @Sendable (String, Bool, HeardAction) async throws -> Void = {
@@ -124,6 +128,7 @@ public struct SyncEffects: Sendable {
     self.inbound = inbound
     self.applySettings = applySettings
     self.tellLevel = tellLevel
+    self.mainLevelMoved = mainLevelMoved
     self.linking = linking
     self.deleteChat = deleteChat
     self.leaveGroup = leaveGroup
@@ -422,10 +427,13 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   private func followMain(_ state: SyncSettingsState) async throws {
+    let known = try await devices.mainLevel()
     guard let level = state.level.flatMap(PrivacyLevel.init(deviceName:)),
       let index = PrivacyLevel.allCases.firstIndex(of: level),
       try await devices.noteMainLevel(index, rev: state.rev, now: clock.currentTimeMillis)
     else { return }
+    // Ahead of the takeover: one that fails leaves the level noted, and finds no change next time
+    if try await devices.mainLevel() != known { await effects.mainLevelMoved() }
     // Not only when it is higher than ours: the takeover compares under its own lock, where a
     // lowering under way cannot slip past it
     try await effects.applySettings(nil, level)

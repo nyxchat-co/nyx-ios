@@ -109,6 +109,7 @@ struct HubRelayTests {
           if level != nil && untaken.withLock({ $0 }) { throw CancellationError() }
         },
         tellLevel: {},
+        mainLevelMoved: {},
         deleteChat: { _ in
           if fails.withLock({ $0 }) { throw CancellationError() }
         },

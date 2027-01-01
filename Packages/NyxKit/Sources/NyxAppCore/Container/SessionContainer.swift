@@ -381,6 +381,10 @@ public final class SessionContainer: Sendable {
             }
           },
           tellLevel: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
+          mainLevelMoved: { [unowned self] in
+            // Apart from the frame, which does not wait for a pass over every DID
+            Task { [readvertise = readvertiseReceiveDidsUseCase] in _ = try? await readvertise() }
+          },
           linking: { [unowned self] item, device in try await linkSyncItems.take(item, from: device)
           },
           deleteChat: { [unowned self] conversationId in
