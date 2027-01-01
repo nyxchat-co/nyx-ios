@@ -65,6 +65,7 @@ public actor CallController {
   /// Whether a DID of ours is a mailbox, whose calls show the person's IP address
   /// to the call server.
   private let isMailboxLookup: @Sendable (String) async throws -> Bool
+  private let rang: @Sendable (_ callID: String, _ peer: CallPeer, _ ageMs: Int64) async -> Void
   /// Whether `did` is a mailbox. A registry that cannot tell counts as a mailbox: the person is
   /// warned, and nothing is requested before they accept.
   private func isMailbox(_ did: String) async -> Bool {
@@ -134,6 +135,8 @@ public actor CallController {
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
     store: any CallStore, environment: any CallEnvironment, clock: any CallClock,
+    rang: @escaping @Sendable (_ callID: String, _ peer: CallPeer, _ ageMs: Int64) async -> Void =
+      { _, _, _ in },
     isAppActive: @escaping @Sendable () async -> Bool = { false },
     answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -142,6 +145,7 @@ public actor CallController {
     isLocked: @escaping @Sendable () -> Bool
   ) {
     isMailboxLookup = isMailbox
+    self.rang = rang
     self.leavesTor = leavesTor
     self.isLocked = isLocked
     self.holdLink = holdLink
@@ -1174,6 +1178,13 @@ public actor CallController {
       }
     case .missGroupRings:
       Task { [environment] in await environment.missGroupRings() }
+    case .rings(let peer, let callID, let ageMs):
+      // Only a ring the system took: a muted chat's call and one a Focus keeps quiet ring nowhere
+      guard systemCall?.reported == true else { break }
+      Task {
+        if await isMuted(peer) { return }
+        await rang(callID, peer, ageMs)
+      }
     case .drain:
       Task { [environment] in await environment.dialAndDrain() }
     case .redial:

@@ -28,6 +28,11 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private static let withheldKept = 16
 
   private let routes = CallRoutes()
+
+  /// The device of the peer whose offer the call `callId` arrived with, nil for one we placed.
+  public func callingDevice(_ callId: String) -> String? {
+    if case .incoming(let device)? = routes.route(callId) { device } else { nil }
+  }
   /// The calls whose offer was given up before anything of it was written, newest last: the contact
   /// never heard of them, and no `end` goes for one.
   private let withheld = OSAllocatedUnfairLock(initialState: [String]())

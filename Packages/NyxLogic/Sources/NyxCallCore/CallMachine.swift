@@ -1143,6 +1143,7 @@ public struct CallMachine: Sendable {
       fx.append(.cancelTimer(.redial))
       fx.append(
         .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
+      fx.append(rings(heldOffer, now))
     case .fetching:
       if isOthers { withdrawAnswer(&fx) }
       adopt(heldOffer)
@@ -1151,6 +1152,7 @@ public struct CallMachine: Sendable {
       fx.append(.cancelTimer(.fetching))
       fx.append(
         .startTimer(.ringDeadline, afterMs: max(0, CallConstants.answerableAgeMs - ageMs)))
+      fx.append(rings(heldOffer, now))
       answerAfterPin(&fx)
     case .unlocking:
       guard held == nil else { return waitOn(heldOffer, now, &fx) }
@@ -1164,6 +1166,7 @@ public struct CallMachine: Sendable {
       offer.answered = answerOnPin
       adopt(offer)
       fx.append(.startTimer(.ringDeadline, afterMs: offer.answerableMs(now)))
+      fx.append(rings(offer, now))
     case .preparing, .offered:
       if peer.peerDid == state.peer?.peerDid {
         glare(heldOffer, now, &fx)
@@ -1283,6 +1286,13 @@ public struct CallMachine: Sendable {
     state.phase = .ringing
     state.isNamed = sessionUsable
     fx.append(.startTimer(.ringDeadline, afterMs: offer.answerableMs(now)))
+    fx.append(rings(offer, now))
+  }
+
+  /// This phone rings for `offer`: never for one that is missed, filed or waits beside a call.
+  private func rings(_ offer: Held, _ now: Int64) -> CallEffect {
+    .rings(
+      peer: offer.peer, callID: offer.signal.callId, ageMs: offer.ageMs + now - offer.receivedAtMs)
   }
 
   /// The caller who waited may still be ringing when the call before it ends.

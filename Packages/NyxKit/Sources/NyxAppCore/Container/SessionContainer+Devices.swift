@@ -111,6 +111,17 @@ extension SessionContainer {
     }
   }
 
+  var callerListRelease: CallerListRelease {
+    single {
+      CallerListRelease(
+        directory: deviceDirectory, outbox: messageControlOutboxStore,
+        maximum: { [unowned self] in await syncRoutes.perConversation() },
+        release: { [unowned self] conversationId, recipient in
+          await releaseDeviceList(conversationId: conversationId, recipient: recipient)
+        })
+    }
+  }
+
   /// Sends the `devices` row owed to `recipient` at once, below Maximum: there a frame sent to one
   /// chat alone, or to every chat at once, would tie the mailboxes together in time, so the row
   /// waits for a frame of its chat.

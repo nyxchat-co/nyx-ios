@@ -131,6 +131,11 @@ extension AppContainer {
             notifier.withdrawMissed(.missedCall, callID: $0)
           }),
         clock: ContinuousCallClock(),
+        rang: { [unowned self] callID, peer, ageMs in
+          await session().callerListRelease.offered(
+            conversationId: peer.conversationID,
+            caller: callSignaling.callingDevice(callID) ?? peer.peerDid, ageMs: ageMs)
+        },
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
         answerNeedsApp: ringOpensApp,
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },

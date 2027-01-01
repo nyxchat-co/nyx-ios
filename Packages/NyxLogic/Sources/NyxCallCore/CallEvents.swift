@@ -168,6 +168,8 @@ public enum CallEffect: Sendable, Equatable {
   /// The Answer of a ring that had to wait for the PIN or its offer was taken: a group ring that
   /// still sounds beside it ends as missed.
   case missGroupRings
+  /// This phone rings for the call `callID` of `peer`, whose offer was `ageMs` old.
+  case rings(peer: CallPeer, callID: String, ageMs: Int64)
   /// Dial if the socket is down and drain the call lane.
   case drain
   case runStatsGuard
