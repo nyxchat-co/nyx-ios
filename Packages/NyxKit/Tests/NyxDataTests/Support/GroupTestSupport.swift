@@ -216,7 +216,8 @@ final class GroupHarness: Sendable {
       origin: GroupHarness.mediatorOrigin),
     mailboxWire: (any WhistleWire)? = nil,
     groupMoves: (@Sendable () -> any GroupMoveLeave)? = nil,
-    isolated: any IsolatedMailboxes = NoIsolatedMailboxes()
+    isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
+    draw: @escaping @Sendable () -> Double = { 0 }
   )
     throws
   {
@@ -231,7 +232,7 @@ final class GroupHarness: Sendable {
       mediatorDID: Self.mediatorDID, mediatorOrigin: mediatorOrigin, clock: clock,
       log: sink.log(.groups), controlOutbox: { [controlOutbox] in controlOutbox },
       isolated: isolated, mailboxWire: mailboxWire, payFunding: funding, groupMoves: groupMoves,
-      devices: testDatabase.devices, catchUps: absence)
+      devices: testDatabase.devices, catchUps: absence, draw: draw)
     handler = IncomingGroupMessageHandler(
       groupRepository: repository, pendingFrames: RecordingPendingGroupFrames(),
       messageDeletion: FakeMessageDeletionRepository())

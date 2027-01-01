@@ -9,6 +9,10 @@ import os
 /// unstubbed `AppResult` member fails with a `generalError` naming the member.
 public final class FakeGroupRepository: GroupRepository {
   private let queued = OSAllocatedUnfairLock(initialState: [[String]]())
+  private let delivered = OSAllocatedUnfairLock(initialState: [Int64?]())
+
+  /// The mediator's time of each removal recorded, in call order.
+  public var removalsDeliveredAt: [Int64?] { delivered.withLock { $0 } }
   /// One call to the repository, with its arguments.
   public enum Call: Hashable, Sendable {
     case createGroup(groupName: String)
@@ -361,9 +365,10 @@ public final class FakeGroupRepository: GroupRepository {
 
   public func recordMemberRemoved(
     groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
-    left: Bool
+    left: Bool, deliveredAt: Int64?
   ) async -> AppResult<GroupRemoveOutcome> {
-    await record(
+    delivered.withLock { $0.append(deliveredAt) }
+    return await record(
       .recordMemberRemoved(
         groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid),
       \.recordMemberRemoved)(groupId, senderGroupDid, removedGroupDid)

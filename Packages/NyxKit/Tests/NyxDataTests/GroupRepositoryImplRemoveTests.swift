@@ -45,6 +45,10 @@ struct GroupRepositoryImplRemoveTests {
     harness = try GroupHarness()
   }
 
+  private init(harness: GroupHarness) {
+    self.harness = harness
+  }
+
   // MARK: - A member who was away
 
   @Test("sends what a returning member missed when its time comes, nothing to one removed since")
@@ -557,6 +561,72 @@ struct GroupRepositoryImplRemoveTests {
     #expect(harness.navia.packs.map(\.to) == [Self.erinGroupDID])
     #expect(harness.sentMessages.contains(Self.packedFor(Self.erinGroupDID)))
     #expect(try await harness.repository.getGroupsWithPendingLeave().isEmpty)
+  }
+
+  @Test(
+    "tells every member but the remover we are gone when the removal arrives as it is sent, and only those we invited when it was late"
+  )
+  func tellsEveryoneOfALiveRemoval() async throws {
+    let everyone = [Self.carolGroupDID, Self.daveGroupDID, Self.erinGroupDID]
+    let cases: [(after: Int64?, told: [String])] = [
+      (0, everyone), (5_000, everyone), (-60_000, [Self.erinGroupDID]),
+      (60_000, [Self.erinGroupDID]), (nil, [Self.erinGroupDID]),
+    ]
+    for (after, told) in cases {
+      let suite = try Self()
+      let harness = suite.harness
+      try await suite.givenGroup(creator: Self.bobGroupDID)
+      try await harness.members.insertMember(
+        suite.member(Self.erinGroupDID, "Erin", addedAt: 5_000, addedByDid: Self.ourGroupDID))
+      // Nothing goes out, so the queue shows what is owed
+      harness.webSocket.connected = false
+
+      _ = try groupSuccess(
+        await harness.repository.recordMemberRemoved(
+          groupId: Self.groupID, senderGroupDid: Self.bobGroupDID,
+          removedGroupDid: Self.ourGroupDID, receivedAt: nil, left: false,
+          deliveredAt: after.map { GroupHarness.now + $0 }))
+
+      let owed = try await harness.leaveOutbox.getQueued(groupId: Self.groupID)
+      #expect(owed.map(\.recipientDid).sorted() == told.sorted(), "\(String(describing: after))")
+    }
+  }
+
+  @Test("answers a removal that arrives as it is sent after a random wait, and wakes for it")
+  func answersALiveRemovalLater() async throws {
+    let suite = try Self(harness: GroupHarness(draw: { 0.999_999 }))
+    let harness = suite.harness
+    try await suite.givenGroup(creator: Self.bobGroupDID)
+
+    _ = try groupSuccess(
+      await harness.repository.recordMemberRemoved(
+        groupId: Self.groupID, senderGroupDid: Self.bobGroupDID,
+        removedGroupDid: Self.ourGroupDID, receivedAt: nil, left: false,
+        deliveredAt: GroupHarness.now))
+
+    let free = GroupHarness.now + AppConstants.Group.removedAnswerMaxDelay.wholeMilliseconds
+    #expect(try await harness.leaveOutbox.getHeldUntil(now: GroupHarness.now) == [free])
+    #expect(harness.absence.wakes == [free])
+    #expect(harness.navia.packs.isEmpty)
+
+    harness.clock.advance(by: AppConstants.Group.removedAnswerMaxDelay)
+    #expect(
+      try groupSuccess(await harness.repository.resendPendingLeave(groupId: Self.groupID))
+        == GroupFanOutResult(sent: 2, queued: 0))
+  }
+
+  @Test("tells the member it removes last, after the others")
+  func tellsTheRemovedMemberLast() async throws {
+    try await givenGroup(creator: Self.ourGroupDID)
+
+    _ = try groupSuccess(
+      await harness.repository.removeMember(
+        groupId: Self.groupID, memberGroupDid: Self.bobGroupDID))
+
+    let removals = try harness.navia.packs.filter {
+      try packedJSON($0.message).optString("type") == DIDCommType.groupRemove.rawValue
+    }
+    #expect(removals.map(\.to) == [Self.carolGroupDID, Self.daveGroupDID, Self.bobGroupDID])
   }
 
   @Test("should ignore everything from the group once the creator removed us")

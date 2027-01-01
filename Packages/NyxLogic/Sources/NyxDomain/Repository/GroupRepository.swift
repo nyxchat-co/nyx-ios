@@ -397,7 +397,7 @@ public protocol GroupRepository: Sendable {
   /// same checks and writes, with reason `left`.
   func recordMemberRemoved(
     groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
-    left: Bool
+    left: Bool, deliveredAt: Int64?
   ) async -> AppResult<GroupRemoveOutcome>
 
   /// Removes `memberGroupDid` from `groupId` as the group's creator, and tells every member
@@ -598,14 +598,15 @@ extension GroupRepository {
       fromLinkedDevice: false)
   }
 
-  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:)` for a removal,
-  /// stamped by our own clock unless `receivedAt` is given.
+  /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:deliveredAt:)` for
+  /// a removal that did not just arrive, stamped by our own clock unless `receivedAt` is given.
   public func recordMemberRemoved(
-    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil
+    groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64? = nil,
+    left: Bool = false
   ) async -> AppResult<GroupRemoveOutcome> {
     await recordMemberRemoved(
       groupId: groupId, senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid,
-      receivedAt: receivedAt, left: false)
+      receivedAt: receivedAt, left: left, deliveredAt: nil)
   }
 }
 

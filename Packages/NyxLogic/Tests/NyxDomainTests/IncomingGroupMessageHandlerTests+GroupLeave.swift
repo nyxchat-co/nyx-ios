@@ -269,6 +269,19 @@ extension IncomingGroupMessageHandlerTests {
       ])
   }
 
+  @Test("hands over the mediator's time of a removal, and nothing where the frame has none")
+  func removalDeliveredAt() async throws {
+    groupRepository.stub { stubs in stubs.recordMemberRemoved = { _, _, _ in .success(.removed) } }
+    var timed = try JSONObject(parsing: groupRemoveMessage())
+    let mediatorTime: Int64 = 1_700_000_000_000
+    timed.put(InboundReceivedAt.fieldReceivedAt, mediatorTime)
+
+    _ = try await handler.handleMessage(try #require(timed.serialized()))
+    _ = try await handler.handleMessage(groupRemoveMessage())
+
+    #expect(groupRepository.removalsDeliveredAt == [1_700_000_000_000, nil])
+  }
+
   @Test("should ignore group-remove without a group id, a member or a sender")
   func removeWithoutFields() async throws {
     let noGroup = try await handler.handleMessage(groupRemoveMessage(groupId: ""))

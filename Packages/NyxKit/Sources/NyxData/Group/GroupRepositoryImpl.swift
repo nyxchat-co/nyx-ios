@@ -99,6 +99,8 @@ public final class GroupRepositoryImpl: GroupRepository {
   /// Told of a group we created or joined, so the account's other devices learn it. Nil tells none.
   let newChat: (any NewContactRings)?
   let catchUps: (any GroupCatchUpSchedule)?
+  /// A random number from 0 up to 1, what the wait before an answer to a removal is drawn from.
+  let draw: @Sendable () -> Double
 
   /// Ends our DID of a group we are out of: its mailbox, if it is one, is closed on the mediator
   /// and here, and the marks of `ourGroupDid` and `memberDids` are forgotten. The close may wait
@@ -200,8 +202,10 @@ public final class GroupRepositoryImpl: GroupRepository {
     devices: DeviceDirectory? = nil,
     newChat: (any NewContactRings)? = nil,
     catchUps: (any GroupCatchUpSchedule)? = nil,
-    rosterLock: AsyncLock = AsyncLock()
+    rosterLock: AsyncLock = AsyncLock(),
+    draw: @escaping @Sendable () -> Double = { .random(in: 0..<1) }
   ) {
+    self.draw = draw
     self.newChat = newChat
     self.catchUps = catchUps
     self.devices = devices

@@ -10,11 +10,15 @@ import NyxProtocol
 extension GroupRepositoryImpl {
   public func recordMemberRemoved(
     groupId: String, senderGroupDid: String, removedGroupDid: String, receivedAt: Int64?,
-    left: Bool
+    left: Bool, deliveredAt: Int64?
   ) async -> AppResult<GroupRemoveOutcome> {
     do {
       try Task.checkCancellation()
       let removedAt = clock.currentTimeMillis
+      // Taken as it arrived, not out of the mediator's queue: either clock may be a little ahead of
+      // the other
+      let window = AppConstants.Group.liveRemovalWindow.wholeMilliseconds
+      let live = deliveredAt.map { abs(removedAt - $0) <= window } ?? false
       // Only a device that was away can have missed a leave: anywhere else the creator would be
       // passing off a removal as one
       let missedLeave = left && catchUps?.isJustBack() == true
@@ -23,11 +27,11 @@ extension GroupRepositoryImpl {
         try await transaction {
           try await applyMemberRemoval(
             groupId: groupId, senderGroupDid: senderGroupDid, removedDid: removedGroupDid,
-            removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: missedLeave)
+            removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: missedLeave, live: live)
         }
       }
-      // The DID we were removed from is given up: its closing advertise, then the leave owed to the
-      // members who joined through us
+      if let dueAt = applied.dueAt { catchUps?.wakeAt(dueAt) }
+      // The DID we were removed from is given up: its closing advertise, then the leave that is owed
       try await finishClosing(groupId: groupId, closed: applied)
       return .success(applied.outcome)
     } catch let cancellation as CancellationError {
@@ -44,6 +48,8 @@ extension GroupRepositoryImpl {
     let outcome: GroupRemoveOutcome
     var closedGroupDid: String?
     var leaveOwed = false
+    /// When the leave that is owed may go, nil for at once.
+    var dueAt: Int64?
 
     var description: String {
       "RemovalApplied(\(outcome.rawValue), closed=\(closedGroupDid != nil), leaveOwed=\(leaveOwed))"
@@ -63,7 +69,8 @@ extension GroupRepositoryImpl {
     removedDid: String,
     removedAt: Int64,
     lineAt: Int64,
-    left: Bool
+    left: Bool,
+    live: Bool
   ) async throws -> RemovalApplied {
     // A member who moved to a new DID is removed through the DID they moved to
     let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
@@ -92,7 +99,7 @@ extension GroupRepositoryImpl {
     }
     return try await applyCreatorRemoval(
       groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
-      removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt, left: left)
+      removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt, left: left, live: live)
   }
 
   /// Keeps a removal that cannot be applied yet, inside `applyMemberRemoval`'s transaction
@@ -238,6 +245,7 @@ extension GroupRepositoryImpl {
     removedAt: Int64,
     lineAt: Int64,
     left: Bool = false,
+    live: Bool = false,
     heldIt: Bool = false
   ) async throws -> RemovalApplied {
     let reason: GroupMemberLeftReason = left ? .left : .removed
@@ -253,10 +261,16 @@ extension GroupRepositoryImpl {
     }
 
     if KotlinText.equals(removedGroupDid, ourRow.groupDid) {
+      // An answer that leaves the moment the removal arrives would show that both come from one
+      // group
+      let longest = AppConstants.Group.removedAnswerMaxDelay.wholeMilliseconds
+      let notBefore = live ? removedAt + Int64(draw() * Double(longest + 1)) : nil
       let leaveOwed = try await closeGroupWeWereRemovedFrom(
-        groupId: groupId, ourGroupDid: ourRow.groupDid, reason: .removed, removedAt: removedAt)
+        groupId: groupId, ourGroupDid: ourRow.groupDid, reason: .removed, removedAt: removedAt,
+        tellEveryone: live, remover: creatorDid, notBefore: notBefore)
       return RemovalApplied(
-        outcome: .removedUs, closedGroupDid: ourRow.groupDid, leaveOwed: leaveOwed)
+        outcome: .removedUs, closedGroupDid: ourRow.groupDid, leaveOwed: leaveOwed,
+        dueAt: leaveOwed ? notBefore : nil)
     }
     // Our own DID in another group is not a member of this one
     if Self.containsText(ourGroupDids, removedGroupDid) {
@@ -294,13 +308,15 @@ extension GroupRepositoryImpl {
     return true
   }
 
-  /// Closes a group whose creator removed us, inside the transaction of that removal
+  /// Closes a group whose admin removed us, inside the transaction of that removal
   /// (`applyCreatorRemoval`), or one that never took us in (`recordMemberLeft`): what our own leave
-  /// writes (`applyOwnLeave`), except that the
-  /// `group-leave` is owed only to the current members who joined through our invites. The
-  /// creator told every member it knew, and a member who joined through us may not be one of them
-  /// yet: telling the group about them was our roster's job, and that queue goes with the group.
-  /// A member who already applied the removal changes nothing on our leave.
+  /// writes (`applyOwnLeave`). With `tellEveryone`, a removal taken as it arrived, the `group-leave`
+  /// is owed to every current member but the `remover`, none of them before `notBefore`: one whose
+  /// app takes no removal from an admin the group was handed to learns from it that we are gone.
+  /// Taken late, it is owed only to the current members who joined through our invites. The admin
+  /// told every member it knew, and a member who joined through us may not be one of them yet:
+  /// telling the group about them was our roster's job, and that queue goes with the group. A member
+  /// who already applied the removal changes nothing on our leave.
   ///
   /// The membership is recorded as ended for `reason`, a removal or an invite that never took us
   /// in, both of which the chat and the chat list show as a removal, and its DID's keys are deleted
@@ -309,24 +325,35 @@ extension GroupRepositoryImpl {
   ///
   /// - Returns: whether a `group-leave` was queued.
   func closeGroupWeWereRemovedFrom(
-    groupId: String, ourGroupDid: String, reason: GroupMemberLeftReason, removedAt: Int64
+    groupId: String, ourGroupDid: String, reason: GroupMemberLeftReason, removedAt: Int64,
+    tellEveryone: Bool = false, remover: String? = nil, notBefore: Int64? = nil
   ) async throws -> Bool {
-    let invitees = try await groupMemberStore.getOtherMemberDidsAddedBy(
-      groupId: groupId, addedByDid: ourGroupDid)
+    let told =
+      if tellEveryone {
+        try await groupMemberStore.getOtherMemberDids(groupId: groupId)
+      } else {
+        try await groupMemberStore.getOtherMemberDidsAddedBy(
+          groupId: groupId, addedByDid: ourGroupDid)
+      }
+    let recipients = told.filter { did in !(remover.map { KotlinText.equals($0, did) } ?? false) }
     // As in `applyOwnLeave`: a refusal still queued from this DID is not one of the leaves owed now
     try await groupLeaveOutboxStore.dropQueued(ourGroupDid: ourGroupDid, before: .max)
-    if !invitees.isEmpty {
+    if !recipients.isEmpty {
       try await groupLeaveOutboxStore.enqueue(
-        invitees.map {
+        recipients.map {
           GroupLeaveOutboxRecord(
             groupId: groupId, recipientDid: $0, ourGroupDid: ourGroupDid, queuedAt: removedAt)
         })
+      if let notBefore {
+        try await groupLeaveOutboxStore.setDelay(
+          groupId: groupId, ourGroupDid: ourGroupDid, notBefore: notBefore)
+      }
     }
 
     try await recordEndedMembership(
       groupId: groupId, ourGroupDid: ourGroupDid, reason: reason, endedAt: removedAt)
     try await clearGroupQueuesAndMembers(groupId: groupId)
-    return !invitees.isEmpty
+    return !recipients.isEmpty
   }
 
   /// What our own leave and a removal of us both write after the leave is queued: the group's
@@ -577,7 +604,12 @@ extension GroupRepositoryImpl {
           groupId: groupId, did: removedDid,
           left: gone?.leftReason == GroupMemberLeftReason.left.rawValue
         ).encoded())
-      for row in rows {
+      // The removed member is told last: a phone that takes its removal as it arrives answers
+      // everybody, and its leave must not overtake the removal on the way to another member
+      func isRemoved(_ row: GroupRemoveOutboxRecord) -> Bool {
+        KotlinText.equals(row.recipientDid, removedDid)
+      }
+      for row in rows.filter({ !isRemoved($0) }) + rows.filter(isRemoved) {
         try Task.checkCancellation()
         let viaMailbox = try await sentOnMailbox(
           envelope, from: ourGroupDid, to: row.recipientDid)
