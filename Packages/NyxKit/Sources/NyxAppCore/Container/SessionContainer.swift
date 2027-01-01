@@ -439,6 +439,12 @@ public final class SessionContainer: Sendable {
           },
           retellPicture: { [unowned self] conversationId in
             await syncOutbox.retellPicture(conversationId: conversationId)
+          },
+          groupCallStarted: { [unowned self] start, ourDid, conversationId, at in
+            guard let conversation = try await messageRepository.getConversationById(conversationId)
+            else { return }
+            _ = try await groupCallRepository.applyStart(
+              start, from: ourDid, conversation: conversation, receivedAt: at)
           }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
@@ -820,8 +826,11 @@ public final class SessionContainer: Sendable {
         },
         ring: { [unowned app] in await app.callSignaling.ringGroup($0, ttlS: $1) },
         laterCall: { [groupCallStore] groupId, callId, sinceMs in
+          // Another device of ours may have started one just before
           ((try? await groupCallStore.live(groupId: groupId)) ?? [])
-            .contains { $0.callId != callId && $0.startedAt >= sinceMs }
+            .contains {
+              $0.callId != callId && $0.startedAt >= sinceMs - GroupStartRinger.spreadMaxMs
+            }
         },
         cancel: { [unowned app] in await app.callSignaling.cancelGroupRing($0) },
         nowMs: { [clock = app.systemClock] in clock.currentTimeMillis }))

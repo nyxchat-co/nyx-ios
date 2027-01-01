@@ -29,6 +29,8 @@ struct ChatGroupCallRowsTests {
       name: "joined, ended", joinedAt: 4_000, endedAt: 9_000, outcome: .answered, durationMs: 5_000),
     Said(name: "joined, not ended", joinedAt: 4_000, outcome: .answered),
     Said(name: "never joined", endedAt: 9_000, outcome: .missed),
+    // Started on another device of ours, which alone knows whether anyone answered
+    Said(name: "ours, never joined here", own: true, endedAt: 9_000, outcome: nil),
     // Running, or ended without a word: the strip has not answered, or does not offer it
     Said(name: "never joined, not ended", outcome: nil),
     Said(

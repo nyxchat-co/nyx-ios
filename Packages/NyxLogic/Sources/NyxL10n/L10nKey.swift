@@ -709,7 +709,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case gcallErrorRateLimited = "gcall_error_rate_limited"
   case gcallErrorUnavailable = "gcall_error_unavailable"
   case gcallJoin = "gcall_join"
-  case gcallMainDeviceOnly = "gcall_main_device_only"
   case gcallMicrophoneOff = "gcall_microphone_off"
   case gcallMuted = "gcall_muted"
   case gcallNeedsUpdate = "gcall_needs_update"

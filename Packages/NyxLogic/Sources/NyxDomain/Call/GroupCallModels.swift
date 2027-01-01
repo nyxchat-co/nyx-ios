@@ -145,6 +145,9 @@ public protocol GroupCallOutbox: Sendable {
 
   /// Sends what is owed.
   func flushGroupCalls() async
+
+  /// Whether a member got the start of `callId`, or may have. Asked after a flush.
+  func groupStartLeft(_ callId: String) async -> Bool
 }
 
 /// What a group call frame from a member does here.

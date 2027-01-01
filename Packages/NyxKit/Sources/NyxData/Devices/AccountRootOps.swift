@@ -19,6 +19,8 @@ public struct AccountRootOps: RootOps {
   private let historyServer: HistoryServer
   private let spread: @Sendable ([String]) async -> Void
   private let releaseLists: @Sendable (_ conversationId: String) async throws -> [String]
+  private let ourGroupDid: @Sendable (_ groupId: String) async throws -> String?
+  private let isOnMailbox: @Sendable (_ did: String) async -> Bool
   private let log = NyxLog(.chat)
 
   public init(
@@ -27,9 +29,13 @@ public struct AccountRootOps: RootOps {
     messages: any MessageRepository, requestWithCode: RequestWithCodeUseCase,
     requestWithScan: RequestWithScanUseCase? = nil, historyServer: HistoryServer,
     spread: @escaping @Sendable ([String]) async -> Void,
-    releaseLists: @escaping @Sendable (String) async throws -> [String]
+    releaseLists: @escaping @Sendable (String) async throws -> [String],
+    ourGroupDid: @escaping @Sendable (String) async throws -> String?,
+    isOnMailbox: @escaping @Sendable (String) async -> Bool
   ) {
     self.releaseLists = releaseLists
+    self.ourGroupDid = ourGroupDid
+    self.isOnMailbox = isOnMailbox
     self.spread = spread
     self.requestWithScan = requestWithScan
     self.invites = invites
@@ -61,6 +67,21 @@ public struct AccountRootOps: RootOps {
   }
 
   public func history() async -> String? { await historyServer.open() }
+
+  public func staysOffMain(conversationId: String) async -> Bool {
+    do {
+      var ours = try await ourGroupDid(conversationId)
+      if ours == nil {
+        ours = try await messages.getConversationById(conversationId)?
+          .participants.first(where: \.isCurrentUser)?.userId
+      }
+      guard let ours else { return false }
+      return await isOnMailbox(ours)
+    } catch {
+      // A chat that cannot be read may be on a mailbox
+      return true
+    }
+  }
 
   public func announce(conversationId: String) async throws -> [String] {
     try await releaseLists(conversationId)

@@ -1021,11 +1021,8 @@ public struct ChatScreen: View {
     Task { @MainActor in
       if let open = await groupCalls.openCall(groupId: viewModel.conversationId) {
         ask(.join(callId: open, from: .callButton(video: video)))
-      } else if await groupCalls.worksHere() {
-        afterSubscriptionCheck { ask(request) }
       } else {
-        // Only the main device starts one
-        callBlockedText = GroupCallText.failure(.mainDeviceOnly)
+        afterSubscriptionCheck { ask(request) }
       }
     }
   }

@@ -8,6 +8,9 @@ import os
 public protocol CallDevices: Sendable {
   /// The DIDs that ring for the peer root `root`: `root` itself and its linked devices.
   func peerDids(_ root: String) async -> [String]
+  /// The DID this device speaks as where a chat names us `root`; nil on a linked device with no
+  /// DID of its own there, and when that cannot be read.
+  func ourDid(_ root: String) async -> String?
 }
 
 /// What the receiving side of the call lane asks before it hands a signal to the call: whether it

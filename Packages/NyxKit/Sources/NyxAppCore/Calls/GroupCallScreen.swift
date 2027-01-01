@@ -292,7 +292,6 @@ public final class GroupCallScreenModel {
     case .unavailable: .gcallErrorUnavailable
     case .relayRequired: .groupCallRelayRequired
     case .connectionLost: .groupCallConnectionLost
-    case .mainDeviceOnly: .gcallMainDeviceOnly
     case .notReady: .gcallNotReadyHere
     }
   }

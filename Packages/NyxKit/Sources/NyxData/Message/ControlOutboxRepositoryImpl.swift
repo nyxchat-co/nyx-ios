@@ -189,7 +189,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     ControlOutboxKind.reaction.rawValue, ControlOutboxKind.pin.rawValue,
     ControlOutboxKind.edit.rawValue, ControlOutboxKind.timer.rawValue,
     ControlOutboxKind.delete.rawValue, ControlOutboxKind.groupName.rawValue,
-    ControlOutboxKind.groupAvatar.rawValue,
+    ControlOutboxKind.groupAvatar.rawValue, ControlOutboxKind.gcallStart.rawValue,
   ]
 
   public convenience init(
@@ -811,6 +811,22 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
     }
     acted(in: start.groupId)
+  }
+
+  /// Whether a member got the start of `callId`, or may have: a row that was tried and stays was
+  /// sent with no answer, and the mediator may have it. Asked after a flush.
+  public func groupStartLeft(_ callId: String) async -> Bool {
+    // A flush asked for while a pass ran returned without one of its own
+    await idle()
+    let prefix = "\(callId)|"
+    if state.withLock({ $0.startsTaken.keys.contains { $0.hasPrefix(prefix) } }) { return true }
+    // Rows that cannot be read are no proof that nobody was told
+    guard let rows = try? await outboxStore.getAll() else { return true }
+    return rows.contains { row in
+      KotlinText.equals(row.kind, ControlOutboxKind.gcallStart.rawValue)
+        && KotlinText.equals(row.targetWireId, callId)
+        && state.withLock { ($0.attempts[keyOf(row)] ?? 0) > 0 }
+    }
   }
 
   /// Owes the end of `callId` to every member who may have heard of it. A start that has not left

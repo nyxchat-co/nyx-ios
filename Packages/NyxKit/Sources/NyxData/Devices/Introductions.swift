@@ -11,6 +11,9 @@ import os
 /// goes until the pair has been heard from or the chat was announced. On the main device, at
 /// Maximum and between our own devices nothing waits.
 ///
+/// A chat that speaks from a mailbox below Maximum asks nothing: the ask would tie the mailbox to
+/// the account.
+///
 /// What was announced and what waits for it is held in memory only; the lock and the erase clear
 /// it. A message that waits is in the database, and every connect brings its pair back here
 /// (`resume`). nyx-android's `Introductions`.
@@ -45,6 +48,7 @@ public final class Introductions: AppLockCleanup {
   private let heard: @Sendable (_ ourDid: String, _ peerDid: String) async throws -> Bool
   private let chatOf: @Sendable (_ ourDid: String, _ peerRoot: String) async throws -> String?
   private let changed: @Sendable (_ conversationId: String) async throws -> Void
+  private let offMain: @Sendable (_ ourDid: String) async -> Bool
   private let sleeper: any Clock<Duration>
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let log = NyxLog(.chat)
@@ -52,6 +56,8 @@ public final class Introductions: AppLockCleanup {
   /// - Parameters:
   ///   - heard: whether a frame of `peerDid` to `ourDid` was ever taken.
   ///   - changed: has what waits in a chat read again: its pairs are known now.
+  ///   - offMain: whether the chat we speak in from `ourDid` is on a mailbox, that DID or its
+  ///     root. One that cannot be told is.
   ///   - sleeper: what the pause before an ask is made again waits on.
   public init(
     directory: DeviceDirectory,
@@ -60,6 +66,7 @@ public final class Introductions: AppLockCleanup {
     heard: @escaping @Sendable (String, String) async throws -> Bool,
     chatOf: @escaping @Sendable (String, String) async throws -> String?,
     changed: @escaping @Sendable (String) async throws -> Void,
+    offMain: @escaping @Sendable (String) async -> Bool = { _ in false },
     sleeper: any Clock<Duration> = ContinuousClock()
   ) {
     self.directory = directory
@@ -68,6 +75,7 @@ public final class Introductions: AppLockCleanup {
     self.heard = heard
     self.chatOf = chatOf
     self.changed = changed
+    self.offMain = offMain
     self.sleeper = sleeper
   }
 
@@ -125,6 +133,43 @@ public final class Introductions: AppLockCleanup {
     }
   }
 
+  /// `ensure` for a chat we speak in from `ourDid`. One that is on a mailbox below Maximum asks
+  /// nothing and is false: nobody there is to be waited for.
+  @discardableResult
+  public func ensure(from ourDid: String, _ conversationId: String, wait: Duration) async -> Bool {
+    do {
+      if try await !nothingWaits(), await offMain(ourDid) { return false }
+    } catch {
+      log.warning("A chat was not announced (\(errorTypeName(error)))")
+      return false
+    }
+    return await ensure(conversationId, wait: wait)
+  }
+
+  /// Has the main device announce this device to `members` of the group `conversationId`, which we
+  /// are in under `ourRoot`, where one cannot know it yet. False when none of them can after that:
+  /// a member still owed does not hold a call back from the others.
+  public func tellMembers(
+    _ members: [String], of conversationId: String, ourRoot: String, wait: Duration
+  ) async -> Bool {
+    do {
+      var unknown = false
+      for member in members where try await !knownFrom(ourRoot: ourRoot, peerDid: member) {
+        unknown = true
+        break
+      }
+      if !unknown { return true }
+      guard let ours = try await wireOf(ourRoot) else { return false }
+      if await ensure(from: ours, conversationId, wait: wait) { return true }
+      for member in members where try await knownFrom(ourRoot: ourRoot, peerDid: member) {
+        return true
+      }
+    } catch {
+      log.warning("Whether a group knows this device was not read (\(errorTypeName(error)))")
+    }
+    return false
+  }
+
   /// The main device's `done` for a chat that no ask waits for any more, as one made before a lock
   /// or by a process that is gone: it counts all the same.
   public func announced(_ conversationId: String, result: JSONObject) async {
@@ -147,7 +192,8 @@ public final class Introductions: AppLockCleanup {
   }
 
   /// Runs `then` once `peerDid` can know our `ourDid`, and asks for its chat, one ask for all its
-  /// pairs.
+  /// pairs. From a chat on a mailbox nothing is asked and `then` does not run: what waits is
+  /// brought back at a later connect (`resume`).
   public func introduce(
     ourDid: String, peerDid: String, then: @escaping @Sendable () async throws -> Void
   ) {
@@ -155,6 +201,7 @@ public final class Introductions: AppLockCleanup {
     later { [self] in
       let peerRoot = try await directory.rootOf(peerDid)
       guard let conversationId = try await chatOf(ourDid, peerRoot) else { return try await then() }
+      if await offMain(ourDid) { return }
       let chat = CodeUnitKey(conversationId)
       let pair = RatchetPair(ourDid: ourDid, peerDid: peerDid)
       // Nil: announced for this contact already. False: an ask for the chat is on its way

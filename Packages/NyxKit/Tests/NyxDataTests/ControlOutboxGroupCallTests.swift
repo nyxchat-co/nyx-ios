@@ -211,6 +211,28 @@ struct ControlOutboxGroupCallTests {
     #expect(try await owed == ["GCALL_END|\(member)"])
   }
 
+  @Test(
+    "a start has left once a member's queue took it or may have, and not while it waits for a session",
+    arguments: [(WireResult.acked, true), (.unconfirmed, true), (.noSession, false)])
+  func startLeft(answer: WireResult, left: Bool) async throws {
+    wire.answer(answer)
+    try await repository.oweGroupCallStart(start)
+    await repository.flushGroupCalls()
+
+    #expect(await repository.groupStartLeft(Self.callId) == left)
+  }
+
+  @Test("a start is told to the other devices of the account")
+  func startIsSynced() async throws {
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+    try await repository.oweGroupCallStart(start)
+
+    _ = try await repository.flush()
+
+    #expect(Set(sync.calls) == ["sent g1 gcall-start"])
+  }
+
   @Test("a start older than its room is dropped unsent")
   func staleStartIsDropped() async throws {
     try await repository.oweGroupCallStart(start)

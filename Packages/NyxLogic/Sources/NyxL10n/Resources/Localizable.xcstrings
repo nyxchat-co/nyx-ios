@@ -60620,89 +60620,6 @@
         }
       }
     },
-    "gcall_main_device_only" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "المكالمات الجماعية تعمل على جهازك الرئيسي"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gruppenanrufe funktionieren auf deinem Hauptgerät"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Group calls work on your main device"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las llamadas grupales funcionan en tu dispositivo principal"
-          }
-        },
-        "fa" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تماس‌های گروهی روی دستگاه اصلی شما کار می‌کنند"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les appels de groupe fonctionnent sur ton appareil principal"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le chiamate di gruppo funzionano sul tuo dispositivo principale"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グループ通話はメインデバイスで利用できます"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "그룹 통화는 주 기기에서 사용할 수 있습니다"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "As chamadas em grupo funcionam no teu dispositivo principal"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Групповые звонки работают на основном устройстве"
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Grupni pozivi rade na glavnom uređaju"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "群组通话可在主设备上使用"
-          }
-        }
-      }
-    },
     "gcall_microphone_off" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -60958,79 +60875,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "هذه المجموعة ليست جاهزة على هذا الجهاز بعد. انضم من جهازك الرئيسي."
+            "value" : "هذا الجهاز ليس جاهزًا لهذه المكالمة بعد. استخدم جهازك الرئيسي."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese Gruppe ist auf diesem Gerät noch nicht bereit. Tritt mit deinem Hauptgerät bei."
+            "value" : "Dieses Gerät ist für diesen Anruf noch nicht bereit. Nutze dein Hauptgerät."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This group is not ready on this device yet. Join from your main device."
+            "value" : "This device isn’t ready for this call yet. Use your main device."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este grupo aún no está listo en este dispositivo. Únete desde tu dispositivo principal."
+            "value" : "Este dispositivo aún no está listo para esta llamada. Usa tu dispositivo principal."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "این گروه هنوز در این دستگاه آماده نیست. از دستگاه اصلی خود بپیوندید."
+            "value" : "این دستگاه هنوز برای این تماس آماده نیست. از دستگاه اصلی خود استفاده کنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce groupe n’est pas encore prêt sur cet appareil. Rejoignez l’appel depuis votre appareil principal."
+            "value" : "Cet appareil n’est pas encore prêt pour cet appel. Utilisez votre appareil principal."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questo gruppo non è ancora pronto su questo dispositivo. Partecipa dal tuo dispositivo principale."
+            "value" : "Questo dispositivo non è ancora pronto per questa chiamata. Usa il tuo dispositivo principale."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このグループは、このデバイスではまだ準備ができていません。メインデバイスから参加してください。"
+            "value" : "このデバイスは、この通話の準備がまだできていません。メインデバイスを使用してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 기기에서는 아직 이 그룹을 사용할 준비가 되지 않았습니다. 주 기기에서 참여하세요."
+            "value" : "이 기기는 아직 이 통화를 할 준비가 되지 않았습니다. 주 기기를 사용하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este grupo ainda não está pronto neste dispositivo. Participe a partir do seu dispositivo principal."
+            "value" : "Este dispositivo ainda não está pronto para esta chamada. Use o seu dispositivo principal."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Эта группа ещё не готова на этом устройстве. Присоединитесь с основного устройства."
+            "value" : "Это устройство ещё не готово к этому звонку. Воспользуйтесь основным устройством."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ova grupa još nije spremna na ovom uređaju. Uključi se sa glavnog uređaja."
+            "value" : "Ovaj uređaj još nije spreman za ovaj poziv. Koristite glavni uređaj."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此群组在本设备上尚未准备就绪。请从主设备加入。"
+            "value" : "本设备尚未准备好进行此通话。请使用主设备。"
           }
         }
       }
