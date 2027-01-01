@@ -20,17 +20,22 @@ import NyxProtocol
 public struct RatchetSealer: RatchetPacking {
   private let service: @Sendable () -> RatchetService
   private let devices: @Sendable () -> DeviceDirectory
+  private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
   private let clock: any NyxClock
   private let newID: @Sendable () -> String
 
+  /// - Parameter firstWriteHeld: whether nothing is to be written from our DID yet
+  ///   (`FirstWriteWait`); what would leave stays queued.
   public init(
     service: @escaping @Sendable () -> RatchetService,
     devices: @escaping @Sendable () -> DeviceDirectory,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
     clock: any NyxClock = SystemClock(),
     newID: @escaping @Sendable () -> String = WireLimits.newID
   ) {
     self.service = service
     self.devices = devices
+    self.firstWriteHeld = firstWriteHeld
     self.clock = clock
     self.newID = newID
   }
@@ -43,6 +48,8 @@ public struct RatchetSealer: RatchetPacking {
     -> RatchetOutbound
   {
     if RatchetWire.bareSendTypes.contains(message.type) { return message }
+    // Neither a spare is spent nor an `init` asked for
+    if await firstWriteHeld(from) { throw RatchetNoSessionError() }
     let ratchet = service()
     let plaintext = RatchetWire.innerBytes(
       id: message.id, type: message.type, body: message.body,
@@ -101,6 +108,7 @@ public struct RatchetSealer: RatchetPacking {
   public func awaits(from: String, to: String) async throws -> Bool {
     let ratchet = service()
     let ours = try await devices().ourDeviceDid(from)
+    if await firstWriteHeld(ours) { return true }
     if ratchet.isHeld(ourDid: ours, peerDid: to) { return true }
     return try await !ratchet.hasSession(ourDid: ours, peerDid: to)
   }

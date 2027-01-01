@@ -23,6 +23,8 @@ struct LinkedBacklogTests {
 
     func isIsolated(_ ourDid: String) async -> Bool { maximum && ourDid.hasPrefix("did:mb:") }
 
+    func isMailbox(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
     func isolatedDid(ofConversation conversationId: String) async throws -> String? {
       pairs[conversationId]?.our
     }
@@ -66,7 +68,7 @@ struct LinkedBacklogTests {
   private func outbox(_ routes: Routes) -> SyncOutbox {
     SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: routes, clock: clock)
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock)
   }
 
   private func relay(

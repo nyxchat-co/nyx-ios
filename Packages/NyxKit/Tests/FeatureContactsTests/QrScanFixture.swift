@@ -127,7 +127,8 @@ struct QrScanFixture {
         messageRepository: messages, groupRepository: groups,
         whistleRepository: FakeWhistleRepository(),
         messageDeletion: FakeMessageDeletionRepository(),
-        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+        setups: StubChatSetups()),
       getMediatorServiceEndpointUseCase: GetMediatorServiceEndpointUseCase(
         mediatorEndpointRepository: mediatorEndpoint),
       linkConfirmation: linkConfirmation,

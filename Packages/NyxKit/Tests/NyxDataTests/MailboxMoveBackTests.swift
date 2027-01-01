@@ -123,7 +123,8 @@ struct MailboxMoveBackTests {
       removeKeys: { did in events.withLock { $0.removedKeys.append(did) } },
       inCall: { inCall.withLock { $0 } },
       oweResend: { ours, peer in events.withLock { $0.owed.append("\(ours) \(peer)") } },
-      lists: lists, groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      lists: lists, linkPair: .none(), firstWrites: .none(storage),
+      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
@@ -142,6 +143,26 @@ struct MailboxMoveBackTests {
   private func startOne(_ migrator: MailboxMigrator) async throws -> String {
     await migrator.run()
     return try #require(try await store.all().compactMap(\.movesTo).first)
+  }
+
+  // MARK: A linked device
+
+  @Test("a tablet's DID made under the mailbox is taken under the root the chat moved back to")
+  func reportAfterTheMoveBack() async throws {
+    let tablet = try await LinkedTablet.link(to: storage)
+    let migrator = migrator(lists: tablet.lists)
+    let newDid = try await startOne(migrator)
+    let old = try #require(channel.rotations.first).mailboxDid
+    let peer = old == Self.boxOne ? Self.peerOne : Self.peerTwo
+    answered.withLock { _ = $0.insert(newDid) }
+    await migrator.run()
+
+    try await tablet.report(root: old, peer: peer)
+
+    #expect(try await tablet.devices(of: newDid) == [LinkedTablet.did])
+    #expect(try await tablet.isSentList(of: newDid))
+    #expect(tablet.owed == [peer])
+    #expect(tablet.released.isEmpty)
   }
 
   // MARK: Starting
@@ -337,7 +358,8 @@ struct MailboxMoveBackTests {
         _ = try? await store.scheduleClose(did: did, at: 1)
         events.withLock { $0.closedMailboxes.append(did) }
       },
-      groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+      linkPair: .none(), firstWrites: .none(storage), groupMemberStore: storage.groupMembers,
+      messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",

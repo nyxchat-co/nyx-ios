@@ -30,6 +30,7 @@ final class AttachmentViewerFixture {
   let openViewOnce = StubUseCase<String, Bool>(true)
   let consumeViewOnce = StubUseCase<String, Void>(())
   let messageDeletion = FakeMessageDeletionRepository()
+  let chatSetups = StubChatSetups()
   let playback = FakeAttachmentPlaybackRepository()
   let errorHandler = RecordingErrorHandler()
   let clock = TestClock()
@@ -93,6 +94,7 @@ final class AttachmentViewerFixture {
       deleteMessagesUseCase: DeleteMessagesUseCase(
         repository: messageDeletion,
         flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
+      observeChatSetup: ObserveChatSetupUseCase(directory: chatSetups),
       makeMediaPlayer: { [unowned self] player in
         let driven = FakeAttachmentMediaPlayer(player: player)
         mediaPlayers.append(driven)

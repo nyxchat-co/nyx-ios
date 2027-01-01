@@ -22,6 +22,7 @@ public final class RatchetInitSender: RatchetInitSending, RatchetHelloSending, S
   private let navia: NaviaManager
   private let webSocket: any WebSocketRepository
   private let whistleWire: any WhistleWire
+  private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
   private let newID: @Sendable () -> String
   private let log = NyxLog(.navia)
 
@@ -31,16 +32,21 @@ public final class RatchetInitSender: RatchetInitSending, RatchetHelloSending, S
   public init(
     service: @escaping @Sendable () -> RatchetService, navia: NaviaManager,
     webSocket: any WebSocketRepository, whistleWire: any WhistleWire,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
     newID: @escaping @Sendable () -> String = WireLimits.newID
   ) {
     self.service = service
     self.navia = navia
     self.webSocket = webSocket
     self.whistleWire = whistleWire
+    self.firstWriteHeld = firstWriteHeld
     self.newID = newID
   }
 
   public func send(ourDid: String, peerDid: String, reason: InitReason, haveUntil: Int64?) async {
+    // Before it is built, so that neither a one-time key nor the pair's ten minutes go on an init
+    // that does not leave
+    if await firstWriteHeld(ourDid) { return }
     let envelope: String
     do {
       guard

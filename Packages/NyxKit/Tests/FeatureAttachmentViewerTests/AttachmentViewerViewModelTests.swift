@@ -319,6 +319,18 @@ final class AttachmentViewerViewModelTests {
     }
   }
 
+  @Test("should offer nothing that tells the other side while the chat is not set up")
+  func offersNoActionsWhileNotSetUp() async {
+    fixture.chatSetups.set([Fixture.conversationId])
+    fixture.givenConversation([Fixture.message(Fixture.attachment(.image, .available))])
+    let viewModel = await shownViewModel()
+
+    #expect(await waitUntil { viewModel.state.message?.canReact == false })
+    #expect(viewModel.state.message?.canReply == false)
+    #expect(viewModel.state.message?.canDeleteForEveryone == false)
+    #expect(viewModel.state.message?.canDelete == true)
+  }
+
   @Test("should stop the video before it lists all media")
   func stopsTheVideoForAllMedia() async throws {
     fixture.givenConversation([

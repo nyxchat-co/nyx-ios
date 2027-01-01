@@ -136,6 +136,23 @@ unpin with a huge counter. A call-lane frame without an integer `age_ms` is stal
 grant is accepted only with `ice_transport_policy` set to `relay`, and every call candidate that is not a relay is
 removed, so a call never shows a peer the phone's address.
 
+## A linked device in the maximum anonymity mode
+
+It writes in a chat only once it has a DID of its own there, and a further 2 to 8 hours after the main device's list
+first names that DID. It then writes first only on a connection the app makes at a time it drew itself, or on the one
+that opening the chat makes, and nothing leaves from that DID before, an answer to a wake included. Nor does anything
+of a call: until then a call of that chat rings on the main device only, and none is started or answered here. A
+connection that is still up when those hours end, as that of an open chat is, is hung up and made again at a time the
+app draws itself, unless a call or a transfer uses it. With the level lowered, a chat whose new DID the list does not
+name yet still shows that it is being set up.
+It makes one by itself only for chats made after it was linked, one at a time with waits between them, and not soon
+after the link of the two devices was up; while one waits for that, the app leaves the link alone for up to three
+sessions. A device linked below Maximum, whose link to the main device runs on the main connection, makes none. The
+main device is told of a new one 3 to 24 hours after it was made, on a connection of that link that the app makes at a
+time it drew itself, and hears of the next one 6 to 18 hours later at the earliest. A report that has waited 3 to 5
+days longer goes on the next connection of the link, whatever made it. Every such report is filled to one size; a
+group of more than eight members still takes several. The protocol is described in `nyx-android`'s `SECURITY.md`.
+
 ## Extensions
 
 The notification service extension is key-free by construction: it links no Navia, database or vault code, and can

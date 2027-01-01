@@ -31,6 +31,8 @@ struct MailboxSyncTests {
 
     func isIsolated(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
 
+    func isMailbox(_ ourDid: String) async -> Bool { ourDid.hasPrefix("did:mb:") }
+
     func isolatedDid(ofConversation conversationId: String) async throws -> String? {
       pairs[conversationId]?.our
     }
@@ -60,7 +62,7 @@ struct MailboxSyncTests {
   private func outbox(_ routes: any SyncRoutes) -> SyncOutbox {
     SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: routes, clock: clock)
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock)
   }
 
   private func pairWith(main: Bool) async throws {
@@ -324,30 +326,6 @@ struct MailboxSyncTests {
     #expect(dials.withLock { $0 } == [false])
   }
 
-  @Test("the DIDs a linked device made wait for the link pair's own link-up")
-  func deviceKeysWaitForTheLinkUp() async throws {
-    try await db.deviceStore.putOwnDevice(
-      OwnDeviceRecord(
-        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:mb:link",
-        linkPeerDid: Self.peerLink))
-    let outbox = outbox(Routes())
-    let keys = LinkItems.deviceKeys(
-      DeviceKeys(root: "did:peer:r1", did: "did:peer:d1", ik: Data([4]), bundles: []))
-
-    await outbox.queueLinking(keys, send: .atLinkUp)
-    #expect(try await store.pending(deviceId: "d1").map(\.kind) == ["device-keys"])
-    await MailboxReach.$current.withValue(MailboxReach(mailbox: "did:mb:link")) {
-      await outbox.linkPairHeard()
-      await outbox.flush(.linking)
-    }
-    await outbox.flush(.conversation(Conversation.noteToSelfSyncId))
-    #expect(wire.sent.isEmpty)
-
-    await outbox.flush(mailbox: "did:mb:link", authenticatedAt: 10_000)
-
-    #expect(wire.sent.map(\.from) == ["did:mb:link"])
-  }
-
   @Test("work caused by a mailbox writes nothing to a link pair that is no mailbox")
   func causedWorkStaysOffTheMainPair() async throws {
     try await pairWith(main: false)
@@ -405,7 +383,7 @@ struct MailboxSyncTests {
     let told = OSAllocatedUnfairLock(initialState: [[String]]())
     let outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, routes: Routes(), clock: clock,
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: Routes(), clock: clock,
       spread: { [wire] pairs in
         #expect(wire.sent.isEmpty, "told before the first is written")
         told.withLock { $0.append(pairs) }

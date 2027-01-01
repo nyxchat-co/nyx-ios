@@ -103,6 +103,7 @@ public final class TransferRunner: TransferPassRunning, Sendable {
   private struct Running {
     var task: Task<TransferPassResult, any Error>?
     var messageId = ""
+    var conversationId = ""
     /// Whether a cancel reached it before its task was stored.
     var cancelled = false
   }
@@ -561,6 +562,7 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       if !session.checkSessionUsable() { return .ended(.end(.noSession)) }
       markRunning(run.token, messageId)
       let before = try await loggedRead { try await store().items(messageId) }
+      if let item = before.first { markRunning(run.token, messageId, in: item.conversationId) }
       switch try await message(messageId, before, messagePhases, onPhase, run) {
       case .done: break
       case .preparationPending: pendingPreparation = true
@@ -659,7 +661,7 @@ public final class TransferRunner: TransferPassRunning, Sendable {
       }
       try Task.checkCancellation()
       if !session.checkSessionUsable() { return .noSession }
-      markRunning(run.token, item.messageId)
+      markRunning(run.token, item.messageId, in: item.conversationId)
       try await onPhase(.download)
       if !(await linkReady(item.conversationId)) {
         try Task.checkCancellation()
@@ -739,8 +741,16 @@ public final class TransferRunner: TransferPassRunning, Sendable {
   }
 
   /// Records `messageId` as what the pass of `token` works on, for `cancelRunning(messageId:)`.
-  private func markRunning(_ token: UInt64, _ messageId: String) {
-    running.withLock { $0.runs[token]?.messageId = messageId }
+  private func markRunning(_ token: UInt64, _ messageId: String, in conversationId: String = "") {
+    running.withLock {
+      $0.runs[token]?.messageId = messageId
+      $0.runs[token]?.conversationId = conversationId
+    }
+  }
+
+  /// The conversations a pass of this process is working on a message of.
+  public func runningConversations() -> Set<String> {
+    running.withLock { Set($0.runs.values.map(\.conversationId).filter { !$0.isEmpty }) }
   }
 
   enum MessageOutcome: Sendable {

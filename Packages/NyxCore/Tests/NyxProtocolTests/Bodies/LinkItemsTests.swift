@@ -100,6 +100,21 @@ struct LinkItemsTests {
     #expect(LinkItems.deviceKeys(of: LinkItems.deviceKeys(wrongOwner)) == nil)
   }
 
+  @Test("a filled key report has one size, and reads back as built", arguments: [0, 1, 8])
+  func reportsAreOneSize(members: Int) throws {
+    let keys = DeviceKeys(
+      root: "did:peer:r", did: "did:peer:d", ik: Self.key,
+      bundles: (0..<members).map {
+        DeviceKeyBundle(owner: "did:peer:d", peer: "did:peer:p\($0)", spare: Self.spare)
+      })
+    let plain = LinkItems.deviceKeys(keys)
+    let item = LinkItems.filled(plain)
+
+    #expect((plain.encoded().serialized()?.utf8.count ?? 0) < LinkItems.reportBytes)
+    #expect(item.encoded().serialized()?.utf8.count == LinkItems.reportBytes)
+    #expect(LinkItems.deviceKeys(of: item) == keys)
+  }
+
   @Test(
     "the next list version stays in range",
     arguments: [

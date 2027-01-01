@@ -49,7 +49,7 @@ struct CallHandledSyncTests {
     let settled = isSettled
     outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, clock: clock
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, clock: clock
     )
     .sendingCallWords(
       CallWordGate(

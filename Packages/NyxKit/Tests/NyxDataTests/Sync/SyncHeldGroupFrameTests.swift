@@ -109,7 +109,7 @@ struct SyncHeldGroupFrameTests {
       let store = SyncStore(database: db.database)
       let outbox = SyncOutbox(
         store: store, devices: db.deviceStore, conversations: db.conversations,
-        contacts: db.contacts, wire: wire, clock: clock)
+        contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, clock: clock)
       self.outbox = outbox
       let relay = StaleListRelay(
         devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,

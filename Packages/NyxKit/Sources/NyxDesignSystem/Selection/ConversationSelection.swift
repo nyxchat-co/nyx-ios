@@ -91,6 +91,11 @@ public final class ConversationSelection {
   @ObservationIgnored private let matchHiddenCode: any UseCase<String, Bool>
   @ObservationIgnored private let errorHandler: (any ErrorHandler)?
   @ObservationIgnored private let spread: @Sendable ([String]) async -> Void
+  @ObservationIgnored private let notReady: @Sendable () -> AsyncStream<Set<String>>
+  /// The chats a linked device cannot write in yet: a delete there is of this device's copy only.
+  @ObservationIgnored private var unready: Set<String> = []
+  /// Follows them while rows are selected.
+  @ObservationIgnored private var unreadyFollow: Task<Void, Never>?
   @ObservationIgnored private let log: NyxLog
 
   /// The selected rows in the order they were selected, which the bulk writes keep.
@@ -120,6 +125,7 @@ public final class ConversationSelection {
     setHiddenCode: any UseCase<SetHiddenCodeUseCase.Params, Void>,
     matchHiddenCode: any UseCase<String, Bool>,
     stepUp: PinStepUpPrompt,
+    notReady: @escaping @Sendable () -> AsyncStream<Set<String>>,
     errorHandler: (any ErrorHandler)? = nil,
     spread: @escaping @Sendable ([String]) async -> Void = { _ in },
     log: NyxLog = NyxLog(.chat)
@@ -132,6 +138,7 @@ public final class ConversationSelection {
     self.setHiddenCode = setHiddenCode
     self.matchHiddenCode = matchHiddenCode
     self.stepUp = stepUp
+    self.notReady = notReady
     self.errorHandler = errorHandler
     self.spread = spread
     self.log = log
@@ -187,6 +194,8 @@ public final class ConversationSelection {
   /// Leaves selection mode and drops everything pending.
   public func exit() {
     selected = []
+    unreadyFollow?.cancel()
+    unreadyFollow = nil
     fromSheet = false
     pendingHide = []
     afterNewCode = nil
@@ -259,6 +268,8 @@ public final class ConversationSelection {
   public func onConfirm(alsoOnOtherSide: Bool = false) {
     guard let action = state.pendingConfirmation else { return }
     let targets = selected
+    // Read before the selection ends, which stops following them
+    let unready = unready
     exit()
     launch { [self] in
       var failed = 0
@@ -268,7 +279,8 @@ public final class ConversationSelection {
         defer { state.isErasing = false }
         await spread(targets.map(\.id))
         for target in targets {
-          let outcome = await deleteOne(target, alsoOnOtherSide: alsoOnOtherSide)
+          let outcome = await deleteOne(
+            target, alsoOnOtherSide: alsoOnOtherSide && !unready.contains(target.id))
           // Alone, an unreachable whistle asks the person what to do; among others it counts as a
           // failure
           if outcome == .unreachable && targets.count == 1 {
@@ -428,9 +440,30 @@ public final class ConversationSelection {
     state.actions = ConversationActions.available(selection: selected, inHiddenList: inHiddenList)
     state.fromSheet = fromSheet
     state.soleType = selected.count == 1 ? selected[0].type : nil
-    state.soleStatus = selected.count == 1 ? selected[0].status : nil
     state.soleName = selected.count == 1 ? selected[0].displayName : nil
-    state.deleteReachesOtherSide = selected.contains { DeleteReach.isOffered(for: $0) }
+    publishReach()
+    followUnready()
+  }
+
+  private func publishReach() {
+    // A group not set up here words its delete as one of the copy on this device
+    state.soleStatus =
+      selected.count == 1 && !unready.contains(selected[0].id) ? selected[0].status : nil
+    state.deleteReachesOtherSide = selected.contains {
+      !unready.contains($0.id) && DeleteReach.isOffered(for: $0)
+    }
+  }
+
+  private func followUnready() {
+    guard unreadyFollow == nil, !selected.isEmpty else { return }
+    let stream = notReady()
+    unreadyFollow = Task { [weak self] in
+      for await next in stream {
+        guard let self, !Task.isCancelled else { return }
+        self.unready = next
+        self.publishReach()
+      }
+    }
   }
 
   private func failNewCode(_ error: SecretCodeError) {

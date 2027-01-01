@@ -12,6 +12,7 @@ import NyxProtocol
 import NyxPush
 import UIKit
 import UserNotifications
+import os
 
 /// `CallsFacade` for the screens: the controller's commands, and the availability of a call
 /// button (`docs/protocols/calls.md`, "On the device"). A conversation is callable when it is an
@@ -27,11 +28,13 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   private let pinMailbox: @Sendable (_ conversationID: String, _ open: Bool) async -> Void
   private let rootOf: @Sendable (String) async -> String
   private let microphone: @Sendable () async -> Bool
+  private let chats: @Sendable () -> any ChatSetupDirectory
 
   init(
     controller: CallController, signaling: MediatorCallSignaling,
     store: @escaping @Sendable () -> GRDBCallStore,
     torForAll: @escaping @Sendable () -> AsyncStream<Bool>,
+    chats: @escaping @Sendable () -> any ChatSetupDirectory,
     isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
     pinMailbox: @escaping @Sendable (String, Bool) async -> Void = { _, _ in },
     rootOf: @escaping @Sendable (String) async -> String = { $0 },
@@ -45,6 +48,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     self.signaling = signaling
     self.store = store
     self.torForAll = torForAll
+    self.chats = chats
   }
 
   // MARK: - CallPeerResolver
@@ -97,6 +101,9 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
               ticker.yield()
             }
           },
+          Task {
+            for await _ in chats().observeNotReady() { ticker.yield() }
+          },
         ]
         ticker.onTermination = { _ in
           for source in sources { source.cancel() }
@@ -125,6 +132,8 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   }
 
   private func availability(conversationID: String) async -> CallAvailability {
+    // A chat this linked device cannot write in yet takes no call
+    if await chats().isNotReady(conversationID) { return .notOffered }
     var tor = false
     for await value in torForAll() {
       tor = value
@@ -149,7 +158,52 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     return tor ? .ipWarning : .available
   }
 
-  public func observeLog() -> AsyncStream<[CallLogRow]> { store().observeLogRows() }
+  /// A row of a chat that takes no call yet is not one to call back from.
+  public func observeLog() -> AsyncStream<[CallLogRow]> {
+    Self.withoutCalls(store().observeLogRows(), in: chats().observeNotReady())
+  }
+
+  static func withoutCalls(
+    _ log: AsyncStream<[CallLogRow]>, in notReady: AsyncStream<Set<String>>
+  ) -> AsyncStream<[CallLogRow]> {
+    let (stream, continuation) = AsyncStream.makeStream(
+      of: [CallLogRow].self, bufferingPolicy: .bufferingNewest(1))
+    let latest = OSAllocatedUnfairLock(
+      initialState: (rows: [CallLogRow]?.none, notReady: Set<String>?.none))
+    let publish: @Sendable ([CallLogRow]?, Set<String>?) -> Void = { rows, chats in
+      latest.withLock { latest in
+        if let rows { latest.rows = rows }
+        if let chats { latest.notReady = chats }
+        guard let rows = latest.rows, let notReady = latest.notReady else { return }
+        continuation.yield(
+          rows.map { row in
+            guard row.isCallable, notReady.contains(row.entry.conversationID) else { return row }
+            return CallLogRow(
+              entry: row.entry, displayName: row.displayName, isCallable: false,
+              picture: row.picture)
+          })
+      }
+    }
+    let task = Task {
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask {
+          for await rows in log { publish(rows, nil) }
+        }
+        group.addTask {
+          var answered = false
+          for await chats in notReady {
+            answered = true
+            publish(nil, chats)
+          }
+          // A directory with no answer leaves every row as it is
+          if !answered { publish(nil, []) }
+        }
+      }
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
+  }
 
   public func observeConversationLog(conversationID: String) -> AsyncStream<[CallLogEntry]> {
     store().observeConversationLog(conversationID: conversationID)

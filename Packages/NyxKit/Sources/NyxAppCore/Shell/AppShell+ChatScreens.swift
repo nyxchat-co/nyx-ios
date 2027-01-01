@@ -40,6 +40,7 @@ extension AppShell {
         selection: selection(session),
         pendingShare: app.pendingShareStore,
         notifier: notifier,
+        observeChatSetup: ObserveChatSetupUseCase(directory: session.chatSetups),
         globalErrorHandler: app.errorHandler)
     }
   }
@@ -151,6 +152,9 @@ extension AppShell {
           whistles.busyRetryAt(conversationId: $0)
         },
         observeOwnPicture: { [account = session.accountStore] in account.observePicture() },
+        observeChatSetup: { [setups = ObserveChatSetupUseCase(directory: session.chatSetups)] in
+          setups($0)
+        },
         globalErrorHandler: app.errorHandler)
       let findContactChat = GetConversationForContactUseCase(messageRepository: messages)
       viewModel.findChatWith = { try? await findContactChat($0) }
@@ -158,6 +162,7 @@ extension AppShell {
       viewModel.onDeleteAsked = { [globalModalManager] name in
         globalModalManager.announceDeleteAsked(name: name)
       }
+      viewModel.handBackShare = { [store = app.pendingShareStore] in store.offer($0) }
       // A share the user just placed here, which waits for this chat (`PendingShareStore`)
       if let shared = app.pendingShareStore.claim(conversationId) {
         viewModel.onSharedIn(shared)
@@ -180,7 +185,8 @@ extension AppShell {
           requestNotificationPermission: app.requestNotificationPermission,
           spread: session.spreadChats),
         openNoteToSelf: OpenNoteToSelfUseCase(messageRepository: messages),
-        selection: selection(session))
+        selection: selection(session),
+        observeChatSetup: ObserveChatSetupUseCase(directory: session.chatSetups))
     }
   }
 
@@ -301,7 +307,7 @@ extension AppShell {
         conversationId: conversationId, attachmentId: attachmentId, origin: origin,
         messages: session.messageRepository, openViewOnce: session.openViewOnceUseCase,
         consumeViewOnce: session.consumeViewOnceUseCase,
-        deleteMessages: session.deleteMessagesUseCase)
+        deleteMessages: session.deleteMessagesUseCase, chatSetups: session.chatSetups)
     }
   }
 
@@ -335,7 +341,7 @@ extension AppShell {
     conversationId: String, attachmentId: String, origin: AttachmentViewerOrigin,
     messages: any MessageRepository,
     openViewOnce: any UseCase<String, Bool>, consumeViewOnce: any UseCase<String, Void>,
-    deleteMessages: DeleteMessagesUseCase,
+    deleteMessages: DeleteMessagesUseCase, chatSetups: any ChatSetupDirectory,
     makeMediaPlayer: @escaping @MainActor (AVPlayer) -> any AttachmentMediaPlayer = {
       AVAttachmentMediaPlayer(player: $0)
     }
@@ -353,6 +359,7 @@ extension AppShell {
       openViewOnceUseCase: openViewOnce,
       consumeViewOnceUseCase: consumeViewOnce,
       deleteMessagesUseCase: deleteMessages,
+      observeChatSetup: ObserveChatSetupUseCase(directory: chatSetups),
       makeMediaPlayer: makeMediaPlayer,
       chatRequests: viewerChatRequests,
       globalErrorHandler: app.errorHandler)

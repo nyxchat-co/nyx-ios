@@ -26,7 +26,7 @@ struct SyncOutboxTests {
     store = SyncStore(database: storage.database)
     outbox = SyncOutbox(
       store: store, devices: storage.deviceStore, conversations: storage.conversations,
-      contacts: ContactStore(database: storage.database), wire: wire,
+      contacts: ContactStore(database: storage.database), wire: wire, draw: { $0.lowerBound },
       clock: ManualClock(wallMillis: 1_000))
   }
 

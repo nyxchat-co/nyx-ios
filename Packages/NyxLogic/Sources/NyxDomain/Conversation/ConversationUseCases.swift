@@ -289,12 +289,14 @@ public struct DeleteConversationUseCase: UseCase {
   private let whistleRepository: any WhistleRepository
   private let messageDeletion: any MessageDeletionRepository
   private let flush: FlushControlOutboxUseCase
+  private let setups: any ChatSetupDirectory
 
   public init(
     messageRepository: any MessageRepository, groupRepository: any GroupRepository,
     whistleRepository: any WhistleRepository, messageDeletion: any MessageDeletionRepository,
-    flush: FlushControlOutboxUseCase
+    flush: FlushControlOutboxUseCase, setups: any ChatSetupDirectory
   ) {
+    self.setups = setups
     self.messageRepository = messageRepository
     self.groupRepository = groupRepository
     self.whistleRepository = whistleRepository
@@ -319,7 +321,10 @@ public struct DeleteConversationUseCase: UseCase {
     }
 
     do {
-      if params.forEveryone,
+      // In a chat that is not set up on this device nothing reaches the other side, a leave
+      // included: the copy here is all there is to delete
+      let unready = await setups.isNotReady(conversationId)
+      if params.forEveryone, !unready,
         let conversation = try await messageRepository.getConversationById(
           conversationId), DeleteReach.isOffered(for: conversation)
       {
@@ -327,7 +332,7 @@ public struct DeleteConversationUseCase: UseCase {
         // asks the other side and the delete here
         return try await Task { try await deleteForEveryone(conversation) }.value
       }
-      if try await isActiveGroupOfOurs(conversationId) {
+      if !unready, try await isActiveGroupOfOurs(conversationId) {
         let left = await groupRepository.leaveGroup(groupId: conversationId)
         // A leave that failed may still have committed before its delivery failed; only a group
         // we are still in keeps its history.

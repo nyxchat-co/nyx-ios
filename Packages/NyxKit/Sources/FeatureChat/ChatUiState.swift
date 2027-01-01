@@ -179,6 +179,8 @@ public struct ChatUiState: Sendable {
   /// removal it starts.
   public var isGroupCreator = false
   public var wasRemovedFromGroup = false
+  /// Why this linked device cannot write in the chat yet, or nil.
+  public var chatSetup: ChatSetup?
   public var memberPendingRemoval: GroupMemberUi?
   public var isRemovingMember = false
   /// Send was pressed on a whistle draft over `messageLimit`. The draft stays, and the composer
@@ -326,7 +328,7 @@ public struct ChatUiState: Sendable {
 
   /// Whether a message that failed to send can be retried: not in a closed whistle or a group we
   /// left, which take nothing new. Their failed messages stay FAILED, with no retry offered.
-  public var canRetrySend: Bool { !isWhistleClosed && !isGroupLeft }
+  public var canRetrySend: Bool { !isWhistleClosed && !isGroupLeft && chatSetup == nil }
 
   /// Whether the composer accepts anything.
   ///
@@ -336,7 +338,7 @@ public struct ChatUiState: Sendable {
   /// not be routed to a conversation on the other device.
   public var canSendMessage: Bool {
     !isWhistlePending && !isWhistleClosed && !isGroupLeft && pendingConnection == nil
-      && !isSendingHeld && !isBlocked
+      && !isSendingHeld && !isBlocked && chatSetup == nil
   }
 
   /// The match the list is parked on, or nil when there is none.
@@ -372,12 +374,13 @@ public struct ChatUiState: Sendable {
   /// False for a closed whistle and for a group we left. Nothing can be sent there again, so the
   /// field and its character counter leave rather than sit inert under the thread; the banner says
   /// why, and the message list takes their room back. A pending whistle keeps its composer,
-  /// disabled through `canSendMessage`, because acceptance opens it.
+  /// disabled through `canSendMessage`, because acceptance opens it. False too while a linked
+  /// device cannot write in the chat yet (`chatSetup`); its draft is kept meanwhile.
   ///
   /// The predicate tests the row rather than `isLoadingConversation` because the chat data
   /// observation's first value clears both loading flags before any row arrives.
   public var showsComposer: Bool {
-    conversation != nil && !isWhistleClosed && !isGroupLeft && !isBlocked
+    conversation != nil && !isWhistleClosed && !isGroupLeft && !isBlocked && chatSetup == nil
   }
 
   /// The most text one message may carry here, in characters, or nil where no character limit
@@ -529,10 +532,18 @@ public struct ChatUiState: Sendable {
   /// thread, with every voice note, for as long as the composer holds it before it is sent.
   public var showsVoiceWarning: Bool { isWhistle && pendingVoiceNote != nil }
 
+  /// Whether anything that tells the other side is offered. Not in a chat this linked device cannot
+  /// write in yet (`chatSetup`): a reaction, a pin, a delete for everyone, a leave or a call would
+  /// look done here and reach nobody. What only reads, and a delete here, stay.
+  public var takesActions: Bool { chatSetup == nil }
+
+  /// The conversation as the rules of those actions read it: none where they are not offered.
+  public var actingConversation: Conversation? { takesActions ? conversation : nil }
+
   /// The disappearing-messages timer is offered in a live direct chat or group; never in a whistle
   /// thread, and not once a group is left or the chat closed.
   public var canSetTimer: Bool {
-    guard let conversation else { return false }
+    guard let conversation = actingConversation else { return false }
     return (conversation.type == .direct || conversation.type == .group)
       && conversation.status == .active
   }
@@ -574,19 +585,19 @@ public struct ChatUiState: Sendable {
 
   /// Leaving is offered on an ACTIVE group only: a group we left has nothing left to leave.
   public var canLeaveGroup: Bool {
-    isGroup && conversation?.status == .active && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && !isLeavingGroup
   }
 
   /// Removing a member is offered to the group's creator only, in an ACTIVE group, and not while a
   /// leave or another removal is under way (`docs/protocols/groups.md`, "Leaving and removal").
   public var canRemoveMembers: Bool {
-    isGroup && conversation?.status == .active && isGroupCreator && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
       && !isRemovingMember
   }
 
   /// Renaming is offered to the group's creator only, in an ACTIVE group (`group-info`).
   public var canRenameGroup: Bool {
-    isGroup && conversation?.status == .active && isGroupCreator && !isLeavingGroup
+    isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
   }
 
   /// Our own DID inside this conversation. For a group that is our per-group DID, which is what

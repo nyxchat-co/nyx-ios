@@ -56,7 +56,8 @@ struct MailboxMigratorTests {
     mintDevices: @escaping @Sendable () async -> Int = { 0 }, isMain: Bool = true,
     linkedDevices: @escaping @Sendable (String) async -> [String] = { _ in [] },
     oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
-    times: MailboxMoveTimes = .passed()
+    times: MailboxMoveTimes = .passed(), linkPair: LinkPairQuiet? = nil,
+    unit: @escaping @Sendable () -> Double = { 1 - exp(-1.0) }
   ) -> MailboxMigrator {
     let clock = clock
     let answered = answered
@@ -66,6 +67,7 @@ struct MailboxMigratorTests {
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
+      linkPair: linkPair ?? .none(), firstWrites: .none(storage),
       devicesPending: devicesPending,
       mintDevice: mintDevice, mintDevices: mintDevices, isMain: { isMain },
       backupOutdated: { [backupMarks] in backupMarks.withLock { $0 += 1 } },
@@ -73,10 +75,29 @@ struct MailboxMigratorTests {
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
       serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
-      now: { clock.withLock { $0 } }, sleep: { _ in }, unit: { 1 - exp(-1.0) })
+      now: { clock.withLock { $0 } }, sleep: { _ in }, unit: unit)
   }
 
   private func advance(_ millis: Int64) { clock.withLock { $0 += millis } }
+
+  /// A look every 15 s for `seconds` of a session that stays open, or until `done`.
+  private func stayOpen(
+    _ migrator: MailboxMigrator, seconds: Int, until done: () -> Bool = { false }
+  ) async {
+    for _ in 0..<(seconds / 15) where !done() {
+      advance(15_000)
+      await migrator.run()
+    }
+  }
+
+  /// The pair of a linked device whose link was last up `ago` before now.
+  private func linkPair(upAgo ago: Int64, times: MailboxMoveTimes) -> LinkPairQuiet {
+    let clock = clock
+    return LinkPairQuiet(
+      pairs: { ["did:mb:link"] }, lastUp: { _ in clock.withLock { $0 } - ago },
+      hitPending: { _ in false }, times: times, anonymity: FixedAnonymity(isOn: true),
+      now: { clock.withLock { $0 } }, draw: { $0.lowerBound })
+  }
 
   private func ourDid(of chat: String) async throws -> String? {
     try await storage.conversations.getConversationById(chat)
@@ -193,11 +214,165 @@ struct MailboxMigratorTests {
 
     await migrator.run()
     #expect(made.withLock { $0 } == 0)
-    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds + 1)
+    // The least wait is added to the draw, it does not replace a short one
+    advance(AppConstants.Mailbox.rotationGapMax.wholeMilliseconds)
+    await migrator.run()
+    #expect(made.withLock { $0 } == 0)
+    advance(30 * 60 * 1_000)
     await migrator.run()
     #expect(made.withLock { $0 } == 1)
     await migrator.run()
     #expect(made.withLock { $0 } == 1)
+  }
+
+  @Test(
+    "a mailbox that came due while the app did not run waits some minutes, at a session's start or later",
+    arguments: [true, false])
+  func overdueMintWaits(atStart: Bool) async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let times = MailboxMoveTimes.inMemory(atStart ? ["device_next_new_mint_at": 1] : [:])
+    let migrator = migrator(
+      devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false, times: times)
+    await migrator.run()
+    if !atStart { advance(24 * 60 * 60 * 1_000) }
+    if !atStart { await migrator.run() }
+
+    // 5 min and 0.63 of 35 min of open time: a little over 27 min
+    await stayOpen(migrator, seconds: 27 * 60)
+    #expect(made.withLock { $0 } == 0)
+    // Time in which the app did not run is none of it
+    advance(24 * 60 * 60 * 1_000)
+    await migrator.run()
+    #expect(made.withLock { $0 } == 0)
+    await stayOpen(migrator, seconds: 60)
+    #expect(made.withLock { $0 } == 1)
+  }
+
+  @Test("sessions of three minutes add up until the mailbox is made")
+  func shortSessionsAddUp() async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let times = MailboxMoveTimes.inMemory(["device_next_new_mint_at": 1])
+
+    var sessions = 0
+    while made.withLock({ $0 }) == 0, sessions < 20 {
+      sessions += 1
+      let session = migrator(
+        devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false,
+        times: times)
+      await session.run()
+      await stayOpen(session, seconds: 3 * 60, until: { made.withLock { $0 } == 1 })
+      advance(24 * 60 * 60 * 1_000)
+    }
+
+    #expect(sessions == 10)
+  }
+
+  @Test("a ready mailbox waits for a quiet link pair however long, with the app off the pair")
+  func mintWaitsForAQuietPair() async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let times = MailboxMoveTimes.inMemory(["device_next_new_mint_at": 1])
+    let busy = OSAllocatedUnfairLock(initialState: true)
+    let clock = clock
+    let pair = LinkPairQuiet(
+      pairs: { ["did:mb:link"] },
+      lastUp: { _ in clock.withLock { $0 } - (busy.withLock { $0 } ? 0 : 41 * 60 * 1_000) },
+      hitPending: { _ in false }, times: times, anonymity: FixedAnonymity(isOn: true),
+      now: { clock.withLock { $0 } }, draw: { $0.lowerBound })
+    let migrator = migrator(
+      devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false,
+      times: times, linkPair: pair)
+    await migrator.run()
+
+    await stayOpen(migrator, seconds: 60 * 60)
+    advance(3 * 24 * 60 * 60 * 1_000)
+    await stayOpen(migrator, seconds: 60 * 60)
+    #expect(made.withLock { $0 } == 0)
+    #expect(await pair.held() == ["did:mb:link"])
+
+    for _ in 0..<3 { await migrator.sessionOpened() }
+    #expect(await pair.held().isEmpty)
+
+    busy.withLock { $0 = false }
+    await stayOpen(migrator, seconds: 5 * 60, until: { made.withLock { $0 } == 1 })
+
+    #expect(made.withLock { $0 } == 1)
+    // And the app leaves the pair alone for a while after it
+    #expect(await pair.held() == ["did:mb:link"])
+  }
+
+  @Test("a mailbox that was ready before the app opened is not made as it opens")
+  func readyMintAtOpen() async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let migrator = migrator(
+      devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false,
+      times: .inMemory(["device_new_mint_owed_ms": 1]))
+    await migrator.run()
+
+    await stayOpen(migrator, seconds: 150)
+    #expect(made.withLock { $0 } == 0)
+    await stayOpen(migrator, seconds: 15)
+    #expect(made.withLock { $0 } == 1)
+  }
+
+  @Test("a wait past the longest is drawn again, not cut down to it")
+  func longWaitDrawnAgain() async throws {
+    let times = MailboxMoveTimes.inMemory()
+    let draws = OSAllocatedUnfairLock(initialState: [0.999_999])
+    let migrator = migrator(
+      devicesPending: { 1 }, isMain: false, times: times,
+      unit: { draws.withLock { $0.popLast() ?? 0.5 } })
+
+    await migrator.run()
+
+    let wait = Duration.seconds(30 * 60) + MailboxMigrator.gap(chatsLeft: 1, unit: 0.5)
+    #expect(
+      try times.due("device_next_new_mint_at") - clock.withLock { $0 } == wait.wholeMilliseconds)
+  }
+
+  @Test("a pair that was up long ago holds no mailbox back")
+  func aQuietPairHoldsNothing() async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let times = MailboxMoveTimes.inMemory(["device_next_new_mint_at": 1])
+    let migrator = migrator(
+      devicesPending: { 1 }, mintDevice: { made.withLock { $0 += 1 } }, isMain: false,
+      times: times, linkPair: linkPair(upAgo: 41 * 60 * 1_000, times: times))
+    await migrator.run()
+
+    await stayOpen(migrator, seconds: 30 * 60, until: { made.withLock { $0 } == 1 })
+
+    #expect(made.withLock { $0 } == 1)
+  }
+
+  @Test("a level lowered ends the wait of a mailbox that is owed, and gives the pair back")
+  func loweredLevelEndsTheOwedWait() async throws {
+    let times = MailboxMoveTimes.inMemory(
+      ["device_new_mint_owed_ms": 600_000, "link_pair_held_sessions": 2])
+
+    await migrator(
+      on: false, devicesPending: { 1 }, isMain: false, times: times,
+      linkPair: linkPair(upAgo: 0, times: times)
+    ).run()
+
+    #expect(try times.due("device_new_mint_owed_ms") == 0)
+    #expect(try times.due("link_pair_held_sessions") == 0)
+  }
+
+  @Test(
+    "the wait drawn for a DID is dropped once none waits or the level fell, and an old one never fires",
+    arguments: [(0, true), (1, false)])
+  func mintWaitDropped(waiting: Int, on: Bool) async throws {
+    let made = OSAllocatedUnfairLock(initialState: 0)
+    let mint: @Sendable () async -> Void = { made.withLock { $0 += 1 } }
+    // A wait that has passed, as 1.0.2 kept it
+    let times = MailboxMoveTimes.inMemory(["device_next_mint_at": 1])
+
+    await migrator(devicesPending: { 1 }, mintDevice: mint, isMain: false, times: times).run()
+    #expect(made.withLock { $0 } == 0)
+    #expect(try times.due("device_next_new_mint_at") > 0)
+
+    await migrator(on: on, devicesPending: { waiting }, isMain: false, times: times).run()
+
+    #expect(try times.due("device_next_new_mint_at") == 0)
   }
 
   @Test("a rebind carries the list for the new root, and the devices follow once the peer answers")
@@ -213,7 +388,31 @@ struct MailboxMigratorTests {
     answered.withLock { _ = $0.insert(rotation.mailboxDid) }
     await migrator.run()
 
-    #expect(lists.moves.withLock { $0 } == ["\(rotation.oldDid) \(rotation.mailboxDid)"])
+    #expect(
+      lists.moves.withLock { $0 } == [
+        "\(rotation.oldDid) \(rotation.mailboxDid)", "settled \(rotation.mailboxDid)",
+      ])
+  }
+
+  @Test(
+    "a tablet's DID is taken under the mailbox the chat moved to, made after the move or while it waited",
+    arguments: [false, true])
+  func reportAroundAMoveOntoAMailbox(whileAwaited: Bool) async throws {
+    let tablet = try await LinkedTablet.link(to: storage)
+    let migrator = migrator(lists: tablet.lists)
+    await migrator.run()
+    let rotation = try #require(channel.rotations.first)
+    let peer = rotation.oldDid == Self.ourOne ? Self.peerOfOne : Self.peerOfTwo
+
+    if whileAwaited { try await tablet.report(root: rotation.oldDid, peer: peer) }
+    answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    await migrator.run()
+    if !whileAwaited { try await tablet.report(root: rotation.oldDid, peer: peer) }
+
+    #expect(try await tablet.devices(of: rotation.mailboxDid) == [LinkedTablet.did])
+    #expect(try await tablet.isSentList(of: rotation.mailboxDid))
+    #expect(tablet.owed.last == peer)
+    if !whileAwaited { #expect(tablet.released.isEmpty) }
   }
 
   @Test("a linked device moves no chat")
@@ -515,7 +714,8 @@ struct MailboxMigratorTests {
         },
         forgetMarks: { did in forgotten.withLock { $0.append(did) } },
         moveMarks: { _, old, _ in forgotten.withLock { $0.append(old) } },
-        groupMemberStore: storage.groupMembers, messageStore: storage.messages,
+        linkPair: .none(), firstWrites: .none(storage), groupMemberStore: storage.groupMembers,
+        messageStore: storage.messages,
         groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
         transaction: GRDBTransactionRunner(database: storage.database),
         serviceEndpoint: { "https://mediator.example" }, mediatorDID: "did:peer:2.EzMediator",
@@ -581,6 +781,10 @@ final class RecordingRebindLists: RebindLists {
 
   func moved(old: String, new: String) async throws {
     moves.withLock { $0.append("\(old) \(new)") }
+  }
+
+  func settle(new: String) async throws {
+    moves.withLock { $0.append("settled \(new)") }
   }
 
   func dropped(new: String) async throws {}

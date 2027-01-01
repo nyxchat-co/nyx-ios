@@ -47,7 +47,7 @@ struct SyncApplierTests {
       log: RecordingLogSink().log(.persistence))
     outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: ScriptedControlWire(), clock: clock)
+      contacts: db.contacts, wire: ScriptedControlWire(), draw: { $0.lowerBound }, clock: clock)
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)

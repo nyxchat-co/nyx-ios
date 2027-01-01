@@ -147,6 +147,10 @@ public final class ChatViewModel: BaseViewModel {
   let observeUpdateRequired: @Sendable () -> AsyncStream<UpdateRequired?>
   let observeWhistleBusy: @Sendable (String) -> AsyncStream<Int64?>
   let observeOwnPicture: @Sendable () -> AsyncThrowingStream<AttachmentImageRef?, any Error>
+  let observeChatSetup: @Sendable (String) -> AsyncStream<ChatSetup?>
+  @ObservationIgnored var isChatSetupKnown = false
+  /// Lets a share this chat cannot take wait for another one. Set by the composition root.
+  @ObservationIgnored public var handBackShare: (@MainActor (SharedContent) -> Void)?
   let whistleTransport: any WhistleTransport
   let whistleVoiceWarning: (any WhistleVoiceWarningRepository)?
   let setGroupPictureUseCase: SetGroupPictureUseCase?
@@ -416,6 +420,9 @@ public final class ChatViewModel: BaseViewModel {
       @escaping @Sendable () -> AsyncThrowingStream<
         AttachmentImageRef?, any Error
       > = { AsyncThrowingStream { $0.finish() } },
+    observeChatSetup: @escaping @Sendable (String) -> AsyncStream<ChatSetup?> = { _ in
+      AsyncStream { $0.finish() }
+    },
     clock: any Clock<Duration> = ContinuousClock(),
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
@@ -478,6 +485,7 @@ public final class ChatViewModel: BaseViewModel {
     self.observeUpdateRequired = observeUpdateRequired
     self.observeWhistleBusy = observeWhistleBusy
     self.observeOwnPicture = observeOwnPicture
+    self.observeChatSetup = observeChatSetup
     self.whistleTransport = whistleTransport
     self.whistleVoiceWarning = whistleVoiceWarning
     self.setGroupPictureUseCase = setGroupPictureUseCase
@@ -520,6 +528,7 @@ public final class ChatViewModel: BaseViewModel {
       observeAttachmentSendFailures()
       observeVoiceRecording()
       followUpdateRequired()
+      followChatSetup()
     }
   }
 

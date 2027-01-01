@@ -293,7 +293,8 @@ struct MessageDeletionRepositoryImplTests {
       return DeleteConversationUseCase(
         messageRepository: harness.repository, groupRepository: FakeGroupRepository(),
         whistleRepository: FakeWhistleRepository(), messageDeletion: deletion,
-        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()))
+        flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository()),
+        setups: StubChatSetups())
     }
 
     let first = delete()

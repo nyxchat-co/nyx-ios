@@ -787,7 +787,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     }
   }
 
-  func isHeldForCall(_ mailboxDid: String) -> Bool {
+  /// Whether a call is engaged on `mailboxDid` (`holdForCall`).
+  public func isHeldForCall(_ mailboxDid: String) -> Bool {
     state.withLock { $0.callHolds[mailboxDid] != nil }
   }
 

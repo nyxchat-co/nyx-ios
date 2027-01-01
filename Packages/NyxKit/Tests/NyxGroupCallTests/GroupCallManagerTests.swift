@@ -56,6 +56,8 @@ struct GroupCallManagerTests {
   /// What the manager did with the pairs a call holds, in order.
   private let pairs = OSAllocatedUnfairLock(initialState: [String]())
   private let isOnMailbox = OSAllocatedUnfairLock(initialState: false)
+  /// Whether nothing may be written from our seat yet.
+  private let isHeld = OSAllocatedUnfairLock(initialState: false)
   private var seats: StubSeats { StubSeats(lists: lists, feed: identities) }
   /// The secret of the call we started.
   private let ourSecret = OSAllocatedUnfairLock<GroupCallSecret?>(initialState: nil)
@@ -117,6 +119,7 @@ struct GroupCallManagerTests {
       makeChannel: { [canSeal] _ in IdentityChannel(canSeal: canSeal) },
       system: StubSystem(log: log, ended: ended, isOnSystem: isOnSystem), seats: seats,
       isOnMailbox: { [isOnMailbox] _ in isOnMailbox.withLock { $0 } },
+      firstWriteHeld: { [isHeld] _ in isHeld.withLock { $0 } },
       keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
       releasePairs: { [pairs] in pairs.withLock { $0.append("release") } }, isLinked: { linked },
       leavesTor: { isTor.withLock { $0 } }, isLocked: { [isLocked] in isLocked.withLock { $0 } },
@@ -264,6 +267,7 @@ struct GroupCallManagerTests {
     let testDescription: String
     var linked = true
     var seat: String? = "did:me-linked"
+    var held = false
     let start: GroupCallEntry?
     let join: GroupCallEntry
   }
@@ -274,6 +278,9 @@ struct GroupCallManagerTests {
       join: .started(callId: "c")),
     Seated(
       testDescription: "a linked device the group has no DID of", seat: nil,
+      start: .failed(.mainDeviceOnly), join: .failed(.notReady)),
+    Seated(
+      testDescription: "a linked device that may not write from its seat yet", held: true,
       start: .failed(.mainDeviceOnly), join: .failed(.notReady)),
     Seated(
       testDescription: "no seat on the main device", linked: false, seat: nil,
@@ -287,6 +294,7 @@ struct GroupCallManagerTests {
       $0.ours = row.seat
       $0.hasNone = row.seat == nil
     }
+    isHeld.withLock { $0 = row.held }
     let (manager, _) = manager(blockConnect: false, linked: row.linked, joinable: Self.videoCall)
 
     if let start = row.start {

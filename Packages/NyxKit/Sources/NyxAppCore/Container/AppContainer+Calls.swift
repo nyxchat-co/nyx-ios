@@ -68,6 +68,7 @@ extension AppContainer {
         ringAuthority: DeviceRingAuthority(
           navia: naviaManager, directory: { [unowned self] in session().deviceDirectory },
           store: { [unowned self] in session().deviceStore }),
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         funding: SessionPayFunding(funder: { [unowned self] in session().pay.funder }),
         isPayEnforced: { [unowned self] in session().pay.engine.isEnforced },
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
@@ -168,6 +169,7 @@ extension AppContainer {
         controller: callController, signaling: callSignaling,
         store: { [unowned self] in session().callStore },
         torForAll: { [unowned self] in mediatorRouteRepository.torForAll() },
+        chats: { [unowned self] in session().chatSetups },
         isMailbox: { [unowned self] id in
           (try? await session().mailboxRepository.mailboxDid(conversationId: id)) != nil
         },
@@ -175,10 +177,10 @@ extension AppContainer {
           guard let did = try? await session().mailboxRepository.mailboxDid(conversationId: id)
           else { return }
           if open {
-            mailboxLinks.pin(did)
+            mailboxDialMarks.openChat(did, links: mailboxLinks)
             await mailboxScheduler.pin(did)
           } else {
-            mailboxLinks.unpin(did)
+            mailboxDialMarks.closeChat(did, links: mailboxLinks)
             await mailboxScheduler.pin(nil)
           }
         },
@@ -312,6 +314,7 @@ extension AppContainer {
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile

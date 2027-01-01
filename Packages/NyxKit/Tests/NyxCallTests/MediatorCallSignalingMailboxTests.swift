@@ -80,7 +80,8 @@ struct MediatorCallSignalingMailboxTests {
   private func signaling(
     ringAuthority: any CallRingAuthority = FakeCallRingAuthority(),
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { $0 == Self.mailbox },
-    funding: (any PayFunding)? = nil, isPayEnforced: @escaping @Sendable () -> Bool = { true }
+    funding: (any PayFunding)? = nil, isPayEnforced: @escaping @Sendable () -> Bool = { true },
+    held: String? = nil
   ) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     correlator.onAuthenticated(
@@ -93,8 +94,9 @@ struct MediatorCallSignalingMailboxTests {
       mediatorDidRepository: dids, lockDeadlineCheck: FakeLockDeadlineCheck(),
       mediatorDID: "did:peer:2.EzMediator")
     return MediatorCallSignaling(
-      client: client, packer: packer, ringAuthority: ringAuthority, funding: funding,
-      isPayEnforced: isPayEnforced, isMailbox: isMailbox, mailboxControl: control,
+      client: client, packer: packer, ringAuthority: ringAuthority,
+      firstWriteHeld: { $0 == held }, funding: funding, isPayEnforced: isPayEnforced,
+      isMailbox: isMailbox, mailboxControl: control,
       mailboxPacker: mailboxSide, bringUpMailbox: { [mailboxSide] _ in mailboxSide.linkComesUp })
   }
 
@@ -108,6 +110,27 @@ struct MediatorCallSignalingMailboxTests {
     await calls.release(usernames: ["u"], from: Self.main)
 
     #expect(control.requests.map(\.did) == [Self.mailbox, Self.mailbox])
+  }
+
+  @Test("nothing of a call leaves a mailbox that may not be written from yet")
+  func heldMailboxSendsNothing() async {
+    let peer = CallPeer(
+      conversationID: "c1", ourDid: Self.mailbox, peerDid: Self.peerDid, displayName: "Ana")
+    let marks = MarkRecorder()
+    let calls = signaling(funding: marks, held: Self.mailbox)
+
+    let offer = await calls.relay(
+      Self.signal(.offer(rev: 1, media: [.audio], sdp: "v=0 offer")), to: peer)
+    let ringing = await calls.relay(Self.signal(.ringing), to: peer)
+    let grant = await calls.requestIceServers(from: Self.mailbox)
+    await calls.release(usernames: ["u"], from: Self.mailbox)
+
+    #expect(offer == .failed(.unavailable, mayBeQueued: false))
+    #expect(ringing == .failed(.unavailable, mayBeQueued: false))
+    #expect(grant == .refused(.notSupported))
+    #expect(control.requests.isEmpty)
+    #expect(marks.asked.isEmpty)
+    #expect(writer.writes.isEmpty)
   }
 
   @Test(

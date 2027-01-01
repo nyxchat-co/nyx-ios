@@ -26,6 +26,9 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private let routes = CallRoutes()
   private let devices: (any CallDevices)?
   private let client: MediatorControlClient
+  /// Whether nothing is to be written from a DID of ours yet (`FirstWriteWait`): no signal of a
+  /// call and no TURN request leaves from it then.
+  private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
   private let isMailbox: @Sendable (String) async throws -> Bool
   private let mailboxControl: (any WhistleControl)?
   private let mailboxPacker: (any MailboxPeerPacking)?
@@ -46,6 +49,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   public init(
     client: MediatorControlClient, packer: any MediatorFramePacking,
     ringAuthority: any CallRingAuthority,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
     funding: (any PayFunding)? = nil,
     isPayEnforced: @escaping @Sendable () -> Bool = { true },
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -58,6 +62,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   ) {
     self.devices = devices
     self.client = client
+    self.firstWriteHeld = firstWriteHeld
     self.isMailbox = isMailbox
     self.mailboxControl = mailboxControl
     self.mailboxPacker = mailboxPacker
@@ -153,6 +158,8 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   }
 
   private func relayOne(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    // Before the pack and the pay mark, and not left to `send`, which a signal that waits retries
+    if await firstWriteHeld(peer.ourDid) { return .failed(.unavailable, mayBeQueued: false) }
     guard let jwe = await packInner(signal, peer: peer) else {
       return .failed(.notSupported, mayBeQueued: false)
     }
@@ -366,6 +373,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     _ type: String, requires: Set<MediatorFeature>, members: JSONObject, id: String?,
     from ourDid: String?
   ) async throws -> ControlResult {
+    if let ourDid, await firstWriteHeld(ourDid) { return .notSent(.notConnected) }
     if let ourDid, let mailboxControl {
       guard let mailbox = try await kind(of: ourDid) else { return .notSent(.notConnected) }
       if mailbox {

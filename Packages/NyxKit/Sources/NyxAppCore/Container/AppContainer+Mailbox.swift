@@ -17,16 +17,42 @@ extension AppContainer {
     WakeTagRegistry(store: wakeTagStore, registered: { [unowned self] in scheduleWakeRefresh() })
   }
 
+  /// Which dials the next link-ups of the mailboxes answer.
+  var mailboxDialMarks: MailboxDialMarks {
+    single { MailboxDialMarks() }
+  }
+
   /// The scheduler that opens the mailbox links for a wake, a send and the sweep.
   var mailboxScheduler: MailboxScheduler {
     single {
       let scheduler = MailboxScheduler(
         dialer: MailboxLinksDialer(
           links: mailboxLinks, directory: { [unowned self] in session().mailboxRepository },
-          closeDue: { [unowned self] in await session().mailboxCloser.closeNextDue() }))
+          closeDue: { [unowned self] in await session().mailboxCloser.closeNextDue() },
+          marks: mailboxDialMarks,
+          report: { [unowned self] in await session().linkReportSweep.due(openFor: $0) },
+          leftAlone: { [unowned self] in await session().linkPairQuiet.held() },
+          askOwed: { [unowned self] in await session().firstWriteWait.owed() },
+          awaitingLinkUp: { [unowned self] in await session().firstWriteWait.awaitingLinkUp() },
+          transferring: { [unowned self] in await mailboxesInTransfer() }))
       mailboxLinks.observe(SchedulerActivity(scheduler: scheduler))
       return scheduler
     }
+  }
+
+  /// The mailboxes whose chat a transfer of this process is working on, in either lane.
+  func mailboxesInTransfer() async -> Set<String> {
+    let running = transferRunner.runningConversations()
+      .union(whistleTransferRunner.runningConversations())
+    var dids: Set<String> = []
+    for conversationId in running {
+      // The registry's DID, which on a linked device is not the chat's
+      if let did = try? await session().mailboxRepository.mailboxDid(conversationId: conversationId)
+      {
+        dids.insert(did)
+      }
+    }
+    return dids
   }
 
   var dailyMainDial: DailyMainDial {
@@ -80,6 +106,7 @@ extension AppContainer {
             }
           }
         },
+        dialMarks: mailboxDialMarks,
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
             $0 == mailbox.did
@@ -289,6 +316,7 @@ final class MailboxMaintenance: WhistleSession {
   private let renewMarks: @Sendable (String) async -> Void
   private let retryUnlinks: @Sendable (String) async -> Void
   private let replayOutbox: @Sendable (String) async -> Void
+  private let dialMarks: MailboxDialMarks
   private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let replays = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
@@ -310,12 +338,13 @@ final class MailboxMaintenance: WhistleSession {
     closeOrphans: @escaping @Sendable () async -> Void,
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
-    replayOutbox: @escaping @Sendable (String) async -> Void,
+    replayOutbox: @escaping @Sendable (String) async -> Void, dialMarks: MailboxDialMarks,
     dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
     follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
     self.replayOutbox = replayOutbox
+    self.dialMarks = dialMarks
     self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
@@ -389,6 +418,8 @@ final class MailboxMaintenance: WhistleSession {
       $0 = demandTask
     }
     Task {
+      // Before the hits: what this session holds back is counted first
+      await migrator().sessionOpened()
       await scheduler.start()
       // Picked before the migrator makes any mailbox, so a new one is never taken for a leftover
       await closeOrphans()
@@ -425,11 +456,12 @@ final class MailboxMaintenance: WhistleSession {
   /// What the mailbox owes besides its messages goes on its link, in a task of its own, so no mailbox
   /// waits for another.
   private func replayOutboxLater(of did: String) {
-    let task = Task { [replayOutbox] in await replayOutbox(did) }
+    let task = dialMarks.linkUp(of: did, replayOutbox)
     replays.withLock { $0.updateValue(task, forKey: did) }?.cancel()
   }
 
   func onSessionClosed() async {
+    dialMarks.reset()
     replays.withLock { tasks in
       for task in tasks.values { task.cancel() }
       tasks.removeAll()

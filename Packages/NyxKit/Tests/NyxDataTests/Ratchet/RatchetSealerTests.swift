@@ -16,8 +16,10 @@ import os
 struct RatchetSealerTests {
   let clock = ManualClock(wallMillis: 1_800_000_000_000)
 
-  private func sealer(for peer: RatchetPeer) -> RatchetSealer {
-    RatchetSealer(service: { peer.service }, devices: { peer.storage.devices }, clock: clock)
+  private func sealer(for peer: RatchetPeer, held: Set<String> = []) -> RatchetSealer {
+    RatchetSealer(
+      service: { peer.service }, devices: { peer.storage.devices },
+      firstWriteHeld: { held.contains($0) }, clock: clock)
   }
 
   private func peers() throws -> (alice: RatchetPeer, bob: RatchetPeer) {
@@ -25,6 +27,50 @@ struct RatchetSealerTests {
       try RatchetPeer(did: "did:peer:2.EzAlice", clock: clock, seed: 1),
       try RatchetPeer(did: "did:peer:2.EzBob", clock: clock, seed: 2)
     )
+  }
+
+  @Test("nothing is sealed from a DID that may not be written from yet, and no init is asked for")
+  func heldDidSealsNothing() async throws {
+    let (alice, bob) = try peers()
+    let bundle = try await bob.service.mintBundle(ourDid: bob.did)
+    _ = try await alice.service.startOutbound(ourDid: alice.did, peerDid: bob.did, bundle: bundle)
+    let held = sealer(for: alice, held: [alice.did])
+
+    await #expect(throws: RatchetNoSessionError.self) {
+      try await held.seal(
+        RatchetOutbound(id: "m-1", type: RatchetPeer.chatType, body: "hello"), from: alice.did,
+        to: bob.did)
+    }
+
+    #expect(try await held.awaits(from: alice.did, to: bob.did))
+    #expect(alice.initSender.all.isEmpty)
+    #expect(try await !sealer(for: alice).awaits(from: alice.did, to: bob.did))
+  }
+
+  @Test(
+    "no init leaves a DID that may not be written from yet, and one leaves once it may",
+    arguments: [true, false])
+  func heldDidSendsNoInit(held: Bool) async throws {
+    let (alice, bob) = try peers()
+    let wire = FakeWhistleWire()
+    wire.carry(alice.did, up: true)
+    let sender = RatchetInitSender(
+      service: { alice.service },
+      navia: NaviaManager(
+        keyGate: KeyGate(),
+        mediatorOrigin: MediatorOriginConfig(origin: "https://mediator.example")),
+      webSocket: FakeWebSocketRepository(connected: true), whistleWire: wire,
+      firstWriteHeld: { _ in held })
+
+    await sender.send(ourDid: alice.did, peerDid: bob.did, reason: .new, haveUntil: nil)
+
+    if held {
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(wire.sent.isEmpty)
+    } else {
+      await waitUntil { !wire.sent.isEmpty }
+      #expect(wire.sent.map(\.whistleDid) == [alice.did])
+    }
   }
 
   @Test("a peer message leaves as the ratchet's message, and opens at the peer under its own id")

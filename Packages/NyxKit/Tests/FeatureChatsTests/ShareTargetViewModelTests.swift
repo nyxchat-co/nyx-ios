@@ -45,7 +45,8 @@ func shareTargetViewModel(
           accessRepository: access, pushAllowed: { true },
           prompter: RecordingNotificationPermissionPrompter())),
       pendingShare: store),
-    selection: rig.selection(), pendingShare: store, notifier: notifier)
+    selection: rig.selection(), pendingShare: store, notifier: notifier,
+    observeChatSetup: ObserveChatSetupUseCase(directory: rig.chatSetups))
 }
 
 /// "Share to": nyx-android's `ShareTargetViewModelTest`, case for case, under its names, and the
@@ -108,6 +109,15 @@ struct ShareTargetViewModelTests {
     #expect(!vm.state.isLoading)
     #expect(vm.state.targets.chats.map(\.id) == ["a"])
     #expect(vm.state.targets.whistles.isEmpty)
+  }
+
+  @Test("should not offer a chat this linked device cannot write in yet")
+  func leavesOutAChatNotSetUp() async {
+    rig.chatSetups.set(["b"])
+
+    let vm = await viewModel(conversation("a", "Family"), conversation("b", "Work"))
+
+    #expect(vm.state.targets.chats.map(\.id) == ["a"])
   }
 
   @Test("should narrow the list by the search text")
