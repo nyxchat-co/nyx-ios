@@ -308,7 +308,8 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// ring, or whose key changed since, answers `not_callable`;
   /// `payment_required` funds its `ring` mark and sends once more. One attempt otherwise, since the
   /// start's own wake still reaches the member. A mailbox DID never rings: its main socket must not
-  /// speak for it. The ring goes from the root, as the start did, so the member matches the two.
+  /// speak for it. The ring goes from the DID this device speaks as, as the start did, so the
+  /// member matches the two.
   ///
   /// - Returns: whether the mediator took the ring, or may have: an answer can be lost on its way.
   public func ringGroup(_ ring: GroupStartRinger.Ring, ttlS: Int64) async -> Bool {
@@ -353,11 +354,13 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   private func groupRelay(
     _ wake: CallRelay.Wake, _ ring: GroupStartRinger.Ring, ttlS: Int64
   ) async -> JSONObject? {
-    guard (try? await isMailbox(ring.ourRoot)) == false,
+    var from: String? = ring.ourRoot
+    if let devices { from = await devices.ourDid(ring.ourRoot) }
+    guard let from, (try? await isMailbox(from)) == false,
       let message = GroupCallRing.message(
-        wake, groupId: ring.groupId, callId: ring.callId, from: ring.ourRoot, to: ring.member),
+        wake, groupId: ring.groupId, callId: ring.callId, from: from, to: ring.member),
       case .packed(let jwe)? = try? await packer.packDirect(
-        message, from: ring.ourRoot, to: ring.member, openNavia: false)
+        message, from: from, to: ring.member, openNavia: false)
     else { return nil }
     return GroupCallRing.relayMembers(
       wake, next: ring.member, token: GroupCallRing.token(key: ring.key, did: ring.member),

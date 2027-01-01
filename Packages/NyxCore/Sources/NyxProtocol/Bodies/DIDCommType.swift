@@ -116,6 +116,9 @@ public enum DIDCommType: String, Sendable, CaseIterable {
   /// The ring key of the sender's DID in a group (`GroupRingKeyBody`), which the members ring it
   /// with. Sent over the group's ratchet sessions, behind another frame.
   case gcallRingKey = "https://didcomm.org/navia/1.0/gcall-ring-key"
+  /// The ring key of a linked device, for its own DID, body and rules as `gcallRingKey`. A type of
+  /// its own, so it is never taken for the key of the member's phone.
+  case gcallRingKeyDevice = "https://didcomm.org/navia/1.0/gcall-ring-key-device"
   /// The person turned a call down, or joined a group call, on another device of the account
   /// (`CallHandledBody`). Only ever the inner message of a `sync sent` item: from a peer it is
   /// dropped.

@@ -67,7 +67,7 @@ public enum GroupCallRing {
   }
 }
 
-/// The `gcall-ring-key` frame: the ring key of the sender's DID in a group, which the members
+/// The `gcall-ring-key` frame, from a linked device `gcall-ring-key-device`: the ring key of the sender's DID in a group, which the members
 /// derive its ring token from (`GroupCallRing.token(key:did:)`). `n` grows with every new key, so
 /// a key that arrives late never replaces a newer one. A quiet frame: it goes only behind another.
 public struct GroupRingKeyBody: Sendable, Equatable, CustomStringConvertible {
@@ -99,9 +99,10 @@ public struct GroupRingKeyBody: Sendable, Equatable, CustomStringConvertible {
   }
 
   public static func frameOf(
-    _ body: GroupRingKeyBody, from: String, to: String, id: String = WireLimits.newID()
+    _ body: GroupRingKeyBody, from: String, to: String, id: String = WireLimits.newID(),
+    type: DIDCommType = .gcallRingKey
   ) -> String {
-    ControlEnvelope.frame(.gcallRingKey, body: body.encoded(), from: from, to: to, id: id)
+    ControlEnvelope.frame(type, body: body.encoded(), from: from, to: to, id: id)
   }
 
   /// The key `body` holds, or nil when the group id is blank, the key is not 32 bytes of unpadded

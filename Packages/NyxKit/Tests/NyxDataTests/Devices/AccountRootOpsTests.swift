@@ -44,7 +44,30 @@ struct AccountRootOpsTests {
         sessions: FakeTransferSessions(), archive: EmptyLinkArchive(),
         directory: DeviceDirectory(store: try TestDatabase().deviceStore)),
       spread: { [told] chats in told.withLock { $0.append(chats) } },
-      releaseLists: { _ in [] })
+      releaseLists: { _ in [] },
+      ourGroupDid: { $0 == "g1" ? "did:mailbox" : nil },
+      isOnMailbox: { $0 == "did:mailbox" })
+  }
+
+  @Test("a chat stays off the main connection where the DID we speak from in it is a mailbox")
+  func staysOffMainOnAMailbox() async throws {
+    messages.stub {
+      $0.getConversationById = { id in
+        guard id != "gone" else { return nil }
+        var direct = chat(id: id)
+        direct.participants = [
+          Participant(
+            userId: id == "c1" ? "did:mailbox" : "did:main", displayName: "Me", avatarUrl: nil,
+            role: .member, joinedAt: 1, isCurrentUser: true)
+        ]
+        return direct
+      }
+    }
+    let ops = try ops()
+
+    var off: [Bool] = []
+    for id in ["g1", "c1", "c2", "gone"] { off.append(await ops.staysOffMain(conversationId: id)) }
+    #expect(off == [true, true, false, false])
   }
 
   @Test("a chat that is hidden or not active is answered as someone we have no chat with")

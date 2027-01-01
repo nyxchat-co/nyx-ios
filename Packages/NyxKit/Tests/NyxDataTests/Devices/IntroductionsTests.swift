@@ -74,6 +74,7 @@ struct IntroductionsTests {
   /// What the test changes under the introductions.
   private struct World: Sendable {
     var maximum = false
+    var mailbox = false
     var heard: Set<String> = []
     var chat: String? = IntroductionsTests.chat
   }
@@ -146,7 +147,8 @@ struct IntroductionsTests {
       atMaximum: { world.withLock { $0.maximum } },
       heard: { _, peer in world.withLock { $0.heard.contains(peer) } },
       chatOf: { _, _ in world.withLock { $0.chat } },
-      changed: { id in reread.withLock { $0.append(id) } }, sleeper: sleeper)
+      changed: { id in reread.withLock { $0.append(id) } },
+      offMain: { _ in world.withLock { $0.mailbox } }, sleeper: sleeper)
     let sealer = RatchetSealer(
       service: { device.service }, devices: { device.storage.devices },
       firstWriteHeld: { _ in false }, introductions: { introductions }, clock: clock)
@@ -174,6 +176,62 @@ struct IntroductionsTests {
     #expect(try await main.isKnown())
     #expect(await main.introductions.ensure(Self.chat))
     #expect(rig.main.asks.isEmpty && main.main.asks.isEmpty, "nothing is asked where none waits")
+  }
+
+  @Test("a chat that speaks from its mailbox asks nothing below Maximum, and what waits stays")
+  func mailboxAsksNothing() async throws {
+    let rig = try await rig()
+    rig.world.withLock { $0.mailbox = true }
+
+    #expect(await !rig.introductions.ensure(from: Self.phoneDid, Self.chat, wait: .seconds(1)))
+    rig.waits(for: Self.bobDid)
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(rig.main.asks.isEmpty)
+    #expect(rig.done.isEmpty && rig.introductions.waitingCount == 0)
+
+    rig.world.withLock { $0.maximum = true }
+    #expect(await rig.introductions.ensure(from: Self.phoneDid, Self.chat, wait: .seconds(1)))
+  }
+
+  struct Members: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var heard: Set<String> = []
+    var mailbox = false
+    var reply: RootRequests.Reply = .timedOut
+    let asks: Int
+    let reached: Bool
+  }
+
+  @Test(
+    "a group is told of this device only where a member cannot know it, and one reached is enough",
+    arguments: [
+      Members(
+        testDescription: "every member knows it", heard: [bobDid, carolDid], asks: 0,
+        reached: true),
+      Members(testDescription: "announced to all", reply: owed(), asks: 1, reached: true),
+      Members(testDescription: "one still owed", reply: owed(carolDid), asks: 1, reached: true),
+      Members(
+        testDescription: "all still owed", reply: owed(bobDid, carolDid), asks: 1,
+        reached: false),
+      Members(
+        testDescription: "no answer, one heard from", heard: [bobDid], asks: 1,
+        reached: true),
+      Members(testDescription: "no answer", asks: 1, reached: false),
+      Members(testDescription: "on a mailbox", mailbox: true, asks: 0, reached: false),
+    ])
+  func membersOfAGroup(row: Members) async throws {
+    let rig = try await rig()
+    rig.world.withLock {
+      $0.heard = row.heard
+      $0.mailbox = row.mailbox
+    }
+    rig.main.answers(row.reply)
+
+    let reached = await rig.introductions.tellMembers(
+      [Self.bobDid, Self.carolDid], of: Self.chat, ourRoot: Self.root, wait: .seconds(1))
+
+    #expect(reached == row.reached)
+    #expect(rig.main.asks.count == row.asks)
   }
 
   struct Row: Sendable, CustomTestStringConvertible {

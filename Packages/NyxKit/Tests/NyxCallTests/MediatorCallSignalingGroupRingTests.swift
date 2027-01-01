@@ -10,7 +10,7 @@ import Testing
 @testable import NyxNetwork
 
 /// The ring a group call's starter sends each member (`docs/protocols/group-calls.md`, "Ring
-/// wake"): from the root the start went from, with the token of the key the member handed us.
+/// wake"): from the DID the start went from, with the token of the key the member handed us.
 @Suite(.timeLimit(.minutes(1)))
 struct MediatorCallSignalingGroupRingTests {
   static let root = "did:peer:2.EzOurRoot"
@@ -19,7 +19,9 @@ struct MediatorCallSignalingGroupRingTests {
   static let key = Data(0..<32)
 
   private struct LinkedDevice: CallDevices {
+    var ours: String? = MediatorCallSignalingGroupRingTests.device
     func peerDids(_ root: String) async -> [String] { [root] }
+    func ourDid(_ root: String) async -> String? { ours }
   }
 
   private let packer = FakeFramePacker()
@@ -30,7 +32,10 @@ struct MediatorCallSignalingGroupRingTests {
     case noConnection, notWritten, lost, stale, refused, taken
   }
 
-  private func signaling(_ outcome: Outcome = .notWritten) -> MediatorCallSignaling {
+  private func signaling(
+    _ outcome: Outcome = .notWritten, ours: String? = MediatorCallSignalingGroupRingTests.device,
+    mailbox: String? = nil
+  ) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     if outcome != .noConnection {
       correlator.onAuthenticated(
@@ -61,13 +66,13 @@ struct MediatorCallSignalingGroupRingTests {
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
       firstWriteHeld: { _ in false }, introduced: { _ in true },
-      isMailbox: { _ in false }, devices: LinkedDevice(), newID: { "relay" })
+      isMailbox: { $0 == mailbox }, devices: LinkedDevice(ours: ours), newID: { "relay" })
   }
 
   @Test(
-    "a ring and its cancel go from the root, even on a linked device, with the token of the member's key",
+    "a ring and its cancel go from the DID this device speaks as, with the token of the member's key",
     arguments: [true, false])
-  func fromTheRootWithTheKeyToken(cancels: Bool) async {
+  func fromOurDidWithTheKeyToken(cancels: Bool) async {
     let ring = GroupStartRinger.Ring(
       groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
     if cancels {
@@ -77,7 +82,7 @@ struct MediatorCallSignalingGroupRingTests {
     }
 
     let inner = packer.calls.first
-    #expect(inner?.from == Self.root)
+    #expect(inner?.from == Self.device)
     #expect(inner?.to == Self.member)
     let relays = packer.plaintexts.filter { $0.optString("type") == CallRelay.typeRelay }
     #expect(relays.count == 1)
@@ -87,6 +92,17 @@ struct MediatorCallSignalingGroupRingTests {
         == Base64Url.encode(GroupCallRing.token(key: Self.key, did: Self.member)))
     #expect(body?.optLong("ttl_s") == (cancels ? 60 : 31))
     #expect(body?.optJSONObject("wake")?.optString("kind") == (cancels ? "cancel" : "ring"))
+  }
+
+  @Test(
+    "no ring leaves a device with no DID of its own in the group, or one that speaks from a mailbox",
+    arguments: [(nil, nil), (device, device)] as [(String?, String?)])
+  func noRing(ours: String?, mailbox: String?) async {
+    let ring = GroupStartRinger.Ring(
+      groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
+
+    #expect(await !signaling(.taken, ours: ours, mailbox: mailbox).ringGroup(ring, ttlS: 31))
+    #expect(packer.calls.isEmpty)
   }
 
   @Test(

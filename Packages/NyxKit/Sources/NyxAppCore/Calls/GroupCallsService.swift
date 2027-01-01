@@ -216,8 +216,6 @@ struct GroupCallsService: GroupCallsFacade {
     return false
   }
 
-  func worksHere() async -> Bool { await !manager.isLinked() }
-
   /// Starts a call in `groupId`, or joins the one that is on there: a group never gets a second
   /// call while one is on, whichever entry asked.
   func start(groupId: String, video: Bool, warned: Bool) async -> GroupCallEntry {
@@ -230,8 +228,6 @@ struct GroupCallsService: GroupCallsFacade {
       if await manager.isIn(callId: open) { return .started(callId: open) }
       return await enter(open, warned: warned, from: .callButton(video: video), request: request)
     }
-    // Only the main device starts one; a linked one has joined what was on
-    guard await worksHere() else { return .failed(.mainDeviceOnly) }
     // A refused camera starts the call with audio only
     var camera = false
     if video { camera = await CallCameraAccess.granted() }

@@ -17,6 +17,7 @@ enum ControlFrame: Sendable {
   case gcallStart(GroupCallStartBody)
   case gcallEnd(GroupCallEndBody)
   case gcallRingKey(GroupRingKeyBody)
+  case gcallRingKeyDevice(GroupRingKeyBody)
 
   /// The frame of `type` that `body` holds, or nil when the frame is to be dropped.
   static func read(_ type: DIDCommType, _ body: JSONValue?) -> ControlFrame? {
@@ -33,6 +34,7 @@ enum ControlFrame: Sendable {
     case .gcallStart: GroupCallStartBody.decode(body).map(ControlFrame.gcallStart)
     case .gcallEnd: GroupCallEndBody.decode(body).map(ControlFrame.gcallEnd)
     case .gcallRingKey: GroupRingKeyBody.decode(body).map(ControlFrame.gcallRingKey)
+    case .gcallRingKeyDevice: GroupRingKeyBody.decode(body).map(ControlFrame.gcallRingKeyDevice)
     default: nil
     }
   }
@@ -52,6 +54,7 @@ enum ControlFrame: Sendable {
     case .gcallStart: "gcall-start"
     case .gcallEnd: "gcall-end"
     case .gcallRingKey: "gcall-ring-key"
+    case .gcallRingKeyDevice: "gcall-ring-key-device"
     default: "control frame"
     }
   }
@@ -308,14 +311,23 @@ public final class IncomingControlFrameHandler: Sendable {
         let ended =
           try await groupCalls?.applyEnd(end, from: from, at: clock.currentTimeMillis) ?? false
         outcome = ended ? "ended a call" : "ended nothing"
-      case .gcallRingKey(let ringKey):
+      case .gcallRingKey(let ringKey), .gcallRingKeyDevice(let ringKey):
         guard resolved.conversation.type == .group,
           KotlinText.equals(resolved.conversation.id, ringKey.groupId)
         else {
-          log.debug("A gcall-ring-key for a group the sender is not a member of ignored")
+          log.debug("A \(name) for a group the sender is not a member of ignored")
           return
         }
-        let taken = try await ringKeys?.applyRingKey(ringKey, from: from) ?? false
+        // Only a main device sends the plain type: from a linked one it would replace the key of
+        // the member's own phone. A linked one's is filed under the device it came from
+        let via = json.optString(InboundMessageJson.fieldVia, fallback: "")
+        var linked = false
+        if case .gcallRingKeyDevice = frame { linked = true }
+        guard linked != via.isBlank else {
+          log.debug("A \(name) from the wrong kind of device dropped")
+          return
+        }
+        let taken = try await ringKeys?.applyRingKey(ringKey, from: linked ? via : from) ?? false
         outcome = taken ? "took a ring key" : "took nothing"
       case .contactConfirm(let confirm):
         let applied = try await verification.applyContactConfirm(
@@ -360,6 +372,7 @@ public final class IncomingControlFrameHandler: Sendable {
     [
       DIDCommType.chatTimer, .reaction, .pin, .messageEdit, .messageDelete, .contactConfirm,
       .contactMerge, .profile, .groupInfo, .gcallStart, .gcallEnd, .gcallRingKey,
+      .gcallRingKeyDevice,
     ]
     .first { wireType.isSameText(as: $0.rawValue) }
   }

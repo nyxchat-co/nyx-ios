@@ -73,7 +73,8 @@ extension AppContainer {
           let introductions = session().introductions
           let known = try? await introductions.isKnown(ourDid: peer.wireDid, peerDid: peer.peerDid)
           if known == true { return true }
-          return await introductions.ensure(peer.conversationID, wait: Introductions.callWait)
+          return await introductions.ensure(
+            from: peer.wireDid, peer.conversationID, wait: Introductions.callWait)
         },
         funding: SessionPayFunding(funder: { [unowned self] in session().pay.funder }),
         isPayEnforced: { [unowned self] in session().pay.engine.isEnforced },
@@ -444,6 +445,10 @@ struct SessionCallDevices: CallDevices {
     guard let wire else { return nil }
     peer.deviceDid = wire.utf8.elementsEqual(peer.ourDid.utf8) ? nil : wire
     return peer
+  }
+
+  func ourDid(_ root: String) async -> String? {
+    try? await directory().speakingDid(root)
   }
 
   func peerDids(_ root: String) async -> [String] {
