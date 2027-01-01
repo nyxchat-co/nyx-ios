@@ -26,6 +26,7 @@ struct CallHandledSyncTests {
   private let applier: SyncApplier
   private let heard = OSAllocatedUnfairLock<[String]>(initialState: [])
   private let usesTor = OSAllocatedUnfairLock(initialState: false)
+  private let isSettled = OSAllocatedUnfairLock(initialState: true)
 
   init() async throws {
     db = try TestDatabase()
@@ -45,12 +46,15 @@ struct CallHandledSyncTests {
       deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
       log: RecordingLogSink().log(.persistence))
     let tor = usesTor
+    let settled = isSettled
     outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, clock: clock
     )
     .sendingCallWords(
-      CallWordGate(usesTor: { tor.withLock { $0 } }, isMailbox: { $0 == "did:mailbox" }))
+      CallWordGate(
+        usesTor: { tor.withLock { $0 } }, isStandardSettled: { settled.withLock { $0 } },
+        isMailbox: { $0 == "did:mailbox" }))
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
@@ -224,12 +228,64 @@ struct CallHandledSyncTests {
       body: #"{"call_id":"call-1","how":"declined"}"#, createdTime: 1)
 
     await outbox.passOnCallWord(inner, conversationId: Self.chat, ourDid: Self.ours, except: "d2")
-    #expect(sentWords.map(\.to) == ["peer-d3"])
+    #expect(await eventually { sentWords.map(\.to) == ["peer-d3"] })
 
     wire.reset()
     usesTor.withLock { $0 = true }
     await outbox.passOnCallWord(inner, conversationId: Self.chat, ourDid: Self.ours, except: "d2")
     #expect(wire.sent.isEmpty)
+  }
+
+  private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<200 {
+      if condition() { return true }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    return false
+  }
+
+  @Test("no word is queued while the level changes or waits to")
+  func levelChanging() async throws {
+    try await link("d2")
+    try await link("d3")
+    isSettled.withLock { $0 = false }
+    let inner = SyncInner.inner(
+      id: "w1", type: DIDCommType.gcallHandled.rawValue,
+      body: #"{"call_id":"call-1","how":"declined"}"#, createdTime: 1)
+
+    await tell()
+    await outbox.passOnCallWord(inner, conversationId: Self.chat, ourDid: Self.ours, except: "d2")
+
+    #expect(wire.sent.isEmpty)
+    #expect(try await store.devicesWaiting().isEmpty)
+  }
+
+  @Test("passing a word on does not wait for it to be sent, and keeps the order")
+  func passedOnApart() async throws {
+    try await link("d2")
+    try await link("d3")
+    let (gate, open) = AsyncStream.makeStream(of: Void.self)
+    wire.onSend { for await _ in gate {} }
+    let inners = ["w1", "w2"].map {
+      SyncInner.inner(
+        id: $0, type: DIDCommType.gcallHandled.rawValue,
+        body: #"{"call_id":"call-1","how":"declined"}"#, createdTime: 1)
+    }
+    let passed = OSAllocatedUnfairLock(initialState: false)
+    let passing = Task { [outbox] in
+      for inner in inners {
+        await outbox.passOnCallWord(
+          inner, conversationId: Self.chat, ourDid: Self.ours, except: "d2")
+      }
+      passed.withLock { $0 = true }
+    }
+
+    #expect(await eventually { passed.withLock { $0 } })
+
+    open.finish()
+    await passing.value
+    #expect(await eventually { sentWords.count == 2 })
+    #expect(sentWords.map { $0.inner.optString("id") } == ["w1", "w2"])
   }
 
   private func word(_ body: String, conv: String = chat) -> SyncItem {

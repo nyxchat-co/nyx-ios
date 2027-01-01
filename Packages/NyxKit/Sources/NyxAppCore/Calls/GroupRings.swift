@@ -145,9 +145,9 @@ actor GroupRings {
   private var unrung: [String] = []
   /// The calls the person turned down or joined here, the newest last: no push joins them again.
   private var settled: [String] = []
-  /// The calls another device of ours turned down or joined, the newest last: nothing of them
-  /// rings or is noticed here.
-  private var elsewhere: [String] = []
+  /// The calls another device of ours turned down or joined, with the group it named for each,
+  /// the newest last: nothing of them rings or is noticed here.
+  private var elsewhere: [(callId: String, groupId: String)] = []
   /// The calls of the deliveries being worked on, whose starts are left to them.
   private(set) var taking: [String] = []
   private var takenWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -175,6 +175,10 @@ actor GroupRings {
     guard !handled.contains(callId) else { return false }
     Self.note(callId, in: &handled)
     return true
+  }
+
+  private func isElsewhere(_ callId: String, of groupId: String) -> Bool {
+    elsewhere.contains { $0.callId == callId && $0.groupId.utf8.elementsEqual(groupId.utf8) }
   }
 
   /// The person turned `callId` down or joined it here.
@@ -259,7 +263,7 @@ actor GroupRings {
     if ports.isLocked() { return postUnlessPushRings(start, of: account) }
     guard account == self.account else { return }
     if unrung.contains(callId) { return post(start, of: account) }
-    guard claim(callId) else { return }
+    guard !isElsewhere(callId, of: start.call.groupId), claim(callId) else { return }
     checking = callId
     defer { checking = nil }
     if GroupCallRingWatch.isLate(receivedAt: start.receivedAt, now: ports.nowMs()) {
@@ -306,7 +310,8 @@ actor GroupRings {
   /// Posts the notification a start that does not ring came with.
   private func post(_ start: IncomingGroupCall, of account: Int) {
     let callId = start.call.callId
-    guard account == self.account, callId != joined, !elsewhere.contains(callId) else { return }
+    let isOver = isElsewhere(callId, of: start.call.groupId)
+    guard account == self.account, callId != joined, !isOver else { return }
     if let notice = start.notice { ports.notify(notice) }
   }
 
@@ -378,8 +383,9 @@ actor GroupRings {
     let busy = await ports.inGroupCall()
     let isAnswered = awaited(generic.uuid)?.answered == true
     // An answer joins a call that only rang here
-    let isDone =
-      settled.contains(delivery.callId) || handled.contains(delivery.callId) && !isAnswered
+    let isClaimed =
+      handled.contains(delivery.callId) || isElsewhere(delivery.callId, of: delivery.groupId)
+    let isDone = settled.contains(delivery.callId) || isClaimed && !isAnswered
     let verdict = GroupPushRingVerdict.of(
       GroupPushRingVerdict.Facts(
         call: call, starterRoot: starter, ringerRoot: ringer, groupId: delivery.groupId,
@@ -400,7 +406,7 @@ actor GroupRings {
     if ports.isLocked(), awaited(generic.uuid)?.answered == false { await appLocked() }
     // The app locked during the wait, which ended the ring
     guard let taken = awaited(generic.uuid) else {
-      if account == self.account, !elsewhere.contains(call.callId) {
+      if account == self.account, !isElsewhere(call.callId, of: call.groupId) {
         ports.notifyMissed(call.callId)
       }
       return
@@ -448,7 +454,9 @@ actor GroupRings {
       return nil
     }
     // A call that rang here rings no more, but an answered push joins it
-    let generic = await ports.takeRing(delivery.ringID, handled.contains(delivery.callId))
+    let onlyAnswered =
+      handled.contains(delivery.callId) || isElsewhere(delivery.callId, of: delivery.groupId)
+    let generic = await ports.takeRing(delivery.ringID, onlyAnswered)
     if let generic {
       awaited = Awaited(
         uuid: generic.uuid, callId: delivery.callId, groupId: delivery.groupId, sentAt: sentAt,
@@ -645,11 +653,22 @@ actor GroupRings {
   /// here any more, whether its start and its `gcall-ring` are read by now or not. A ring the
   /// person answered here goes on, as does the call they are in. A declined one keeps its watch,
   /// as one declined here does.
-  func handledElsewhere(_ callId: String, _ how: CallHandledBody.How) async {
+  func handledElsewhere(_ callId: String, groupId: String, _ how: CallHandledBody.How) async {
+    // A call known here is of one group, and only a word that names that one is of it
+    let account = account
+    var known = awaited?.callId == callId ? awaited?.groupId : nil
+    if ringing?.call.callId == callId { known = ringing?.call.groupId }
+    if known == nil { known = await ports.call(callId)?.groupId }
+    if let known, !known.utf8.elementsEqual(groupId.utf8) { return }
+    guard account == self.account else { return }
     let isAnsweredHere = awaited?.callId == callId && awaited?.answered == true
     guard joined != callId, !isAnsweredHere else { return }
-    if !elsewhere.contains(callId) { Self.note(callId, in: &elsewhere) }
-    claim(callId)
+    if !isElsewhere(callId, of: groupId) {
+      elsewhere.append((callId, groupId))
+      if elsewhere.count > Self.handledCapacity { elsewhere.removeFirst() }
+    }
+    // A call not read yet may turn out to be of another group, whose ring the word is not of
+    if known != nil { claim(callId) }
     if checking == callId { checking = nil }
     let reason: CallSystemEndReason = how == .joined ? .answeredElsewhere : .declinedElsewhere
     var ring: Ringing?

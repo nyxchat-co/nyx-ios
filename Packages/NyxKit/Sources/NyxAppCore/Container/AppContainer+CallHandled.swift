@@ -9,6 +9,9 @@ extension AppContainer {
   var callWordGate: CallWordGate {
     CallWordGate(
       usesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
+      isStandardSettled: { [unowned self] in
+        mediatorRouteStore.knownDirect && !setPrivacyLevel.isSwitching
+      },
       isMailbox: { [unowned self] in await isCallOnMailbox(root: $0) })
   }
 
@@ -50,8 +53,8 @@ extension AppContainer {
   /// Another device of ours told of a call of the chat `conversationId`. A one-to-one call answered
   /// there is told by its caller's `end`, so only a decline is taken for one.
   func callHandledElsewhere(_ word: CallHandledBody, conversationId: String) async {
-    if word.groupId != nil {
-      await groupRings.handledElsewhere(word.callId, word.how)
+    if let groupId = word.groupId {
+      await groupRings.handledElsewhere(word.callId, groupId: groupId, word.how)
     } else if word.how == .declined {
       await callController.handle(
         .declinedElsewhere(callID: word.callId, conversationID: conversationId))

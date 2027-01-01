@@ -1572,6 +1572,23 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await controller.state.phase != .ended)
   }
 
+  @Test("a decline from another device holds once the person takes their Answer back")
+  func answerTakenBackAfterAWord() async {
+    let recorder = Recorder()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [peer.ourDid])
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
+    #expect(await controller.askBeforeAnswer(callID: ringingOffer.callId, media: [.audio]))
+    await controller.handle(
+      .declinedElsewhere(callID: ringingOffer.callId, conversationID: peer.conversationID))
+    #expect(await controller.state.phase == .ringing)
+
+    await controller.cancelQuestion()
+
+    #expect(await controller.state.outcome == .declined)
+  }
+
   @Test("Cancel on a held answer declines the call and asks for nothing")
   func cancellingTheHeldAnswer() async {
     let recorder = Recorder()
