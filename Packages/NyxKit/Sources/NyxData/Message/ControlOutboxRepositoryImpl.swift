@@ -876,8 +876,10 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   /// and is gone makes a new one. The key is the one of the DID this device speaks as: on a linked
   /// device its own, and none where it has none yet.
   ///
+  /// - Parameter among: the groups this pass reconciles: the raise of the key's number, where one
+  ///   is due, goes to one of them at most.
   /// - Returns: whether the key changed, so our DID is to be advertised again.
-  public func reconcileGroupRingKey(groupId: String) async throws -> Bool {
+  public func reconcileGroupRingKey(groupId: String, among: [String] = []) async throws -> Bool {
     guard let store = ringKeys.withLock({ $0 }) else { return false }
     return try await transaction { [self] in
       guard let entity = try await conversationStore.getConversationById(groupId),
@@ -889,10 +891,20 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       let now = clock.currentTimeMillis
       // A member may have filed a linked device's key under us, and keeps the higher `n`
       var raise = false
-      if !linked, try await devices.hadDevices(party.ourDid) {
+      if !linked, try await isRaised(groupId) {
+        // The other groups are looked at only when this one could take a raise
+        var others: [String] = []
+        if try await store.isRaiseDue(
+          groupId: groupId, now: now, next: GroupCallLimits.ringKeyRaiseMs,
+          gap: GroupCallLimits.ringKeyRaiseGapMs)
+        {
+          for other in among where !KotlinText.equals(other, groupId) {
+            if try await isRaised(other) { others.append(other) }
+          }
+        }
         raise = try await store.takeRaise(
-          groupId: groupId, now: now, first: GroupCallLimits.ringKeyFirstRaiseMs,
-          next: GroupCallLimits.ringKeyRaiseMs, draw: draw)
+          groupId: groupId, among: others, now: now, first: GroupCallLimits.ringKeyFirstRaiseMs,
+          next: GroupCallLimits.ringKeyRaiseMs, gap: GroupCallLimits.ringKeyRaiseGapMs, draw: draw)
       }
       let rows = try await store.rows(groupId: groupId)
       let own = rows.first { KotlinText.equals($0.did, ours) }
@@ -922,6 +934,17 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       return plan.renewed
     }
+  }
+
+  /// Whether the `n` of our key in `groupId` is raised from time to time: a group that rings, under
+  /// a root a linked device was listed under.
+  private func isRaised(_ groupId: String) async throws -> Bool {
+    guard let entity = try await conversationStore.getConversationById(groupId),
+      KotlinText.equals(entity.type, ConversationType.group.rawValue),
+      let party = try await partyOf(ConversationMapper.toDomainModel(entity)),
+      try await groupMemberStore.getMemberCount(groupId: groupId) <= GroupCallLimits.ringMaxMembers
+    else { return false }
+    return try await devices.hadDevices(party.ourDid)
   }
 
   /// Sets where the ring keys of our group DIDs are read when their frames are built.

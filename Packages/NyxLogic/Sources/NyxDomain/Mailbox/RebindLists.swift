@@ -9,8 +9,12 @@ public protocol RebindLists: Sendable {
   func listFor(old: String, new: String) async throws -> Data?
 
   /// The chat moved from `old` to `new`: the devices follow, the old list is retired and the
-  /// linked devices are owed the new one.
+  /// linked devices are owed the new one. It only writes: it is part of the move's transaction.
   func moved(old: String, new: String) async throws
+
+  /// After that transaction, and outside any, since it waits for the network: what `moved` queued
+  /// goes out, and the reports kept until a move are taken.
+  func sendMoved() async throws
 
   /// After the move to `new` is stored: a list under `new` that does not name every device filed
   /// there, one reported while the answer was awaited, is signed anew.
@@ -21,6 +25,10 @@ public protocol RebindLists: Sendable {
 
   /// The rebind to `new` was given up: the list signed for it goes.
   func dropped(new: String) async throws
+
+  /// Takes the reports of linked devices that were kept until their chat had moved, where they may
+  /// be taken now.
+  func takeHeld() async throws
 }
 
 /// An account with no linked devices.
@@ -31,9 +39,13 @@ public struct NoRebindLists: RebindLists {
 
   public func moved(old: String, new: String) async throws {}
 
+  public func sendMoved() async throws {}
+
   public func settle(new: String) async throws {}
 
   public func settleLeft() async throws {}
 
   public func dropped(new: String) async throws {}
+
+  public func takeHeld() async throws {}
 }

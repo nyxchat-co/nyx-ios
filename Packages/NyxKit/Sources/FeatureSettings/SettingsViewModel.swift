@@ -486,6 +486,14 @@ public final class SettingsViewModel: BaseViewModel {
     }
   }
 
+  /// The App Store's own sheet for an offer code, and the status read after it, as after Manage.
+  public func onRedeemStoreCodeClicked() {
+    launchWithErrorHandling { [self] in
+      await subscription?.redeemStoreCode()
+      state.subscription = await subscription?.status()
+    }
+  }
+
   public func onRedeemCodeClicked() {
     state.showRedeemCodeSheet = true
   }

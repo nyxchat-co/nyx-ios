@@ -209,12 +209,24 @@ struct RingTokenSyncTests {
       guard case .settings(let state) = item else { return nil }
       return state
     }
-    let expected: [SyncSettingsState] =
-      name == nil && level == nil
-      ? []
-      : [SyncSettingsState(rev: 7, name: name, level: level, nameRev: name == nil ? nil : 4)]
-    #expect(settings == expected)
+    // With neither name nor level it still goes, for what it says of the main device
+    #expect(
+      settings == [
+        SyncSettingsState(
+          rev: 7, name: name, level: level, nameRev: name == nil ? nil : 4, holdsUnmoved: true)
+      ])
     #expect(try await storage.deviceStore.gaveRingsAgain(deviceId: "tablet"))
+  }
+
+  @Test("with nothing ever told the item goes under 0, naming neither name nor level")
+  func neverTold() async throws {
+    await sync(level: "medium").giveAgain(deviceId: "tablet")
+
+    let rows = try await SyncStore(database: storage.database).pending(deviceId: "tablet")
+    let first = try #require(rows.first)
+    #expect(
+      SyncItem.decode(try JSONObject(parsing: first.body))
+        == .settings(SyncSettingsState(rev: 0, name: nil, level: nil, holdsUnmoved: true)))
   }
 
   @Test(
@@ -226,7 +238,7 @@ struct RingTokenSyncTests {
   func notedOnlyWhenStored(error: DidCommError, isDone: Bool) async throws {
     await sync(failing: ("did:peer:2.EzPeer", error)).giveAgain(deviceId: "tablet")
 
-    #expect(try await queued() == ["did:peer:2.EzPeerPhone"])
+    #expect(try await queued() == ["settings", "did:peer:2.EzPeerPhone"])
     #expect(try await storage.deviceStore.gaveRingsAgain(deviceId: "tablet") == isDone)
   }
 
@@ -237,7 +249,8 @@ struct RingTokenSyncTests {
 
     await sync().giveAgain(deviceId: "tablet")
 
-    #expect(try await queued() == ["did:peer:2.EzPeer", "did:peer:2.EzPeerPhone"])
+    #expect(
+      try await queued() == ["settings", "did:peer:2.EzPeer", "did:peer:2.EzPeerPhone"])
     #expect(try await storage.deviceStore.gaveRingsAgain(deviceId: "tablet"))
   }
 

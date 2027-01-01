@@ -26,21 +26,26 @@ struct LinkedTablet {
   var sentTo: [String] { wire.sent.map(\.to) }
   /// The contacts owed a `devices` row.
   var owed: [String] { owedLog.withLock { $0 } }
+  /// The frames that went on the link pair.
+  var sent: [String] { wire.sent.map(\.envelope) }
 
   static func link(
     to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    isMaximum: @escaping @Sendable () -> Bool = { false },
     beforeOwing: @escaping @Sendable () throws -> Void = {}
   ) async throws -> LinkedTablet {
     let device = OwnDeviceRecord(
       id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: "l-ours",
       linkPeerDid: "l-peer")
     try await db.deviceStore.putOwnDevice(device)
-    return LinkedTablet(db: db, device: device, mailboxes: mailboxes, beforeOwing: beforeOwing)
+    return LinkedTablet(
+      db: db, device: device, mailboxes: mailboxes, isMaximum: isMaximum, beforeOwing: beforeOwing)
   }
 
   init(
     db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false,
     mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    isMaximum: @escaping @Sendable () -> Bool = { false },
     beforeOwing: @escaping @Sendable () throws -> Void = {},
     closings: any KeyClosings = NoKeyClosings()
   ) {
@@ -65,15 +70,19 @@ struct LinkedTablet {
         owed.withLock { $0.append(recipient) }
       },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: mailboxes,
+      isMailbox: mailboxes, isMaximum: isMaximum,
+      transaction: GRDBTransactionRunner(database: db.database),
       rings: givesRings ? rings : nil, closings: closings)
   }
 
-  func report(root: String, peer: String) async throws {
+  /// Runs `hook` while each frame is on its way.
+  func onSend(_ hook: @escaping @Sendable () async -> Void) { wire.onSend(hook) }
+
+  func report(root: String, peer: String, mailbox: Bool = false) async throws {
     try await lists.takeKeys(
       from: device,
       DeviceKeys(
-        root: root, did: Self.did, ik: Data(repeating: 9, count: 32),
+        root: root, did: Self.did, ik: Data(repeating: 9, count: 32), mailbox: mailbox,
         bundles: [DeviceKeyBundle(owner: Self.did, peer: peer, spare: Self.spare)]))
   }
 
@@ -142,18 +151,22 @@ struct MovedRootTests {
     func owed() async throws -> [String] {
       try await db.deviceStore.ringNotGiven(deviceId: device.id, among: [Self.ana])
     }
-    func queued() async throws -> Int {
+    func queued() async throws -> [SyncOutboxRecord] {
       try await SyncStore(database: db.database).pending(deviceId: device.id)
-        .filter { $0.body.contains(Self.ana) }.count
+        .filter { $0.body.contains(Self.ana) }
     }
 
     try await tablet.lists.moved(old: Self.first, new: Self.second)
     #expect(try await owed() == [Self.ana])
-    #expect(try await queued() == 0)
+    #expect(try await queued().isEmpty)
 
     try await tablet.lists.settle(new: Self.second)
     #expect(try await owed().isEmpty)
-    #expect(try await queued() == 1)
+    let tokens = try await queued()
+    #expect(tokens.count == 1)
+    // It came of the move, so it waits as the lists do
+    #expect(
+      try JSONObject(parsing: try #require(tokens.first).body).has(SyncOutbox.keptForSweep))
   }
 
   @Test("a later move from the same root replaces the note of an earlier one")

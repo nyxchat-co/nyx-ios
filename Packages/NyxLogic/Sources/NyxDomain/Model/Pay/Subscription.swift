@@ -1,7 +1,8 @@
 import Foundation
 
 /// What the person bought. An activation code is a code from nyxchat.co rather than a store purchase; a
-/// family member holds a code the payer of a family plan made; a lifetime code never ends.
+/// family member holds a code the payer of a family plan made; lifetime, from a code of ours or of
+/// the App Store, never ends.
 public enum SubscriptionPlan: String, Sendable, Hashable, CaseIterable {
   case monthly
   case yearly
@@ -65,6 +66,9 @@ public struct SubscriptionStatus: Sendable, Hashable {
   /// The issuer's answer that it signs no more for this month is remembered, whether or not a line
   /// is told of it.
   public let isMonthRemembered: Bool
+  /// Lifetime is held beside a store plan that still renews: the person pays for what they have
+  /// for good.
+  public let lifetimeBeside: Bool
 
   public init(
     enforced: Bool, tier: SubscriptionTier, plan: SubscriptionPlan? = nil,
@@ -72,8 +76,9 @@ public struct SubscriptionStatus: Sendable, Hashable {
     boughtBefore: Bool = false, canSubscribe: Bool = false, hasBatch: Bool = false,
     billing: SubscriptionBilling? = nil, date: SubscriptionDate? = nil,
     paymentIssue: Bool = false, familyCodes: Int? = nil, monthUsedUpUntil: Date? = nil,
-    isMonthRemembered: Bool = false
+    isMonthRemembered: Bool = false, lifetimeBeside: Bool = false
   ) {
+    self.lifetimeBeside = lifetimeBeside
     self.monthUsedUpUntil = monthUsedUpUntil
     self.isMonthRemembered = isMonthRemembered
     self.billing = billing
@@ -118,7 +123,7 @@ public struct SubscriptionStatus: Sendable, Hashable {
     tier == .active && !isLinked && plan?.isFromStore == true && autoRenews == true
   }
 
-  /// A code that never ends is held: the plan is paid for good, so nothing offers a purchase.
+  /// Lifetime is held: the plan is paid for good, so nothing offers a purchase.
   public var isLifetime: Bool { plan == .lifetime && tier == .active }
 
   /// The count matters to nobody until it runs low, and says nothing before the month's tokens
@@ -133,7 +138,8 @@ public struct SubscriptionStatus: Sendable, Hashable {
     autoRenews: Bool?, tokensLeft: Int, canBuy: Bool, isLinked: Bool = false,
     lastBought: SubscriptionPlan? = nil, billing: SubscriptionBilling? = nil,
     storeExpiresAt: Date? = nil, paidThrough: Date? = nil, paymentIssue: Bool = false,
-    familyCodes: Int? = nil, monthUsedUp: Bool = false, now: Date = Date()
+    familyCodes: Int? = nil, monthUsedUp: Bool = false, storeLifetimeBeside: Bool = false,
+    now: Date = Date()
   ) -> SubscriptionStatus {
     // A linked device holds no store plan of its own: the main device's batch covers it
     let plan = isLinked ? nil : plan
@@ -179,7 +185,10 @@ public struct SubscriptionStatus: Sendable, Hashable {
       hasBatch: hasBatch, billing: plan?.isFromStore == true ? billing : nil, date: date,
       paymentIssue: plan != nil && paymentIssue,
       familyCodes: plan == .family ? familyCodes : nil,
-      monthUsedUpUntil: isTold ? next : nil, isMonthRemembered: monthUsedUp)
+      monthUsedUpUntil: isTold ? next : nil, isMonthRemembered: monthUsedUp,
+      // `plan` is the store's, and renews here only while it is a subscription
+      lifetimeBeside: plan != nil && autoRenews == true && tier != .ended
+        && (storeLifetimeBeside || (hasActivation && hasLifetime)))
   }
 
   /// Whether something held still pays on `day`, the first of the next month. An end that is not
@@ -277,6 +286,9 @@ public protocol SubscriptionService: Sendable {
   func restore() async -> SubscriptionRestoreResult
   /// Shows the App Store's own screen to change or cancel the plan.
   func manage() async
+  /// Shows the App Store's own sheet that takes an offer code; what it gives is picked up as any
+  /// purchase is.
+  func redeemStoreCode() async
   /// Redeems a code of `kind`. An activation code is typed only in a build with code entry; a family code
   /// is typed in every build.
   func redeem(code: String, kind: PayCodeKind) async -> RedeemResult

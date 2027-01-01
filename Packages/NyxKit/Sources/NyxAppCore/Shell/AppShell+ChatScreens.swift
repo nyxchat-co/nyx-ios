@@ -163,6 +163,7 @@ extension AppShell {
         globalModalManager.announceDeleteAsked(name: name)
       }
       viewModel.handBackShare = { [store = app.pendingShareStore] in store.offer($0) }
+      viewModel.chatAsks = ObserveChatSetupUseCase(directory: session.chatSetups)
       // A share the user just placed here, which waits for this chat (`PendingShareStore`)
       if let shared = app.pendingShareStore.claim(conversationId) {
         viewModel.onSharedIn(shared)

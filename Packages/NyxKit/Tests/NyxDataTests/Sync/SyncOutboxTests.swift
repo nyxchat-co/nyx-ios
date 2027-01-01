@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import NyxDomain
 import NyxPersistence
 import NyxProtocol
@@ -8,6 +9,7 @@ import os
 
 @testable import NyxData
 @testable import NyxFoundation
+@testable import NyxPersistence
 
 /// `SyncOutbox`: what the person does here is queued for each other device of the account, and goes
 /// on the link pair.
@@ -43,6 +45,21 @@ struct SyncOutboxTests {
       OwnDeviceRecord(
         id: id, name: id, platform: "ios", main: main, linkOurDid: "our-\(id)",
         linkPeerDid: "peer-\(id)"))
+  }
+
+  @Test("a pass drops the times kept for the ring key of a group that is gone")
+  func ringKeyTimesGoAtAPass() async throws {
+    try await link("d2")
+    try await storage.database.write { db in
+      try db.execute(sql: "INSERT INTO sync_revs (key, rev) VALUES ('ring-key:gone', 1)")
+    }
+
+    await outbox.flush()
+
+    let kept = try await storage.database.read { db in
+      try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_revs WHERE key = 'ring-key:gone'")
+    }
+    #expect(kept == 0)
   }
 
   @Test("two marks at once leave one queued read, which names the messages of both")
@@ -148,6 +165,23 @@ struct SyncOutboxTests {
     try await theirs.value
 
     #expect(try await queuedName() == "Theirs")
+  }
+
+  @Test(
+    "a linked device is told that reports are kept, in every settings item, and a main one is not",
+    arguments: [false, true])
+  func holdsUnmoved(toMain: Bool) async throws {
+    try await link("d2", main: toMain)
+
+    await outbox.settingsChanged(name: "Ana", level: nil)
+
+    let row = try #require(try await store.pending(deviceId: "d2").first)
+    #expect(row.body.contains("holds_unmoved") == !toMain)
+    #expect(
+      await outbox.queueFor(
+        deviceId: "d2", items: [.settings(SyncSettingsState(rev: 9, name: "Bo"))], send: .later))
+    let queued = try await store.pending(deviceId: "d2")
+    #expect(queued.allSatisfy { $0.body.contains("holds_unmoved") == !toMain })
   }
 
   private func queuedName() async throws -> String? {

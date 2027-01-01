@@ -5,7 +5,7 @@
     "body": {
       "items": [
         { "t": "conv", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000000, "mute_until": 0, "pinned": false, "archived": false, "blocked": false, "share_avatar": false, "unread": true },
-        { "t": "settings", "rev": 1800000000000, "name": "Ana", "name_rev": 1799999999000 },
+        { "t": "settings", "rev": 1800000000000, "name": "Ana", "name_rev": 1799999999000, "holds_unmoved": true },
         { "t": "picture", "rev": 1800000000000, "jpeg": "/9j/2Q==" },
         { "t": "picture", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000001, "jpeg": "/9j/2Q==" },
         { "t": "picture", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000002 },

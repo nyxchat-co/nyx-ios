@@ -257,6 +257,22 @@ struct SubscriptionViewModelTests {
     #expect(viewModel.state.isDone)
   }
 
+  @Test("Lifetime redeemed from the paywall closes it")
+  func redeemedStoreCode() async {
+    let (viewModel, service) = makeViewModel()
+    viewModel.onAppear()
+    await settle(viewModel)
+    service.update {
+      $0.storeCodeStatus = SubscriptionStatus(enforced: true, tier: .active, plan: .lifetime)
+    }
+
+    viewModel.onRedeemStoreCode()
+    await settle(viewModel)
+
+    #expect(service.calls.contains("redeemStoreCode"))
+    #expect(viewModel.state.isDone)
+  }
+
   @Test("an approval that arrives while the paywall waits for it closes the paywall")
   func approved() async {
     let (viewModel, service) = makeViewModel()

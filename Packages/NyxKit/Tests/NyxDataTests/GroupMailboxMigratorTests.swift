@@ -56,7 +56,7 @@ struct GroupMailboxMigratorTests {
   private var store: MailboxStore { MailboxStore(database: storage.database) }
 
   private func migrator(
-    isOn: Bool = true,
+    isOn: Bool = true, lists: any RebindLists = NoRebindLists(),
     moveMarks: @escaping @Sendable (String, String, String?) async -> Void = { _, _, _ in },
     oweResend: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     owesFrames: @escaping @Sendable (String) async -> Bool = { _ in false },
@@ -75,7 +75,7 @@ struct GroupMailboxMigratorTests {
         return true
       },
       owesFrames: owesFrames, moveMarks: moveMarks, closeMailbox: closeMailbox,
-      oweResend: oweResend, linkPair: .none(), firstWrites: .none(storage),
+      oweResend: oweResend, lists: lists, linkPair: .none(), firstWrites: .none(storage),
       groupMemberStore: storage.groupMembers, messageStore: storage.messages,
       groupLeaveOutboxStore: GroupLeaveOutboxStore(database: storage.database),
       transaction: GRDBTransactionRunner(database: storage.database),
@@ -105,6 +105,22 @@ struct GroupMailboxMigratorTests {
     #expect(Set(rotations.map(\.mailboxDid)).count == 1)
     #expect(rotations.allSatisfy { $0.oldDid == Self.ourDid })
     #expect(try await ourGroupDid() == Self.ourDid)
+  }
+
+  @Test("the lists of a group that moved are sent once the move is stored")
+  func sendsTheListsOfTheMove() async throws {
+    let lists = RecordingRebindLists()
+    let migrator = migrator(lists: lists)
+    await migrator.run()
+    let mailbox = try #require(channel.rotations.first).mailboxDid
+
+    answer(mailbox, Self.ana, Self.boris)
+    await migrator.run()
+
+    #expect(
+      lists.moves.withLock { $0 } == [
+        "\(Self.ourDid) \(mailbox)", "settled \(mailbox)", "sent",
+      ])
   }
 
   @Test(

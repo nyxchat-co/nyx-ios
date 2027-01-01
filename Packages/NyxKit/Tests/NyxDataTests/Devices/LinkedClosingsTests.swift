@@ -92,7 +92,9 @@ struct LinkedClosingsTests {
   func waitingReport() async throws {
     try await db.deviceStore.putOwnDevice(Self.main)
     var report = LinkItems.deviceKeys(
-      DeviceKeys(root: "did:peer:root", did: "did:peer:mine", ik: Data(count: 32), bundles: [])
+      DeviceKeys(
+        root: "did:peer:root", did: "did:peer:mine", ik: Data(count: 32), mailbox: false,
+        bundles: [])
     ).encoded()
     report.put("kept_report_at", Int64(99))
     try await queue.enqueue(

@@ -37,8 +37,8 @@ public struct DeviceMinter: Sendable {
   private let anonymity: any MaximumAnonymityRepository
   /// Whether the person or the main device has chosen a level: until then none is below Maximum.
   private let levelChosen: @Sendable () -> Bool
-  /// Whether our DID of the link pair is a mailbox.
-  private let pairIsMailbox: @Sendable (_ ourDid: String) async -> Bool
+  /// Whether a DID of ours is a mailbox. It throws where that cannot be read.
+  private let isMailbox: @Sendable (_ ourDid: String) async throws -> Bool
   /// One pass at a time: two would each make a DID for the same root.
   private let pass = AsyncLock()
 
@@ -46,11 +46,11 @@ public struct DeviceMinter: Sendable {
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
     directory: DeviceDirectory, closer: any Closer, anonymity: any MaximumAnonymityRepository,
     levelChosen: @escaping @Sendable () -> Bool,
-    pairIsMailbox: @escaping @Sendable (String) async -> Bool
+    isMailbox: @escaping @Sendable (String) async throws -> Bool
   ) {
     self.anonymity = anonymity
     self.levelChosen = levelChosen
-    self.pairIsMailbox = pairIsMailbox
+    self.isMailbox = isMailbox
     self.directory = directory
     self.closer = closer
     self.roots = roots
@@ -74,7 +74,7 @@ public struct DeviceMinter: Sendable {
     let chats = try await roots.all().filter { !done.contains($0.root) }
     guard atMaximum else { return chats }
     guard let main = try await store.ownDevices().first(where: \.main),
-      await pairIsMailbox(main.linkOurDid)
+      try await isMailbox(main.linkOurDid)
     else { return [] }
     let new = Set(try await store.newChats().map(CodeUnitKey.init))
     return chats.filter { new.contains(CodeUnitKey($0.conversationId)) }
@@ -110,29 +110,7 @@ public struct DeviceMinter: Sendable {
       guard let did = await transport.mintDeviceDid(conversation: chat.conversationId) else {
         continue
       }
-      var bundles: [(peer: String, bundle: PeerBundle)] = []
-      for peer in chat.peers {
-        if let bundle = await transport.mintBundle(ourDid: did) { bundles.append((peer, bundle)) }
-      }
-      var identity = bundles.first?.bundle.ik
-      if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
-      guard let ik = identity else { continue }
-      // A main device that cuts this one off lists no DID without its closing: one that was not
-      // signed is made again later
-      guard let close = try await closer.sign(did) else { continue }
-      let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
-        Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
-      }
-      let reports = (parts.isEmpty ? [[]] : parts).map { part in
-        DeviceKeys(
-          root: chat.root, did: did, ik: ik,
-          bundles: part.map {
-            DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
-          }, close: close)
-      }
-      try await outbox.keep(
-        DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
-        reports: reports, madeFor: chat.conversationId)
+      guard try await report(chat, did: did, asked: false) else { continue }
       if made + count < Self.callableAtOnce {
         transport.deviceDidsKept([did])
       } else {
@@ -141,6 +119,89 @@ public struct DeviceMinter: Sendable {
       count += 1
     }
     return count
+  }
+
+  /// The person asked for the chat `conversationId`: this device's DID there is made now where it
+  /// has none, and reported anew where the main device's list does not name it. Its report keeps no
+  /// time, and only this chat's is released. `noted` runs once the DID stands and before anything
+  /// is sent. False when there was no DID to be had.
+  public func ask(
+    _ conversationId: String, noted: @Sendable (_ did: String) async throws -> Void
+  ) async throws -> Bool {
+    let asked = try await pass.withLock { () async throws -> (did: String, owed: Bool)? in
+      // Not `all()`, which leaves the hidden chats out: this one was opened and asked for
+      guard try await !directory.isMain(),
+        let root = try await roots.rootOfConversation(conversationId),
+        let chat = try await roots.of(root)
+      else { return nil }
+      var did = try await store.thisDevices().first {
+        $0.rootDid.utf8.elementsEqual(chat.root.utf8)
+      }?.deviceDid
+      // One made below Maximum is no mailbox: at Maximum it is neither told of nor used again
+      if atMaximum, let old = did, !(try await isMailbox(old)) {
+        try await outbox.forgetReports(old)
+        try await store.forgetThisDevice(old)
+        await transport.discardDeviceDid(old)
+        did = nil
+      }
+      if did == nil { did = await transport.mintDeviceDid(conversation: conversationId) }
+      guard let did else { return nil }
+      let owed = try await !store.isNamedHere(root: chat.root)
+      // One that was reported and has no answer is reported again
+      if owed, try await !outbox.releaseReports(did),
+        try await !report(chat, did: did, asked: true)
+      {
+        return nil
+      }
+      return (did, owed)
+    }
+    guard let asked else { return false }
+    try await noted(asked.did)
+    if asked.owed { await outbox.sendAsked() }
+    return true
+  }
+
+  /// Closes the mailboxes of this linked device that none of its rows names: one whose ask or pass
+  /// was cut off after it was made, or one dropped and not closed. Between two passes, so a mailbox
+  /// being made is none of them.
+  public func closeUnnamed() async throws {
+    try await pass.withLock {
+      guard try await !directory.isMain() else { return }
+      for did in try await store.unnamedChatMailboxes() {
+        await transport.discardDeviceDid(did)
+      }
+    }
+  }
+
+  /// Keeps `did` as this device's under the root of `chat`, in one write with the report that tells
+  /// the main device of it, with the bundles the peers there start a session from. False when no
+  /// bundle or no closing could be made.
+  private func report(_ chat: OwnRootChat, did: String, asked: Bool) async throws -> Bool {
+    var bundles: [(peer: String, bundle: PeerBundle)] = []
+    for peer in chat.peers {
+      if let bundle = await transport.mintBundle(ourDid: did) { bundles.append((peer, bundle)) }
+    }
+    var identity = bundles.first?.bundle.ik
+    if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
+    guard let ik = identity else { return false }
+    // A main device that cuts this one off lists no DID without its closing: one that was not
+    // signed is made again later
+    guard let close = try await closer.sign(did) else { return false }
+    let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
+      Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
+    }
+    let mailbox = try await isMailbox(did)
+    let reports = (parts.isEmpty ? [[]] : parts).map { part in
+      DeviceKeys(
+        root: chat.root, did: did, ik: ik, mailbox: mailbox,
+        bundles: part.map {
+          DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
+        }, close: close)
+    }
+    try await outbox.keep(
+      DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
+      reports: reports, madeFor: chat.conversationId, asked: asked)
+    return true
   }
 }
 
@@ -609,6 +670,18 @@ public actor JoinAccountUseCase: JoinFlow {
         } catch {
           log.warning("A moved root was not followed: \(errorTypeName(error))")
         }
+      }
+      // A newer list that no longer names this device's DID: the chat moved on without it, and
+      // can be set up again
+      do {
+        if let dropped = try await store.forgetDroppedDid(
+          root: entry.root, version: Int64(version), blob: entry.blob)
+        {
+          await transport.discardDeviceDid(dropped)
+        }
+      } catch {
+        log.warning("A dropped DID was not forgotten: \(errorTypeName(error))")
+        continue
       }
       let fresh = ((try? await store.thisDevices()) ?? []).filter {
         $0.rootDid == entry.root && named.contains($0.deviceDid) && !before.contains($0.deviceDid)

@@ -46,7 +46,7 @@ struct OwnDeviceListsClosingsTests {
 
   private func keys(_ did: String, closing of: String?) -> DeviceKeys {
     DeviceKeys(
-      root: Self.root, did: did, ik: Data(repeating: 9, count: 32), bundles: [],
+      root: Self.root, did: did, ik: Data(repeating: 9, count: 32), mailbox: false, bundles: [],
       close: of.map(FakeCloser.closing))
   }
 

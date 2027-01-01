@@ -4,6 +4,10 @@ public enum ChatSetup: Sendable, Equatable {
   case notSetUp
   /// A chat that waits for its turn, or for the main device to name its new DID.
   case beingSetUp
+  /// One the person asked for, for the first minutes: it is on its way.
+  case settingUp
+  /// One the person asked for that the main device has not answered: it has to be open.
+  case waitingForMain
 }
 
 public protocol ChatSetupDirectory: Sendable {
@@ -17,12 +21,32 @@ public protocol ChatSetupDirectory: Sendable {
   /// Whether the chat `conversationId` has such a reason now.
   func isNotReady(_ conversationId: String) async -> Bool
 
+  /// Whether a chat with such a reason can be asked for: on a linked device at Maximum whose pair
+  /// with the main one is a mailbox, and whose main one keeps a report until the chat has moved.
+  func offersAsk() async -> Bool
+
+  /// The person asks for the chat `conversationId` to be set up on this device now. The ask goes on
+  /// though the screen is left. False where it cannot be made.
+  func ask(_ conversationId: String) async -> Bool
+
+  /// Whether the person has closed the word on the chat `conversationId` that offers to set it up
+  /// (`offer`), or the one that only explains: that one does not come up by itself again. The two
+  /// are kept apart.
+  func isShown(_ conversationId: String, offer: Bool) async -> Bool
+
+  /// That word was closed.
+  func shown(_ conversationId: String, offer: Bool) async
+
   /// The chats no call is offered in here: those of `observeNotReady`, and any this device may not
   /// call from.
   func observeNoCall() -> AsyncStream<Set<String>>
 }
 
 extension ChatSetupDirectory {
+  public func offersAsk() async -> Bool { false }
+  public func ask(_ conversationId: String) async -> Bool { false }
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool { true }
+  public func shown(_ conversationId: String, offer: Bool) async {}
   public func observeNoCall() -> AsyncStream<Set<String>> { observeNotReady() }
 }
 
@@ -41,5 +65,21 @@ public struct ObserveChatSetupUseCase: Sendable {
   /// `ChatSetupDirectory.observeNotReady()`.
   public func notReady() -> AsyncStream<Set<String>> {
     directory.observeNotReady()
+  }
+
+  /// `ChatSetupDirectory.offersAsk()`.
+  public func offersAsk() async -> Bool { await directory.offersAsk() }
+
+  /// `ChatSetupDirectory.ask(_:)`.
+  public func ask(_ conversationId: String) async -> Bool { await directory.ask(conversationId) }
+
+  /// `ChatSetupDirectory.isShown(_:offer:)`.
+  public func isShown(_ conversationId: String, offer: Bool) async -> Bool {
+    await directory.isShown(conversationId, offer: offer)
+  }
+
+  /// `ChatSetupDirectory.shown(_:offer:)`.
+  public func shown(_ conversationId: String, offer: Bool) async {
+    await directory.shown(conversationId, offer: offer)
   }
 }

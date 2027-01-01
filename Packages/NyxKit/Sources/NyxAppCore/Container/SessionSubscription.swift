@@ -4,7 +4,8 @@ import NyxPay
 /// The subscription of the unlocked session, reached when a screen asks: the service lives with the
 /// session's wallet, which does not exist before the PIN.
 struct SessionSubscription: SubscriptionService {
-  let service: @Sendable () -> PaySubscriptionService
+  let service: @Sendable () -> any SubscriptionService
+  let isLocked: @Sendable () -> Bool
 
   func status() async -> SubscriptionStatus { await service().status() }
   func changes() -> AsyncStream<Void> { service().changes() }
@@ -15,6 +16,11 @@ struct SessionSubscription: SubscriptionService {
   }
   func restore() async -> SubscriptionRestoreResult { await service().restore() }
   func manage() async { await service().manage() }
+  /// A tap that a lock overtook puts no sheet over the PIN.
+  func redeemStoreCode() async {
+    guard !isLocked() else { return }
+    await service().redeemStoreCode()
+  }
   func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {
     await service().redeem(code: code, kind: kind)
   }
@@ -63,6 +69,9 @@ extension AppContainer {
 
   /// What the paywall and the section in Settings read and do.
   public var subscription: any SubscriptionService {
-    single { SessionSubscription(service: { [unowned self] in session().pay.subscription }) }
+    single {
+      SessionSubscription(
+        service: { [unowned self] in session().pay.subscription }, isLocked: isAppLocked)
+    }
   }
 }

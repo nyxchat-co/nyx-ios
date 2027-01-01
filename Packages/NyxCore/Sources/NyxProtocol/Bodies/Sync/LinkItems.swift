@@ -36,20 +36,25 @@ public struct DeviceKeyBundle: Sendable, Equatable, CustomStringConvertible {
 
 /// What a linked device tells the main device of the DID it minted under our `root`: the DID, its
 /// identity key, the bundles the peers start a session from and `close`, the closing of the DID
-/// (navia's `docs/protocol.md`, 5.15), which an app before 1.0.3 does not send.
+/// (navia's `docs/protocol.md`, 5.15), which an app before 1.0.3 does not send. `mailbox` says the
+/// DID is one, and is absent from the item otherwise: the main device keeps only such a report
+/// until its chat has moved.
 public struct DeviceKeys: Sendable, Equatable, CustomStringConvertible {
   public let root: String
   public let did: String
   public let ik: Data
+  public let mailbox: Bool
   public let bundles: [DeviceKeyBundle]
   public let close: Data?
 
   public init(
-    root: String, did: String, ik: Data, bundles: [DeviceKeyBundle], close: Data? = nil
+    root: String, did: String, ik: Data, mailbox: Bool, bundles: [DeviceKeyBundle],
+    close: Data? = nil
   ) {
     self.root = root
     self.did = did
     self.ik = ik
+    self.mailbox = mailbox
     self.bundles = bundles
     self.close = close
   }
@@ -252,6 +257,7 @@ public enum LinkItems {
     body.put("root", keys.root)
     body.put("did", keys.did)
     body.put("ik", Base64Url.encode(keys.ik))
+    if keys.mailbox { body.put("mailbox", true) }
     var bundles = JSONArray()
     for bundle in keys.bundles {
       var entry = bundle.spare.encoded()
@@ -307,7 +313,8 @@ public enum LinkItems {
       bundles.append(DeviceKeyBundle(owner: did, peer: peer, spare: spare))
     }
     return DeviceKeys(
-      root: root, did: did, ik: ik, bundles: bundles, close: closing(body.opt(close)))
+      root: root, did: did, ik: ik, mailbox: body.optBoolean("mailbox"), bundles: bundles,
+      close: closing(body.opt(close)))
   }
 
   public static func closings(_ value: DidClosings) -> SyncItem {

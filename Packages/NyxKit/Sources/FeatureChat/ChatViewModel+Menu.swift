@@ -141,6 +141,33 @@ extension ChatViewModel {
     state.showChatMenu = false
   }
 
+  /// The menu's "Use on this device": the word on what it costs opens in place of the menu, every
+  /// time.
+  public func onChatSetupRequested() {
+    state.showChatMenu = false
+    state.showChatSetup = state.canAskForChat
+  }
+
+  /// The word is closed, by either answer or without one: that one, offering or only explaining,
+  /// does not come up by itself again for this chat.
+  public func onChatSetupClosed() {
+    let offered = state.chatSetupOffered
+    state.showChatSetup = false
+    guard let chatAsks else { return }
+    let id = conversationId
+    Task { await chatAsks.shown(id, offer: offered) }
+  }
+
+  /// Yes. An ask that cannot be made now says so; one that is made goes on when the screen is left.
+  public func onChatSetupAccepted() {
+    onChatSetupClosed()
+    guard let chatAsks else { return }
+    let id = conversationId
+    launchWithErrorHandling { [self] in
+      if !(await chatAsks.ask(id)) { messageSource.send(.errorNeedsConnection) }
+    }
+  }
+
   /// The menu's "Disappearing messages": the choice opens in place of the menu.
   public func onTimerSheetRequested() {
     state.showChatMenu = false

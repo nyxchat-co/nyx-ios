@@ -72,7 +72,7 @@ struct KeyReportTests {
   private func report(_ name: String, mailbox: Bool = true) -> DeviceKeys {
     DeviceKeys(
       root: "did:peer:\(name)", did: mailbox ? "did:mb:\(name)" : "did:peer:\(name)-device",
-      ik: Data([4]), bundles: [])
+      ik: Data([4]), mailbox: mailbox, bundles: [])
   }
 
   /// What the minter does with a DID it made.
@@ -214,6 +214,40 @@ struct KeyReportTests {
     #expect(await outbox.overdueReport()?.since == clock.currentTimeMillis)
   }
 
+  @Test("a report the person asked for waits for no hour and no gap, and starts none")
+  func asked() async throws {
+    let outbox = try await waiting(["r1", "r2"])
+
+    #expect(try await outbox.releaseReports("did:mb:r2"))
+    #expect(try await !outbox.releaseReports("did:mb:none"))
+    await outbox.sendAsked()
+
+    #expect(reports.count == 1)
+    #expect(reports.joined().contains("did:mb:r2"))
+    #expect(!reports.joined().contains("kept_report"))
+    // The other one keeps its own time, and no gap holds it from then on
+    clock.advance(by: hours(3))
+    await linkUp(outbox)
+    #expect(reports.count == 2)
+  }
+
+  @Test("a report asked for is not sent as it is kept, and any link-up carries it")
+  func keptAsked() async throws {
+    try await pair()
+    routes.maximum.withLock { $0 = false }
+    let outbox = outbox()
+    let keys = report("r1")
+    try await outbox.keep(
+      DeviceRecord(rootDid: keys.root, deviceDid: keys.did, ik: keys.ik, thisDevice: true),
+      reports: [keys], madeFor: "r1", asked: true)
+    #expect(reports.isEmpty)
+    routes.maximum.withLock { $0 = true }
+
+    await otherLinkUp(outbox)
+
+    #expect(reports.count == 1)
+  }
+
   @Test("a report queued with a clock that ran ahead still leaves once the clock is set back")
   func clockSetBack() async throws {
     try await pair()
@@ -243,6 +277,91 @@ struct KeyReportTests {
     await outbox.sessionReady(ourDid: Self.link, peerDid: Self.peerLink)
 
     #expect(reports.isEmpty)
+  }
+
+  @Test("at Maximum a queued report of a DID that is no mailbox does not leave, however late")
+  func noMailboxNoReport() async throws {
+    try await pair()
+    let outbox = outbox()
+    try await keep("r1", mailbox: false, in: outbox)
+
+    clock.advance(by: hours(24))
+    // Nor is a link brought up for it
+    #expect(await outbox.overdueReport() == nil)
+    await linkUp(outbox)
+    clock.advance(by: hours(200))
+    await otherLinkUp(outbox)
+    await linkUp(outbox)
+
+    #expect(reports.isEmpty)
+  }
+
+  @Test("a report of no mailbox still queued as the level goes up goes nowhere, and its DID goes")
+  func plainReportDroppedOnRaise() async throws {
+    try await pair()
+    routes.maximum.withLock { $0 = false }
+    let outbox = outbox()
+    // The pair has no session yet: both reports stay queued
+    wire.answer(.noSession)
+    try await keep("r1", mailbox: false, in: outbox)
+    try await keep("r2", in: outbox)
+    await outbox.queueLinking(
+      LinkItems.closings(DidClosings(account: nil, link: nil, rows: [Data([1])])), send: .later)
+    routes.maximum.withLock { $0 = true }
+    wire.answer(.acked)
+    wire.reset()
+
+    // The pass at connect drops it, whatever it may send itself
+    await outbox.flush()
+    #expect(try await db.deviceStore.thisDevices().map(\.deviceDid) == ["did:mb:r2"])
+    clock.advance(by: hours(200))
+    await linkUp(outbox)
+    await otherLinkUp(outbox)
+    // One report a gap: the other of the two that stayed
+    clock.advance(by: hours(200))
+    await linkUp(outbox)
+
+    #expect(!reports.joined().contains("did:peer:r1-device"))
+    #expect(reports.joined().contains("did:mb:r2"))
+    // The closings name no DID of their own, and are kept with what may be told
+    #expect(wire.sent.map(\.envelope).joined().contains(#""t":"closings""#))
+    #expect(try await store.pending(deviceId: "d1", conversationId: nil).isEmpty)
+  }
+
+  @Test(
+    "at Maximum what a move queued leaves on a link-up of the sweep, or days late, and on no other",
+    arguments: [false, true])
+  func movedListsWaitForTheSweep(late: Bool) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: Self.link,
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox()
+    let list = OwnList(root: "did:peer:r", blob: Data([1]))
+    let ring = RingGift(callee: "did:peer:c", token: Data(count: 32))
+    #expect(
+      await outbox.queueFor(
+        deviceId: "d1",
+        items: [LinkItems.lists(OwnLists(lists: [list], spares: [])), RingItems.item(ring)],
+        send: .swept))
+
+    await outbox.flush()
+    await outbox.flush(.linking)
+    await otherLinkUp(outbox)
+    #expect(wire.sent.isEmpty)
+    // A sign-out and a link do not wait for it
+    #expect(await outbox.nothingOwedTo(deviceId: "d1"))
+
+    if late {
+      clock.advance(by: hours(120))
+      await otherLinkUp(outbox)
+    } else {
+      await linkUp(outbox)
+    }
+
+    // One frame for the root, one for the token
+    #expect(wire.sent.count == 2)
+    #expect(!wire.sent.map(\.envelope).joined().contains("kept_for_sweep"))
   }
 
   @Test("at Maximum a link pair that is no mailbox carries no report, whatever runs")

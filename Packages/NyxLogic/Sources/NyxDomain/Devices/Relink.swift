@@ -13,14 +13,18 @@ public struct RelinkDevice: Sendable, Hashable, Identifiable {
 /// `thisDevice` on a linked one. nyx-android's `RelinkNeed`.
 ///
 /// Such a device's pair to the main one is no mailbox: at Maximum it makes none, and works there only
-/// once it is linked again.
+/// once it is linked again. `asksByChat` says that this is a linked device whose chats can be asked
+/// for one by one.
 public struct RelinkNeed: Sendable, Hashable {
   public let devices: [RelinkDevice]
   public let thisDevice: Bool
 
-  public init(devices: [RelinkDevice] = [], thisDevice: Bool = false) {
+  public let asksByChat: Bool
+
+  public init(devices: [RelinkDevice] = [], thisDevice: Bool = false, asksByChat: Bool = false) {
     self.devices = devices
     self.thisDevice = thisDevice
+    self.asksByChat = asksByChat
   }
 }
 

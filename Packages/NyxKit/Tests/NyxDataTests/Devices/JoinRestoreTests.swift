@@ -287,6 +287,7 @@ private final class JoinTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func deviceDidsKept(_ dids: [String]) {}
+  func discardDeviceDid(_ did: String) async {}
   func mintDeviceDid(conversation: String) async -> String? {
     state.withLock {
       $0.made.append(conversation)

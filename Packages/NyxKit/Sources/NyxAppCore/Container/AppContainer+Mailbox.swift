@@ -111,6 +111,7 @@ extension AppContainer {
           }
         },
         dialMarks: mailboxDialMarks,
+        askedFor: { [unowned self] in session().deviceStore.observeAskedFirstWrites() },
         dropUnanswered: { [unowned self] mailbox in
           _ = try? await session().inviteRepository.dropUnansweredInvites(since: mailbox.since) {
             $0 == mailbox.did
@@ -321,6 +322,9 @@ final class MailboxMaintenance: WhistleSession {
   private let retryUnlinks: @Sendable (String) async -> Void
   private let replayOutbox: @Sendable (String) async -> Void
   private let dialMarks: MailboxDialMarks
+  /// The mailboxes of the chats the person asked for that are owed their first link-up.
+  private let askedFor: @Sendable () -> AsyncThrowingStream<Set<String>, any Error>
+  private let askedWatch = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
   private let dropUnanswered: @Sendable (QuietMailbox) async -> Void
   private let renewals = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
   private let replays = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
@@ -343,12 +347,16 @@ final class MailboxMaintenance: WhistleSession {
     renewMarks: @escaping @Sendable (String) async -> Void,
     retryUnlinks: @escaping @Sendable (String) async -> Void,
     replayOutbox: @escaping @Sendable (String) async -> Void, dialMarks: MailboxDialMarks,
+    askedFor: @escaping @Sendable () -> AsyncThrowingStream<Set<String>, any Error> = {
+      AsyncThrowingStream { $0.finish() }
+    },
     dropUnanswered: @escaping @Sendable (QuietMailbox) async -> Void, wake: WakeSync,
     follower: WakeGate, demand: MainSocketDemand
   ) {
     self.retryUnlinks = retryUnlinks
     self.replayOutbox = replayOutbox
     self.dialMarks = dialMarks
+    self.askedFor = askedFor
     self.dropUnanswered = dropUnanswered
     self.wake = wake
     self.follower = follower
@@ -397,6 +405,21 @@ final class MailboxMaintenance: WhistleSession {
     monthWatch.withLock {
       $0?.cancel()
       $0 = monthTask
+    }
+    let askedTask = Task { [askedFor, scheduler] in
+      var served: Set<String> = []
+      do {
+        for try await dids in askedFor() {
+          for did in dids.subtracting(served) { Task { await scheduler.serve(did) } }
+          served = dids
+        }
+      } catch {
+        NyxLog(.chat).warning("The asked mailboxes were not followed: \(errorTypeName(error))")
+      }
+    }
+    askedWatch.withLock {
+      $0?.cancel()
+      $0 = askedTask
     }
     let quiet = links.quietMailboxes()
     let quietTask = Task { [dropUnanswered] in
@@ -483,6 +506,10 @@ final class MailboxMaintenance: WhistleSession {
       $0 = nil
     }
     quietWatch.withLock {
+      $0?.cancel()
+      $0 = nil
+    }
+    askedWatch.withLock {
       $0?.cancel()
       $0 = nil
     }
