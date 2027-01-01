@@ -93,6 +93,10 @@ public protocol HistoryRoute: Sendable {
   /// `privacyLevel`, the current value first and then each change.
   func observePrivacyLevel() -> AsyncStream<PrivacyLevel>
 
+  /// Whether a raise of the level is under way, the current value first and then each change. One
+  /// that fails moves no level.
+  func observeRaisePending() -> AsyncStream<Bool>
+
   /// Runs `send` only while `knownDirect` holds, and cancels it when a raise starts.
   func whileDirect(_ send: @escaping @Sendable () async -> Void) async
 }
@@ -297,7 +301,7 @@ public final class OwedHistory: HistoryWatching {
           outcome = await tryOnce(wish: wish, level: level, alone: alone)
         } else {
           state.value = full ? .noSpace : .needsTap
-          wish = await pause(nil, at: level)
+          wish = await pause(nil, at: level, direct: alone)
           continue
         }
       } catch {
@@ -316,12 +320,13 @@ public final class OwedHistory: HistoryWatching {
         wish = nil
       } else if outcome == .unreachable && isAwaited {
         // The main device listens under its code for two minutes: a dial costs it nothing
-        wish = await pause(Self.redial, at: level)
+        wish = await pause(Self.redial, at: level, direct: route.knownDirect)
       } else {
         if closely != isAwaited { failures = 0 }
         closely = isAwaited
         let pauses = closely ? Self.awaitedPauses : Self.pauses
-        wish = await pause(pauses[min(failures, pauses.count - 1)], at: level)
+        wish = await pause(
+          pauses[min(failures, pauses.count - 1)], at: level, direct: route.knownDirect)
         failures += 1
       }
     }
@@ -416,14 +421,18 @@ public final class OwedHistory: HistoryWatching {
   }
 
   /// Waits for `length`, or until this device is on another network, and for nil without end; a
-  /// level other than `level` ends either. The wish of the person when that ended it.
-  private func pause(_ length: Duration?, at level: PrivacyLevel) async -> Duration? {
-    let direct = route.knownDirect
-    return await withTaskGroup(of: Duration?.self) { group in
+  /// level other than `level`, or a `knownDirect` other than `direct`, ends either. The wish of the
+  /// person when that ended it.
+  private func pause(_ length: Duration?, at level: PrivacyLevel, direct: Bool) async -> Duration? {
+    await withTaskGroup(of: Duration?.self) { group in
       group.addTask { [self] in await nextWish() }
       group.addTask { [route] in
         for await now in route.observePrivacyLevel()
         where now != level || route.knownDirect != direct { break }
+        return nil
+      }
+      group.addTask { [route] in
+        for await _ in route.observeRaisePending() where route.knownDirect != direct { break }
         return nil
       }
       if let length {

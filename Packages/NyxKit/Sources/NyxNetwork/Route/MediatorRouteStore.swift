@@ -74,6 +74,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
   private let level: StateBroadcast<PrivacyLevel>
   private let torForAll: StateBroadcast<Bool>
   private let maximum: StateBroadcast<Bool>
+  private let raising = StateBroadcast(false)
   private let state: OSAllocatedUnfairLock<State>
   private let pushMirror: (any PushAllowedMirror)?
   /// Whether the level lets Apple's push service wake the phone; nil while the level is not read
@@ -159,7 +160,11 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       return pending ? Array($0.directSends.values) : []
     }
     for send in sends { send.cancel() }
+    raising.set(pending)
   }
+
+  /// Whether a raise is under way, the current value first and then each change.
+  public func observeRaisePending() -> AsyncStream<Bool> { raising.stream() }
 
   /// Runs `send`, a request that only Standard allows: not at all unless `knownDirect` holds, and
   /// cancelled by a raise that starts while it is under way.
@@ -352,6 +357,7 @@ public final class MediatorRouteStore: Sendable, MaximumAnonymityRepository, Pri
       $0 = State(
         established: false, stored: false, resolved: true, chosen: false, guessed: false)
     }
+    raising.set(false)
     publish(.maximum)
   }
 
