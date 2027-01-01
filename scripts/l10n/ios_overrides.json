@@ -56,19 +56,19 @@
   "login_touch_fingerprint_instruction": {
     "comment": "iOS wording: iOS unlocks with Face ID or Touch ID, so there is no fingerprint sensor to touch; the fingerprint icon at the bottom of the screen starts the system's prompt. The button above it is Use PIN instead, so the text names the icon, not a button.",
     "text": {
-      "ar": "انقر على الأيقونة في الأسفل\nلفتح القفل باستخدام Face ID أو Touch ID.",
-      "de": "Tippe unten auf das Symbol,\num mit Face ID oder Touch ID zu entsperren.",
-      "en": "Tap the icon at the bottom\nto unlock with Face ID or Touch ID.",
-      "es": "Toca el icono de abajo\npara desbloquear con Face ID o Touch ID.",
-      "fa": "برای باز کردن قفل با Face ID یا Touch ID،\nروی نماد پایین ضربه بزنید.",
-      "fr": "Touchez l'icône en bas\npour déverrouiller avec Face ID ou Touch ID.",
-      "it": "Tocca l'icona in basso\nper sbloccare con Face ID o Touch ID.",
-      "ja": "下のアイコンをタップして\nFace ID または Touch ID で解除してください。",
-      "ko": "아래 아이콘을 눌러\nFace ID 또는 Touch ID로 잠금을 해제해 주세요.",
-      "pt": "Toque no ícone abaixo\npara desbloquear com Face ID ou Touch ID.",
-      "ru": "Нажмите на значок внизу,\nчтобы разблокировать с помощью Face ID или Touch ID.",
-      "sr-Latn": "Dodirnite ikonu pri dnu\nda otključate pomoću Face ID-a ili Touch ID-a.",
-      "zh-Hans": "请点按下方图标\n通过 Face ID 或 Touch ID 解锁。"
+      "ar": "انقر على الأيقونة في الأسفل لفتح القفل باستخدام Face ID أو Touch ID.",
+      "de": "Tippe unten auf das Symbol, um mit Face ID oder Touch ID zu entsperren.",
+      "en": "Tap the icon at the bottom to unlock with Face ID or Touch ID.",
+      "es": "Toca el icono de abajo para desbloquear con Face ID o Touch ID.",
+      "fa": "برای باز کردن قفل با Face ID یا Touch ID، روی نماد پایین ضربه بزنید.",
+      "fr": "Touchez l'icône en bas pour déverrouiller avec Face ID ou Touch ID.",
+      "it": "Tocca l'icona in basso per sbloccare con Face ID o Touch ID.",
+      "ja": "下のアイコンをタップして Face ID または Touch ID で解除してください。",
+      "ko": "아래 아이콘을 눌러 Face ID 또는 Touch ID로 잠금을 해제해 주세요.",
+      "pt": "Toque no ícone abaixo para desbloquear com Face ID ou Touch ID.",
+      "ru": "Нажмите на значок внизу, чтобы разблокировать с помощью Face ID или Touch ID.",
+      "sr-Latn": "Dodirnite ikonu pri dnu da otključate pomoću Face ID-a ili Touch ID-a.",
+      "zh-Hans": "请点按下方图标通过 Face ID 或 Touch ID 解锁。"
     }
   },
   "modal_account_locked_message": {

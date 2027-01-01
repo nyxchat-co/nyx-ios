@@ -372,12 +372,12 @@ struct LoginFingerprint: View {
             Spacer()
               .frame(height: .ui(20))
 
-            Text(
+            BalancedText(
               DeviceBiometry.currentText(
                 named: .loginTouchBiometricInstructionDevice,
-                generic: .loginTouchFingerprintInstruction)
+                generic: .loginTouchFingerprintInstruction),
+              style: LoginContent.fingerprintInstructionStyle
             )
-            .nyxTextStyle(LoginContent.fingerprintInstructionStyle)
             .foregroundStyle(theme.colors.contentSecondary)
             .multilineTextAlignment(.center)
 
