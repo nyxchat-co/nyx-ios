@@ -319,7 +319,7 @@ struct HubRelayTests {
     let conversations = db.conversations
     let account = db.account
     // Saved and removed again leaves nothing behind but the revision the removal was numbered with
-    let ours: Data? = kind == "removed" ? nil : Data([9])
+    let ours: Data? = kind == "removed" ? nil : Self.jpeg(9)
     try await account.setDisplayName("Me")
     let applier = applier(
       outbox(),
@@ -374,7 +374,7 @@ struct HubRelayTests {
   func savedBeforeRelay() async throws {
     let outbox = outbox()
     let conversations = db.conversations
-    let ours = Data([9])
+    let ours = Self.jpeg(9)
     let applier = applier(
       outbox,
       beforePassingOn: {
