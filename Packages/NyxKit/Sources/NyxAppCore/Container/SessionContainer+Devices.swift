@@ -52,7 +52,12 @@ extension SessionContainer {
     single {
       ChatSetups(
         store: deviceStore, anonymity: app.maximumAnonymity,
-        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) },
+        isMailbox: { [unowned self] did in
+          // A row says it is one with Navia still opening; without one only an open Navia can tell
+          if (try? await mailboxStore.get(did: did)) != nil { return true }
+          return try? await app.accountLinks.carries(did)
+        },
+        session: app.authenticationStateManager,
         asking: { [unowned self] in
           ChatSetups.Asking(minter: deviceMinter, waits: firstWriteWait)
         },

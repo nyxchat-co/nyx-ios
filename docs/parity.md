@@ -6833,7 +6833,11 @@ missed call here (`CallInbox`, `MediatorCallSignaling`), and a group call on the
 nor announced (`GroupCallManager`, `GroupRings`). A mailbox still up when its hours end is hung up and dialled
 by the sweep at its own turn, unless a call or a transfer is on it (`MailboxScheduler`,
 `MailboxDialer.awaitingFirstWrite`). Below Maximum, a chat whose DID is a mailbox no list names yet keeps the
-line until one does (`ChatSetups`). None is made while
+line until one does (`ChatSetups`). While whether a DID is a mailbox cannot be told, Navia still opening
+after an unlock and no row saying so, nothing is said of a chat that hangs on it: no line, no dialog and no
+mark that one was seen; it is read again once the session is open, and the reads that only keep a chat out of
+the forward targets and the call button count it as not set up until then. nyx-android answers from the rows
+while Navia is closed and counts a DID without one as no mailbox. None is made while
 the link pair was up in a drawn 10 to 40 minutes; while one is ready and waits for that, the app
 does not dial the pair by itself for up to three sessions (`LinkPairQuiet`). A linked device
 whose link pair is no mailbox makes none at Maximum and reports none (`DeviceMinter`).

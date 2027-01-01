@@ -12,6 +12,10 @@ import os
 /// the screen takes nothing back, and the chat says from then on that it is being set up. Done, it is
 /// noted under the DID, so it ends with it, and `answerWithin` later the chat says that the main
 /// device has to be opened.
+///
+/// Right after an unlock whether a DID is a mailbox may not be told yet, Navia still opening. Nothing
+/// is said then of a chat that hangs on it, so no line, no word and no mark that one was seen, and it
+/// is read again once the session is open.
 public struct ChatSetups: ChatSetupDirectory {
   /// What an ask is made with.
   public struct Asking: Sendable {
@@ -41,7 +45,8 @@ public struct ChatSetups: ChatSetupDirectory {
 
   private let store: DeviceStore
   private let anonymity: any MaximumAnonymityRepository
-  private let isMailbox: @Sendable (_ did: String) async -> Bool
+  private let isMailbox: @Sendable (_ did: String) async -> Bool?
+  private let session: any SessionOpenWaiting
   private let asking: (@Sendable () -> Asking)?
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
@@ -49,9 +54,10 @@ public struct ChatSetups: ChatSetupDirectory {
   private let mayCall: @Sendable (_ did: String) async -> Bool
   private let log = NyxLog(.chat)
 
+  /// `isMailbox` is nil while that cannot be told.
   public init(
     store: DeviceStore, anonymity: any MaximumAnonymityRepository,
-    isMailbox: @escaping @Sendable (String) async -> Bool,
+    isMailbox: @escaping @Sendable (String) async -> Bool?, session: any SessionOpenWaiting,
     asking: (@Sendable () -> Asking)? = nil,
     clock: any NyxClock = SystemClock(), sleeper: any Clock<Duration> = ContinuousClock(),
     mayCall: @escaping @Sendable (String) async -> Bool = { _ in true }
@@ -59,6 +65,7 @@ public struct ChatSetups: ChatSetupDirectory {
     self.store = store
     self.anonymity = anonymity
     self.isMailbox = isMailbox
+    self.session = session
     self.asking = asking
     self.clock = clock
     self.sleeper = sleeper
@@ -67,11 +74,10 @@ public struct ChatSetups: ChatSetupDirectory {
 
   public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
     let rows = atLevel(store.observeChatWithoutDevice(conversation: conversationId)) {
-      chat, atMaximum in
-      guard let chat, await shows(chat, atMaximum: atMaximum) else {
-        return Row(chat: nil, atMaximum: atMaximum)
-      }
-      return Row(chat: chat, atMaximum: atMaximum)
+      chat, atMaximum -> Row? in
+      guard let chat else { return Row(chat: nil, atMaximum: atMaximum) }
+      guard let isShown = await shows(chat, atMaximum: atMaximum) else { return nil }
+      return Row(chat: isShown ? chat : nil, atMaximum: atMaximum)
     }
     return told(rows, asking: observeAsking(conversationId))
   }
@@ -80,7 +86,7 @@ public struct ChatSetups: ChatSetupDirectory {
     atLevel(store.observeChatsWithoutDevice()) { chats, atMaximum in
       var shown: Set<String> = []
       for (id, chat) in chats {
-        if await shows(chat, atMaximum: atMaximum) { shown.insert(id) }
+        if await shows(chat, atMaximum: atMaximum) != false { shown.insert(id) }
       }
       return shown
     }
@@ -91,7 +97,7 @@ public struct ChatSetups: ChatSetupDirectory {
     atLevel(store.observeCallChats()) { chats, atMaximum in
       var none: Set<String> = []
       for (id, chat) in chats.missing {
-        if await shows(chat, atMaximum: atMaximum) { none.insert(id) }
+        if await shows(chat, atMaximum: atMaximum) != false { none.insert(id) }
       }
       for (id, did) in chats.ownDids {
         if !(await mayCall(did)) { none.insert(id) }
@@ -104,7 +110,11 @@ public struct ChatSetups: ChatSetupDirectory {
     do {
       guard let chat = try await store.chatWithoutDevice(conversation: conversationId)
       else { return false }
-      return await shows(chat, atMaximum: anonymity.isOn)
+      if let isShown = await shows(chat, atMaximum: anonymity.isOn) { return isShown }
+      try await session.waitUntilSessionOpen()
+      return await shows(chat, atMaximum: anonymity.isOn) ?? true
+    } catch is CancellationError {
+      return true
     } catch {
       log.warning("Whether a chat is set up was not read: \(errorTypeName(error))")
       return false
@@ -114,7 +124,7 @@ public struct ChatSetups: ChatSetupDirectory {
   public func offersAsk() async -> Bool {
     guard asking != nil, anonymity.isOn else { return false }
     do {
-      guard try await pairIsMailbox() else { return false }
+      guard try await pairIsMailbox() == true else { return false }
       return try await store.mainHoldsUnmoved()
     } catch {
       log.warning("Whether a chat can be asked for was not read: \(errorTypeName(error))")
@@ -180,24 +190,35 @@ public struct ChatSetups: ChatSetupDirectory {
     for task in tasks { task.cancel() }
   }
 
-  private func shows(_ chat: ChatWithoutDevice, atMaximum: Bool) async -> Bool {
+  /// nil while it hangs on whether a DID is a mailbox, and that cannot be told.
+  private func shows(_ chat: ChatWithoutDevice, atMaximum: Bool) async -> Bool? {
     if atMaximum { return true }
     guard let own = chat.unnamed else { return false }
     return await isMailbox(own)
   }
 
-  /// Whether the pair with the main device is a mailbox; false on the main device.
-  private func pairIsMailbox() async throws -> Bool {
+  /// Whether the pair with the main device is a mailbox, nil while that cannot be told; false on
+  /// the main device.
+  private func pairIsMailbox() async throws -> Bool? {
     guard let main = try await store.ownDevices().first(where: \.main) else { return false }
     return await isMailbox(main.linkOurDid)
   }
 
   /// An old chat this device has no DID in is one nothing is being done for, and so is every chat
-  /// at Maximum where the link pair is no mailbox: nothing is made there.
-  private func state(of chat: ChatWithoutDevice, atMaximum: Bool) async -> ChatSetup {
-    guard chat.queued else { return .notSetUp }
-    if atMaximum, (try? await pairIsMailbox()) != true { return .notSetUp }
-    return .beingSetUp
+  /// at Maximum where the link pair is no mailbox: nothing is made there. At Maximum what can be
+  /// offered hangs on the pair too, so nothing is said until it can be told: nil where it cannot.
+  private func state(of chat: ChatWithoutDevice, atMaximum: Bool) async -> ChatSetup? {
+    guard atMaximum else { return chat.queued ? .beingSetUp : .notSetUp }
+    do {
+      var pair = try await pairIsMailbox()
+      if pair == nil {
+        try await session.waitUntilSessionOpen()
+        pair = try await pairIsMailbox()
+      }
+      return pair.map { $0 && chat.queued ? .beingSetUp : .notSetUp }
+    } catch {
+      return .notSetUp
+    }
   }
 
   /// What each row says, and for a chat asked for a moment ago what it says once the wait for an
@@ -254,7 +275,7 @@ public struct ChatSetups: ChatSetupDirectory {
     if isAsking { return emit(.settingUp) }
     guard row.atMaximum, let askedAt = chat.askedAt else {
       let setup = await state(of: chat, atMaximum: row.atMaximum)
-      if !Task.isCancelled { emit(setup) }
+      if let setup, !Task.isCancelled { emit(setup) }
       return
     }
     let left = askedAt + Self.answerWithin - clock.currentTimeMillis
@@ -299,10 +320,11 @@ public struct ChatSetups: ChatSetupDirectory {
   }
 
   /// `answer` of what `values` read at the level that is on: the first once both are known, then each
-  /// change. A read that fails ends the stream.
+  /// change, and again once the session is open. Where `answer` is nil nothing is yielded. A read
+  /// that fails ends the stream.
   private func atLevel<Value: Sendable, Answer: Sendable & Equatable>(
     _ values: AsyncThrowingStream<Value, any Error>,
-    _ answer: @escaping @Sendable (Value, _ atMaximum: Bool) async -> Answer
+    _ answer: @escaping @Sendable (Value, _ atMaximum: Bool) async -> Answer?
   ) -> AsyncStream<Answer> {
     let (stream, continuation) = AsyncStream.makeStream(
       of: Answer.self, bufferingPolicy: .bufferingNewest(1))
@@ -317,17 +339,20 @@ public struct ChatSetups: ChatSetupDirectory {
         input.yield((value, atMaximum))
       }
     }
-    let task = Task { [anonymity, log] in
+    let task = Task { [anonymity, session, log] in
       async let answers: Void = {
         var sent: Answer?
         for await (value, atMaximum) in inputs {
-          let next = await answer(value, atMaximum)
-          if sent == next { continue }
+          guard let next = await answer(value, atMaximum), sent != next else { continue }
           sent = next
           continuation.yield(next)
         }
       }()
       await withTaskGroup(of: Void.self) { group in
+        group.addTask {
+          do { try await session.waitUntilSessionOpen() } catch { return }
+          feed { _ in }
+        }
         group.addTask {
           for await atMaximum in anonymity.observe() { feed { $0.atMaximum = atMaximum } }
         }
