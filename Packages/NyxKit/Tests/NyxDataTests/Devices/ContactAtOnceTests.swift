@@ -59,12 +59,15 @@ struct ContactAtOnceTests {
       clock: ManualClock(wallMillis: 1_000), sleeper: timer)
   }
 
-  private func contacts(_ outbox: SyncOutbox) -> ContactSync {
+  private func contacts(
+    _ outbox: SyncOutbox,
+    isMailbox: @escaping OwnDeviceLists.IsMailbox = { _ in false }
+  ) -> ContactSync {
     ContactSync(
       store: db.deviceStore, directory: db.devices,
       source: Rows(conversations: db.conversations),
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      outbox: outbox)
+      outbox: outbox, isMailbox: isMailbox)
   }
 
   private func link(_ id: String, platform: String = "desktop", name: String = "Other")
@@ -109,6 +112,57 @@ struct ContactAtOnceTests {
       timer.advance(by: SyncOutbox.flushDebounce)
       #expect(await waitUntil { wire.sent.count == 1 })
     }
+  }
+
+  @Test(
+    "a chat on a mailbox is told to no device whose pair is none or cannot be read",
+    arguments: [false, true])
+  func mailboxChat(unreadable: Bool) async throws {
+    struct Unread: Error {}
+    try await link("pc")
+    try await link("phone", platform: "ios")
+    try await chat("c1")
+    try await chat("c2")
+    let sync = contacts(outbox(maximum: true)) { did in
+      if unreadable && did == "our-pc" { throw Unread() }
+      return did == "did:me-c1" || did == "our-phone"
+    }
+
+    await sync.contactActive(conversationId: "c1")
+    #expect(try await queued("pc").isEmpty)
+    #expect(try await queued("phone").count == 1)
+
+    // A chat that is on no mailbox goes to both, as before
+    await sync.contactActive(conversationId: "c2")
+    #expect(try await queued("pc").count == 1)
+    #expect(try await queued("phone").count == 2)
+  }
+
+  @Test("at Maximum a removal writes the pair of the removed device and no other")
+  func removalWritesOnePair() async throws {
+    try await link("pc")
+    try await link("phone", platform: "ios")
+    try await chat("c1")
+    for device in ["pc", "phone"] {
+      try await db.deviceStore.putThisDevice(
+        DeviceRecord(
+          rootDid: "did:me-c1", deviceDid: "did:d-\(device)", ik: Data(repeating: 1, count: 32),
+          ownerDeviceId: device))
+    }
+    let outbox = outbox(maximum: true)
+    // Owed to the other one already: it waits for that pair's own turn
+    await outbox.queueFor(
+      deviceId: "phone",
+      items: LinkItems.lists(
+        chunked: OwnLists(lists: [OwnList(root: "did:me-old", blob: Data([1]))], spares: [])),
+      send: .later)
+
+    let outcome = await unlinkUseCase(
+      storage: db, outbox: outbox, transport: FakeDeviceLinkTransport())("pc")
+
+    #expect(outcome == .removed)
+    #expect(wire.sent.map(\.to) == ["peer-pc"])
+    #expect(try await queued("phone").count == 2)
   }
 
   @Test("a chat that waits for its answer goes to a computer alone, and again once it is active")

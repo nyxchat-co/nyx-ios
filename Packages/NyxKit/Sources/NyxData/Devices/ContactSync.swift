@@ -13,6 +13,8 @@ import NyxProtocol
 /// A chat that still waits for the other person goes to a computer alone, and again once it is
 /// active: a phone of 1.0 leaves a chat it holds as it is, and would show it waiting for good. No
 /// computer runs 1.0.
+///
+/// A chat on a mailbox is told only to a device whose pair is one too.
 public struct ContactSync: NewContactRings {
   /// The platform a computer names itself by.
   static let computer = "desktop"
@@ -22,17 +24,19 @@ public struct ContactSync: NewContactRings {
   private let source: any ContactRowSource
   private let roots: OwnRoots
   private let outbox: SyncOutbox
+  private let isMailbox: OwnDeviceLists.IsMailbox
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, source: any ContactRowSource,
-    roots: OwnRoots, outbox: SyncOutbox
+    roots: OwnRoots, outbox: SyncOutbox, isMailbox: @escaping OwnDeviceLists.IsMailbox
   ) {
     self.store = store
     self.directory = directory
     self.source = source
     self.roots = roots
     self.outbox = outbox
+    self.isMailbox = isMailbox
   }
 
   public func contactActive(conversationId: String) async {
@@ -56,7 +60,16 @@ public struct ContactSync: NewContactRings {
   ) async {
     do {
       guard try await directory.isMain() else { return }
-      let linked = try await store.ownDevices().filter(takes)
+      let root = try await roots.rootOfConversation(conversationId)
+      var linked: [OwnDeviceRecord] = []
+      for device in try await store.ownDevices() where takes(device) {
+        if let root,
+          try await !OwnDeviceLists.hears(device, of: root, isMailbox: isMailbox)
+        {
+          continue
+        }
+        linked.append(device)
+      }
       if linked.isEmpty { return }
       guard let row = await source.contactRow(of: conversationId) else { return }
       // Marked ahead of the items: an end of the chat from here on takes them back

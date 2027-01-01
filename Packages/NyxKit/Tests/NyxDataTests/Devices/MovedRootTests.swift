@@ -25,25 +25,30 @@ struct LinkedTablet {
 
   /// The contacts whose `devices` row left at once, and those owed one.
   var released: [String] { releasedLog.withLock { $0 } }
+  /// The link DIDs of the devices that were written to.
+  var sentTo: [String] { wire.sent.map(\.to) }
   var owed: [String] { owedLog.withLock { $0 } }
   /// The frames that went on the link pair.
   var sent: [String] { wire.sent.map(\.envelope) }
 
   static func link(
     to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
-    isMaximum: @escaping @Sendable () -> Bool = { false }
+    isMaximum: @escaping @Sendable () -> Bool = { false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
   ) async throws -> LinkedTablet {
     let device = OwnDeviceRecord(
       id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: "l-ours",
       linkPeerDid: "l-peer")
     try await db.deviceStore.putOwnDevice(device)
-    return LinkedTablet(db: db, device: device, mailboxes: mailboxes, isMaximum: isMaximum)
+    return LinkedTablet(
+      db: db, device: device, mailboxes: mailboxes, isMaximum: isMaximum, beforeOwing: beforeOwing)
   }
 
   init(
     db: TestDatabase, device: OwnDeviceRecord,
     mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
-    isMaximum: @escaping @Sendable () -> Bool = { false }
+    isMaximum: @escaping @Sendable () -> Bool = { false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
   ) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
@@ -61,7 +66,10 @@ struct LinkedTablet {
         store: SyncStore(database: db.database), devices: db.deviceStore,
         conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
         clock: ManualClock(wallMillis: 10_000)),
-      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
+      oweList: { _, recipient, _ in
+        try beforeOwing()
+        owed.withLock { $0.append(recipient) }
+      },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: mailboxes, isMaximum: isMaximum,
       transaction: GRDBTransactionRunner(database: db.database),

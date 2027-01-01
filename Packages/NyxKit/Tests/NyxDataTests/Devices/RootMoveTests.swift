@@ -71,7 +71,7 @@ struct RootMoveTests {
     #expect(signer.signed.isEmpty)
   }
 
-  @Test("a confirmed move files the devices under the new root and owes the linked ones its list")
+  @Test("a confirmed move files the devices under the new root and sends the linked ones its list")
   func movedFollowsTheRoot() async throws {
     try await givenALinkedDevice()
     _ = try await lists.listFor(old: Self.old, new: Self.new)
@@ -80,9 +80,9 @@ struct RootMoveTests {
 
     #expect(try await db.deviceStore.linkedDevices(of: Self.new).map(\.deviceDid) == [Self.phone])
     #expect(try await db.deviceStore.list(root: Self.old) == nil)
-    let owed = try await SyncStore(database: db.database).pending(deviceId: "d1")
-    #expect(owed.map(\.kind) == ["lists"])
-    #expect(owed[0].body.contains(Self.new))
+    // Below Maximum it goes at once
+    let sent = wire.sent.map(\.envelope)
+    #expect(sent.count == 1 && sent.allSatisfy { $0.contains("lists") && $0.contains(Self.new) })
   }
 
   @Test("a rebind given up takes the list signed for it away")

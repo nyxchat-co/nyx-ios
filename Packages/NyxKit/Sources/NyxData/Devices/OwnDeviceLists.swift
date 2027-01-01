@@ -78,6 +78,15 @@ public struct OwnDeviceLists: RebindLists {
     self.clock = clock
   }
 
+  /// Whether `device` may be told of `root`. A device whose pair is no mailbox is told nothing of a
+  /// root that is one; a pair that cannot be read counts as no mailbox.
+  static func hears(
+    _ device: OwnDeviceRecord, of root: String, isMailbox: IsMailbox
+  ) async throws -> Bool {
+    guard try await isMailbox(root) else { return true }
+    return (try? await isMailbox(device.linkOurDid)) == true
+  }
+
   /// The most moves of one root that are followed from a report.
   static let maxMoves = 32
 
@@ -129,6 +138,10 @@ public struct OwnDeviceLists: RebindLists {
     if try await waitsForItsMove(root) {
       guard let item = LinkItems.deviceKeys(keys).encoded().serialized() else { return }
       try await store.holdKeys(root: keys.root, ownDeviceId: device.id, item: item)
+      return
+    }
+    guard try await Self.hears(device, of: root, isMailbox: isMailbox) else {
+      log.debug("Device keys refused: the pair is no mailbox and the root is one")
       return
     }
     let known = try await store.device(keys.did)
@@ -201,13 +214,15 @@ public struct OwnDeviceLists: RebindLists {
     for device in try await store.ownDevices() where device.id != ownDeviceId {
       var lists: [OwnList] = []
       for root in changed {
+        guard try await Self.hears(device, of: root, isMailbox: isMailbox) else { continue }
         if let list = try await store.list(root: root), list.own {
           lists.append(OwnList(root: root, blob: list.blob))
         }
       }
       if !lists.isEmpty {
         await outbox.queueFor(
-          deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])))
+          deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])),
+          send: .unasked)
       }
     }
     return changed
@@ -244,15 +259,24 @@ public struct OwnDeviceLists: RebindLists {
   public func moved(old: String, new: String) async throws {
     let behind = try await staysBehind(old, new)
     let left = behind ? try await listWithoutDevices(old) : nil
+    // Read ahead of the write: those the new root is not told to
+    var deaf: Set<String> = []
+    for device in try await store.ownDevices() {
+      if try await !Self.hears(device, of: new, isMailbox: isMailbox) { deaf.insert(device.id) }
+    }
     // The notice is owed by the write that moves them
     let told = try await transaction {
       let lists = try await follow(old: old, new: new, behind: behind, left: left)
       if lists.isEmpty { return false }
       for device in try await store.ownDevices() {
+        let heard =
+          deaf.contains(device.id)
+          ? lists.filter { !$0.root.utf8.elementsEqual(new.utf8) } : lists
+        if heard.isEmpty { continue }
         guard
           await outbox.queueFor(
             deviceId: device.id,
-            items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])), send: .later)
+            items: LinkItems.lists(chunked: OwnLists(lists: heard, spares: [])), send: .later)
         else { throw ListNotQueued() }
       }
       return true
@@ -288,6 +312,8 @@ public struct OwnDeviceLists: RebindLists {
     } else {
       try await store.moveRoot(from: old, to: new)
     }
+    // Settled after this write, by a later session if this one ends first
+    try await store.noteUnsettled(root: new)
     // A list of the new root that names none of our devices is nothing to them
     if let list, try await !store.linkedDevices(of: new).isEmpty {
       lists.append(OwnList(root: new, blob: list.blob))
@@ -315,12 +341,29 @@ public struct OwnDeviceLists: RebindLists {
   /// removed since is still named. Either is signed anew, and the contacts are owed it, as they are
   /// one `listFor` signed again.
   public func settle(new: String) async throws {
+    try await signAndOwe(new)
+    try await store.forgetUnsettled(root: new)
+  }
+
+  public func settleLeft() async throws {
+    for root in try await store.unsettledRoots().sorted() {
+      do {
+        try await settle(new: root)
+      } catch {
+        log.warning("The list of a moved root was not signed: \(errorTypeName(error))")
+      }
+    }
+  }
+
+  private func signAndOwe(_ new: String) async throws {
     let linked = try await store.linkedDevices(of: new)
     var list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     if list == nil && linked.isEmpty { return }
     if let held = list, Self.names(held, linked) {
       guard try await store.isResigned(root: new) else { return }
     } else {
+      // Before the list is stored: one stored and not told yet would read as told
+      try await store.noteResigned(root: new)
       guard let signed = try await sign(root: new) else { return }
       list = signed
       if !linked.isEmpty { await queueToOwnDevices(root: new, blob: signed.blob) }
@@ -344,6 +387,9 @@ public struct OwnDeviceLists: RebindLists {
 
   private func queueToOwnDevices(root: String, blob: Data) async {
     for device in (try? await store.ownDevices()) ?? [] {
+      guard (try? await Self.hears(device, of: root, isMailbox: isMailbox)) == true else {
+        continue
+      }
       await outbox.queueFor(
         deviceId: device.id,
         items: LinkItems.lists(

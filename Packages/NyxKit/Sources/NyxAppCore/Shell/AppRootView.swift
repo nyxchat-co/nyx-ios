@@ -280,7 +280,8 @@ private struct AppRootContent: View {
     .overlay {
       if !relinkDevices.isEmpty {
         RelinkSheet(
-          devices: relinkDevices, onUnlink: shell.relink.onUnlink, onKeep: shell.relink.onKeep)
+          devices: relinkDevices, onShown: shell.relink.onShown, onUnlink: shell.relink.onUnlink,
+          onKeep: shell.relink.onKeep, onDismiss: shell.relink.onDismiss)
       }
     }
     .pinStepUp(shell.relink.stepUp)

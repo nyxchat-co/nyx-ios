@@ -111,7 +111,7 @@ struct ChatViewModelSetupTests {
     return vm
   }
 
-  private static let openings: [(ChatSetup, Bool, Bool)] = [
+  private nonisolated static let openings: [(ChatSetup, Bool, Bool)] = [
     (.notSetUp, true, true), (.notSetUp, false, true), (.beingSetUp, true, true),
     (.beingSetUp, false, false), (.settingUp, true, false), (.waitingForMain, true, false),
   ]
@@ -144,6 +144,8 @@ struct ChatViewModelSetupTests {
     #expect(await waitUntil { asks.explainedChats.contains(ChatFixture.didConversation().id) })
     #expect(asks.asked.isEmpty)
 
+    // A stream has one reader: the chat opened again reads its own
+    fixture.chatSetup = AsyncStream<ChatSetup?>.makeStream()
     let again = await chat(asking: asks)
     await says(.notSetUp, to: again)
     await says(.beingSetUp, to: again)

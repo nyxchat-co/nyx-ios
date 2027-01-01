@@ -80,8 +80,10 @@ public struct RelinkAtMaximum: RelinkService, RelinkOnRaise {
     try await store.oweRelink(ids)
   }
 
-  /// One that cannot be unlinked now stays noted and does not hold up the others.
+  /// A yes for a device that is gone already, or that is refused, is forgotten. One that cannot be
+  /// unlinked now stays noted and does not hold up the others.
   public func finish() async throws {
+    try await store.dropRelinkOrphans()
     let owed = try await store.relinkOwed()
     // A level that could not be read reads as Maximum and may not be it: nothing is removed or
     // forgotten on it
@@ -90,8 +92,12 @@ public struct RelinkAtMaximum: RelinkService, RelinkOnRaise {
     // A raise that is not stored may be gone at the next start
     guard routes.storeRaise() else { return }
     // The mark goes with the device's row (`DeviceStore.deleteOwnDevice`)
-    for id in owed.sorted() where await unlink(id) == .refused {
-      log.warning("A device was not unlinked")
+    for id in owed.sorted() {
+      switch await unlink(id) {
+      case .removed, .removedUnreached: break
+      case .refused: try await store.settleRelink(id: id)
+      case .failed: log.warning("A device was not unlinked")
+      }
     }
   }
 

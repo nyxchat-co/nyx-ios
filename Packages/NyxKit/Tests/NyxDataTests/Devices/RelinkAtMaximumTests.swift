@@ -18,10 +18,11 @@ struct RelinkAtMaximumTests {
     storage = try TestDatabase()
   }
 
-  /// A pair over `mb-` is a mailbox. `refusing` cannot be unlinked; the others leave their row.
+  /// A pair over `mb-` is a mailbox. `failing` cannot be unlinked now and `refusing` is not to be;
+  /// the others leave their row.
   private func relink(
     _ routes: FakeMediatorRouteRepository = FakeMediatorRouteRepository(level: .maximum),
-    unreadable: Bool = false, refusing: Set<String> = []
+    unreadable: Bool = false, failing: Set<String> = [], refusing: Set<String> = []
   ) -> RelinkAtMaximum {
     let store = storage.deviceStore
     return RelinkAtMaximum(
@@ -32,6 +33,7 @@ struct RelinkAtMaximumTests {
       },
       unlink: { [unlinked] id in
         unlinked.withLock { $0.append(id) }
+        if failing.contains(id) { return .failed }
         if refusing.contains(id) { return .refused }
         try? await store.deleteOwnDevice(id: id)
         return .removed
@@ -127,13 +129,40 @@ struct RelinkAtMaximumTests {
     try await relink(unstored).finish()
     #expect(unlinked.withLock { $0 }.isEmpty)
 
-    try await relink(refusing: ["d1"]).finish()
+    try await relink(failing: ["d1"]).finish()
     #expect(unlinked.withLock { $0 } == ["d1", "d2"])
     #expect(try await storage.deviceStore.relinkOwed() == ["d1"])
 
     try await relink().finish()
     #expect(unlinked.withLock { $0 } == ["d1", "d2", "d1"])
     #expect(try await storage.deviceStore.relinkOwed().isEmpty)
+  }
+
+  @Test("a yes the removal refuses is forgotten, and the device is asked about again")
+  func refusedYesIsSettled() async throws {
+    try await givenDevices()
+    try await relink().owe(["d1"])
+
+    try await relink(refusing: ["d1"]).finish()
+
+    #expect(unlinked.withLock { $0 } == ["d1"])
+    #expect(try await storage.deviceStore.relinkOwed().isEmpty)
+    #expect(try await relink().unasked().map(\.id) == ["d1", "d2"])
+  }
+
+  @Test("a yes for a device that is gone already is forgotten and holds no chat")
+  func goneDeviceHoldsNothing() async throws {
+    try await givenDevices()
+    try await relink().keep(["d1", "d2"])
+    try await relink().owe(["gone"])
+    #expect(await relink().holdsMoves())
+
+    try await relink().finish()
+
+    #expect(try await storage.deviceStore.relinkOwed().isEmpty)
+    #expect(await relink().holdsMoves() == false)
+    #expect(unlinked.withLock { $0 }.isEmpty)
+    #expect(try await storage.deviceStore.relinkKept() == ["d1", "d2"])
   }
 
   @Test("the answers go with a device's row, and with all of them when this device leaves")

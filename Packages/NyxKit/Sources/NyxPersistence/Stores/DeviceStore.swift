@@ -909,6 +909,28 @@ public struct DeviceStore: Sendable {
     try await mark(ids.map { Self.relinkKeptPrefix + $0 })
   }
 
+  /// Forgets the yes to unlink one device.
+  public func settleRelink(id: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.relinkOwedPrefix + id])
+    }
+  }
+
+  /// Drops what was answered about a device that is linked no longer.
+  public func dropRelinkOrphans() async throws {
+    try await database.write { db in
+      for prefix in [Self.relinkOwedPrefix, Self.relinkKeptPrefix] {
+        try db.execute(
+          sql: """
+            DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix \
+            AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM own_devices WHERE main = 0)
+            """,
+          arguments: ["prefix": prefix])
+      }
+    }
+  }
+
   public func dropRelinkOwed() async throws {
     try await database.write { db in
       try db.execute(
@@ -939,10 +961,30 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  // MARK: - The list of a root that moved
+
+  /// The `sync_revs` key prefix of a new root whose move is stored and whose list is not settled.
+  private static let unsettledPrefix = "list-unsettled:"
+
+  public func noteUnsettled(root: String) async throws {
+    try await mark([Self.unsettledPrefix + root])
+  }
+
+  public func unsettledRoots() async throws -> Set<String> {
+    try await marked(Self.unsettledPrefix)
+  }
+
+  public func forgetUnsettled(root: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?", arguments: [Self.unsettledPrefix + root])
+    }
+  }
+
   // MARK: - A list signed a second time
 
   /// The `sync_revs` key prefix of a new root whose list of a move was signed again: the contacts
-  /// are owed it, though it may name what the one they have names.
+  /// are owed it, though it may name what was named before.
   private static let resignedPrefix = "list-resigned:"
 
   public func noteResigned(root: String) async throws {
@@ -1362,8 +1404,8 @@ public struct DeviceStore: Sendable {
       )
       for prefix in [
         Self.movedRootPrefix, Self.firstWritePrefix, Self.relinkOwedPrefix, Self.relinkKeptPrefix,
-        Self.resignedPrefix, Self.setupAskedPrefix, Self.setupSeenPrefix, Self.heldKeysPrefix,
-        Self.mainHoldsKey,
+        Self.resignedPrefix, Self.unsettledPrefix, Self.setupAskedPrefix, Self.setupSeenPrefix,
+        Self.heldKeysPrefix, Self.mainHoldsKey,
       ] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
