@@ -125969,6 +125969,90 @@
         }
       }
     },
+    "subscription_lifetime_still_renews" : {
+      "comment" : "iOS wording: the subscription is cancelled in the App Store.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لديك وصول مدى الحياة. لا يزال اشتراكك يتجدد: ألغه في App Store."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast lebenslangen Zugang. Dein Abo verlängert sich weiterhin: Kündige es im App Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have lifetime access. Your subscription still renews: cancel it in the App Store."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tienes acceso de por vida. Tu suscripción sigue renovándose: cancélala en la App Store."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دسترسی مادام‌العمر دارید. اشتراک شما همچنان تمدید می‌شود: آن را در App Store لغو کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez un accès à vie. Votre abonnement continue de se renouveler : résiliez-le dans l'App Store."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hai l’accesso a vita. Il tuo abbonamento continua a rinnovarsi: annullalo nell'App Store."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久アクセスがあります。サブスクリプションは引き続き更新されます。App Store で解約してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "평생 이용할 수 있습니다. 구독은 계속 갱신되니 App Store에서 해지하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você tem acesso vitalício. Sua assinatura continua sendo renovada: cancele-a na App Store."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У вас пожизненный доступ. Подписка по-прежнему продлевается: отмените её в App Store."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imate doživotan pristup. Pretplata se i dalje obnavlja: otkažite je u App Store-u."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你已拥有终身访问权限。订阅仍会续订：请在 App Store 中取消。"
+          }
+        }
+      }
+    },
     "subscription_main_device" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -127294,6 +127378,90 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "免费一个月"
+          }
+        }
+      }
+    },
+    "subscription_redeem_store_code" : {
+      "comment" : "iOS only: the row that opens the App Store's sheet for an offer code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام رمز من App Store"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store-Code einlösen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redeem App Store code"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canjear un código de la App Store"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استفاده از کد App Store"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser un code App Store"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riscatta un codice App Store"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store のコードを使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store 코드 사용"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resgatar código da App Store"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ввести код App Store"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iskoristite App Store kod"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兑换 App Store 代码"
           }
         }
       }

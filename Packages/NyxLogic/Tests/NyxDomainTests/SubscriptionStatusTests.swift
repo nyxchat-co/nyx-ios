@@ -167,6 +167,63 @@ struct SubscriptionStatusTests {
         .boughtBefore)
   }
 
+  @Test("Lifetime from the App Store never ends, has no date and sells nothing")
+  func storeLifetime() {
+    let held = resolve(plan: .lifetime, hasBatch: true)
+
+    #expect(held.isLifetime)
+    #expect(held.date == nil)
+    #expect(!held.canSubscribe)
+    #expect(!held.lifetimeBeside)
+  }
+
+  @Test(
+    "Lifetime is said beside a store plan only while that one renews",
+    arguments: [
+      Beside("from the App Store", fromStore: true, shown: true),
+      Beside("from a code of ours", fromCode: true, shown: true),
+      Beside("no Lifetime", shown: false),
+      Beside("cancelled", fromStore: true, autoRenews: false, shown: false),
+      Beside("no store plan", fromCode: true, plan: nil, shown: false),
+      Beside("the issuer found nobody entitled", fromStore: true, lapsed: true, shown: false),
+      Beside("a linked device", fromStore: true, isLinked: true, shown: false),
+    ])
+  func lifetimeBeside(_ row: Beside) {
+    let status = SubscriptionStatus.resolve(
+      enforced: true, lapsed: row.lapsed, plan: row.plan, hasActivation: row.fromCode,
+      hasLifetime: row.fromCode, autoRenews: row.autoRenews, tokensLeft: 0, canBuy: true,
+      isLinked: row.isLinked, storeLifetimeBeside: row.fromStore)
+
+    #expect(status.lifetimeBeside == row.shown)
+  }
+
+  /// A store plan with or without Lifetime held beside it.
+  struct Beside: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let fromStore: Bool
+    let fromCode: Bool
+    let plan: SubscriptionPlan?
+    let autoRenews: Bool
+    let lapsed: Bool
+    let isLinked: Bool
+    let shown: Bool
+
+    init(
+      _ testDescription: String, fromStore: Bool = false, fromCode: Bool = false,
+      plan: SubscriptionPlan? = .yearly, autoRenews: Bool = true, lapsed: Bool = false,
+      isLinked: Bool = false, shown: Bool
+    ) {
+      self.testDescription = testDescription
+      self.fromStore = fromStore
+      self.fromCode = fromCode
+      self.plan = plan
+      self.autoRenews = autoRenews
+      self.lapsed = lapsed
+      self.isLinked = isLinked
+      self.shown = shown
+    }
+  }
+
   @Test("the tokens left after a purchase ended keep its plan, which can be bought again")
   func endedWithinMonth() {
     let ended = resolve(tokensLeft: 5, lastBought: .family)

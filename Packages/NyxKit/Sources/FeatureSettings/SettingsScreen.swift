@@ -178,6 +178,7 @@ struct SettingsActions {
   var onManageSubscription: () -> Void = {}
   var onRedeemCodeClick: () -> Void = {}
   var onRedeemCodeDismiss: () -> Void = {}
+  var onRedeemStoreCodeClick: () -> Void = {}
   var onSecretCode: () -> Void = {}
   var onBiometricToggle: (Bool) -> Void = { _ in }
   var onLockTimeoutClick: () -> Void = {}
@@ -269,6 +270,7 @@ struct SettingsActions {
     onManageSubscription = viewModel.onManageSubscriptionClicked
     onRedeemCodeClick = viewModel.onRedeemCodeClicked
     onRedeemCodeDismiss = viewModel.onRedeemCodeSheetDismissed
+    onRedeemStoreCodeClick = viewModel.onRedeemStoreCodeClicked
     onSecretCode = viewModel.onSecretCodeClicked
     onBiometricToggle = viewModel.onBiometricToggled
     onLockTimeoutClick = viewModel.onLockTimeoutClicked

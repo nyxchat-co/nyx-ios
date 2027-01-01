@@ -4,19 +4,24 @@ import NyxFoundation
 import StoreKit
 import UIKit
 
-/// The products Nyx sells, one subscription group "Nyx".
+/// The products of Nyx in the App Store: the plans it sells, one subscription group "Nyx", and
+/// Lifetime, which is only given, with an offer code.
 enum StoreProducts {
   static let monthly = "com.nyx.nyxchat.monthly"
   static let yearly = "com.nyx.nyxchat.yearly"
   static let family = "com.nyx.nyxchat.family"
-  /// The order the paywall lists them in.
+  static let lifetime = "com.nyx.nyxchat.lifetime"
+  /// The plans on sale, in the order the paywall lists them.
   static let all = [yearly, monthly, family]
+  /// Every product that pays.
+  static let entitling = all + [lifetime]
 
   static func plan(of productId: String) -> SubscriptionPlan? {
     switch productId {
     case monthly: .monthly
     case yearly: .yearly
     case family: .family
+    case lifetime: .lifetime
     default: nil
     }
   }
@@ -32,6 +37,20 @@ struct StoreEntry: Sendable, Equatable {
 }
 
 enum StoreCredentials {
+  /// The credentials of the account, from `current` and, when nothing there is ours and live, from
+  /// the `latest` transaction of every product that pays.
+  static func of(current: [StoreEntry], latest: @Sendable (String) async -> StoreEntry?) async
+    -> [PayCredential]
+  {
+    var ended: [StoreEntry] = []
+    if !current.contains(where: { StoreProducts.plan(of: $0.productId) != nil && !$0.revoked }) {
+      for id in StoreProducts.entitling {
+        if let entry = await latest(id) { ended.append(entry) }
+      }
+    }
+    return of(current: current, latest: ended)
+  }
+
   /// The credentials of `current` (the entitlements StoreKit lists) that are verified, ours and not
   /// revoked, the one that ends last first. When there are none, the latest transaction of each
   /// product, marked stale: the issuer then says `not_entitled` for an expired or refunded
@@ -57,6 +76,22 @@ extension StoreCredentials {
   }
 }
 
+enum StoreEntitlements {
+  /// What the account is shown to hold, of the plan it holds in `subscription` and of Lifetime.
+  /// A plan that may still renew is the one shown, and one that does is said to have Lifetime
+  /// beside it, so that the person can cancel what they pay for nothing. A family plan is shown
+  /// until it ends, as its codes are managed there. Otherwise Lifetime is shown.
+  static func shown(subscription: StoreEntitlement?, holdsLifetime: Bool) -> StoreEntitlement? {
+    guard holdsLifetime else { return subscription }
+    // A renewal state that could not be verified is no cancellation
+    guard var held = subscription, held.autoRenews != false || held.plan == .family else {
+      return StoreEntitlement(plan: .lifetime, autoRenews: nil)
+    }
+    held.lifetimeBeside = held.autoRenews == true
+    return held
+  }
+}
+
 /// What the subscription needs of the App Store; the seam of the service's tests, as StoreKit's own
 /// test sessions do not reach the unit test process (it has no app to host the products).
 protocol StoreBilling: Sendable {
@@ -66,6 +101,8 @@ protocol StoreBilling: Sendable {
   /// Whether the App Store was reached.
   func sync() async -> Bool
   func showManageSubscriptions() async
+  /// Shows the App Store's sheet that takes an offer code; what it gives arrives as a transaction.
+  func showOfferCodeRedemption() async
   func credentials() async -> [PayCredential]
   /// The credential of the family plan the account holds, nil without one.
   func familyCredential() async -> PayCredential?
@@ -145,13 +182,24 @@ public actor StoreKitBilling: StoreBilling {
 
   @MainActor
   func showManageSubscriptions() async {
-    let scene =
-      UIApplication.shared.connectedScenes
-      .first { $0.activationState == .foregroundActive } as? UIWindowScene
-    guard let scene else { return }
+    guard let scene = Self.activeScene else { return }
     try? await OwnSystemUIPresence.shared.during {
       try await AppStore.showManageSubscriptions(in: scene)
     }
+  }
+
+  @MainActor
+  func showOfferCodeRedemption() async {
+    guard let scene = Self.activeScene else { return }
+    try? await OwnSystemUIPresence.shared.during {
+      try await AppStore.presentOfferCodeRedeemSheet(in: scene)
+    }
+  }
+
+  @MainActor
+  private static var activeScene: UIWindowScene? {
+    UIApplication.shared.connectedScenes
+      .first { $0.activationState == .foregroundActive } as? UIWindowScene
   }
 
   /// The credentials for the issuer, best first.
@@ -160,13 +208,9 @@ public actor StoreKitBilling: StoreBilling {
     for await result in Transaction.currentEntitlements {
       current.append(Self.entry(result))
     }
-    var latest: [StoreEntry] = []
-    if !current.contains(where: { StoreProducts.plan(of: $0.productId) != nil && !$0.revoked }) {
-      for id in StoreProducts.all {
-        if let result = await Transaction.latest(for: id) { latest.append(Self.entry(result)) }
-      }
+    return await StoreCredentials.of(current: current) { id in
+      await Transaction.latest(for: id).map(Self.entry)
     }
-    return StoreCredentials.of(current: current, latest: latest)
   }
 
   func lastBought() async -> SubscriptionPlan? {
@@ -197,10 +241,15 @@ public actor StoreKitBilling: StoreBilling {
   /// The plan the App Store account is entitled to now, with its renewal state.
   func entitlement() async -> StoreEntitlement? {
     var best: (transaction: Transaction, plan: SubscriptionPlan)?
+    var holdsLifetime = false
     for await result in Transaction.currentEntitlements {
       guard case .verified(let transaction) = result, transaction.revocationDate == nil,
         let plan = StoreProducts.plan(of: transaction.productID)
       else { continue }
+      if plan == .lifetime {
+        holdsLifetime = true
+        continue
+      }
       if let held = best,
         (held.transaction.expirationDate ?? .distantFuture)
           >= (transaction.expirationDate ?? .distantFuture)
@@ -209,7 +258,9 @@ public actor StoreKitBilling: StoreBilling {
       }
       best = (transaction, plan)
     }
-    guard let best else { return nil }
+    guard let best else {
+      return StoreEntitlements.shown(subscription: nil, holdsLifetime: holdsLifetime)
+    }
     var autoRenews: Bool?
     var paymentIssue = false
     if let status = await best.transaction.subscriptionStatus {
@@ -219,9 +270,11 @@ public actor StoreKitBilling: StoreBilling {
     let unit =
       best.plan == .family
       ? await load()?[best.transaction.productID]?.subscription?.subscriptionPeriod.unit : nil
-    return StoreEntitlement(
-      plan: best.plan, autoRenews: autoRenews, expiresAt: best.transaction.expirationDate,
-      paymentIssue: paymentIssue, billing: Self.billing(of: best.plan, unit: unit))
+    return StoreEntitlements.shown(
+      subscription: StoreEntitlement(
+        plan: best.plan, autoRenews: autoRenews, expiresAt: best.transaction.expirationDate,
+        paymentIssue: paymentIssue, billing: Self.billing(of: best.plan, unit: unit)),
+      holdsLifetime: holdsLifetime)
   }
 
   /// Calls `onTransaction` for every verified transaction the App Store delivers outside a
@@ -293,11 +346,14 @@ struct StoreEntitlement: Sendable, Equatable {
   /// The store is in a grace or billing retry period: the payment did not go through.
   let paymentIssue: Bool
   let billing: SubscriptionBilling?
+  /// Lifetime is held beside this plan, which still renews.
+  var lifetimeBeside: Bool
 
   init(
     plan: SubscriptionPlan, autoRenews: Bool?, expiresAt: Date? = nil, paymentIssue: Bool = false,
-    billing: SubscriptionBilling? = nil
+    billing: SubscriptionBilling? = nil, lifetimeBeside: Bool = false
   ) {
+    self.lifetimeBeside = lifetimeBeside
     self.plan = plan
     self.autoRenews = autoRenews
     self.expiresAt = expiresAt

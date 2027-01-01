@@ -1096,5 +1096,23 @@
       "sr-Latn": "Nyx ne može da utvrdi odakle je ova kopija, pa ju je neko možda izmenio. Obrišite je i instalirajte Nyx iz App Store-a.",
       "zh-Hans": "Nyx 无法得知这个副本的来源，因此可能有人修改过它。请将其删除，并从 App Store 安装 Nyx。"
     }
+  },
+  "subscription_redeem_store_code": {
+    "comment": "iOS only: the row that opens the App Store's sheet for an offer code.",
+    "text": {
+      "ar": "استخدام رمز من App Store",
+      "de": "App Store-Code einlösen",
+      "en": "Redeem App Store code",
+      "es": "Canjear un código de la App Store",
+      "fa": "استفاده از کد App Store",
+      "fr": "Utiliser un code App Store",
+      "it": "Riscatta un codice App Store",
+      "ja": "App Store のコードを使う",
+      "ko": "App Store 코드 사용",
+      "pt": "Resgatar código da App Store",
+      "ru": "Ввести код App Store",
+      "sr-Latn": "Iskoristite App Store kod",
+      "zh-Hans": "兑换 App Store 代码"
+    }
   }
 }
