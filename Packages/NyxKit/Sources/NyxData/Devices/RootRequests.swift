@@ -1,13 +1,26 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
+import os
 
 /// What a linked device asks the main device through: `RootRequests`, or a stand-in for a test.
 public protocol MainDeviceAsking: Sendable {
   func ask(_ op: String, args: JSONObject, timeout: Duration) async -> RootRequests.Reply
-  func askOnce(_ op: String, args: JSONObject, timeout: Duration) async -> RootRequests.Reply
+  func askOnce(
+    _ op: String, args: JSONObject, timeout: Duration,
+    later: (@Sendable (RootRequests.Reply) async -> Void)?
+  ) async -> RootRequests.Reply
+}
+
+extension MainDeviceAsking {
+  public func askOnce(_ op: String, args: JSONObject, timeout: Duration) async
+    -> RootRequests.Reply
+  {
+    await askOnce(op, args: args, timeout: timeout, later: nil)
+  }
 }
 
 extension RootRequests: MainDeviceAsking {}
@@ -27,11 +40,13 @@ extension RootRequests: HistoryAsking {}
 /// case (navia's `docs/protocol.md`, 7.7, `ask`). The screen says "Waiting for your main device"
 /// while it waits, and an answer that does not come in time is a `Reply.timedOut`. nyx-android's
 /// `RootRequests`.
-public actor RootRequests {
+public actor RootRequests: AppLockCleanup {
   public enum Reply: Sendable, Equatable {
     case done(JSONObject)
     /// The main device answered that it could not.
     case failed(String)
+    /// `askOnce` only: refused as `errorStale`, and the ask had lain too long to be served.
+    case lapsed
     /// This device is not a linked one: it has no main device to ask.
     case noMainDevice
     /// No answer came: the main device is off or out of reach.
@@ -47,6 +62,14 @@ public actor RootRequests {
   public static let errorMainOnly = "main-only"
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
+  /// In an `errorStale` answer: the time of the main device, in unix milliseconds.
+  public static let fieldNow = "now"
+  /// In the answer to `announce`: the recipients whose list is still queued on the main device.
+  public static let fieldOwed = "owed"
+  /// In the answer to `announce`: the chat it announced. A name of its own, as the answer to
+  /// `take-code` names a chat too.
+  public static let fieldAnnounced = "announced"
+  private static let announceKey = "\(Ask.announce) "
   private static let maxMembers = 100
   private static let historyAnswersKept = 8
   /// How many asks already taken are remembered with their answers.
@@ -69,6 +92,7 @@ public actor RootRequests {
   private let ops: any RootOps
   private let anonymity: any MaximumAnonymityRepository
   private let arrival: any HistoryArrival
+  private let announced: @Sendable (_ conversationId: String, _ result: JSONObject) async -> Void
   private let now: @Sendable () -> ContinuousClock.Instant
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
@@ -80,7 +104,30 @@ public actor RootRequests {
   /// run again. Nothing of what an ask made or was handed stays. For this process only.
   private var taken: [(key: String, answer: Task<Answer, Never>)] = []
   /// The asks of `askOnce` whose answer nobody has taken yet, by what they ask for.
-  private var unanswered: [String: (id: String, atMs: Int64, answer: Answer?)] = [:]
+  private var unanswered: [String: Sent] = [:]
+  /// How far the clock of the main device is ahead of ours, as its last `errorStale` told: what an
+  /// ask says its time is goes by it.
+  private var mainAheadMs: Int64 = 0
+  /// What the lock ends, which it reaches without a hop to the actor.
+  private nonisolated let beside = OSAllocatedUnfairLock(initialState: Beside())
+  /// The locks the actor has cleared its own state for.
+  private var seenLocks = 0
+  private var announcements = 0
+
+  /// An ask of `askOnce` on its way: its id, when it was made, by the wall clock and by `now`, and
+  /// its answer to come, nil once it is forgotten.
+  private struct Sent: Sendable {
+    let id: String
+    let atMs: Int64
+    let made: ContinuousClock.Instant
+    let answer = AsyncOneShot<Answer?>()
+  }
+
+  /// The `announce` asks being served, the last of each chat, and how often the app was locked.
+  private struct Beside: Sendable {
+    var locks = 0
+    var chats: [CodeUnitKey: (number: Int, run: Task<Void, Never>)] = [:]
+  }
   /// The answers for `historyAnswer`: one that nobody waits for is kept for the next that does.
   private var historyAnswers: [(answer: Answer, came: ContinuousClock.Instant)] = []
   private var historyWaiter: (number: Int, continuation: CheckedContinuation<Answer?, Never>)?
@@ -89,11 +136,13 @@ public actor RootRequests {
   public init(
     store: DeviceStore, directory: DeviceDirectory, outbox: SyncOutbox, ops: any RootOps,
     anonymity: any MaximumAnonymityRepository, arrival: any HistoryArrival,
+    announced: @escaping @Sendable (String, JSONObject) async -> Void,
     now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
     clock: any NyxClock = SystemClock()
   ) {
     self.anonymity = anonymity
     self.arrival = arrival
+    self.announced = announced
     self.clock = clock
     self.now = now
     self.store = store
@@ -132,36 +181,98 @@ public actor RootRequests {
 
   /// Like `ask`, for what must not be done twice. The ask carries its time, `at`, and the main device
   /// can still serve it after the wait here ran out: until it is too old for that, the same `op` and
-  /// `args` wait for that ask and send no other.
+  /// `args` wait for that ask and send no other. `later` runs with an answer that comes after the
+  /// wait. `at` is by the clock of the main device where that one has told it. An `announce` of
+  /// another chat stays waited for however old it is: what waits on its answer has nothing else to
+  /// bring it back before the next connect.
   public func askOnce(
-    _ op: String, args: JSONObject, timeout: Duration = RootRequests.timeout
+    _ op: String, args: JSONObject, timeout: Duration = RootRequests.timeout,
+    later: (@Sendable (Reply) async -> Void)?
   ) async -> Reply {
+    dropLocked()
     if await mainKeeps(op) { return .failed(Self.errorMainOnly) }
     guard let main = ((try? await store.ownDevices()) ?? []).first(where: \.main) else {
       return .noMainDevice
     }
     let nowMs = clock.currentTimeMillis
-    unanswered = unanswered.filter { nowMs - $0.value.atMs <= Self.askMaxAgeMs }
     let what = "\(op) \(args.serialized() ?? "")"
-    let id: String
-    if let sent = unanswered[what] {
-      if let answer = sent.answer {
-        unanswered[what] = nil
-        return Self.reply(answer)
-      }
-      id = sent.id
-    } else {
-      id = WireLimits.newID()
-      unanswered[what] = (id, nowMs, nil)
-      var args = args
-      args.put("at", nowMs)
-      await outbox.queueFor(
-        deviceId: main.id, items: [LinkItems.ask(Ask(id: id, op: op, args: args))])
+    for (key, sent) in unanswered
+    where nowMs - sent.atMs > Self.askMaxAgeMs
+      && (key.utf8.elementsEqual(what.utf8) || !key.hasPrefix(Self.announceKey))
+    {
+      forget(key)
     }
-    let reply = await reply(to: id, timeout: timeout)
-    if case .timedOut = reply { return reply }
-    if unanswered[what]?.id == id { unanswered[what] = nil }
-    return reply
+    let sent: Sent
+    if let known = unanswered[what] {
+      sent = known
+    } else {
+      sent = Sent(id: WireLimits.newID(), atMs: nowMs, made: now())
+      unanswered[what] = sent
+      let (theirs, overflow) = nowMs.addingReportingOverflow(mainAheadMs)
+      var args = args
+      args.put("at", overflow ? nowMs : theirs)
+      await outbox.queueFor(
+        deviceId: main.id, items: [LinkItems.ask(Ask(id: sent.id, op: op, args: args))])
+    }
+    // Nil inside: forgotten while waited for
+    let waited = try? await withTimeoutOrNil(timeout, clock: ContinuousClock()) {
+      try await sent.answer.value()
+    }
+    guard let answer = waited ?? nil else {
+      if let later { Task { await self.lateAnswer(to: what, sent, later) } }
+      return .timedOut
+    }
+    forget(what, ifStill: sent.id)
+    return aged(Self.reply(answer), sent)
+  }
+
+  private func lateAnswer(
+    to what: String, _ sent: Sent, _ later: @Sendable (Reply) async -> Void
+  ) async {
+    guard let answer = try? await sent.answer.value() else { return }
+    // Told: the next ask of the same is a new one
+    forget(what, ifStill: sent.id)
+    await later(aged(Self.reply(answer), sent))
+  }
+
+  /// `reply` to `sent`, as `lapsed` where it was refused as stale after it had lain too long.
+  private func aged(_ reply: Reply, _ sent: Sent) -> Reply {
+    guard case .failed(let error) = reply, KotlinText.equals(error, Self.errorStale),
+      now() - sent.made > .milliseconds(Self.askMaxAgeMs)
+    else { return reply }
+    return .lapsed
+  }
+
+  private func forget(_ what: String) {
+    unanswered.removeValue(forKey: what)?.answer.complete(nil)
+  }
+
+  private func forget(_ what: String, ifStill id: String) {
+    if unanswered[what]?.id == id { forget(what) }
+  }
+
+  /// What a lock since the last look ended: the `announce` asks nobody answered, and what the main
+  /// device told of its clock.
+  private func dropLocked() {
+    let locks = beside.withLock { $0.locks }
+    if locks == seenLocks { return }
+    seenLocks = locks
+    mainAheadMs = 0
+    for key in Array(unanswered.keys) where key.hasPrefix(Self.announceKey) { forget(key) }
+  }
+
+  /// The runs of `announce` end with the session: what waited for one is asked for again at the next
+  /// connect.
+  @MainActor public func onLocked() {
+    let runs = beside.withLock { state in
+      let runs = state.chats.values.map(\.run)
+      state.locks += 1
+      state.chats = [:]
+      return runs
+    }
+    for run in runs { run.cancel() }
+    // The asks name chats: they leave memory now, not at the next use
+    Task { await self.dropLocked() }
   }
 
   /// Asks the main device for its history; false when there is none to ask. The answer is for
@@ -257,12 +368,6 @@ public actor RootRequests {
 
   private func reply(to id: String, timeout: Duration) async -> Reply {
     let answer: Answer? = await withCheckedContinuation { continuation in
-      if let what = unanswered.first(where: { $0.value.id == id })?.key,
-        let ready = unanswered[what]?.answer
-      {
-        continuation.resume(returning: ready)
-        return
-      }
       if let ready = early.removeValue(forKey: id) {
         continuation.resume(returning: ready.answer)
         return
@@ -284,12 +389,17 @@ public actor RootRequests {
     return .failed(answer.result.optString("error", fallback: errorFailed))
   }
 
-  /// The main device answered.
-  public func onAnswer(_ answer: Answer) {
+  /// The main device answered. A `done` that names the chat it announced counts for that chat also
+  /// where nobody waits for it any more, as after a lock.
+  public func onAnswer(_ answer: Answer) async {
+    dropLocked()
     if let continuation = waiting.removeValue(forKey: answer.id) {
       continuation.resume(returning: answer)
-    } else if let what = unanswered.first(where: { $0.value.id == answer.id })?.key {
-      unanswered[what]?.answer = answer
+    } else if let sent = unanswered.values.first(where: { $0.id.utf8.elementsEqual(answer.id.utf8) }
+    ) {
+      // Only an ask that is young says something of the clocks now
+      if now() - sent.made <= .milliseconds(Self.askMaxAgeMs) { tellTime(answer) }
+      sent.answer.complete(answer)
     } else if isHistory(answer) {
       takeHistory(answer)
     } else {
@@ -297,7 +407,20 @@ public actor RootRequests {
       let cutoff = now() - Self.timeout
       early = early.filter { $0.value.at > cutoff }
       if early.count < 16 { early[answer.id] = (answer, now()) }
+      if answer.ok, let conversationId = answer.result.optNonEmptyString(Self.fieldAnnounced) {
+        await announced(conversationId, answer.result)
+      }
     }
+  }
+
+  private func tellTime(_ answer: Answer) {
+    guard !answer.ok,
+      KotlinText.equals(answer.result.optString("error", fallback: ""), Self.errorStale),
+      answer.result.has(Self.fieldNow)
+    else { return }
+    let (ahead, overflow) = answer.result.optLong(Self.fieldNow, fallback: 0)
+      .subtractingReportingOverflow(clock.currentTimeMillis)
+    if !overflow { mainAheadMs = ahead }
   }
 
   /// How many answers wait for an `ask` that has not registered, for the tests.
@@ -307,7 +430,8 @@ public actor RootRequests {
   public func forgetAll() {
     taken = []
     early = [:]
-    unanswered = [:]
+    for key in Array(unanswered.keys) { forget(key) }
+    mainAheadMs = 0
     historyAnswers = []
     endHistoryWait(historyWaiter?.number, with: nil)
     for continuation in waiting.values { continuation.resume(returning: nil) }
@@ -331,8 +455,48 @@ public actor RootRequests {
   /// the main device does.
   public func take(from device: OwnDeviceRecord, _ ask: Ask) async {
     guard (try? await directory.isMain()) == true, !device.main else { return }
+    if KotlinText.equals(ask.op, Ask.announce) { return announceBeside(ask, from: device) }
     let answer = await answerOnce(to: ask, of: device.id).value
     await outbox.queueFor(deviceId: device.id, items: [LinkItems.answer(answer)])
+  }
+
+  /// An `announce` sends to every contact of a chat and waits for each: not in the way of what else
+  /// arrives. One of a chat runs at a time. It makes nothing, so one that comes again runs again.
+  private func announceBeside(_ ask: Ask, from device: OwnDeviceRecord) {
+    let chat = CodeUnitKey(ask.args.optString("conv", fallback: ""))
+    announcements += 1
+    let number = announcements
+    beside.withLock { state in
+      let before = state.chats[chat]?.run
+      let locks = state.locks
+      let run = Task {
+        await before?.value
+        await self.serveAnnounce(ask, to: device, since: locks)
+        self.announceEnded(chat, number)
+      }
+      state.chats[chat] = (number, run)
+    }
+  }
+
+  private func serveAnnounce(_ ask: Ask, to device: OwnDeviceRecord, since locks: Int) async {
+    guard !Task.isCancelled, beside.withLock({ $0.locks }) == locks else { return }
+    // Removed since the ask was queued: nothing leaves for it
+    let listed = (try? await store.ownDevices()) ?? []
+    guard listed.contains(where: { $0.id.utf8.elementsEqual(device.id.utf8) }) else { return }
+    let answer = await run(ask)
+    guard !Task.isCancelled, beside.withLock({ $0.locks }) == locks else { return }
+    await outbox.queueFor(deviceId: device.id, items: [LinkItems.answer(answer)])
+  }
+
+  private nonisolated func announceEnded(_ chat: CodeUnitKey, _ number: Int) {
+    beside.withLock { state in
+      if state.chats[chat]?.number == number { state.chats[chat] = nil }
+    }
+  }
+
+  /// Returns once no `announce` runs, for the tests.
+  func announcementsEnd() async {
+    while let run = beside.withLock({ $0.chats.values.first?.run }) { await run.value }
   }
 
   /// The answer of `ask`, run now unless it has been taken already: under way, or ended and
@@ -389,13 +553,13 @@ public actor RootRequests {
       }
     case Ask.createGroup:
       // 1.0 sends no time with this ask
-      if ask.args.has("at"), isStale(ask) { return failed(ask.id, Self.errorStale) }
+      if ask.args.has("at"), isStale(ask) { return stale(ask.id) }
       guard let name = ask.args.optNonEmptyString("name"),
         let groupId = await ops.createGroup(name: name, members: members(of: ask.args))
       else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["group_id": .string(groupId)]))
     case Ask.inviteGroup:
-      if isStale(ask) { return failed(ask.id, Self.errorStale) }
+      if isStale(ask) { return stale(ask.id) }
       let invited = members(of: ask.args)
       guard let groupId = ask.args.optNonEmptyString("group_id"), !invited.isEmpty,
         await ops.inviteToGroup(groupId, members: invited)
@@ -412,6 +576,31 @@ public actor RootRequests {
     case Ask.history:
       guard let qr = await ops.history() else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["qr": .string(qr)]))
+    case Ask.announce:
+      // A frame to one chat alone would tell the mediator which pair it is: at Maximum a list waits
+      // for a frame of its chat
+      if anonymity.isOn { return failed(ask.id, Self.errorMainOnly) }
+      // One asked long ago: the device that asked may be closed, and the list would leave for
+      // nothing and wake its contacts
+      if isStale(ask) { return stale(ask.id) }
+      guard let conversationId = ask.args.optNonEmptyString("conv") else {
+        return failed(ask.id, Self.errorFailed)
+      }
+      do {
+        let owed = try await ops.announce(conversationId: conversationId)
+        let chat = JSONValue.string(conversationId)
+        let result: JSONObject =
+          owed.isEmpty
+          ? JSONObject([Self.fieldAnnounced: chat])
+          : JSONObject([
+            Self.fieldAnnounced: chat,
+            Self.fieldOwed: .array(JSONArray(owed.map { .string($0) })),
+          ])
+        return done(ask.id, result)
+      } catch {
+        log.warning("A chat was not announced (\(errorTypeName(error)))")
+        return failed(ask.id, Self.errorFailed)
+      }
     default:
       return failed(ask.id, Self.errorUnsupported)
     }
@@ -435,5 +624,15 @@ public actor RootRequests {
 
   private func failed(_ id: String, _ error: String) -> Answer {
     Answer(id: id, ok: false, result: JSONObject(["error": .string(error)]))
+  }
+
+  /// Tells the time here with the refusal, by which the next ask can name its own: two clocks far
+  /// apart would refuse for ever.
+  private func stale(_ id: String) -> Answer {
+    Answer(
+      id: id, ok: false,
+      result: JSONObject([
+        "error": .string(Self.errorStale), Self.fieldNow: .integer(clock.currentTimeMillis),
+      ]))
   }
 }

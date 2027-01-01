@@ -19,7 +19,7 @@ struct RatchetSealerTests {
   private func sealer(for peer: RatchetPeer, held: Set<String> = []) -> RatchetSealer {
     RatchetSealer(
       service: { peer.service }, devices: { peer.storage.devices },
-      firstWriteHeld: { held.contains($0) }, clock: clock)
+      firstWriteHeld: { held.contains($0) }, introductions: nil, clock: clock)
   }
 
   private func peers() throws -> (alice: RatchetPeer, bob: RatchetPeer) {

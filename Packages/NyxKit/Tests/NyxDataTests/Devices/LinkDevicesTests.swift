@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import NyxDomain
+import NyxFixtures
 import NyxFoundation
 import NyxProtocol
 import NyxTestSupport
@@ -380,9 +381,9 @@ struct LinkDevicesTests {
   }
 
   @Test(
-    "a peer gets the list of a new device at once, with a spare handed over or none, and a removed device's list too",
+    "the list of a new device is queued quietly, with a spare handed over or none, and a removed device's list leaves at once",
     arguments: [false, true])
-  func listReleasedAtOnce(hasSpare: Bool) async throws {
+  func linkingListIsQuiet(hasSpare: Bool) async throws {
     let root = "did:peer:2.EzRoot"
     let peer = "did:peer:2.EzAna"
     try await storage.insert(
@@ -395,10 +396,12 @@ struct LinkDevicesTests {
     _ = await linker().link(code())
     let device = try #require(try await store.ownDevice(id: Self.nonce))
     let released = OSAllocatedUnfairLock(initialState: [String]())
+    let owed = OSAllocatedUnfairLock(initialState: [String]())
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: FakeLinkSigner(), outbox: outbox,
+      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
       spares: { root, peer in
         hasSpare
           ? SpareHandOver(
@@ -415,10 +418,11 @@ struct LinkDevicesTests {
       bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
 
     try await lists.takeKeys(from: device, keys)
-    #expect(released.withLock { $0 } == [peer])
+    #expect(owed.withLock { $0 } == [peer])
+    #expect(released.withLock { $0 } == [])
 
     try await lists.withdraw(ownDeviceId: device.id)
-    #expect(released.withLock { $0 } == [peer, peer])
+    #expect(released.withLock { $0 } == [peer])
   }
 
   @Test("a removed device's DID is forgotten again once its row is retired")
@@ -501,7 +505,7 @@ struct LinkDevicesTests {
     let requests = RootRequests(
       store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
       anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
-      now: { clock.withLock { $0 } })
+      announced: { _, _ in }, now: { clock.withLock { $0 } })
 
     await requests.onAnswer(Answer(id: "a1", ok: true, result: JSONObject()))
     clock.withLock { $0 += .seconds(61) }
@@ -605,6 +609,265 @@ struct LinkDevicesTests {
     try await store.noteRaisedLevel(maximum, rev: 3)
     #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .failed("main-only"))
     #expect(wire.sent.count == 3)
+  }
+
+  /// `announce_v1.json`: the ask and the answers as both apps write them.
+  private static func announceFixture() throws -> JSONObject {
+    try JSONObject(
+      parsing: String(decoding: try Fixtures.data("announce_v1.json"), as: UTF8.self))
+  }
+
+  /// The one sync item of the frame that left.
+  private func sentItem() throws -> JSONObject {
+    let envelope = try JSONObject(parsing: try #require(wire.sent.last).envelope)
+    let body =
+      try envelope.optJSONObject("body") ?? JSONObject(parsing: envelope.optString("body"))
+    return try #require(body.optJSONArray("items")?.optJSONObject(0))
+  }
+
+  @Test("a linked device writes the announce ask of the fixture")
+  func announceAskOfTheFixture() async throws {
+    let fixture = try #require(try Self.announceFixture().optJSONObject("ask"))
+    let args = try #require(fixture.optJSONObject("args"))
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
+      anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
+      announced: { _, _ in }, clock: ManualClock(wallMillis: args.optLong("at")))
+
+    _ = await requests.askOnce(
+      Ask.announce, args: JSONObject(["conv": .string(args.optString("conv"))]),
+      timeout: .milliseconds(50))
+
+    var written = try sentItem()
+    written.put("id", fixture.optString("id"))
+    #expect(written == fixture)
+  }
+
+  struct Announced: Sendable, CustomTestStringConvertible {
+    /// The answer of the fixture.
+    let testDescription: String
+    var maximum = false
+    var owes = false
+    /// How long after the ask was made the main device takes it.
+    var after: Int64 = 0
+    var sends = true
+    var op = Ask.announce
+  }
+
+  @Test(
+    "the main device answers announce as the fixture does, and sends nothing it refuses",
+    arguments: [
+      Announced(testDescription: "done"),
+      Announced(testDescription: "owed", owes: true, after: 10 * 60_000),
+      Announced(testDescription: "stale", after: 10 * 60_000 + 1, sends: false),
+      Announced(testDescription: "main_only", maximum: true, sends: false),
+      Announced(testDescription: "unsupported", sends: false, op: "not-an-ask"),
+    ])
+  func announceAnswers(row: Announced) async throws {
+    let fixture = try Self.announceFixture()
+    let ask = try #require(fixture.optJSONObject("ask"))
+    let args = try #require(ask.optJSONObject("args"))
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    if row.owes {
+      let owed = try #require(
+        fixture.optJSONObject("owed")?.optJSONObject("result")?.optJSONArray("owed"))
+      ops.owes((0..<owed.count).compactMap { owed.optNonEmptyString($0) })
+    }
+    let requests = requests(
+      anonymity: row.maximum, ops: ops,
+      clock: ManualClock(wallMillis: args.optLong("at") + row.after))
+
+    await requests.take(from: device, Ask(id: ask.optString("id"), op: row.op, args: args))
+    await requests.announcementsEnd()
+
+    #expect(ops.ran == (row.sends ? ["announce \(args.optString("conv"))"] : []))
+    #expect(try sentItem() == fixture.optJSONObject(row.testDescription))
+  }
+
+  private static func announce(_ id: String, _ conv: String = "c1") -> Ask {
+    Ask(
+      id: id, op: Ask.announce,
+      args: JSONObject([
+        "conv": .string(conv), "at": .integer(SystemClock().currentTimeMillis),
+      ]))
+  }
+
+  @Test("an announce does not hold up the caller, runs one at a time for a chat and ends at a lock")
+  func announceBesideTheRest() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+    ops.hold()
+
+    await requests.take(from: device, Self.announce("a1"))
+    await requests.take(from: device, Self.announce("a2"))
+    #expect(await waitUntil { ops.ran == ["announce c1"] })
+    #expect(wire.sent.isEmpty)
+    ops.release()
+    await requests.announcementsEnd()
+    #expect(ops.ran.count == 2, "the second ran after the first")
+    #expect(wire.sent.count == 2)
+
+    ops.hold()
+    await requests.take(from: device, Self.announce("a3"))
+    #expect(await waitUntil { ops.ran.count == 3 })
+    await requests.onLocked()
+    ops.release()
+    await requests.take(from: device, Self.announce("a4", "c2"))
+    await requests.announcementsEnd()
+    #expect(wire.sent.count == 3, "the run the lock ended answers nothing")
+    #expect(try sentItem().optString("id") == "a4")
+  }
+
+  private func putMainDevice() async throws {
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+  }
+
+  /// The ids of the asks that left, in order.
+  private func askIds() throws -> [String] {
+    try wire.sent.map { frame in
+      let envelope = try JSONObject(parsing: frame.envelope)
+      let body =
+        try envelope.optJSONObject("body") ?? JSONObject(parsing: envelope.optString("body"))
+      return try #require(body.optJSONArray("items")?.optJSONObject(0)).optString("id")
+    }
+  }
+
+  @Test("an announce of one chat is not forgotten for an ask of another, and a lock forgets it")
+  func announceKeptAcrossChats() async throws {
+    try await putMainDevice()
+    let clock = ManualClock(wallMillis: 1_800_000_000_000)
+    let requests = requests(clock: clock)
+    let late = OSAllocatedUnfairLock(initialState: [String]())
+    func announce(_ chat: String) async {
+      _ = await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(chat)]), timeout: .milliseconds(20),
+        later: { _ in late.withLock { $0.append(chat) } })
+    }
+
+    await announce("c1")
+    clock.advance(by: .seconds(11 * 60))
+    await announce("c2")
+    await requests.onAnswer(Answer(id: try askIds()[0], ok: true, result: JSONObject()))
+    #expect(await waitUntil { late.withLock { $0 } == ["c1"] })
+
+    // Answered, so the next of it is a new ask; and one of before a lock is nobody's
+    await announce("c1")
+    #expect(wire.sent.count == 3)
+    await requests.onLocked()
+    // The chats the asks name leave memory with no next use
+    let deadline = ContinuousClock.now + .seconds(10)
+    while await !requests.unansweredIds.isEmpty, ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(await requests.unansweredIds.isEmpty)
+    await announce("c2")
+    await requests.onAnswer(Answer(id: try askIds()[1], ok: true, result: JSONObject()))
+    #expect(wire.sent.count == 4)
+    #expect(late.withLock { $0 } == ["c1"])
+  }
+
+  @Test("a stale answer says whether the ask had lain long, and the next is written by its time")
+  func staleAnswerTellsTheTime() async throws {
+    try await putMainDevice()
+    let wall = ManualClock(wallMillis: 1_800_000_000_000)
+    let monotonic = OSAllocatedUnfairLock(initialState: ContinuousClock.now)
+    let requests = requests(now: { monotonic.withLock { $0 } }, clock: wall)
+    let told = OSAllocatedUnfairLock(initialState: [RootRequests.Reply]())
+    func announce(_ chat: String) async {
+      _ = await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(chat)]), timeout: .milliseconds(20),
+        later: { reply in told.withLock { $0.append(reply) } })
+    }
+    let ahead: Int64 = 3 * 60 * 60_000
+
+    func staleAfter(_ chat: String, _ lay: Duration) async throws {
+      await announce(chat)
+      monotonic.withLock { $0 += lay }
+      await requests.onAnswer(
+        Answer(
+          id: try #require(try askIds().last), ok: false,
+          result: JSONObject([
+            "error": .string("stale"), "now": .integer(wall.currentTimeMillis + ahead),
+          ])))
+    }
+    func lastAt() throws -> Int64 {
+      try #require(try sentItem().optJSONObject("args")).optLong("at")
+    }
+
+    // One that lay long says nothing of the clocks now, and neither does one nobody waits for
+    try await staleAfter("c1", .seconds(601))
+    #expect(await waitUntil { told.withLock { $0.count } == 1 })
+    await requests.onAnswer(
+      Answer(
+        id: "nobody", ok: false,
+        result: JSONObject([
+          "error": .string("stale"), "now": .integer(wall.currentTimeMillis + ahead),
+        ])))
+    await announce("c2")
+    #expect(try lastAt() == wall.currentTimeMillis)
+
+    try await staleAfter("c3", .seconds(600))
+    #expect(await waitUntil { told.withLock { $0.count } == 2 })
+    await announce("c4")
+
+    #expect(told.withLock { $0 } == [.lapsed, .failed("stale")])
+    #expect(try lastAt() == wall.currentTimeMillis + ahead)
+  }
+
+  @Test("a done that names its chat counts with no ask waiting for it, as after a lock")
+  func answerAfterTheAsk() async throws {
+    try await putMainDevice()
+    let announced = OSAllocatedUnfairLock(initialState: [String]())
+    let requests = requests(announced: { chat, _ in announced.withLock { $0.append(chat) } })
+    let done = try #require(try Self.announceFixture().optJSONObject("done"))
+    let conv = try #require(done.optJSONObject("result")).optString("announced")
+    let named = JSONObject(["announced": .string(conv)])
+
+    // Waited for: it goes to the one who asked
+    let asked = Task {
+      await requests.askOnce(
+        Ask.announce, args: JSONObject(["conv": .string(conv)]), timeout: .seconds(10))
+    }
+    #expect(await waitUntil { wire.sent.count == 1 })
+    await requests.onAnswer(Answer(id: try askIds()[0], ok: true, result: named))
+    #expect(await asked.value == .done(named))
+    #expect(announced.withLock { $0 }.isEmpty)
+
+    // Nobody's: counted only when it is done and names the chat it announced, which the answer of a
+    // `take-code` does not
+    await requests.onAnswer(Answer(id: "old-1", ok: true, result: JSONObject()))
+    await requests.onAnswer(Answer(id: "old-2", ok: false, result: named))
+    await requests.onAnswer(
+      Answer(id: "old-3", ok: true, result: JSONObject(["conv": .string(conv)])))
+    #expect(announced.withLock { $0 }.isEmpty)
+    await requests.onAnswer(Answer(id: "old-4", ok: true, result: named))
+    #expect(announced.withLock { $0 } == [conv])
+  }
+
+  @Test("an announce queued before its device was removed sends nothing")
+  func removedBeforeServed() async throws {
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    let requests = requests(ops: ops)
+    ops.hold()
+    await requests.take(from: device, Self.announce("a1"))
+    await requests.take(from: device, Self.announce("a2"))
+    #expect(await waitUntil { ops.ran == ["announce c1"] })
+
+    try await store.deleteOwnDevice(id: device.id)
+    ops.release()
+    await requests.announcementsEnd()
+
+    #expect(ops.ran == ["announce c1"])
   }
 
   @Test("the main device reads what an accept-group ask names, and a 1.0 ask with a row alone")
@@ -951,11 +1214,14 @@ struct LinkDevicesTests {
   private func requests(
     anonymity: Bool = false, ops: FakeRootOps = FakeRootOps(),
     arrival: MemoryHistoryArrival = MemoryHistoryArrival(),
-    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    clock: any NyxClock = SystemClock(),
+    announced: @escaping @Sendable (String, JSONObject) async -> Void = { _, _ in }
   ) -> RootRequests {
     RootRequests(
       store: store, directory: directory, outbox: outbox, ops: ops,
-      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, now: now)
+      anonymity: FixedAnonymity(isOn: anonymity), arrival: arrival, announced: announced,
+      now: now, clock: clock)
   }
 }
 
@@ -1043,6 +1309,16 @@ private final class FakeRootOps: RootOps {
   func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool {
     record("acceptGroup \(inviteId) \(groupId ?? "-") \(inviterGroupDid ?? "-")")
     return true
+  }
+  private let owed = OSAllocatedUnfairLock(initialState: [String]())
+
+  /// Whose list `announce` cannot send.
+  func owes(_ recipients: [String]) { owed.withLock { $0 = recipients } }
+
+  func announce(conversationId: String) async throws -> [String] {
+    record("announce \(conversationId)")
+    while held.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(5)) }
+    return owed.withLock { $0 }
   }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
     record("inviteToGroup")

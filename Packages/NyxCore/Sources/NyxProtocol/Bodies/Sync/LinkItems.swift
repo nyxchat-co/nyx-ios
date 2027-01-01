@@ -130,6 +130,10 @@ public struct Ask: Sendable, Equatable, CustomStringConvertible {
   /// answered with the QR text of a LAN transfer in link mode (`result {"qr"}`). An older main
   /// device answers `unsupported`.
   public static let history = "history"
+  /// A linked device asks for the list of the chat `conv` to leave now: its person writes to, or
+  /// calls, a contact that does not know it yet. A main device that does not know the word answers
+  /// `unsupported`.
+  public static let announce = "announce"
 
   public let id: String
   public let op: String

@@ -167,6 +167,10 @@ public protocol RootOps: Sendable {
   /// The QR text of a LAN transfer of the history, in link mode, or nil when this device cannot
   /// listen or is serving one already.
   func history() async -> String?
+
+  /// Sends the device lists still queued for the chat `conversationId`; the recipients whose list
+  /// is still queued after.
+  func announce(conversationId: String) async throws -> [String]
 }
 
 /// A direct chat has just become ACTIVE on this device. The main device gives its linked devices

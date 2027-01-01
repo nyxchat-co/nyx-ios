@@ -67,15 +67,17 @@ public struct OwnDeviceLists: RebindLists {
 
   /// Takes what the linked device `device` reports of the DID it minted under `keys.root`: the DID
   /// is filed, the list is signed anew, the peers named by the bundles are owed it, and the device
-  /// gets its copy with the spares. A root that has moved since is followed, and the peers' copy
-  /// then waits for a frame of the chat: nothing leaves from the chat because a report came in.
+  /// gets its copy with the spares. A root that has moved since is followed.
+  ///
+  /// The peers' copy is quiet, so linking wakes no contact: a row goes behind the next frame to its
+  /// peer, when a linked device asks for the chat (`announce`), or behind a live message of that
+  /// peer (`StaleListRelay`).
   public func takeKeys(from device: OwnDeviceRecord, _ keys: DeviceKeys) async throws {
     guard let chat = try await chat(of: keys.root) else {
       log.debug("Device keys for a root that no chat has dropped")
       return
     }
     let root = chat.root
-    let moved = !KotlinText.equals(root, keys.root)
     let known = try await store.device(keys.did)
     var list = try await store.list(root: root).flatMap { $0.own ? $0 : nil }
     if known == nil {
@@ -111,9 +113,6 @@ public struct OwnDeviceLists: RebindLists {
         try await oweList(
           chat.conversationId, recipient,
           DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]))
-        // At once, as at a removal: a contact that does not know the new device takes it for an
-        // app too old to hear it in a call, and drops its first message
-        if !moved { await release(chat.conversationId, recipient) }
       }
     }
   }

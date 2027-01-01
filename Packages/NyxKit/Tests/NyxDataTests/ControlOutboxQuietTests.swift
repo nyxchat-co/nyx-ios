@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
@@ -26,6 +27,8 @@ struct ControlOutboxQuietTests {
   private let clock = ManualClock(wallMillis: ControlOutboxQuietTests.now)
   private let repository: ControlOutboxRepositoryImpl
   private let follows = OSAllocatedUnfairLock(initialState: true)
+  /// The recipients whose pair waits for a session.
+  private let noSession = OSAllocatedUnfairLock(initialState: Set<String>())
 
   init() async throws {
     let db = try TestDatabase()
@@ -33,6 +36,7 @@ struct ControlOutboxQuietTests {
     self.db = db
     let box = OSAllocatedUnfairLock<ControlOutboxRepositoryImpl?>(initialState: nil)
     let follows = follows
+    let noSession = noSession
     let following = FollowingWire(wire) { follows.withLock { $0 } ? box.withLock { $0 } : nil }
     let repository = ControlOutboxRepositoryImpl(
       conversationStore: db.conversations, messageStore: db.messages,
@@ -40,7 +44,8 @@ struct ControlOutboxQuietTests {
       groupMemberStore: db.groupMembers, accountStore: db.account,
       chatDeletes: db.chatDeleteOutbox,
       transaction: GRDBTransactionRunner(database: db.database), wire: following,
-      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+      removePacked: { _ in }, awaits: { _, to in noSession.withLock { $0.contains(to) } },
+      clock: clock, log: RecordingLogSink().log(.chat))
     box.withLock { $0 = repository }
     self.repository = repository
     try await db.account.setDisplayName("Old")
@@ -104,6 +109,94 @@ struct ControlOutboxQuietTests {
   }
 
   private var devicesBody: DevicesBody { DevicesBody(list: Data([1, 2, 3]), bundles: []) }
+
+  @Test("an announce sends every list owed in its chat and no other row, and says when one stays")
+  func chatListsAreReleased() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await direct("d2", peer: Self.ben)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    try await repository.oweDevices(conversationId: "d2", recipient: Self.ben, body: devicesBody)
+    let spare = SpareBundle(
+      otk: Data(repeating: 1, count: 32), kem: Data(repeating: 2, count: PeerBundle.kemBytes),
+      caps: 0)
+    try await repository.oweSpare(ourDid: Self.ours, peerDid: Self.ana, spare: spare)
+    try await enqueue(.profileName, "d1", Self.ana)
+
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [])
+
+    #expect(try types == [DIDCommType.devices.rawValue])
+    #expect(
+      try await owed == [
+        "DEVICES|\(Self.ben)", "PROFILE_NAME|\(Self.ana)", "SPARE|\(Self.ana)",
+      ])
+    #expect(
+      try await repository.releaseDevices(conversationId: "d1") == [], "nothing owed is done")
+  }
+
+  @Test("a list that cannot leave is named, is not packed with no session, and stays quiet")
+  func listThatCannotLeave() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    noSession.withLock { $0 = [Self.ana] }
+
+    // Packing it would ask for a session each time
+    for _ in 0..<2 {
+      #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+    }
+    #expect(try types == [])
+
+    noSession.withLock { $0 = [] }
+    wire.leaveUnpaid([Self.ana])
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+
+    // Not left marked: a later pass does not send it alone
+    wire.leaveUnpaid([])
+    wire.reset()
+    _ = try await repository.flush()
+    #expect(try types == [])
+    #expect(try await owed == ["DEVICES|\(Self.ana)"])
+  }
+
+  @Test("an announce leaves the at-once mark of a list that already had it")
+  func releaseKeepsAnEarlierMark() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    wire.leaveUnpaid([Self.ana])
+    // As a removal marks its list, which could not leave just then
+    #expect(await repository.releaseDevices(conversationId: "d1", recipient: Self.ana) == false)
+    #expect(try await repository.releaseDevices(conversationId: "d1") == [Self.ana])
+
+    wire.leaveUnpaid([])
+    wire.reset()
+    _ = try await repository.flush()
+
+    #expect(try types == [DIDCommType.devices.rawValue])
+  }
+
+  @Test("an announce that finds a pass running waits for it to send the lists")
+  func announceWaitsForTheRunningPass() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await direct("d2", peer: Self.ben)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    _ = try await repository.setChatTimer(conversationId: "d2", secs: 60)
+    let gate = AsyncOneShot<Bool>()
+    wire.onSend { _ = try? await gate.value() }
+    let pass = Task { [repository] in _ = try await repository.flush() }
+    #expect(await waitUntil { wire.sent.count == 1 })
+
+    let announce = Task { [repository] in
+      try await repository.releaseDevices(conversationId: "d1")
+    }
+    #expect(await waitUntil { repository.idleWaiterCount == 1 })
+    gate.complete(true)
+
+    #expect(try await announce.value == [])
+    try await pass.value
+  }
 
   @Test("a device list and a spare bundle wait for a release, and then leave behind it")
   func deviceRowsAreQuiet() async throws {

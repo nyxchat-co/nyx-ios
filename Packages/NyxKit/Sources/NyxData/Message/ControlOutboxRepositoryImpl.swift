@@ -110,6 +110,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private let devices: DeviceDirectory?
   private let isolated: any IsolatedMailboxes
   private let wire: any ControlWire
+  /// Whether a frame from our DID to a recipient waits for a session.
+  private let awaits: @Sendable (_ from: String, _ to: String) async throws -> Bool
   private let removePacked: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
   private let log: NyxLog
@@ -147,6 +149,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var told: [CodeUnitKey: Int64] = [:]
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
+    /// Who waits until no pass runs and none is asked for.
+    var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     var isAsked: Bool {
       requested || !mailboxes.isEmpty || !sessions.isEmpty || !released.isEmpty
@@ -203,6 +207,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       removePacked: { id in
         try await navia().removeIfOpen(category: MessageRepositoryImpl.backupCategory, key: id)
       },
+      awaits: { from, to in try await navia().awaitsRatchetSession(from: from, to: to) },
       clock: clock, log: NyxLog(.chat))
   }
 
@@ -213,9 +218,13 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     chatDeletes: ChatDeleteOutboxStore, transaction: any DatabaseTransactionRunner,
     wire: any ControlWire, devices: DeviceDirectory? = nil,
     isolated: any IsolatedMailboxes = NoIsolatedMailboxes(),
-    removePacked: @escaping @Sendable (String) async throws -> Void, clock: any NyxClock,
-    log: NyxLog
+    removePacked: @escaping @Sendable (String) async throws -> Void,
+    awaits: @escaping @Sendable (_ from: String, _ to: String) async throws -> Bool = { _, _ in
+      false
+    },
+    clock: any NyxClock, log: NyxLog
   ) {
+    self.awaits = awaits
     self.devices = devices
     self.conversationStore = conversationStore
     self.messageStore = messageStore
@@ -637,10 +646,102 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   /// The `devices` row owed to `recipient` in `conversationId` is sent at once, not behind the next
   /// frame to it.
-  public func releaseDevices(conversationId: String, recipient: String) async {
+  ///
+  /// - Returns: whether it left.
+  @discardableResult
+  public func releaseDevices(conversationId: String, recipient: String) async -> Bool {
     let key = "\(ControlOutboxKind.devices.rawValue)|\(conversationId)|||\(recipient)"
     oweAtOnce([CodeUnitKey(key)])
-    _ = try? await flush()
+    do {
+      _ = try await flush()
+      // A pass that ran already sends it in its next round, which has to be waited for
+      await idle()
+      return try await outboxStore.queuedAt(
+        kind: ControlOutboxKind.devices.rawValue, conversationId: conversationId,
+        targetSenderDid: "", targetWireId: "", recipientDid: recipient) == nil
+    } catch {
+      log.warning("A list was not released (\(errorTypeName(error)))")
+      return false
+    }
+  }
+
+  /// Every `devices` row owed in `conversationId` is sent at once, and no row of another kind or
+  /// chat moves with it: a linked device asked for the list of this chat.
+  ///
+  /// A row whose pair waits for a session is not sent: packing it would ask for one, which wakes a
+  /// contact each time this is called. Nothing is marked to leave at once, so what is left stays
+  /// quiet, and a removal's mark stays as it is.
+  ///
+  /// - Returns: the recipients whose list is still queued.
+  public func releaseDevices(conversationId: String) async throws -> [String] {
+    // Waits for a pass that runs, which would leave the answer below to guess what it does
+    await idle()
+    var open: [CodeUnitKey] = []
+    for row in try await devicesRows(conversationId) {
+      if let frame = try await frameFor(row), try await awaits(frame.from, row.recipientDid) {
+        continue
+      }
+      open.append(keyOf(row))
+    }
+    if !open.isEmpty { try await runOnly(Set(open)) }
+    let owed = try await devicesRows(conversationId)
+    var seen: Set<CodeUnitKey> = []
+    return owed.map(\.recipientDid).filter { seen.insert(CodeUnitKey($0)).inserted }
+  }
+
+  /// A pass that sends the rows `keys` name at once and no other row, run when no pass runs; what
+  /// was asked for meanwhile runs after it.
+  private func runOnly(_ keys: Set<CodeUnitKey>) async throws {
+    while !state.withLock({ state in
+      if state.running { return false }
+      state.running = true
+      return true
+    }) {
+      await idle()
+    }
+    let claim = Claim(
+      full: true, mailboxes: [:], sessions: [], released: [:], acted: [:], only: keys)
+    do {
+      _ = try await MailboxReach.$current.withValue(nil) { try await runPass(claim) }
+    } catch {
+      state.withLock { $0.running = false }
+      // A request left meanwhile has no runner now: a task of its own takes it
+      Task { [self] in _ = try? await runPasses() }
+      throw error
+    }
+    state.withLock { $0.running = false }
+    _ = try await runPasses()
+  }
+
+  private func devicesRows(_ conversationId: String) async throws -> [MessageControlOutboxRecord] {
+    try await outboxStore.getAll().filter {
+      KotlinText.equals($0.kind, ControlOutboxKind.devices.rawValue)
+        && KotlinText.equals($0.conversationId, conversationId)
+    }
+  }
+
+  /// How many wait for the running pass to end, for the tests.
+  var idleWaiterCount: Int { state.withLock { $0.idleWaiters.count } }
+
+  private func idle() async {
+    await withCheckedContinuation { continuation in
+      let isIdle = state.withLock { state in
+        if !state.running && !state.isAsked { return true }
+        state.idleWaiters.append(continuation)
+        return false
+      }
+      if isIdle { continuation.resume() }
+    }
+  }
+
+  /// Wakes who waits in `idle`, unless a pass runs or one is still asked for.
+  private func wakeIfIdle() {
+    let waiters = state.withLock { state in
+      if state.running || state.isAsked { return [CheckedContinuation<Void, Never>]() }
+      defer { state.idleWaiters = [] }
+      return state.idleWaiters
+    }
+    for waiter in waiters { waiter.resume() }
   }
 
   /// Owes `peerDid`, a root we hold chats with under `ourDid`, the spare bundle `spare`, in every
@@ -1043,6 +1144,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         // A request left while this pass ran has no runner now: a task of its own takes it
         if waiting { Task { [self] in _ = try? await runPasses() } }
+        wakeIfIdle()
         throw error
       }
       state.withLock { $0.running = false }
@@ -1050,6 +1152,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       dropped += pass.dropped
       owed = pass.owed
     }
+    wakeIfIdle()
     return ControlFlushSummary(sent: sent, dropped: dropped, owed: owed)
   }
 
@@ -1060,6 +1163,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     let sessions: Set<RatchetPair>
     let released: [String: Int]
     let acted: [String: Int]
+    /// The rows the pass is held to, nil for all of them.
+    var only: Set<CodeUnitKey>?
   }
 
   /// Whether a row leaves in this pass, and whether its send may bring a link up.
@@ -1095,14 +1200,16 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
       }
     }
-    let queued = try await outboxStore.getAll()
+    let queued = try await outboxStore.getAll().filter {
+      claim.only?.contains(keyOf($0)) ?? true
+    }
     // An edit before a reaction before a lifetime: what a person wrote matters more than what they
     // added to it
     let rows = Self.sendOrder.flatMap { kind in
       queued.filter { KotlinText.equals($0.kind, kind.rawValue) }
     }
     let deleteRows = queued.filter { KotlinText.equals($0.kind, ControlOutboxKind.delete.rawValue) }
-    let chatDeleteRows = try await chatDeletes.getAll()
+    let chatDeleteRows = claim.only == nil ? try await chatDeletes.getAll() : []
     var tally = Tally(owed: rows.count + deleteRows.count + chatDeleteRows.count)
     var due = Set(queued.map(\.conversationId))
     // Our DID in each chat whose mailbox is isolated
@@ -1173,9 +1280,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           }
         let isDue = way != .stays
         if Self.quietKinds.contains(row.kind) {
+          // A pass held to some rows was asked for them
           let atOnce =
             isDue
-            && (state.withLock { $0.immediate.contains(keyOf(row)) } || endsFreshStart(row, now))
+            && (claim.only != nil || state.withLock { $0.immediate.contains(keyOf(row)) }
+              || endsFreshStart(row, now))
           if released[row.recipientDid] == nil, !atOnce {
             // Held until a frame follows; one that has become moot is not held for ever
             if isDue, try await frameFor(row) == nil {

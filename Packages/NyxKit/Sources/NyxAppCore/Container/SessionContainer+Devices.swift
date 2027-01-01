@@ -90,11 +90,13 @@ extension SessionContainer {
   /// Sends the `devices` row owed to `recipient` at once, below Maximum: there a frame sent to one
   /// chat alone, or to every chat at once, would tie the mailboxes together in time, so the row
   /// waits for a frame of its chat.
-  func releaseDeviceList(conversationId: String, recipient: String) async {
-    if await !syncRoutes.perConversation() {
-      await controlOutboxRepository.releaseDevices(
-        conversationId: conversationId, recipient: recipient)
-    }
+  ///
+  /// - Returns: whether it left.
+  @discardableResult
+  func releaseDeviceList(conversationId: String, recipient: String) async -> Bool {
+    if await syncRoutes.perConversation() { return false }
+    return await controlOutboxRepository.releaseDevices(
+      conversationId: conversationId, recipient: recipient)
   }
 
   var snapshotSender: SnapshotSender {
@@ -189,6 +191,28 @@ extension SessionContainer {
     }
   }
 
+  /// Whether a contact can know this linked device yet, and the ask that makes it so.
+  var introductions: Introductions {
+    single {
+      Introductions(
+        directory: deviceDirectory, requests: { [unowned self] in rootRequests },
+        atMaximum: { [unowned self] in
+          if app.maximumAnonymity.isOn { return true }
+          return try await deviceStore.mainLevel()
+            == PrivacyLevel.allCases.firstIndex(of: .maximum)
+        },
+        heard: { [unowned self] ours, peer in
+          try await ratchetStore.heardFrom(ourDid: ours, peerDid: peer)
+        },
+        chatOf: { [unowned self] ours, peer in
+          try await ratchetPeerDirectory.conversationOf(ourDid: ours, peerDid: peer)
+        },
+        changed: { [unowned self] conversationId in
+          try await messageStore.touchSending(conversationId: conversationId)
+        })
+    }
+  }
+
   var rootRequests: RootRequests {
     single {
       RootRequests(
@@ -204,9 +228,15 @@ extension SessionContainer {
             groupRepository: groupRepository, userRepository: app.userRepository,
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
-          requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats),
+          requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats,
+          releaseLists: { [unowned self] conversationId in
+            try await controlOutboxRepository.releaseDevices(conversationId: conversationId)
+          }),
         anonymity: app.maximumAnonymity,
-        arrival: app.historyArrival)
+        arrival: app.historyArrival,
+        announced: { [unowned self] conversationId, result in
+          await introductions.announced(conversationId, result: result)
+        })
     }
   }
 
@@ -288,6 +318,7 @@ extension SessionContainer {
     if singles.isBuilt("linkDeviceUseCase") { await linkDeviceUseCase.forget() }
     if singles.isBuilt("fetchHistory") { await fetchHistory.forget() }
     if singles.isBuilt("rootRequests") { await rootRequests.forgetAll() }
+    if singles.isBuilt("introductions") { introductions.forget() }
     if singles.isBuilt("syncOutbox") { syncOutbox.forgetAll() }
     if singles.isBuilt("mailboxMigrator") { await mailboxMigrator.forgetMintWait() }
     app.owedHistory.setAwaited(false)

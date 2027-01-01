@@ -53,6 +53,20 @@ struct HiddenWiringTests {
     #expect(container.deliveredReceipts === queue, "The disconnect and the hold share it")
   }
 
+  @Test("should have what a linked device holds of its chats among the lock's cleanups, once each")
+  func linkedChatsAreCleanedAtLock() {
+    let session = container.session()
+    let held: [any AppLockCleanup & AnyObject] = [
+      session.introductions, session.rootRequests, session.staleListRelay,
+    ]
+
+    for one in held {
+      #expect(
+        container.appLockCleanups.filter { ($0 as AnyObject) === one }.count == 1,
+        "\(type(of: one))")
+    }
+  }
+
   @Test("should hand the app lock observer the receipt queue it flushes when the time is up")
   func observerFlushesTheReceiptQueue() throws {
     let queue = container.deliveredReceipts

@@ -136,6 +136,17 @@ extension MessageStore {
     }
   }
 
+  /// Has the observers of `conversationId` read its messages that still wait to go again; nothing
+  /// of a row changes.
+  public func touchSending(conversationId: String) async throws {
+    _ = try await change(
+      """
+      UPDATE messages SET status = status \
+      WHERE conversation_id = :conversationId AND status = 'SENDING'
+      """,
+      ["conversationId": conversationId])
+  }
+
   /// How many recipient rows of `messageId` wait for an Olm session (`AWAITING_SESSION`).
   public func countAwaitingRecipients(_ messageId: String) async throws -> Int {
     try await database.read { db in
