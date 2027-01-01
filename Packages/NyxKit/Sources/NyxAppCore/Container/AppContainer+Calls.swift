@@ -98,7 +98,9 @@ extension AppContainer {
   }
 
   private var callDevices: SessionCallDevices {
-    SessionCallDevices(directory: { [unowned self] in session().deviceDirectory })
+    SessionCallDevices(
+      directory: { [unowned self] in session().deviceDirectory },
+      allows: { [unowned self] in await session().linkedCallRule.allows($0) })
   }
 
   var callController: CallController {
@@ -432,17 +434,20 @@ extension AppContainer {
 /// `CallDevices` over the session's device directory, which exists only once the session does.
 struct SessionCallDevices: CallDevices {
   let directory: @Sendable () -> DeviceDirectory
+  /// `LinkedCallRule.allows`.
+  var allows: @Sendable (String) async -> Bool = { _ in true }
 
   /// `peer` with the DID this device speaks as in its chat, fixed from here on whatever moves
   /// while the call lasts. `address` is the DID a signal arrived at. Nil on a linked device with
-  /// no DID of its own in the chat, and when that cannot be read: nothing of a call then goes.
+  /// no DID of its own in the chat, when that cannot be read, and where no call is taken from that
+  /// DID: nothing of a call then goes.
   func speaking(_ peer: CallPeer?, at address: String? = nil) async -> CallPeer? {
     guard var peer else { return nil }
     var wire = address
     if wire.map({ $0.utf8.elementsEqual(peer.ourDid.utf8) }) ?? true {
       wire = try? await directory().speakingDid(peer.ourDid)
     }
-    guard let wire else { return nil }
+    guard let wire, await allows(wire) else { return nil }
     peer.deviceDid = wire.utf8.elementsEqual(peer.ourDid.utf8) ? nil : wire
     return peer
   }
@@ -454,6 +459,8 @@ struct SessionCallDevices: CallDevices {
   func peerDids(_ root: String) async -> [String] {
     [root] + ((try? await directory().peerDevices(root)) ?? [])
   }
+
+  func mayCall(from wireDid: String) async -> Bool { await allows(wireDid) }
 }
 
 /// `CallStore` over the session's database, which exists only once the session does.

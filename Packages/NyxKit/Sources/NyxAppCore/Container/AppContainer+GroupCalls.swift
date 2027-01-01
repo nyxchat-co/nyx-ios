@@ -298,8 +298,10 @@ extension AppContainer {
         },
         system: CallKitGroupCallSystem(system: callKitSystem),
         seats: SessionGroupCallSeats(seats: { [unowned self] in
-          DeviceGroupCallSeats(
-            directory: session().deviceDirectory, store: session().deviceStore)
+          let rule = session().linkedCallRule
+          return DeviceGroupCallSeats(
+            directory: session().deviceDirectory, store: session().deviceStore,
+            mayCall: { await rule.allows($0) })
         }),
         isOnMailbox: { [unowned self] in await isOnMailbox($0) },
         firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },

@@ -8,16 +8,25 @@ import NyxProtocol
 public struct DeviceGroupCallSeats: GroupCallSeats {
   private let directory: DeviceDirectory
   private let store: DeviceStore
+  private let mayCall: @Sendable (String) async -> Bool
 
-  public init(directory: DeviceDirectory, store: DeviceStore) {
+  /// `mayCall` is `LinkedCallRule.allows`, asked of the DID of this linked device.
+  public init(
+    directory: DeviceDirectory, store: DeviceStore,
+    mayCall: @escaping @Sendable (String) async -> Bool = { _ in true }
+  ) {
     self.directory = directory
     self.store = store
+    self.mayCall = mayCall
   }
 
-  /// A store that cannot be read seats nobody: a linked device must not pass for the main one.
+  /// A store that cannot be read seats nobody: a linked device must not pass for the main one. Nor
+  /// is a DID no call is taken from a seat.
   public func ours(root: String) async -> String? {
     do {
-      if let device = try await store.thisDevice(root: root) { return device }
+      if let device = try await store.thisDevice(root: root) {
+        return await mayCall(device) ? device : nil
+      }
       return try await directory.isMain() ? root : nil
     } catch {
       return nil

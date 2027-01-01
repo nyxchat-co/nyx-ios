@@ -6920,6 +6920,15 @@ The rules are nyx-android's (`docs/protocols/calls.md`).
   `rings-again:<device id>`. A move of a chat, ours or the contact's, gives the token of the new
   pair (`forgetGiven`, `OwnDeviceLists.settle`, `DeviceListIntake.applyRebound`). None of it leaves
   as a frame of its own.
+- At Maximum a linked device takes part in a call only from a mailbox of its own (`LinkedCallRule`):
+  asked where a call is placed, answered, rung for or granted TURN (`SessionCallDevices`,
+  `MediatorCallSignaling`), for a group seat (`DeviceGroupCallSeats`), by the call buttons
+  (`ChatSetupDirectory.observeNoCall`) and by the advertise (`ReceiveDidAttributesReader`).
+- A level raised during a 1:1 call refuses every signal after it, so no end reaches the other side,
+  and media already connected runs until it drops. A group call already joined goes on.
+
+iOS differences: a refused DID is advertised with no peer to ring, where nyx-android advertises it
+as before.
 
 ## Group admin handover
 

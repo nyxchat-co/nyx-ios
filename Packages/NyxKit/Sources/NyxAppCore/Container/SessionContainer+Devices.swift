@@ -54,7 +54,20 @@ extension SessionContainer {
     single {
       ChatSetups(
         store: deviceStore, anonymity: app.maximumAnonymity,
-        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) })
+        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) },
+        mayCall: { [unowned self] in await linkedCallRule.allows($0) })
+    }
+  }
+
+  /// Which DID of this device anything of a call may be written from.
+  var linkedCallRule: LinkedCallRule {
+    single {
+      LinkedCallRule(
+        directory: deviceDirectory, store: deviceStore,
+        isMaximum: { [unowned app] in app.maximumAnonymity.isOn },
+        isMailbox: { [naviaManager = app.naviaManager] in
+          try await naviaManager.isMailboxDid($0)
+        })
     }
   }
 

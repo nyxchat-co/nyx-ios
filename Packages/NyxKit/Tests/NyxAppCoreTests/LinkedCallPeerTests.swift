@@ -90,6 +90,12 @@ struct LinkedCallPeerTests {
     #expect(await container.callsService.isBlocked(from: Self.theirs, to: Self.seat))
     try await session.conversationStore.setBlocked(conversationId: Self.chat, blocked: false)
 
+    // The main device is at Maximum and this device's DID is no mailbox: it takes no part
+    #expect(await container.callsService.peer(from: Self.theirs, to: Self.seat) != nil)
+    _ = try await session.deviceStore.noteMainLevel(
+      try #require(PrivacyLevel.allCases.firstIndex(of: .maximum)), rev: 1, now: 1)
+    #expect(await container.callsService.peer(from: Self.theirs, to: Self.seat) == nil)
+
     // The main device moved the root and the chat does not name the new one yet
     try await session.deviceStore.moveRoot(from: Self.root, to: "did:peer:2.EzMoved")
 

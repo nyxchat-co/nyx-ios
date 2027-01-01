@@ -195,7 +195,8 @@ public final class SessionContainer: Sendable {
       ReceiveDidAttributesReader(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
         callStore: callStore, deviceStore: deviceStore, mailboxStore: mailboxStore,
-        ringKeys: groupRingKeyStore)
+        ringKeys: groupRingKeyStore,
+        mayCall: { [unowned self] in await linkedCallRule.allows($0) })
     }
   }
   var contactRepository: ContactRepositoryImpl {

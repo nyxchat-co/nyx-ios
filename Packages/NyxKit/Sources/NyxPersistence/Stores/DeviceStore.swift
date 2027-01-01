@@ -41,6 +41,16 @@ public struct ChatWithoutDevice: Sendable, Equatable {
   }
 }
 
+/// What the chats of a linked device offer a call by.
+public struct CallChats: Sendable, Equatable {
+  /// As `observeChatsWithoutDevice`.
+  public let missing: [String: ChatWithoutDevice]
+  /// The DID this device speaks as in each active chat where it has one of its own.
+  public let ownDids: [String: String]
+  /// As `mainLevel()`.
+  public let mainLevel: Int?
+}
+
 /// The device tables (`device_lists`, `devices`, `spares_in`, `spares_out`, `own_devices`): what a
 /// device knows of the devices of each root, its own account's included.
 public struct DeviceStore: Sendable {
@@ -388,6 +398,28 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// The facts a call is offered by, the current ones first, then after any change. Empty on the
+  /// main device.
+  public func observeCallChats() -> AsyncThrowingStream<CallChats, any Error> {
+    database.observe { db in
+      guard try Self.isLinkedDevice(db) else {
+        return CallChats(missing: [:], ownDids: [:], mainLevel: nil)
+      }
+      let chats = try ConversationRecord.fetchAll(
+        db, sql: "SELECT * FROM conversations WHERE status = ?",
+        arguments: [ConversationStatus.active.rawValue])
+      var missing: [String: ChatWithoutDevice] = [:]
+      var ownDids: [String: String] = [:]
+      for chat in chats {
+        missing[chat.id] = try Self.withoutDevice(chat, db)
+        if let root = try Self.ourRoot(of: chat, db) {
+          ownDids[chat.id] = try Self.ownDid(under: root, db)
+        }
+      }
+      return CallChats(missing: missing, ownDids: ownDids, mainLevel: try Self.mainLevel(db))
+    }
+  }
+
   /// What `observeChatWithoutDevice` answers for `conversation` now.
   public func chatWithoutDevice(conversation: String) async throws -> ChatWithoutDevice? {
     try await database.read { db in try Self.withoutDevice(conversation: conversation, db) }
@@ -433,13 +465,11 @@ public struct DeviceStore: Sendable {
     case held
   }
 
-  /// What a chat somebody writes to still lacks on this device; nil when it works.
-  private static func standing(of chat: ConversationRecord, _ db: Database) throws -> Missing? {
-    guard chat.status == ConversationStatus.active.rawValue else { return nil }
-    let root: String?
+  /// Our root in `chat`; nil where nobody is written to.
+  private static func ourRoot(of chat: ConversationRecord, _ db: Database) throws -> String? {
     switch chat.type {
     case ConversationType.group.rawValue:
-      root = try String.fetchOne(
+      return try String.fetchOne(
         db,
         sql: """
           SELECT group_did FROM group_members WHERE group_id = ? AND is_self = 1 \
@@ -449,22 +479,30 @@ public struct DeviceStore: Sendable {
     case ConversationType.direct.rawValue:
       let participants = ConversationMapper.toDomainModel(chat).participants
       // The note to self has no other side and no mailbox
-      root =
-        participants.contains { !$0.isCurrentUser }
+      return participants.contains { !$0.isCurrentUser }
         ? participants.first(where: \.isCurrentUser)?.userId : nil
     default:
-      root = nil
+      return nil
     }
-    guard let root else { return nil }
-    guard
-      let own = try String.fetchOne(
-        db,
-        sql: """
-          SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
-          AND retired_at IS NULL
-          """,
-        arguments: [root])
-    else { return .did }
+  }
+
+  /// The DID this device uses under `root`.
+  private static func ownDid(under root: String, _ db: Database) throws -> String? {
+    try String.fetchOne(
+      db,
+      sql: """
+        SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
+        AND retired_at IS NULL
+        """,
+      arguments: [root])
+  }
+
+  /// What a chat somebody writes to still lacks on this device; nil when it works.
+  private static func standing(of chat: ConversationRecord, _ db: Database) throws -> Missing? {
+    guard chat.status == ConversationStatus.active.rawValue,
+      let root = try ourRoot(of: chat, db)
+    else { return nil }
+    guard let own = try ownDid(under: root, db) else { return .did }
     let list = try DeviceListRecord.fetchOne(
       db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
@@ -903,11 +941,13 @@ public struct DeviceStore: Sendable {
   /// raised. It is what was told when that has the higher rev, else the higher of the two. Unlike
   /// this device's own level it comes down too.
   public func mainLevel() async throws -> Int? {
-    try await database.read { db in
-      let told = try Self.entry(Self.toldKeys, db)
-      let raised = try Self.entry(Self.raisedKeys, db)?.standing(over: told)
-      return [told?.index, raised?.index].compactMap { $0 }.max()
-    }
+    try await database.read { db in try Self.mainLevel(db) }
+  }
+
+  private static func mainLevel(_ db: Database) throws -> Int? {
+    let told = try entry(toldKeys, db)
+    let raised = try entry(raisedKeys, db)?.standing(over: told)
+    return [told?.index, raised?.index].compactMap { $0 }.max()
   }
 
   /// Keeps the level the main device told in a `settings` item of `rev`.
