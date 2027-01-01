@@ -342,8 +342,15 @@ public protocol GroupRepository: Sendable {
   ///   failure only when a read or write throws.
   /// `receivedAt` is when the mediator received the frame, which times the "left" line; nil takes
   /// our clock.
-  func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
-    -> AppResult<GroupLeaveOutcome>
+  ///
+  /// `successorDid` is who the leaver names as the next admin, which hands the group on when the
+  /// leaver is who our row records (`docs/protocols/groups.md`, "Handing the group over"). With
+  /// `fromLinkedDevice` the leave came from a linked device of theirs, which names nobody: the
+  /// admin's session is then kept for the word of their own phone.
+  func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64?, successorDid: String?,
+    fromLinkedDevice: Bool
+  ) async -> AppResult<GroupLeaveOutcome>
 
   /// Records a `group-refused` (`docs/protocols/groups.md`, "A refused accept"):
   /// `senderGroupDid`, which the caller has checked Navia authenticated, says that it did not take
@@ -581,11 +588,14 @@ extension GroupRepository {
       own: false)
   }
 
-  /// `recordMemberLeft(groupId:memberGroupDid:receivedAt:)` stamped by our own clock.
-  public func recordMemberLeft(groupId: String, memberGroupDid: String) async
-    -> AppResult<GroupLeaveOutcome>
-  {
-    await recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: nil)
+  /// A leave that names nobody, from the leaver's own phone, stamped by our own clock unless
+  /// `receivedAt` is given.
+  public func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64? = nil
+  ) async -> AppResult<GroupLeaveOutcome> {
+    await recordMemberLeft(
+      groupId: groupId, memberGroupDid: memberGroupDid, receivedAt: receivedAt, successorDid: nil,
+      fromLinkedDevice: false)
   }
 
   /// `recordMemberRemoved(groupId:senderGroupDid:removedGroupDid:receivedAt:left:)` for a removal,

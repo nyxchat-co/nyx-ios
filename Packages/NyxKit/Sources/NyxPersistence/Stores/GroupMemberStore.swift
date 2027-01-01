@@ -261,6 +261,45 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
+  /// Hands the admin our own row of `groupId` records from `from` on to `to`.
+  public func repointAdmin(groupId: String, from: String, to: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :to WHERE group_id = :groupId AND is_self = 1 AND \
+          admin_did = :from
+          """,
+        arguments: ["groupId": groupId, "from": from, "to": to])
+    }
+  }
+
+  /// Records on the tombstone of a member who left who they named as the next admin; the first name
+  /// stays. Only a leaver's own leave names anybody, and whether it counts is decided from our own
+  /// row.
+  public func nameSuccessor(groupId: String, groupDid: String, named: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :named WHERE group_id = :groupId AND group_did = \
+          :groupDid AND is_self = 0 AND left_reason = 'LEFT' AND admin_did IS NULL
+          """,
+        arguments: ["groupId": groupId, "groupDid": groupDid, "named": named])
+    }
+  }
+
+  /// The members of every group who left before `before`.
+  public func getLeftBefore(_ before: Int64) async throws -> [GroupMemberRecord] {
+    try await database.read { db in
+      try GroupMemberRecord.fetchAll(
+        db,
+        sql: """
+          SELECT * FROM group_members WHERE is_self = 0 AND left_reason = 'LEFT' AND left_at < \
+          :before
+          """,
+        arguments: ["before": before])
+    }
+  }
+
   /// Whether we created `groupId`: our own row records its own group DID as the creator's. Nil
   /// while we hold no row for the group. Now and on every change.
   public func observeIsCreator(groupId: String) -> AsyncThrowingStream<Bool?, any Error> {
@@ -372,7 +411,7 @@ public struct GroupMemberStore: Sendable {
     try await database.write { db in
       try db.execute(
         sql: """
-          UPDATE group_members SET left_at = :leftAt, left_reason = :reason WHERE group_id = \
+          UPDATE group_members SET left_at = :leftAt, left_reason = :reason, admin_did = NULL WHERE group_id = \
           :groupId AND group_did = :groupDid AND is_self = 0 AND left_at IS NULL
           """,
         arguments: ["leftAt": leftAt, "reason": reason, "groupId": groupId, "groupDid": groupDid])

@@ -38,7 +38,8 @@ public final class FakeGroupRepository: GroupRepository {
     case acceptIncomingInvite(inviteId: String, ourDisplayName: String)
     case rejectIncomingInvite(inviteId: String)
     case updateGroupMembers(groupId: String, senderGroupDid: String, members: [GroupMember])
-    case recordMemberLeft(groupId: String, memberGroupDid: String)
+    case recordMemberLeft(
+      groupId: String, memberGroupDid: String, successorDid: String?, fromLinkedDevice: Bool)
     case recordInviteRefused(groupId: String, senderGroupDid: String)
     case recordMemberRemoved(groupId: String, senderGroupDid: String, removedGroupDid: String)
     case removeMember(groupId: String, memberGroupDid: String)
@@ -339,12 +340,14 @@ public final class FakeGroupRepository: GroupRepository {
       \.updateGroupMembers)(groupId, senderGroupDid, members)
   }
 
-  public func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
-    -> AppResult<GroupLeaveOutcome>
-  {
+  public func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64?, successorDid: String?,
+    fromLinkedDevice: Bool
+  ) async -> AppResult<GroupLeaveOutcome> {
     await record(
-      .recordMemberLeft(groupId: groupId, memberGroupDid: memberGroupDid), \.recordMemberLeft)(
-        groupId, memberGroupDid)
+      .recordMemberLeft(
+        groupId: groupId, memberGroupDid: memberGroupDid, successorDid: successorDid,
+        fromLinkedDevice: fromLinkedDevice), \.recordMemberLeft)(groupId, memberGroupDid)
   }
 
   public func recordInviteRefused(groupId: String, senderGroupDid: String) async

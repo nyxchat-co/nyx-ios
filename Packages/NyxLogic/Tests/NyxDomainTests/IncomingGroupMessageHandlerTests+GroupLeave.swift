@@ -20,8 +20,39 @@ extension IncomingGroupMessageHandlerTests {
     #expect(handled)
     #expect(
       leavesRecorded == [
-        .recordMemberLeft(groupId: Self.groupId, memberGroupDid: Self.leaverGroupDid)
+        .recordMemberLeft(
+          groupId: Self.groupId, memberGroupDid: Self.leaverGroupDid, successorDid: nil,
+          fromLinkedDevice: false)
       ])
+  }
+
+  @Test("should take the name of the next admin only from the leaver's own phone, over the ratchet")
+  func successorOfALeave() async throws {
+    groupRepository.stub { stubs in stubs.recordMemberLeft = { _, _ in .success(.left) } }
+    let next = Self.inviterGroupDid
+    let tooLong = "did:key:z" + String(repeating: "a", count: PeerDID.maxCharacters)
+    let cases: [(admin: JSONValue?, channel: String, via: Bool, successor: String?)] = [
+      (.string(next), InboundChannel.ratchet, false, next),
+      (.string(next), InboundChannel.ratchet, true, nil),
+      (.string(next), InboundChannel.bare, false, nil),
+      (.string(tooLong), InboundChannel.ratchet, false, nil),
+      (.string("  "), InboundChannel.ratchet, false, nil),
+      (.bool(true), InboundChannel.ratchet, false, nil),
+      (nil, InboundChannel.ratchet, false, nil),
+    ]
+
+    for (admin, channel, via, _) in cases {
+      _ = try await handler.handleMessage(
+        groupLeaveMessage(admin: admin, channel: channel, via: via))
+    }
+
+    #expect(
+      leavesRecorded
+        == cases.map {
+          .recordMemberLeft(
+            groupId: Self.groupId, memberGroupDid: Self.leaverGroupDid,
+            successorDid: $0.successor, fromLinkedDevice: $0.via)
+        })
   }
 
   @Test(
@@ -443,17 +474,21 @@ extension IncomingGroupMessageHandlerTests {
 
   /// A leave frame.
   func groupLeaveMessage(
-    groupId: String = Self.groupId, from: String = Self.leaverGroupDid, erase: JSONValue? = nil
+    groupId: String = Self.groupId, from: String = Self.leaverGroupDid, erase: JSONValue? = nil,
+    admin: JSONValue? = nil, channel: String? = nil, via: Bool = false
   ) -> String {
     var body = JSONObject()
     body.put("group_id", groupId)
     if let erase { try? body.put("erase", erase) }
+    if let admin { try? body.put("admin", admin) }
     var message = JSONObject()
     message.put("id", "msg-4")
     message.put("type", Self.typeGroupLeave)
     message.put("from", from)
     message.put("to", JSONArray([Self.inviterGroupDid]))
     message.put("body", body)
+    if let channel { message.put(InboundChannel.fieldChannel, channel) }
+    if via { message.put(InboundMessageJson.fieldVia, "did:key:zLeaverLaptop") }
     return message.serialized() ?? ""
   }
 

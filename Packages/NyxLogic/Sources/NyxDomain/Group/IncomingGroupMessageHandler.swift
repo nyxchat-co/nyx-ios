@@ -376,8 +376,14 @@ public final class IncomingGroupMessageHandler: Sendable {
       _ = try await messageDeletion.applyDeleteAllFrom(conversationId: groupId, authorDid: from)
     }
 
+    // Only the leaver's own phone names the next admin: a copy from a linked device of theirs
+    // carries `via` and names nobody
+    let viaDevice = messageJson.has(InboundMessageJson.fieldVia)
+    let successor = !viaDevice && InboundChannel.isRatchet(messageJson) ? leave.admin : nil
+
     let result = await groupRepository.recordMemberLeft(
-      groupId: groupId, memberGroupDid: from, receivedAt: receivedAt(of: messageJson))
+      groupId: groupId, memberGroupDid: from, receivedAt: receivedAt(of: messageJson),
+      successorDid: successor, fromLinkedDevice: viaDevice)
     try Task.checkCancellation()
     if let outcome = result.value {
       switch outcome {

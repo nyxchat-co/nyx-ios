@@ -8,22 +8,36 @@ import NyxProtocol
 
 /// A member leaving a group, and our own leave.
 extension GroupRepositoryImpl {
-  public func recordMemberLeft(groupId: String, memberGroupDid: String, receivedAt: Int64?) async
-    -> AppResult<GroupLeaveOutcome>
-  {
+  public func recordMemberLeft(
+    groupId: String, memberGroupDid: String, receivedAt: Int64?, successorDid: String?,
+    fromLinkedDevice: Bool
+  ) async -> AppResult<GroupLeaveOutcome> {
     do {
       try Task.checkCancellation()
       let leftAt = clock.currentTimeMillis
       // The checks share the transaction with the writes they guard, as an accept's do.
       // rosterLock keeps a delivery that is mid-flight from sending a roster built before the
       // tombstone, or to the member whose queued rows this removes.
-      let outcome = try await rosterLock.withLock {
-        try await transaction { () async throws -> GroupLeaveOutcome in
-          try await applyMemberLeave(
-            groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt,
-            lineAt: receivedAt ?? leftAt)
+      let (outcome, closed) = try await rosterLock.withLock {
+        try await transaction { () async throws -> (GroupLeaveOutcome, RemovalApplied?) in
+          let lineAt = receivedAt ?? leftAt
+          let outcome = try await applyMemberLeave(
+            groupId: groupId, memberGroupDid: memberGroupDid, leftAt: leftAt, lineAt: lineAt,
+            keepAdminSession: fromLinkedDevice)
+          guard outcome == .left || outcome == .alreadyLeft else { return (outcome, nil) }
+          if let successorDid {
+            try await groupMemberStore.nameSuccessor(
+              groupId: groupId, groupDid: memberGroupDid, named: successorDid)
+          }
+          let closed = try await resolveAdmin(groupId: groupId, at: leftAt, lineAt: lineAt)
+          // Their own phone has been heard: nothing of theirs is left to open
+          if outcome == .alreadyLeft && !fromLinkedDevice {
+            try await dropSessionOfOneWhoLeft(groupId: groupId, memberGroupDid: memberGroupDid)
+          }
+          return (outcome, closed)
         }
       }
+      try await finishClosing(groupId: groupId, closed: closed)
       return .success(outcome)
     } catch let cancellation as CancellationError {
       return Self.cancelled(cancellation)
@@ -87,7 +101,7 @@ extension GroupRepositoryImpl {
   /// The member's row stays as a tombstone rather than being deleted: the DID-occupancy checks
   /// keep counting it, a roster cannot add it back, and its name still signs old messages.
   private func applyMemberLeave(
-    groupId: String, memberGroupDid: String, leftAt: Int64, lineAt: Int64
+    groupId: String, memberGroupDid: String, leftAt: Int64, lineAt: Int64, keepAdminSession: Bool
   ) async throws -> GroupLeaveOutcome {
     if try await groupMemberStore.getSelfMember(groupId: groupId) == nil { return .notOurGroup }
     if Self.containsText(try await groupMemberStore.getAllOurGroupDids(), memberGroupDid) {
@@ -100,8 +114,18 @@ extension GroupRepositoryImpl {
     if member.isSelf { return .ourOwnDid }
     if member.leftAt != nil { return .alreadyLeft }
 
+    // A linked device of the admin cannot say who takes over: the session stays for the word of
+    // their own phone
+    var keepSession = false
+    if keepAdminSession,
+      let admin = try await groupMemberStore.getAdminDid(groupId: groupId)
+    {
+      let current = try await groupMemberStore.currentDidOf(groupId: groupId, did: admin)
+      keepSession = KotlinText.equals(current, memberGroupDid)
+    }
     try await tombstoneMember(
-      groupId: groupId, memberGroupDid: memberGroupDid, at: leftAt, reason: .left)
+      groupId: groupId, memberGroupDid: memberGroupDid, at: leftAt, reason: .left,
+      keepSession: keepSession)
     try await writeMemberLine(
       groupId: groupId, event: .left, memberDid: memberGroupDid, byDid: nil, at: lineAt)
     return .left
@@ -129,7 +153,8 @@ extension GroupRepositoryImpl {
   ///
   /// The creator's own removal keeps the session: the removed member is still owed the
   /// `group-remove` that tells it, and that frame needs a session to be packed. It goes once the
-  /// mediator has taken that frame (`deliverQueuedRemove(groupId:)`).
+  /// mediator has taken that frame (`deliverQueuedRemove(groupId:)`). A leave of the admin from a
+  /// linked device keeps it too (`applyMemberLeave`).
   func tombstoneMember(
     groupId: String, memberGroupDid: String, at: Int64, reason: GroupMemberLeftReason,
     keepSession: Bool = false

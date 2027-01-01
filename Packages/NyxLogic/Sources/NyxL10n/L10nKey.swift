@@ -756,6 +756,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
   case groupLeaveFailed = "group_leave_failed"
   case groupLeftBanner = "group_left_banner"
   case groupLeftToast = "group_left_toast"
+  case groupMemberAdmin = "group_member_admin"
+  case groupMemberAdminYou = "group_member_admin_you"
   case groupMemberJoined = "group_member_joined"
   case groupMemberLeft = "group_member_left"
   case groupMemberRemovedOther = "group_member_removed_other"

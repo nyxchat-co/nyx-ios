@@ -175,14 +175,17 @@ struct GroupRepositoryImplRemoveTests {
     try await expectNothingChanged()
   }
 
-  @Test("should drop a removal from a member who is not the creator")
-  func dropsARemovalFromANonCreator() async throws {
+  @Test(
+    "should remove nobody on the word of a member who is not the creator, and keep it in case they take over"
+  )
+  func keepsARemovalFromANonCreator() async throws {
     try await givenGroup(creator: Self.bobGroupDID)
     let handled = try await harness.handle(
       remove(from: Self.daveGroupDID, did: Self.carolGroupDID))
     #expect(handled)
-    #expect(try await recordRemoved(Self.daveGroupDID, Self.carolGroupDID) == .notCreator)
+    #expect(try await recordRemoved(Self.daveGroupDID, Self.carolGroupDID) == .pendingCreator)
     try await expectNothingChanged()
+    #expect(try await kept() == [[Self.daveGroupDID, Self.carolGroupDID]])
   }
 
   @Test("should drop a removal in which the creator names themselves")

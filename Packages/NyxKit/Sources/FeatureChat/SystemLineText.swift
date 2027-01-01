@@ -56,6 +56,8 @@ enum SystemLineText {
     switch event {
     case .joined: L10n.string(.groupMemberJoined, memberName)
     case .left: L10n.string(.groupMemberLeft, memberName)
+    case .admin:
+      byOwn ? L10n.string(.groupMemberAdminYou) : L10n.string(.groupMemberAdmin, memberName)
     case .removed:
       byOwn
         ? L10n.string(.groupMemberRemovedYou, memberName)

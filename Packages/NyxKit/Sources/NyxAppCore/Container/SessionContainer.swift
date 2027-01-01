@@ -1048,7 +1048,10 @@ public final class SessionContainer: Sendable {
         chatMoves: { [unowned self] in mailboxMigrator },
         readvertise: { [unowned self] did in app.mediatorAuthAdvertiser.advertiseLater(did) },
         backupOutdated: { [unowned self] in app.markBackupOutdated() },
-        rosterLock: rosterLock)
+        rosterLock: rosterLock,
+        settleAdmin: { [unowned self] groupId in
+          await groupRepository.settleAdmin(groupId: groupId)
+        })
     }
   }
   /// The times the mailbox waits keep, in the preferences.

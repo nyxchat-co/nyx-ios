@@ -26,16 +26,9 @@ extension GroupRepositoryImpl {
             removedAt: removedAt, lineAt: receivedAt ?? removedAt, left: missedLeave)
         }
       }
-      // Nothing receives on the DID we were removed from any more: its one closing advertise, as
-      // after our own leave, then the leave owed to the members who joined through us
-      if let closedGroupDid = applied.closedGroupDid {
-        mediatorAuthAdvertiser.advertiseLater(closedGroupDid)
-      }
-      if applied.leaveOwed { _ = try await deliverLeave(groupId: groupId) }
-      // The group is closed for us: its DID's marks are not renewed any more
-      if let closedGroupDid = applied.closedGroupDid {
-        await endGroupDid(closedGroupDid, memberDids: [])
-      }
+      // The DID we were removed from is given up: its closing advertise, then the leave owed to the
+      // members who joined through us
+      try await finishClosing(groupId: groupId, closed: applied)
       return .success(applied.outcome)
     } catch let cancellation as CancellationError {
       return Self.cancelled(cancellation)
@@ -59,10 +52,11 @@ extension GroupRepositoryImpl {
 
   /// The body of `recordMemberRemoved`'s transaction. The caller holds `rosterLock`.
   ///
-  /// Only the creator may remove a member, and the creator is the group DID our own row records
-  /// for the group: from the invite we accepted, or from a roster of the member we joined through.
-  /// Nothing a removal carries can change who that is. While our row records no creator, the
-  /// removal is kept for later (`keepUntilCreatorKnown`).
+  /// Only the admin may remove a member, and the admin is the group DID our own row records for the
+  /// group: from the invite we accepted, from a roster of the member we joined through, or from the
+  /// leave of the admin before (`resolveAdmin`). Nothing a removal carries can change who that is.
+  /// While our row records none, and from a current member who is not the admin, the removal is
+  /// kept for later (`keepUntilCreatorKnown`).
   private func applyMemberRemoval(
     groupId: String,
     senderGroupDid: String,
@@ -81,29 +75,36 @@ extension GroupRepositoryImpl {
       return RemovalApplied(outcome: .ourOwnDid)
     }
 
-    guard let creatorDid = ourRow.adminDid else {
+    guard let creatorDid = ourRow.adminDid, KotlinText.equals(senderGroupDid, creatorDid) else {
+      // Somebody who is not here will never be the admin; a member may be the next one, whose
+      // predecessor's leave has not reached us
+      if ourRow.adminDid != nil {
+        let sender = try await groupMemberStore.getMember(
+          groupId: groupId, groupDid: senderGroupDid)
+        guard let sender, !sender.isSelf, sender.leftAt == nil else {
+          return RemovalApplied(outcome: .notCreator)
+        }
+      }
       return RemovalApplied(
         outcome: try await keepUntilCreatorKnown(
           groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids,
           senderGroupDid: senderGroupDid, removedGroupDid: removedGroupDid, receivedAt: removedAt))
-    }
-    if !KotlinText.equals(senderGroupDid, creatorDid) {
-      return RemovalApplied(outcome: .notCreator)
     }
     return try await applyCreatorRemoval(
       groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
       removedDid: removedGroupDid, removedAt: removedAt, lineAt: lineAt, left: left)
   }
 
-  /// Keeps a removal that arrived while `ourRow` records no creator, inside `applyMemberRemoval`'s
-  /// transaction (`docs/protocols/groups.md`, "Leaving and removal"). The creator's outbox lets go
-  /// of a removal once its frame reaches the socket, so dropping it here would lose it for good.
+  /// Keeps a removal that cannot be applied yet, inside `applyMemberRemoval`'s transaction
+  /// (`docs/protocols/groups.md`, "Leaving and removal"): `ourRow` records no admin, or another one
+  /// than its sender. The sender's outbox lets go of a removal once its frame reaches the socket,
+  /// so dropping it here would lose it for good.
   ///
-  /// Only what can be told without the creator is checked now, and a frame that fails it is not
-  /// kept: a sender who left the group can never be its creator, a removal naming its own sender
-  /// would name the creator, and a member who is already gone or another of our own group DIDs
-  /// leaves nothing to remove. The rest, the sender above all, is checked once a roster names the
-  /// creator (`settlePendingRemovals`).
+  /// Only what can be told without the admin is checked now, and a frame that fails it is not
+  /// kept: a sender who left the group can never be its admin, a removal naming its own sender
+  /// would name the admin, and a member who is already gone or another of our own group DIDs
+  /// leaves nothing to remove. The rest, the sender above all, is checked once our row names the
+  /// admin (`settlePendingRemovals`).
   ///
   /// Any authenticated DID can send one, so the kept rows are bounded per sender, not per group: a
   /// bound per group would let a flood from anybody who knows the group id push out the creator's
@@ -149,49 +150,69 @@ extension GroupRepositoryImpl {
         groupId: groupId, keep: AppConstants.Group.maxPendingRemovalsFromNonMembers)
     if pushedOut > 0 {
       log.warning(
-        "Too many removals kept from one source for a group whose creator we do not know; "
-          + "dropped the oldest \(pushedOut)")
+        "Too many removals kept from one source; dropped the oldest \(pushedOut)")
     }
     return .pendingCreator
   }
 
-  /// Settles the removals kept while `groupId`'s creator was unknown, inside the transaction of
-  /// the roster that just recorded it (`applyMemberRoster`); the caller holds `rosterLock`.
+  /// Applies the removals kept for `groupId` whose sender our row now names as the admin, inside
+  /// the caller's transaction; the caller holds `rosterLock`. It runs when a roster records the
+  /// admin (`applyMemberRoster`) and when a leave hands the group on (`resolveAdmin`).
   ///
-  /// Every kept row goes. Those from the creator are applied oldest first, with every check a
-  /// removal from the creator gets (`applyCreatorRemoval`); those from anybody else are discarded,
-  /// as they would have been had the creator been known when they arrived. One that removes us
-  /// closes the group, and nothing after it applies.
+  /// The admin's rows are applied oldest first, with every check a removal from the admin gets
+  /// (`applyCreatorRemoval`), and go; with `crossed`, the admins the group went through since the
+  /// last one our row named, each in turn. One of another current member stays, as they may be the
+  /// admin later, and so does one of a member who left and named somebody, as the walk may yet cross
+  /// them; one of anybody else goes, as does one older than
+  /// `AppConstants.Group.pendingRemovalMaxAge`. One that removes us closes the group, and nothing
+  /// after it applies.
   ///
   /// - Returns: what the removal that closed the group left owed, or nil when the group is still
   ///   open.
-  func settlePendingRemovals(groupId: String, at: Int64) async throws -> RemovalApplied? {
+  func settlePendingRemovals(groupId: String, at: Int64, crossed: [String] = []) async throws
+    -> RemovalApplied?
+  {
+    try await groupPendingRemovalStore.deleteReceivedBefore(
+      at - AppConstants.Group.pendingRemovalMaxAge.wholeMilliseconds)
     let kept = try await groupPendingRemovalStore.getForGroup(groupId: groupId)
     if kept.isEmpty { return nil }
-    try await groupPendingRemovalStore.clearGroup(groupId: groupId)
 
     guard let ourRow = try await groupMemberStore.getSelfMember(groupId: groupId),
       let creatorDid = ourRow.adminDid
     else { return nil }
     let ourGroupDids = try await groupMemberStore.getAllOurGroupDids()
 
+    var bySender: [CodeUnitKey: (did: String, rows: [GroupPendingRemovalRecord])] = [:]
+    for row in kept {
+      let did = try await groupMemberStore.currentDidOf(groupId: groupId, did: row.senderDid)
+      bySender[CodeUnitKey(did), default: (did, [])].rows.append(row)
+    }
+
     var applied = 0
-    var closed: RemovalApplied?
-    for row in kept where KotlinText.equals(row.senderDid, creatorDid) {
-      let result = try await applyCreatorRemoval(
-        groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: creatorDid,
-        removedDid: row.removedDid, removedAt: at, lineAt: at)
-      if Self.writtenRemovals.contains(result.outcome) { applied += 1 }
-      if result.closedGroupDid != nil {
-        closed = result
-        break
+    for admin in distinctTexts(crossed + [creatorDid]) {
+      for row in bySender.removeValue(forKey: CodeUnitKey(admin))?.rows ?? [] {
+        try await groupPendingRemovalStore.delete(id: row.id)
+        let result = try await applyCreatorRemoval(
+          groupId: groupId, ourRow: ourRow, ourGroupDids: ourGroupDids, creatorDid: admin,
+          removedDid: row.removedDid, removedAt: at, lineAt: at,
+          heldIt: Self.containsText(crossed, admin))
+        if Self.writtenRemovals.contains(result.outcome) { applied += 1 }
+        if result.closedGroupDid != nil { return result }
       }
     }
-    let discarded = kept.count(where: { !KotlinText.equals($0.senderDid, creatorDid) })
-    log.info(
-      "Settled \(kept.count) kept removal(s) once the creator was known: \(applied) applied, "
-        + "\(discarded) from somebody else discarded")
-    return closed
+    for (did, rows) in bySender.values {
+      let sender = try await groupMemberStore.getMember(groupId: groupId, groupDid: did)
+      let mayBeAdmin =
+        sender.map {
+          !$0.isSelf
+            && ($0.leftAt == nil
+              || $0.leftReason == GroupMemberLeftReason.left.rawValue && $0.adminDid != nil)
+        } ?? false
+      if mayBeAdmin { continue }
+      for row in rows { try await groupPendingRemovalStore.delete(id: row.id) }
+    }
+    if applied > 0 { log.info("Applied \(applied) removal(s) kept from the admin") }
+    return nil
   }
 
   /// Applies a removal from `creatorDid`, the creator `ourRow` records, inside the caller's
@@ -216,12 +237,15 @@ extension GroupRepositoryImpl {
     removedDid: String,
     removedAt: Int64,
     lineAt: Int64,
-    left: Bool = false
+    left: Bool = false,
+    heldIt: Bool = false
   ) async throws -> RemovalApplied {
     let reason: GroupMemberLeftReason = left ? .left : .removed
     let removedGroupDid = try await groupMemberStore.currentDidOf(groupId: groupId, did: removedDid)
     let sender = try await groupMemberStore.getMember(groupId: groupId, groupDid: creatorDid)
-    if let sender, sender.isSelf || sender.leftAt != nil {
+    // `heldIt`: a removal they sent while they were the admin, kept until the group was seen to
+    // have been theirs
+    if let sender, sender.isSelf || (sender.leftAt != nil && !heldIt) {
       return RemovalApplied(outcome: .notCreator)
     }
     if KotlinText.equals(removedGroupDid, creatorDid) {
@@ -627,6 +651,18 @@ extension GroupRepositoryImpl {
         if outcome { deleted += 1 }
       }
       let forgotten = try await endedGroupMembershipStore.deleteSettledOfDeletedGroups()
+      // A session kept for an admin whose own phone was never heard goes after its month
+      for member in try await groupMemberStore.getLeftBefore(
+        clock.currentTimeMillis - AppConstants.Group.keptSessionMaxAge.wholeMilliseconds)
+      {
+        try Task.checkCancellation()
+        try await rosterLock.withLock {
+          try await dropSessionOf(groupId: member.groupId, memberGroupDid: member.groupDid)
+        }
+      }
+      // A removal nobody turned out to be the admin for
+      try await groupPendingRemovalStore.deleteReceivedBefore(
+        clock.currentTimeMillis - AppConstants.Group.pendingRemovalMaxAge.wholeMilliseconds)
       if deleted > 0 || forgotten > 0 {
         log.info(
           "Deleted the keys of \(deleted) ended membership(s); forgot \(forgotten) of deleted "

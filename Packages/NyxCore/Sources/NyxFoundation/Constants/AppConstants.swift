@@ -684,6 +684,14 @@ public enum AppConstants {
     /// sender, one row each.
     public static let maxPendingRemovalsFromNonMembers = 16
 
+    /// How long a removal waits for its sender to turn out to be the group's admin
+    /// (`docs/protocols/groups.md`, "Handing the group over").
+    public static let pendingRemovalMaxAge: Duration = .seconds(30 * 24 * 60 * 60)
+
+    /// How long the session of an admin who left from a linked device is kept for their own phone to
+    /// be heard.
+    public static let keptSessionMaxAge: Duration = .seconds(30 * 24 * 60 * 60)
+
     /// How long a member has to have been silent before what it may have missed is sent again
     /// (`docs/protocols/groups.md`, "A member who was away"): the 30 days the mediator keeps a
     /// frame, less one.

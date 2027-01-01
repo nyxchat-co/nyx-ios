@@ -286,6 +286,14 @@ public struct ConversationStore: Sendable {
       ["conversationId": conversationId, "share": share])
   }
 
+  /// Starts the revisions of a group's name and picture again, for a new admin whose changes count
+  /// from their own.
+  public func resetProfileRevs(conversationId: String) async throws {
+    try await execute(
+      "UPDATE conversations SET name_rev = 0, avatar_rev = 0 WHERE id = :conversationId",
+      ["conversationId": conversationId])
+  }
+
   /// Sets a group's name and the revision it was set at.
   public func setGroupName(conversationId: String, name: String, rev: Int64) async throws {
     try await execute(

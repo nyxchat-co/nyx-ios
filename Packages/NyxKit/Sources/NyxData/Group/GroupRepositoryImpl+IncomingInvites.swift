@@ -586,6 +586,9 @@ extension GroupRepositoryImpl {
         if reopened {
           try await fileOurOldMessagesUnder(groupId: invite.groupId, ourNewGroupDid: ourGroupDid)
         }
+        // Who left the group while we were out of it may have named the admin after the one the
+        // invite names. Nothing is kept for a group we were not in, so this closes none
+        _ = try await resolveAdmin(groupId: invite.groupId, at: joinedAt, lineAt: joinedAt)
         try await updateConversationParticipants(groupId: invite.groupId)
         return true
       }
