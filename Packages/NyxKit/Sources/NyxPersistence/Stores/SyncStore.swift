@@ -229,6 +229,11 @@ public struct SyncStore: Sendable {
     }
   }
 
+  /// The account's name as it is stored on this device, or nil when there is none.
+  public func accountName() async throws -> String? {
+    try await AccountStore(database: database).get()?.displayName
+  }
+
   /// Writes `name`, one just taken from another device, into every queued `settings` item that
   /// names one: a later item keeps the queued name under a newer rev and would bring the old one
   /// back.

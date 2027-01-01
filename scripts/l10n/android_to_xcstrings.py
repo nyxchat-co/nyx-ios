@@ -122,8 +122,6 @@ ANDROID_ONLY_KEYS = {
     "lock_screen_calls_hidden_message",
     # The first PIN after the Android update that renews the biometric key.
     "login_pin_first",
-    # The backup that left damaged messages out; iOS's backup has no such notice.
-    "backup_create_done_incomplete",
     # Headings of the licences screen that only Android's and the desktop's notices have.
     "licences_section_android",
     "licences_section_play_only",

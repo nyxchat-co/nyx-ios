@@ -125,6 +125,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
+  /// One state at a time is read, numbered and queued, so what waits under the higher revision is
+  /// never the older state.
+  let numbering = AsyncLock()
   /// The gate of the words about calls (`sendingCallWords`).
   private let callWordGate = OSAllocatedUnfairLock<CallWordGate?>(initialState: nil)
 
@@ -181,17 +184,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func conversationChanged(_ conversationId: String) async {
-    guard !Self.applyingRemote, !(await ownDevices()).isEmpty,
-      let record = try? await conversations.getConversationById(conversationId)
-    else { return }
-    let nickname = try? await contacts.getContactById(conversationId)?.nickname
-    let conv = syncId(of: record)
-    let key = "conv:\(conv)"
-    guard let rev = try? await store.nextRev(key, now: clock.currentTimeMillis) else { return }
-    let state = SyncConversationState(
-      conv: conv, rev: rev, muteUntil: record.mutedUntil ?? 0, pinned: record.isPinned,
-      archived: record.isArchived, blocked: record.blocked, nickname: nickname)
-    await queue(.conv(state), replacing: true)
+    guard !Self.applyingRemote, !(await ownDevices()).isEmpty else { return }
+    try? await numbering.withLock {
+      guard let record = try? await conversations.getConversationById(conversationId) else {
+        return
+      }
+      let nickname = try? await contacts.getContactById(conversationId)?.nickname
+      let conv = syncId(of: record)
+      let key = "conv:\(conv)"
+      guard let rev = try? await store.nextRev(key, now: clock.currentTimeMillis) else { return }
+      let state = SyncConversationState(
+        conv: conv, rev: rev, muteUntil: record.mutedUntil ?? 0, pinned: record.isPinned,
+        archived: record.isArchived, blocked: record.blocked, nickname: nickname)
+      await queue(.conv(state), replacing: true)
+    }
   }
 
   public func localDelete(conversationId: String, wireIds: [String]) async {
@@ -490,20 +496,46 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   public func settingsChanged(name: String?, level: String?) async {
     if Self.applyingRemote || (name == nil && level == nil) { return }
-    guard !(await ownDevices()).isEmpty,
-      let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis)
-    else { return }
-    await queueSettings(SyncSettingsState(rev: rev, name: name, level: level))
+    guard !(await ownDevices()).isEmpty else { return }
+    try? await numbering.withLock {
+      guard let rev = try? await store.nextRev("settings", now: clock.currentTimeMillis) else {
+        return
+      }
+      // A rename saved before another may be told after it: the name in force is what leaves. A
+      // level is told by one change at a time, so the caller's is the one in force
+      let inForce: String? =
+        if let name { (try? await store.accountName()) ?? name } else { nil }
+      await queueSettings(SyncSettingsState(rev: rev, name: inForce, level: level))
+    }
+  }
+
+  /// Another device named the account `name`: `keep` stores it, and a `settings` item still queued
+  /// with another name takes it, which would otherwise take it back under the rev of an answer. In
+  /// one write, between two saves of ours being queued: one that read the old name is queued by
+  /// then, and a later one reads the new name.
+  public func takeName(
+    _ name: String, in transaction: any DatabaseTransactionRunner,
+    keep: @Sendable () async throws -> Void
+  ) async throws {
+    try await numbering.withLock {
+      try await transaction {
+        try await keep()
+        try await store.renameQueuedSettings(to: name)
+      }
+    }
   }
 
   /// The main device's level, said by itself and not for a change the person made: in answer to a
   /// linked device's, to one just linked and as a session starts. A linked device says nothing.
   public func tellLevel(_ level: String) async {
     let own = await ownDevices()
-    guard !own.isEmpty, !own.contains(where: \.main),
-      let rev = try? await store.followingRev("settings", now: clock.currentTimeMillis)
-    else { return }
-    await queueSettings(SyncSettingsState(rev: rev, name: nil, level: level))
+    guard !own.isEmpty, !own.contains(where: \.main) else { return }
+    try? await numbering.withLock {
+      guard let rev = try? await store.followingRev("settings", now: clock.currentTimeMillis) else {
+        return
+      }
+      await queueSettings(SyncSettingsState(rev: rev, name: nil, level: level))
+    }
   }
 
   private func queueSettings(_ state: SyncSettingsState) async {

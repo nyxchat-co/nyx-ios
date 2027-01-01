@@ -53,6 +53,8 @@ struct SyncApplierTests {
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in true }, clock: clock)
     let log = effects
+    let queue = outbox
+    let account = AccountStore(database: db.database)
     applier = SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,
@@ -61,6 +63,13 @@ struct SyncApplierTests {
         readvertise: { log.add("readvertise \($0)") },
         inbound: { log.add("inbound \($0)") },
         applySettings: { name, level in
+          // The name goes as the container takes it: in one step with the queueing of our own
+          if let name {
+            try await queue.takeName(name, in: transaction) {
+              try await account.setDisplayName(name)
+            }
+          }
+          if level != nil { await log.takingOver() }
           try log.settings("settings \(name ?? "-") \(level?.rawValue ?? "-")")
         },
         tellLevel: {
@@ -354,6 +363,51 @@ struct SyncApplierTests {
     #expect(row.isArchived && !row.isPinned && row.blocked && row.mutedUntil == nil)
   }
 
+  /// Makes every write of `column` of a chat fail, until the trigger is dropped.
+  private func refuseWrites(of column: String) async throws {
+    try await db.database.write { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER no_room BEFORE UPDATE OF \(column) ON conversations \
+          BEGIN SELECT RAISE(ABORT, 'no room'); END
+          """)
+    }
+  }
+
+  @Test(
+    "a conv state that failed part way is applied when it comes again, and advertised once",
+    arguments: ["blocked", "is_archived"])
+  func convAgain(column: String) async throws {
+    let item = SyncItem.conv(
+      SyncConversationState(conv: Self.chat, rev: 5, muteUntil: .max, pinned: true, blocked: true))
+    try await refuseWrites(of: column)
+    await #expect(throws: (any Error).self) { try await apply([item]) }
+    try await db.database.write { db in try db.execute(sql: "DROP TRIGGER no_room") }
+
+    try await apply([item])
+    try await apply([item])
+
+    let row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.mutedUntil == .max && row.isPinned && row.blocked)
+    #expect(effects.events == ["readvertise \(Self.chat)"])
+    #expect(try await store.rev("conv:\(Self.chat)") == 5)
+  }
+
+  @Test("the revision of the note's state is kept under the id every device names it with")
+  func noteRevision() async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "note-1", type: .noteToSelf,
+        participants: [participant(Conversation.noteToSelfUserId, "", isCurrentUser: true)]))
+
+    try await apply([
+      .conv(SyncConversationState(conv: Conversation.noteToSelfSyncId, rev: 5, pinned: true))
+    ])
+
+    #expect(try await db.conversations.getConversationById("note-1")?.isPinned == true)
+    #expect(try await store.rev("conv:\(Conversation.noteToSelfSyncId)") == 5)
+  }
+
   @Test("settings take the name and a raised level, never a lower one")
   func settings() async throws {
     try await apply([.settings(SyncSettingsState(rev: 3, name: "Ana", level: "maximum"))])
@@ -487,6 +541,36 @@ struct SyncApplierTests {
     await outbox.settingsChanged(name: "Old", level: nil)
 
     try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New"))])
+
+    #expect(try await queuedSettings().map { $0.optString("name") } == ["New"])
+  }
+
+  @Test("a rename made while the level is taken over stays, here and in the queue")
+  func renameDuringTakeover() async throws {
+    let account = AccountStore(database: db.database)
+    let outbox = outbox
+    effects.onTakeover {
+      // The person's own save: no part of the apply under way
+      await Task.detached {
+        try? await account.setDisplayName("Mine")
+        await outbox.settingsChanged(name: "Mine", level: nil)
+      }.value
+    }
+
+    try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New", level: "maximum"))])
+
+    #expect(try await account.get()?.displayName == "Mine")
+    #expect(try await queuedSettings().map { $0.optString("name") } == ["Mine"])
+  }
+
+  @Test("a name that waits is rewritten even when the level cannot be taken over")
+  func nameWithAFailedLevel() async throws {
+    await outbox.settingsChanged(name: "Old", level: nil)
+    effects.failSettings(true)
+
+    await #expect(throws: (any Error).self) {
+      try await apply([.settings(SyncSettingsState(rev: 20_000, name: "New", level: "maximum"))])
+    }
 
     #expect(try await queuedSettings().map { $0.optString("name") } == ["New"])
   }
@@ -730,6 +814,14 @@ final class EffectLog: Sendable {
   func onTell(_ action: @escaping @Sendable () async -> Void) { telling.withLock { $0 = action } }
 
   func told() async { await telling.withLock { $0 }?() }
+
+  private let takeover = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+
+  func onTakeover(_ action: @escaping @Sendable () async -> Void) {
+    takeover.withLock { $0 = action }
+  }
+
+  func takingOver() async { await takeover.withLock { $0 }?() }
 
   func settings(_ line: String) throws {
     if settingsFail.withLock({ $0 }) { throw CancellationError() }

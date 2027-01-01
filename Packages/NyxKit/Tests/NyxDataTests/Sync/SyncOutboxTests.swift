@@ -1,6 +1,5 @@
 import Foundation
 import NyxDomain
-import NyxFoundation
 import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
@@ -8,6 +7,7 @@ import Testing
 import os
 
 @testable import NyxData
+@testable import NyxFoundation
 
 /// `SyncOutbox`: what the person does here is queued for each other device of the account, and goes
 /// on the link pair.
@@ -74,6 +74,87 @@ struct SyncOutboxTests {
     #expect(queued.count == 1)
     let body = try #require(queued.first?.body)
     #expect(body.contains("first") && body.contains("second"))
+  }
+
+  @Test("a change made while an earlier one is being queued is the one that waits, under its rev")
+  func quickChanges() async throws {
+    try await seedChat()
+    try await link("d2")
+    let routes = HeldRoutes()
+    let outbox = SyncOutbox(
+      store: store, devices: storage.deviceStore, conversations: storage.conversations,
+      contacts: ContactStore(database: storage.database), wire: wire, draw: { $0.lowerBound },
+      routes: routes, clock: ManualClock(wallMillis: 1_000), sleeper: TestClock())
+
+    let first = Task { await outbox.conversationChanged(Self.conversation) }
+    #expect(await waitUntil { routes.isHeld })
+    try await storage.conversations.setPinned(ids: [Self.conversation], pinned: true)
+    let secondEnded = OSAllocatedUnfairLock(initialState: false)
+    let second = Task {
+      await outbox.conversationChanged(Self.conversation)
+      secondEnded.withLock { $0 = true }
+    }
+    // The second has either waited for its turn or overtaken the first
+    #expect(
+      await waitUntil { secondEnded.withLock { $0 } || outbox.numbering.waiterCount == 1 })
+    routes.release()
+    await first.value
+    await second.value
+
+    let row = try #require(try await store.pending(deviceId: "d2").first)
+    guard case .conv(let state)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {
+      Issue.record("No conv item is queued")
+      return
+    }
+    #expect(state.pinned)
+    #expect(try await store.rev("conv:\(Self.conversation)") == state.rev)
+  }
+
+  @Test("a rename told after a later one queues the name in force")
+  func lateRename() async throws {
+    try await link("d2")
+    try await AccountStore(database: storage.database).setDisplayName("Later")
+
+    await outbox.settingsChanged(name: "Earlier", level: nil)
+
+    #expect(try await queuedName() == "Later")
+  }
+
+  @Test("a name from another device waits for a save being queued, and rewrites it")
+  func remoteName() async throws {
+    try await link("d2")
+    let account = AccountStore(database: storage.database)
+    try await account.setDisplayName("Ours")
+    let routes = HeldRoutes()
+    let outbox = SyncOutbox(
+      store: store, devices: storage.deviceStore, conversations: storage.conversations,
+      contacts: ContactStore(database: storage.database), wire: wire, draw: { $0.lowerBound },
+      routes: routes, clock: ManualClock(wallMillis: 1_000), sleeper: TestClock())
+
+    let ours = Task { await outbox.settingsChanged(name: "Ours", level: nil) }
+    #expect(await waitUntil { routes.isHeld })
+    let taken = OSAllocatedUnfairLock(initialState: false)
+    let transaction = GRDBTransactionRunner(database: storage.database)
+    let theirs = Task {
+      try await outbox.takeName("Theirs", in: transaction) {
+        try await account.setDisplayName("Theirs")
+      }
+      taken.withLock { $0 = true }
+    }
+    #expect(await waitUntil { taken.withLock { $0 } || outbox.numbering.waiterCount == 1 })
+    routes.release()
+    await ours.value
+    try await theirs.value
+
+    #expect(try await queuedName() == "Theirs")
+  }
+
+  private func queuedName() async throws -> String? {
+    let row = try #require(try await store.pending(deviceId: "d2").first)
+    guard case .settings(let state)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {
+      return nil
+    }
+    return state.name
   }
 
   @Test("a single device queues nothing and sends nothing")
@@ -321,4 +402,40 @@ struct SyncOutboxTests {
 
     #expect(try await store.pending(deviceId: "d2").count == 1)
   }
+}
+
+/// The link pair's routes, which keep the first that asks for the level waiting until released.
+private final class HeldRoutes: SyncRoutes {
+  private let state = OSAllocatedUnfairLock(
+    initialState: (asked: 0, held: CheckedContinuation<Void, Never>?.none))
+  private let linkPair = LinkPairSyncRoutes()
+
+  var isHeld: Bool { state.withLock { $0.held != nil } }
+
+  func release() { state.withLock { $0.held }?.resume() }
+
+  func perConversation() async -> Bool {
+    let isFirst = state.withLock {
+      $0.asked += 1
+      return $0.asked == 1
+    }
+    if isFirst {
+      await withCheckedContinuation { held in state.withLock { $0.held = held } }
+    }
+    return false
+  }
+
+  func pair(of device: OwnDeviceRecord, conversationId: String) async throws -> (
+    our: String, peer: String
+  )? { nil }
+
+  func conversation(from: String, to: String) async throws -> String? { nil }
+
+  func conversation(ofPeer peerDid: String) async -> String? { nil }
+
+  func isMailbox(_ ourDid: String) async -> Bool { false }
+
+  func isIsolated(_ ourDid: String) async -> Bool { await linkPair.isIsolated(ourDid) }
+
+  func isolatedDid(ofConversation conversationId: String) async throws -> String? { nil }
 }

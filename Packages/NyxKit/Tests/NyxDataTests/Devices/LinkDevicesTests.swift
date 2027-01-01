@@ -277,6 +277,26 @@ struct LinkDevicesTests {
     #expect(transport.retired.contains("did:peer:new"))
   }
 
+  @Test("an unlink that could not be queued is not said to have reached the device, and stays owed")
+  func unqueuedUnlinkIsOwed() async throws {
+    _ = await linker().link(code())
+    try await storage.database.write { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER no_room BEFORE INSERT ON sync_outbox \
+          BEGIN SELECT RAISE(ABORT, 'no room'); END
+          """)
+    }
+
+    let outcome = await unlinkUseCase(storage: storage, outbox: outbox, transport: transport)(
+      Self.nonce)
+
+    #expect(outcome == .removedUnreached)
+    #expect(try await store.ownDevice(id: Self.nonce) == nil)
+    #expect(try await store.owedUnlinks().map(\.id) == [Self.nonce])
+    #expect(!transport.retired.contains("did:peer:new"))
+  }
+
   @Test("an owed unlink is retried when its pair's link mailbox authenticates, not another's")
   func unlinkRetriedOnItsMailbox() async throws {
     try await store.oweUnlink(
