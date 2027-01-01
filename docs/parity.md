@@ -6887,6 +6887,27 @@ or `history` answer (`RootRequests`).
 iOS differences: a raise is kept in `SyncOutbox.settingsChanged`, before the item is queued, where
 Android keeps it after; a level or a role that cannot be read lowers nothing.
 
+## Devices in step
+
+The sync items and their rules are nyx-android's (`docs/protocols/groups.md`).
+
+- The main device passes what it took from a linked device on to the other linked ones
+  (`SyncOutbox.passOn`): `sent`, `read`, `conv`, `local-delete`, `picture` and the name of
+  `settings`. Such a row carries `relayed` in its body, which is never sent. It goes with its
+  chat, with the timer of its message and after 30 days, at most 2,000 wait for a device, and no
+  pass behind a frame on a pair still bound as a mailbox sends it back.
+- A name is ordered by `name_rev` and renames the account and our rows in every group
+  (`ControlOutboxRepositoryImpl.takeDisplayName`).
+- `picture` is our own picture, or the one chosen for a contact. It is decoded and encoded again
+  (`AvatarMaker`) before it is stored or passed on. One saved or removed here meanwhile, told
+  apart by its bytes, stays and is told again above the item's `rev`. The `rev` is kept only once
+  the item is queued for the other devices, as for `conv` and `settings`; nyx-android takes a
+  picture's as it writes it.
+- `conv` carries `share_avatar` (off only, taken whatever the `rev`) and `unread`, each with the
+  act alone. A queued `conv` row replaces the older one of its chat, unless that one tells of such
+  an act; nyx-android appends each.
+- Nothing of a whistle is queued for a device.
+
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:

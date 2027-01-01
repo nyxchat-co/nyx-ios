@@ -138,6 +138,7 @@ struct SyncOutboxTests {
     let theirs = Task {
       try await outbox.takeName("Theirs", in: transaction) {
         try await account.setDisplayName("Theirs")
+        return true
       }
       taken.withLock { $0 = true }
     }

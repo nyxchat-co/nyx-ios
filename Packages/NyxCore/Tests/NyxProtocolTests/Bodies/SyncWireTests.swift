@@ -10,8 +10,11 @@ struct SyncWireTests {
   private static let pinnedSha256 =
     "bc9abc048224db7a0ebf0b5f1a50025bb2ff9fbf51647f58f6c772723994d266"
 
-  private func fixtureItems() throws -> [JSONObject] {
-    let text = String(decoding: try Fixtures.data("sync_v1.json"), as: UTF8.self)
+  private static let stateSha256 =
+    "fec8e0c27b85f0c71a3142c0725da4ec596ac1deb7f1f91679a162bf95bb8007"
+
+  private func fixtureItems(_ name: String = "sync_v1.json") throws -> [JSONObject] {
+    let text = String(decoding: try Fixtures.data(name), as: UTF8.self)
     let root = try JSONObject(parsing: text)
     let items = try #require(
       root.optJSONObject("sync")?.optJSONObject("body")?.optJSONArray("items"))
@@ -31,10 +34,25 @@ struct SyncWireTests {
     #expect(provenance.contains(Self.pinnedSha256))
   }
 
+  @Test("what 1.0.3 added is read as Android writes it, and written back the same")
+  func stateItems() throws {
+    let digest = SHA256.hash(data: try Fixtures.data("sync_state_v1.json"))
+    #expect(digest.map { String(format: "%02x", $0) }.joined() == Self.stateSha256)
+    let provenance = String(decoding: try Fixtures.data("PROVENANCE.md"), as: UTF8.self)
+    #expect(provenance.contains(Self.stateSha256))
+    let objects = try fixtureItems("sync_state_v1.json")
+    #expect(objects.count == 6)
+    for object in objects {
+      let item = try #require(SyncItem.decode(object), "\(object.optString("t"))")
+      #expect(try Self.tree(item.encoded()) == Self.tree(object), "\(item.kind)")
+    }
+  }
+
   @Test("every item of the fixture decodes to its kind, and encodes back to the same object")
   func roundTrip() throws {
     let objects = try fixtureItems()
-    #expect(objects.count == SyncKind.allCases.count)
+    // `picture` is the app's own kind, which navia's fixture does not hold
+    #expect(objects.count == SyncKind.allCases.count - 1)
     for object in objects {
       let item = try #require(SyncItem.decode(object), "\(object.optString("t"))")
       #expect(item.kind.rawValue == object.optString("t"))
@@ -60,13 +78,56 @@ struct SyncWireTests {
     "who may send each kind",
     arguments: [
       (SyncKind.sent, SyncSender.any), (.recv, .main), (.read, .any), (.conv, .any),
-      (.localDelete, .any), (.settings, .any), (.contact, .any), (.deviceKeys, .linked),
+      (.localDelete, .any), (.settings, .any), (.picture, .any), (.contact, .any),
+      (.deviceKeys, .linked),
       (.lists, .main), (.snapshot, .main), (.ask, .linked), (.answer, .main), (.tokens, .main),
       (.ring, .main), (.unlink, .main), (.accountDelete, .main),
       (.left, .linked),
     ])
   func senders(kind: SyncKind, sender: SyncSender) {
     #expect(kind.sender == sender)
+  }
+
+  @Test(
+    "a name says when it was chosen, as a number that is not negative, and only with a name",
+    arguments: [
+      (#""name":"Ana","name_rev":5"#, Int64?(5)), (#""name":"Ana","name_rev":0"#, 0),
+      (#""name":"Ana","name_rev":-1"#, nil), (#""name":"Ana","name_rev":"5""#, nil),
+      (#""name":"Ana""#, nil),
+    ])
+  func nameRevision(members: String, rev: Int64?) throws {
+    let object = try JSONObject(parsing: #"{"t":"settings","rev":1,\#(members)}"#)
+    guard case .settings(let state)? = SyncItem.decode(object) else {
+      Issue.record("no settings item")
+      return
+    }
+    #expect(state.nameRev == rev)
+    #expect(
+      SyncItem.settings(SyncSettingsState(rev: 1, level: "medium", nameRev: 5)).encoded()
+        .serialized() == #"{"t":"settings","rev":1,"level":"medium"}"#)
+  }
+
+  @Test(
+    "a picture that is too large or no JPEG, and one of a chat that is not named, refuse their item",
+    arguments: [
+      (#""jpeg":"/9j/2Q==""#, true), ("", true), (#""jpeg":null"#, true),
+      (#""jpeg":"not base64""#, false), (#""jpeg":"AAAA""#, false), (#""jpeg":5"#, false),
+      (#""conv":"","jpeg":"/9j/2Q==""#, false), (#""conv":null"#, false),
+    ])
+  func picture(members: String, read: Bool) throws {
+    let comma = members.isEmpty ? "" : ","
+    let object = try JSONObject(parsing: #"{"t":"picture","rev":1\#(comma)\#(members)}"#)
+    #expect((SyncItem.decode(object) != nil) == read)
+  }
+
+  @Test("the largest picture that may travel is read, and one byte more is not")
+  func largestPicture() throws {
+    func item(_ bytes: Int) -> SyncItem {
+      let jpeg = Data([0xFF, 0xD8, 0xFF] + [UInt8](repeating: 1, count: bytes - 3))
+      return .picture(conv: "c", rev: 1, jpeg: jpeg)
+    }
+    #expect(SyncItem.decode(item(32_768).encoded()) == item(32_768))
+    #expect(SyncItem.decode(item(32_769).encoded()) == nil)
   }
 
   @Test("an unknown kind and an item that lacks a member are skipped, the others are read")

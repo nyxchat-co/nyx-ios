@@ -256,9 +256,13 @@ extension MessageRepositoryImpl {
   }
 
   public func setConversationsMarkedUnread(conversationIds: [String], unread: Bool) async throws {
-    try await setFlag(conversationIds) {
-      try await conversationStore.setMarkedUnread(ids: $0, marked: unread)
-    }
+    // Written and told in one task, which the screen's end does not cancel
+    try await Task { [self] in
+      try await setFlag(conversationIds) {
+        try await conversationStore.setMarkedUnread(ids: $0, marked: unread)
+      }
+      await recordConversations(conversationIds, unread: unread)
+    }.value
   }
 
   public func setConversationsHidden(conversationIds: [String], hidden: Bool) async throws {

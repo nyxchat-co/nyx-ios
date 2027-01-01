@@ -1,5 +1,7 @@
 import Foundation
 import GRDB
+import NyxDomain
+import NyxProtocol
 
 /// The sync tables (`sync_outbox`, `sync_revs`): the queue of items owed to each other device of the
 /// account, and the newest revision seen of the state that carries one.
@@ -19,10 +21,15 @@ public struct SyncStore: Sendable {
   /// `SyncOutboxPurge`.
   public func enqueue(
     deviceId: String, kind: String, conversationId: String?, body: String, now: Int64,
-    replacing: Bool, capped: Bool = false
+    replacing: Bool, capped: Bool = false, author: String? = nil
   ) async throws {
     try await database.write { db in
-      if kind == "recv", try SyncOutboxPurge.isOfGoneMessage(body, now: now, db) { return }
+      // `author` is who wrote the message of an item that names nobody: a `sent` one passed on
+      if kind == "recv" || author != nil,
+        try SyncOutboxPurge.isOfGoneMessage(body, from: author, now: now, db)
+      {
+        return
+      }
       // A chat that ended after its rows were read: `removeContactItems` has run
       if kind == "contact", try Self.isOfGoneChat(body, db) { return }
       if replacing {
@@ -44,7 +51,8 @@ public struct SyncStore: Sendable {
 
   /// Queues an item that replaces the one of its `kind` and chat still queued for `deviceId`, with
   /// `body` made from that one in the same transaction, so that none is dropped unread by it. Nil
-  /// leaves the queue as it is.
+  /// leaves the queue as it is. A `conv` row that tells of an act (`unread`, `share_avatar`) is not
+  /// replaced: a later state does not repeat it, and it keeps its place in the queue.
   public func replace(
     deviceId: String, kind: String, conversationId: String?, now: Int64,
     body: @escaping @Sendable (_ queued: String?) -> String?
@@ -53,20 +61,16 @@ public struct SyncStore: Sendable {
       let chat: StatementArguments = [
         "device": deviceId, "kind": kind, "conversation": conversationId,
       ]
+      let replaced = """
+        device_id = :device AND kind = :kind AND conversation_id IS :conversation \
+        AND json_extract(body, '$.unread') IS NULL \
+        AND json_extract(body, '$.share_avatar') IS NULL
+        """
       let queued = try String.fetchOne(
-        db,
-        sql: """
-          SELECT body FROM sync_outbox WHERE device_id = :device AND kind = :kind \
-          AND conversation_id IS :conversation ORDER BY id LIMIT 1
-          """,
+        db, sql: "SELECT body FROM sync_outbox WHERE \(replaced) ORDER BY id LIMIT 1",
         arguments: chat)
       guard let body = body(queued) else { return }
-      try db.execute(
-        sql: """
-          DELETE FROM sync_outbox WHERE device_id = :device AND kind = :kind \
-          AND conversation_id IS :conversation
-          """,
-        arguments: chat)
+      try db.execute(sql: "DELETE FROM sync_outbox WHERE \(replaced)", arguments: chat)
       var row = SyncOutboxRecord(
         deviceId: deviceId, kind: kind, conversationId: conversationId, body: body, queuedAt: now)
       try row.insert(db)
@@ -219,6 +223,20 @@ public struct SyncStore: Sendable {
   public func dropStaleCopies(now: Int64) async throws {
     try await database.write { db in
       try SyncOutboxPurge.copies(queuedBefore: now - SyncOutboxPurge.maxAgeMs, db)
+      try SyncOutboxPurge.runOutRelayed(now: now, db)
+    }
+  }
+
+  /// Leaves the newest `keep` of the rows passed on from linked devices that wait for `deviceId`.
+  public func trimRelayed(deviceId: String, keep: Int) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE id IN (SELECT id FROM sync_outbox \
+          WHERE device_id = :device AND json_extract(body, '$.relayed') IS NOT NULL \
+          ORDER BY id DESC LIMIT -1 OFFSET :keep)
+          """,
+        arguments: ["device": deviceId, "keep": keep])
     }
   }
 
@@ -234,17 +252,50 @@ public struct SyncStore: Sendable {
     try await AccountStore(database: database).get()?.displayName
   }
 
-  /// Writes `name`, one just taken from another device, into every queued `settings` item that
-  /// names one: a later item keeps the queued name under a newer rev and would bring the old one
-  /// back.
+  /// Our picture (`conversationId` nil) or the one chosen for the contact of that direct chat, as
+  /// it is now, with its own revision; nil for a chat that takes none.
+  public func picture(of conversationId: String?) async throws -> (rev: Int64, jpeg: Data?)? {
+    guard let conversationId else {
+      let account = AccountStore(database: database)
+      return (try await account.get()?.avatarRev ?? 0, try await account.avatarJpeg())
+    }
+    let conversations = ConversationStore(database: database)
+    let chat = try await conversations.getConversationById(conversationId)
+    guard chat?.type == ConversationType.direct.rawValue else { return nil }
+    return (0, try await conversations.contactPictureJpeg(conversationId: conversationId))
+  }
+
+  /// The profile revision of `accountName`, nil while it has none.
+  public func accountNameRev() async throws -> Int64? {
+    let rev = try await AccountStore(database: database).get()?.nameRev ?? 0
+    return rev > 0 ? rev : nil
+  }
+
+  /// Writes `name`, one just taken from another device, and its revision into every queued
+  /// `settings` item that names one: a later item keeps the queued name under a newer rev and would
+  /// bring the old one back.
   public func renameQueuedSettings(to name: String) async throws {
+    let rev = try await accountNameRev()
     try await database.write { db in
       try db.execute(
         sql: """
-          UPDATE sync_outbox SET body = json_set(body, '$.name', :name) \
+          UPDATE sync_outbox SET body = CASE WHEN :rev IS NULL THEN json_set(body, '$.name', :name) \
+          ELSE json_set(body, '$.name', :name, '$.name_rev', :rev) END \
           WHERE kind = 'settings' AND json_extract(body, '$.name') IS NOT NULL
           """,
-        arguments: ["name": name])
+        arguments: ["name": name, "rev": rev])
+    }
+  }
+
+  /// Drops the words of a ring that wait for any device.
+  public func removeCallWords() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE kind = 'sent' AND \
+          CASE WHEN json_valid(body) THEN json_extract(body, '$.inner.type') END = ?
+          """,
+        arguments: [DIDCommType.gcallHandled.rawValue])
     }
   }
 
@@ -288,10 +339,10 @@ public struct SyncStore: Sendable {
     }
   }
 
-  /// How far past this device's clock a revision may be, 366 days. A revision is its writer's
+  /// How far past this device's clock a revision may be (`Revisions`). A revision is its writer's
   /// clock, or one above the one it held, so a device with a badly set clock still syncs, and a
   /// value beyond this is no clock's.
-  public static let maxRevAhead: Int64 = 366 * 24 * 60 * 60 * 1_000
+  public static let maxRevAhead: Int64 = Revisions.maxAhead
 
   /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was. One
   /// more than `maxRevAhead` past `now` is not taken, and a stored one that far is written over.

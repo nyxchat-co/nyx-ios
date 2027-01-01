@@ -162,9 +162,33 @@ struct ControlOutboxProfileTests {
     #expect(try await repository.setDisplayName("New"))
     #expect(try await db.account.get()?.nameRev == Self.now + 10_001)
 
+    // One stored past the ceiling is no clock's: the next change replaces it
     try await db.account.setNameRev(Self.ceiling)
-    #expect(try await repository.setDisplayName("Newer") == false)
-    #expect(try await db.account.get()?.displayName == "New")
+    #expect(try await repository.setDisplayName("Newer"))
+    #expect(try await db.account.get()?.nameRev == Self.now)
+  }
+
+  @Test("a name another device set renames us in our groups too, and owes no peer a frame")
+  func takenName() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    try await group("g1", others: ["did:peer:2.EzB"], creator: false)
+    try await db.account.setNameRev(Self.now)
+
+    #expect(try await !repository.takeDisplayName("Stale", rev: Self.now - 1))
+    #expect(try await repository.takeDisplayName("Taken", rev: Self.now + 1))
+
+    #expect(try await db.account.get()?.displayName == "Taken")
+    #expect(try await db.account.get()?.nameRev == Self.now + 1)
+    let member = try await db.groupMembers.getMember(groupId: "g1", groupDid: Self.groupMe)
+    #expect(member?.displayName == "Taken")
+    let group = try #require(try await db.conversations.getConversationById("g1"))
+    #expect(
+      ConversationMapper.toDomainModel(group).participants.first(where: \.isCurrentUser)?
+        .displayName == "Taken")
+    // A 1.0 device names no rev: the held one stays
+    #expect(try await repository.takeDisplayName("Older app", rev: nil))
+    #expect(try await db.account.get()?.nameRev == Self.now + 1)
+    #expect(try await owed.isEmpty)
   }
 
   @Test("a name owed to a chat that was blocked since is dropped, not sent")
@@ -272,6 +296,48 @@ struct ControlOutboxProfileTests {
     _ = try await repository.renameGroup(groupId: "g1", name: "Family")
     _ = try await flushReleased()
     #expect(sync.calls.count == 3)
+  }
+
+  @Test("our other devices are told of our picture when it changes, and not when it does not")
+  func tellsOurOtherDevicesOfOurPicture() async throws {
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+
+    _ = try await repository.setAvatar(Data([1]))
+    _ = try await repository.setAvatar(Data([1]))
+    _ = try await repository.setAvatar(nil)
+    _ = try await repository.setAvatar(nil)
+
+    #expect(sync.calls == ["picture own", "picture own"])
+  }
+
+  @Test("our other devices are told of our picture switched off for a contact, and not of it on")
+  func tellsOurOtherDevicesOfSharingOff() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+
+    _ = try await repository.setShareAvatar(conversationId: "d1", share: false)
+    _ = try await repository.setShareAvatar(conversationId: "d1", share: true)
+
+    #expect(sync.calls == ["conv d1 sharing-off"])
+  }
+
+  @Test("our name and picture are told to our devices when the screen that set them is gone")
+  func tellsThoughCancelled() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+    let repository = self.repository
+
+    try await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      _ = try await repository.setDisplayName("New")
+      _ = try await repository.setAvatar(Data([1]))
+      _ = try await repository.setShareAvatar(conversationId: "d1", share: false)
+    }.value
+
+    #expect(sync.calls == ["settings New -", "picture own", "conv d1 sharing-off"])
   }
 
   @Test("nobody else renames: not a member, not an active group, not to a blank or the same name")

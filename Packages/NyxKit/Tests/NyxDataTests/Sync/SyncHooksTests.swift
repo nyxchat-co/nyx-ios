@@ -25,7 +25,11 @@ final class RecordingSync: SyncRecording {
     set { refuses.withLock { $0 = newValue } }
   }
 
-  private func add(_ line: String) { lines.withLock { $0.append(line) } }
+  // Marked where the caller's task is cancelled: a recorder that reads the database would fail
+  private func add(_ line: String) {
+    let told = Task.isCancelled ? "\(line) (cancelled)" : line
+    lines.withLock { $0.append(told) }
+  }
 
   private let times = OSAllocatedUnfairLock(initialState: [Int64?]())
 
@@ -43,6 +47,13 @@ final class RecordingSync: SyncRecording {
   }
 
   func conversationChanged(_ conversationId: String) async { add("conv \(conversationId)") }
+
+  func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?) async {
+    let act = sharingStopped ? "sharing-off" : "unread=\(unread ?? false)"
+    add("conv \(conversationId) \(act)")
+  }
+
+  func pictureChanged(conversationId: String?) async { add("picture \(conversationId ?? "own")") }
 
   func localDelete(conversationId: String, wireIds: [String]) async {
     add("local-delete \(conversationId) \(wireIds.count)")
@@ -176,6 +187,29 @@ struct SyncHooksTests {
     #expect(sync.calls == ["conv \(Self.chat)", "conv \(Self.chat)"])
   }
 
+  @Test("a mark as unread, and its removal, are told with the state of the chat")
+  func markedUnread() async throws {
+    try await harness.repository.setConversationsMarkedUnread(
+      conversationIds: [Self.chat], unread: true)
+    try await harness.repository.setConversationsMarkedUnread(
+      conversationIds: [Self.chat], unread: false)
+
+    #expect(sync.calls == ["conv \(Self.chat) unread=true", "conv \(Self.chat) unread=false"])
+  }
+
+  @Test("a mark as unread is told when the screen that made it is gone")
+  func markedUnreadThoughCancelled() async throws {
+    let repository = harness.repository
+
+    try await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      try await repository.setConversationsMarkedUnread(
+        conversationIds: [Self.chat], unread: true)
+    }.value
+
+    #expect(sync.calls == ["conv \(Self.chat) unread=true"])
+  }
+
   @Test("a block sends what the chat owes without waiting for a frame of it")
   func blockIsSent() async throws {
     try await harness.repository.setConversationBlocked(conversationId: Self.chat, blocked: true)
@@ -212,6 +246,24 @@ struct SyncHooksTests {
       sync.calls.filter { $0.hasPrefix("ended") } == [
         "ended deleted moved=false", "ended sibling moved=false", "ended unsent moved=false",
         "ended folded moved=false", "ended moved moved=true",
+      ])
+  }
+
+  @Test("a chat folded into another tells the state of the one that stays, and a moved picture")
+  func foldReports() async throws {
+    try await other("plain", status: .active)
+    try await other("pictured", status: .active)
+    let contacts = ContactRepositoryImpl(
+      contactStore: harness.db.contacts, conversationStore: harness.db.conversations)
+    contacts.setSyncRecorder(sync)
+    try await contacts.setPicture(conversationId: "pictured", jpeg: Data([1]))
+
+    _ = try await harness.repository.foldDirectConversation("plain", into: Self.chat)
+    _ = try await harness.repository.foldDirectConversation("pictured", into: Self.chat)
+
+    #expect(
+      sync.calls.filter { $0.hasPrefix("conv") || $0.hasPrefix("picture") } == [
+        "picture pictured", "conv \(Self.chat)", "conv \(Self.chat)", "picture \(Self.chat)",
       ])
   }
 

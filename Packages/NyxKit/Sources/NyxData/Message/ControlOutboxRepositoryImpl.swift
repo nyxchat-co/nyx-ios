@@ -444,31 +444,22 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
   }
 
+  /// The revision of a change made here to a name or picture held under `stored`.
+  private func nextProfileRev(_ stored: Int64) -> Int64? {
+    let now = clock.currentTimeMillis
+    return ProfileCodec.nextRev(stored: Revisions.held(stored, now: now), nowMs: now)
+  }
+
   public func setDisplayName(_ name: String) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as Android's `NonCancellable` does
     let outcome = try await Task { [self] () async throws -> (ok: Bool, renamed: Bool) in
-      try await transaction { [self] in
+      let outcome = try await transaction { [self] () async throws -> (ok: Bool, renamed: Bool) in
         let account = try await accountStore.get()
         if account?.displayName.map({ KotlinText.equals($0, name) }) == true {
           return (true, false)
         }
-        guard
-          let rev = ProfileCodec.nextRev(
-            stored: account?.nameRev ?? 0, nowMs: clock.currentTimeMillis)
-        else { return (false, false) }
-        try await accountStore.setDisplayName(name)
-        try await accountStore.setNameRev(rev)
-        // A roster lets its sender rename themselves with no revision, so a stale self row would
-        // revert the name at every member
-        try await groupMemberStore.setOurName(name)
-        for groupId in try await groupMemberStore.getOurGroups() {
-          guard let group = try await conversationStore.getConversationById(groupId),
-            let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
-          else { continue }
-          try await MessageControlOps.renameParticipant(
-            conversationStore: conversationStore, conversation: group, did: ourGroupDid,
-            name: name)
-        }
+        guard let rev = nextProfileRev(account?.nameRev ?? 0) else { return (false, false) }
+        try await writeOwnName(name, rev: rev)
 
         let now = clock.currentTimeMillis
         let chats =
@@ -485,11 +476,42 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         return (true, true)
       }
+      // Told in the same task: the screen's end would otherwise lose what our devices are owed
+      if outcome.renamed {
+        await syncRecorder.withLock { $0 }?.settingsChanged(name: name, level: nil)
+      }
+      return outcome
     }.value
-    if outcome.renamed {
-      await syncRecorder.withLock { $0 }?.settingsChanged(name: name, level: nil)
-    }
     return outcome.ok
+  }
+
+  /// Takes the name another device of ours set: all that a rename made here does but the frames to
+  /// the contacts, which that device owes. `rev` is its profile revision, nil from an app that does
+  /// not say. False when the name held here is newer.
+  public func takeDisplayName(_ name: String, rev: Int64?) async throws -> Bool {
+    try await transaction { [self] in
+      let held = Revisions.held(
+        try await accountStore.get()?.nameRev ?? 0, now: clock.currentTimeMillis)
+      if let rev, rev < held { return false }
+      try await writeOwnName(name, rev: rev.map { max($0, held) })
+      return true
+    }
+  }
+
+  /// Our name, its revision when there is one, and the rows that show us in the groups we are in.
+  private func writeOwnName(_ name: String, rev: Int64?) async throws {
+    try await accountStore.setDisplayName(name)
+    if let rev { try await accountStore.setNameRev(rev) }
+    // A roster lets its sender rename themselves with no revision, so a stale self row would revert
+    // the name at every member
+    try await groupMemberStore.setOurName(name)
+    for groupId in try await groupMemberStore.getOurGroups() {
+      guard let group = try await conversationStore.getConversationById(groupId),
+        let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
+      else { continue }
+      try await MessageControlOps.renameParticipant(
+        conversationStore: conversationStore, conversation: group, did: ourGroupDid, name: name)
+    }
   }
 
   public func renameGroup(groupId: String, name: String) async throws -> Bool {
@@ -503,7 +525,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           let party = try await partyOf(ConversationMapper.toDomainModel(entity)),
           try await weCreated(groupId),
           entity.displayName.map({ !KotlinText.equals($0, clean) }) ?? true,
-          let rev = ProfileCodec.nextRev(stored: entity.nameRev, nowMs: clock.currentTimeMillis)
+          let rev = nextProfileRev(entity.nameRev)
         else { return nil }
 
         let now = clock.currentTimeMillis
@@ -869,15 +891,14 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   public func setAvatar(_ jpeg: Data?) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as `setDisplayName` does
-    try await Task { [self] () async throws -> Bool in
-      try await transaction { [self] in
+    let outcome = try await Task { [self] () async throws -> (ok: Bool, changed: Bool) in
+      let outcome = try await transaction { [self] () async throws -> (ok: Bool, changed: Bool) in
         let held = try await accountStore.avatarJpeg()
-        if jpeg == nil && held == nil { return true }
-        if let jpeg, jpeg == held { return true }
-        guard
-          let rev = ProfileCodec.nextRev(
-            stored: try await accountStore.get()?.avatarRev ?? 0, nowMs: clock.currentTimeMillis)
-        else { return false }
+        if jpeg == nil && held == nil { return (true, false) }
+        if let jpeg, jpeg == held { return (true, false) }
+        guard let rev = nextProfileRev(try await accountStore.get()?.avatarRev ?? 0) else {
+          return (false, false)
+        }
         try await accountStore.setAvatarJpeg(jpeg, rev: rev)
 
         let now = clock.currentTimeMillis
@@ -892,12 +913,38 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
               .profileAvatar, conversationId: entity.id, recipient: recipient, now: now)
           }
         }
-        return true
+        return (true, true)
       }
+      // Queued for our devices before the caller flushes what the contacts are owed, which may
+      // wait, and in this task, which the screen's end does not cancel
+      if outcome.changed {
+        await syncRecorder.withLock { $0 }?.pictureChanged(conversationId: nil)
+      }
+      return outcome
     }.value
+    return outcome.ok
+  }
+
+  /// Writes the picture another device of ours set, nil for none, under `rev` or the newer one
+  /// held, and owes no contact a frame.
+  public func takeAvatar(_ jpeg: Data?, rev: Int64) async throws {
+    try await transaction { [self] in
+      let held = Revisions.held(
+        try await accountStore.get()?.avatarRev ?? 0, now: clock.currentTimeMillis)
+      try await accountStore.setAvatarJpeg(jpeg, rev: max(held, rev))
+    }
   }
 
   public func setShareAvatar(conversationId: String, share: Bool) async throws -> Bool {
+    // Runs to the end whatever happens to the caller, as `setDisplayName` does
+    let shared = try await Task { [self] () async throws -> Bool in
+      try await writeShareAvatar(conversationId: conversationId, share: share)
+    }.value
+    if shared { acted(in: conversationId) }
+    return shared
+  }
+
+  private func writeShareAvatar(conversationId: String, share: Bool) async throws -> Bool {
     let shared = try await transaction { [self] () async throws -> Bool in
       guard let entity = try await conversationStore.getConversationById(conversationId),
         KotlinText.equals(entity.type, ConversationType.direct.rawValue)
@@ -907,10 +954,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       // With no picture there is nothing to show or to hide
       guard try await accountStore.avatarJpeg() != nil else { return true }
       // The contact holds the picture under the old revision, so the change goes out under a new one
-      guard
-        let rev = ProfileCodec.nextRev(
-          stored: try await accountStore.get()?.avatarRev ?? 0, nowMs: clock.currentTimeMillis)
-      else { return false }
+      guard let rev = nextProfileRev(try await accountStore.get()?.avatarRev ?? 0) else {
+        return false
+      }
       try await accountStore.setAvatarRev(rev)
       // A blocked chat is owed it when it is unblocked
       guard !entity.blocked, let party = try await partyOf(ConversationMapper.toDomainModel(entity))
@@ -922,7 +968,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       return true
     }
-    if shared { acted(in: conversationId) }
+    // Queued for our devices before the caller flushes what the contact is owed, which may wait
+    if shared && !share {
+      await syncRecorder.withLock { $0 }?.conversationChanged(
+        conversationId, sharingStopped: true, unread: nil)
+    }
     return shared
   }
 
@@ -937,9 +987,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         let held = try await conversationStore.avatarJpeg(conversationId: groupId)
         if jpeg == nil && held == nil { return nil }
         if let jpeg, jpeg == held { return nil }
-        guard
-          let rev = ProfileCodec.nextRev(stored: entity.avatarRev, nowMs: clock.currentTimeMillis)
-        else { return nil }
+        guard let rev = nextProfileRev(entity.avatarRev) else { return nil }
 
         let now = clock.currentTimeMillis
         try await conversationStore.setAvatar(conversationId: groupId, jpeg: jpeg, rev: rev)

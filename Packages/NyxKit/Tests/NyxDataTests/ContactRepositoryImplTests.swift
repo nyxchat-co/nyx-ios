@@ -44,6 +44,24 @@ struct ContactRepositoryImplTests {
     logs.messages(at: .debug).filter { $0.hasPrefix("Backfilled ") }
   }
 
+  @Test("a picture for a contact is told to our devices when the screen that set it is gone")
+  func pictureToldThoughCancelled() async throws {
+    try await database.insert(
+      conversationRecord(
+        id: Self.conversationId,
+        participants: [participant(Self.bobDid, "Bob", isCurrentUser: false)]))
+    let sync = RecordingSync()
+    let repository = repository()
+    repository.setSyncRecorder(sync)
+
+    try await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      try await repository.setPicture(conversationId: Self.conversationId, jpeg: Data([1]))
+    }.value
+
+    #expect(sync.calls == ["picture \(Self.conversationId)"])
+  }
+
   // MARK: Ported from ContactRepositoryImplTest
 
   @Test("should file a new contact under the conversation it came from")

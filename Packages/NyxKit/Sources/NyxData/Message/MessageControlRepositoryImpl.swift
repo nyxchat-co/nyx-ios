@@ -65,7 +65,7 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
         let was = ConversationMapper.toDomainModel(conversation).participants.first(where: {
           KotlinText.equals($0.userId, peerDid) && !$0.isCurrentUser
         })?.displayName,
-        ProfileCodec.supersedes(name.rev, conversation.nameRev)
+        replaces(name.rev, conversation.nameRev)
       else { return false }
 
       try await conversationStore.setNameRev(conversationId: conversationId, rev: name.rev)
@@ -91,7 +91,7 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
       guard
         let member = try await groupMemberStore.getMember(groupId: groupId, groupDid: memberDid),
         !member.isSelf, member.leftAt == nil,
-        ProfileCodec.supersedes(name.rev, member.nameRev)
+        replaces(name.rev, member.nameRev)
       else { return false }
 
       try await groupMemberStore.setMemberName(
@@ -112,7 +112,7 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
       guard let conversation = try await conversationStore.getConversationById(groupId),
         KotlinText.equals(conversation.type, ConversationType.group.rawValue),
         let admin = try await groupMemberStore.getAdminDid(groupId: groupId),
-        KotlinText.equals(admin, byDid), ProfileCodec.supersedes(name.rev, conversation.nameRev)
+        KotlinText.equals(admin, byDid), replaces(name.rev, conversation.nameRev)
       else { return false }
 
       try await conversationStore.setGroupName(
@@ -141,7 +141,7 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
         ConversationMapper.toDomainModel(conversation).participants.contains(where: {
           KotlinText.equals($0.userId, peerDid) && !$0.isCurrentUser
         }),
-        ProfileCodec.supersedes(avatar.rev, conversation.avatarRev)
+        replaces(avatar.rev, conversation.avatarRev)
       else { return false }
 
       try await conversationStore.setAvatar(
@@ -157,7 +157,7 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
       guard let conversation = try await conversationStore.getConversationById(groupId),
         KotlinText.equals(conversation.type, ConversationType.group.rawValue),
         let admin = try await groupMemberStore.getAdminDid(groupId: groupId),
-        KotlinText.equals(admin, byDid), ProfileCodec.supersedes(avatar.rev, conversation.avatarRev)
+        KotlinText.equals(admin, byDid), replaces(avatar.rev, conversation.avatarRev)
       else { return false }
 
       try await conversationStore.setAvatar(
@@ -243,6 +243,14 @@ public final class MessageControlRepositoryImpl: MessageControlRepository {
         before: now - MessageControlOps.parkedRetentionMs)
         + messageStore.pruneTombstones(now: now) + frames
     }
+  }
+
+  /// Whether a peer's `rev` replaces the `stored` one; one past the ceiling of `Revisions` replaces
+  /// nothing, and a stored one past it counts as none.
+  private func replaces(_ rev: Int64, _ stored: Int64) -> Bool {
+    let now = clock.currentTimeMillis
+    return Revisions.isSound(rev, now: now)
+      && ProfileCodec.supersedes(rev, Revisions.held(stored, now: now))
   }
 
   private func parkUnlessTombstoned(

@@ -45,9 +45,15 @@ extension MessageRepositoryImpl {
     }
   }
 
-  func recordConversations(_ conversationIds: [String]) async {
+  func recordConversations(_ conversationIds: [String], unread: Bool? = nil) async {
     guard let recorder = syncRecorder.withLock({ $0 }) else { return }
-    for conversationId in conversationIds { await recorder.conversationChanged(conversationId) }
+    for conversationId in conversationIds {
+      if let unread {
+        await recorder.conversationChanged(conversationId, sharingStopped: false, unread: unread)
+      } else {
+        await recorder.conversationChanged(conversationId)
+      }
+    }
   }
 
   /// Whether this linked device still waits for the history of its main device: the unread counts
