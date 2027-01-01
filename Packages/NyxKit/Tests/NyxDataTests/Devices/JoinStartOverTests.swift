@@ -94,6 +94,27 @@ struct JoinStartOverTests {
     sending.cancel()
   }
 
+  @Test("an account delete that could not be queued is queued again while it waits")
+  func unqueuedAccountDeleteIsTriedAgain() async throws {
+    try await givenPair(main: false)
+    try await refuseQueueing()
+    let clock = TestClock()
+    let delete = AccountDeleteSync(
+      store: db.deviceStore, directory: db.devices, outbox: outbox, sleeper: clock)
+
+    let sending = Task { await delete.send() }
+    #expect(await waitUntil { clock.sleepRequestCount > 0 })
+    try await db.database.write { database in try database.execute(sql: "DROP TRIGGER no_room") }
+
+    #expect(
+      await waitUntil {
+        clock.advance(by: .milliseconds(500))
+        return wire.sent.contains { $0.envelope.contains("account-delete") }
+      })
+    sending.cancel()
+    await sending.value
+  }
+
   private func givenPair(main: Bool) async throws {
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(

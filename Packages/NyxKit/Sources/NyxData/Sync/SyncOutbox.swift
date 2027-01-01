@@ -679,13 +679,17 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   // MARK: - Linking items
 
   /// An item of linking, calls or payments, owed to every device that may take it, and sent now.
-  public func queueLinking(_ item: SyncItem, send: Send = .now) async {
+  /// False when it could not be stored for one of them.
+  @discardableResult
+  public func queueLinking(_ item: SyncItem, send: Send = .now) async -> Bool {
     let own = await ownDevices()
     let main = !own.contains { $0.main }
+    var queued = true
     for device in own
     where SyncApplier.allows(item.kind, senderIsMain: main, receiverIsMain: device.main) {
-      await queueFor(deviceId: device.id, items: [item], send: send)
+      if await !queueFor(deviceId: device.id, items: [item], send: send) { queued = false }
     }
+    return queued
   }
 
   /// `items`, in order, owed to the one device `deviceId` only: the snapshot of a new device is

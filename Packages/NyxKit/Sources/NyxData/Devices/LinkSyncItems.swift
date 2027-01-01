@@ -175,18 +175,21 @@ public struct AccountDeleteSync: AccountDeleteNotice {
     guard let devices = try? await store.ownDevices(), !devices.isEmpty else { return }
     let isMain = (try? await directory.isMain()) == true
     let owedTo: [OwnDeviceRecord]
+    // Whether the item that tells of it is stored; for `left` the answer is in `owedTo`
+    var queued = !isMain
     if isMain {
-      await outbox.queueLinking(LinkItems.bare(.accountDelete))
       owedTo = devices
     } else {
       guard let main = devices.first(where: \.main) else { return }
-      let queued = await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
+      let left = await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
       // Nothing is waited for when the item was not stored: it does not go
-      owedTo = queued ? [main] : []
+      owedTo = left ? [main] : []
     }
     // Only an ACKed item leaves the queue; the wipe that follows takes the rest with it
     for _ in 0..<Self.waitSteps {
-      var owed = false
+      // One that could not be queued leaves nothing owed and was never sent: it is queued again
+      if !queued { queued = await outbox.queueLinking(LinkItems.bare(.accountDelete)) }
+      var owed = !queued
       for device in owedTo where !(await outbox.nothingOwedTo(deviceId: device.id)) { owed = true }
       if !owed { return }
       try? await sleeper.sleep(for: Self.waitStep)
