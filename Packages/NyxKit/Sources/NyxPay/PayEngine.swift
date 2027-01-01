@@ -67,6 +67,8 @@ public final class PayEngine: Sendable {
   private let giveLock = AsyncLock()
   private let issueLock = AsyncLock()
   private let log: NyxLog
+  /// Tells the screens that a batch arrived, or that the issuer said a month is used up.
+  let changed = SubscriptionSignal()
 
   init(
     store: PayStore, issuer: PayIssuer, session: @escaping @Sendable () -> MediatorSession?,
@@ -490,7 +492,10 @@ public final class PayEngine: Sendable {
         if outcome == .issued { hold.start(jitter: jitter) }
         return outcome
       }
-      guard case .retry(let seconds) = outcome else { return outcome }
+      guard case .retry(let seconds) = outcome else {
+        if outcome == .issued || outcome == .alreadyIssued { changed.send() }
+        return outcome
+      }
       if attempt < PayIssuer.rateLimitedTries - 1 { try await sleep(.seconds(seconds)) }
     }
     return .later
@@ -549,6 +554,7 @@ public final class PayEngine: Sendable {
     if try await store.tokenCount(epoch: tokens.epoch) == 0 { hold.start(jitter: jitter) }
     try await store.addTokens(epoch: tokens.epoch, tokens: tokens.tokens)
     catchUp()
+    changed.send()
     await tokensTaken()
   }
 

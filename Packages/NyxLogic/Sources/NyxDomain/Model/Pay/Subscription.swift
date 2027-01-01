@@ -265,7 +265,8 @@ public enum SubscriptionRestoreResult: Sendable, Equatable {
 /// The subscription of the person, over the App Store and the payment issuer.
 public protocol SubscriptionService: Sendable {
   func status() async -> SubscriptionStatus
-  /// Yields when a purchase or a renewal was taken to the issuer, so the status may read otherwise.
+  /// Yields when a purchase or a renewal was taken to the issuer, and when a batch arrives or a
+  /// month reads as used up, so the status may read otherwise.
   func changes() -> AsyncStream<Void>
   /// Fetches the keys document of the month, so a purchase can be turned into tokens at once;
   /// `status().canBuy` is true after it. Called when the paywall opens.

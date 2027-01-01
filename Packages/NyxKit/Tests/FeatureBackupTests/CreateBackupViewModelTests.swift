@@ -48,13 +48,16 @@ struct CreateBackupViewModelTests {
   }
 
   /// On the confirmation: the asked words, altered by `typing` before they are handed in.
-  private func confirm(typing typed: ([String]) -> [String] = { $0 }) {
+  private func confirm(
+    typing typed: ([String]) -> [String] = { $0 }, phoneCalendar: Calendar = .current
+  ) {
     guard case .confirm(let positions, _) = phase else {
       Issue.record("the confirmation did not open")
       return
     }
     let words = viewModel.phraseWords
-    viewModel.onConfirmClicked(typed: typed(positions.map { words[$0 - 1] }), today: day)
+    viewModel.onConfirmClicked(
+      typed: typed(positions.map { words[$0 - 1] }), today: day, phoneCalendar: phoneCalendar)
   }
 
   /// Everything up to the file the picker hands back.
@@ -159,6 +162,19 @@ struct CreateBackupViewModelTests {
     viewModel.onPhraseSaved()
 
     confirm { $0.map { "  \($0.uppercased()) " } }
+
+    #expect(await events.next() == .chooseFile(fileName: "nyx-backup-2026-11-22.nyxa"))
+  }
+
+  @Test("the file is dated in the Gregorian calendar on a phone that counts other years")
+  func fileNameCalendar() async {
+    var events = viewModel.events.stream.makeAsyncIterator()
+    await showPhrase()
+    viewModel.onPhraseSaved()
+    var persian = Calendar(identifier: .persian)
+    persian.timeZone = Calendar.current.timeZone
+
+    confirm(phoneCalendar: persian)
 
     #expect(await events.next() == .chooseFile(fileName: "nyx-backup-2026-11-22.nyxa"))
   }

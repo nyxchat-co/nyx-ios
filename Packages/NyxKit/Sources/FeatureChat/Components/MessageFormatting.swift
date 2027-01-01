@@ -37,6 +37,8 @@ func formatMessageDate(
     return yesterdayKey
   }
   let formatter = DateFormatter()
+  // The Gregorian of the years compared below, whatever the language counts in
+  formatter.calendar = calendar
   formatter.locale = inAppScript(locale)
   formatter.timeZone = timeZone
   let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)

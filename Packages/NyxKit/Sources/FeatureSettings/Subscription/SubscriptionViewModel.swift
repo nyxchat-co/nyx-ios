@@ -114,7 +114,8 @@ public final class SubscriptionViewModel: BaseViewModel {
         return
       }
       apply(status: status, offers: offers)
-      if !state.isDone && offers.isEmpty && !status.isLinked && !sellsNone(status) {
+      // Of the status as shown, which may keep a used up line the one just read has not
+      if !state.isDone && offers.isEmpty && !status.isLinked && !showsUsedUp {
         state.notice = .unavailable
         askForOffersAgain()
       }
@@ -281,7 +282,7 @@ public final class SubscriptionViewModel: BaseViewModel {
         guard let (status, offers) = loaded else { continue }
         self.apply(status: status, offers: offers)
         if self.state.isDone { return }
-        if status.isLinked || self.sellsNone(status) {
+        if status.isLinked || self.showsUsedUp {
           self.state.notice = nil
           return
         }
@@ -336,6 +337,9 @@ public final class SubscriptionViewModel: BaseViewModel {
     kept.monthUsedUpUntil = shown.monthUsedUpUntil
     return kept
   }
+
+  /// `sellsNone` of the status on the screen.
+  private var showsUsedUp: Bool { state.status.map(sellsNone) ?? false }
 
   /// A store plan whose month is used up: the issuer knows every plan of the group as the same
   /// credential, so buying another would give no batch. Changing the plan stays offered.
