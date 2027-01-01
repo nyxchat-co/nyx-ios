@@ -6,6 +6,14 @@
     "to": ["did:key:zBobGroupDid", "did:key:zCarolGroupDid"],
     "body": {"group_id": "group-0001", "erase": true, "admin": "did:key:zBobGroupDid"}
   },
+  "group_leave_plain": {
+    "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e13",
+    "type": "https://didcomm.org/navia/1.0/group-leave",
+    "from": "did:key:zAliceGroupDid",
+    "to": ["did:key:zBobGroupDid", "did:key:zCarolGroupDid"],
+    "body": {"group_id": "group-0001"}
+  },
+  "successor_window_ms": 2592000000,
   "inner_adm": {
     "id": "0b0e2a52-6a3c-4f64-9d0e-5a1b7d3c9e12",
     "type": "https://didcomm.org/protocols/basic/1.0/message",
