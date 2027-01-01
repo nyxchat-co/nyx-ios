@@ -18,6 +18,7 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
     var outcome: Outcome = { _ in .success(()) }
     var attributes = false
     var agedOutDids: [String] = []
+    var endedDids: [String] = []
     var waitingDids: [String] = []
     var conversationReads = 0
     var agedOutReads = 0
@@ -61,6 +62,12 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
   public var agedOutDids: [String] {
     get { state.withLock { $0.agedOutDids } }
     set { state.withLock { $0.agedOutDids = newValue } }
+  }
+
+  /// What `endedGroupReceiveDids()` answers.
+  public var endedDids: [String] {
+    get { state.withLock { $0.endedDids } }
+    set { state.withLock { $0.endedDids = newValue } }
   }
 
   /// One per pass: every pass reads the conversation source once.
@@ -107,6 +114,8 @@ public final class FakeMediatorRoutingRepository: MediatorRoutingRepository {
       return state.conversationDids
     }
   }
+
+  public func endedGroupReceiveDids() async throws -> [String] { endedDids }
 
   /// What `waitingReceiveDids(olderThan:)` answers.
   public var waitingDids: [String] {

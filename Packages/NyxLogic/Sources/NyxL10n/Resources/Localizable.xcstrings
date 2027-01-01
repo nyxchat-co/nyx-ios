@@ -19049,89 +19049,6 @@
         }
       }
     },
-    "biometrics_reconfirm_subtitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أكّد بصمتك أو وجهك لمتابعة فتح Nyx بهما"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bestätige deinen Fingerabdruck oder dein Gesicht, um Nyx weiterhin damit zu entsperren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirm your fingerprint or face to keep unlocking Nyx with it"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirma tu huella o rostro para seguir desbloqueando Nyx con ellos"
-          }
-        },
-        "fa" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "برای ادامهٔ باز کردن قفل Nyx با اثر انگشت یا چهره، آن را دوباره تأیید کنید"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirmez votre empreinte ou votre visage pour continuer à déverrouiller Nyx avec"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conferma la tua impronta o il tuo viso per continuare a sbloccare Nyx con essi"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指紋または顔を確認して、引き続きNyxのロック解除に使用します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지문이나 얼굴을 확인하면 계속 Nyx 잠금 해제에 사용할 수 있습니다"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirme sua impressão digital ou rosto para continuar desbloqueando o Nyx com eles"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Подтвердите отпечаток пальца или лицо, чтобы и дальше разблокировать Nyx с их помощью"
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Potvrdite otisak prsta ili lice da biste i dalje otključavali Nyx njima"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请确认您的指纹或面部，以便继续用它解锁 Nyx"
-          }
-        }
-      }
-    },
     "biometrics_setup_failed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19377,6 +19294,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用生物识别\n登录"
+          }
+        }
+      }
+    },
+    "biometrics_unlock_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح قفل Nyx"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx entsperren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock Nyx"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear Nyx"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "باز کردن قفل Nyx"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déverrouiller Nyx"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sblocca Nyx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyxのロックを解除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 잠금 해제"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear o Nyx"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разблокировать Nyx"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otključajte Nyx"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解锁 Nyx"
           }
         }
       }
@@ -44732,6 +44732,338 @@
         }
       }
     },
+    "delete_account_failed_groups_left" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر على Nyx مسح كل شيء من الخادم، لكنك غادرت بالفعل مجموعات كنت تشرف عليها. حاول مرة أخرى، أو امسح هذا الهاتف الآن: وما يحتفظ به الخادم تنتهي صلاحيته من تلقاء نفسه خلال 90 يومًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx konnte auf dem Server nicht alles löschen, aber du hast Gruppen, in denen du Admin warst, schon verlassen. Versuche es erneut oder lösche jetzt nur dieses Telefon: Was der Server dann noch hat, läuft innerhalb von 90 Tagen von selbst ab."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx could not erase everything on the server, but you have already left groups you were admin of. Try again, or erase this phone now: what the server holds then expires by itself within 90 days."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx no pudo borrar todo del servidor, pero ya has salido de grupos donde eras admin. Inténtalo de nuevo o borra este teléfono ahora: lo que conserve el servidor caducará solo en 90 días."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx نتوانست همه‌چیز را از سرور پاک کند، اما از گروه‌هایی که مدیرشان بودید خارج شده‌اید. دوباره تلاش کنید یا همین حالا فقط این گوشی را پاک کنید: آنچه سرور نگه داشته ظرف ۹۰ روز خودبه‌خود منقضی می‌شود."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx n’a pas pu tout effacer du serveur, mais vous avez déjà quitté des groupes dont vous étiez admin. Réessayez, ou effacez ce téléphone maintenant : ce que le serveur conserve expire alors de lui-même sous 90 jours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx non è riuscita a cancellare tutto dal server, ma hai già lasciato gruppi in cui eri admin. Riprova, oppure cancella ora questo telefono: ciò che il server conserva scade da solo entro 90 giorni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx はサーバー上のすべてを消去できませんでしたが、管理者だったグループからはすでに退出しています。もう一度試すか、今すぐこの電話だけを消去してください。サーバーに残るものは 90 日以内に自然に失効します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx가 서버에 있는 내용을 모두 지우지 못했지만, 관리자였던 그룹에서는 이미 나갔습니다. 다시 시도하거나 지금 이 휴대폰만 지우세요. 서버에 남은 것은 90일 안에 저절로 만료됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Nyx não conseguiu apagar tudo do servidor, mas já saiu de grupos em que era admin. Tente novamente ou apague já este telemóvel: o que o servidor guarda expira sozinho em 90 dias."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx не смог стереть всё на сервере, но вы уже вышли из групп, где были админом. Повторите попытку или сотрите этот телефон сейчас: то, что останется на сервере, истечёт само в течение 90 дней."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx nije mogao da izbriše sve sa servera, ali si već izašao iz grupa u kojima si bio admin. Pokušaj ponovo ili sada izbriši samo ovaj telefon: ono što server drži tada samo ističe u roku od 90 dana."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 无法清除服务器上的全部内容，但你已经退出了你曾担任管理员的群组。请重试，或现在只清除此手机：服务器上保留的内容会在 90 天内自动过期。"
+          }
+        }
+      }
+    },
+    "delete_account_group_next" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المشرف التالي: %1$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nächster Admin: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next admin: %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próximo admin: %1$@"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مدیر بعدی: %1$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prochain admin : %1$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prossimo admin: %1$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の管理者: %1$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 관리자: %1$@"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próximo admin: %1$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Следующий админ: %1$@"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sledeći admin: %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下一任管理员：%1$@"
+          }
+        }
+      }
+    },
+    "delete_account_group_none" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستبقى بلا مشرف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird keinen Admin haben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will have no admin"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se quedará sin admin"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدون مدیر می‌ماند"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "N'aura plus d'admin"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resterà senza admin"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "管理者がいなくなります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리자가 없어집니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vai ficar sem admin"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Останется без админа"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ostaje bez admina"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将没有管理员"
+          }
+        }
+      }
+    },
+    "delete_account_groups" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المجموعات التي تشرف عليها"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppen, in denen du Admin bist"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groups you are admin of"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupos donde eres admin"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "گروه‌هایی که مدیرشان هستید"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Groupes dont vous êtes admin"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gruppi in cui sei admin"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたが管理者のグループ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리자인 그룹"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupos em que é admin"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Группы, где вы админ"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grupe u kojima si admin"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你担任管理员的群组"
+          }
+        }
+      }
+    },
     "delete_account_how_it_works" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -44977,6 +45309,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的联系人不会收到通知。你发送的消息会保留在他们的手机上。"
+          }
+        }
+      }
+    },
+    "delete_account_limit_contacts_handover" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يُبلَّغ أصدقاؤك، إلا في المجموعات التي تشرف عليها، حتى المخفية منها، فهي تنتقل إلى المشرف التالي. تبقى الرسائل التي أرسلتها على هواتفهم."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Kontakte werden nicht benachrichtigt, außer in Gruppen, in denen du Admin bist, auch versteckten: Diese gehen an den nächsten Admin. Nachrichten, die du gesendet hast, bleiben auf ihren Telefonen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your contacts are not told, except in groups you are admin of, hidden ones too, which go to the next admin. Messages you sent stay on their phones."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus contactos no reciben ningún aviso, salvo en los grupos donde eres admin, también los ocultos, que pasan al próximo admin. Los mensajes que enviaste siguen en sus teléfonos."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "به مخاطبان شما خبر داده نمی‌شود، مگر در گروه‌هایی که مدیرشان هستید، حتی گروه‌های پنهان، که به مدیر بعدی سپرده می‌شوند. پیام‌هایی که فرستاده‌اید روی گوشی آن‌ها می‌ماند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos contacts ne sont pas prévenus, sauf dans les groupes dont vous êtes admin, même masqués, qui passent au prochain admin. Les messages que vous avez envoyés restent sur leurs téléphones."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I tuoi contatti non vengono avvisati, tranne nei gruppi in cui sei admin, anche quelli nascosti, che passano al prossimo admin. I messaggi che hai inviato restano sui loro telefoni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたが管理者のグループ（非表示のものを含む）を除き、連絡先には通知されません。それらのグループは次の管理者に引き渡されます。送信したメッセージは相手の電話に残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "숨긴 그룹을 포함해 관리자인 그룹을 제외하고 연락처에는 알리지 않습니다. 해당 그룹은 다음 관리자에게 넘어갑니다. 보낸 메시지는 상대방 휴대폰에 남습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os seus contactos não são avisados, exceto nos grupos em que é admin, mesmo os ocultos, que passam ao próximo admin. As mensagens que enviou ficam nos telemóveis deles."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши контакты не получат уведомления, кроме участников групп, где вы админ, включая скрытые: такие группы переходят следующему админу. Отправленные вами сообщения останутся на их телефонах."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tvoje kontakte niko ne obaveštava, osim u grupama u kojima si admin, i u skrivenim, koje prelaze na sledećeg admina. Poruke koje si poslao ostaju na njihovim telefonima."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "除你担任管理员的群组（包括隐藏的群组）外，你的联系人不会收到通知。这些群组会移交给下一任管理员。你发送的消息会保留在他们的手机上。"
           }
         }
       }
@@ -78459,79 +78874,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انقر على الزر أدناه\nللتحقق باستخدام %1$@."
+            "value" : "انقر على الزر أدناه للتحقق باستخدام %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tippe unten, um dich mit\n%1$@ zu bestätigen."
+            "value" : "Tippe unten, um dich mit %1$@ zu bestätigen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap the button below\nto verify with %1$@."
+            "value" : "Tap the button below to verify with %1$@."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca el botón de abajo\npara verificar con %1$@."
+            "value" : "Toca el botón de abajo para verificar con %1$@."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "برای تأیید با %1$@،\nروی دکمهٔ زیر ضربه بزنید."
+            "value" : "برای تأیید با %1$@، روی دکمهٔ زیر ضربه بزنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez le bouton ci-dessous\npour vérifier avec %1$@."
+            "value" : "Touchez le bouton ci-dessous pour vérifier avec %1$@."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca il pulsante qui sotto\nper verificare con %1$@."
+            "value" : "Tocca il pulsante qui sotto per verificare con %1$@."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下のボタンをタップして\n%1$@で認証してください。"
+            "value" : "下のボタンをタップして%1$@で認証してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아래 버튼을 눌러\n%1$@로 인증하세요."
+            "value" : "아래 버튼을 눌러 %1$@로 인증하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque no botão abaixo\npara verificar com %1$@."
+            "value" : "Toque no botão abaixo para verificar com %1$@."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нажмите кнопку ниже,\nчтобы подтвердить с помощью %1$@."
+            "value" : "Нажмите кнопку ниже, чтобы подтвердить с помощью %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodirnite dugme ispod\nda potvrdite pomoću %1$@-a."
+            "value" : "Dodirnite dugme ispod da potvrdite pomoću %1$@-a."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点击下方按钮,\n使用 %1$@ 验证。"
+            "value" : "点击下方按钮,使用 %1$@ 验证。"
           }
         }
       }
@@ -78543,79 +78958,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انقر على الأيقونة في الأسفل\nلفتح القفل باستخدام Face ID أو Touch ID."
+            "value" : "انقر على الأيقونة في الأسفل لفتح القفل باستخدام Face ID أو Touch ID."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tippe unten auf das Symbol,\num mit Face ID oder Touch ID zu entsperren."
+            "value" : "Tippe unten auf das Symbol, um mit Face ID oder Touch ID zu entsperren."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap the icon at the bottom\nto unlock with Face ID or Touch ID."
+            "value" : "Tap the icon at the bottom to unlock with Face ID or Touch ID."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca el icono de abajo\npara desbloquear con Face ID o Touch ID."
+            "value" : "Toca el icono de abajo para desbloquear con Face ID o Touch ID."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "برای باز کردن قفل با Face ID یا Touch ID،\nروی نماد پایین ضربه بزنید."
+            "value" : "برای باز کردن قفل با Face ID یا Touch ID، روی نماد پایین ضربه بزنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez l'icône en bas\npour déverrouiller avec Face ID ou Touch ID."
+            "value" : "Touchez l'icône en bas pour déverrouiller avec Face ID ou Touch ID."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca l'icona in basso\nper sbloccare con Face ID o Touch ID."
+            "value" : "Tocca l'icona in basso per sbloccare con Face ID o Touch ID."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下のアイコンをタップして\nFace ID または Touch ID で解除してください。"
+            "value" : "下のアイコンをタップして Face ID または Touch ID で解除してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아래 아이콘을 눌러\nFace ID 또는 Touch ID로 잠금을 해제해 주세요."
+            "value" : "아래 아이콘을 눌러 Face ID 또는 Touch ID로 잠금을 해제해 주세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque no ícone abaixo\npara desbloquear com Face ID ou Touch ID."
+            "value" : "Toque no ícone abaixo para desbloquear com Face ID ou Touch ID."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нажмите на значок внизу,\nчтобы разблокировать с помощью Face ID или Touch ID."
+            "value" : "Нажмите на значок внизу, чтобы разблокировать с помощью Face ID или Touch ID."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodirnite ikonu pri dnu\nda otključate pomoću Face ID-a ili Touch ID-a."
+            "value" : "Dodirnite ikonu pri dnu da otključate pomoću Face ID-a ili Touch ID-a."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请点按下方图标\n通过 Face ID 或 Touch ID 解锁。"
+            "value" : "请点按下方图标通过 Face ID 或 Touch ID 解锁。"
           }
         }
       }

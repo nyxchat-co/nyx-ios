@@ -6927,7 +6927,9 @@ iOS differences: a held leave wakes itself while the connection that queued it i
 Android waits for the next one; the choice of who takes over, asked at a delete from the list,
 shows a nickname where there is one, where Android shows the name from the group.
 
-Not ported: a handover when the account is deleted.
+- Account delete (`groups.md`, "At an account delete"): `HandOverGroupsUseCase`, run by
+  `DeleteAccountUseCase` once the mediator is reached and before the first `account-close` page,
+  for at most 10 s; the delete screen lists the groups with the next admin.
 
 ## Before launch
 

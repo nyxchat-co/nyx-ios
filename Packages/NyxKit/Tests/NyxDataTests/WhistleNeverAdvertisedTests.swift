@@ -48,6 +48,7 @@ struct WhistleNeverAdvertisedTests {
       pushAllowed: push.read)
     let routing = MediatorRoutingRepositoryImpl(
       conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+      endedMemberships: EndedGroupMembershipStore(database: storage.database),
       mediatorAuthAdvertiser: advertiser, clock: ManualClock(wallMillis: Self.now))
     let pass = ReadvertiseReceiveDidsUseCase(
       inviteRepository: FakeInviteRepository(), mediatorRoutingRepository: routing,

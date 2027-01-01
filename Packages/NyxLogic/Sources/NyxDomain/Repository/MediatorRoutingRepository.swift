@@ -21,6 +21,9 @@ public protocol MediatorRoutingRepository: Sendable {
   /// Distinct, blanks dropped. Read-only.
   func conversationReceiveDids() async throws -> [String]
 
+  /// Our group DIDs in groups we are out of, while their keys are still here. Read-only.
+  func endedGroupReceiveDids() async throws -> [String]
+
   /// Those of `conversationReceiveDids()` whose PENDING conversation has waited for the inviter's
   /// accept longer than `age`. Read-only.
   func waitingReceiveDids(olderThan age: Duration) async throws -> [String]

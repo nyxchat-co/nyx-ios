@@ -468,6 +468,29 @@ struct GroupRepositoryImplHandoverTests {
     #expect(try await whoAdministers() == GroupAdmin(isGone: true))
   }
 
+  @Test("keeps naming the DID we left a handed group from, and owes its leave from it")
+  func keepsTheDidOfAHandedGroup() async throws {
+    try await givenGroup(admin: us, addedBy: nil)
+    try await harness.members.markKnowsUsAdmin(ourDid: us, did: carol)
+    harness.webSocket.connected = false
+    let ended = EndedGroupMembershipStore(database: harness.database)
+    let routing = MediatorRoutingRepositoryImpl(
+      conversationStore: harness.conversations, groupMemberStore: harness.members,
+      endedMemberships: ended, mediatorAuthAdvertiser: harness.advertiser)
+
+    _ = try groupSuccess(
+      await harness.repository.leaveGroup(groupId: groupID, eraseMine: false, successor: carol))
+
+    #expect(try await whoAdministers()?.isUs == false)
+    #expect(try await harness.repository.getGroupsWithPendingLeave() == [groupID])
+    #expect(try await harness.repository.getPendingLeaveDids(groupId: groupID) == [us])
+    #expect(try await routing.conversationReceiveDids().isEmpty)
+    #expect(try await routing.endedGroupReceiveDids() == [us])
+
+    try await ended.markKeysDeleted(ourGroupDid: us, deletedAt: 1)
+    #expect(try await routing.endedGroupReceiveDids().isEmpty)
+  }
+
   // MARK: - Helpers
 
   private func whoAdministers() async throws -> GroupAdmin? {
