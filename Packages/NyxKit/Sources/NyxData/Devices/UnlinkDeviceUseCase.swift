@@ -37,8 +37,9 @@ public final class UnlinkDeviceUseCase: Sendable {
       (try? await directory.isMain()) == true
     else { return .refused }
     await outbox.forget(deviceId: device.id)
-    await outbox.queueFor(deviceId: device.id, items: [LinkItems.bare(.unlink)])
-    let reached = await outbox.nothingOwedTo(deviceId: device.id)
+    let queued = await outbox.queueFor(deviceId: device.id, items: [LinkItems.bare(.unlink)])
+    // An unlink that could not be queued leaves nothing owed in the queue, and was never sent
+    let reached = if queued { await outbox.nothingOwedTo(deviceId: device.id) } else { false }
     // The lists first: they need the device's rows, which the removal retires
     do {
       try await lists.withdraw(ownDeviceId: device.id)
