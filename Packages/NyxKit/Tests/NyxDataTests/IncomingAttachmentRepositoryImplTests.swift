@@ -185,27 +185,29 @@ final class IncomingAttachmentRepositoryImplTests: Sendable {
     #expect(message.viewOnce == false)
   }
 
-  private func storeSent(timerSecs: Int64, at: Int64) async throws -> DescriptorStoreResult {
+  /// A descriptor our other device wrote two hours ago.
+  private func storeSent(timerSecs: Int64, sentAt: Int64?) async throws -> DescriptorStoreResult {
     var body = Self.body(Self.imageItem())
     body["timer"] = .object(JSONObject(["secs": .integer(timerSecs), "rev": .integer(3)]))
     return try await repository(clock: ManualClock(wallMillis: Self.now)).storeSentDescriptor(
       conversation: Self.conversation(Self.directID, .direct), messageId: Self.messageID,
       wireId: "wire-sent", ourDid: "did:peer:2.EzOurs", body: body,
-      bodyBytes: try Self.byteCount(body), at: at)
+      bodyBytes: try Self.byteCount(body), at: Self.now - 7_200_000, sentAt: sentAt)
   }
 
   @Test(
-    "should count a sent descriptor's lifetime from its send, never from later than now",
-    arguments: [(now - 1_000, now + 59_000), (now + 5_000, now + 60_000)])
-  func startsTheClockOfASentDescriptor(sentAt: Int64, goes: Int64) async throws {
-    #expect(try await storeSent(timerSecs: 60, at: sentAt) == .stored)
+    "should count a sent descriptor's lifetime from when it left, and from now where nothing says",
+    arguments: [(now - 1_000, now + 59_000), (nil, now + 60_000), (now + 5_000, now + 60_000)]
+      as [(Int64?, Int64)])
+  func startsTheClockOfASentDescriptor(sentAt: Int64?, goes: Int64) async throws {
+    #expect(try await storeSent(timerSecs: 60, sentAt: sentAt) == .stored)
 
     #expect(try await db.messages.getMessageById(Self.messageID)?.expiresAt == goes)
   }
 
   @Test("should store nothing of a sent descriptor whose time is over but what a sweep leaves")
   func storesNoSentDescriptorThatIsOver() async throws {
-    #expect(try await storeSent(timerSecs: 60, at: Self.now - 60_000) == .tombstoned)
+    #expect(try await storeSent(timerSecs: 60, sentAt: Self.now - 60_000) == .tombstoned)
 
     #expect(try await db.messages.getMessageById(Self.messageID) == nil)
     #expect(try await attachments.getAttachmentsForMessage(Self.messageID).isEmpty)

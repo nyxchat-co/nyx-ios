@@ -72,6 +72,22 @@ struct MessageRepositoryImplWaitingTests {
     }
   }
 
+  @Test("the linked devices hear when a message left: its sent_at, or now while it settles")
+  func syncSaysWhenItLeft() async throws {
+    harness.wallClock.setWall(Date(timeIntervalSince1970: 7))
+    for (sentAt, said) in [(nil, 7_000), (3_000, 3_000)] as [(Int64?, Int64)] {
+      try await harness.db.messages.deleteMessageById("wait")
+      let stored = waiting(expiresAt: nil)
+      var row = MessageMapper.toEntity(stored)
+      row.sentAt = sentAt
+      try await harness.db.messages.insertMessage(row)
+
+      await harness.repository.recordSent(stored)
+
+      #expect(sync.sentTimes.last == said)
+    }
+  }
+
   @Test("a row the sweep deleted is not sent")
   func deletedRowIsNotSent() async throws {
     // Its clock ran, and its row is gone: no copy goes out, and none is backed up

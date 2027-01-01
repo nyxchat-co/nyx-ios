@@ -109,20 +109,21 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
 
   /// Stores the descriptor of a message another device of ours sent, as sent by `ourDid`: the row
   /// is `sent`, the unread count does not move, and the items wait to be downloaded like any
-  /// others (navia's `docs/protocol.md`, 7.7, `sent`). Its clock runs from `at`; one whose time is
+  /// others (navia's `docs/protocol.md`, 7.7, `sent`). It is filed at `at`, and its clock runs
+  /// from `sentAt`, when it left that device (`MessageControlOps.expiryOfSent`); one whose time is
   /// over is not stored, leaves what the sweep would and answers `.tombstoned`.
   public func storeSentDescriptor(
     conversation: Conversation, messageId: String, wireId: String, ourDid: String,
-    body: JSONObject, bodyBytes: Int, at: Int64
+    body: JSONObject, bodyBytes: Int, at: Int64, sentAt: Int64?
   ) async throws -> DescriptorStoreResult {
     try await store(
       conversation: conversation, messageId: messageId, wireId: wireId, senderDid: ourDid,
-      body: body, bodyBytes: bodyBytes, receivedAt: at, sentByUs: true)
+      body: body, bodyBytes: bodyBytes, receivedAt: at, sentByUs: true, sentAt: sentAt)
   }
 
   private func store(
     conversation: Conversation, messageId: String, wireId: String, senderDid: String,
-    body: JSONObject, bodyBytes: Int, receivedAt: Int64, sentByUs: Bool
+    body: JSONObject, bodyBytes: Int, receivedAt: Int64, sentByUs: Bool, sentAt: Int64? = nil
   ) async throws -> DescriptorStoreResult {
     let isWhistle = conversation.type == .whistle
     let descriptor: AttachmentDescriptor
@@ -171,7 +172,7 @@ public final class IncomingAttachmentRepositoryImpl: IncomingAttachmentRepositor
       var row = message
       if sentByUs {
         row.expiresAt = MessageControlOps.expiryOfSent(
-          in: conversation.type, ttlSecs: row.ttlSecs, sentAt: receivedAt, now: now)
+          in: conversation.type, ttlSecs: row.ttlSecs, sentAt: sentAt, now: now)
       }
       let expired = row.expiresAt.map { $0 <= now } ?? false
       if expired {

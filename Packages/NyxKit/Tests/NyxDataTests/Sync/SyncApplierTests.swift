@@ -84,8 +84,8 @@ struct SyncApplierTests {
         leaveGroup: { log.add("leaveGroup \($0) erase=\($1) \($2.id) \($2.at)") },
         removeMember: { conv, did, _ in log.add("removeMember \(conv) \(did)") },
         members: { _ in log.add("members") },
-        storeAttachment: { conv, did, wireId, _, bytes, _ in
-          log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0)")
+        storeAttachment: { conv, did, wireId, _, bytes, _, sentAt in
+          log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0) \(sentAt ?? 0)")
         },
         readElsewhere: { log.add("readElsewhere") },
         noteToSelf: { "note-1" }, quietNotice: { log.add("notice \($0)") }),
@@ -122,17 +122,24 @@ struct SyncApplierTests {
     #"{"text":"\#(text)","timer":{"secs":60,"rev":1}}"#
   }
 
+  // Written two hours before it is applied: sent 10 s ago, said by nobody, and said to be ahead
   @Test(
-    "a sent text with a timer goes that long after it was sent, never counted from later than now",
-    arguments: [(Int64(500), Int64(60_500)), (50_000, 70_000)])
-  func sentStartsItsClock(sentAt: Int64, goes: Int64) async throws {
+    "a sent text with a timer goes that long after it left, and after now where nothing says when",
+    arguments: [
+      (Int64(7_200_000), Int64(7_260_000)), (nil, 7_270_000), (9_000_000, 7_270_000),
+    ] as [(Int64?, Int64)])
+  func sentStartsItsClock(sentAt: Int64?, goes: Int64) async throws {
+    clock.advance(by: .seconds(7_200))
+
     try await apply([
-      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: sentAt))
+      .sent(
+        conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500),
+        sentAt: sentAt)
     ])
 
     let row = try #require(
       try await db.messages.findBySenderAndWireId(senderDid: Self.ours, wireId: "w1"))
-    #expect(row.ttlSecs == 60 && row.expiresAt == goes)
+    #expect(row.ttlSecs == 60 && row.expiresAt == goes && row.timestamp == 500)
   }
 
   @Test("a sent text whose time is over is not stored: what the sweep leaves behind is")
@@ -144,7 +151,9 @@ struct SyncApplierTests {
     clock.advance(by: .seconds(120))
 
     try await apply([
-      .sent(conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500))
+      .sent(
+        conv: Self.chat, inner: inner("w1", .basicMessage, Self.timed("bye"), at: 500),
+        sentAt: 60_000)
     ])
 
     #expect(
@@ -212,14 +221,14 @@ struct SyncApplierTests {
   func sentOtherTypes() async throws {
     try await apply([
       .sent(conv: Self.chat, inner: inner("c1", .chatDelete, "{}")),
-      .sent(conv: Self.chat, inner: inner("a1", .attachment, #"{"items":[]}"#)),
+      .sent(conv: Self.chat, inner: inner("a1", .attachment, #"{"items":[]}"#), sentAt: 450),
       .sent(conv: Self.chat, inner: inner("g1", .groupLeave, Self.leaveBody)),
       .sent(conv: Self.chat, inner: inner("g3", .groupLeave, #"{"group_id":"other"}"#)),
     ])
 
     #expect(
       effects.events == [
-        "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true",
+        "deleteChat \(Self.chat)", "attachment \(Self.chat) \(Self.ours) a1 true 450",
         "leaveGroup \(Self.chat) erase=true g1 500",
       ])
   }
