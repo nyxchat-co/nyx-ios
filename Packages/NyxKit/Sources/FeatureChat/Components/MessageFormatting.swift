@@ -21,8 +21,8 @@ func formatMessageTime(
 }
 
 /// The date a message is grouped under: `todayKey` and `yesterdayKey` for the two relative days in
-/// the device's calendar, otherwise `SimpleDateFormat("MMM dd", Locale.getDefault())`, with the
-/// year (`MMM dd, yyyy`) when it is not this one, so the same day of two years reads as two days.
+/// the device's calendar, otherwise the day and month in the order and punctuation of `locale`, with
+/// the year when it is not this one, so the same day of two years reads as two days.
 func formatMessageDate(
   _ timestamp: Int64, now: Date = Date(), locale: Locale = L10n.locale,
   timeZone: TimeZone = .current
@@ -37,10 +37,12 @@ func formatMessageDate(
     return yesterdayKey
   }
   let formatter = DateFormatter()
-  formatter.locale = locale
+  // The Gregorian of the years compared below, whatever the language counts in
+  formatter.calendar = calendar
+  formatter.locale = inAppScript(locale)
   formatter.timeZone = timeZone
   let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-  formatter.dateFormat = sameYear ? "MMM dd" : "MMM dd, yyyy"
+  formatter.setLocalizedDateFormatFromTemplate(sameYear ? "dMMM" : "dMMMy")
   return formatter.string(from: date)
 }
 

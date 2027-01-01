@@ -42,6 +42,10 @@ struct LicenceBlocksTests {
       text: "```text\n## not a heading\n    indented\n```\nafter",
       blocks: [.code("## not a heading\n    indented"), .paragraph("after")]),
     ParseCase(
+      name: "comment markers are not drawn",
+      text: "<!-- navia:begin -->\n## Fonts\n<!-- navia:end -->",
+      blocks: [.heading(level: 2, text: "Fonts")]),
+    ParseCase(
       name: "paragraph with inline bold",
       text: "Uses **bold** and `code`.\nSecond line\n\nNext",
       blocks: [.paragraph("Uses **bold** and `code`.\nSecond line"), .paragraph("Next")]),
@@ -79,14 +83,32 @@ struct LicencesScreenTests {
     #expect(plain.runs.count == 1)
   }
 
-  @Test("should draw every block under the title")
+  @Test("should draw every block under the title and the introduction")
   func drawsBlocks() throws {
     let tree = try LicencesScreen(
       blocks: [.heading(level: 2, text: "First"), .paragraph("Second")], onBack: {}
     ).inspect()
 
     _ = try tree.find(text: L10n.string(.settingsAboutLicences))
+    _ = try tree.find(text: L10n.string(.licencesIntro))
     _ = try tree.find(text: "First")
     _ = try tree.find(text: "Second")
+  }
+
+  @Test("should word the headings and columns it knows from the app's strings")
+  func wordsHeadingsAndColumns() throws {
+    let tree = try LicencesScreen(
+      blocks: [
+        .heading(level: 2, text: "Rust crates of navia"),
+        .tableRow(cells: ["Crate", "Version", "Licence", "Copyright"], isHeader: true),
+        .tableRow(cells: ["Library", "1.0", "MIT"], isHeader: false),
+      ], onBack: {}
+    ).inspect()
+
+    _ = try tree.find(text: L10n.string(.licencesSectionRust))
+    _ = try tree.find(text: L10n.string(.licencesColumnPackage))
+    _ = try tree.find(text: L10n.string(.licencesColumnCopyright))
+    // A body cell is shown as the file has it
+    _ = try tree.find(text: "Library")
   }
 }

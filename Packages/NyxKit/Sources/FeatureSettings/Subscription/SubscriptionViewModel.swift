@@ -114,7 +114,8 @@ public final class SubscriptionViewModel: BaseViewModel {
         return
       }
       apply(status: status, offers: offers)
-      if !state.isDone && offers.isEmpty && !status.isLinked && !sellsNone(status) {
+      // Of the status as shown, which may keep a used up line the one just read has not
+      if !state.isDone && offers.isEmpty && !status.isLinked && !showsUsedUp {
         state.notice = .unavailable
         askForOffersAgain()
       }
@@ -281,7 +282,7 @@ public final class SubscriptionViewModel: BaseViewModel {
         guard let (status, offers) = loaded else { continue }
         self.apply(status: status, offers: offers)
         if self.state.isDone { return }
-        if status.isLinked || self.sellsNone(status) {
+        if status.isLinked || self.showsUsedUp {
           self.state.notice = nil
           return
         }
@@ -309,6 +310,7 @@ public final class SubscriptionViewModel: BaseViewModel {
   }
 
   private func apply(status: SubscriptionStatus, offers: [SubscriptionOffer]) {
+    let status = keepingLine(status)
     state.status = status
     let isChange = reason == .change
     // A used up month keeps the paywall open, as only it says why a call or a chat is refused
@@ -324,6 +326,20 @@ public final class SubscriptionViewModel: BaseViewModel {
     // The yearly plan, the first of the list, is the one the screen starts on
     if state.selectedOffer == nil { state.selectedOfferId = state.offers.first?.id }
   }
+
+  /// A restore forgets the used up month before the issuer has answered it again: a store plan's
+  /// line stays until a batch or that answer is there.
+  private func keepingLine(_ status: SubscriptionStatus) -> SubscriptionStatus {
+    guard let shown = state.status, sellsNone(shown), status.enforced, status.tier == .active,
+      !status.canSubscribe, !status.isLinked, !status.hasBatch, !status.isMonthRemembered
+    else { return status }
+    var kept = status
+    kept.monthUsedUpUntil = shown.monthUsedUpUntil
+    return kept
+  }
+
+  /// `sellsNone` of the status on the screen.
+  private var showsUsedUp: Bool { state.status.map(sellsNone) ?? false }
 
   /// A store plan whose month is used up: the issuer knows every plan of the group as the same
   /// credential, so buying another would give no batch. Changing the plan stays offered.

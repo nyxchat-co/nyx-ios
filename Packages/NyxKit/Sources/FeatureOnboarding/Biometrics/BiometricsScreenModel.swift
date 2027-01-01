@@ -75,9 +75,10 @@ final class BiometricsScreenModel {
       onAuthenticated()
     case .failed:
       errorMessage = L10n.string(.biometricErrorAuthenticationFailed)
-    case .error(let message, let isCancellation):
-      // A cancel is the user's choice, not an error to show.
-      if !isCancellation { errorMessage = message }
+    case .error(_, let isCancellation):
+      // A cancel is the user's choice, not an error to show. The system's own text follows the
+      // phone's language, not the one picked in Nyx.
+      if !isCancellation { errorMessage = L10n.string(.biometricErrorAuthenticationFailed) }
     case .startFailed:
       errorMessage = L10n.string(.biometricErrorStartFailed)
     }

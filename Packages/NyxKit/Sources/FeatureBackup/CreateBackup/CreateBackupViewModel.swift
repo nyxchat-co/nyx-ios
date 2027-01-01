@@ -137,15 +137,20 @@ public final class CreateBackupViewModel: BaseViewModel {
   }
 
   /// The user typed one word per asked position. Right words ask for the file, dated `today`; a
-  /// wrong one keeps the screen and says so.
-  public func onConfirmClicked(typed: [String], today: Date = Date()) {
+  /// wrong one keeps the screen and says so. The date is Gregorian, as Android names the file, in
+  /// the time zone of `phoneCalendar`, whose own count of years stays out of it.
+  public func onConfirmClicked(
+    typed: [String], today: Date = Date(), phoneCalendar: Calendar = .current
+  ) {
     guard case .confirm(let asked, _) = state.phase, let held = phrase else { return }
     let right =
       typed.count == asked.count
       && zip(asked, typed).allSatisfy { held.hasWord(at: $0, typed: $1) }
     if right {
       confirmed = true
-      let day = Calendar.current.dateComponents([.year, .month, .day], from: today)
+      var gregorian = Calendar(identifier: .gregorian)
+      gregorian.timeZone = phoneCalendar.timeZone
+      let day = gregorian.dateComponents([.year, .month, .day], from: today)
       let fileName = backupFileName(
         year: day.year ?? 1970, month: day.month ?? 1, day: day.day ?? 1)
       events.send(.chooseFile(fileName: fileName))

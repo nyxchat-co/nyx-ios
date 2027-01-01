@@ -152,9 +152,11 @@ struct PayEngineDevicesTests {
   @Test("a linked device keeps the tokens it is given and wakes the chats that wait for one")
   func linkedDeviceTakes() async throws {
     let engine = engine(devices: FakeDevices(main: false))
+    var changes = engine.changed.stream().makeAsyncIterator()
 
     try await engine.take(
       GivenTokens(epoch: Self.epoch, tokens: [Data([1]), Data([2]), Data([3])]))
+    #expect(await changes.next() != nil)
 
     #expect(try await wallet.store.freshCount(epoch: Self.epoch) == 3)
     #expect(taken.withLock { $0 } == 1)

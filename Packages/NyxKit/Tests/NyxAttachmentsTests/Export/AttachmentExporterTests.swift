@@ -645,12 +645,14 @@ final class AttachmentExporterTests: Sendable {
       try await exporter.options("photo")
         == ExportOptions(
           actions: [.save, .share], warning: .none,
-          save: SaveDocument(fileName: "photo.jpg", mediaType: "image/jpeg")))
+          save: SaveDocument(
+            fileName: "\(L10n.string(.attachmentShareNamePhoto)).jpg", mediaType: "image/jpeg")))
     #expect(
       try await exporter.options("voice")
         == ExportOptions(
           actions: [.save, .share], warning: .none,
-          save: SaveDocument(fileName: "voice-message.m4a", mediaType: "audio/mp4")))
+          save: SaveDocument(
+            fileName: "\(L10n.string(.attachmentShareNameVoice)).m4a", mediaType: "audio/mp4")))
   }
 
   @Test("should name a save by the sniffed type its row holds, without decrypting it")

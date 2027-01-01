@@ -201,8 +201,28 @@ struct PaySubscriptionServiceTests {
     await engine.sessionOpened()
     #expect(await service.status().monthUsedUpUntil == Date(timeIntervalSince1970: 1_798_761_600))
 
+    #expect(await service.status().isMonthRemembered)
+
     await engine.resume()
     #expect(await service.status().monthUsedUpUntil == nil)
+    #expect(await service.status().isMonthRemembered == false)
+  }
+
+  @Test("a batch a later session brings tells the open screens")
+  func laterBatchSignals() async {
+    let (service, engine) = service(route: ScriptedRoute([Self.issued]))
+    var changes = service.changes().makeAsyncIterator()
+    let told = OSAllocatedUnfairLock(initialState: false)
+    let reader = Task {
+      _ = await changes.next()
+      told.withLock { $0 = true }
+    }
+
+    await engine.sessionOpened()
+
+    for _ in 0..<1000 where !told.withLock({ $0 }) { await Task.yield() }
+    #expect(told.withLock { $0 })
+    reader.cancel()
   }
 
   @Test("a typed code answered already_issued tells the open screens")

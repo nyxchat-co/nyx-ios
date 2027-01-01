@@ -38,6 +38,57 @@ struct SubscriptionViewModelTests {
     #expect(viewModel.state.notice == nil)
   }
 
+  @Test(
+    "a restore keeps the used up line up until the issuer answers",
+    arguments: [
+      (false, false, false), (true, false, true), (false, true, true),
+    ])
+  func restoreKeepsUsedUp(hasBatch: Bool, answered: Bool, closes: Bool) async {
+    let shown = SubscriptionStatus(
+      enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+      monthUsedUpUntil: Self.used, isMonthRemembered: true)
+    let service = FakeSubscriptionService(status: shown, offers: [Self.yearly])
+    // The restore forgets the month; then a batch comes, or the answer for a plan that ends
+    service.update {
+      $0.restoredStatus = SubscriptionStatus(
+        enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+        hasBatch: hasBatch, isMonthRemembered: answered)
+    }
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onRestore()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isDone == closes)
+    if !closes {
+      #expect(viewModel.state.status?.monthUsedUpUntil == Self.used)
+      #expect(viewModel.state.offers.isEmpty)
+    }
+  }
+
+  @Test("a code holder who buys a plan in a used up month gets out")
+  func codeHolderBuys() async {
+    let shown = SubscriptionStatus(
+      enforced: true, tier: .free, plan: .activation, canBuy: true, canSubscribe: true,
+      monthUsedUpUntil: Self.used, isMonthRemembered: true)
+    let service = FakeSubscriptionService(status: shown, offers: [Self.yearly])
+    // The plan was bought outside this screen's own button, and the month is forgotten
+    service.update {
+      $0.restoredStatus = SubscriptionStatus(
+        enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true)
+    }
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+    viewModel.onAppear()
+    await settle(viewModel)
+
+    viewModel.onRestore()
+    await settle(viewModel)
+
+    #expect(viewModel.state.isDone)
+  }
+
   @Test("a code holder with the month used up may still buy")
   func usedUpCodeHolder() async {
     let status = SubscriptionStatus(
@@ -51,6 +102,54 @@ struct SubscriptionViewModelTests {
 
     #expect(!viewModel.state.isDone)
     #expect(viewModel.state.offers == [Self.yearly])
+  }
+
+  private nonisolated static let usedUpPlan = SubscriptionStatus(
+    enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true,
+    monthUsedUpUntil: used, isMonthRemembered: true)
+  /// The same plan once a restore forgot the month, with no batch and no answer yet.
+  private nonisolated static let forgotten = SubscriptionStatus(
+    enforced: true, tier: .active, plan: .yearly, autoRenews: true, canBuy: true)
+
+  @Test("a screen shown again does not call the store out of reach beside the used up line")
+  func keptLineOnReturn() async {
+    let service = FakeSubscriptionService(status: Self.usedUpPlan)
+    let viewModel = SubscriptionViewModel(service: service, reason: .call)
+    viewModel.onAppear()
+    await settle(viewModel)
+    service.update { $0.status = Self.forgotten }
+
+    viewModel.onDisappear()
+    viewModel.onAppear()
+    await settle(viewModel)
+    viewModel.onLeave()
+
+    #expect(viewModel.state.notice == nil)
+    #expect(viewModel.state.status?.monthUsedUpUntil == Self.used)
+  }
+
+  @Test("asking for the plans again stops saying out of reach once the used up line is kept")
+  func keptLineOnRetry() async {
+    let service = FakeSubscriptionService(status: Self.free)
+    // Long enough for the line to be read and then forgotten before the store is asked again
+    let viewModel = SubscriptionViewModel(
+      service: service, reason: .call, offersRetry: .milliseconds(300))
+    viewModel.onAppear()
+    await settle(viewModel)
+    #expect(viewModel.state.notice == .unavailable)
+    let follow = Task { await viewModel.followSubscription() }
+    service.update { $0.status = Self.usedUpPlan }
+    service.change.yield()
+    while viewModel.state.status?.monthUsedUpUntil == nil { await Task.yield() }
+
+    service.update { $0.status = Self.forgotten }
+    let asked = service.offersAsked
+    while service.offersAsked == asked { await Task.yield() }
+    for _ in 0..<100 { await Task.yield() }
+    viewModel.onLeave()
+    follow.cancel()
+
+    #expect(viewModel.state.notice == nil)
   }
 
   private func makeViewModel() -> (SubscriptionViewModel, FakeSubscriptionService) {
@@ -403,6 +502,15 @@ struct SubscriptionCopyTests {
     #expect(
       SubscriptionCopy.monthUsedUp(
         SubscriptionStatus(enforced: true, tier: .active, canBuy: true), locale: locale) == nil)
+  }
+
+  @Test("a subscription date is counted in the calendar of the locale, not the phone's")
+  func dayCalendar() throws {
+    let day = try #require(SubscriptionDates.parse("2027-01-01"))
+
+    let line = SubscriptionCopy.day(day, locale: Locale(identifier: "en_US@calendar=buddhist"))
+
+    #expect(line.contains("2570"), "\(line)")
   }
 
   @Test(

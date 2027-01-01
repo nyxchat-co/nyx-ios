@@ -30,10 +30,21 @@ struct PhoneLocaleTests {
     #expect(locale.firstDayOfWeek == firstDay)
   }
 
-  @Test("the calendar stays the language's own, whatever the phone's region counts in")
-  func languageCalendar() throws {
-    #expect(try localizer(in: .persian, phone: "en_US").locale.calendar.identifier == .persian)
-    #expect(try localizer(in: .english, phone: "th_TH").locale.calendar.identifier == .gregorian)
+  @Test(
+    "the calendar is Gregorian in every language, whatever the phone counts in",
+    arguments: [
+      (AppLanguage.persian, "fa_IR@calendar=persian", "۲۰۲۵"), (.english, "th_TH", "2025"),
+    ])
+  func gregorianCalendar(language: AppLanguage, phone: String, year: String) throws {
+    let locale = try localizer(in: language, phone: phone).locale
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.dateStyle = .medium
+
+    let date = formatter.string(from: Date(timeIntervalSince1970: 1_767_100_000))
+
+    #expect(locale.calendar.identifier == .gregorian)
+    #expect(date.contains(year), "\(date)")
   }
 
   @Test("a date is written as the app's language writes it, whatever the phone's region")
