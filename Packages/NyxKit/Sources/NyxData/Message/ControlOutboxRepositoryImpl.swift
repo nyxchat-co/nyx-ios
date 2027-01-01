@@ -147,6 +147,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     var told: [CodeUnitKey: Int64] = [:]
     /// The peer devices a `chat-delete` has reached while its row waits for the others.
     var chatDeletesDelivered: Set<CodeUnitKey> = []
+    /// Who waits until no pass runs and none is asked for.
+    var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     var isAsked: Bool {
       requested || !mailboxes.isEmpty || !sessions.isEmpty || !released.isEmpty
@@ -623,6 +625,56 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     _ = try? await flush()
   }
 
+  /// Every `devices` row owed in `conversationId` is sent at once, and no row of another kind or
+  /// chat moves with it: a linked device asked for the list of this chat.
+  ///
+  /// - Returns: whether none is left queued.
+  public func releaseDevices(conversationId: String) async -> Bool {
+    do {
+      let owed = try await devicesRows(conversationId)
+      if owed.isEmpty { return true }
+      oweAtOnce(owed.map(keyOf))
+      _ = try await flush()
+      // A pass that ran already sends them in its next round, which has to be waited for
+      await idle()
+      return try await devicesRows(conversationId).isEmpty
+    } catch {
+      log.warning("The lists of a chat were not released (\(errorTypeName(error)))")
+      return false
+    }
+  }
+
+  private func devicesRows(_ conversationId: String) async throws -> [MessageControlOutboxRecord] {
+    try await outboxStore.getAll().filter {
+      KotlinText.equals($0.kind, ControlOutboxKind.devices.rawValue)
+        && KotlinText.equals($0.conversationId, conversationId)
+    }
+  }
+
+  /// How many wait for the running pass to end, for the tests.
+  var idleWaiterCount: Int { state.withLock { $0.idleWaiters.count } }
+
+  private func idle() async {
+    await withCheckedContinuation { continuation in
+      let isIdle = state.withLock { state in
+        if !state.running && !state.isAsked { return true }
+        state.idleWaiters.append(continuation)
+        return false
+      }
+      if isIdle { continuation.resume() }
+    }
+  }
+
+  /// Wakes who waits in `idle`, unless a pass runs or one is still asked for.
+  private func wakeIfIdle() {
+    let waiters = state.withLock { state in
+      if state.running || state.isAsked { return [CheckedContinuation<Void, Never>]() }
+      defer { state.idleWaiters = [] }
+      return state.idleWaiters
+    }
+    for waiter in waiters { waiter.resume() }
+  }
+
   /// Owes `peerDid`, a root we hold chats with under `ourDid`, the spare bundle `spare`, in every
   /// such chat. It goes behind the next frame to the peer, and replaces an older one still queued.
   /// `ourDid` is the DID of this device, which is a device DID on a linked device: the chats are
@@ -1007,6 +1059,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         // A request left while this pass ran has no runner now: a task of its own takes it
         if waiting { Task { [self] in _ = try? await runPasses() } }
+        wakeIfIdle()
         throw error
       }
       state.withLock { $0.running = false }
@@ -1014,6 +1067,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       dropped += pass.dropped
       owed = pass.owed
     }
+    wakeIfIdle()
     return ControlFlushSummary(sent: sent, dropped: dropped, owed: owed)
   }
 

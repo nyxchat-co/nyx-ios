@@ -15,6 +15,10 @@ import os
 /// where the handlers dedupe it with the copy a device already got, and the sender is owed the
 /// current list as a quiet `devices` row, which goes behind the next frame to it.
 ///
+/// A message the mediator took within the last `liveMs` by our clock shows that its sender is
+/// connected: the row leaves right behind it and wakes nobody. One with no time, or an older one,
+/// leaves the row quiet.
+///
 /// A device with no DID under that root got no copy whatever the sender named, so it is relayed
 /// to as well. At Maximum a device makes its DID in a chat some time after it is linked, and what
 /// is relayed waits for it (`SyncOutbox`).
@@ -27,6 +31,8 @@ import os
 /// At Maximum it waits as every other quiet row does: a frame to one chat alone there would tell
 /// the mediator which pair the start came over.
 public final class StaleListRelay: Sendable {
+  private static let liveMs: Int64 = 10_000
+
   private let devices: DeviceStore
   private let conversations: ConversationStore
   private let groupMembers: GroupMemberStore
@@ -36,7 +42,7 @@ public final class StaleListRelay: Sendable {
       async throws -> Void
   private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
   private let clock: any NyxClock
-  /// The recipients and list tags a call start has already sent a list to, in this process.
+  /// The recipients and list tags a list has already been released to, in this process.
   let released = OSAllocatedUnfairLock(initialState: Set<[String?]>())
 
   /// The erase of this phone: what the erased account sent says nothing of the next one.
@@ -114,13 +120,19 @@ public final class StaleListRelay: Sendable {
     guard let list = missed else { return }
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
-    // Only a call new here, and once for each recipient and list: a start sent again and again
-    // makes this phone answer once
-    if callStart, newCall,
+    // Only a call new here or a live message, and once for each recipient and list: what is sent
+    // again and again makes this phone answer once. At Maximum the row waits
+    let due = callStart ? newCall : isLive(json)
+    if due, !(await outbox.isPerConversation()),
       released.withLock({ $0.insert([recipient, list.tag]).inserted })
     {
       await release(conversationId, recipient)
     }
+  }
+
+  private func isLive(_ json: JSONObject) -> Bool {
+    guard let received = InboundReceivedAt.of(json) else { return false }
+    return abs(clock.currentTimeMillis - received) <= Self.liveMs
   }
 
   /// Whether `device` has a DID filed under `root`, one of `named` when that is given.

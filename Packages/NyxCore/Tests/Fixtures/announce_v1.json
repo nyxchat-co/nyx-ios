@@ -1,0 +1,13 @@
+{
+  "about": "The `announce` ask of a linked device and the answers of the main device (protocol 7.7), as both apps write them. Each is one item of the body of a sync message. `at` is the time of the ask in unix milliseconds; the ids are test data.",
+  "ask": {
+    "t": "ask",
+    "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21",
+    "op": "announce",
+    "args": { "conv": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55", "at": 1796000000000 }
+  },
+  "done": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": true, "result": {} },
+  "later": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "later" } },
+  "main_only": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "main-only" } },
+  "unsupported": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "unsupported" } }
+}

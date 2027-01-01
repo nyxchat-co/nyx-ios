@@ -21,6 +21,7 @@ public struct RatchetSealer: RatchetPacking {
   private let service: @Sendable () -> RatchetService
   private let devices: @Sendable () -> DeviceDirectory
   private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
+  private let mayOpen: @Sendable (_ from: String, _ to: String) async -> Bool
   private let clock: any NyxClock
   private let newID: @Sendable () -> String
 
@@ -30,12 +31,14 @@ public struct RatchetSealer: RatchetPacking {
     service: @escaping @Sendable () -> RatchetService,
     devices: @escaping @Sendable () -> DeviceDirectory,
     firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    mayOpen: @escaping @Sendable (_ from: String, _ to: String) async -> Bool,
     clock: any NyxClock = SystemClock(),
     newID: @escaping @Sendable () -> String = WireLimits.newID
   ) {
     self.service = service
     self.devices = devices
     self.firstWriteHeld = firstWriteHeld
+    self.mayOpen = mayOpen
     self.clock = clock
     self.newID = newID
   }
@@ -63,7 +66,8 @@ public struct RatchetSealer: RatchetPacking {
       if ratchet.isHeld(ourDid: from, peerDid: to) { throw error }
       // A device that parked a spare is reached from it, so no `init` has to leave for it
       guard try await startFromSpare(ratchet, from: from, to: to) else {
-        if try await mayAskForSession(from: from, to: to) {
+        // A linked device asks only a contact that can know it (`Introductions`)
+        if try await mayAskForSession(from: from, to: to), await mayOpen(from, to) {
           await ratchet.requestReset(ourDid: from, peerDid: to, reason: .new)
         }
         throw error

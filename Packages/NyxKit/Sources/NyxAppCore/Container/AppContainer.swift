@@ -499,7 +499,7 @@ public final class AppContainer: Sendable {
     [
       transferLockCleanup, capturedFrames, cameraVideos, pickedFiles,
       PendingShareLockCleanup(store: pendingShareStore), hiddenReveal,
-      session().hiddenCodeRepository,
+      session().hiddenCodeRepository, session().introductions,
       RatchetLockCleanup(provider: ratchetCryptoProvider),
       deliveredReceipts,
     ]

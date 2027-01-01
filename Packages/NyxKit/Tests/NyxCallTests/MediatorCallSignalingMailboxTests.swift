@@ -95,7 +95,7 @@ struct MediatorCallSignalingMailboxTests {
       mediatorDID: "did:peer:2.EzMediator")
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: ringAuthority,
-      firstWriteHeld: { $0 == held }, funding: funding, isPayEnforced: isPayEnforced,
+      firstWriteHeld: { $0 == held }, introduced: { _ in true }, funding: funding, isPayEnforced: isPayEnforced,
       isMailbox: isMailbox, mailboxControl: control,
       mailboxPacker: mailboxSide, bringUpMailbox: { [mailboxSide] _ in mailboxSide.linkComesUp })
   }

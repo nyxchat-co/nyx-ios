@@ -124,7 +124,7 @@ struct GroupCallManagerTests {
       isOnMailbox: { [isOnMailbox] _ in isOnMailbox.withLock { $0 } },
       firstWriteHeld: { [isHeld] _ in isHeld.withLock { $0 } },
       keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
-      releasePairs: { [pairs] in pairs.withLock { $0.append("release") } }, isLinked: { linked },
+      releasePairs: { [pairs] in pairs.withLock { $0.append("release") } }, isLinked: { linked }, introduce: { _ in },
       leavesTor: { isTor.withLock { $0 } }, isLocked: { [isLocked] in isLocked.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },

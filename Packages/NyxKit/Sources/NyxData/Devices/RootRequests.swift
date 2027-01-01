@@ -47,6 +47,8 @@ public actor RootRequests {
   public static let errorMainOnly = "main-only"
   /// The request was made too long ago by the clock of the main device, or ahead of it.
   public static let errorStale = "stale"
+  /// A list could not leave yet: no session, a held pair or nobody paying. It stays owed.
+  public static let errorLater = "later"
   private static let maxMembers = 100
   private static let historyAnswersKept = 8
   /// How many asks already taken are remembered with their answers.
@@ -412,6 +414,16 @@ public actor RootRequests {
     case Ask.history:
       guard let qr = await ops.history() else { return failed(ask.id, Self.errorFailed) }
       return done(ask.id, JSONObject(["qr": .string(qr)]))
+    case Ask.announce:
+      // At Maximum a list waits for a frame of its chat, whoever asks
+      if anonymity.isOn { return failed(ask.id, Self.errorMainOnly) }
+      guard let conversationId = ask.args.optNonEmptyString("conv") else {
+        return failed(ask.id, Self.errorFailed)
+      }
+      guard await ops.announce(conversationId: conversationId) else {
+        return failed(ask.id, Self.errorLater)
+      }
+      return done(ask.id, JSONObject())
     default:
       return failed(ask.id, Self.errorUnsupported)
     }

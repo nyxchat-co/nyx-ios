@@ -306,6 +306,7 @@ public actor GroupCallManager {
     keepPairsHeld: @escaping @Sendable () -> Void,
     releasePairs: @escaping @Sendable () async -> Void,
     isLinked: @escaping @Sendable () async -> Bool,
+    introduce: @escaping @Sendable (_ groupId: String) async -> Void,
     leavesTor: @escaping @Sendable () -> Bool,
     isLocked: @escaping @Sendable () -> Bool,
     holdSession: @escaping @Sendable (Bool) -> Void = { _ in },
@@ -334,6 +335,7 @@ public actor GroupCallManager {
     self.keepPairsHeld = keepPairsHeld
     self.releasePairs = releasePairs
     self.isLinked = isLinked
+    self.introduce = introduce
     self.leavesTor = leavesTor
     self.isLocked = isLocked
     self.holdSession = holdSession

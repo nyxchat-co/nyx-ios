@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import NyxDomain
+import NyxFixtures
 import NyxFoundation
 import NyxProtocol
 import NyxTestSupport
@@ -360,9 +361,9 @@ struct LinkDevicesTests {
   }
 
   @Test(
-    "a peer gets the list of a new device at once, with a spare handed over or none, and a removed device's list too",
+    "the list of a new device is queued quietly, with a spare handed over or none, and a removed device's list leaves at once",
     arguments: [false, true])
-  func listReleasedAtOnce(hasSpare: Bool) async throws {
+  func linkingListIsQuiet(hasSpare: Bool) async throws {
     let root = "did:peer:2.EzRoot"
     let peer = "did:peer:2.EzAna"
     try await storage.insert(
@@ -375,10 +376,12 @@ struct LinkDevicesTests {
     _ = await linker().link(code())
     let device = try #require(try await store.ownDevice(id: Self.nonce))
     let released = OSAllocatedUnfairLock(initialState: [String]())
+    let owed = OSAllocatedUnfairLock(initialState: [String]())
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: FakeLinkSigner(), outbox: outbox,
+      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
       spares: { root, peer in
         hasSpare
           ? SpareHandOver(
@@ -395,10 +398,11 @@ struct LinkDevicesTests {
       bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
 
     try await lists.takeKeys(from: device, keys)
-    #expect(released.withLock { $0 } == [peer])
+    #expect(owed.withLock { $0 } == [peer])
+    #expect(released.withLock { $0 } == [])
 
     try await lists.withdraw(ownDeviceId: device.id)
-    #expect(released.withLock { $0 } == [peer, peer])
+    #expect(released.withLock { $0 } == [peer])
   }
 
   @Test("a removed device's DID is forgotten again once its row is retired")
@@ -585,6 +589,65 @@ struct LinkDevicesTests {
     try await store.noteRaisedLevel(maximum, rev: 3)
     #expect(await requests.ask(Ask.takeCode, timeout: .milliseconds(50)) == .failed("main-only"))
     #expect(wire.sent.count == 3)
+  }
+
+  /// `announce_v1.json`: the ask and the answers as both apps write them.
+  private static func announceFixture() throws -> JSONObject {
+    try JSONObject(
+      parsing: String(decoding: try Fixtures.data("announce_v1.json"), as: UTF8.self))
+  }
+
+  /// The one sync item of the frame that left.
+  private func sentItem() throws -> JSONObject {
+    let envelope = try JSONObject(parsing: try #require(wire.sent.last).envelope)
+    let body =
+      try envelope.optJSONObject("body") ?? JSONObject(parsing: envelope.optString("body"))
+    return try #require(body.optJSONArray("items")?.optJSONObject(0))
+  }
+
+  @Test("a linked device writes the announce ask of the fixture")
+  func announceAskOfTheFixture() async throws {
+    let fixture = try #require(try Self.announceFixture().optJSONObject("ask"))
+    let args = try #require(fixture.optJSONObject("args"))
+    try await store.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "o",
+        linkPeerDid: "p"))
+    let requests = RootRequests(
+      store: store, directory: directory, outbox: outbox, ops: FakeRootOps(),
+      anonymity: FixedAnonymity(isOn: false), arrival: MemoryHistoryArrival(),
+      clock: ManualClock(wallMillis: args.optLong("at")))
+
+    _ = await requests.askOnce(
+      Ask.announce, args: JSONObject(["conv": .string(args.optString("conv"))]),
+      timeout: .milliseconds(50))
+
+    var written = try sentItem()
+    written.put("id", fixture.optString("id"))
+    #expect(written == fixture)
+  }
+
+  @Test(
+    "the main device answers announce as the fixture does, and releases nothing it refuses",
+    arguments: [
+      (false, Ask.announce, "c1", "announce c1", "done"),
+      (false, Ask.announce, "stuck", "announce stuck", "later"),
+      (true, Ask.announce, "c1", "", "main_only"),
+      (false, "not-an-ask", "c1", "", "unsupported"),
+    ])
+  func announceAnswers(
+    atMaximum: Bool, op: String, conv: String, ran: String, answer: String
+  ) async throws {
+    let fixture = try Self.announceFixture()
+    let id = try #require(fixture.optJSONObject("ask")).optString("id")
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+
+    await requests(anonymity: atMaximum, ops: ops).take(
+      from: device, Ask(id: id, op: op, args: JSONObject(["conv": .string(conv)])))
+
+    #expect(ops.ran == (ran.isEmpty ? [] : [ran]))
+    #expect(try sentItem() == fixture.optJSONObject(answer))
   }
 
   @Test("the main device reads what an accept-group ask names, and a 1.0 ask with a row alone")
@@ -1023,6 +1086,11 @@ private final class FakeRootOps: RootOps {
   func acceptGroup(inviteId: String, groupId: String?, inviterGroupDid: String?) async -> Bool {
     record("acceptGroup \(inviteId) \(groupId ?? "-") \(inviterGroupDid ?? "-")")
     return true
+  }
+  /// A list of the chat "stuck" cannot leave.
+  func announce(conversationId: String) async -> Bool {
+    record("announce \(conversationId)")
+    return conversationId != "stuck"
   }
   func inviteToGroup(_ groupId: String, members: [String]) async -> Bool {
     record("inviteToGroup")

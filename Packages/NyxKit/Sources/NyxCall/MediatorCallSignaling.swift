@@ -29,6 +29,8 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// Whether nothing is to be written from a DID of ours yet (`FirstWriteWait`): no signal of a
   /// call and no TURN request leaves from it then.
   private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
+  /// Whether the contact can know this device, asked before an offer leaves (`Introductions`).
+  private let introduced: @Sendable (CallPeer) async -> Bool
   private let isMailbox: @Sendable (String) async throws -> Bool
   private let mailboxControl: (any WhistleControl)?
   private let mailboxPacker: (any MailboxPeerPacking)?
@@ -50,6 +52,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     client: MediatorControlClient, packer: any MediatorFramePacking,
     ringAuthority: any CallRingAuthority,
     firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    introduced: @escaping @Sendable (CallPeer) async -> Bool,
     funding: (any PayFunding)? = nil,
     isPayEnforced: @escaping @Sendable () -> Bool = { true },
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -63,6 +66,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
     self.devices = devices
     self.client = client
     self.firstWriteHeld = firstWriteHeld
+    self.introduced = introduced
     self.isMailbox = isMailbox
     self.mailboxControl = mailboxControl
     self.mailboxPacker = mailboxPacker
@@ -84,6 +88,11 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// device, that is the one relay of a single-device call. A signal that waits for a connection
   /// waits as long as the call itself waits to reconnect.
   public func relay(_ signal: CallSignal, to peer: CallPeer) async -> CallRelayResult {
+    // A linked device offers a call only to a contact that can know it: to any other nothing is
+    // relayed, so nothing rings for a call that would be dropped
+    if signal.kind == .offer, !(await introduced(peer)) {
+      return .failed(.unavailable, mayBeQueued: false)
+    }
     guard signal.waitsForConnection else { return await relayToDevices(signal, peer: peer) }
     let result = try? await withTimeoutOrNil(
       .milliseconds(CallConstants.giveUpReconnectingMs), clock: clock

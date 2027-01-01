@@ -6829,6 +6829,24 @@ and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker'
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
 the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
 
+## Linking a computer
+
+Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row
+quietly, as nyx-android does, and it goes behind the next frame to that peer. Two things release it
+sooner: a linked device's ask `announce {conv}` (`RootRequests`, `releaseDevices(conversationId:)`;
+`later` while a row stays queued, `main-only` at Maximum), and a message of that peer the mediator
+took within 10 s by this phone's clock (`StaleListRelay`). A removed device's list still leaves at
+once below Maximum.
+
+Until the contact can know it, a linked device sends it no `init` and offers it no call
+(`Introductions`): it has been heard from, or the main device has answered `announce` for the chat
+(`unsupported` counts: such a main device announces at linking). A join of a group call asks first,
+for up to 3 s, and goes on. At Maximum and on the main device nothing waits.
+
+A callee that was offline can still get a linked device's offer ahead of the list queued for it, and
+drops it as an offer of an unknown DID: `CallInbox` does not hold such an offer until the queue of
+the connect is taken, on either app.
+
 ## Privacy level of a linked device
 
 A linked device goes down to the level of its main device and no lower; picking a lower one says

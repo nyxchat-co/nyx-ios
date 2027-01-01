@@ -189,6 +189,32 @@ extension SessionContainer {
     }
   }
 
+  /// Whether a contact can know this linked device yet, and the ask that makes it so.
+  var introductions: Introductions {
+    single {
+      Introductions(
+        directory: deviceDirectory, requests: { [unowned self] in rootRequests },
+        atMaximum: { [unowned self] in
+          if app.maximumAnonymity.isOn { return true }
+          return try await deviceStore.mainLevel()
+            == PrivacyLevel.allCases.firstIndex(of: .maximum)
+        },
+        heard: { [unowned self] ours, peer in
+          try await ratchetStore.sessionsOf(ourDid: ours, peerDid: peer).contains {
+            $0.lastRxAt > 0
+          }
+        },
+        chatOf: { [unowned self] ours, peer in
+          try await ratchetPeerDirectory.conversationOf(ourDid: ours, peerDid: peer)
+        },
+        askSession: { [unowned self] ours, peer in
+          guard (try? await ratchetService.hasSession(ourDid: ours, peerDid: peer)) == false
+          else { return }
+          await ratchetService.requestReset(ourDid: ours, peerDid: peer, reason: .new)
+        })
+    }
+  }
+
   var rootRequests: RootRequests {
     single {
       RootRequests(
@@ -204,7 +230,10 @@ extension SessionContainer {
             groupRepository: groupRepository, userRepository: app.userRepository,
             requireConnection: app.requireConnection),
           messages: messageRepository, requestWithCode: requestWithCode,
-          requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats),
+          requestWithScan: requestWithScan, historyServer: historyServer, spread: spreadChats,
+          releaseLists: { [unowned self] conversationId in
+            await controlOutboxRepository.releaseDevices(conversationId: conversationId)
+          }),
         anonymity: app.maximumAnonymity,
         arrival: app.historyArrival)
     }
@@ -288,6 +317,7 @@ extension SessionContainer {
     if singles.isBuilt("linkDeviceUseCase") { await linkDeviceUseCase.forget() }
     if singles.isBuilt("fetchHistory") { await fetchHistory.forget() }
     if singles.isBuilt("rootRequests") { await rootRequests.forgetAll() }
+    if singles.isBuilt("introductions") { introductions.forget() }
     if singles.isBuilt("syncOutbox") { syncOutbox.forgetAll() }
     if singles.isBuilt("mailboxMigrator") { await mailboxMigrator.forgetMintWait() }
     app.owedHistory.setAwaited(false)

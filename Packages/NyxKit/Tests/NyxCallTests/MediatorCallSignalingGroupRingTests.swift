@@ -60,7 +60,7 @@ struct MediatorCallSignalingGroupRingTests {
     }
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
-      firstWriteHeld: { _ in false },
+      firstWriteHeld: { _ in false }, introduced: { _ in true },
       isMailbox: { _ in false }, devices: LinkedDevice(), newID: { "relay" })
   }
 

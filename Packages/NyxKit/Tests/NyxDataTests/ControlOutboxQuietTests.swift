@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 import NyxDomain
 import NyxFoundation
+import NyxNetwork
 import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
@@ -104,6 +105,53 @@ struct ControlOutboxQuietTests {
   }
 
   private var devicesBody: DevicesBody { DevicesBody(list: Data([1, 2, 3]), bundles: []) }
+
+  @Test("an announce sends every list owed in its chat and no other row, and says when one stays")
+  func chatListsAreReleased() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await direct("d2", peer: Self.ben)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    try await repository.oweDevices(conversationId: "d2", recipient: Self.ben, body: devicesBody)
+    let spare = SpareBundle(
+      otk: Data(repeating: 1, count: 32), kem: Data(repeating: 2, count: PeerBundle.kemBytes),
+      caps: 0)
+    try await repository.oweSpare(ourDid: Self.ours, peerDid: Self.ana, spare: spare)
+    try await enqueue(.profileName, "d1", Self.ana)
+    wire.leaveUnpaid([Self.ana])
+
+    #expect(await repository.releaseDevices(conversationId: "d1") == false)
+
+    wire.leaveUnpaid([])
+    wire.reset()
+    #expect(await repository.releaseDevices(conversationId: "d1"))
+    #expect(try types == [DIDCommType.devices.rawValue])
+    #expect(
+      try await owed == [
+        "DEVICES|\(Self.ben)", "PROFILE_NAME|\(Self.ana)", "SPARE|\(Self.ana)",
+      ])
+    #expect(await repository.releaseDevices(conversationId: "d1"), "nothing owed is done")
+  }
+
+  @Test("an announce that finds a pass running waits for it to send the lists")
+  func announceWaitsForTheRunningPass() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await direct("d2", peer: Self.ben)
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+    _ = try await repository.setChatTimer(conversationId: "d2", secs: 60)
+    let gate = AsyncOneShot<Bool>()
+    wire.onSend { _ = try? await gate.value() }
+    let pass = Task { [repository] in _ = try await repository.flush() }
+    #expect(await waitUntil { wire.sent.count == 1 })
+
+    let announce = Task { [repository] in await repository.releaseDevices(conversationId: "d1") }
+    #expect(await waitUntil { repository.idleWaiterCount == 1 })
+    gate.complete(true)
+
+    #expect(await announce.value)
+    try await pass.value
+  }
 
   @Test("a device list and a spare bundle wait for a release, and then leave behind it")
   func deviceRowsAreQuiet() async throws {
