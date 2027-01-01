@@ -96210,79 +96210,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يقرر iOS متى يُسمح للتطبيقات بالعمل في الخلفية. يمسح Nyx نفسه عندما يسمح له iOS بالعمل بعد انتهاء المدة، وفي أبعد حد لحظة يفتحه أي شخص. إذا أغلقت Nyx من مبدّل التطبيقات، فلن يشغّله iOS حتى يُفتح."
+            "value" : "يقرر iOS متى يُسمح للتطبيقات بالعمل في الخلفية. يمسح Nyx نفسه عندما يسمح له iOS بالعمل بعد انتهاء المدة. إذا أغلقت Nyx من مبدّل التطبيقات، فلن يشغّله iOS حتى يُفتح. والوقت الذي يكون فيه الهاتف مطفأً، أو أُعيد تشغيله ولم يُفتح قفله بعد، يُحتسب فقط حتى التذكير الأول."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS entscheidet, wann Apps im Hintergrund laufen dürfen. Nyx löscht sich selbst, sobald iOS es nach Ablauf der Zeit ausführen lässt, spätestens aber in dem Moment, in dem jemand es öffnet. Wenn Sie Nyx im App-Umschalter wegwischen, führt iOS es erst wieder aus, wenn es geöffnet wird."
+            "value" : "iOS entscheidet, wann Apps im Hintergrund laufen dürfen. Nyx löscht sich selbst, sobald iOS es nach Ablauf der Zeit ausführen lässt. Wenn Sie Nyx im App-Umschalter wegwischen, führt iOS es erst wieder aus, wenn es geöffnet wird. Die Zeit, in der das Telefon ausgeschaltet ist oder nach einem Neustart noch nicht entsperrt wurde, zählt nur bis zur ersten Erinnerung."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS decides when apps may run in the background. Nyx erases itself when iOS lets it run after the time is up, and at the latest the moment anyone opens it. If you swipe Nyx away in the app switcher, iOS won't run it until it is opened."
+            "value" : "iOS decides when apps may run in the background. Nyx erases itself when iOS lets it run after the time is up. If you swipe Nyx away in the app switcher, iOS won't run it until it is opened. Time while the phone is off, or restarted and not unlocked yet, counts only up to the first reminder."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS decide cuándo las apps pueden ejecutarse en segundo plano. Nyx se borra solo cuando iOS le permite ejecutarse después de que se acabe el tiempo, y como muy tarde en el momento en que alguien lo abre. Si cierra Nyx deslizándola en el selector de apps, iOS no la ejecutará hasta que se abra."
+            "value" : "iOS decide cuándo las apps pueden ejecutarse en segundo plano. Nyx se borra solo cuando iOS le permite ejecutarse después de que se acabe el tiempo. Si cierra Nyx deslizándola en el selector de apps, iOS no la ejecutará hasta que se abra. El tiempo que el teléfono pasa apagado, o reiniciado y aún sin desbloquear, solo cuenta hasta el primer recordatorio."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS تصمیم می‌گیرد برنامه‌ها چه زمانی در پس‌زمینه اجرا شوند. Nyx وقتی iOS پس از پایان مهلت اجازهٔ اجرا بدهد خودش را پاک می‌کند، و حداکثر در لحظه‌ای که کسی آن را باز کند. اگر Nyx را از نمای برنامه‌های اخیر کنار بزنید، iOS آن را اجرا نمی‌کند تا زمانی که باز شود."
+            "value" : "iOS تصمیم می‌گیرد برنامه‌ها چه زمانی در پس‌زمینه اجرا شوند. Nyx وقتی iOS پس از پایان مهلت اجازهٔ اجرا بدهد خودش را پاک می‌کند. اگر Nyx را از نمای برنامه‌های اخیر کنار بزنید، iOS آن را اجرا نمی‌کند تا زمانی که باز شود. زمانی که گوشی خاموش است، یا راه‌اندازی مجدد شده و هنوز قفلش باز نشده، فقط تا اولین یادآوری حساب می‌شود."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS décide quand les apps peuvent s'exécuter en arrière-plan. Nyx s'efface dès qu'iOS le laisse s'exécuter après l'échéance, et au plus tard au moment où quelqu'un l'ouvre. Si vous faites glisser Nyx hors du sélecteur d'apps, iOS ne l'exécutera plus avant qu'elle soit ouverte."
+            "value" : "iOS décide quand les apps peuvent s'exécuter en arrière-plan. Nyx s'efface dès qu'iOS le laisse s'exécuter après l'échéance. Si vous faites glisser Nyx hors du sélecteur d'apps, iOS ne l'exécutera plus avant qu'elle soit ouverte. Le temps pendant lequel le téléphone est éteint, ou redémarré et pas encore déverrouillé, ne compte que jusqu’au premier rappel."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS decide quando le app possono funzionare in background. Nyx si cancella da sola quando iOS la fa partire dopo la scadenza e, al più tardi, nel momento in cui qualcuno la apre. Se chiude Nyx dal selettore di app, iOS non la avvierà finché non verrà aperta."
+            "value" : "iOS decide quando le app possono funzionare in background. Nyx si cancella da sola quando iOS la fa partire dopo la scadenza. Se chiude Nyx dal selettore di app, iOS non la avvierà finché non verrà aperta. Il tempo in cui il telefono è spento, o riavviato e non ancora sbloccato, conta solo fino al primo promemoria."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックグラウンドでアプリをいつ実行するかは iOS が決めます。Nyx は、期限が過ぎたあとに iOS が実行を許可した時点で自分を消去し、遅くとも誰かが開いた瞬間に消去します。アプリスイッチャーで Nyx を上にスワイプして終了すると、開かれるまで iOS は Nyx を実行しません。"
+            "value" : "バックグラウンドでアプリをいつ実行するかは iOS が決めます。Nyx は、期限が過ぎたあとに iOS が実行を許可した時点で自分を消去します。アプリスイッチャーで Nyx を上にスワイプして終了すると、開かれるまで iOS は Nyx を実行しません。端末の電源が切れている時間や、再起動後にまだロックが解除されていない時間は、最初のリマインダーまでしか数えられません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱이 백그라운드에서 언제 실행될 수 있는지는 iOS가 결정합니다. Nyx는 시간이 지난 뒤 iOS가 실행을 허용하면 스스로 지워지며, 늦어도 누군가 앱을 여는 순간 지워집니다. 앱 전환기에서 Nyx를 위로 밀어 종료하면 앱이 열릴 때까지 iOS가 Nyx를 실행하지 않습니다."
+            "value" : "앱이 백그라운드에서 언제 실행될 수 있는지는 iOS가 결정합니다. Nyx는 시간이 지난 뒤 iOS가 실행을 허용하면 스스로 지워집니다. 앱 전환기에서 Nyx를 위로 밀어 종료하면 앱이 열릴 때까지 iOS가 Nyx를 실행하지 않습니다. 휴대폰이 꺼져 있거나 다시 시작된 뒤 아직 잠금을 해제하지 않은 시간은 첫 번째 알림까지만 계산됩니다."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O iOS decide quando os apps podem ser executados em segundo plano. O Nyx se apaga sozinho quando o iOS o deixa ser executado depois que o tempo acaba e, o mais tardar, no momento em que alguém o abre. Se você deslizar o Nyx para fora no seletor de apps, o iOS não o executará até que seja aberto."
+            "value" : "O iOS decide quando os apps podem ser executados em segundo plano. O Nyx se apaga sozinho quando o iOS o deixa ser executado depois que o tempo acaba. Se você deslizar o Nyx para fora no seletor de apps, o iOS não o executará até que seja aberto. O tempo em que o telefone fica desligado, ou reiniciado e ainda não desbloqueado, só conta até o primeiro lembrete."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS сам решает, когда приложениям можно работать в фоне. Nyx стирает себя, когда iOS разрешает ему запуститься после истечения срока, и не позднее чем в тот момент, когда кто-то его откроет. Если смахнуть Nyx в переключателе приложений, iOS не запустит его, пока его не откроют."
+            "value" : "iOS сам решает, когда приложениям можно работать в фоне. Nyx стирает себя, когда iOS разрешает ему запуститься после истечения срока. Если смахнуть Nyx в переключателе приложений, iOS не запустит его, пока его не откроют. Время, пока телефон выключен или перезагружен и ещё не разблокирован, засчитывается только до первого напоминания."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS odlučuje kada aplikacije smeju da rade u pozadini. Nyx briše sam sebe kada mu iOS dozvoli da se pokrene nakon isteka vremena, a najkasnije u trenutku kada ga neko otvori. Ako Nyx zatvorite prevlačenjem u prebacivaču aplikacija, iOS ga neće pokretati dok se ne otvori."
+            "value" : "iOS odlučuje kada aplikacije smeju da rade u pozadini. Nyx briše sam sebe kada mu iOS dozvoli da se pokrene nakon isteka vremena. Ako Nyx zatvorite prevlačenjem u prebacivaču aplikacija, iOS ga neće pokretati dok se ne otvori. Vreme dok je telefon isključen, ili ponovo pokrenut a još nije otključan, računa se samo do prvog podsetnika."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iOS 决定应用何时可以在后台运行。时间到期后，一旦 iOS 允许 Nyx 运行，它就会自行抹除；最迟在有人打开它的那一刻抹除。如果你在应用切换器中把 Nyx 划掉，iOS 在它被打开之前不会运行它。"
+            "value" : "iOS 决定应用何时可以在后台运行。时间到期后，一旦 iOS 允许 Nyx 运行，它就会自行抹除。如果你在应用切换器中把 Nyx 划掉，iOS 在它被打开之前不会运行它。手机关机期间，以及重启后尚未解锁期间，时间只计到第一次提醒为止。"
           }
         }
       }
