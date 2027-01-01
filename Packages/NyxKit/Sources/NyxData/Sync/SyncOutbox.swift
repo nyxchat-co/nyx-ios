@@ -243,6 +243,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// `pictureChanged` for the applier, which keeps it from telling anything else: one another
+  /// device sent was overtaken by the picture here.
+  public func retellPicture(conversationId: String?) async {
+    await Self.$applyingRemote.withValue(false) {
+      await pictureChanged(conversationId: conversationId)
+    }
+  }
+
   public func localDelete(conversationId: String, wireIds: [String]) async {
     guard !Self.applyingRemote, !wireIds.isEmpty else { return }
     let conv = await syncId(ofChat: conversationId)
@@ -645,6 +653,15 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       case .read, .settings, .picture: true
       default: false
       }
+    if case .picture(let chat, _, let jpeg) = item {
+      // Under the lock a picture saved here is told under: one saved since this one was taken is
+      // the newer one and stays the one queued
+      try await numbering.withLock { [self] in
+        guard try await store.picture(of: chat)?.jpeg == jpeg else { return }
+        try await queue(item, for: others, replacing: true, sends: nil, passingOn: true)
+      }
+      return
+    }
     try await queue(
       item, for: others, replacing: replacing, sends: nil, keeping: kept, passingOn: true)
   }
@@ -930,10 +947,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       guard case .settings(let before)? = decode(queued) else { return item }
       let next = joined(before, state)
       // The level this main device says keeps the revision it was said with: a name passed on
-      // from a linked device must not lift it
-      let said =
-        passingOn ? before : queued.map(isRelayed) == true ? state : nil
-      guard let said, said.level != nil else { return .settings(next) }
+      // from a linked device must not lift it. A name with no revision of its own is ordered by
+      // the item's, and goes under that one
+      let queuedRelayed = queued.map(isRelayed) == true
+      guard passingOn || queuedRelayed else { return .settings(next) }
+      let (said, passed) = passingOn ? (before, state) : (state, before)
+      guard said.level != nil, passed.name == nil || passed.nameRev != nil else {
+        return .settings(next)
+      }
       return .settings(
         SyncSettingsState(rev: said.rev, name: next.name, level: next.level, nameRev: next.nameRev))
     default:

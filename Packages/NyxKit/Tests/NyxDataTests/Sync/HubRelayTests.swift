@@ -64,12 +64,14 @@ struct HubRelayTests {
   private func outbox(_ routes: any SyncRoutes = LinkPairSyncRoutes()) -> SyncOutbox {
     SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock)
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, routes: routes, clock: clock,
+      sleeper: TestClock())
   }
 
   private func applier(
     _ outbox: SyncOutbox, routes: any SyncRoutes = LinkPairSyncRoutes(),
-    whileDecoding: @escaping @Sendable () async -> Void = {}
+    whileDecoding: @escaping @Sendable () async -> Void = {},
+    beforePassingOn: @escaping @Sendable () async -> Void = {}
   ) -> SyncApplier {
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
@@ -110,7 +112,10 @@ struct HubRelayTests {
           if fails.withLock({ $0 }) { throw CancellationError() }
         },
         noteToSelf: { "note-1" }, quietNotice: { _ in },
-        passOn: { try await outbox.passOn($0, from: $1) },
+        passOn: {
+          await beforePassingOn()
+          try await outbox.passOn($0, from: $1)
+        },
         takeName: { name, rev in
           try await outbox.takeName(name, in: transaction) {
             try await account.takeDisplayName(name, rev: rev)
@@ -121,7 +126,8 @@ struct HubRelayTests {
           await whileDecoding()
           return $0.last == 0 ? nil : $0 + Data([7])
         },
-        takeAvatar: { try await account.takeAvatar($0, rev: $1) }),
+        takeAvatar: { try await account.takeAvatar($0, rev: $1) },
+        retellPicture: { await outbox.retellPicture(conversationId: $0) }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -328,14 +334,63 @@ struct HubRelayTests {
         }
       })
 
-    try await fromD1(applier, [.picture(conv: own ? nil : Self.chat, rev: 100, jpeg: Data([1]))])
+    // The sender's clock is ahead of ours
+    try await fromD1(
+      applier, [.picture(conv: own ? nil : Self.chat, rev: 11_000, jpeg: Data([1]))])
 
     let stored =
       own
       ? try await account.avatarJpeg()
       : try await conversations.contactPictureJpeg(conversationId: Self.chat)
     #expect(stored == ours)
-    #expect(try await owed("d2").isEmpty)
+    // What stayed is told to every device, the sender too, above the revision the sender holds
+    for device in ["d1", "d2"] {
+      let told = try await owed(device)
+      guard kind != "removed" else {
+        #expect(told.isEmpty)
+        continue
+      }
+      guard case .picture(_, let rev, let jpeg)? = told.first, told.count == 1 else {
+        Issue.record("\(device) is owed \(told.count) items")
+        continue
+      }
+      #expect(rev > 11_000 && jpeg == ours)
+    }
+  }
+
+  @Test("a sharing switched while a picture of ours is decoded does not lose it")
+  func sharingSwitchedWhileDecoding() async throws {
+    let account = db.account
+    try await account.setDisplayName("Me")
+    try await account.setAvatarJpeg(Data([3]), rev: 5)
+    let applier = applier(outbox(), whileDecoding: { try? await account.setAvatarRev(99) })
+
+    try await fromD1(applier, [.picture(conv: nil, rev: 100, jpeg: Data([1]))])
+
+    #expect(try await account.avatarJpeg() == Data([1, 7]))
+  }
+
+  @Test("a picture saved between the apply and the relay of an older one stays the one queued")
+  func savedBeforeRelay() async throws {
+    let outbox = outbox()
+    let conversations = db.conversations
+    let ours = Data([9])
+    let applier = applier(
+      outbox,
+      beforePassingOn: {
+        try? await conversations.setContactPicture(
+          conversationId: Self.chat, jpeg: ours, now: 5)
+        await outbox.retellPicture(conversationId: Self.chat)
+      })
+
+    try await fromD1(applier, [.picture(conv: Self.chat, rev: 100, jpeg: Data([1]))])
+
+    let told = try await owed("d2")
+    guard case .picture(_, let rev, let jpeg)? = told.first, told.count == 1 else {
+      Issue.record("d2 is owed \(told.count) items")
+      return
+    }
+    #expect(rev > 100 && jpeg == ours)
   }
 
   @Test(
@@ -386,6 +441,18 @@ struct HubRelayTests {
           .settings(
             SyncSettingsState(rev: said[0], name: "Ana", level: "medium", nameRev: 5))
         ])
+  }
+
+  @Test("a name passed on with no revision of its own goes under its item's, with the level")
+  func unrevisedNameKeepsItsRev() async throws {
+    let outbox = outbox()
+    await outbox.tellLevel("medium")
+
+    try await outbox.passOn(.settings(SyncSettingsState(rev: 500, name: "Ana")), from: "d1")
+
+    #expect(
+      try await owed("d2")
+        == [.settings(SyncSettingsState(rev: 500, name: "Ana", level: "medium"))])
   }
 
   @Test("an item of linking is not taken for queued where the devices cannot be read")

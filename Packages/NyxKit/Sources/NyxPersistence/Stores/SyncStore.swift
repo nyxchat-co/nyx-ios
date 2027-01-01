@@ -265,19 +265,6 @@ public struct SyncStore: Sendable {
     return (0, try await conversations.contactPictureJpeg(conversationId: conversationId))
   }
 
-  /// The revision of the picture that is here, ours when `conversationId` is nil, which every save
-  /// of it moves. Nil where a contact has none.
-  public func pictureRev(of conversationId: String?) async throws -> Int64? {
-    guard let conversationId else {
-      return try await AccountStore(database: database).get()?.avatarRev
-    }
-    return try await database.read { db in
-      try Int64.fetchOne(
-        db, sql: "SELECT rev FROM contact_pictures WHERE conversation_id = :id",
-        arguments: ["id": conversationId])
-    }
-  }
-
   /// The profile revision of `accountName`, nil while it has none.
   public func accountNameRev() async throws -> Int64? {
     let rev = try await AccountStore(database: database).get()?.nameRev ?? 0

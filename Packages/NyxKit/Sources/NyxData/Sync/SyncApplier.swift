@@ -24,6 +24,8 @@ public struct SyncEffects: Sendable {
   /// Stores the account's picture another device set (`rev`), nil for none, and owes no contact a
   /// frame.
   public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64) async throws -> Void
+  /// Tells the other devices of the picture that is here (`nil` ours) once more.
+  public var retellPicture: @Sendable (_ conversationId: String?) async -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
   /// An item that linking owns, from the device `device` that may send it.
@@ -91,8 +93,10 @@ public struct SyncEffects: Sendable {
     passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in },
     takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false },
     makeAvatar: @escaping @Sendable (Data) async -> Data? = { _ in nil },
-    takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in }
+    takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in },
+    retellPicture: @escaping @Sendable (String?) async -> Void = { _ in }
   ) {
+    self.retellPicture = retellPicture
     self.makeAvatar = makeAvatar
     self.takeAvatar = takeAvatar
     self.takeName = takeName
@@ -775,17 +779,18 @@ public final class SyncApplier: SyncFramesRepository {
     let key = SyncOutbox.pictureKey(named)
     let now = clock.currentTimeMillis
     guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return }
-    let before = try await store.pictureRev(of: named)
+    let before = try await store.picture(of: named)?.jpeg
     var made: Data?
     if let jpeg {
       guard let anew = await effects.makeAvatar(jpeg) else { return }
       made = anew
     }
-    // Decoding takes long, so both revisions are read where it is written: a picture saved or
-    // removed here meanwhile is the newer one, and has its own way to the others
+    // Decoding takes long, so what is held is read again where it is written: a picture saved or
+    // removed here meanwhile is the newer one and stays. The picture itself is compared: its
+    // revision also moves where only the sharing of it was switched
     let stored = try await transaction { [self, made] in
       guard try await store.wouldRaiseRev(key, to: rev, now: now),
-        try await store.pictureRev(of: named) == before
+        try await store.picture(of: named)?.jpeg == before
       else { return false }
       if let named {
         try await conversations.setContactPicture(conversationId: named, jpeg: made, now: now)
@@ -794,9 +799,14 @@ public final class SyncApplier: SyncFramesRepository {
       }
       return true
     }
-    guard stored else { return }
-    try await passOn(.picture(conv: named, rev: rev, jpeg: made), from: linked)
-    _ = try await store.raiseRev(key, to: rev, now: now)
+    if stored { try await passOn(.picture(conv: named, rev: rev, jpeg: made), from: linked) }
+    // Held also where the picture here stayed. That one was numbered without knowing of this
+    // revision, which its sender would keep it out by: told again, it goes out above
+    let raised = try await store.raiseRev(key, to: rev, now: now)
+    let taken = stored ? made : before
+    if raised, try await store.picture(of: named)?.jpeg != taken {
+      await effects.retellPicture(named)
+    }
   }
 
   /// Queues `item` for the other linked devices, where a linked one sent what it tells of.

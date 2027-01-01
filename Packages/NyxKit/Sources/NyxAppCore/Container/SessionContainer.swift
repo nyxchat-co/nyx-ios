@@ -433,6 +433,9 @@ public final class SessionContainer: Sendable {
           makeAvatar: { AvatarMaker().avatar(of: $0) },
           takeAvatar: { [unowned self] jpeg, rev in
             try await controlOutboxRepository.takeAvatar(jpeg, rev: rev)
+          },
+          retellPicture: { [unowned self] conversationId in
+            await syncOutbox.retellPicture(conversationId: conversationId)
           }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
