@@ -36,7 +36,8 @@ struct RootMoveTests {
       store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       signer: signer, outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
-      usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false })
+      usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false },
+      isMaximum: { false }, transaction: GRDBTransactionRunner(database: db.database))
   }
 
   /// The main device, its linked tablet and the tablet's DID under the old root.
@@ -70,18 +71,19 @@ struct RootMoveTests {
     #expect(signer.signed.isEmpty)
   }
 
-  @Test("a confirmed move files the devices under the new root and owes the linked ones its list")
+  @Test("a confirmed move files the devices under the new root and sends the linked ones its list")
   func movedFollowsTheRoot() async throws {
     try await givenALinkedDevice()
     _ = try await lists.listFor(old: Self.old, new: Self.new)
 
     try await lists.moved(old: Self.old, new: Self.new)
+    try await lists.sendMoved()
 
     #expect(try await db.deviceStore.linkedDevices(of: Self.new).map(\.deviceDid) == [Self.phone])
     #expect(try await db.deviceStore.list(root: Self.old) == nil)
-    let owed = try await SyncStore(database: db.database).pending(deviceId: "d1")
-    #expect(owed.map(\.kind) == ["lists"])
-    #expect(owed[0].body.contains(Self.new))
+    // Below Maximum it goes at once
+    let sent = wire.sent.map(\.envelope)
+    #expect(sent.count == 1 && sent.allSatisfy { $0.contains("lists") && $0.contains(Self.new) })
   }
 
   @Test("a rebind given up takes the list signed for it away")
@@ -186,6 +188,29 @@ struct RootMoveTests {
     #expect(try await db.deviceStore.list(root: Self.old) == nil)
   }
 
+  @Test("a newer list that names our DID no more ends it, and the DID is closed")
+  func listDropsTheDid() async throws {
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(rootDid: Self.old, deviceDid: Self.phone, ik: Self.ik, thisDevice: true))
+    try await db.deviceStore.putList(
+      DeviceListRecord(
+        rootDid: Self.old, own: true, version: 0, tag: "old",
+        blob: signer.blob(root: Self.old, devices: [Self.phone])))
+    let transport = StillTransport()
+    let join = JoinRig(
+      db: db, outbox: outbox, transport: transport, env: StillEnvironment(),
+      archive: StillArchive(), signer: signer, rootMover: linkedMove()
+    ).join
+
+    await join.onLists(
+      OwnLists(
+        lists: [OwnList(root: Self.old, blob: signer.blob(root: Self.old, devices: []))],
+        spares: []))
+
+    #expect(try await db.deviceStore.thisDevice(root: Self.old) == nil)
+    #expect(transport.discarded == [Self.phone])
+  }
+
   // MARK: - The mailbox of a chat
 
   @Test("a linked device makes one DID a pass for the chat it is for, and says what is left")
@@ -207,7 +232,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, pairIsMailbox: { _ in true })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.pending() == 2)
     #expect(try await minter.mintAll(limit: 1) == 1)
@@ -247,7 +272,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
+      anonymity: anonymity, levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)
 
@@ -260,7 +285,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, pairIsMailbox: { _ in true })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.pending() == 0)
   }
@@ -307,6 +332,9 @@ private final class StillTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func deviceDidsKept(_ dids: [String]) {}
+  private let gone = OSAllocatedUnfairLock(initialState: [String]())
+  var discarded: [String] { gone.withLock { $0 } }
+  func discardDeviceDid(_ did: String) async { gone.withLock { $0.append(did) } }
   func mintDeviceDid(conversation: String) async -> String? {
     onMint()
     return made.withLock {

@@ -44,6 +44,9 @@ public protocol DeviceLinkTransport: Sendable {
   /// never advertised.
   func deviceDidsKept(_ dids: [String])
 
+  /// Closes the mailbox of a device DID that is no longer this device's.
+  func discardDeviceDid(_ did: String) async
+
   /// A pre-key bundle of `ourDid` for one peer to start a session from, or nil. Each call is a
   /// bundle of its own.
   func mintBundle(ourDid: String) async -> PeerBundle?

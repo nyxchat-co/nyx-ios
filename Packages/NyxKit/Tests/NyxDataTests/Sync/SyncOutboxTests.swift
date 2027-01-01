@@ -167,6 +167,23 @@ struct SyncOutboxTests {
     #expect(try await queuedName() == "Theirs")
   }
 
+  @Test(
+    "a linked device is told that reports are kept, in every settings item, and a main one is not",
+    arguments: [false, true])
+  func holdsUnmoved(toMain: Bool) async throws {
+    try await link("d2", main: toMain)
+
+    await outbox.settingsChanged(name: "Ana", level: nil)
+
+    let row = try #require(try await store.pending(deviceId: "d2").first)
+    #expect(row.body.contains("holds_unmoved") == !toMain)
+    #expect(
+      await outbox.queueFor(
+        deviceId: "d2", items: [.settings(SyncSettingsState(rev: 9, name: "Bo"))], send: .later))
+    let queued = try await store.pending(deviceId: "d2")
+    #expect(queued.allSatisfy { $0.body.contains("holds_unmoved") == !toMain })
+  }
+
   private func queuedName() async throws -> String? {
     let row = try #require(try await store.pending(deviceId: "d2").first)
     guard case .settings(let state)? = SyncItem.decode(try JSONObject(parsing: row.body)) else {

@@ -127,6 +127,23 @@ struct MailboxSchedulerTests {
       dialer: dialer, now: { time.now }, sleep: { time.sleep($0) }, chance: chance)
   }
 
+  @Test(
+    "a mailbox asked for is dialled for the sweep at once, and one that waits for nothing is not")
+  func asked() async {
+    dialer.state.withLock {
+      $0.awaiting = ["a"]
+      // A link that is up would carry no link-up of the sweep
+      $0.up = ["a"]
+    }
+    let scheduler = scheduler()
+
+    await scheduler.serve("a")
+    await scheduler.serve("b")
+
+    #expect(dialer.state.withLock { $0.swept } == ["a"])
+    #expect(dialer.hangUps == ["a"])
+  }
+
   // MARK: The hot set
 
   @Test("at most four links are up, and the one quiet longest makes room")

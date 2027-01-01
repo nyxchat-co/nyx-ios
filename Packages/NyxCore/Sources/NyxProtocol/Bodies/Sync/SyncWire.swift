@@ -83,8 +83,15 @@ public struct SyncSettingsState: Sendable, Hashable {
   /// The profile revision of `name`, which an app before 1.0.3 does not send. It goes only with a
   /// name.
   public let nameRev: Int64?
+  /// Said by a main device only: it keeps a linked device's report for a chat it has not moved to
+  /// a mailbox yet, and takes it once it has.
+  public let holdsUnmoved: Bool
 
-  public init(rev: Int64, name: String? = nil, level: String? = nil, nameRev: Int64? = nil) {
+  public init(
+    rev: Int64, name: String? = nil, level: String? = nil, nameRev: Int64? = nil,
+    holdsUnmoved: Bool = false
+  ) {
+    self.holdsUnmoved = holdsUnmoved
     self.rev = rev
     self.name = name
     self.level = level
@@ -179,6 +186,7 @@ public enum SyncItem: Sendable, Equatable {
         if let nameRev = state.nameRev { json.put("name_rev", nameRev) }
       }
       if let level = state.level { json.put("level", level) }
+      if state.holdsUnmoved { json.put("holds_unmoved", true) }
     case .picture(let conv, let rev, let jpeg):
       if let conv { json.put(Self.fieldConv, conv) }
       json.put("rev", rev)
@@ -231,7 +239,8 @@ public enum SyncItem: Sendable, Equatable {
         SyncSettingsState(
           rev: json.optLong("rev"),
           name: json.optNonEmptyString("name").map { String($0.prefix(SyncBody.maxText)) },
-          level: json.optNonEmptyString("level"), nameRev: revision(json.opt("name_rev"))))
+          level: json.optNonEmptyString("level"), nameRev: revision(json.opt("name_rev")),
+          holdsUnmoved: flag(json.opt("holds_unmoved")) == true))
     case .picture:
       return decodePicture(json)
     case .contact, .deviceKeys, .lists, .snapshot, .ask, .answer, .tokens, .ring, .unlink,

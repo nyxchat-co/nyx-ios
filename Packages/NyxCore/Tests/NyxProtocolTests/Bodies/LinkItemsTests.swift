@@ -30,7 +30,7 @@ struct LinkItemsTests {
     #expect(LinkItems.snapshot(of: LinkItems.snapshot(chunk)) == chunk)
 
     let keys = DeviceKeys(
-      root: "did:peer:r", did: "did:peer:d", ik: Self.key,
+      root: "did:peer:r", did: "did:peer:d", ik: Self.key, mailbox: true,
       bundles: [DeviceKeyBundle(owner: "did:peer:d", peer: "did:peer:p", spare: Self.spare)])
     #expect(LinkItems.deviceKeys(of: LinkItems.deviceKeys(keys)) == keys)
 
@@ -95,7 +95,7 @@ struct LinkItemsTests {
     let negative = SnapshotChunk(id: "s", seq: 5000, last: false, data: Data())
     #expect(LinkItems.snapshot(of: LinkItems.snapshot(negative)) == nil)
     let wrongOwner = DeviceKeys(
-      root: "did:peer:r", did: "did:peer:d", ik: Self.key,
+      root: "did:peer:r", did: "did:peer:d", ik: Self.key, mailbox: false,
       bundles: [DeviceKeyBundle(owner: "did:peer:other", peer: "did:peer:p", spare: Self.spare)])
     #expect(LinkItems.deviceKeys(of: LinkItems.deviceKeys(wrongOwner)) == nil)
   }
@@ -103,7 +103,7 @@ struct LinkItemsTests {
   @Test("a filled key report has one size, and reads back as built", arguments: [0, 1, 8])
   func reportsAreOneSize(members: Int) throws {
     let keys = DeviceKeys(
-      root: "did:peer:r", did: "did:peer:d", ik: Self.key,
+      root: "did:peer:r", did: "did:peer:d", ik: Self.key, mailbox: false,
       bundles: (0..<members).map {
         DeviceKeyBundle(owner: "did:peer:d", peer: "did:peer:p\($0)", spare: Self.spare)
       })

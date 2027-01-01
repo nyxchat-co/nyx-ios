@@ -1049,6 +1049,22 @@ public struct ChatScreen: View {
     callBlockedText = text
   }
 
+  /// What it costs to use a chat of a linked device here, with yes and no. Where it cannot be
+  /// `offered`, why the chat takes no message, with one button to close it.
+  private func chatSetupModal(_ setup: ChatSetup, offered: Bool) -> InfoModal {
+    let viewModel = viewModel
+    let close: () -> Void = { viewModel.onChatSetupClosed() }
+    return InfoModal(
+      isVisible: true,
+      title: L10n.string(offered ? .linkedChatUseHere : .linkedChatNotSetUpTitle),
+      message: chatSetupMessage(setup, offered: offered),
+      primaryButtonText: L10n.string(offered ? .linkedChatYes : .buttonClose),
+      secondaryButtonText: offered ? L10n.string(.linkedChatNo) : nil,
+      onPrimaryClick: offered ? { viewModel.onChatSetupAccepted() } : close,
+      onSecondaryClick: close,
+      onDismiss: close)
+  }
+
   @ViewBuilder
   private func menuModals(_ state: ChatUiState) -> some View {
     let viewModel = viewModel
@@ -1082,7 +1098,12 @@ public struct ChatScreen: View {
         onBlock: state.canBlock && !state.isBlocked ? { viewModel.onBlockClicked() } : nil,
         onUnblock: state.isBlocked ? { viewModel.onUnblockClicked() } : nil,
         // Nil in a whistle thread and in the note to self
-        onReport: state.canReport ? { viewModel.onReportClicked() } : nil)
+        onReport: state.canReport ? { viewModel.onReportClicked() } : nil,
+        onUseHere: state.canAskForChat ? { viewModel.onChatSetupRequested() } : nil)
+    }
+
+    if state.isChatSetupShowing, let setup = state.chatSetup {
+      chatSetupModal(setup, offered: state.chatSetupOffered)
     }
 
     if state.showBlockConfirmation {
@@ -1190,6 +1211,16 @@ public struct ChatScreen: View {
         onDismiss: { viewModel.onDeleteUnreachableDismissed() })
     }
   }
+}
+
+/// What the dialog of a chat that is not set up says.
+func chatSetupMessage(_ setup: ChatSetup, offered: Bool) -> String {
+  guard offered else {
+    return L10n.string(ChatStatusBannerContent(setup: setup, offered: false).messageKey)
+  }
+  let cost = L10n.string(.linkedChatUseHereCost)
+  // A new chat gets there without being asked for
+  return setup == .beingSetUp ? "\(cost)\n\n\(L10n.string(.linkedChatUseHereByItself))" : cost
 }
 
 /// The Leave group entry the screen gives `ChatMenuModal` for `state`: `leave` for an ACTIVE group,

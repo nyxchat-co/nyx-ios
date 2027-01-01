@@ -174,7 +174,8 @@ struct LinkDevicesTests {
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: { _ in false })
+      isMailbox: { _ in false }, isMaximum: { false },
+      transaction: GRDBTransactionRunner(database: storage.database))
     let unlink = UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport)
 
@@ -256,7 +257,8 @@ struct LinkDevicesTests {
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: { _ in false })
+      isMailbox: { _ in false }, isMaximum: { false },
+      transaction: GRDBTransactionRunner(database: storage.database))
     wire.answer(.unconfirmed)
     let outcome = await UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport
@@ -343,8 +345,9 @@ struct LinkDevicesTests {
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: NamingListSigner(), outbox: outbox, oweList: { _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      isMailbox: { _ in false })
-    let keys = DeviceKeys(root: root, did: device, ik: ik, bundles: [])
+      isMailbox: { _ in false }, isMaximum: { false },
+      transaction: GRDBTransactionRunner(database: storage.database))
+    let keys = DeviceKeys(root: root, did: device, ik: ik, mailbox: false, bundles: [])
 
     try await lists.takeKeys(from: tablet, keys)
 
@@ -429,11 +432,13 @@ struct LinkDevicesTests {
               otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0))
           : nil
       }, usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false },
+      isMaximum: { false },
+      transaction: GRDBTransactionRunner(database: storage.database),
       release: { _, recipient in released.withLock { $0.append(recipient) } })
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
     let keys = DeviceKeys(
-      root: root, did: "did:peer:2.EzDevice", ik: Data(repeating: 9, count: 32),
+      root: root, did: "did:peer:2.EzDevice", ik: Data(repeating: 9, count: 32), mailbox: false,
       bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
 
     try await lists.takeKeys(from: device, keys)
@@ -463,7 +468,8 @@ struct LinkDevicesTests {
       forgetDevice: { gone in
         let retired = try await store.device(gone)?.retiredAt != nil
         forgot.withLock { $0.append(retired) }
-      }, isMailbox: { _ in false })
+      }, isMailbox: { _ in false }, isMaximum: { false },
+      transaction: GRDBTransactionRunner(database: storage.database))
 
     try await lists.withdraw(ownDeviceId: device.id)
 
@@ -1410,6 +1416,7 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? { nil }
   func deviceDidsKept(_ dids: [String]) {}
+  func discardDeviceDid(_ did: String) async {}
   func mintBundle(ourDid: String) async -> PeerBundle? { nil }
   func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
   func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult {
@@ -1434,7 +1441,8 @@ func unlinkUseCase(
     usedLocally: { _ in false },
     forgetDevice: { did in
       try await RatchetStore(database: storage.database).deletePairsWith(peerDid: did)
-    }, isMailbox: { _ in false })
+    }, isMailbox: { _ in false }, isMaximum: { false },
+    transaction: GRDBTransactionRunner(database: storage.database))
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport)

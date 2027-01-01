@@ -251,7 +251,10 @@ private struct MaxAnonymitySheet: View {
               .settingsTextStyle(NyxTypography.bodyMedium)
               .foregroundStyle(theme.colorScheme.onSurface.color)
           }
-          ForEach(TorSettingsCopy.anonymityLines(entering: entering), id: \.self) { line in
+          ForEach(
+            TorSettingsCopy.anonymityLines(entering: entering, asksByChat: relink.asksByChat),
+            id: \.self
+          ) { line in
             Text(L10n.string(line))
               .settingsTextStyle(NyxTypography.bodyMedium)
               .foregroundStyle(

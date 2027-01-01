@@ -540,6 +540,23 @@ struct SyncApplierTests {
     #expect(try await db.deviceStore.mainLevel() == nil)
   }
 
+  @Test("that reports are kept is noted from the main device's settings, and from no other's")
+  func holdsUnmoved() async throws {
+    try await apply([.settings(SyncSettingsState(rev: 1, holdsUnmoved: true))])
+    #expect(try await !db.deviceStore.mainHoldsUnmoved())
+    try await db.deviceStore.deleteAllOwnDevices()
+    try await pairMain()
+    try await apply([.settings(SyncSettingsState(rev: 2, level: "maximum"))])
+    #expect(try await !db.deviceStore.mainHoldsUnmoved())
+
+    try await apply([.settings(SyncSettingsState(rev: 3, holdsUnmoved: true))])
+
+    #expect(try await db.deviceStore.mainHoldsUnmoved())
+    // It was the word of the main device that is gone
+    try await db.deviceStore.deleteOwnDevice(id: "d2")
+    #expect(try await !db.deviceStore.mainHoldsUnmoved())
+  }
+
   @Test("a raise of the main device under a lower rev than one made here is still taken over")
   func raiseUnderALowerRev() async throws {
     let maximum = try #require(PrivacyLevel.allCases.firstIndex(of: .maximum))

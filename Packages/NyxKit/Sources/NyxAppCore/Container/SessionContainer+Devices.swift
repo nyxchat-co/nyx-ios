@@ -43,9 +43,7 @@ extension SessionContainer {
         roots: ownRoots, transport: linkTransport, store: deviceStore, outbox: syncOutbox,
         directory: deviceDirectory, anonymity: app.maximumAnonymity,
         levelChosen: { [unowned self] in app.mediatorRouteStore.isLevelChosen },
-        pairIsMailbox: { [unowned self] did in
-          (try? await mailboxStore.get(did: did)) != nil
-        })
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil })
     }
   }
 
@@ -54,7 +52,16 @@ extension SessionContainer {
     single {
       ChatSetups(
         store: deviceStore, anonymity: app.maximumAnonymity,
-        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) },
+        isMailbox: { [unowned self] did in
+          // A row says it is one with Navia still opening; without one only an open Navia can tell
+          if (try? await mailboxStore.get(did: did)) != nil { return true }
+          return try? await app.accountLinks.carries(did)
+        },
+        session: app.authenticationStateManager,
+        asking: { [unowned self] in
+          ChatSetups.Asking(minter: deviceMinter, waits: firstWriteWait)
+        },
+        clock: app.systemClock,
         mayCall: { [unowned self] in await linkedCallRule.allows($0) })
     }
   }
@@ -94,6 +101,8 @@ extension SessionContainer {
         },
         forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
         isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        isMaximum: { [unowned self] in app.maximumAnonymity.isOn },
+        transaction: transaction,
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
@@ -354,6 +363,7 @@ extension SessionContainer {
     if singles.isBuilt("joinAccount") { await joinAccount.forget() }
     if singles.isBuilt("linkDeviceUseCase") { await linkDeviceUseCase.forget() }
     if singles.isBuilt("fetchHistory") { await fetchHistory.forget() }
+    if singles.isBuilt("chatSetups") { chatSetups.forget() }
     if singles.isBuilt("rootRequests") { await rootRequests.forgetAll() }
     if singles.isBuilt("introductions") { introductions.forget() }
     if singles.isBuilt("syncOutbox") { syncOutbox.forgetAll() }

@@ -202,6 +202,19 @@ public actor MailboxScheduler {
     for did in idle { await close(did) }
   }
 
+  /// A mailbox the person asked for is owed its link at once: one that waits only for a link-up
+  /// of its own is hung up and dialled for the sweep, now and not at a turn.
+  public func serve(_ did: String) async {
+    await dialer.awaitReady()
+    if Task.isCancelled { return }
+    let awaiting = await dialer.awaitingFirstWrite()
+    // A dial under way brings its own link-up, and the sweep takes it again
+    guard awaiting.contains(did), dialing[did] == nil else { return }
+    forget(did)
+    await dialer.hangUp(did)
+    _ = await bringUp(did, forSweep: true)
+  }
+
   /// Dials the next mailbox of the sweep, or none when none is due. Returns its DID.
   public func sweepOnce() async -> String? {
     guard await dialer.isReady() else { return nil }

@@ -6833,10 +6833,34 @@ missed call here (`CallInbox`, `MediatorCallSignaling`), and a group call on the
 nor announced (`GroupCallManager`, `GroupRings`). A mailbox still up when its hours end is hung up and dialled
 by the sweep at its own turn, unless a call or a transfer is on it (`MailboxScheduler`,
 `MailboxDialer.awaitingFirstWrite`). Below Maximum, a chat whose DID is a mailbox no list names yet keeps the
-line until one does (`ChatSetups`). None is made while
+line until one does (`ChatSetups`). While whether a DID is a mailbox cannot be told, Navia still opening
+after an unlock and no row saying so, nothing is said of a chat that hangs on it: no line, no dialog and no
+mark that one was seen; it is read again once the session is open, and the reads that only keep a chat out of
+the forward targets and the call button count it as not set up until then. nyx-android answers from the rows
+while Navia is closed and counts a DID without one as no mailbox. None is made while
 the link pair was up in a drawn 10 to 40 minutes; while one is ready and waits for that, the app
 does not dial the pair by itself for up to three sessions (`LinkPairQuiet`). A linked device
 whose link pair is no mailbox makes none at Maximum and reports none (`DeviceMinter`).
+
+At Maximum the person of a linked device may ask for one chat that is not set up (`ChatSetups.ask`,
+`DeviceMinter.ask`), from "Use on this device" in its menu or from the dialog that also opens by itself at the
+opening of such a chat: once where it only explains (`setup-seen:<conversation id>`), and once more where it
+offers (`setup-offered:<conversation id>`), each mark set when that dialog is closed; never in the chat of a
+blocked contact. It is offered where the link pair is a mailbox and
+the main device has said in a `settings` item that it keeps reports (`holds_unmoved`, noted as
+`main-holds-unmoved`). The report of an ask keeps no time and moves no gap (`kept_report_asked`), and neither the
+report nor the new mailbox waits (`setup-asked:<DID>`, `FirstWriteWait.hasten`, `MailboxScheduler.serve`). The
+chat says "Setting up…" from the tap on, and two minutes after the ask that the app has to be opened on the main
+device. The ask runs in its own task, so leaving the chat takes nothing back. A mailbox made for a chat that no
+device row names is closed when the next session opens (`DeviceMinter.closeUnnamed`). A report says its DID is a
+mailbox (`mailbox: true` on the `device-keys` item, absent otherwise). At Maximum the main device keeps such a
+report for a root that is no mailbox (`held-keys:` in `sync_revs`) and takes it once the chat has moved or the
+level is lower (`OwnDeviceLists.takeHeld`); one without the member is taken as it comes, so a DID that is no
+mailbox is filed under the root as it stands and left behind at the move. At Maximum a linked device neither
+reports nor uses again a DID that is no mailbox: an ask drops it and makes a mailbox, and a queued report of it
+does not leave and brings up no dial (`SyncOutbox.reportsOfMailboxes`); the next pass at Maximum drops it with its
+DID (`SyncOutbox.dropPlainReports`, nyx-android's `droppedAsPlain`), so the chat reads as not set up and an ask
+makes a mailbox.
 
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends
@@ -6853,20 +6877,23 @@ account at Maximum already is asked once (`RelinkSheet`, over the app past the P
 the device (`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices.
 No chat moves either way while an unlink is owed or a device is not asked about. Linked devices do
 not follow from a root that is no mailbox onto a mailbox: their rows are retired and no list under
-the new root names them. A root that is a mailbox is told to no device whose pair is none: no
+the new root names them. The write that moves them queues the old root's list naming none, and what a move
+queues goes out after that write (`RebindLists.sendMoved`). At Maximum its lists and ring tokens leave a mailbox
+pair only on a link-up the sweep dialled, or once they are days late (`SyncOutbox.Send.swept`,
+`kept_for_sweep`); a linked device forgets and closes a DID of its own that a newer
+list names no more (`DeviceStore.forgetDroppedDid`), and the chat can be asked for again. A root that is a mailbox is told to no device whose pair is none: no
 `contact` item of its chat, no DID of the device filed under it, no list. A removal signs no list of
 a root no chat has, and a list of a move is signed anew when the devices it names are no longer the
 ones there are (`list-resigned:<root>`), which the contacts are then owed. A move whose list was not
 settled before the session ended is settled by the next (`list-unsettled:<root>`). At Maximum a
 removal writes the pair of the removed device at once, and what the other devices are owed waits for
-their own turn.
+their own turn (`UnlinkDeviceUseCase`, `OwnDeviceLists.withdraw`).
 
 iOS differs: a linked device has no Unlink button on Linked devices, so the note there stands alone;
 if the list of that sheet's devices cannot be read, the raise shows no sheet and says it failed; a
 tap beside the asking sheet, or a swipe, answers nothing and it asks again when the session next
-opens, and the sheet takes no tap in its first second in front. nyx-android keeps the device on a
-swipe (`RelinkSheet.kt`), tells a device whose pair is no mailbox of a mailbox root (`SyncOutbox`,
-`OwnDeviceLists`), and dials every pair at a removal; the same changes are owed there.
+opens, and the sheet takes no tap in its first second in front. Below Maximum nyx-android tells a
+device whose pair is no mailbox of a mailbox root (`MayBeTold`); here none is told at any level.
 
 ## Linking a computer
 
@@ -6953,7 +6980,8 @@ The rules are nyx-android's (`docs/protocols/calls.md`).
 
 - Ring tokens given again: the first item from a linked device that only an app which keeps ring
   tokens writes (`ids` on a `read`, `sent_at` on a `sent`, on the link pair or a chat's mailbox)
-  makes the main device queue it the account's name and level under the revision held, then the
+  makes the main device queue it the account's name and level under the revision held (the item goes
+  also with neither, under 0, for the `holds_unmoved` it carries), then the
   token of every chat (`RingTokenSync.giveAgain`), once, noted in `sync_revs` as
   `rings-again:<device id>`. A move of a chat, ours or the contact's, gives the token of the new
   pair (`forgetGiven`, `OwnDeviceLists.settle`, `DeviceListIntake.applyRebound`). None of it leaves

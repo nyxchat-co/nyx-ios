@@ -132,6 +132,8 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
   private let devicesPending: @Sendable () async -> Int
   private let mintDevice: @Sendable () async -> Void
   private let mintDevices: @Sendable () async -> Int
+  /// Closes the mailboxes of a linked device that no row of its DIDs names.
+  private let closeUnnamed: @Sendable () async -> Void
   /// When the DIDs a linked device still has to make below Maximum are tried next, and the wait
   /// after a try that made none.
   private var mintRestDue: Int64 = 0
@@ -203,6 +205,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
     mintDevices: @escaping @Sendable () async -> Int = { 0 },
+    closeUnnamed: @escaping @Sendable () async -> Void = {},
     isMain: @escaping @Sendable () async -> Bool = { true },
     backupOutdated: @escaping @Sendable () -> Void = {},
     groupMemberStore: GroupMemberStore, messageStore: MessageStore,
@@ -247,6 +250,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     self.devicesPending = devicesPending
     self.mintDevice = mintDevice
     self.mintDevices = mintDevices
+    self.closeUnnamed = closeUnnamed
     self.isMain = isMain
     self.backupOutdated = backupOutdated
     self.serviceEndpoint = serviceEndpoint
@@ -264,6 +268,9 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       try? times.keep("device_next_mint_at", 0)
     }
     task = Task { [self] in
+      await closeUnnamed()
+      // What was kept for a chat that has moved since, or for a level since lowered
+      await takeHeldReports()
       while !Task.isCancelled {
         await run()
         guard await waitForNext() else { return }
@@ -337,13 +344,24 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
     let main = await isMain()
     guard anonymity.isOn else {
       for again in due { await send(again) }
-      if main { await moveNextBack() }
+      if main {
+        await takeHeldReports()
+        await moveNextBack()
+      }
       return
     }
     // At Maximum each rebind leaves from a mailbox of its own: one mailbox is written per gap, and
     // the next move comes before a rebind that is sent again
     if main, await moveNext() { return }
     await sendOne(of: due)
+  }
+
+  private func takeHeldReports() async {
+    do {
+      try await lists.takeHeld()
+    } catch {
+      log.warning("A kept key report was not taken: \(errorTypeName(error))")
+    }
   }
 
   /// Starts the next move when its time has come. False when it started none.
@@ -860,6 +878,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
           await oweResend(move.new, chat.peerDid)
         }
         await settleLists(move.new)
+        await sendMovedLists()
         // The move can no longer be given up, so the contact's linked devices follow it now, while
         // the old DID still has its sessions
         if devicesNow {
@@ -892,6 +911,15 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       try await lists.settle(new: new)
     } catch {
       log.warning("The list of a moved root was not signed: \(errorTypeName(error))")
+    }
+  }
+
+  /// Outside the transaction of the move, which holds the writer: this one waits for the network.
+  private func sendMovedLists() async {
+    do {
+      try await lists.sendMoved()
+    } catch {
+      log.warning("The lists of a moved chat were not sent: \(errorTypeName(error))")
     }
   }
 
@@ -1302,6 +1330,7 @@ public actor MailboxMigrator: GroupMoveLeave, ChatMoves {
       // Outside the lock, which it takes itself
       await settleAdmin(group.id)
       await settleLists(move.new)
+      await sendMovedLists()
     } catch {
       log.warning("A moved group was not recorded yet: \(errorTypeName(error))")
     }

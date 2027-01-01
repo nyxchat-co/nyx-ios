@@ -248,6 +248,16 @@ struct TorSettingsScreenTests {
     #expect(await waitUntil { vm.state.privacyLevel == .maximum })
   }
 
+  @Test("a linked device that asks chat by chat is told what a move takes from it")
+  func linkedCost() {
+    let lines = TorSettingsCopy.anonymityLines(entering: true, asksByChat: true)
+
+    #expect(lines.contains(.maxAnonymityCostExistingLinked))
+    #expect(!lines.contains(.maxAnonSheetMoving))
+    #expect(
+      !TorSettingsCopy.anonymityLines(entering: true).contains(.maxAnonymityCostExistingLinked))
+  }
+
   @Test("should ask before maximum is left, and say what stays")
   func leavingMaximumSheet() async throws {
     _ = await routes.setPrivacyLevel(.maximum)

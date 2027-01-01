@@ -73972,13 +73972,179 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ovaj čet se priprema na ovom uređaju. To obično traje jedan do tri dana. Do tada piši sa glavnog uređaja."
+            "value" : "Ovaj razgovor se priprema na ovom uređaju. To obično traje jedan do tri dana. Do tada pišite sa glavnog uređaja."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在本设备上设置此聊天。通常需要一到三天。在此之前请使用主设备。"
+          }
+        }
+      }
+    },
+    "linked_chat_finish_on_phone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح Nyx على هاتفك لإتمام الإعداد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne Nyx auf deinem Handy, um abzuschließen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Nyx on your phone to finish."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Nyx en tu teléfono para terminar."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برای تمام شدن، Nyx را روی تلفن‌تان باز کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre Nyx sur ton téléphone pour terminer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Nyx sul telefono per finire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了するには、スマートフォンで Nyx を開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마치려면 휴대전화에서 Nyx를 여세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra o Nyx no telefone para concluir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте Nyx на телефоне, чтобы завершить."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvorite Nyx na telefonu da se završi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在手机上打开 Nyx 即可完成。"
+          }
+        }
+      }
+    },
+    "linked_chat_no" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nein"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خیر"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "いいえ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아니요"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нет"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "否"
           }
         }
       }
@@ -74055,13 +74221,594 @@
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ovaj čet nije pripremljen na ovom uređaju. Piši sa glavnog uređaja."
+            "value" : "Ovaj razgovor nije pripremljen na ovom uređaju. Pišite sa glavnog uređaja."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "此聊天尚未在本设备上设置。要发消息，请使用主设备。"
+          }
+        }
+      }
+    },
+    "linked_chat_not_set_up_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم إعدادها هنا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier nicht eingerichtet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not set up here"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No preparado aquí"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اینجا راه‌اندازی نشده"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas configuré ici"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non configurata qui"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここでは未設定"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기에는 설정되지 않음"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não configurada aqui"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не настроен здесь"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Razgovor nije pripremljen ovde"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此处尚未设置"
+          }
+        }
+      }
+    },
+    "linked_chat_setting_up" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ الإعداد… أبقِ Nyx مفتوحًا على هاتفك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird eingerichtet… lass Nyx auf deinem Handy geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setting up… keep Nyx open on your phone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando… mantén Nyx abierto en tu teléfono."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در حال راه‌اندازی… Nyx را روی تلفن‌تان باز نگه دارید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuration… garde Nyx ouvert sur ton téléphone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurazione… tieni Nyx aperto sul telefono."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定しています…スマートフォンで Nyx を開いたままにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 중… 휴대전화에서 Nyx를 열어 두세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurando… mantenha o Nyx aberto no telefone."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настраиваем… не закрывайте Nyx на телефоне."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Priprema se… držite Nyx otvoren na telefonu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在设置…请让手机上的 Nyx 保持打开。"
+          }
+        }
+      }
+    },
+    "linked_chat_use_here" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام على هذا الجهاز"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem Gerät nutzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use on this device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar en este dispositivo"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استفاده در این دستگاه"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser sur cet appareil"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa su questo dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスで使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에서 사용"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar neste dispositivo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать на этом устройстве"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koristi na ovom uređaju"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此设备上使用"
+          }
+        }
+      }
+    },
+    "linked_chat_use_here_by_itself" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كما أنها تصبح جاهزة من تلقاء نفسها خلال يوم إلى ثلاثة أيام."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er wird auch von selbst in ein bis drei Tagen fertig."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It also gets ready by itself in one to three days."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se prepara solo en uno a tres días."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خودش هم طی یک تا سه روز آماده می‌شود."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il sera aussi prêt tout seul d'ici un à trois jours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si prepara anche da sola in uno-tre giorni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "何もしなくても1〜3日で使えるようになります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그대로 두어도 1~3일 뒤에는 준비돼요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ela também fica pronta sozinha em um a três dias."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Он также настроится сам за один–три дня."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pripremiće se i sam za jedan do tri dana."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不做任何操作，它也会在一到三天内自行就绪。"
+          }
+        }
+      }
+    },
+    "linked_chat_use_here_cost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعمل هذه الدردشة هنا عادةً خلال دقيقة تقريبًا، إذا كان Nyx مفتوحًا على هاتفك. إذا رُفع المستوى على هاتفك للتو، فقد يستغرق الأمر بضعة أيام. سيتمكن الخادم من معرفة أنها والدردشات الأخرى التي سرّعت إعدادها تعود لشخص واحد، وعلى الأرجح أيضًا الدردشات التي أعدّها هذا الجهاز من تلقاء نفسه. لا يستطيع قراءتها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat funktioniert hier meist in etwa einer Minute, wenn Nyx auf deinem Handy geöffnet ist. Wurde die Stufe auf deinem Handy gerade erst erhöht, kann es ein paar Tage dauern. Der Server kann dann erkennen, dass er und die anderen Chats, die du beschleunigt hast, zu einer Person gehören, und wahrscheinlich auch die Chats, die dieses Gerät selbst eingerichtet hat. Lesen kann er sie nicht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chat usually works here in about a minute, if Nyx is open on your phone. If your phone has just raised the level, it can take a few days. The server will be able to tell that it and the other chats you sped up belong to one person, and probably the chats this device set up by itself. It cannot read them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat suele funcionar aquí en aproximadamente un minuto, si Nyx está abierto en tu teléfono. Si acabas de subir el nivel en el teléfono, puede tardar unos días. El servidor podrá saber que este y los demás chats que aceleraste son de una misma persona, y probablemente también los chats que este dispositivo preparó por sí solo. No puede leerlos."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر Nyx روی تلفن‌تان باز باشد، این چت معمولاً حدود یک دقیقه دیگر اینجا کار می‌کند. اگر سطح روی تلفن‌تان تازه بالا برده شده باشد، ممکن است چند روز طول بکشد. کارساز می‌تواند بفهمد که این چت و چت‌های دیگری که زودتر راه انداخته‌اید مال یک نفرند، و احتمالاً چت‌هایی که این دستگاه خودش راه‌اندازی کرده است نیز. نمی‌تواند آن‌ها را بخواند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce chat fonctionne généralement ici en une minute environ, si Nyx est ouvert sur ton téléphone. Si le niveau vient d’être relevé sur ton téléphone, cela peut prendre quelques jours. Le serveur pourra savoir que ce chat et les autres que tu as accélérés appartiennent à une même personne, et probablement aussi les chats que cet appareil a configurés tout seul. Il ne peut pas les lire."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di solito questa chat funziona qui in circa un minuto, se Nyx è aperto sul tuo telefono. Se il livello sul telefono è appena stato alzato, possono volerci alcuni giorni. Il server potrà capire che questa e le altre chat che hai accelerato appartengono a una sola persona, e probabilmente anche le chat che questo dispositivo ha configurato da solo. Non può leggerle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートフォンで Nyx を開いていれば、このチャットは通常、約1分でここで使えるようになります。スマートフォンでレベルを上げたばかりの場合は、数日かかることがあります。サーバーは、このチャットと、あなたが早めに設定したほかのチャット、そしておそらくこのデバイスが自動で設定したチャットが、同じ人のものだと分かるようになります。内容を読むことはできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대전화에서 Nyx가 열려 있으면 보통 약 1분 뒤에 이 채팅을 여기서 사용할 수 있어요. 휴대전화에서 방금 수준을 올렸다면 며칠 걸릴 수 있어요. 서버는 이 채팅과 직접 앞당겨 설정한 다른 채팅들, 그리고 아마 이 기기가 스스로 설정한 채팅들까지 한 사람의 것임을 알 수 있게 돼요. 내용은 읽을 수 없어요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conversa costuma funcionar aqui em cerca de um minuto, se o Nyx estiver aberto no seu telefone. Se o nível no telefone acabou de ser aumentado, pode levar alguns dias. O servidor poderá saber que ela e as outras conversas que você acelerou são de uma mesma pessoa, e provavelmente também as conversas que este dispositivo configurou sozinho. Ele não consegue lê-las."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обычно этот чат начинает работать здесь примерно через минуту, если Nyx открыт на вашем телефоне. Если уровень на телефоне только что повышен, это может занять несколько дней. Сервер сможет понять, что он и другие чаты, которые вы ускорили, принадлежат одному человеку, и, вероятно, чаты, которые это устройство настроило само. Читать их он не может."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj razgovor ovde obično proradi za oko minut, ako je Nyx otvoren na telefonu. Ako je nivo na telefonu tek podignut, može da potraje nekoliko dana. Server će moći da zaključi da ovaj i ostali razgovori koje ste ubrzali pripadaju istoj osobi, a verovatno i razgovori koje je ovaj uređaj sam pripremio. Ne može da ih čita."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果手机上开着 Nyx，这个聊天通常大约一分钟后就能在这里使用。如果手机刚刚调高了级别，可能需要几天。服务器将能够得知，它和你加速设置的其他聊天属于同一个人，很可能还包括本设备自行设置的聊天。服务器无法读取聊天内容。"
+          }
+        }
+      }
+    },
+    "linked_chat_use_here_line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يتم إعداد هذه الدردشة على هذا الجهاز. لاستخدامها هنا، اختر «استخدام على هذا الجهاز» من خيارات الدردشة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Chat ist auf diesem Gerät nicht eingerichtet. Um ihn hier zu nutzen, wähle in den Chat-Optionen „Auf diesem Gerät nutzen“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chat is not set up on this device. To use it here, choose “Use on this device” in the chat’s options."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este chat no está preparado en este dispositivo. Para usarlo aquí, elige «Usar en este dispositivo» en las opciones del chat."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این چت در این دستگاه راه‌اندازی نشده است. برای استفاده در اینجا، در گزینه‌های چت «استفاده در این دستگاه» را انتخاب کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce chat n'est pas configuré sur cet appareil. Pour l'utiliser ici, choisis « Utiliser sur cet appareil » dans les options du chat."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa chat non è configurata su questo dispositivo. Per usarla qui, scegli «Usa su questo dispositivo» nelle opzioni della chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このチャットはこのデバイスでは設定されていません。ここで使うには、チャットのオプションで「このデバイスで使う」を選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에는 이 채팅이 설정되어 있지 않습니다. 여기서 사용하려면 채팅 옵션에서 ‘이 기기에서 사용’을 선택하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta conversa não está configurada neste dispositivo. Para usá-la aqui, escolha “Usar neste dispositivo” nas opções da conversa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот чат не настроен на этом устройстве. Чтобы пользоваться им здесь, выберите «Использовать на этом устройстве» в настройках чата."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj razgovor nije pripremljen na ovom uređaju. Da biste ga koristili ovde, izaberite „Koristi na ovom uređaju“ u opcijama razgovora."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此聊天尚未在本设备上设置。要在这里使用，请在聊天选项中选择“在此设备上使用”。"
+          }
+        }
+      }
+    },
+    "linked_chat_yes" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نعم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ja"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sí"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بله"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oui"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sì"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "はい"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sim"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Да"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Da"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是"
           }
         }
       }
@@ -80949,6 +81696,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "私人邮箱"
+          }
+        }
+      }
+    },
+    "max_anonymity_cost_existing_linked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الجهاز لا ينقل محادثاتك، بل جهازك الرئيسي. المحادثة التي ينقلها تتوقف عن العمل هنا حتى تعدّها من جديد من خياراتها. ربما رأت الخوادم محادثاتك معًا بالفعل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Gerät zieht deine Chats nicht um, das macht dein Hauptgerät. Ein Chat, den es umzieht, funktioniert hier erst wieder, wenn du ihn über seine Optionen neu einrichtest. Server haben deine Chats vielleicht schon zusammen gesehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device does not move your chats, your main device does. A chat it moves stops working here until you set it up again from its options. Servers may already have seen your chats together."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este dispositivo no traslada tus chats, lo hace tu dispositivo principal. Un chat que él traslade deja de funcionar aquí hasta que lo prepares de nuevo desde sus opciones. Puede que los servidores ya hayan visto tus chats juntos."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این دستگاه گفتگوهای شما را منتقل نمی‌کند، دستگاه اصلی این کار را می‌کند. گفتگویی که منتقل شود تا وقتی دوباره از گزینه‌هایش راه‌اندازی‌اش نکنید اینجا کار نمی‌کند. ممکن است کارسازها گفتگوهای شما را پیش‌تر با هم دیده باشند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet appareil ne déplace pas vos conversations, c'est votre appareil principal qui le fait. Une conversation qu'il déplace ne fonctionne plus ici tant que vous ne la configurez pas de nouveau depuis ses options. Les serveurs ont peut-être déjà vu vos conversations ensemble."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo dispositivo non sposta le tue chat, lo fa il dispositivo principale. Una chat che sposta smette di funzionare qui finché non la configuri di nuovo dalle sue opzioni. I server potrebbero aver già visto le tue chat insieme."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスはチャットを移行しません。移行はメインデバイスが行います。移行されたチャットは、そのオプションからもう一度設定するまでここでは使えません。サーバーはすでにあなたのチャットをまとめて見ている可能性があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기는 채팅을 옮기지 않고, 주 기기가 옮겨요. 주 기기가 옮긴 채팅은 채팅 옵션에서 다시 설정할 때까지 여기서 사용할 수 없어요. 서버가 이미 채팅들을 함께 봤을 수 있어요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este dispositivo não move as suas conversas, quem faz isso é o dispositivo principal. Uma conversa que ele mover deixa de funcionar aqui até você a configurar de novo nas opções dela. Os servidores talvez já tenham visto as suas conversas juntas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это устройство не переносит ваши чаты, это делает основное устройство. Чат, который оно перенесёт, перестанет здесь работать, пока вы не настроите его снова через его параметры. Серверы, возможно, уже видели ваши чаты вместе."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj uređaj ne premešta vaše razgovore, to radi glavni uređaj. Razgovor koji on premesti prestaje da radi ovde dok ga ponovo ne pripremite iz njegovih opcija. Serveri su vaše razgovore možda već videli zajedno."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本设备不会迁移你的聊天，迁移由主设备完成。主设备迁移过的聊天在这里将无法使用，直到你在该聊天的选项中重新设置。服务器可能已经同时看到过你的这些聊天。"
           }
         }
       }

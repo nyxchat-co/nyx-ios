@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import Navia
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -17,6 +18,9 @@ import NyxProtocol
 /// (`listFor`), and the devices follow it once the chat has moved (`moved`, `settle`). The move is
 /// noted, so a device DID reported under the old root later is filed under the new one. No device
 /// follows from a root that is no mailbox onto a mailbox: it has no DID in the chat from then on.
+///
+/// At Maximum a DID is named only under a root that is a mailbox: a report for any other is kept
+/// until the chat has moved, or the level is lower (`takeHeld`).
 ///
 /// Only the main device calls this: it is the one device that holds the keys of the roots.
 public struct OwnDeviceLists: RebindLists {
@@ -45,6 +49,8 @@ public struct OwnDeviceLists: RebindLists {
   private let forgetDevice: @Sendable (String) async throws -> Void
   private let rings: RingTokenSync?
   private let isMailbox: IsMailbox
+  private let isMaximum: @Sendable () -> Bool
+  private let transaction: any DatabaseTransactionRunner
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
 
@@ -53,7 +59,8 @@ public struct OwnDeviceLists: RebindLists {
     oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
     spares: @escaping SpareSource, usedLocally: @escaping UsedLocally,
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
-    isMailbox: @escaping IsMailbox,
+    isMailbox: @escaping IsMailbox, isMaximum: @escaping @Sendable () -> Bool,
+    transaction: any DatabaseTransactionRunner,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     rings: RingTokenSync? = nil, clock: any NyxClock = SystemClock()
   ) {
@@ -68,6 +75,8 @@ public struct OwnDeviceLists: RebindLists {
     self.usedLocally = usedLocally
     self.forgetDevice = forgetDevice
     self.isMailbox = isMailbox
+    self.isMaximum = isMaximum
+    self.transaction = transaction
     self.clock = clock
   }
 
@@ -91,11 +100,50 @@ public struct OwnDeviceLists: RebindLists {
   /// peer, when a linked device asks for the chat (`announce`), or behind a live message of that
   /// peer (`StaleListRelay`).
   public func takeKeys(from device: OwnDeviceRecord, _ keys: DeviceKeys) async throws {
+    try await takeKeys(from: device, keys, atOnce: true)
+  }
+
+  /// Takes the reports that were kept and may be taken now; one whose chat or device is gone is
+  /// dropped.
+  public func takeHeld() async throws {
+    for held in try await store.heldKeys() {
+      let device = try await store.ownDevices().first {
+        $0.id.utf8.elementsEqual(held.ownDeviceId.utf8)
+      }
+      let chat = try await chat(of: held.root)
+      if device != nil, let chat, try await waitsForItsMove(chat.root) { continue }
+      if let device, let item = try? JSONObject(parsing: held.item),
+        let keys = SyncItem.decode(item).flatMap(LinkItems.deviceKeys(of:))
+      {
+        // Not sent at once: timed with a move, the answer would be tied to it
+        try await takeKeys(from: device, keys, atOnce: false)
+      }
+      try await store.dropHeldKeys(
+        root: held.root, ownDeviceId: held.ownDeviceId, item: held.item)
+    }
+  }
+
+  private func waitsForItsMove(_ root: String) async throws -> Bool {
+    guard isMaximum() else { return false }
+    return try await !isMailbox(root)
+  }
+
+  private func takeKeys(from device: OwnDeviceRecord, _ keys: DeviceKeys, atOnce: Bool)
+    async throws
+  {
     guard let chat = try await chat(of: keys.root) else {
       log.debug("Device keys for a root that no chat has dropped")
       return
     }
+    // Where the root is now: the device reports the one it holds, which may have moved since
     let root = chat.root
+    // Only a mailbox is kept for the move. A DID that is none, made below Maximum, is taken as it
+    // comes: filed under the root as it stands, and left behind when that moves onto one
+    if keys.mailbox, try await waitsForItsMove(root) {
+      guard let item = LinkItems.deviceKeys(keys).encoded().serialized() else { return }
+      try await store.holdKeys(root: keys.root, ownDeviceId: device.id, item: item)
+      return
+    }
     guard try await Self.hears(device, of: root, isMailbox: isMailbox) else {
       log.debug("Device keys refused: the pair is no mailbox and the root is one")
       return
@@ -127,7 +175,8 @@ public struct OwnDeviceLists: RebindLists {
       await outbox.queueFor(
         deviceId: device.id,
         items: LinkItems.lists(
-          chunked: OwnLists(lists: [OwnList(root: root, blob: signed.blob)], spares: handed)))
+          chunked: OwnLists(lists: [OwnList(root: root, blob: signed.blob)], spares: handed)),
+        send: atOnce ? .now : .swept)
     }
     guard let blob = list?.blob else { return }
     for bundle in keys.bundles where chat.peers.contains(bundle.peer) {
@@ -175,9 +224,10 @@ public struct OwnDeviceLists: RebindLists {
         }
       }
       if !lists.isEmpty {
+        // At Maximum a send would write the other pairs right behind the one that went
         await outbox.queueFor(
           deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])),
-          send: .unasked)
+          send: isMaximum() ? .later : .unasked)
       }
     }
     return changed
@@ -212,6 +262,44 @@ public struct OwnDeviceLists: RebindLists {
   }
 
   public func moved(old: String, new: String) async throws {
+    let behind = try await staysBehind(old, new)
+    let left = behind ? try await listWithoutDevices(old) : nil
+    // Read ahead of the write: those the new root is not told to
+    var deaf: Set<String> = []
+    for device in try await store.ownDevices() {
+      if try await !Self.hears(device, of: new, isMailbox: isMailbox) { deaf.insert(device.id) }
+    }
+    // The notice is owed by the write that moves them
+    try await transaction {
+      let lists = try await follow(old: old, new: new, behind: behind, left: left)
+      if lists.isEmpty { return }
+      for device in try await store.ownDevices() {
+        let heard =
+          deaf.contains(device.id)
+          ? lists.filter { !$0.root.utf8.elementsEqual(new.utf8) } : lists
+        if heard.isEmpty { continue }
+        guard
+          await outbox.queueFor(
+            deviceId: device.id,
+            items: LinkItems.lists(chunked: OwnLists(lists: heard, spares: [])), send: .swept)
+        else { throw ListNotQueued() }
+      }
+    }
+  }
+
+  public func sendMoved() async throws {
+    // At Maximum it waits for its pair's own link: sent behind the move, it would be tied to it
+    if !isMaximum() { await outbox.flush(.linking) }
+    try await takeHeld()
+  }
+
+  private struct ListNotQueued: Error {}
+
+  /// Takes the devices and the list of `old` to `new`; the lists the other devices of ours are to
+  /// get.
+  private func follow(old: String, new: String, behind: Bool, left: OwnList?) async throws
+    -> [OwnList]
+  {
     if try await !store.ownDevices().isEmpty {
       try await store.noteMovedRoot(from: old, to: new)
       await rings?.forgetGiven(movedRoot: new)
@@ -219,22 +307,41 @@ public struct OwnDeviceLists: RebindLists {
     let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     // With no list under `new`, a device reported while the answer was awaited still follows
     let filed = try await store.linkedDevices(of: old)
-    guard list != nil || !filed.isEmpty else { return }
-    if try await staysBehind(old, new) {
+    guard list != nil || !filed.isEmpty else { return [] }
+    var lists: [OwnList] = []
+    if behind {
       // Retired where they are: a report that names one again is refused, and no list under `new`
       // ever does
       for device in filed {
         try await store.retire(device.deviceDid, now: clock.currentTimeMillis)
       }
+      if !filed.isEmpty, let left { lists.append(left) }
       try await store.deleteList(root: old)
     } else {
       try await store.moveRoot(from: old, to: new)
     }
     // Settled after this write, by a later session if this one ends first
     try await store.noteUnsettled(root: new)
-    // A list that names none of our devices is nothing to them
+    // A list of the new root that names none of our devices is nothing to them
     if let list, try await !store.linkedDevices(of: new).isEmpty {
-      await queueToOwnDevices(root: new, blob: list.blob)
+      lists.append(OwnList(root: new, blob: list.blob))
+    }
+    return lists
+  }
+
+  /// The list of `root` naming none of our devices, which tells a linked device that its DID there
+  /// is over; nil where no list was signed before, or the key to sign one is gone.
+  private func listWithoutDevices(_ root: String) async throws -> OwnList? {
+    guard let held = try await store.list(root: root), held.own,
+      try await !store.linkedDevices(of: root).isEmpty,
+      let version = ListVersions.next(after: held.version)
+    else { return nil }
+    do {
+      let signed = try await signer.sign(root: root, version: version, devices: [])
+      return OwnList(root: root, blob: signed.blob)
+    } catch let error as DidCommError {
+      log.warning("The list of a root left behind was not signed: \(errorTypeName(error))")
+      return nil
     }
   }
 
@@ -243,7 +350,7 @@ public struct OwnDeviceLists: RebindLists {
   /// one `listFor` signed again.
   public func settle(new: String) async throws {
     // What `moved` forgot is queued again here, outside the transaction of the move
-    await rings?.give(flush: false)
+    await rings?.give(flush: false, ofMove: true)
     try await signAndOwe(new)
     try await store.forgetUnsettled(root: new)
   }
@@ -297,7 +404,7 @@ public struct OwnDeviceLists: RebindLists {
         deviceId: device.id,
         items: LinkItems.lists(
           chunked: OwnLists(lists: [OwnList(root: root, blob: blob)], spares: [])),
-        send: .later)
+        send: .swept)
     }
   }
 

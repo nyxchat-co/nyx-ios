@@ -32,6 +32,12 @@ enum ChatStatusBannerContent: Hashable, Sendable {
   case chatNotSetUp
   /// The same for a chat made after the link, which waits for its turn: the neutral tone.
   case chatBeingSetUp
+  /// One of `chatNotSetUp` that can be asked for, from the chat's options: the neutral tone.
+  case chatUseHere
+  /// One the person asked for a moment ago: the neutral tone.
+  case chatSettingUp
+  /// One asked for that the main device has not answered: the neutral tone.
+  case chatFinishOnPhone
 
   /// The banner for these flags, in Android's order: a connection that is waiting or expired
   /// first, then a pending whistle, then a closed one, then a group we left, which says we were
@@ -41,7 +47,7 @@ enum ChatStatusBannerContent: Hashable, Sendable {
     isWhistlePending: Bool, isWhistleClosed: Bool, isGroupLeft: Bool, isGroupRemoved: Bool = false,
     pendingConnection: PendingConnectionState? = nil,
     isWhistleWaitingForTor: Bool = false, isWhistleTorStalled: Bool = false,
-    whistleBusyRetryAt: Int64? = nil, chatSetup: ChatSetup? = nil
+    whistleBusyRetryAt: Int64? = nil, chatSetup: ChatSetup? = nil, chatSetupOffered: Bool = false
   ) {
     if pendingConnection == .waiting {
       self = .connectionWaiting
@@ -62,7 +68,7 @@ enum ChatStatusBannerContent: Hashable, Sendable {
     } else if isGroupLeft {
       self = isGroupRemoved ? .groupRemoved : .groupLeft
     } else if let chatSetup {
-      self = chatSetup == .beingSetUp ? .chatBeingSetUp : .chatNotSetUp
+      self = ChatStatusBannerContent(setup: chatSetup, offered: chatSetupOffered)
     } else {
       return nil
     }
@@ -78,7 +84,20 @@ enum ChatStatusBannerContent: Hashable, Sendable {
       isWhistleTorStalled: state.isWhistleTorStalled,
       whistleBusyRetryAt: state.whistleBusyRetryAt,
       // A blocked contact's chat says that, and nothing of this
-      chatSetup: state.isBlocked ? nil : state.chatSetup)
+      chatSetup: state.isBlocked ? nil : state.chatSetup,
+      chatSetupOffered: state.chatSetupOffered)
+  }
+
+  /// The banner of a chat that is not set up; with `offered` one nothing is being done for names
+  /// the way to ask for it.
+  init(setup: ChatSetup, offered: Bool) {
+    self =
+      switch setup {
+      case .notSetUp: offered ? .chatUseHere : .chatNotSetUp
+      case .beingSetUp: .chatBeingSetUp
+      case .settingUp: .chatSettingUp
+      case .waitingForMain: .chatFinishOnPhone
+      }
   }
 
   var messageKey: L10nKey {
@@ -93,6 +112,9 @@ enum ChatStatusBannerContent: Hashable, Sendable {
     case .groupRemoved: .groupRemovedBanner
     case .chatNotSetUp: .linkedChatNotSetUp
     case .chatBeingSetUp: .linkedChatBeingSetUp
+    case .chatUseHere: .linkedChatUseHereLine
+    case .chatSettingUp: .linkedChatSettingUp
+    case .chatFinishOnPhone: .linkedChatFinishOnPhone
     }
   }
 

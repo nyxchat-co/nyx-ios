@@ -34,10 +34,13 @@ public struct ChatWithoutDevice: Sendable, Equatable {
   public let queued: Bool
   /// Our DID of the chat while no list of the main device names it.
   public let unnamed: String?
+  /// When the person asked for the chat, once its DID was made.
+  public let askedAt: Int64?
 
-  public init(queued: Bool, unnamed: String? = nil) {
+  public init(queued: Bool, unnamed: String? = nil, askedAt: Int64? = nil) {
     self.queued = queued
     self.unnamed = unnamed
+    self.askedAt = askedAt
   }
 }
 
@@ -287,14 +290,21 @@ public struct DeviceStore: Sendable {
     }
   }
 
-  /// Drops the marks of the new chats that are gone.
+  /// Drops the marks of the chats that are gone, and those of the asks whose DID is.
   public func pruneNewChats() async throws {
     try await database.write { db in
+      for prefix in [Self.newChatPrefix, Self.setupSeenPrefix, Self.setupOfferedPrefix] {
+        try db.execute(
+          sql: """
+            DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix \
+            AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM conversations)
+            """, arguments: ["prefix": prefix])
+      }
       try db.execute(
         sql: """
-          DELETE FROM sync_revs WHERE key LIKE :prefix || '%' \
-          AND substr(key, length(:prefix) + 1) NOT IN (SELECT id FROM conversations)
-          """, arguments: ["prefix": Self.newChatPrefix])
+          DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix \
+          AND substr(key, length(:prefix) + 1) NOT IN (SELECT device_did FROM devices)
+          """, arguments: ["prefix": Self.setupAskedPrefix])
     }
   }
 
@@ -452,8 +462,10 @@ public struct DeviceStore: Sendable {
   {
     guard let missing = try standing(of: chat, db) else { return nil }
     switch missing {
-    case .unnamed(let own): return ChatWithoutDevice(queued: true, unnamed: own)
-    case .held: return ChatWithoutDevice(queued: true)
+    case .unnamed(let own):
+      return ChatWithoutDevice(queued: true, unnamed: own, askedAt: try askedAt(own, db))
+    case .held(let own):
+      return ChatWithoutDevice(queued: true, askedAt: try askedAt(own, db))
     case .did:
       let marked =
         try Bool.fetchOne(
@@ -475,7 +487,12 @@ public struct DeviceStore: Sendable {
     /// One the main device's list does not name yet: the other side does not know it.
     case unnamed(String)
     /// One the list names, which nothing is written from yet (`firstWritePrefix`).
-    case held
+    case held(String)
+  }
+
+  private static func askedAt(_ did: String, _ db: Database) throws -> Int64? {
+    try Int64.fetchOne(
+      db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [setupAskedPrefix + did])
   }
 
   /// Our root in `chat`; nil where nobody is written to.
@@ -523,7 +540,170 @@ public struct DeviceStore: Sendable {
     let held = try Bool.fetchOne(
       db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ? AND rev >= 0)",
       arguments: [firstWritePrefix + own])
-    return held == true ? .held : nil
+    return held == true ? .held(own) : nil
+  }
+
+  // MARK: - A chat the person asks for
+
+  /// The `sync_revs` key prefix of an ask, `setup-asked:<DID>`, holding when it was made. The marks
+  /// of asks stay on this device.
+  private static let setupAskedPrefix = "setup-asked:"
+  /// `setup-seen:<conversation id>`: the word on a chat not set up that only explains was closed
+  /// in that chat; `setup-offered:`, the one that offers to set it up.
+  private static let setupSeenPrefix = "setup-seen:"
+  private static let setupOfferedPrefix = "setup-offered:"
+  /// Set on a linked device once its main one has said that it keeps reports (`holds_unmoved`).
+  private static let mainHoldsKey = "main-holds-unmoved"
+
+  public func noteSetupAsked(_ did: String, at: Int64) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [Self.setupAskedPrefix + did, at])
+    }
+  }
+
+  public func isSetupAsked(_ did: String) async throws -> Bool {
+    try await database.read { db in try Self.askedAt(did, db) != nil }
+  }
+
+  public func noteSetupShown(_ conversationId: String, offer: Bool) async throws {
+    try await mark([Self.shownPrefix(offer: offer) + conversationId])
+  }
+
+  public func isSetupShown(_ conversationId: String, offer: Bool) async throws -> Bool {
+    try await isMarked(Self.shownPrefix(offer: offer) + conversationId)
+  }
+
+  private static func shownPrefix(offer: Bool) -> String {
+    offer ? setupOfferedPrefix : setupSeenPrefix
+  }
+
+  public func noteMainHoldsUnmoved() async throws {
+    try await mark([Self.mainHoldsKey])
+  }
+
+  public func mainHoldsUnmoved() async throws -> Bool {
+    try await isMarked(Self.mainHoldsKey)
+  }
+
+  private func isMarked(_ key: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)", arguments: [key]) ?? false
+    }
+  }
+
+  /// The DIDs asked for whose wait has no hours and that no link-up has written from, the current
+  /// ones first, then after any change: each is owed its link at once.
+  public func observeAskedFirstWrites() -> AsyncThrowingStream<Set<String>, any Error> {
+    database.observe { db in
+      try Set(
+        String.fetchAll(
+          db,
+          sql: """
+            SELECT substr(key, length(:wait) + 1) FROM sync_revs \
+            WHERE substr(key, 1, length(:wait)) = :wait AND rev = 0 \
+            AND (:asked || substr(key, length(:wait) + 1)) IN (SELECT key FROM sync_revs)
+            """,
+          arguments: ["wait": Self.firstWritePrefix, "asked": Self.setupAskedPrefix]))
+    }
+  }
+
+  /// The mailboxes of chats that no device row names: one registered for an ask that was cut
+  /// short. A rotation and a move back have rows of their own shape and are left out.
+  public func unnamedChatMailboxes() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT did FROM mailboxes WHERE conversation IS NOT NULL AND state != :closed \
+          AND replaces IS NULL AND moves_to IS NULL \
+          AND did NOT IN (SELECT device_did FROM devices)
+          """,
+        arguments: ["closed": MailboxState.closed.rawValue])
+    }
+  }
+
+  /// Whether the main device's list of `root` names the DID this device has there.
+  public func isNamedHere(root: String) async throws -> Bool {
+    try await database.read { db in
+      guard let own = try Self.thisDevice(root: root, db),
+        let list = try Self.ownList(root: root, db)
+      else { return false }
+      return Self.names(list.blob, own)
+    }
+  }
+
+  /// Drops the DID this device has under `root` when the held list of it names that DID and `blob`,
+  /// a newer one, does not: the chat moved on without this device. Returns the DID dropped.
+  public func forgetDroppedDid(root: String, version: Int64, blob: Data) async throws -> String? {
+    try await database.write { db in
+      guard let own = try Self.thisDevice(root: root, db),
+        let held = try Self.ownList(root: root, db), version > held.version,
+        Self.names(held.blob, own), !Self.names(blob, own)
+      else { return nil }
+      try Self.forget(ownDid: own, db)
+      return own
+    }
+  }
+
+  /// Drops the DID `did` of this device, with what was kept of an ask for it.
+  public func forgetThisDevice(_ did: String) async throws {
+    try await database.write { db in try Self.forget(ownDid: did, db) }
+  }
+
+  private static func forget(ownDid did: String, _ db: Database) throws {
+    try db.execute(sql: "DELETE FROM devices WHERE device_did = ?", arguments: [did])
+    try db.execute(
+      sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
+      arguments: [setupAskedPrefix + did, firstWritePrefix + did])
+  }
+
+  private static func thisDevice(root: String, _ db: Database) throws -> String? {
+    try String.fetchOne(
+      db,
+      sql: """
+        SELECT device_did FROM devices WHERE root_did = ? AND this_device = 1 \
+        AND retired_at IS NULL
+        """,
+      arguments: [root])
+  }
+
+  private static func ownList(root: String, _ db: Database) throws -> DeviceListRecord? {
+    try DeviceListRecord.fetchOne(
+      db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
+  }
+
+  private static func names(_ blob: Data, _ did: String) -> Bool {
+    DeviceListBlob.devices(of: blob).contains { $0.utf8.elementsEqual(did.utf8) }
+  }
+
+  // MARK: - Reports held until a chat has moved
+
+  /// The `sync_revs` key prefix of a report the main device keeps until the chat of its root is on
+  /// a mailbox: `held-keys:<root>\n<own device id>\n<the item>`.
+  private static let heldKeysPrefix = "held-keys:"
+
+  public func holdKeys(root: String, ownDeviceId: String, item: String) async throws {
+    try await mark(["\(Self.heldKeysPrefix)\(root)\n\(ownDeviceId)\n\(item)"])
+  }
+
+  /// What is held, each as `holdKeys` took it.
+  public func heldKeys() async throws -> [(root: String, ownDeviceId: String, item: String)] {
+    try await marked(Self.heldKeysPrefix).sorted().compactMap { held in
+      let parts = held.split(separator: "\n", maxSplits: 2, omittingEmptySubsequences: false)
+      guard parts.count == 3 else { return nil }
+      return (String(parts[0]), String(parts[1]), String(parts[2]))
+    }
+  }
+
+  public func dropHeldKeys(root: String, ownDeviceId: String, item: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE key = ?",
+        arguments: ["\(Self.heldKeysPrefix)\(root)\n\(ownDeviceId)\n\(item)"])
+    }
   }
 
   // MARK: - First writes of new mailboxes
@@ -1309,6 +1489,19 @@ public struct DeviceStore: Sendable {
           Self.relinkOwedPrefix + id, Self.relinkKeptPrefix + id,
         ])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
+      // What a device that is gone reported, and what a main device that is gone had said
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix \
+          AND instr(key, char(10) || :id || char(10)) > 0
+          """,
+        arguments: ["prefix": Self.heldKeysPrefix, "id": id])
+      try db.execute(
+        sql: """
+          DELETE FROM sync_revs WHERE key = ? AND NOT EXISTS \
+          (SELECT 1 FROM own_devices WHERE main = 1)
+          """,
+        arguments: [Self.mainHoldsKey])
       // A raise kept for a linked device is nobody's once none is linked
       try db.execute(
         sql: """
@@ -1340,7 +1533,8 @@ public struct DeviceStore: Sendable {
       )
       for prefix in [
         Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix, Self.relinkOwedPrefix,
-        Self.relinkKeptPrefix, Self.resignedPrefix, Self.unsettledPrefix,
+        Self.relinkKeptPrefix, Self.resignedPrefix, Self.unsettledPrefix, Self.setupAskedPrefix,
+        Self.setupSeenPrefix, Self.setupOfferedPrefix, Self.heldKeysPrefix, Self.mainHoldsKey,
       ] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",

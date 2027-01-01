@@ -45,12 +45,13 @@ public struct RingTokenSync: Sendable {
   /// nothing.
   ///
   /// A caller that runs inside a receive or a database transaction passes `flush: false`: the
-  /// items leave with the next frame of the person or at connect.
+  /// items leave with the next frame of the person or at connect. With `ofMove` they come of a
+  /// move of ours, and at Maximum wait as its lists do (`SyncOutbox.Send.swept`).
   ///
   /// - Returns: false when a token a device lacks was not queued for it and could be another time.
   ///   One the keys can never make is not such a token.
   @discardableResult
-  public func give(flush: Bool = true) async -> Bool {
+  public func give(flush: Bool = true, ofMove: Bool = false) async -> Bool {
     do {
       guard try await directory.isMain() else { return true }
       let linked = try await store.ownDevices().filter { !$0.main }
@@ -97,7 +98,7 @@ public struct RingTokenSync: Sendable {
           deviceId: device.id,
           items: ready.compactMap { callee in
             tokens[callee].map { RingItems.item(RingGift(callee: callee, token: $0)) }
-          }, send: flush ? .unasked : .later)
+          }, send: ofMove ? .swept : flush ? .unasked : .later)
         if queued {
           try await store.markRingGiven(deviceId: device.id, callees: ready)
         } else {

@@ -8,10 +8,10 @@ import Testing
 /// `SyncWire` against `sync_v1.json`, the bodies navia's `docs/protocol.md` (7.7) fixes.
 struct SyncWireTests {
   private static let pinnedSha256 =
-    "bc9abc048224db7a0ebf0b5f1a50025bb2ff9fbf51647f58f6c772723994d266"
+    "a79fbb2af70eafd9be11204ef9069abd033b0eefee74ad4813fe8590c349aee9"
 
   private static let stateSha256 =
-    "fec8e0c27b85f0c71a3142c0725da4ec596ac1deb7f1f91679a162bf95bb8007"
+    "58ea577f2b7aa8347978efbc63b1be082329d45df9e0ad6bb19280a7dbc367ac"
 
   private func fixtureItems(_ name: String = "sync_v1.json") throws -> [JSONObject] {
     let text = String(decoding: try Fixtures.data(name), as: UTF8.self)
@@ -60,6 +60,22 @@ struct SyncWireTests {
     }
   }
 
+  @Test("a report of a mailbox says so, and one without the member is of none")
+  func mailboxReport() throws {
+    let text = String(decoding: try Fixtures.data("sync_v1.json"), as: UTF8.self)
+    let marked = try #require(
+      try JSONObject(parsing: text).optJSONObject("device_keys_mailbox"))
+    let item = try #require(SyncItem.decode(marked))
+    let keys = try #require(LinkItems.deviceKeys(of: item))
+    #expect(keys.mailbox)
+    #expect(try Self.tree(LinkItems.deviceKeys(keys).encoded()) == Self.tree(marked))
+
+    let unmarked = DeviceKeys(
+      root: keys.root, did: keys.did, ik: keys.ik, mailbox: false,
+      bundles: keys.bundles)
+    #expect(!LinkItems.deviceKeys(unmarked).encoded().has("mailbox"))
+  }
+
   @Test("the contact item of the fixture reads as a chat with its rows record, and writes back")
   func contactItem() throws {
     let object = try #require(try fixtureItems().first { $0.optString("t") == "contact" })
@@ -105,6 +121,23 @@ struct SyncWireTests {
     #expect(
       SyncItem.settings(SyncSettingsState(rev: 1, level: "medium", nameRev: 5)).encoded()
         .serialized() == #"{"t":"settings","rev":1,"level":"medium"}"#)
+  }
+
+  @Test(
+    "only a holds_unmoved that is true says the main device keeps reports",
+    arguments: [
+      (#""holds_unmoved":true"#, true), (#""holds_unmoved":false"#, false),
+      (#""holds_unmoved":"true""#, false), (#""holds_unmoved":1"#, false), ("", false),
+    ])
+  func holdsUnmoved(members: String, holds: Bool) throws {
+    let comma = members.isEmpty ? "" : ","
+    let object = try JSONObject(parsing: #"{"t":"settings","rev":1\#(comma)\#(members)}"#)
+    guard case .settings(let state)? = SyncItem.decode(object) else {
+      Issue.record("no settings item")
+      return
+    }
+    #expect(state.holdsUnmoved == holds)
+    #expect(SyncItem.settings(state).encoded().has("holds_unmoved") == holds)
   }
 
   @Test(

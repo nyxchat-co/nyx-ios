@@ -388,6 +388,8 @@ public final class SyncApplier: SyncFramesRepository {
     // A device of 1.0 names no rev for a name: it goes by the item's
     let unrevised = state.nameRev == nil ? name : nil
     if sender.main {
+      // Whatever the revision: it is a fact about the main device's version, not a setting
+      if state.holdsUnmoved { try await devices.noteMainHoldsUnmoved() }
       try await followMain(state)
       try await applySettings(SyncSettingsState(rev: state.rev, name: unrevised, level: nil))
       return

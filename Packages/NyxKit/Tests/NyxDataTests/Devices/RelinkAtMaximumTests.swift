@@ -70,6 +70,10 @@ struct RelinkAtMaximumTests {
 
     try await pair("main", main: true, ours: "mb-main")
     #expect(try await relink().need() == RelinkNeed())
+
+    // One whose main device keeps reports asks for its chats one by one
+    try await storage.deviceStore.noteMainHoldsUnmoved()
+    #expect(try await relink().need() == RelinkNeed(asksByChat: true))
   }
 
   @Test("nothing is asked but at a Maximum that was chosen and read")

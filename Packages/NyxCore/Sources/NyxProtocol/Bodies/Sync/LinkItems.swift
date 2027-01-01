@@ -35,17 +35,21 @@ public struct DeviceKeyBundle: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// What a linked device tells the main device of the DID it minted under our `root`: the DID, its
-/// identity key and the bundles the peers start a session from.
+/// identity key and the bundles the peers start a session from. `mailbox` says the DID is one, and is
+/// absent from the item otherwise: the main device keeps only such a report until its chat has
+/// moved.
 public struct DeviceKeys: Sendable, Equatable, CustomStringConvertible {
   public let root: String
   public let did: String
   public let ik: Data
+  public let mailbox: Bool
   public let bundles: [DeviceKeyBundle]
 
-  public init(root: String, did: String, ik: Data, bundles: [DeviceKeyBundle]) {
+  public init(root: String, did: String, ik: Data, mailbox: Bool, bundles: [DeviceKeyBundle]) {
     self.root = root
     self.did = did
     self.ik = ik
+    self.mailbox = mailbox
     self.bundles = bundles
   }
 
@@ -221,6 +225,7 @@ public enum LinkItems {
     body.put("root", keys.root)
     body.put("did", keys.did)
     body.put("ik", Base64Url.encode(keys.ik))
+    if keys.mailbox { body.put("mailbox", true) }
     var bundles = JSONArray()
     for bundle in keys.bundles {
       var entry = bundle.spare.encoded()
@@ -261,7 +266,8 @@ public enum LinkItems {
       else { return nil }
       bundles.append(DeviceKeyBundle(owner: did, peer: peer, spare: spare))
     }
-    return DeviceKeys(root: root, did: did, ik: ik, bundles: bundles)
+    return DeviceKeys(
+      root: root, did: did, ik: ik, mailbox: body.optBoolean("mailbox"), bundles: bundles)
   }
 
   public static func lists(_ value: OwnLists) -> SyncItem {
