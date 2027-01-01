@@ -58,7 +58,7 @@ struct CallHandledSyncTests {
         isMailbox: { $0 == "did:mailbox" }))
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
-      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
+      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in true }, clock: clock)
     let heard = heard
     applier = SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,

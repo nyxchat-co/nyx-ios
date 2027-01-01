@@ -3,6 +3,7 @@ import NyxDomain
 import NyxFoundation
 import NyxLogicTestSupport
 import NyxNavia
+import NyxPersistence
 import NyxProtocol
 import Testing
 import os
@@ -61,13 +62,15 @@ struct RatchetSessionsImplTests {
     firstWriteHeld: Set<String> = [], introductions: Introductions? = nil,
     asked: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
   ) -> RatchetSessionsImpl {
-    RatchetSessionsImpl(
+    var linkedTo: (@Sendable () -> Introductions)?
+    if let introductions { linkedTo = { introductions } }
+    return RatchetSessionsImpl(
       service: { peer.service }, messages: { messages }, directory: peer.directory,
       initSender: { hello }, control: { control }, isMain: { isMain }, isolated: isolated,
       clock: clock, sleeper: sleeper, ownRootNaming: { rootNaming[$0] },
       firstWriteHeld: { firstWriteHeld.contains($0) },
       firstWriteAsked: { did in asked.withLock { $0.append(did) } },
-      introductions: introductions.map { known in { known } })
+      introductions: linkedTo)
   }
 
   private static let root = "did:peer:2.EzAliceRoot"

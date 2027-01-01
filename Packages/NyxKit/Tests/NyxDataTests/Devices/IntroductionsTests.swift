@@ -1,6 +1,7 @@
 import Foundation
 import NyxDomain
 import NyxFoundation
+import NyxNavia
 import NyxNetwork
 import NyxPersistence
 import NyxProtocol

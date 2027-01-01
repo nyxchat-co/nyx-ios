@@ -46,7 +46,7 @@ struct SyncLateRecvTests {
       contacts: db.contacts, wire: ScriptedControlWire(), draw: { $0.lowerBound }, clock: clock)
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
-      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
+      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in true }, clock: clock)
     let messages = db.messages
     let conversations = db.conversations
     let notices = notices
