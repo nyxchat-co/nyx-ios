@@ -94,17 +94,23 @@ public struct GroupRingKeyStore: Sendable {
     }
   }
 
-  /// Whether the `n` of our key in `groupId` is to be raised now: at most once in `every`,
-  /// counted by a note in `sync_revs`, which it writes.
-  public func takeRaise(groupId: String, now: Int64, every: Int64) async throws -> Bool {
+  /// Whether the `n` of our key in `groupId` is to be raised now. A note in `sync_revs` keeps when:
+  /// `first` after the first look and `next` after each raise, drawn for each group on its own.
+  public func takeRaise(
+    groupId: String, now: Int64, first: ClosedRange<Int64>, next: ClosedRange<Int64>,
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
+  ) async throws -> Bool {
     try await database.write { db in
       let note = "ring-key:\(groupId)"
-      let last = try Int64.fetchOne(
+      let kept = try Int64.fetchOne(
         db, sql: "SELECT rev FROM sync_revs WHERE key = ?", arguments: [note])
-      if let last, (0..<every).contains(now - last) { return false }
+      // A clock set back leaves a time no draw gives
+      let due = kept.flatMap { $0 - now <= next.upperBound ? $0 : nil }
+      if let due, now < due { return false }
       try db.execute(
-        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [note, now])
-      return true
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)",
+        arguments: [note, now + draw(due == nil ? first : next)])
+      return due != nil
     }
   }
 

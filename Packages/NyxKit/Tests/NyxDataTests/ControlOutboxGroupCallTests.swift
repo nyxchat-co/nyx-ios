@@ -285,7 +285,7 @@ struct ControlOutboxGroupCallTests {
   }
 
   @Test(
-    "where a linked device was listed the main device keeps its key and raises its n once a week",
+    "where a linked device was listed the main device keeps its key and raises its n in time",
     // A group of three is queued the key again, one of nine is queued nothing
     arguments: [0, 6])
   func raisedWhereALinkedDeviceWas(more: Int) async throws {
@@ -295,20 +295,9 @@ struct ControlOutboxGroupCallTests {
           groupId: "g1", groupDid: "did:peer:2.EzMore\(index)", displayName: "More", addedAt: 1))
     }
     let keys = GroupRingKeyStore(database: db.database)
-    _ = try await db.deviceStore.apply(
-      DeviceListRecord(rootDid: Self.groupMe, own: true, version: 1, tag: "t", blob: Data()),
-      devices: [
-        DeviceRecord(
-          rootDid: Self.groupMe, deviceDid: "did:peer:2.EzGroupMe-tablet",
-          ik: Data(repeating: 1, count: 32))
-      ], now: 1)
-    let outbox = ControlOutboxRepositoryImpl(
-      conversationStore: db.conversations, messageStore: db.messages,
-      outboxStore: MessageControlOutboxStore(database: db.database),
-      groupMemberStore: db.groupMembers, accountStore: db.account,
-      chatDeletes: db.chatDeleteOutbox,
-      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
-      devices: db.devices, removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    try await listADevice(under: Self.groupMe)
+    // The shortest time every draw allows
+    let outbox = mainOutbox { $0.lowerBound }
     outbox.setGroupRingKeys(keys)
     let key = Data(repeating: 3, count: 32)
     // An `n` above the hour, with a key every member was queued
@@ -320,6 +309,9 @@ struct ControlOutboxGroupCallTests {
     }
     let raised = Self.hour + GroupCallLimits.ringKeyMaxAheadMs
 
+    // The first look only draws the time
+    #expect(try await outbox.reconcileGroupRingKey(groupId: "g1") == false)
+    #expect(try await own()?.n == Self.now)
     #expect(try await outbox.reconcileGroupRingKey(groupId: "g1") == false)
     #expect(try await own()?.n == raised)
     #expect(try await own()?.key == key)
@@ -330,12 +322,83 @@ struct ControlOutboxGroupCallTests {
     #expect(
       try await keys.rows(groupId: "g1").first { $0.did == Self.ana }?.sentN
         == (more == 0 ? raised : Self.now))
-    clock.advance(by: .seconds(6 * 24 * 60 * 60))
+    clock.advance(by: .seconds(4 * 24 * 60 * 60))
     _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
     #expect(try await own()?.n == raised)
     clock.advance(by: .seconds(24 * 60 * 60))
     _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
-    #expect(try await own()?.n == raised + 7 * 24 * Self.hourMs)
+    #expect(try await own()?.n == raised + 5 * 24 * Self.hourMs)
+  }
+
+  @Test("each group's raise has a time of its own, drawn anew after each")
+  func raisesAreApart() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    let otherMe = "did:peer:2.EzOtherMe"
+    try await db.insert(
+      conversationRecord(
+        id: "g2", type: .group, name: "Work",
+        participants: [
+          participant(otherMe, "Me", isCurrentUser: true, role: .owner),
+          participant(Self.ben, "Ben", isCurrentUser: false),
+        ]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "g2", groupDid: otherMe, displayName: "Me", isSelf: true, addedAt: 1))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(groupId: "g2", groupDid: Self.ben, displayName: "Ben", addedAt: 1))
+    try await listADevice(under: Self.groupMe)
+    try await listADevice(under: otherMe)
+    let day: Int64 = 24 * 60 * 60 * 1_000
+    let draws = OSAllocatedUnfairLock(initialState: [1 * day, 3 * day, 6 * day, 8 * day, 9 * day])
+    let asked = OSAllocatedUnfairLock(initialState: [ClosedRange<Int64>]())
+    let outbox = mainOutbox { range in
+      asked.withLock { $0.append(range) }
+      return draws.withLock { $0.removeFirst() }
+    }
+    outbox.setGroupRingKeys(keys)
+    /// The raised `n` of each group after a look at both, `days` from the start; 0 while unraised.
+    func look(after days: Int64) async throws -> [Int64] {
+      clock.setWall(Date(timeIntervalSince1970: Double(Self.now + days * day) / 1_000))
+      var raised: [Int64] = []
+      for (group, me) in [("g1", Self.groupMe), ("g2", otherMe)] {
+        _ = try await outbox.reconcileGroupRingKey(groupId: group)
+        let n = try #require(try await keys.rows(groupId: group).first { $0.did == me }?.n)
+        raised.append(n > Self.now ? n : 0)
+      }
+      return raised
+    }
+    func after(_ days: Int64) -> Int64 { Self.hour + days * day + day }
+
+    #expect(try await look(after: 0) == [0, 0])
+    #expect(try await look(after: 1) == [after(1), 0])
+    #expect(try await look(after: 3) == [after(1), after(3)])
+    #expect(try await look(after: 7) == [after(7), after(3)])
+    let first = GroupCallLimits.ringKeyFirstRaiseMs
+    let next = GroupCallLimits.ringKeyRaiseMs
+    #expect(asked.withLock { $0 } == [first, first, next, next, next])
+  }
+
+  private func listADevice(under root: String) async throws {
+    _ = try await db.deviceStore.apply(
+      DeviceListRecord(rootDid: root, own: true, version: 1, tag: "t", blob: Data()),
+      devices: [
+        DeviceRecord(
+          rootDid: root, deviceDid: root + "-tablet", ik: Data(repeating: 1, count: 32))
+      ], now: 1)
+  }
+
+  /// The outbox of a main device that knows its devices.
+  private func mainOutbox(
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64
+  ) -> ControlOutboxRepositoryImpl {
+    ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      devices: db.devices, removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat),
+      draw: draw)
   }
 
   @Test(

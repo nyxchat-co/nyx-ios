@@ -114,6 +114,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   private let awaits: @Sendable (_ from: String, _ to: String) async throws -> Bool
   private let removePacked: @Sendable (String) async throws -> Void
   private let clock: any NyxClock
+  /// Draws the times of our ring keys.
+  private let draw: @Sendable (ClosedRange<Int64>) -> Int64
   private let log: NyxLog
 
   /// The pass bookkeeping: whether a pass holds the run, whether a request waits for another, and
@@ -222,8 +224,10 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     awaits: @escaping @Sendable (_ from: String, _ to: String) async throws -> Bool = { _, _ in
       false
     },
-    clock: any NyxClock, log: NyxLog
+    clock: any NyxClock, log: NyxLog,
+    draw: @escaping @Sendable (ClosedRange<Int64>) -> Int64 = { Int64.random(in: $0) }
   ) {
+    self.draw = draw
     self.awaits = awaits
     self.devices = devices
     self.conversationStore = conversationStore
@@ -881,7 +885,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       var raise = false
       if !linked, try await devices.hadDevices(party.ourDid) {
         raise = try await store.takeRaise(
-          groupId: groupId, now: now, every: GroupCallLimits.ringKeyRaiseMs)
+          groupId: groupId, now: now, first: GroupCallLimits.ringKeyFirstRaiseMs,
+          next: GroupCallLimits.ringKeyRaiseMs, draw: draw)
       }
       let rows = try await store.rows(groupId: groupId)
       let own = rows.first { KotlinText.equals($0.did, ours) }
@@ -906,7 +911,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       for recipient in plan.queue {
         try await queue(.gcallRingKey, conversationId: groupId, recipient: recipient, now: now)
         let mark =
-          linked ? -(max(now, plan.n) + Int64.random(in: GroupCallLimits.ringKeyAgainMs)) : plan.n
+          linked ? -(max(now, plan.n) + draw(GroupCallLimits.ringKeyAgainMs)) : plan.n
         try await store.markSent(groupId: groupId, did: recipient, n: mark)
       }
       return plan.renewed
