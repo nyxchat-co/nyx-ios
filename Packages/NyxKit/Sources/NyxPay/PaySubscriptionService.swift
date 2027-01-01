@@ -65,6 +65,7 @@ public final class PaySubscriptionService: SubscriptionService {
       paymentIssue: entitlement?.paymentIssue ?? false,
       familyCodes: familyCodes,
       monthUsedUp: paidThrough.isUsedUp(epoch.id),
+      storeLifetimeBeside: entitlement?.lifetimeBeside ?? false,
       now: Date(timeIntervalSince1970: Double(nowMillis()) / 1000))
   }
 
@@ -101,6 +102,10 @@ public final class PaySubscriptionService: SubscriptionService {
 
   public func manage() async {
     await billing.showManageSubscriptions()
+  }
+
+  public func redeemStoreCode() async {
+    await billing.showOfferCodeRedemption()
   }
 
   public func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {

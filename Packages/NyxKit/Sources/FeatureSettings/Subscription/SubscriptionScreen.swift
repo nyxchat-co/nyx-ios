@@ -187,6 +187,11 @@ public struct SubscriptionScreen: View {
       if state.status?.isLinked != true {
         SettingsRow(label: redeemCode.title, onClick: { isRedeeming = true }, onClickLabel: "")
       }
+      if state.status?.isLinked != true, state.status?.isLifetime != true {
+        SettingsRow(
+          label: L10n.string(.subscriptionRedeemStoreCode), onClick: viewModel.onRedeemStoreCode,
+          onClickLabel: "")
+      }
     }
   }
 }

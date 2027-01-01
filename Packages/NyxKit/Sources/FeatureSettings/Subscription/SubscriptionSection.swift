@@ -4,7 +4,7 @@ import NyxL10n
 import SwiftUI
 
 /// Settings, Subscription: the plan, how it bills, the day it renews or ends, and what is left of
-/// the month, with the App Store's own screen to manage it and a code to redeem.
+/// the month, with the App Store's own screen to manage it and the codes to redeem.
 struct SubscriptionSection: View {
   let status: SubscriptionStatus
   /// The name of the row that takes a code; nil leaves the row out.
@@ -23,6 +23,11 @@ struct SubscriptionSection: View {
       }
       if let usedUp = SubscriptionCopy.monthUsedUp(status, locale: locale) {
         Text(usedUp)
+          .settingsTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colorScheme.onBackground)
+      }
+      if status.lifetimeBeside {
+        Text(L10n.string(.subscriptionLifetimeStillRenews))
           .settingsTextStyle(NyxTypography.bodyMedium)
           .foregroundStyle(theme.colorScheme.onBackground)
       }
@@ -81,6 +86,10 @@ struct SubscriptionSection: View {
     // With Subscribe on show the paywall offers the code; without it this row is the only way in
     if let redeemTitle, !status.isLinked, !status.isLifetime, !opensPlans {
       rows.append(action(redeemTitle, actions.onRedeemCodeClick))
+    }
+    if !status.isLinked, !status.isLifetime {
+      rows.append(
+        action(L10n.string(.subscriptionRedeemStoreCode), actions.onRedeemStoreCodeClick))
     }
     return rows
   }
