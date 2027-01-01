@@ -23,19 +23,19 @@ public struct GroupRingKeyPlan: Sendable, Equatable {
   public let queue: [String]
 
   /// - Parameters:
-  ///   - own: our row's key and `n`, nil when we have none.
+  ///   - own: our row's key and `n`, nil when we have no row. A key taken back leaves its `n`.
   ///   - sent: each peer row's DID with its `sent_n`.
   ///   - recipients: the DIDs a `gcall-start` of the group fans out to now.
   ///   - members: the group's members, ourselves included.
   ///   - newKey: makes the bytes of a new key.
   public static func of(
-    own: (key: Data, n: Int64)?, sent: [String: Int64?], recipients: [String], members: Int,
+    own: (key: Data?, n: Int64)?, sent: [String: Int64?], recipients: [String], members: Int,
     now: Int64, newKey: () -> Data
   ) -> GroupRingKeyPlan {
     let wanted = Set(recipients)
     let gone = sent.keys.filter { !wanted.contains($0) }.sorted()
     let departed = gone.contains { (sent[$0] ?? nil) != nil }
-    var key = own?.key
+    var key = own.flatMap(\.key)
     var n = own?.n ?? 0
     var renewed = false
     if key == nil || departed {

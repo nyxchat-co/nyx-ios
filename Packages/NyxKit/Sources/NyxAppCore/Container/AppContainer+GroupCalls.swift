@@ -146,7 +146,10 @@ extension AppContainer {
             return (chat.isMuted || chat.isHidden, chat.participants.count)
           },
           ourDid: { [unowned self] id in
-            try? await session().groupMemberStore.getOurGroupDid(groupId: id)
+            // A ring goes to the DID whose key rang: on a linked device its own, not the root
+            guard let root = try? await session().groupMemberStore.getOurGroupDid(groupId: id)
+            else { return nil }
+            return try? await session().deviceDirectory.speakingDid(root)
           },
           firstWriteHeld: { [unowned self] id in await isGroupSeatHeld(groupId: id) },
           rootOf: { [unowned self] did in

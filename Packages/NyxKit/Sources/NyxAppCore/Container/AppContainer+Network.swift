@@ -241,7 +241,11 @@ extension AppContainer {
         },
         pushAllowed: { [unowned self] in mediatorRouteStore.knownPushAllowed },
         // A DID that cannot be told is kept off the main socket
-        isMailbox: { [unowned self] in (try? await naviaManager.isMailboxDid($0)) ?? true })
+        isMailbox: { [unowned self] in (try? await naviaManager.isMailboxDid($0)) ?? true },
+        // A closed database leaves `did`: the read of its attributes meets it next and reports it
+        speakingAs: { [unowned self] did in
+          (try? await session().deviceDirectory.ourDeviceDid(did)) ?? did
+        })
     }
   }
 

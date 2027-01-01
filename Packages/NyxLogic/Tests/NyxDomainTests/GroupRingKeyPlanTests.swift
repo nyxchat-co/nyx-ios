@@ -56,6 +56,16 @@ struct GroupRingKeyPlanTests {
       delete: [], queue: ["a", "b", "c", "d", "e", "f", "g"]),
   ]
 
+  @Test("a key taken back leaves its n, and the next one is above it")
+  func afterAWithdraw() {
+    let plan = GroupRingKeyPlan.of(
+      own: (key: nil, n: 5_000), sent: ["a": 5_000], recipients: ["a"], members: 2, now: Self.now,
+      newKey: { Self.new })
+    #expect(plan.renewed)
+    #expect(plan.n == 5_001)
+    #expect(plan.queue == ["a"])
+  }
+
   @Test(arguments: rows)
   func reconcile(_ row: Row) {
     let plan = GroupRingKeyPlan.of(

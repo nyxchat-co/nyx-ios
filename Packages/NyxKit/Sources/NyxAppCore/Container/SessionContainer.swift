@@ -743,7 +743,10 @@ public final class SessionContainer: Sendable {
         devices: deviceDirectory, outbox: { [unowned self] in controlOutboxRepository },
         sessionsReady: { [unowned self] in ratchetService.sessionReady },
         readvertise: { [unowned self] in try? await messageRepository.readvertiseOurDidIn($0) },
-        clock: app.systemClock)
+        clock: app.systemClock,
+        isMailbox: { [unowned self] in await app.isOnMailbox($0) },
+        isMaximum: { [level = app.maximumAnonymity] in level.isLevelKnown ? level.isOn : nil },
+        levels: { [level = app.maximumAnonymity] in level.observe() })
     }
   }
   /// The group calls the groups announced; `incoming` feeds the in-app ring.

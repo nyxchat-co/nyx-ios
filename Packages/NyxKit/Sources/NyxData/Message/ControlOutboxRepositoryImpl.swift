@@ -863,7 +863,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   /// Brings the ring key of our DID in `groupId` in line with the group
   /// (`docs/protocols/group-calls.md`, "Ring wake"; `GroupRingKeyPlan`): every recipient of a
   /// `gcall-start` is owed the key while the group is small enough to ring, and a DID that held it
-  /// and is gone makes a new one.
+  /// and is gone makes a new one. The key is the one of the DID this device speaks as: on a linked
+  /// device its own, and none where it has none yet.
   ///
   /// - Returns: whether the key changed, so our DID is to be advertised again.
   public func reconcileGroupRingKey(groupId: String) async throws -> Bool {
@@ -873,14 +874,19 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         KotlinText.equals(entity.type, ConversationType.group.rawValue),
         let party = try await partyOf(ConversationMapper.toDomainModel(entity))
       else { return false }
-      let ours = try await devices.ourDeviceDid(party.ourDid)
+      guard let ours = try await devices.speakingDid(party.ourDid) else { return false }
+      // A linked device marks what it queued with the number negated. A positive one went in the
+      // plain frame, which a member drops from a linked device, and is owed again
+      let linked = !KotlinText.equals(ours, party.ourDid)
       let rows = try await store.rows(groupId: groupId)
       let own = rows.first { KotlinText.equals($0.did, ours) }
       var sent: [String: Int64?] = [:]
-      for row in rows where !KotlinText.equals(row.did, ours) { sent[row.did] = row.sentN }
+      for row in rows where !KotlinText.equals(row.did, ours) {
+        sent[row.did] = linked ? row.sentN.map { $0 < 0 ? -$0 : 0 } : row.sentN
+      }
       let now = clock.currentTimeMillis
       let plan = GroupRingKeyPlan.of(
-        own: own.flatMap { row in row.key.flatMap { key in row.n.map { (key: key, n: $0) } } },
+        own: own.flatMap { row in row.n.map { (key: row.key, n: $0) } },
         sent: sent, recipients: party.recipients,
         members: try await groupMemberStore.getMemberCount(groupId: groupId), now: now,
         newKey: GroupRingKeyBody.newKey)
@@ -890,7 +896,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       try await store.delete(groupId: groupId, dids: plan.delete)
       for recipient in plan.queue {
         try await queue(.gcallRingKey, conversationId: groupId, recipient: recipient, now: now)
-        try await store.markSent(groupId: groupId, did: recipient, n: plan.n)
+        try await store.markSent(groupId: groupId, did: recipient, n: linked ? -plan.n : plan.n)
       }
       return plan.renewed
     }
@@ -1700,8 +1706,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     _ row: MessageControlOutboxRecord, _ conversation: Conversation, _ party: Party
   ) async throws -> Frame? {
     guard conversation.type == .group, let store = ringKeys.withLock({ $0 }) else { return nil }
-    let ours = try await devices.ourDeviceDid(party.ourDid)
-    guard
+    guard let ours = try await devices.speakingDid(party.ourDid),
       let own = try await store.rows(groupId: conversation.id).first(where: {
         KotlinText.equals($0.did, ours)
       }), let key = own.key, let n = own.n
@@ -1709,7 +1714,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     return Frame(
       envelope: GroupRingKeyBody.frameOf(
         GroupRingKeyBody(groupId: conversation.id, key: key, n: n), from: party.ourDid,
-        to: row.recipientDid),
+        to: row.recipientDid,
+        type: KotlinText.equals(ours, party.ourDid) ? .gcallRingKey : .gcallRingKeyDevice),
       from: party.ourDid)
   }
 

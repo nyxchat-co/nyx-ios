@@ -268,6 +268,49 @@ struct ControlOutboxGroupCallTests {
     #expect(body.n == Self.now)
   }
 
+  @Test(
+    "a linked device's ring key is its own DID's, in the device type, and one queued before it is owed again"
+  )
+  func linkedRingKey() async throws {
+    let keys = GroupRingKeyStore(database: db.database)
+    let linked = "did:peer:2.EzGroupMe-tablet"
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:2.l1",
+        linkPeerDid: "did:peer:2.l2"))
+    _ = try await db.deviceStore.apply(
+      DeviceListRecord(rootDid: Self.groupMe, own: true, version: 1, tag: "t", blob: Data()),
+      devices: [
+        DeviceRecord(
+          rootDid: Self.groupMe, deviceDid: linked, ik: Data(repeating: 1, count: 32),
+          thisDevice: true)
+      ], now: 1)
+    let outbox = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox,
+      transaction: GRDBTransactionRunner(database: db.database), wire: wire,
+      devices: db.devices, removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
+    outbox.setGroupRingKeys(keys)
+    // As a plain frame left it
+    try await keys.renew(groupId: "g1", did: linked, key: Data(repeating: 3, count: 32), n: 7)
+    try await keys.markSent(groupId: "g1", did: Self.ana, n: 7)
+    try await keys.markSent(groupId: "g1", did: Self.ben, n: 7)
+
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ana)", "GCALL_RING_KEY|\(Self.ben)"])
+    _ = try await outbox.releaseBehind(Self.ana)
+
+    let frame = try JSONObject(parsing: #require(wire.sent.first).envelope)
+    #expect(frame.optString("type") == DIDCommType.gcallRingKeyDevice.rawValue)
+    #expect(frame.optString("from") == Self.groupMe)
+    #expect(try #require(GroupRingKeyBody.decode(frame.opt("body"))).n == 7)
+    // Queued once: the next look owes Ana nothing
+    _ = try await outbox.reconcileGroupRingKey(groupId: "g1")
+    #expect(try await owed == ["GCALL_RING_KEY|\(Self.ben)"])
+  }
+
   @Test("a member's first key has ours go to that member once more, and no later one does")
   func memberKeyIsAnswered() async throws {
     let keys = GroupRingKeyStore(database: db.database)
