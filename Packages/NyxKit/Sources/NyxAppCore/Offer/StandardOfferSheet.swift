@@ -65,7 +65,7 @@ struct StandardOfferSheet: View {
 /// Says that the sheet came into a window, and goes on saying so while a controller the system
 /// presents (a share sheet, a picker, an alert) is over that window: SwiftUI draws the sheet under
 /// it all along and hears nothing when it is dismissed, so this looks as long as it is there.
-private struct FrontWatch: UIViewRepresentable {
+struct FrontWatch: UIViewRepresentable {
   static let interval = Duration.milliseconds(100)
 
   let onShown: () -> Void
