@@ -51,7 +51,7 @@ actor GroupCallKeys {
   private let callId: String
   private let ownPid: String
   private let ourSeat: String
-  private let ourRoot: String
+  private var ourRoot: String
   private var roster: GroupCallRoster
   private let now: @Sendable () -> Int64
   private let provenChanged: @Sendable ([String: GroupCallSeat]) async -> Void
@@ -107,16 +107,16 @@ actor GroupCallKeys {
 
   /// Who may sit where from now on. A seat that is gone from it, one that moved to another member
   /// and one in `rekeyed`, whose own or whose member's identity key changed, are dropped like
-  /// leavers: their pids map to nothing from here on, and the rest get a fresh key. A rekeyed seat
-  /// that is still listed is looked at again at once. A new seat may claim pids that were in the
-  /// room before.
+  /// leavers, and the rest get a fresh key. One that is still listed, as a member's other device is
+  /// after the member's DID moved, is looked at again at once and has to prove itself anew. A new
+  /// seat may claim pids that were in the room before.
   func rosterChanged(_ next: GroupCallRoster, rekeyed: Set<String> = []) async {
     roster = next
     var again: [String] = []
     for (pid, seat) in members.sorted(by: { $0.key < $1.key }) {
       let isRekeyed = rekeyed.contains(seat.did) || rekeyed.contains(seat.member)
       guard next.seats[seat.did] != seat.member || isRekeyed else { continue }
-      if isRekeyed, next.seats[seat.did] != nil { again.append(pid) }
+      if next.seats[seat.did] != nil { again.append(pid) }
       await drop(pid)
     }
     for pid in own.sorted() where ownSeat(pid) == nil { await drop(pid) }
@@ -135,6 +135,13 @@ actor GroupCallKeys {
       }
     }
     await publish()
+  }
+
+  /// Our DID in the group changed and the seat we sit under did not: what we seal from here on
+  /// names the new one, so our key goes to every proven pid again and each is asked for its own.
+  func rootMoved(to root: String) async {
+    ourRoot = root
+    await apply(plan.handle(.reconnected(now: now())))
   }
 
   private func drop(_ pid: String) async {

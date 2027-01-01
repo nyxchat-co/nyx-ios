@@ -98,8 +98,8 @@ public actor GroupCallManager {
     let id = UUID()
     let call: GroupCall
     let secret: GroupCallSecret
-    /// Our DID in the group.
-    let ourDid: String
+    /// Our DID in the group. A linked device's changes under a call when the chat's root moves.
+    var ourDid: String
     /// The DID we sit under in the room: `ourDid` on the main device, this device's own DID on a
     /// linked one.
     let seatDid: String
@@ -836,15 +836,31 @@ public actor GroupCallManager {
   private func membersChanged(_ set: Set<String>, of id: UUID) async {
     guard let run = latest(id), set != run.lastMembers else { return }
     run.lastMembers = set
-    guard set.contains(run.ourDid) else {
-      run.ending = .silent
-      await handle(.hangUp, of: run)
-      return
+    if !set.contains(run.ourDid) {
+      let followed = await followedMove(of: run, among: set)
+      guard latest(id) != nil else { return }
+      guard followed else {
+        run.ending = .silent
+        await handle(.hangUp, of: run)
+        return
+      }
     }
     await seatsChanged(of: run)
     if let context = await context(run.call.groupId) {
       await handle(.members(Self.memberViews(context)), of: run)
     }
+  }
+
+  /// Whether our DID in the group changed under the call while this device still sits under the
+  /// same DID of its own, as a linked device's does when the chat's root moves: the call goes on,
+  /// and what it says of itself names the new one.
+  private func followedMove(of run: Run, among set: Set<String>) async -> Bool {
+    guard let root = await context(run.call.groupId)?.ourDid, set.contains(root),
+      await seats.ours(root: root) == run.seatDid, latest(run.id) != nil
+    else { return false }
+    run.ourDid = root
+    await run.keys?.rootMoved(to: root)
+    return true
   }
 
   /// A device list or a pinned identity key changed.

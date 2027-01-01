@@ -366,6 +366,24 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(h.media.log.withLock { $0.sent }.dropFirst(before).map(\.pid) == [h.pidB, h.pidA])
   }
 
+  @Test func aMembersOtherDeviceIsTakenUpAgainWhenTheMembersDidMoves() async {
+    let h = harness(seats: Self.seats(["did:a"], devices: ["did:a2": "did:a"]))
+    let device = GroupCallPid.make(secret: secret, groupDid: "did:a2")
+    let key = GroupCallDataMessage.key(
+      call: "call", pid: device, index: 0, key: Data(repeating: 5, count: 32))
+    await h.keys.peerPresent(device)
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:a"), from: device)
+    #expect(h.proven == [device: "did:a"])
+
+    await h.keys.rosterChanged(Self.seats(["did:new"], devices: ["did:a2": "did:new"]))
+    #expect(h.proven == [:])
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:new"), from: device)
+
+    #expect(h.proven == [device: "did:new"])
+  }
+
   @Test func aMemberAddedDuringTheCallMapsAndAPidThatWasInTheRoomBeforeIsClaimed() async throws {
     let h = harness()
     let pidNew = GroupCallPid.make(secret: secret, groupDid: "did:new")
