@@ -187,6 +187,29 @@ struct RootMoveTests {
     #expect(try await db.deviceStore.list(root: Self.old) == nil)
   }
 
+  @Test("a newer list that names our DID no more ends it, and the DID is closed")
+  func listDropsTheDid() async throws {
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(rootDid: Self.old, deviceDid: Self.phone, ik: Self.ik, thisDevice: true))
+    try await db.deviceStore.putList(
+      DeviceListRecord(
+        rootDid: Self.old, own: true, version: 0, tag: "old",
+        blob: signer.blob(root: Self.old, devices: [Self.phone])))
+    let transport = StillTransport()
+    let join = JoinRig(
+      db: db, outbox: outbox, transport: transport, env: StillEnvironment(),
+      archive: StillArchive(), signer: signer, rootMover: linkedMove()
+    ).join
+
+    await join.onLists(
+      OwnLists(
+        lists: [OwnList(root: Self.old, blob: signer.blob(root: Self.old, devices: []))],
+        spares: []))
+
+    #expect(try await db.deviceStore.thisDevice(root: Self.old) == nil)
+    #expect(transport.discarded == [Self.phone])
+  }
+
   // MARK: - The mailbox of a chat
 
   @Test("a linked device makes one DID a pass for the chat it is for, and says what is left")
@@ -308,7 +331,9 @@ private final class StillTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func deviceDidsKept(_ dids: [String]) {}
-  func discardDeviceDid(_ did: String) async {}
+  private let gone = OSAllocatedUnfairLock(initialState: [String]())
+  var discarded: [String] { gone.withLock { $0 } }
+  func discardDeviceDid(_ did: String) async { gone.withLock { $0.append(did) } }
   func mintDeviceDid(conversation: String) async -> String? {
     onMint()
     return made.withLock {

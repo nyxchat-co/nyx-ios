@@ -533,6 +533,8 @@ struct NewChatTests {
     // A second press is the first one's
     #expect(await setups.ask("c1"))
     #expect(try await db.deviceStore.thisDevices().isEmpty)
+    // Leaving the chat takes none of it back
+    ask.cancel()
     held.continuation.finish()
 
     #expect(await ask.value)
