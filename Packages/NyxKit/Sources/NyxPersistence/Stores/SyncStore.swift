@@ -20,10 +20,15 @@ public struct SyncStore: Sendable {
   /// `SyncOutboxPurge`.
   public func enqueue(
     deviceId: String, kind: String, conversationId: String?, body: String, now: Int64,
-    replacing: Bool, capped: Bool = false
+    replacing: Bool, capped: Bool = false, author: String? = nil
   ) async throws {
     try await database.write { db in
-      if kind == "recv", try SyncOutboxPurge.isOfGoneMessage(body, now: now, db) { return }
+      // `author` is who wrote the message of an item that names nobody: a `sent` one passed on
+      if kind == "recv" || author != nil,
+        try SyncOutboxPurge.isOfGoneMessage(body, from: author, now: now, db)
+      {
+        return
+      }
       // A chat that ended after its rows were read: `removeContactItems` has run
       if kind == "contact", try Self.isOfGoneChat(body, db) { return }
       if replacing {
@@ -220,6 +225,20 @@ public struct SyncStore: Sendable {
   public func dropStaleCopies(now: Int64) async throws {
     try await database.write { db in
       try SyncOutboxPurge.copies(queuedBefore: now - SyncOutboxPurge.maxAgeMs, db)
+      try SyncOutboxPurge.runOutRelayed(now: now, db)
+    }
+  }
+
+  /// Leaves the newest `keep` of the rows passed on from linked devices that wait for `deviceId`.
+  public func trimRelayed(deviceId: String, keep: Int) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE id IN (SELECT id FROM sync_outbox \
+          WHERE device_id = :device AND json_extract(body, '$.relayed') IS NOT NULL \
+          ORDER BY id DESC LIMIT -1 OFFSET :keep)
+          """,
+        arguments: ["device": deviceId, "keep": keep])
     }
   }
 

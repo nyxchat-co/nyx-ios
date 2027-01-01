@@ -46,6 +46,9 @@ public struct SyncEffects: Sendable {
   /// Another device of ours turned down, or joined, a call of the chat: nothing rings for it here.
   public var callHandled:
     @Sendable (_ conversationId: String, _ word: CallHandledBody) async -> Void
+  /// Queues `item`, which the linked device `deviceId` sent and this main device took, for the
+  /// other linked devices (`SyncOutbox.passOn`).
+  public var passOn: @Sendable (_ item: SyncItem, _ deviceId: String) async throws -> Void
   /// Passes that word of the linked device `deviceId` on to the other linked devices.
   public var passOnCallWord:
     @Sendable (
@@ -76,8 +79,10 @@ public struct SyncEffects: Sendable {
     callHandled: @escaping @Sendable (String, CallHandledBody) async -> Void = { _, _ in },
     passOnCallWord: @escaping @Sendable (JSONObject, String, String, String) async -> Void = {
       _, _, _, _ in
-    }
+    },
+    passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in }
   ) {
+    self.passOn = passOn
     self.callHandled = callHandled
     self.passOnCallWord = passOnCallWord
     self.readvertise = readvertise
@@ -123,8 +128,9 @@ public struct SyncEffects: Sendable {
 /// - what linking owns goes to `SyncEffects.linking`.
 ///
 /// Everything a frame changes runs with `SyncOutbox.applyingRemote` set, so the change is not told
-/// back to the device that made it. A removal and a leave are the exception: the main device passes
-/// them on to its linked devices, which have no pair with each other.
+/// back to the device that made it. The linked devices have no pair with each other, so the main one
+/// passes on to the other linked ones what one of them did and it took (`SyncEffects.passOn`); a
+/// removal, a leave and a word about a call have paths of their own.
 public final class SyncApplier: SyncFramesRepository {
   private let store: SyncStore
   private let devices: DeviceStore
@@ -204,8 +210,13 @@ public final class SyncApplier: SyncFramesRepository {
         log.warning("A sync frame of a replaced main device dropped")
         return
       }
+      // On a mailbox pair `via` names the device of ours whose DID the frame came from
+      var linked: String?
+      if receiverIsMain, let via = frame.via {
+        linked = try await devices.device(via)?.ownerDeviceId
+      }
       try await applyInConversation(
-        conversation, body: frame.body, receiverIsMain: receiverIsMain)
+        conversation, body: frame.body, receiverIsMain: receiverIsMain, linked: linked)
       return
     }
     // The main device behind this pair has a new identity key and the person has not confirmed it
@@ -243,7 +254,7 @@ public final class SyncApplier: SyncFramesRepository {
   /// a chat's mailbox never does what the link pair does. Only a device in the list of this chat's
   /// root resolves to `conversation`, so a group removal needs no check of its own here.
   private func applyInConversation(
-    _ conversation: String, body: JSONValue?, receiverIsMain: Bool
+    _ conversation: String, body: JSONValue?, receiverIsMain: Bool, linked: String?
   ) async throws {
     try await SyncOutbox.$applyingRemote.withValue(true) {
       var late: Set<String> = []
@@ -263,7 +274,7 @@ public final class SyncApplier: SyncFramesRepository {
           log.warning("A member list of a linked device was dropped")
           continue
         }
-        if let chat = try await applyItem(item) { late.insert(chat) }
+        if let chat = try await applyItem(item, linked: linked) { late.insert(chat) }
       }
       try await tellOfLate(late)
     }
@@ -297,7 +308,7 @@ public final class SyncApplier: SyncFramesRepository {
       try await takeSettings(state, from: sender)
       return nil
     }
-    return try await applyItem(item)
+    return try await applyItem(item, linked: sender.main ? nil : sender.id)
   }
 
   /// A `settings` item of the device `sender`. The main device's level is taken as it comes, a
@@ -306,14 +317,21 @@ public final class SyncApplier: SyncFramesRepository {
   private func takeSettings(_ state: SyncSettingsState, from sender: OwnDeviceRecord) async throws {
     if sender.main {
       try await followMain(state)
-      try await applySettings(SyncSettingsState(rev: state.rev, name: state.name, level: nil))
+      _ = try await applySettings(
+        SyncSettingsState(rev: state.rev, name: state.name, level: nil))
       return
     }
+    let named: String?
     do {
-      try await applySettings(state)
+      named = try await applySettings(state)
     } catch {
       try await keepUntaken(state)
       throw error
+    }
+    // The name alone: the level a linked device hears is the main one's, which tells it itself
+    if let named {
+      try await effects.passOn(
+        .settings(SyncSettingsState(rev: state.rev, name: named)), sender.id)
     }
     // Applied or not: the linked device does not know what became of its raise, and the other
     // linked ones did not hear of it. Only a main device answers
@@ -347,25 +365,43 @@ public final class SyncApplier: SyncFramesRepository {
     return inner.optString("type") == DIDCommType.groupMembers.rawValue
   }
 
-  private func applyItem(_ item: SyncItem) async throws -> String? {
+  /// `linked` is the linked device that sent the item, on a main device: what it did is passed on
+  /// to the other linked ones, unless it was refused. Returns the chat a late message came to.
+  private func applyItem(_ item: SyncItem, linked: String?) async throws -> String? {
+    let taken: Bool
     switch item {
     case .sent(let conv, let inner):
-      try await applySent(conv: conv, inner: inner)
+      // Queued before the chat goes: a lock or a kill between the two would lose it, as the frame
+      // that runs again finds no chat
+      if let linked, try await isChatDelete(conv: conv, inner: inner) {
+        try await effects.passOn(item, linked)
+        _ = try await applySent(conv: conv, inner: inner)
+        return nil
+      }
+      taken = try await applySent(conv: conv, inner: inner)
     case .recv(let conv, let from, let receivedAt, let inner):
       return try await applyRecv(
         conv: conv, from: from, receivedAt: receivedAt, inner: inner)
     case .read(let conv, let until, let ids):
-      try await applyRead(conv: conv, until: until, ids: ids)
+      taken = try await applyRead(conv: conv, until: until, ids: ids)
     case .conv(let state):
-      try await applyConv(state)
+      taken = try await applyConv(state)
     case .localDelete(let conv, let ids):
-      try await applyLocalDelete(conv: conv, wireIds: ids)
+      taken = try await applyLocalDelete(conv: conv, wireIds: ids)
     case .settings(let state):
-      try await applySettings(state)
+      _ = try await applySettings(state)
+      return nil
     case .linking:
-      break
+      return nil
     }
+    if let linked, taken { try await effects.passOn(item, linked) }
     return nil
+  }
+
+  private func isChatDelete(conv: String, inner: JSONObject) async throws -> Bool {
+    guard inner.optString("type") == DIDCommType.chatDelete.rawValue else { return false }
+    return try await conversations.getConversationById(conv)?.type
+      == ConversationType.direct.rawValue
   }
 
   // MARK: - Messages
@@ -376,14 +412,15 @@ public final class SyncApplier: SyncFramesRepository {
     conv == Conversation.noteToSelfSyncId ? try await effects.noteToSelf() : conv
   }
 
-  private func applySent(conv named: String, inner: JSONObject) async throws {
+  /// False when nothing of it was taken.
+  private func applySent(conv named: String, inner: JSONObject) async throws -> Bool {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record), let id = inner.optNonEmptyString("id"),
       let type = inner.optNonEmptyString("type"), let text = SyncInner.text(of: inner)
     else {
       log.debug("A synced message of a chat this device does not hold dropped")
-      return
+      return false
     }
     let created =
       inner.has("created_time") ? inner.optLong("created_time") : clock.currentTimeMillis
@@ -393,45 +430,49 @@ public final class SyncApplier: SyncFramesRepository {
     case DIDCommType.basicMessage.rawValue:
       try await storeSent(record, ourDid: ourDid, wireId: id, text: text, at: created)
     case DIDCommType.reaction.rawValue:
-      guard let reaction = ReactionBody.decode(body) else { return }
+      guard let reaction = ReactionBody.decode(body) else { return false }
       _ = try await control.applyReaction(
         conversationId: conv, reactorDid: ourDid, body: reaction, payload: payload)
     case DIDCommType.pin.rawValue:
-      guard let pin = PinBody.decode(body) else { return }
+      guard let pin = PinBody.decode(body) else { return false }
       _ = try await control.applyPin(
         conversationId: conv, actorDid: ourDid, body: pin, payload: payload)
     case DIDCommType.messageEdit.rawValue:
-      guard let edit = MessageEditBody.decode(body) else { return }
+      guard let edit = MessageEditBody.decode(body) else { return false }
       _ = try await control.applyEdit(
         conversationId: conv, authorDid: ourDid, body: edit, payload: payload)
     case DIDCommType.messageDelete.rawValue:
-      guard let delete = MessageDeleteBody.decode(body) else { return }
+      guard let delete = MessageDeleteBody.decode(body) else { return false }
       _ = try await deletion.applyDelete(
         conversationId: conv, authorDid: ourDid, wireIds: delete.ids)
     case DIDCommType.chatTimer.rawValue:
-      guard let timer = ChatTimerCodec.ofFrame(body) else { return }
+      guard let timer = ChatTimerCodec.ofFrame(body) else { return false }
       _ = try await control.applyChatTimer(
         conversationId: conv, byDid: ourDid, timer: timer, receivedAt: created)
     case DIDCommType.attachment.rawValue:
-      guard let body = try? JSONObject(parsing: text) else { return }
+      guard let body = try? JSONObject(parsing: text) else { return false }
       try await effects.storeAttachment(
         conv, ourDid, id, body, text.utf8.count, created)
       try await messages.markFromSync(senderDid: ourDid, wireId: id)
     case DIDCommType.chatDelete.rawValue:
-      guard record.type == ConversationType.direct.rawValue else { return }
+      guard record.type == ConversationType.direct.rawValue else { return false }
       try await effects.deleteChat(conv)
     case DIDCommType.groupLeave.rawValue:
-      guard let leave = GroupLeaveBody.decode(body), leave.groupId == conv else { return }
+      guard let leave = GroupLeaveBody.decode(body), leave.groupId == conv else { return false }
       try await effects.leaveGroup(leave.groupId, leave.erase, HeardAction(id: id, at: created))
     case DIDCommType.groupRemove.rawValue:
-      guard let removal = GroupRemoveBody.decode(body), removal.groupId == conv else { return }
+      guard let removal = GroupRemoveBody.decode(body), removal.groupId == conv else {
+        return false
+      }
       try await effects.removeMember(
         removal.groupId, removal.did, HeardAction(id: id, at: created))
     case DIDCommType.groupMembers.rawValue:
-      guard body.objectValue?.optString("group_id") == conv else { return }
+      guard body.objectValue?.optString("group_id") == conv else { return false }
       try await effects.members(payload)
     case DIDCommType.groupInfo.rawValue:
-      guard let info = ProfileCodec.parseGroupInfo(body), info.groupId == conv else { return }
+      guard let info = ProfileCodec.parseGroupInfo(body), info.groupId == conv else {
+        return false
+      }
       if let name = info.name {
         _ = try await control.applyGroupName(
           groupId: conv, byDid: ourDid, name: name, receivedAt: created)
@@ -442,7 +483,9 @@ public final class SyncApplier: SyncFramesRepository {
       }
     default:
       log.debug("A synced frame of a type this build does not apply dropped")
+      return false
     }
+    return true
   }
 
   /// The message another device of ours wrote, filed as ours and sent: the unread count, the
@@ -627,11 +670,11 @@ public final class SyncApplier: SyncFramesRepository {
   /// clock.
   static let copySpreadMs: Int64 = 3_000
 
-  private func applyRead(conv named: String, until: Int64, ids: [String]?) async throws {
+  private func applyRead(conv named: String, until: Int64, ids: [String]?) async throws -> Bool {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let own = ConversationMapper.toDomainModel(record).participants.first(where: \.isCurrentUser)
-    else { return }
+    else { return false }
     try await conversations.setMarkedUnread(ids: [conv], marked: false)
     let read: [String]
     if let ids {
@@ -645,6 +688,7 @@ public final class SyncApplier: SyncFramesRepository {
       conversationId: conv, currentUserId: own.userId, until: until, named: read)
     try await conversations.recountUnread(conversationId: conv, currentUserId: own.userId)
     await effects.readElsewhere()
+    return true
   }
 
   /// The messages from others that `wireIds` name. An id two of them carry names none: a member
@@ -667,14 +711,14 @@ public final class SyncApplier: SyncFramesRepository {
 
   /// The revision is kept after the effects, so a change that failed or was cut short is applied
   /// when its frame runs again: each write sets what the item says.
-  private func applyConv(_ state: SyncConversationState) async throws {
+  private func applyConv(_ state: SyncConversationState) async throws -> Bool {
     let conv = try await localChat(state.conv)
     // By the id the item names the chat with: this device numbers its own changes under that one
     let key = "conv:\(state.conv)"
     let now = clock.currentTimeMillis
     guard let before = try await conversations.getConversationById(conv),
       try await store.wouldRaiseRev(key, to: state.rev, now: now)
-    else { return }
+    else { return false }
     let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
     let ids = [conv]
     // What is advertised goes first, with the advertise right behind it: a run that finds it
@@ -695,19 +739,25 @@ public final class SyncApplier: SyncFramesRepository {
       try await contacts.setNickname(contactId: conv, nickname: state.nickname)
     }
     _ = try await store.raiseRev(key, to: state.rev, now: now)
+    return true
   }
 
-  private func applyLocalDelete(conv named: String, wireIds: [String]) async throws {
+  /// True for a chat held here, whether or not a message named is: another device may hold it.
+  private func applyLocalDelete(conv named: String, wireIds: [String]) async throws -> Bool {
     let conv = try await localChat(named)
+    guard try await conversations.getConversationById(conv) != nil else { return false }
     let rows = try await messages.resolveWireIds(conversationId: conv, wireIds: wireIds)
-    if rows.isEmpty { return }
-    _ = try await deletion.deleteForMe(conversationId: conv, messageIds: rows.map(\.id))
+    if !rows.isEmpty {
+      _ = try await deletion.deleteForMe(conversationId: conv, messageIds: rows.map(\.id))
+    }
+    return true
   }
 
   /// The revision is kept after the effect, so one that failed is done when its frame runs again.
-  private func applySettings(_ state: SyncSettingsState) async throws {
+  /// Returns the name taken, if one was.
+  private func applySettings(_ state: SyncSettingsState) async throws -> String? {
     let now = clock.currentTimeMillis
-    guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return }
+    guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return nil }
     let level = state.level.flatMap(PrivacyLevel.init(deviceName:))
     let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
     if name != nil || level != nil {
@@ -716,6 +766,7 @@ public final class SyncApplier: SyncFramesRepository {
       if let level { try await forgetTaken(level) }
     }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
+    return name
   }
 
   /// A raise kept from a run that failed is in force and stored once a level as high has been
@@ -731,6 +782,7 @@ public final class SyncApplier: SyncFramesRepository {
   private struct Frame {
     let from: String
     let to: String
+    let via: String?
     let body: JSONValue?
 
     init?(_ messageJson: String) {
@@ -740,6 +792,7 @@ public final class SyncApplier: SyncFramesRepository {
       else { return nil }
       self.from = from
       self.to = to
+      via = json.optNonEmptyString(InboundMessageJson.fieldVia)
       body = json.opt("body")
     }
   }

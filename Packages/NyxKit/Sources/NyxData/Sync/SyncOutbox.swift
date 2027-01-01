@@ -28,6 +28,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// onion limit is 262,144 bytes.
   static let maxFrameBytes = 24 * 1024
 
+  /// Kept with a row passed on from a linked device and never sent: it does not outlive its chat,
+  /// its timer or thirty days.
+  private static let relayed = "relayed"
+
+  /// How many rows passed on from linked devices wait for one device; the oldest go first.
+  static let maxRelayed = 2_000
+
+  /// What the main device does not pass on as a linked device sent it: it has a path of its own, or
+  /// none is allowed.
+  private static let ownPaths: Set<String> = [
+    DIDCommType.groupRemove.rawValue, DIDCommType.groupLeave.rawValue,
+    DIDCommType.groupMembers.rawValue, DIDCommType.gcallHandled.rawValue,
+  ]
+
   /// Set while the applier of a `sync` frame runs: a change it makes is what another device
   /// already told us, and is never told back.
   @TaskLocal static var applyingRemote = false
@@ -569,6 +583,47 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       for: targets, replacing: false, sends: nil)
   }
 
+  // MARK: - Passing on
+
+  /// Queues for the other linked devices what the linked device `sender` did and this main device
+  /// took: they have no pair with each other. It waits for a frame of ours or the next pass, as the
+  /// item that brought it is no such frame.
+  ///
+  /// - Throws: what reading the devices or queueing the item throws: the frame that brought it is
+  ///   acknowledged only once the item is queued.
+  public func passOn(_ item: SyncItem, from sender: String) async throws {
+    let inner = item.sentParts?.inner
+    let type = inner?.optString("type")
+    if Self.ownPaths.contains(type ?? "") { return }
+    let others = try await devices.ownDevices().filter { $0.id != sender }
+    // A chat delete is queued before the chat goes: nothing names its mailboxes afterwards
+    var kept: [String: (our: String, peer: String)] = [:]
+    if type == DIDCommType.chatDelete.rawValue, let chat = item.conversationId,
+      await routes.perConversation()
+    {
+      for device in others {
+        kept[device.id] = try await routes.pair(of: device, conversationId: chat)
+      }
+    }
+    // Only the last of these matters
+    let replacing =
+      switch item {
+      case .read, .settings: true
+      default: false
+      }
+    try await queue(
+      item, for: others, replacing: replacing, sends: nil, keeping: kept, passingOn: true)
+  }
+
+  /// The DID this device speaks as in the chat `conversationId`, a group's too.
+  private func ourDid(ofChat conversationId: String) async throws -> String? {
+    guard let record = try await conversations.getConversationById(conversationId) else {
+      return nil
+    }
+    return ConversationMapper.toDomainModel(record).participants.first(where: \.isCurrentUser)?
+      .userId
+  }
+
   /// Whether each chat goes on mailboxes of its own.
   func isPerConversation() async -> Bool {
     await routes.perConversation()
@@ -744,12 +799,25 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   /// `keeping` holds, by device, the mailboxes of a chat that is gone: kept with the queued item,
-  /// since a restart would leave nothing that names them.
+  /// since a restart would leave nothing that names them. With `passingOn` the item is of a linked
+  /// device (`passOn`): its rows are marked, only so many of them wait, and none of them is sent
+  /// from here.
   private func queue(
     _ item: SyncItem, for targets: [OwnDeviceRecord], replacing: Bool, sends: Scope?,
-    keeping routes: [String: (our: String, peer: String)] = [:]
+    keeping routes: [String: (our: String, peer: String)] = [:], passingOn: Bool = false
   ) async throws {
     if targets.isEmpty { return }
+    // Nothing of a whistle is told to another device, whichever act it was
+    if let chat = item.conversationId,
+      try await conversations.getConversationById(chat)?.type == ConversationType.whistle.rawValue
+    {
+      return
+    }
+    // A passed on message that is gone here already is not kept: nothing would take it out later
+    var author: String?
+    if passingOn, item.sentParts != nil, let chat = item.conversationId {
+      author = try await ourDid(ofChat: chat)
+    }
     let now = clock.currentTimeMillis
     // At Maximum the copies of a chat may wait for weeks, so there is a limit to them
     let capped = await self.routes.perConversation()
@@ -758,6 +826,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       let body: @Sendable (String?) -> String? = { queued in
         guard let merged = Self.merged(item, with: queued) else { return nil }
         var json = merged.encoded()
+        // A row that holds something of ours too stays owed as ours
+        if passingOn && queued.map(Self.isRelayed) != false { json.put(Self.relayed, Int64(1)) }
         if let route {
           json.put(Self.keptOurDid, route.our)
           json.put(Self.keptPeerDid, route.peer)
@@ -769,11 +839,17 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
           deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
           now: now, body: body)
       } else if let body = body(nil) {
+        // The frame that brought it may run again
+        if passingOn, try await store.holds(deviceId: device.id, body: body) { continue }
         try await store.enqueue(
           deviceId: device.id, kind: item.kind.rawValue, conversationId: item.conversationId,
-          body: body, now: now, replacing: false, capped: capped)
+          body: body, now: now, replacing: false, capped: capped, author: author)
+      }
+      if passingOn {
+        try await store.trimRelayed(deviceId: device.id, keep: Self.maxRelayed)
       }
     }
+    if passingOn { return }
     if let sends {
       Task { [self] in await flush(sends) }
     } else {
@@ -819,6 +895,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     default:
       return item
     }
+  }
+
+  private static func isRelayed(_ body: String) -> Bool {
+    (try? JSONObject(parsing: body))?.has(relayed) == true
   }
 
   private static func decode(_ body: String?) -> SyncItem? {
@@ -975,6 +1055,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     guard await routes.perConversation() else {
       guard var rows = try? await store.pending(deviceId: device.id) else { return .moveOn }
       if awaitsSnapshot { rows = rows.filter { $0.conversationId == nil } }
+      // A pair still bound as a mailbox makes a pass behind a frame it brought: what was passed on
+      // waits, so that frame gets no echo
+      if case .reached(.some) = allowed { rows = rows.filter { !Self.isRelayed($0.body) } }
       if rows.isEmpty { return .moveOn }
       // A report of a mailbox keeps its time and its gap at every level: all of them going at
       // once after the level was lowered would tie those mailboxes together

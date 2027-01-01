@@ -419,6 +419,9 @@ public final class SessionContainer: Sendable {
           passOnCallWord: { [unowned self] inner, conversationId, ourDid, deviceId in
             await syncOutbox.passOnCallWord(
               inner, conversationId: conversationId, ourDid: ourDid, except: deviceId)
+          },
+          passOn: { [unowned self] item, deviceId in
+            try await syncOutbox.passOn(item, from: deviceId)
           }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }

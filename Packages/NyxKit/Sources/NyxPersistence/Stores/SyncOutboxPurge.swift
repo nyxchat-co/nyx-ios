@@ -9,6 +9,8 @@ import NyxProtocol
 /// neither is an item that says how a chat stands: those stay until they are sent, since the other
 /// device would otherwise never hear of it. A peer's delete that was relayed outlives its message
 /// too, but it ages out, goes with its chat and is capped, since a peer chooses how many there are.
+/// A row the main device passed on from a linked one (`relayed`) does not outlive its chat, the
+/// timer of its message or `maxAgeMs`, since that device chooses what there is of them.
 /// Each call runs inside the write that removes what the copies are about.
 enum SyncOutboxPurge {
   /// How long a copy waits for its device, 30 days.
@@ -78,13 +80,15 @@ enum SyncOutboxPurge {
   /// Whether the received item `body` is a copy of, or about, a message of its chat that is gone
   /// here: deleted, expired or looked at once before the copy came to be queued, so nothing would
   /// take it out later. What asks for a delete is no copy.
-  static func isOfGoneMessage(_ body: String, now: Int64, _ db: Database) throws -> Bool {
+  static func isOfGoneMessage(_ body: String, from: String? = nil, now: Int64, _ db: Database)
+    throws -> Bool
+  {
     guard let item = try? JSONObject(parsing: body), case .object(let inner) = item.opt("inner"),
       !owed.contains(inner.optString("type"))
     else { return false }
     let conversation = item.optString("conv")
     // An id is its sender's choice, so a message is the sender's and the id together
-    return try targets(of: inner, from: item.optString("from")).contains { sender, id in
+    return try targets(of: inner, from: from ?? item.optString("from")).contains { sender, id in
       try Bool.fetchOne(
         db,
         sql: """
@@ -305,6 +309,13 @@ enum SyncOutboxPurge {
     try remove(
       copies(
         "conversation_id = :conversation", ["conversation": conv], relayedDeletes: true, db), db)
+    // A `sent` one passed on is a copy like any other, or is still owed: the chat's delete is one
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE conversation_id = :conversation AND kind <> 'sent' \
+        AND json_extract(body, '$.relayed') IS NOT NULL
+        """,
+      arguments: ["conversation": conv])
   }
 
   /// Drops the copies queued before `time`, and how a chat stands, how far it was read and what
@@ -318,6 +329,28 @@ enum SyncOutboxPurge {
         AND conversation_id NOT IN (SELECT id FROM conversations)
         """,
       arguments: ["time": time, "noteToSelf": Conversation.noteToSelfSyncId])
+    // Nothing passed on waits longer, a delete included
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox \
+        WHERE queued_at < :time AND json_extract(body, '$.relayed') IS NOT NULL
+        """,
+      arguments: ["time": time])
+  }
+
+  /// Drops a passed on message whose disappearing timer ran out while it waited. No message here
+  /// runs that timer, so it is read from the item and counted from when it was queued, not from the
+  /// sender's clock: one behind ours would drop it at once, one ahead would keep it past its time.
+  static func runOutRelayed(now: Int64, _ db: Database) throws {
+    try db.execute(
+      sql: """
+        DELETE FROM sync_outbox WHERE id IN (SELECT id FROM (SELECT id, queued_at, \
+        CASE WHEN json_valid(inner_body) THEN json_extract(inner_body, '$.timer.secs') END AS secs \
+        FROM (SELECT id, queued_at, json_extract(body, '$.inner.body') AS inner_body FROM sync_outbox \
+        WHERE kind = 'sent' AND json_extract(body, '$.relayed') IS NOT NULL)) \
+        WHERE secs > 0 AND queued_at + 1000 * MAX(secs, :minSecs) <= :now)
+        """,
+      arguments: ["now": now, "minSecs": ChatTimerCodec.minSecs])
   }
 
   private static func innerOf(_ item: JSONObject?) -> JSONObject? {
