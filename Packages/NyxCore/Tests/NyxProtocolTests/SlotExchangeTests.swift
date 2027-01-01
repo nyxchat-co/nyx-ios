@@ -30,6 +30,27 @@ struct SlotExchangeTests {
     #expect(SlotExchange.dropMembers(id: id)?.optString("id") == id)
   }
 
+  @Test("an open put and a get have the fixtures' members, and its answer is read")
+  func openSlot() throws {
+    let put = try body("slot-put-open.json")
+    let get = try body("slot-get.json")
+    let id = get.optString("id")
+    let sent = [
+      SlotExchange.putMembers(
+        id: id, blob: put.optString("blob"), ttlSeconds: 86400, open: true),
+      SlotExchange.getMembers(id: id),
+    ]
+
+    for (members, expected) in zip(sent, [put, get]) {
+      let members = try #require(members)
+      #expect(Set(members.keys).union(["session"]) == Set(expected.keys))
+      for key in members.keys { #expect(members[key] == expected[key], "member \(key)") }
+    }
+
+    let answer = try #require(try body("slot-get-reply.json").serialized())
+    #expect(SlotExchange.blob(of: answer, for: id)?.count == 4134)
+  }
+
   @Test("a short blob, a short claim and a bad id make no frame")
   func refusals() throws {
     let put = try body("slot-put.json")
