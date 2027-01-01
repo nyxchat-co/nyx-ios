@@ -296,7 +296,7 @@ struct HubRelayTests {
     let item: SyncItem =
       switch kind {
       case "conv": state(100)
-      case "picture": .picture(conv: Self.chat, rev: 100, jpeg: Data([1]))
+      case "picture": .picture(conv: Self.chat, rev: 100, jpeg: Self.jpeg(1))
       default: .settings(SyncSettingsState(rev: 7, name: "Ana"))
       }
     let applier = applier(outbox())
@@ -325,7 +325,7 @@ struct HubRelayTests {
       outbox(),
       whileDecoding: {
         if kind == "removed" {
-          try? await store.putRev(SyncOutbox.pictureKey(Self.chat), 200)
+          try? await store.putRev(SyncOutbox.pictureKey(Self.chat), 12_000)
         } else if own {
           try? await account.setAvatarJpeg(ours, rev: 5)
         } else {
@@ -336,7 +336,7 @@ struct HubRelayTests {
 
     // The sender's clock is ahead of ours
     try await fromD1(
-      applier, [.picture(conv: own ? nil : Self.chat, rev: 11_000, jpeg: Data([1]))])
+      applier, [.picture(conv: own ? nil : Self.chat, rev: 11_000, jpeg: Self.jpeg(1))])
 
     let stored =
       own
@@ -365,9 +365,9 @@ struct HubRelayTests {
     try await account.setAvatarJpeg(Data([3]), rev: 5)
     let applier = applier(outbox(), whileDecoding: { try? await account.setAvatarRev(99) })
 
-    try await fromD1(applier, [.picture(conv: nil, rev: 100, jpeg: Data([1]))])
+    try await fromD1(applier, [.picture(conv: nil, rev: 100, jpeg: Self.jpeg(1))])
 
-    #expect(try await account.avatarJpeg() == Data([1, 7]))
+    #expect(try await account.avatarJpeg() == Self.made(1))
   }
 
   @Test("a picture saved between the apply and the relay of an older one stays the one queued")
@@ -383,7 +383,7 @@ struct HubRelayTests {
         await outbox.retellPicture(conversationId: Self.chat)
       })
 
-    try await fromD1(applier, [.picture(conv: Self.chat, rev: 100, jpeg: Data([1]))])
+    try await fromD1(applier, [.picture(conv: Self.chat, rev: 100, jpeg: Self.jpeg(1))])
 
     let told = try await owed("d2")
     guard case .picture(_, let rev, let jpeg)? = told.first, told.count == 1 else {
@@ -551,7 +551,7 @@ struct HubRelayTests {
 
     #expect(try await name() == "Ana")
     #expect(try await db.account.get()?.nameRev == hours)
-    #expect(try await owed("d2") == [settings(10_002, "Ana", nameRev: hours)])
+    #expect(try await owed("d2") == [settings(10_000, "Ana", nameRev: hours)])
   }
 
   @Test("a name is ordered by its own revision, whatever settings came since and the level does")
@@ -567,7 +567,7 @@ struct HubRelayTests {
       try await fromD1(applier, [settings(30_000, "Third", nameRev: 7, level: "maximum")])
     }
     #expect(try await name() == "Third")
-    #expect(try await owed("d2") == [settings(30_000, "Third", nameRev: 7)])
+    #expect(try await owed("d2") == [settings(10_000, "Third", nameRev: 7)])
   }
 
   @Test("a name taken here rewrites the one still queued, with its revision")
