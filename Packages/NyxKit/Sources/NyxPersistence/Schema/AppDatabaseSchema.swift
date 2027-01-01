@@ -4,15 +4,16 @@ import NyxDomain
 import NyxFoundation
 
 /// The schema of the app's database: the tables, columns, indices and foreign keys of nyx-android's
-/// Room `AppDatabase` at its schema version 35 (`androidVersion`), which iOS keeps as its schema
-/// version 42 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
+/// Room `AppDatabase` at its schema version 37 (`androidVersion`), which iOS keeps as its schema
+/// version 44 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
 /// `mailboxStatements`, the device tables of `deviceStatements`, the diagnostic log of `diagStatements` and the wallet of `payStatements` in a shape of their own, `pay_codes`
 /// being Room's, and the `group_member_moves` and `group_leave_delay` tables, which Room keeps as the `moved_to` column of
 /// `group_members` and the `not_before` column of `group_leave_outbox`). The two numbers are
 /// independent: `version` is only the `PRAGMA user_version` of this file, while `androidVersion`
 /// is the number a backup manifest names, which each platform compares with its own (`BackupDatabase.appSchema`),
-/// so it follows Room's `@Database(version)` and never `version`. Room 31 to 35 added `messages.from_sync`,
-/// `diag_event`, `pending_unlinks`, `mailboxes.moves_to` and `group_ring_keys`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
+/// so it follows Room's `@Database(version)` and never `version`. Room 31 to 37 added `messages.from_sync`,
+/// `diag_event`, `pending_unlinks`, `mailboxes.moves_to`, `group_ring_keys`, `contact_pictures` and
+/// the `successor_did` of `group_leave_outbox`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
 /// (`kind`, `code`) and `mailboxes` with Room's columns (`replaces`, `old_close_at`, `confirmed_at`,
 /// `last_traffic_at`, `renew_epoch`, `renew_not_before`), so a backup restores them on either
 /// platform. 29 made `messages.repeat` NOT NULL
@@ -54,19 +55,19 @@ import NyxFoundation
 /// filled in, as nyx-android's own migrations copy theirs: every column with its type (Room writes
 /// each column's affinity as its type), `NOT NULL` and default, the primary key, the foreign keys
 /// with their `ON UPDATE` and `ON DELETE` actions, and the indices and unique indices under Room's
-/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_36.json` in NyxCore)
+/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_37.json` in NyxCore)
 /// and compares it with the statements and with what SQLite reports of a database they created.
 ///
 /// Room's `room_master_table`, which holds its identity hash, is not created: the file's
 /// `PRAGMA user_version` holds `version`, as Room keeps its own there.
 enum AppDatabaseSchema {
   /// The schema version of this build, stored in the file's `PRAGMA user_version`.
-  static let version = 43
+  static let version = 44
 
-  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 36)`.
+  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 37)`.
   /// It rises with Android's: an archive of a newer schema is refused, so a number left behind stops
   /// every restore and transfer from an Android phone.
-  static let androidVersion = 36
+  static let androidVersion = 37
 
   /// The `CREATE TABLE` and `CREATE INDEX` statements, in the order Room creates them: each table
   /// of `entities` in turn, followed by its indices.
@@ -287,7 +288,7 @@ enum AppDatabaseSchema {
     """
     CREATE TABLE IF NOT EXISTS `group_leave_outbox` (`group_id` TEXT NOT NULL, `recipient_did` \
     TEXT NOT NULL, `our_group_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `erase` INTEGER \
-    NOT NULL, PRIMARY KEY(`group_id`, `our_group_did`, `recipient_did`))
+    NOT NULL, `successor_did` TEXT, PRIMARY KEY(`group_id`, `our_group_did`, `recipient_did`))
     """,
     // chat_delete_outbox
     """
@@ -651,6 +652,11 @@ enum AppDatabaseSchema {
           NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) \
           REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
           """)
+    },
+    // Who a leave of ours names as the group's next admin. A column with no default rewrites no row,
+    // so a leave queued before this goes out naming nobody
+    Migration(from: 43, to: 44, rebuilds: []) { db in
+      try db.execute(sql: "ALTER TABLE `group_leave_outbox` ADD COLUMN `successor_did` TEXT")
     },
   ]
 
