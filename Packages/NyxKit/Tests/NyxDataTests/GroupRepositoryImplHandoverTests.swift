@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFixtures
 import NyxFoundation
 import NyxPersistence
 import NyxProtocol
@@ -17,6 +18,14 @@ private let dave = "did:key:zDaveGroupDid000000000"
 private let mallory = "did:key:zMalloryGroupDid00000"
 
 /// A leave that must hand nothing on.
+private struct UnableSuccessor: Sendable, CustomTestStringConvertible {
+  let testDescription: String
+  let names: String
+  var admin = us
+  var linked = false
+  var heard = false
+}
+
 struct UnheededName: Sendable, CustomTestStringConvertible {
   let testDescription: String
   let leaver: String
@@ -261,7 +270,117 @@ struct GroupRepositoryImplHandoverTests {
     }
   }
 
+  // MARK: - Naming the next admin
+
+  @Test(
+    "names the next admin in every frame of the leave, tells them first and keeps the name for the retries"
+  )
+  func namesTheNextAdmin() async throws {
+    try await givenGroup(admin: us, addedBy: nil)
+    try await harness.members.markKnowsUsAdmin(ourDid: us, did: carol)
+    harness.webSocket.connected = false
+
+    _ = try groupSuccess(
+      await harness.repository.leaveGroup(groupId: groupID, eraseMine: true, successor: carol))
+
+    let queued = try await harness.leaveOutbox.getQueued(groupId: groupID)
+    #expect(queued.map(\.successorDid) == [carol, carol, carol])
+
+    harness.webSocket.connected = true
+    _ = try groupSuccess(await harness.repository.resendPendingLeave(groupId: groupID))
+
+    let shared = try #require(
+      try JSONObject(
+        parsing: String(
+          decoding: try Fixtures.data("group_handover_fixture.json"), as: UTF8.self)
+      ).optJSONObject("group_leave_admin")?.optJSONObject("body"))
+    let packs = harness.navia.packs
+    // Bob was queued first, and Carol is told first all the same
+    #expect(packs.map(\.to) == [carol, bob, dave])
+    for pack in packs {
+      let body = try #require(try packedJSON(pack.message).optJSONObject("body"))
+      #expect(Set(body.keys) == Set(shared.keys))
+      #expect(body.optString("admin") == carol)
+    }
+  }
+
+  @Test("leaves nothing when the member named cannot take over")
+  func refusesAMemberWhoCannotTakeOver() async throws {
+    let cases: [UnableSuccessor] = [
+      UnableSuccessor(testDescription: "a member whose app never said it knows", names: bob),
+      UnableSuccessor(testDescription: "a member who left", names: dave),
+      UnableSuccessor(testDescription: "we are not the admin", names: carol, admin: bob),
+      UnableSuccessor(testDescription: "a linked device", names: carol, linked: true),
+      UnableSuccessor(testDescription: "a leave another device made", names: carol, heard: true),
+    ]
+    for one in cases {
+      let harness = try GroupHarness()
+      let suite = GroupRepositoryImplHandoverTests(harness: harness)
+      let sync = RecordingSync()
+      harness.repository.setSyncRecorder(sync)
+      try await suite.givenGroup(admin: one.admin)
+      try await harness.members.markKnowsUsAdmin(ourDid: us, did: carol)
+      try await harness.members.markKnowsUsAdmin(ourDid: us, did: dave)
+      try await harness.members.markLeft(
+        groupId: groupID, groupDid: dave, leftAt: 3_000, reason: "LEFT")
+      if one.linked { try await suite.becomeLinked() }
+
+      let result = await harness.repository.leaveGroup(
+        groupId: groupID, eraseMine: false,
+        heard: one.heard ? HeardAction(id: "h", at: .max) : nil, successor: one.names)
+
+      #expect(
+        result.groupFailure == (one.linked ? .adminOnMainDevice : .successorUnavailable),
+        "\(one.testDescription)")
+      #expect(try await harness.members.getSelfMember(groupId: groupID) != nil)
+      #expect(try await harness.leaveOutbox.getQueued(groupId: groupID).isEmpty)
+      #expect(sync.calls.isEmpty, "\(one.testDescription)")
+    }
+  }
+
+  @Test(
+    "a linked device does not leave a group the account administers, and holds its frames when the main device did"
+  )
+  func aLinkedDeviceHoldsItsLeave() async throws {
+    try await givenGroup(admin: us, addedBy: nil)
+    try await becomeLinked()
+
+    let own = await harness.repository.leaveGroup(groupId: groupID)
+
+    #expect(own.groupFailure == .adminOnMainDevice)
+
+    _ = try groupSuccess(
+      await harness.repository.leaveGroup(
+        groupId: groupID, eraseMine: false, heard: HeardAction(id: "main", at: .max),
+        successor: nil))
+
+    let free = GroupHarness.now + AppConstants.Group.linkedAdminLeaveHold.wholeMilliseconds
+    let queued = try await harness.leaveOutbox.getQueued(groupId: groupID)
+    #expect(queued.count == 3)
+    #expect(queued.allSatisfy { $0.successorDid == nil })
+    #expect(try await harness.leaveOutbox.getHeldUntil(now: GroupHarness.now) == [free])
+    #expect(harness.absence.wakes == [free])
+    #expect(harness.navia.packs.isEmpty)
+    #expect(
+      try groupSuccess(await harness.repository.resendPendingLeave(groupId: groupID))
+        == GroupFanOutResult(sent: 0, queued: 3, held: 3))
+
+    harness.clock.advance(by: AppConstants.Group.linkedAdminLeaveHold)
+
+    #expect(
+      try groupSuccess(await harness.repository.resendPendingLeave(groupId: groupID))
+        == GroupFanOutResult(sent: 3, queued: 0))
+  }
+
   // MARK: - Helpers
+
+  /// Makes this device a linked one: the account's main device is another.
+  private func becomeLinked() async throws {
+    try await harness.testDatabase.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "l-ours",
+        linkPeerDid: "l-main"))
+  }
 
   /// Our own row recording `admin`, Bob, Carol and Dave, and a group conversation naming all four.
   private func givenGroup(admin: String?, addedBy: String? = bob) async throws {

@@ -421,6 +421,12 @@ func inCancelledTask<Value: Sendable>(_ body: @escaping @Sendable () async -> Va
 /// Whether this device is back from an absence of its own.
 final class FakeOwnAbsence: GroupCatchUpSchedule {
   private let state = OSAllocatedUnfairLock(initialState: false)
+  private let woken = OSAllocatedUnfairLock(initialState: [Int64]())
+
+  /// The times a frame queued for later was announced for.
+  var wakes: [Int64] { woken.withLock { $0 } }
+
+  func wakeAt(_ at: Int64) { woken.withLock { $0.append(at) } }
 
   var justBack: Bool {
     get { state.withLock { $0 } }

@@ -47,6 +47,7 @@ public final class FakeGroupRepository: GroupRepository {
     case resendPendingRemove(groupId: String)
     case deleteKeysOfEndedMemberships(endedBefore: Int64)
     case leaveGroup(groupId: String)
+    case handGroupTo(groupId: String, successor: String)
     case leaveGroupErasing(groupId: String)
     case getGroupsWithPendingLeave
     case resendPendingLeave(groupId: String)
@@ -389,12 +390,16 @@ public final class FakeGroupRepository: GroupRepository {
         endedBefore)
   }
 
-  public func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
-    -> AppResult<GroupFanOutResult>
+  public func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?, successor: String?)
+    async -> AppResult<GroupFanOutResult>
   {
-    await record(
-      eraseMine ? .leaveGroupErasing(groupId: groupId) : .leaveGroup(groupId: groupId),
-      \.leaveGroup)(groupId)
+    let call: Call =
+      if let successor {
+        .handGroupTo(groupId: groupId, successor: successor)
+      } else {
+        eraseMine ? .leaveGroupErasing(groupId: groupId) : .leaveGroup(groupId: groupId)
+      }
+    return await record(call, \.leaveGroup)(groupId)
   }
 
   public func getGroupsWithPendingLeave() async throws -> [String] {

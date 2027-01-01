@@ -287,6 +287,18 @@ struct LeaveGroupUseCaseTests {
     #expect(result.value != nil)
   }
 
+  @Test("should hand the repository the member the admin named to take over")
+  func handsOnTheSuccessor() async {
+    groupRepository.stub { stubs in
+      stubs.leaveGroup = { _ in .success(GroupFanOutResult(sent: 1, queued: 0)) }
+    }
+
+    let result = await useCase(groupId: "group-1", successor: "did:key:zBob")
+
+    #expect(result.value != nil)
+    #expect(groupRepository.calls == [.handGroupTo(groupId: "group-1", successor: "did:key:zBob")])
+  }
+
   @Test("should send the deletes still owed before it leaves, and leave when the flush hangs")
   func flushesFirst() async {
     controlOutbox.stub { stubs in

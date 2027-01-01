@@ -35,6 +35,7 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   private let members: GroupMemberStore
   private let rosterOutbox: GroupRosterOutboxStore
   private let removeOutbox: GroupRemoveOutboxStore
+  private let leaveOutbox: GroupLeaveOutboxStore
   private let messages: MessageStore
   private let preferences: any AutoDownloadPreferences
   private let history: any RestoredHistory
@@ -48,13 +49,15 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
   /// - Parameter draw: a random number from 0 up to 1.
   public init(
     members: GroupMemberStore, rosterOutbox: GroupRosterOutboxStore,
-    removeOutbox: GroupRemoveOutboxStore, messages: MessageStore,
+    removeOutbox: GroupRemoveOutboxStore, leaveOutbox: GroupLeaveOutboxStore,
+    messages: MessageStore,
     preferences: any AutoDownloadPreferences, history: any RestoredHistory, clock: any NyxClock,
     draw: @escaping @Sendable () -> Double = { .random(in: 0..<1) }
   ) {
     self.members = members
     self.rosterOutbox = rosterOutbox
     self.removeOutbox = removeOutbox
+    self.leaveOutbox = leaveOutbox
     self.messages = messages
     self.preferences = preferences
     self.history = history
@@ -73,8 +76,15 @@ public final class GroupCatchUp: GroupCatchUpSchedule {
       try await rosterOutbox.getAllQueued().map(\.queuedAt)
       + removeOutbox.getAllQueued().map(\.queuedAt)
     let now = clock.currentTimeMillis
-    for at in Set(queued).sorted() where Self.isForLater(at, now: now) { continuation.yield(at) }
+    let forLater = queued.filter { Self.isForLater($0, now: now) }
+    // A held leave may wait longer than a frame queued for later, and is due all the same
+    let held = try await leaveOutbox.getHeldUntil(now: now)
+    for at in Set(forLater + held).sorted() { continuation.yield(at) }
     return stream
+  }
+
+  public func wakeAt(_ at: Int64) {
+    _ = waiting.withLock { $0?.yield(at) }
   }
 
   /// `memberDid` said for the first time that they know us, who speak as `ourDid`, as the group's

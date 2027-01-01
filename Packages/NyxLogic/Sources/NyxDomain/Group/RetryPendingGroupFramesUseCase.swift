@@ -8,8 +8,15 @@ public protocol GroupCatchUpSchedule: Sendable {
   /// then each new one.
   func due() async throws -> AsyncStream<Int64>
 
+  /// A frame that waits until `at` was queued by somebody else: `due` brings that time too.
+  func wakeAt(_ at: Int64)
+
   /// Whether this device itself is back from an absence in which it may have missed frames.
   func isJustBack() -> Bool
+}
+
+extension GroupCatchUpSchedule {
+  public func wakeAt(_ at: Int64) {}
 }
 
 /// Replays the group control frames queued in the database: nyx-android's
@@ -188,9 +195,14 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
   public func sweepWhenDue() async throws {
     guard let catchUps else { return }
     do {
-      for await dueAt in try await catchUps.due() {
-        try await Task.sleep(for: .milliseconds(max(0, dueAt - clock.currentTimeMillis + 1)))
-        _ = try await sweepLock.withLock { try await sweepOrNothing() }
+      try await withThrowingDiscardingTaskGroup { group in
+        for await dueAt in try await catchUps.due() {
+          // Each waits by itself: a leave held for minutes does not hold back what is due in seconds
+          group.addTask { [self] in
+            try await Task.sleep(for: .milliseconds(max(0, dueAt - clock.currentTimeMillis + 1)))
+            _ = try await sweepLock.withLock { try await self.sweepOrNothing() }
+          }
+        }
       }
     } catch let cancellation as CancellationError {
       throw cancellation
@@ -325,6 +337,14 @@ public final class RetryPendingGroupFramesUseCase: Sendable {
         // The connection changed under the sweep; that says nothing about this group.
         restoreBudget(queue, key, spent: spent)
         throw CancellationError()
+      }
+
+      // All that is left waits for its time, which `sweepWhenDue` comes back for: that is no failed
+      // attempt
+      if let outcome, outcome.held > 0, outcome.queued == outcome.held {
+        restoreBudget(queue, key, spent: spent)
+        tally.attempted -= 1
+        continue
       }
 
       if outcome?.isComplete == true {

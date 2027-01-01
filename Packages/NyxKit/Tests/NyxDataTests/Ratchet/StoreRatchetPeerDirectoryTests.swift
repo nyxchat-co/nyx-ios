@@ -68,7 +68,9 @@ struct StoreRatchetPeerDirectoryTests {
       groupCatchUp: GroupCatchUp(
         members: storage.groupMembers,
         rosterOutbox: GroupRosterOutboxStore(database: storage.database),
-        removeOutbox: removals, messages: MessageStore(database: storage.database),
+        removeOutbox: removals,
+        leaveOutbox: GroupLeaveOutboxStore(database: storage.database),
+        messages: MessageStore(database: storage.database),
         preferences: InMemoryAutoDownloadPreferences(), history: history,
         clock: ManualClock(wallMillis: 1_800_000_000_000), draw: { 0 }))
   }

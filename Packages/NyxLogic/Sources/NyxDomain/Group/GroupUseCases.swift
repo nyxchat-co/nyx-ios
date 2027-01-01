@@ -314,7 +314,7 @@ public struct LeaveGroupUseCase: Sendable {
 
   /// - Returns: success once the leave is recorded, or `AppError.validationError` for a blank
   ///   group id, which reaches no repository.
-  public func callAsFunction(groupId: String) async -> AppResult<Void> {
+  public func callAsFunction(groupId: String, successor: String? = nil) async -> AppResult<Void> {
     if groupId.isBlank {
       return .error(.validationError(message: "Group ID cannot be empty"))
     }
@@ -324,7 +324,7 @@ public struct LeaveGroupUseCase: Sendable {
       await group.next()
       group.cancelAll()
     }
-    return await groupRepository.leaveGroup(groupId: groupId).map { _ in }
+    return await groupRepository.leaveGroup(groupId: groupId, successor: successor).map { _ in }
   }
 }
 

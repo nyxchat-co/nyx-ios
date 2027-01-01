@@ -39,9 +39,28 @@ struct GroupCatchUpTests {
   private func catchUp(draw: Double = 0, restoredAt: Int64? = nil) -> GroupCatchUp {
     GroupCatchUp(
       members: storage.groupMembers, rosterOutbox: rosterOutbox, removeOutbox: removeOutbox,
-      messages: messages, preferences: preferences,
+      leaveOutbox: GroupLeaveOutboxStore(database: storage.database), messages: messages,
+      preferences: preferences,
       history: FixedRestoredHistory(restoredAt), clock: clock,
       draw: { draw })
+  }
+
+  @Test("brings the time of a leave that is held, and of one somebody else queues")
+  func heldLeavesAreDue() async throws {
+    let leaves = GroupLeaveOutboxStore(database: storage.database)
+    let held = Self.now + 600_000
+    try await leaves.enqueue([
+      GroupLeaveOutboxRecord(
+        groupId: Self.group, recipientDid: Self.back, ourGroupDid: Self.ours, queuedAt: Self.now)
+    ])
+    try await leaves.setDelay(groupId: Self.group, ourGroupDid: Self.ours, notBefore: held)
+    let catchUp = catchUp()
+
+    var due = try await catchUp.due().makeAsyncIterator()
+
+    #expect(await due.next() == held)
+    catchUp.wakeAt(Self.now + 5_000)
+    #expect(await due.next() == Self.now + 5_000)
   }
 
   private func member(

@@ -112,7 +112,8 @@ public final class SessionContainer: Sendable {
     single {
       GroupCatchUp(
         members: groupMemberStore, rosterOutbox: groupRosterOutboxStore,
-        removeOutbox: GroupRemoveOutboxStore(database: database), messages: messageStore,
+        removeOutbox: GroupRemoveOutboxStore(database: database),
+        leaveOutbox: GroupLeaveOutboxStore(database: database), messages: messageStore,
         preferences: app.autoDownloadPreferences, history: app.restoredHistory,
         clock: app.systemClock)
     }
@@ -391,8 +392,10 @@ public final class SessionContainer: Sendable {
             }
           },
           leaveGroup: { [unowned self] groupId, erase, heard in
-            try await groupRepository.leaveGroup(groupId: groupId, eraseMine: erase, heard: heard)
-              .retryUnlessRefused()
+            try await groupRepository.leaveGroup(
+              groupId: groupId, eraseMine: erase, heard: heard, successor: nil
+            )
+            .retryUnlessRefused()
           },
           removeMember: { [unowned self] groupId, memberDid, heard in
             try await groupRepository.removeMember(

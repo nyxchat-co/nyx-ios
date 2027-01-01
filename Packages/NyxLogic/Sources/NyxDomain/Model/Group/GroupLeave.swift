@@ -81,10 +81,13 @@ public struct GroupFanOutResult: Sendable, Hashable {
   public var sent: Int
   /// Recipients still waiting in the outbox. The next authenticated connection replays them.
   public var queued: Int
+  /// Those of `queued` whose time has not come: nothing was tried for them.
+  public var held: Int
 
-  public init(sent: Int, queued: Int) {
+  public init(sent: Int, queued: Int, held: Int = 0) {
     self.sent = sent
     self.queued = queued
+    self.held = held
   }
 
   /// True once no recipient is left waiting for this frame.

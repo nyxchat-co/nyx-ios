@@ -692,6 +692,10 @@ public enum AppConstants {
     /// be heard.
     public static let keptSessionMaxAge: Duration = .seconds(30 * 24 * 60 * 60)
 
+    /// How long a linked device of the admin waits before its own leave of a group its main device
+    /// left, so that the main device's, which alone names the next admin, is taken first.
+    public static let linkedAdminLeaveHold: Duration = .seconds(10 * 60)
+
     /// How long a member has to have been silent before what it may have missed is sent again
     /// (`docs/protocols/groups.md`, "A member who was away"): the 30 days the mediator keeps a
     /// frame, less one.

@@ -478,7 +478,7 @@ public protocol GroupRepository: Sendable {
   /// The transaction also owes the leave to our other devices (`SyncRecording`). `heard` is the
   /// leave of one of them; one from before we joined is refused, since it meant a membership that
   /// is over.
-  func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?) async
+  func leaveGroup(groupId: String, eraseMine: Bool, heard: HeardAction?, successor: String?) async
     -> AppResult<GroupFanOutResult>
 
   /// Groups we left whose `group-leave` is still owed to at least one member, oldest queue first.
@@ -549,10 +549,10 @@ extension GroupRepository {
   }
 
   /// The leave the person made on this device.
-  public func leaveGroup(groupId: String, eraseMine: Bool = false) async
+  public func leaveGroup(groupId: String, eraseMine: Bool = false, successor: String? = nil) async
     -> AppResult<GroupFanOutResult>
   {
-    await leaveGroup(groupId: groupId, eraseMine: eraseMine, heard: nil)
+    await leaveGroup(groupId: groupId, eraseMine: eraseMine, heard: nil, successor: successor)
   }
 
   /// `markInviteAccepted(nonce:accepterGroupDid:accepterName:accepterPairwiseDid:)` for an accept
