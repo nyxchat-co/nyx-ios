@@ -20,4 +20,12 @@ struct AttachmentViewerDateTests {
 
     #expect(moment.contains(month), "\(moment)")
   }
+
+  @Test("the date over a picture is counted in the calendar of the locale, not the phone's")
+  func localeCalendar() {
+    let moment = formatMoment(
+      1_797_336_000_000, locale: Locale(identifier: "en_US@calendar=buddhist"))
+
+    #expect(moment.contains("2569"), "\(moment)")
+  }
 }

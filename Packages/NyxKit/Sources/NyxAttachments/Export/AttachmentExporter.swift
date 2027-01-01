@@ -119,8 +119,8 @@ public final class AttachmentExporter: Sendable {
     if !options.actions.contains(.save) { return options }
     let saved = try sniffed ?? item.storedSniffedType ?? sniffNow(item)
     options.save = SavedDocuments.of(
-      kind: item.kind, claimedType: item.row.mediaType, sniffedType: saved,
-      filename: item.row.filename)
+      claimedType: item.row.mediaType, sniffedType: saved, filename: item.row.filename,
+      kindWord: SavedDocuments.word(of: item.kind))
     return options
   }
 
@@ -335,13 +335,7 @@ public final class AttachmentExporter: Sendable {
       name = FilenameSanitizer.sanitize(filename)
     } else {
       named = false
-      let word =
-        switch kind {
-        case .image: L10n.string(.attachmentShareNamePhoto)
-        case .video: L10n.string(.attachmentShareNameVideo)
-        case .voice: L10n.string(.attachmentShareNameVoice)
-        case .file: L10n.string(.attachmentShareNameFile)
-        }
+      let word = SavedDocuments.word(of: kind)
       let template =
         DateFormatter.dateFormat(
           fromTemplate: "yyyyMMdd HHmm", options: 0, locale: locale) ?? "yyyy-MM-dd HH.mm"

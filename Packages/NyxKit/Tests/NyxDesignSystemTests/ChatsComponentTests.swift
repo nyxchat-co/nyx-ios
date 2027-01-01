@@ -409,7 +409,22 @@ struct MessageSearchResultItemTests {
     #expect(
       MessageSearchResultItem.timestampText(
         1_710_061_200_000, now: Self.now, locale: Locale(identifier: "en_GB"), timeZone: utc)
-        == "Mar 10")
+        == "10 Mar")
+  }
+
+  @Test(
+    "a date takes the order and punctuation of the language",
+    arguments: [
+      ("de", Int64(1_704_186_000_000), "2. Jan."),
+      ("ja", 1_704_186_000_000, "1月2日"),
+      ("de", 1_703_926_800_000, "30. Dez. 2023"),
+      ("ja", 1_703_926_800_000, "2023年12月30日"),
+    ])
+  func dateOrder(language: String, timestamp: Int64, expected: String) throws {
+    let utc = try #require(TimeZone(identifier: "UTC"))
+    #expect(
+      MessageSearchResultItem.timestampText(
+        timestamp, now: Self.now, locale: Locale(identifier: language), timeZone: utc) == expected)
   }
 
   @Test("a day of this week in another year is not this week, as Android compares the year too")

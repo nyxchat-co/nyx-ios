@@ -84,14 +84,15 @@ public final class Localizer: Observable, Sendable {
 
   /// The locale dates and numbers are formatted in: `language` with the phone's 12 or 24 hour
   /// clock and first day of the week. The phone's region stays out of it, since it would turn the
-  /// order of a date into another language's, and the calendar is the language's own.
+  /// order of a date into another language's. The calendar is Gregorian in every language, as on
+  /// Android: the month names and the digits stay the language's own.
   public var locale: Locale {
     let language = language.locale
     let phone = phoneLocale()
     var components = Locale.Components(identifier: language.identifier)
     components.hourCycle = phone.hourCycle
     components.firstDayOfWeek = phone.firstDayOfWeek
-    components.calendar = language.calendar.identifier
+    components.calendar = .gregorian
     return Locale(components: components)
   }
 

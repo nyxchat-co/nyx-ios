@@ -123,7 +123,9 @@ enum PresenceCopy {
   /// The deadline as `locale` writes a date and a time.
   static func deadline(_ wallMs: Int64, locale: Locale = L10n.locale) -> String {
     Date(timeIntervalSince1970: Double(wallMs) / 1_000)
-      .formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+      .formatted(
+        Date.FormatStyle(
+          date: .abbreviated, time: .shortened, locale: locale, calendar: locale.calendar))
   }
 }
 

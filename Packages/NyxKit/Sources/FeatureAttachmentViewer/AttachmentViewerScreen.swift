@@ -303,7 +303,9 @@ struct ViewerHeaderModel: Equatable {
 /// A moment as `locale` writes a date and a time.
 func formatMoment(_ millis: Int64, locale: Locale = L10n.locale) -> String {
   Date(timeIntervalSince1970: TimeInterval(millis) / 1000)
-    .formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+    .formatted(
+      Date.FormatStyle(
+        date: .abbreviated, time: .shortened, locale: locale, calendar: locale.calendar))
 }
 
 /// The items of the message side by side, swiped through (`docs/protocols/attachments.md`, "On the

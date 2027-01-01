@@ -81,6 +81,21 @@ public struct LinkedDevicesScreen: View {
     return row.name
   }
 
+  /// What the list says under a device for the platform code of its link: the product's name, the
+  /// same in every language, and "Computer" for a desktop, whose code names no system. A code not
+  /// known here is shown as it is.
+  static func platformName(_ code: String) -> String {
+    switch code {
+    case "ios": "iOS"
+    case "android": "Android"
+    case "macos": "macOS"
+    case "windows": "Windows"
+    case "linux": "Linux"
+    case "desktop": L10n.string(.linkedDevicesPlatformComputer)
+    default: code
+    }
+  }
+
   private var supporting: Color {
     theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha).color
   }
@@ -111,7 +126,7 @@ public struct LinkedDevicesScreen: View {
             onClick: { viewModel.onRemoveClicked(row) },
             onClickLabel: L10n.string(.linkedDevicesRemove),
             supportingText: row.pending
-              ? L10n.string(.linkedDevicesPending) : row.platform)
+              ? L10n.string(.linkedDevicesPending) : Self.platformName(row.platform))
         }
       }
     }

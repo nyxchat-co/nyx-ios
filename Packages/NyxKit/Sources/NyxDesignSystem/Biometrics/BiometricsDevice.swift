@@ -67,9 +67,9 @@ public protocol BiometricsDevice: Sendable {
 ///
 /// A locked-out sensor reads as `success`, so the screen shows the prompt, and the prompt's own
 /// check then fails with `biometryLockout`. Android's prompt reports its lockout through
-/// `onAuthenticationError` with the system's text ("Too many attempts"), which the biometrics
-/// screen shows as it is, so `authenticate` reports that refusal as the same error with the
-/// system's text, not as a prompt that could not start (`startOutcome(for:)`).
+/// `onAuthenticationError`, so `authenticate` reports that refusal as the same error, not as a
+/// prompt that could not start (`startOutcome(for:)`). The biometrics screen says the app's own
+/// text for it, as the system's follows the phone's language.
 public struct LocalAuthenticationBiometricsDevice: BiometricsDevice {
   private let makeContext: @Sendable () -> LAContext
 

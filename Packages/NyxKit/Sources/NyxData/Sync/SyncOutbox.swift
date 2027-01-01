@@ -1288,15 +1288,20 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 public struct CallWordGate: Sendable {
   /// Whether the level uses Tor. A level that cannot be read counts as one that does.
   public var usesTor: @Sendable () -> Bool
+  /// Whether the level is Standard for good: chosen and read, with no change of it running or
+  /// waiting.
+  public var isStandardSettled: @Sendable () -> Bool
   /// Whether `did` of ours, the one the call is on, is a mailbox. A registry that cannot tell
   /// counts it as one.
   public var isMailbox: @Sendable (_ did: String) async -> Bool
 
   public init(
     usesTor: @escaping @Sendable () -> Bool,
+    isStandardSettled: @escaping @Sendable () -> Bool,
     isMailbox: @escaping @Sendable (String) async -> Bool
   ) {
     self.usesTor = usesTor
+    self.isStandardSettled = isStandardSettled
     self.isMailbox = isMailbox
   }
 }
@@ -1332,13 +1337,19 @@ extension SyncOutbox {
     _ inner: JSONObject, conversationId: String, ourDid: String, except deviceId: String
   ) async {
     guard await maySendCallWord(ourDid: ourDid) else { return }
+    var isOwed = false
     for device in await ownDevices() where device.id != deviceId && !device.main {
-      await queueFor(deviceId: device.id, items: [.sent(conv: conversationId, inner: inner)])
+      let item = SyncItem.sent(conv: conversationId, inner: inner)
+      if await queueFor(deviceId: device.id, items: [item], send: .later) { isOwed = true }
     }
+    // Queued in the order the words came; the send goes apart, as the next inbound message waits
+    // for this call
+    if isOwed { Task { [self] in await flush(.linking) } }
   }
 
   private func maySendCallWord(ourDid: String) async -> Bool {
-    guard let gate = callWordGate.withLock({ $0 }), !gate.usesTor() else { return false }
+    guard let gate = callWordGate.withLock({ $0 }), !gate.usesTor(), gate.isStandardSettled()
+    else { return false }
     return !(await gate.isMailbox(ourDid))
   }
 

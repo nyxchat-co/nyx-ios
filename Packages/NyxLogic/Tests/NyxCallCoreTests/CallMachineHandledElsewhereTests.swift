@@ -156,6 +156,64 @@ struct CallMachineHandledElsewhereTests {
     #expect(Self.offer(&rig).isEmpty)
   }
 
+  @Test("a word of another chat, kept before the offer, is not of the call that comes")
+  func anotherChatBeforeTheOffer() {
+    var rig = Rig()
+    _ = Self.elsewhere(&rig, conversation: Self.bob.conversationID)
+
+    let fx = Self.offer(&rig)
+
+    #expect(rig.phase == .ringing)
+    #expect(Self.filed(fx).isEmpty)
+  }
+
+  @Test(
+    "a word that finds an Answer standing holds once it is taken back", arguments: [true, false])
+  func answerTakenBack(waiting: Bool) {
+    var rig = Rig()
+    _ = Self.offer(&rig)
+    if waiting { _ = Self.offer(&rig, Self.other, from: Self.bob) }
+    let id = waiting ? Self.other : Self.call
+    let peer = waiting ? Self.bob : Self.alice
+    rig.send(.answerPending(callID: id))
+
+    let held = Self.elsewhere(&rig, id, conversation: peer.conversationID)
+    #expect(Self.filed(held).isEmpty)
+
+    let fx = rig.send(.answerTakenBack(callID: id))
+
+    #expect(Self.filed(fx) == [.declined])
+    #expect(waiting ? rig.machine.state.waiting == nil : rig.phase == .ended)
+  }
+
+  @Test("a word that found an Answer is dropped once the call is answered")
+  func answered() {
+    var rig = Rig()
+    _ = Self.offer(&rig)
+    rig.send(.answerPending(callID: Self.call))
+    _ = Self.elsewhere(&rig)
+
+    rig.send(.accept(media: [.audio]))
+    rig.send(.answerTakenBack(callID: Self.call))
+
+    #expect(rig.phase == .accepting)
+  }
+
+  @Test("a lock takes back an Answer that still stood, and the word holds")
+  func takenBackByALock() {
+    var rig = Rig()
+    _ = Self.offer(&rig)
+    rig.send(.answerPending(callID: Self.call))
+    _ = Self.elsewhere(&rig)
+
+    let fx = rig.send(.sessionUsable(false))
+
+    #expect(rig.phase == .ended && rig.machine.state.outcome == .declined)
+    // A lock keeps no offer for a call back
+    #expect(rig.machine.keptOfferDids.isEmpty)
+    #expect(!fx.contains(where: Self.isNotice))
+  }
+
   @Test("told before the offer of a push's ring is read, that ring ends as declined with it")
   func beforeTheOfferOfAPushRing() {
     var rig = Rig()

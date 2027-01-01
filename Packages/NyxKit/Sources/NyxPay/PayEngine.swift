@@ -67,6 +67,8 @@ public final class PayEngine: Sendable {
   private let giveLock = AsyncLock()
   private let issueLock = AsyncLock()
   private let log: NyxLog
+  /// Tells the screens that a batch arrived, or that the issuer said a month is used up.
+  let changed = SubscriptionSignal()
 
   init(
     store: PayStore, issuer: PayIssuer, session: @escaping @Sendable () -> MediatorSession?,
@@ -122,7 +124,8 @@ public final class PayEngine: Sendable {
   /// Keeps a code the person typed and asks the issuer for the current month's batch with that
   /// code alone, so the answer says whether this code is paid for. A refused code is forgotten and
   /// leaves the lapse flag as it was; an answer that is neither leaves the code for the next
-  /// session.
+  /// session. A code that was refused, or not answered at all, says nothing of the months used up,
+  /// which stay remembered.
   public func redeem(code: String, kind: PayCodeKind) async -> RedeemResult {
     let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return .empty }
@@ -138,9 +141,15 @@ public final class PayEngine: Sendable {
     lapse.set(false)
     // Nor do the batches used up under the others say anything of this code
     let current = month
-    let wasUsedUp = paidThrough.isUsedUp(current.id)
+    let wasUsedUp = [current, current.next].filter { paidThrough.isUsedUp($0.id) }
     forgetUsedUp(current)
-    guard let session = currentSession(), session.features.contains(.pay) else { return .unknown }
+    let putBack = { [paidThrough] in
+      for epoch in wasUsedUp { paidThrough.setUsedUp(true, epoch: epoch.id) }
+    }
+    guard let session = currentSession(), session.features.contains(.pay) else {
+      putBack()
+      return .unknown
+    }
     do {
       let outcome = try await issue(
         epoch: current, only: PayCredential(kind: kind.rawValue, value: trimmed))
@@ -150,7 +159,7 @@ public final class PayEngine: Sendable {
         return .accepted
       case .lapsed:
         lapse.set(wasLapsed)
-        paidThrough.setUsedUp(wasUsedUp, epoch: current.id)
+        putBack()
         try await store.dropCode(trimmed, kind: kind.rawValue)
         return .refused
       case .notYet:
@@ -158,9 +167,11 @@ public final class PayEngine: Sendable {
       case .alreadyIssued:
         return .alreadyIssued
       case .later, .retry, .noCredential, nil:
+        putBack()
         return .unknown
       }
     } catch {
+      putBack()
       log.warning("A code was not redeemed (\(errorTypeName(error)))")
       return .unknown
     }
@@ -481,7 +492,10 @@ public final class PayEngine: Sendable {
         if outcome == .issued { hold.start(jitter: jitter) }
         return outcome
       }
-      guard case .retry(let seconds) = outcome else { return outcome }
+      guard case .retry(let seconds) = outcome else {
+        if outcome == .issued || outcome == .alreadyIssued { changed.send() }
+        return outcome
+      }
       if attempt < PayIssuer.rateLimitedTries - 1 { try await sleep(.seconds(seconds)) }
     }
     return .later
@@ -540,6 +554,7 @@ public final class PayEngine: Sendable {
     if try await store.tokenCount(epoch: tokens.epoch) == 0 { hold.start(jitter: jitter) }
     try await store.addTokens(epoch: tokens.epoch, tokens: tokens.tokens)
     catchUp()
+    changed.send()
     await tokensTaken()
   }
 

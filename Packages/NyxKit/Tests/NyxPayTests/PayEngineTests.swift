@@ -70,13 +70,13 @@ struct PayEngineTests {
     routing: PayMailboxRouting? = nil, renewal: PayMailboxRenewal? = nil,
     chats: [PayActiveChat] = [PayActiveChat(own: mark.did, peers: [])], hasSession: Bool = true,
     sleep: (@Sendable (Duration) async throws -> Void)? = nil,
-    batch: Int = 2, clock: (@Sendable () -> Int64)? = nil
+    batch: Int = 2, clock: (@Sendable () -> Int64)? = nil, hasKeys: Bool = true
   ) -> (PayEngine, PayLapse) {
     let clock = clock ?? { now }
     let lapse = PayLapse(preferences: preferences)
     let issuer = PayIssuer(
       store: wallet.store,
-      keys: FixedKeys(document: payKeysDocument(epochs: ["2026-12", "2027-01"])),
+      keys: FixedKeys(document: hasKeys ? payKeysDocument(epochs: ["2026-12", "2027-01"]) : nil),
       blinding: FakeBlinding(batch: batch), transport: PayIssueTransport(routes: { [route] }),
       sources: [FixedCredentials(PayCredential(kind: "code", value: "CODE-1"))],
       preferences: preferences, nowMillis: clock)
@@ -661,20 +661,29 @@ struct PayEngineTests {
   }
 
   @Test(
-    "a typed code forgets a used up month, unless it is refused",
+    "a typed code forgets a used up month only when the issuer takes it",
     arguments: [
-      (ScriptedRoute.Step.fail, false),
-      (.respond(403, #"{"error":"not_entitled"}"#), true),
-      (.respond(409, #"{"error":"already_issued"}"#), true),
+      (ScriptedRoute.Step.respond(200, #"{"response":"AAEC"}"#), true, true, false, false),
+      (.fail, true, true, true, true),
+      (.respond(403, #"{"error":"not_entitled"}"#), true, true, true, true),
+      // Said of this month alone
+      (.respond(409, #"{"error":"already_issued"}"#), true, true, true, false),
+      (.fail, false, true, true, true),
+      (.fail, true, false, true, true),
     ])
-  func redeemForgetsUsedUp(answer: ScriptedRoute.Step, stays: Bool) async {
+  func redeemForgetsUsedUp(
+    answer: ScriptedRoute.Step, hasKeys: Bool, hasSession: Bool, stays: Bool, nextStays: Bool
+  ) async {
     let paidThrough = PayPaidThrough(preferences: preferences)
     paidThrough.setUsedUp(true, epoch: "2026-12")
-    let (engine, _) = engine(route: ScriptedRoute([answer]))
+    paidThrough.setUsedUp(true, epoch: "2027-01")
+    let (engine, _) = engine(
+      route: ScriptedRoute([answer]), hasSession: hasSession, hasKeys: hasKeys)
 
     _ = await engine.redeem(code: "FAM-1", kind: .family)
 
     #expect(paidThrough.isUsedUp("2026-12") == stays)
+    #expect(paidThrough.isUsedUp("2027-01") == nextStays)
   }
 
   @Test("a lapse ends when the kept code is paid again, asked for once a day")
