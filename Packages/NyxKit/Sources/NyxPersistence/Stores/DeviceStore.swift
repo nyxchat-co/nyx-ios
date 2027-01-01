@@ -1336,6 +1336,8 @@ public struct DeviceStore: Sendable {
       try Self.forgetLevels(db)
       try db.execute(sql: "DELETE FROM sync_outbox")
       try db.execute(sql: "DELETE FROM pending_unlinks")
+      try db.execute(sql: "DELETE FROM device_closings")
+      try db.execute(sql: "DELETE FROM sync_revs WHERE key LIKE 'closings-asked:%'")
       try db.execute(sql: "DELETE FROM ring_given")
       try db.execute(sql: "DELETE FROM ring_tokens")
     }

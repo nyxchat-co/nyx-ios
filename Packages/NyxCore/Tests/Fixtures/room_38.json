@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 37,
-    "identityHash": "e20f774d9ab6be0d6b19198d2fb54101",
+    "version": 38,
+    "identityHash": "ab0944718ce610a49d5c4112dfd69d12",
     "entities": [
       {
         "tableName": "messages",
@@ -3260,6 +3260,59 @@
         }
       },
       {
+        "tableName": "device_closings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`did` TEXT NOT NULL, `own_device_id` TEXT NOT NULL, `via` TEXT NOT NULL, `sig` BLOB NOT NULL, `account` INTEGER NOT NULL, `link` INTEGER NOT NULL, `owed_at` INTEGER, PRIMARY KEY(`did`))",
+        "fields": [
+          {
+            "fieldPath": "did",
+            "columnName": "did",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownDeviceId",
+            "columnName": "own_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "via",
+            "columnName": "via",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sig",
+            "columnName": "sig",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "account",
+            "columnName": "account",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "link",
+            "columnName": "link",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "owedAt",
+            "columnName": "owed_at",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "did"
+          ]
+        }
+      },
+      {
         "tableName": "sync_revs",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`scope` TEXT NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`scope`))",
         "fields": [
@@ -3316,7 +3369,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e20f774d9ab6be0d6b19198d2fb54101')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ab0944718ce610a49d5c4112dfd69d12')"
     ]
   }
 }

@@ -25,3 +25,26 @@ public struct NoClosedRefusal: ClosedRefusal {
 
   public func take(did: String, closing: Data) async {}
 }
+
+/// What the mediator did with one closing.
+public enum CloseResult: Sendable, Equatable {
+  case ok
+  case invalid
+  case later
+}
+
+/// What one `did-close` frame came to.
+public enum CloseAnswer: Sendable, Equatable {
+  /// One result for each closing of the frame, in order.
+  case answered([CloseResult], retryAfterSeconds: Int64?)
+  case rateLimited(retryAfterSeconds: Int64?)
+  case unavailable(retryAfterSeconds: Int64?)
+  /// Nothing is known to have been done: no connection, no `close/1` or no answer.
+  case notTaken
+}
+
+/// The mediator's `did-close`.
+public protocol DidCloser: Sendable {
+  /// Presents `closings` on the link of `mailbox`, or on the main connection when it is nil.
+  func close(_ closings: [Data], mailbox: String?) async throws -> CloseAnswer
+}

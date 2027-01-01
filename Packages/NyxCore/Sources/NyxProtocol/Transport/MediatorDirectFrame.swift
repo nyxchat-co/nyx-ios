@@ -363,6 +363,10 @@ public enum MediatorFeature: String, Sendable, CaseIterable {
   /// Blob grants and transports, `navia/1.0/blob-*` (`docs/protocols/attachments.md`).
   case blob = "blob/1"
 
+  /// `navia/1.0/did-close`, which closes a DID with its own closing (navia's `docs/protocol.md`,
+  /// 5.15).
+  case close = "close/1"
+
   /// `navia/1.0/call-relay`, the call lane, `navia/1.0/call-auth` on a mailbox link, and the
   /// advertise members `call` and `call_auth` (`docs/protocols/calls.md`, "Mediator control
   /// plane").

@@ -84,7 +84,7 @@ final class AndroidArchiveTests {
     }
     // The fixture is an older Android's, which restores too; iOS names the schema it mirrors
     #expect(android.optLong("app_schema", fallback: -1) == 30)
-    #expect(manifest.optLong("app_schema", fallback: -1) == 37)
+    #expect(manifest.optLong("app_schema", fallback: -1) == 38)
     #expect(BackupDatabase.appSchema == AppDatabaseSchema.androidVersion)
     #expect(manifest.optLong("app_version_code", fallback: -1) == 123)
     #expect(manifest.optLong("device_epoch", fallback: -1) == 1_799_999_000_000)

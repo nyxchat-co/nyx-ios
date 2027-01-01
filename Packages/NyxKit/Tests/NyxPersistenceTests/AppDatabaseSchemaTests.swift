@@ -292,6 +292,22 @@ struct AppDatabaseSchemaTests {
     #expect(try await store.getQueued(groupId: "g2") == [before, named])
   }
 
+  @Test("a 1.0.2 database learns the closings of linked devices, and holds none")
+  func shippedDatabaseLearnsClosings() async throws {
+    let directory = try TestDirectory()
+    try plantShipped(in: directory)
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    let store = ClosingStore(database: database)
+    #expect(try await database.read { db in try count(db, "device_closings") } == 0)
+    let closing = DeviceClosingRecord(
+      did: "did:a", ownDeviceId: "d1", via: "did:me", sig: Data([1]), account: false, link: false)
+    try await store.putReported(closing)
+    #expect(try await store.closings(ownDeviceId: "d1") == [closing])
+  }
+
   /// A file as 1.0.2 left it, with a group, three calls of it and a leave still owed.
   private func plantShipped(in directory: TestDirectory) throws {
     let shipped = [
@@ -300,6 +316,7 @@ struct AppDatabaseSchemaTests {
       AppDatabaseSchema.deviceStatements, AppDatabaseSchema.diagStatements,
     ].flatMap { $0 }
       .filter { !$0.hasPrefix("CREATE TABLE IF NOT EXISTS `contact_pictures`") }
+      .filter { !$0.hasPrefix("CREATE TABLE IF NOT EXISTS `device_closings`") }
       .map {
         $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
       }

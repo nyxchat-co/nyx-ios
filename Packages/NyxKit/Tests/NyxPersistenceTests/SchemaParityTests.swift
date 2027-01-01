@@ -6,8 +6,8 @@ import Testing
 
 @testable import NyxPersistence
 
-/// The app's schema against nyx-android's Room export of `AppDatabase` at version 37
-/// (`room_37.json`, a byte-for-byte copy: the oracle is Android's own file, not the iOS statements):
+/// The app's schema against nyx-android's Room export of `AppDatabase` at version 38
+/// (`room_38.json`, a byte-for-byte copy: the oracle is Android's own file, not the iOS statements):
 /// each table, column, primary key, index and foreign key Room declares, read back from what SQLite
 /// reports of a new database (`sqlite_master`, `PRAGMA table_info`, `index_list`, `index_xinfo`,
 /// `foreign_key_list`), and nothing else. nyx-android keeps no migrations, so there is none to
@@ -78,21 +78,21 @@ struct SchemaParityTests {
   private let schema: RoomSchema
 
   init() throws {
-    schema = try RoomSchema(data: Fixtures.data("room_37.json"))
+    schema = try RoomSchema(data: Fixtures.data("room_38.json"))
   }
 
-  @Test("room_37.json is the fixture PROVENANCE.md pins, at the version the statements mirror")
+  @Test("room_38.json is the fixture PROVENANCE.md pins, at the version the statements mirror")
   func fixtureIsPinned() throws {
     let provenance = String(decoding: try Fixtures.data("PROVENANCE.md"), as: UTF8.self)
     let row = try #require(
-      provenance.split(separator: "\n").first { $0.hasPrefix("| `room_37.json` |") })
+      provenance.split(separator: "\n").first { $0.hasPrefix("| `room_38.json` |") })
     let pinned = try #require(row.split(separator: "`").dropLast().last)
-    let digest = SHA256.hash(data: try Fixtures.data("room_37.json"))
+    let digest = SHA256.hash(data: try Fixtures.data("room_38.json"))
       .map { String(format: "%02x", $0) }.joined()
 
     #expect(digest == String(pinned))
     #expect(schema.version == AppDatabaseSchema.androidVersion)
-    #expect(schema.entities.count == 52)
+    #expect(schema.entities.count == 53)
   }
 
   /// The sha256 of `AppDatabaseSchema.statements`, joined by a line feed, at each schema version

@@ -43,7 +43,8 @@ struct LinkedTablet {
   init(
     db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false,
     mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
-    beforeOwing: @escaping @Sendable () throws -> Void = {}
+    beforeOwing: @escaping @Sendable () throws -> Void = {},
+    closings: any KeyClosings = NoKeyClosings()
   ) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
@@ -70,7 +71,7 @@ struct LinkedTablet {
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: mailboxes,
       release: { _, recipient in released.withLock { $0.append(recipient) } },
-      rings: givesRings ? rings : nil)
+      rings: givesRings ? rings : nil, closings: closings)
   }
 
   func report(root: String, peer: String) async throws {

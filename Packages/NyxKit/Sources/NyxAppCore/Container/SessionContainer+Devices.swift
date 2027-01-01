@@ -97,7 +97,7 @@ extension SessionContainer {
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
-        rings: ringTokenSync, clock: app.systemClock)
+        rings: ringTokenSync, closings: deviceClosings, clock: app.systemClock)
     }
   }
 
@@ -145,7 +145,43 @@ extension SessionContainer {
     single {
       UnlinkDeviceUseCase(
         store: deviceStore, directory: deviceDirectory, lists: ownDeviceLists, outbox: syncOutbox,
-        transport: linkTransport)
+        transport: linkTransport, closes: owedCloses)
+    }
+  }
+
+  var closingStore: ClosingStore {
+    single { ClosingStore(database: database) }
+  }
+
+  /// The closings linked devices signed, which the main device keeps and asks for.
+  var deviceClosings: DeviceClosings {
+    single {
+      DeviceClosings(
+        devices: deviceStore, closings: closingStore, closer: app.closer,
+        accountDid: { [unowned self] in try await accountStore.get()?.mediatorDid },
+        outbox: { [unowned self] in syncOutbox }, clock: app.systemClock)
+    }
+  }
+
+  var owedCloses: OwedCloses {
+    single {
+      OwedCloses(
+        closings: closingStore,
+        wire: MediatorDidCloser(
+          main: { [control = app.mediatorControlClient] type, requires, members, timeout in
+            try await control.request(type, requires: requires, members: members, timeout: timeout)
+          },
+          mailbox: { [unowned app] did in
+            { type, requires, members, timeout in
+              try await app.mailboxLinks.request(
+                whistleDid: did, type: type, requires: requires, members: members, id: nil,
+                timeout: timeout
+              ).result
+            }
+          }),
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        maximum: { [anonymity = app.maximumAnonymity] in anonymity.isOn },
+        ask: { [unowned self] in try await deviceClosings.ask() }, clock: app.systemClock)
     }
   }
 
@@ -155,7 +191,8 @@ extension SessionContainer {
 
   var linkPairUpkeep: LinkPairUpkeep {
     single {
-      LinkPairUpkeep(owed: owedUnlinks, link: { [unowned self] in linkDeviceUseCase })
+      LinkPairUpkeep(
+        owed: owedUnlinks, link: { [unowned self] in linkDeviceUseCase }, closes: owedCloses)
     }
   }
 
@@ -393,6 +430,7 @@ extension SessionContainer {
           store: deviceStore, takeTokens: { [unowned self] in try await pay.engine.take($0) }),
         leaver: accountLeaver,
         closings: { [unowned self] in linkedClosings },
+        held: { [unowned self] in deviceClosings },
         deviceListed: { [unowned self] in
           await ringTokenSync.give()
           await pay.engine.giveToDevices()

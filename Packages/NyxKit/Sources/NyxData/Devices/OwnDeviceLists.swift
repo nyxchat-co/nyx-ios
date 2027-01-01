@@ -18,6 +18,8 @@ import NyxProtocol
 /// noted, so a device DID reported under the old root later is filed under the new one. No device
 /// follows from a root that is no mailbox onto a mailbox: it has no DID in the chat from then on.
 ///
+/// The closings a device signs go with its DIDs (`DeviceClosings`).
+///
 /// Only the main device calls this: it is the one device that holds the keys of the roots.
 public struct OwnDeviceLists: RebindLists {
   /// Takes the spare `ourDid` holds from `peerDid`, with the identity key the ratchet pinned for
@@ -45,6 +47,7 @@ public struct OwnDeviceLists: RebindLists {
   private let forgetDevice: @Sendable (String) async throws -> Void
   private let rings: RingTokenSync?
   private let isMailbox: IsMailbox
+  private let closings: any KeyClosings
   private let clock: any NyxClock
   private let log = NyxLog(.chat)
 
@@ -55,8 +58,10 @@ public struct OwnDeviceLists: RebindLists {
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
     isMailbox: @escaping IsMailbox,
     release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
-    rings: RingTokenSync? = nil, clock: any NyxClock = SystemClock()
+    rings: RingTokenSync? = nil, closings: any KeyClosings = NoKeyClosings(),
+    clock: any NyxClock = SystemClock()
   ) {
+    self.closings = closings
     self.rings = rings
     self.release = release
     self.store = store
@@ -108,12 +113,19 @@ public struct OwnDeviceLists: RebindLists {
         log.debug("Device keys refused: the DID is in use or the list is full")
         return
       }
-      try await store.putThisDevice(
-        DeviceRecord(rootDid: root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
     } else if known?.rootDid != root || known?.ownerDeviceId != device.id {
       log.debug("Device keys refused: the DID belongs to another")
       return
     }
+    guard try await closings.admits(ownDeviceId: device.id, keys) else {
+      log.debug("Device keys refused: no closing for the DID")
+      return
+    }
+    if known == nil {
+      try await store.putThisDevice(
+        DeviceRecord(rootDid: root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
+    }
+    try await closings.keep(ownDeviceId: device.id, root: root, keys)
     // The list names it: signed now for a DID filed here, and also for one that an earlier run
     // filed and stopped before it could sign
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
@@ -216,11 +228,15 @@ public struct OwnDeviceLists: RebindLists {
       try await store.noteMovedRoot(from: old, to: new)
       await rings?.forgetGiven(movedRoot: new)
     }
+    let behind = try await staysBehind(old, new)
+    // The closings go where the device rows go; those of devices that stay behind keep the socket
+    // they have
+    if !behind { try await closings.follow(old: old, new: new) }
     let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     // With no list under `new`, a device reported while the answer was awaited still follows
     let filed = try await store.linkedDevices(of: old)
     guard list != nil || !filed.isEmpty else { return }
-    if try await staysBehind(old, new) {
+    if behind {
       // Retired where they are: a report that names one again is refused, and no list under `new`
       // ever does
       for device in filed {

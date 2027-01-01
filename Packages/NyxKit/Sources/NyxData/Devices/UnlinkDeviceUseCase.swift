@@ -10,7 +10,8 @@ import NyxProtocol
 /// The device is told to leave (`sync unlink`: it closes its own accounts and wipes through the
 /// retire path) and the lists are signed anew without it. The peers get the new lists quietly,
 /// behind the next frame to each of them, so two contacts never see the change at the same moment.
-/// Removal stops new messages to the device; it cannot erase what the device already holds. A
+/// Removal stops new messages to the device; it cannot erase what the device already holds. The
+/// mediator is handed the closings the device signed, which end its DIDs there (`OwedCloses`). A
 /// device that cannot be reached still goes: it is gone from the account either way, and the
 /// `unlink` stays owed over its pair until the mediator takes it (`OwedUnlinks`).
 public final class UnlinkDeviceUseCase: Sendable {
@@ -19,12 +20,14 @@ public final class UnlinkDeviceUseCase: Sendable {
   private let lists: OwnDeviceLists
   private let outbox: SyncOutbox
   private let transport: any DeviceLinkTransport
+  private let closes: OwedCloses
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, lists: OwnDeviceLists, outbox: SyncOutbox,
-    transport: any DeviceLinkTransport
+    transport: any DeviceLinkTransport, closes: OwedCloses
   ) {
+    self.closes = closes
     self.store = store
     self.directory = directory
     self.lists = lists
@@ -32,7 +35,9 @@ public final class UnlinkDeviceUseCase: Sendable {
     self.transport = transport
   }
 
-  public func callAsFunction(_ ownDeviceId: String) async -> UnlinkOutcome {
+  /// At Maximum the closings that go on a mailbox wait, unless `atOnce`, which only the person
+  /// chooses.
+  public func callAsFunction(_ ownDeviceId: String, atOnce: Bool = false) async -> UnlinkOutcome {
     let found: OwnDeviceRecord?
     let isMain: Bool
     do {
@@ -51,6 +56,7 @@ public final class UnlinkDeviceUseCase: Sendable {
     // The lists first: they need the device's rows, which the removal retires
     do {
       try await lists.withdraw(ownDeviceId: device.id)
+      try await closes.owe(ownDeviceId: device.id, atOnce: atOnce)
       if !reached { try await store.oweUnlink(device) }
       try await store.deleteOwnDevice(id: device.id)
     } catch {
@@ -62,6 +68,7 @@ public final class UnlinkDeviceUseCase: Sendable {
     } else {
       log.debug("A removed device was not told")
     }
+    await closes.run()
     return reached ? .removed : .removedUnreached
   }
 
@@ -73,11 +80,13 @@ public final class UnlinkDeviceUseCase: Sendable {
     else { return }
     do {
       try await lists.withdraw(ownDeviceId: device.id)
+      try await closes.owe(ownDeviceId: device.id)
       try await store.deleteOwnDevice(id: device.id)
     } catch {
       log.warning("A device that left could not be removed: \(errorTypeName(error))")
       return
     }
     await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)
+    await closes.run()
   }
 }

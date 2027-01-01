@@ -176,7 +176,8 @@ struct LinkDevicesTests {
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: { _ in false })
     let unlink = UnlinkDeviceUseCase(
-      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport)
+      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
+      closes: owedCloses(storage))
 
     let outcome = await unlink(Self.nonce)
 
@@ -200,6 +201,31 @@ struct LinkDevicesTests {
     #expect(try await store.devices(ownedBy: Self.nonce).isEmpty)
     #expect(transport.retired.contains("did:peer:new"))
     #expect(transport.sentEnvelopes.count == 1)
+  }
+
+  @Test(
+    "a device that is removed or leaves has its closings presented, the account DID last",
+    arguments: [false, true])
+  func removalCloses(left: Bool) async throws {
+    _ = await linker().link(code())
+    let closings = ClosingStore(database: storage.database)
+    for (did, account) in [("a-account", true), ("b-chat", false)] {
+      try await closings.put(
+        DeviceClosingRecord(
+          did: did, ownDeviceId: Self.nonce, via: "did:root", sig: FakeCloser.closing(did),
+          account: account, link: false))
+    }
+    let wire = FakeDidCloser()
+    let unlink = unlinkUseCase(
+      storage: storage, outbox: outbox, transport: transport, closings: wire)
+
+    if left {
+      await unlink.left(ownDeviceId: Self.nonce)
+    } else {
+      _ = await unlink(Self.nonce)
+    }
+
+    #expect(wire.presented == ["b-chat", "a-account"])
   }
 
   @Test(
@@ -259,7 +285,8 @@ struct LinkDevicesTests {
       isMailbox: { _ in false })
     wire.answer(.unconfirmed)
     let outcome = await UnlinkDeviceUseCase(
-      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport
+      store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
+      closes: owedCloses(storage)
     )(Self.nonce)
 
     #expect(outcome == .removedUnreached)
@@ -501,6 +528,7 @@ struct LinkDevicesTests {
       join: { rig.join }, lists: { preconditionFailure("a contact asks for no list") },
       requests: requests(), leaver: rig.leaver,
       closings: { preconditionFailure("a contact asks for no closing") },
+      held: { preconditionFailure("a contact gives no closing") },
       contacts: contacts)
     let device = OwnDeviceRecord(
       id: "d1", name: "Other", platform: "ios", main: main, linkOurDid: "o", linkPeerDid: "p")
@@ -1426,7 +1454,8 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
 
 /// The removal of a device, over the fakes of the link tests.
 func unlinkUseCase(
-  storage: TestDatabase, outbox: SyncOutbox, transport: FakeDeviceLinkTransport
+  storage: TestDatabase, outbox: SyncOutbox, transport: FakeDeviceLinkTransport,
+  closings: any DidCloser = FakeDidCloser()
 ) -> UnlinkDeviceUseCase {
   let lists = OwnDeviceLists(
     store: storage.deviceStore,
@@ -1438,7 +1467,8 @@ func unlinkUseCase(
     }, isMailbox: { _ in false })
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
-    lists: lists, outbox: outbox, transport: transport)
+    lists: lists, outbox: outbox, transport: transport,
+    closes: owedCloses(storage, wire: closings))
 }
 
 /// `PendingLinkStore` in memory.
