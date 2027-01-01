@@ -1,13 +1,13 @@
 {
-  "about": "The `announce` ask of a linked device and the answers of the main device (protocol 7.7), as both apps write them. Each is one item of the body of a sync message. `at` is the time of the ask in unix milliseconds, and one more than ten minutes from the clock of the main device is answered `stale`, with `now`, the time of the main device, by which the next ask writes its `at`. A `done` answer names in `conv` the chat that was asked for: the asking device takes such an answer from its main device also when it no longer waits for the ask, as after a lock; one without `conv` is taken only by who waits for it. `owed` names the recipients whose list is still queued, and is absent when none is. the ids are test data.",
+  "about": "The `announce` ask of a linked device and the answers of the main device (protocol 7.7), as both apps write them. Each is one item of the body of a sync message. `at` is the time of the ask in unix milliseconds, and one more than ten minutes from the clock of the main device is answered `stale`, with `now`, the time of the main device, by which the next ask writes its `at`. A `done` answer names in `announced` the chat that was asked for: the asking device takes such an answer from its main device also when it no longer waits for the ask, as after a lock; one without `announced` is taken only by who waits for it. `owed` names the recipients whose list is still queued, and is absent when none is. the ids are test data.",
   "ask": {
     "t": "ask",
     "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21",
     "op": "announce",
     "args": { "conv": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55", "at": 1796000000000 }
   },
-  "done": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": true, "result": { "conv": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55" } },
-  "owed": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": true, "result": { "conv": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55", "owed": ["did:peer:2.EzNotToldYet"] } },
+  "done": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": true, "result": { "announced": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55" } },
+  "owed": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": true, "result": { "announced": "c7d1a9e2-5b34-4f6a-8c10-2e9b7a4d3f55", "owed": ["did:peer:2.EzNotToldYet"] } },
   "stale": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "stale", "now": 1796000600001 } },
   "main_only": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "main-only" } },
   "unsupported": { "t": "answer", "id": "0b7e3f7a-2d0c-4a55-9a0e-6f3f1c9a5d21", "ok": false, "result": { "error": "unsupported" } }

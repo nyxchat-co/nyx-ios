@@ -829,7 +829,8 @@ struct LinkDevicesTests {
     let announced = OSAllocatedUnfairLock(initialState: [String]())
     let requests = requests(announced: { chat, _ in announced.withLock { $0.append(chat) } })
     let done = try #require(try Self.announceFixture().optJSONObject("done"))
-    let conv = try #require(done.optJSONObject("result")).optString("conv")
+    let conv = try #require(done.optJSONObject("result")).optString("announced")
+    let named = JSONObject(["announced": .string(conv)])
 
     // Waited for: it goes to the one who asked
     let asked = Task {
@@ -837,19 +838,18 @@ struct LinkDevicesTests {
         Ask.announce, args: JSONObject(["conv": .string(conv)]), timeout: .seconds(10))
     }
     #expect(await waitUntil { wire.sent.count == 1 })
-    await requests.onAnswer(
-      Answer(
-        id: try askIds()[0], ok: true, result: JSONObject(["conv": .string(conv)])))
-    #expect(await asked.value == .done(JSONObject(["conv": .string(conv)])))
+    await requests.onAnswer(Answer(id: try askIds()[0], ok: true, result: named))
+    #expect(await asked.value == .done(named))
     #expect(announced.withLock { $0 }.isEmpty)
 
-    // Nobody's: counted only when it names a chat and is done
+    // Nobody's: counted only when it is done and names the chat it announced, which the answer of a
+    // `take-code` does not
     await requests.onAnswer(Answer(id: "old-1", ok: true, result: JSONObject()))
-    await requests.onAnswer(
-      Answer(id: "old-2", ok: false, result: JSONObject(["conv": .string(conv)])))
-    #expect(announced.withLock { $0 }.isEmpty)
+    await requests.onAnswer(Answer(id: "old-2", ok: false, result: named))
     await requests.onAnswer(
       Answer(id: "old-3", ok: true, result: JSONObject(["conv": .string(conv)])))
+    #expect(announced.withLock { $0 }.isEmpty)
+    await requests.onAnswer(Answer(id: "old-4", ok: true, result: named))
     #expect(announced.withLock { $0 } == [conv])
   }
 

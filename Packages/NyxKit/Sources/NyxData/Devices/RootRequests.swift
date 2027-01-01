@@ -66,6 +66,9 @@ public actor RootRequests: AppLockCleanup {
   public static let fieldNow = "now"
   /// In the answer to `announce`: the recipients whose list is still queued on the main device.
   public static let fieldOwed = "owed"
+  /// In the answer to `announce`: the chat it announced. A name of its own, as the answer to
+  /// `take-code` names a chat too.
+  public static let fieldAnnounced = "announced"
   private static let announceKey = "\(Ask.announce) "
   private static let maxMembers = 100
   private static let historyAnswersKept = 8
@@ -386,7 +389,7 @@ public actor RootRequests: AppLockCleanup {
     return .failed(answer.result.optString("error", fallback: errorFailed))
   }
 
-  /// The main device answered. A `done` that names its chat in `conv` counts for that chat also
+  /// The main device answered. A `done` that names the chat it announced counts for that chat also
   /// where nobody waits for it any more, as after a lock.
   public func onAnswer(_ answer: Answer) async {
     dropLocked()
@@ -404,7 +407,7 @@ public actor RootRequests: AppLockCleanup {
       let cutoff = now() - Self.timeout
       early = early.filter { $0.value.at > cutoff }
       if early.count < 16 { early[answer.id] = (answer, now()) }
-      if answer.ok, let conversationId = answer.result.optNonEmptyString("conv") {
+      if answer.ok, let conversationId = answer.result.optNonEmptyString(Self.fieldAnnounced) {
         await announced(conversationId, answer.result)
       }
     }
@@ -585,12 +588,13 @@ public actor RootRequests: AppLockCleanup {
       }
       do {
         let owed = try await ops.announce(conversationId: conversationId)
-        let conv = JSONValue.string(conversationId)
+        let chat = JSONValue.string(conversationId)
         let result: JSONObject =
           owed.isEmpty
-          ? JSONObject(["conv": conv])
+          ? JSONObject([Self.fieldAnnounced: chat])
           : JSONObject([
-            "conv": conv, Self.fieldOwed: .array(JSONArray(owed.map { .string($0) })),
+            Self.fieldAnnounced: chat,
+            Self.fieldOwed: .array(JSONArray(owed.map { .string($0) })),
           ])
         return done(ask.id, result)
       } catch {

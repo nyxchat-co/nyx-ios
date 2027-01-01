@@ -6838,13 +6838,13 @@ within 10 s by this phone's clock (`StaleListRelay`). A removed device's list st
 below Maximum.
 
 The main device serves `announce` outside the inbound pipeline, one at a time for a chat
-(`RootRequests`). The answer is `{conv}`, with `owed` naming whose list could not leave: nothing is
-packed for a recipient with no session (`releaseDevices(conversationId:)`). The linked device takes
-an answer with `conv` also when no ask waits for it any more, as after a lock; one without is taken
-only by who waits. An ask more than 10 minutes old releases nothing and is answered `stale` with
-this phone's `now`, by which the next one is written (taken only from the answer to an ask still
-waited for and that young); at Maximum the answer is `main-only`. An ask of a device removed since
-it was queued releases nothing.
+(`RootRequests`). The answer is `{announced}`, the chat, with `owed` naming whose list could not
+leave: nothing is packed for a recipient with no session (`releaseDevices(conversationId:)`). The
+linked device takes an answer with `announced` also when no ask waits for it any more, as after a
+lock; one without is taken only by who waits. An ask more than 10 minutes old releases nothing and
+is answered `stale` with this phone's `now`, by which the next one is written (taken only from the
+answer to an ask still waited for and that young); at Maximum the answer is `main-only`. An ask of a
+device removed since it was queued releases nothing.
 
 Until the contact can know it, a linked device sends it no `init` and offers it no call
 (`Introductions`): it has been heard from, or the main device has answered `announce` for the chat

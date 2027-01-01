@@ -19,7 +19,7 @@ source.
 
 | File | Copied from (nyx-android path) | nyx-android commit | sha256 |
 |---|---|---|---|
-| `announce_v1.json` | `app/src/test/resources/announce_v1.json` | `e44d4749` | `3dfeb6e2ebbe73d500c81ef17378d47e4fd3d2ab73efc707d1b0f679adcf8040` |
+| `announce_v1.json` | `app/src/test/resources/announce_v1.json` | `e44d4749` | `89354f6e69499c03478defe31a4594d794cbd26f96b2405188189d772cde88bf` |
 | `blob_fixture.json` | `app/src/test/resources/blob_fixture.json` | `f0c810e` | `6e5be1715eb7ae2ea295f514fb7e9f3c3aa1655296b725eacc656a4d6fb69b91` |
 | `body_attachment_example.json` | `data/attachments/AttachmentDescriptorCodecTest.kt`: `compact(body(imageItem(), fileItem(), text = "The second page is the one I meant."))` | `f0c810e` | `53793d60b96d21b144637a99c73e9420509c519cfa3cb8c996a48540667ce42f` |
 | `body_delivered.json` | `domain/message/handler/IncomingDeliveredReceiptHandlerTest.kt`: the body of `receipt(ids = listOf(MESSAGE_ID, OTHER_MESSAGE_ID))` | `f0c810e` | `cf37aa8f6063529adfc6c4c76dcc2b17f77752b89d41ddeffd3e9e00dc526f51` |
