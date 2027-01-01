@@ -435,6 +435,12 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     }
   }
 
+  /// The revision of a change made here to a name or picture held under `stored`.
+  private func nextProfileRev(_ stored: Int64) -> Int64? {
+    let now = clock.currentTimeMillis
+    return ProfileCodec.nextRev(stored: Revisions.held(stored, now: now), nowMs: now)
+  }
+
   public func setDisplayName(_ name: String) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as Android's `NonCancellable` does
     let outcome = try await Task { [self] () async throws -> (ok: Bool, renamed: Bool) in
@@ -443,10 +449,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         if account?.displayName.map({ KotlinText.equals($0, name) }) == true {
           return (true, false)
         }
-        guard
-          let rev = ProfileCodec.nextRev(
-            stored: account?.nameRev ?? 0, nowMs: clock.currentTimeMillis)
-        else { return (false, false) }
+        guard let rev = nextProfileRev(account?.nameRev ?? 0) else { return (false, false) }
         try await accountStore.setDisplayName(name)
         try await accountStore.setNameRev(rev)
         // A roster lets its sender rename themselves with no revision, so a stale self row would
@@ -494,7 +497,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           let party = try await partyOf(ConversationMapper.toDomainModel(entity)),
           try await weCreated(groupId),
           entity.displayName.map({ !KotlinText.equals($0, clean) }) ?? true,
-          let rev = ProfileCodec.nextRev(stored: entity.nameRev, nowMs: clock.currentTimeMillis)
+          let rev = nextProfileRev(entity.nameRev)
         else { return nil }
 
         let now = clock.currentTimeMillis
@@ -773,10 +776,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         let held = try await accountStore.avatarJpeg()
         if jpeg == nil && held == nil { return true }
         if let jpeg, jpeg == held { return true }
-        guard
-          let rev = ProfileCodec.nextRev(
-            stored: try await accountStore.get()?.avatarRev ?? 0, nowMs: clock.currentTimeMillis)
-        else { return false }
+        guard let rev = nextProfileRev(try await accountStore.get()?.avatarRev ?? 0) else {
+          return false
+        }
         try await accountStore.setAvatarJpeg(jpeg, rev: rev)
 
         let now = clock.currentTimeMillis
@@ -806,10 +808,9 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       // With no picture there is nothing to show or to hide
       guard try await accountStore.avatarJpeg() != nil else { return true }
       // The contact holds the picture under the old revision, so the change goes out under a new one
-      guard
-        let rev = ProfileCodec.nextRev(
-          stored: try await accountStore.get()?.avatarRev ?? 0, nowMs: clock.currentTimeMillis)
-      else { return false }
+      guard let rev = nextProfileRev(try await accountStore.get()?.avatarRev ?? 0) else {
+        return false
+      }
       try await accountStore.setAvatarRev(rev)
       // A blocked chat is owed it when it is unblocked
       guard !entity.blocked, let party = try await partyOf(ConversationMapper.toDomainModel(entity))
@@ -836,9 +837,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         let held = try await conversationStore.avatarJpeg(conversationId: groupId)
         if jpeg == nil && held == nil { return nil }
         if let jpeg, jpeg == held { return nil }
-        guard
-          let rev = ProfileCodec.nextRev(stored: entity.avatarRev, nowMs: clock.currentTimeMillis)
-        else { return nil }
+        guard let rev = nextProfileRev(entity.avatarRev) else { return nil }
 
         let now = clock.currentTimeMillis
         try await conversationStore.setAvatar(conversationId: groupId, jpeg: jpeg, rev: rev)

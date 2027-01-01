@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import NyxProtocol
 
 /// The sync tables (`sync_outbox`, `sync_revs`): the queue of items owed to each other device of the
 /// account, and the newest revision seen of the state that carries one.
@@ -288,10 +289,10 @@ public struct SyncStore: Sendable {
     }
   }
 
-  /// How far past this device's clock a revision may be, 366 days. A revision is its writer's
+  /// How far past this device's clock a revision may be (`Revisions`). A revision is its writer's
   /// clock, or one above the one it held, so a device with a badly set clock still syncs, and a
   /// value beyond this is no clock's.
-  public static let maxRevAhead: Int64 = 366 * 24 * 60 * 60 * 1_000
+  public static let maxRevAhead: Int64 = Revisions.maxAhead
 
   /// Stores `rev` under `key` when it is higher than what is stored, and says whether it was. One
   /// more than `maxRevAhead` past `now` is not taken, and a stored one that far is written over.

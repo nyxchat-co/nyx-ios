@@ -162,9 +162,10 @@ struct ControlOutboxProfileTests {
     #expect(try await repository.setDisplayName("New"))
     #expect(try await db.account.get()?.nameRev == Self.now + 10_001)
 
+    // One stored past the ceiling is no clock's: the next change replaces it
     try await db.account.setNameRev(Self.ceiling)
-    #expect(try await repository.setDisplayName("Newer") == false)
-    #expect(try await db.account.get()?.displayName == "New")
+    #expect(try await repository.setDisplayName("Newer"))
+    #expect(try await db.account.get()?.nameRev == Self.now)
   }
 
   @Test("a name owed to a chat that was blocked since is dropped, not sent")

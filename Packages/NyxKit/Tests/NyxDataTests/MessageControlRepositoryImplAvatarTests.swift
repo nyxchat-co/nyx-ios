@@ -71,6 +71,27 @@ struct MessageControlRepositoryImplAvatarTests {
     #expect(chat.avatarRev == 6 && !chat.hasAvatar)
   }
 
+  @Test("a revision past the ceiling applies nothing, and a stored one past it holds nothing back")
+  func revisionCeiling() async throws {
+    let ceiling = harness.wallClock.currentTimeMillis + Revisions.maxAhead
+    func picture(_ rev: Int64) async throws -> Bool {
+      try await repository.applyPeerAvatar(
+        conversationId: "c1", peerDid: Self.peer,
+        avatar: ProfileAvatar(rev: rev, jpeg: Self.jpeg))
+    }
+    #expect(try await !picture(ceiling + 1))
+    #expect(try await !repository.applyPeerName(
+      conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: ceiling + 1, value: "Bo"),
+      receivedAt: 2))
+
+    try await harness.db.conversations.setNameRev(conversationId: "c1", rev: ceiling + 2)
+    try await harness.db.conversations.setAvatar(conversationId: "c1", jpeg: nil, rev: ceiling + 2)
+    #expect(try await picture(5))
+    #expect(try await repository.applyPeerName(
+      conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: 5, value: "Bo"),
+      receivedAt: 2))
+  }
+
   @Test("a picture from someone who is no party of the chat is not applied")
   func foreignPeer() async throws {
     let applied = try await repository.applyPeerAvatar(
