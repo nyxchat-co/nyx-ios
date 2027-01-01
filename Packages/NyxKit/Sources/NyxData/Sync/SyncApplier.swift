@@ -714,6 +714,7 @@ public final class SyncApplier: SyncFramesRepository {
       // A level that is not above ours changes nothing
       try await effects.applySettings(name, level)
       if let level { try await forgetTaken(level) }
+      // A queued item with the old name would take the rename back under the rev of an answer
       if let name { try await store.renameQueuedSettings(to: name) }
     }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
