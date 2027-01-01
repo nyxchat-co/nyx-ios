@@ -1269,6 +1269,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       return await send(
         rows.filter { !held.contains($0.id ?? 0) }, from: device.linkOurDid, to: device.linkPeerDid)
     }
+    await dropPlainReports(to: device)
     // What else a link pair's mailbox owes goes behind a note to self, so the note goes first
     let note = "conv:\(Conversation.noteToSelfSyncId)"
     let behindNote: Bool =
@@ -1380,6 +1381,26 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     let rows = await reportsOfMailboxes(pending).filter { !Self.isAsked($0) }
     if !swept, !(await isLate(rows, on: our)) { return nil }
     return await dueReport(among: rows, on: our, by: authenticatedAt)
+  }
+
+  /// At Maximum a report of a DID that is no mailbox, queued below it, does not leave: the main
+  /// device would name that DID beside the chat's mailbox. It goes with its DID, so the chat can be
+  /// asked for again, which makes a mailbox. nyx-android's `droppedAsPlain`.
+  private func dropPlainReports(to device: OwnDeviceRecord) async {
+    do {
+      for row in try await store.pending(deviceId: device.id, conversationId: nil)
+      where row.kind == SyncKind.deviceKeys.rawValue {
+        let body = try JSONObject(parsing: row.body)
+        let did = body.optString("did")
+        if body.optBoolean("mailbox") { continue }
+        if await routes.isMailbox(did) { continue }
+        // The DID first: a report left by a process that ends here is dropped by the next pass
+        try await devices.forgetThisDevice(did)
+        try await forgetReports(did)
+      }
+    } catch {
+      log.warning("A key report of no mailbox was not dropped: \(errorTypeName(error))")
+    }
   }
 
   /// The reports of keys among `rows` that may be told at Maximum: those of a DID that is a

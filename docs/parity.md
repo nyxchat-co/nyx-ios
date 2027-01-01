@@ -6858,7 +6858,9 @@ report for a root that is no mailbox (`held-keys:` in `sync_revs`) and takes it 
 level is lower (`OwnDeviceLists.takeHeld`); one without the member is taken as it comes, so a DID that is no
 mailbox is filed under the root as it stands and left behind at the move. At Maximum a linked device neither
 reports nor uses again a DID that is no mailbox: an ask drops it and makes a mailbox, and a queued report of it
-does not leave and brings up no dial (`SyncOutbox.reportsOfMailboxes`).
+does not leave and brings up no dial (`SyncOutbox.reportsOfMailboxes`); the next pass at Maximum drops it with its
+DID (`SyncOutbox.dropPlainReports`, nyx-android's `droppedAsPlain`), so the chat reads as not set up and an ask
+makes a mailbox.
 
 The row of an incoming invite is each device's own, so an `accept-group` ask names it by `group`
 and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker's row as 1.0 sends

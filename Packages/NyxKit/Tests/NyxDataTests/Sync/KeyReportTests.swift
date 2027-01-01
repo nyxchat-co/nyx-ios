@@ -277,6 +277,31 @@ struct KeyReportTests {
     #expect(reports.isEmpty)
   }
 
+  @Test("a report of no mailbox still queued as the level goes up goes nowhere, and its DID goes")
+  func plainReportDroppedOnRaise() async throws {
+    try await pair()
+    routes.maximum.withLock { $0 = false }
+    let outbox = outbox()
+    // The pair has no session yet: both reports stay queued
+    wire.answer(.noSession)
+    try await keep("r1", mailbox: false, in: outbox)
+    try await keep("r2", in: outbox)
+    routes.maximum.withLock { $0 = true }
+    wire.answer(.acked)
+    wire.reset()
+
+    // The pass at connect drops it, whatever it may send itself
+    await outbox.flush()
+    #expect(try await db.deviceStore.thisDevices().map(\.deviceDid) == ["did:mb:r2"])
+    clock.advance(by: hours(200))
+    await linkUp(outbox)
+    await otherLinkUp(outbox)
+
+    #expect(!reports.joined().contains("did:peer:r1-device"))
+    #expect(reports.joined().contains("did:mb:r2"))
+    #expect(try await store.pending(deviceId: "d1", conversationId: nil).isEmpty)
+  }
+
   @Test(
     "at Maximum what a move queued leaves on a link-up of the sweep, or days late, and on no other",
     arguments: [false, true])
