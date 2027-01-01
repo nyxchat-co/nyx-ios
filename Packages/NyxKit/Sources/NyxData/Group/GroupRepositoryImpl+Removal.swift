@@ -462,25 +462,29 @@ extension GroupRepositoryImpl {
   }
 
   /// Queues every removal we made in `groupId` for `newMemberDids`, members a roster just added,
-  /// when `ourRow` says we created the group. Runs inside `applyMemberRoster`'s transaction; the
-  /// caller holds `rosterLock`.
+  /// when `ourRow` says we are the group's admin. In a group that was handed to us only those who
+  /// have said that they know us as its admin get them (`GroupMemberStore.takeOurRemovals`); the
+  /// others do once they say so. Runs inside `applyMemberRoster`'s transaction; the caller holds
+  /// `rosterLock`.
   ///
   /// A removal goes to the members current when it was made. A member who joined through somebody
   /// else afterwards got that member's roster, which still lists whoever its sender has not seen
-  /// removed yet, and nobody else would ever tell them. Every tombstone with reason `REMOVED` in a
-  /// group we created is a removal of ours: a removal is taken only from the creator, and never
-  /// from one of our own DIDs.
+  /// removed yet, and nobody else would ever tell them. A tombstone with reason `REMOVED` is the
+  /// removal of an admin, ours or one before us, since a removal is taken only from the admin.
   ///
   /// - Returns: how many rows were queued.
   func queueOurRemovalsFor(
     groupId: String, ourRow: GroupMemberRecord, newMemberDids: [String], queuedAt: Int64
   ) async throws -> Int {
     if newMemberDids.isEmpty || !Self.isCreator(ourRow) { return 0 }
+    let taking = try await groupMemberStore.takeOurRemovals(
+      groupId: groupId, ourGroupDid: ourRow.groupDid, dids: newMemberDids)
+    if taking.isEmpty { return 0 }
     let removedDids = try await groupMemberStore.getRemovedMemberDids(groupId: groupId)
     if removedDids.isEmpty { return 0 }
 
     let rows = removedDids.flatMap { removedDid in
-      newMemberDids.map { recipientDid in
+      taking.map { recipientDid in
         GroupRemoveOutboxRecord(
           groupId: groupId, removedDid: removedDid, recipientDid: recipientDid,
           ourGroupDid: ourRow.groupDid, queuedAt: queuedAt)
@@ -488,7 +492,7 @@ extension GroupRepositoryImpl {
     }
     try await groupRemoveOutboxStore.enqueue(rows)
     log.info(
-      "Queued \(removedDids.count) earlier removal(s) for \(newMemberDids.count) member(s) a "
+      "Queued \(removedDids.count) earlier removal(s) for \(taking.count) member(s) a "
         + "roster added")
     return rows.count
   }

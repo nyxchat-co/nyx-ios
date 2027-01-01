@@ -273,6 +273,76 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
+  /// Whether our row of the group DID `ourDid` records `did` as the group's admin.
+  public func recordsAsAdmin(ourDid: String, did: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(SELECT 1 FROM group_members WHERE group_did = :ourDid AND is_self = 1 AND \
+          admin_did = :did)
+          """,
+        arguments: ["ourDid": ourDid, "did": did]) ?? false
+    }
+  }
+
+  /// Records on the row of the current member `did` that they know us as the admin of the group we
+  /// speak in as `ourDid`: they run a build that can take it over. Nothing is written where we are
+  /// not the admin, or where the row says so already.
+  ///
+  /// - Returns: The number of rows marked.
+  public func markKnowsUsAdmin(ourDid: String, did: String) async throws -> Int {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          UPDATE group_members SET admin_did = :ourDid WHERE group_did = :did AND is_self = 0 AND \
+          left_at IS NULL AND admin_did IS NOT :ourDid AND group_id = (SELECT group_id FROM \
+          group_members WHERE group_did = :ourDid AND is_self = 1 AND admin_did = group_did)
+          """,
+        arguments: ["ourDid": ourDid, "did": did])
+      return db.changesCount
+    }
+  }
+
+  /// Whether `member` of `groupId` can take the group over from us, who speak in it as
+  /// `ourGroupDid`: a current member whose row names us, or a DID of ours before this one.
+  public func canTakeOver(
+    groupId: String, ourGroupDid: String, member: GroupMemberRecord
+  ) async throws -> Bool {
+    guard !member.isSelf, member.leftAt == nil, let named = member.adminDid else { return false }
+    let current = try await currentDidOf(groupId: groupId, did: named)
+    return current.utf8.elementsEqual(ourGroupDid.utf8)
+  }
+
+  /// Whether `groupId` was handed to us, who speak in it as `ourGroupDid`: we are its admin and
+  /// did not create it. Only a creator's own row names nobody who added them; what another member's
+  /// leave says does not come into it.
+  public func wasHandedTo(groupId: String, ourGroupDid: String) async throws -> Bool {
+    guard let us = try await getSelfMember(groupId: groupId), let admin = us.adminDid else {
+      return false
+    }
+    return admin.utf8.elementsEqual(ourGroupDid.utf8) && us.addedByDid != nil
+  }
+
+  /// Those of `dids` who are sent a removal of ours again, as the admin of `groupId`: everybody
+  /// while we are the one who created it. Once it was handed to us, only those who have said that
+  /// they know us as its admin: an app that takes no handover drops such a frame and shows its
+  /// owner an empty message, and nothing here is the person's own act.
+  public func takeOurRemovals(
+    groupId: String, ourGroupDid: String, dids: [String]
+  ) async throws -> [String] {
+    guard try await wasHandedTo(groupId: groupId, ourGroupDid: ourGroupDid) else { return dids }
+    var taking: [String] = []
+    for did in dids {
+      if let member = try await getMember(groupId: groupId, groupDid: did),
+        try await canTakeOver(groupId: groupId, ourGroupDid: ourGroupDid, member: member)
+      {
+        taking.append(did)
+      }
+    }
+    return taking
+  }
+
   /// Records on the tombstone of a member who left who they named as the next admin; the first name
   /// stays. Only a leaver's own leave names anybody, and whether it counts is decided from our own
   /// row.

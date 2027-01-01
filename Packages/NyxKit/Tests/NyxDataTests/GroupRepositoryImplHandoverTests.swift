@@ -38,6 +38,10 @@ struct GroupRepositoryImplHandoverTests {
     harness = try GroupHarness()
   }
 
+  private init(harness: GroupHarness) {
+    self.harness = harness
+  }
+
   @Test(
     "hands the group to the member the admin's leave names, starts the name and picture again and says so"
   )
@@ -230,6 +234,31 @@ struct GroupRepositoryImplHandoverTests {
     #expect(try await kept().map(\.senderDid) == [dave])
     try await leave(bob, names: carol)
     #expect(try await row(dave)?.leftAt == nil)
+  }
+
+  @Test("sends earlier removals to a member a roster adds only while nobody handed us the group")
+  func sendsEarlierRemovalsOnlyAsCreator() async throws {
+    let cases: [(creator: Bool, owed: [String])] = [(true, [mallory]), (false, [])]
+    for (creator, owed) in cases {
+      let harness = try GroupHarness()
+      // Nothing goes out, so the queue shows what is owed
+      harness.webSocket.connected = false
+      let suite = GroupRepositoryImplHandoverTests(harness: harness)
+      try await suite.givenGroup(admin: creator ? us : bob, addedBy: creator ? nil : bob)
+      try await harness.members.markLeft(
+        groupId: groupID, groupDid: dave, leftAt: 3_000, reason: "REMOVED")
+      // A leave that names us hands a creator nothing
+      try await suite.leave(bob, names: us)
+
+      var body = JSONObject()
+      body.put("group_id", groupID)
+      body.put(
+        "members",
+        rosterMembers([("Alice", us), ("Caty", carol), ("Mal", mallory)], admin: us))
+      try await suite.receive(.groupMembers, from: carol, body: body)
+
+      #expect(try await harness.removeOutbox.getAllQueued().map(\.recipientDid) == owed)
+    }
   }
 
   // MARK: - Helpers

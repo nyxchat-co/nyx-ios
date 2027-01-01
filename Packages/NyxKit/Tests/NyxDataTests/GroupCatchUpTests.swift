@@ -46,12 +46,13 @@ struct GroupCatchUpTests {
 
   private func member(
     _ did: String, addedAt: Int64 = longAgo, leftAt: Int64? = nil, reason: String? = nil,
-    creator: String? = nil
+    creator: String? = nil, addedBy: String? = nil
   ) async throws {
     _ = try await storage.groupMembers.insertMember(
       GroupMemberRecord(
         groupId: Self.group, groupDid: did, displayName: "Name", isSelf: did == Self.ours,
-        addedAt: addedAt, leftAt: leftAt, leftReason: reason, adminDid: creator))
+        addedAt: addedAt, leftAt: leftAt, leftReason: reason, addedByDid: addedBy,
+        adminDid: creator))
   }
 
   /// A group in which, while `back` was away, one member joined, one was removed and one left.
@@ -72,6 +73,22 @@ struct GroupCatchUpTests {
 
   private func rosters() async throws -> [String] {
     try await rosterOutbox.getAllQueued().map(\.recipientDid)
+  }
+
+  @Test(
+    "in a group handed to us, a member who is back is sent removals only once it has said it knows us"
+  )
+  func handedGroupTellsRemovalsToWhoKnowsUs() async throws {
+    try await member(Self.ours, creator: Self.ours, addedBy: Self.joined)
+    try await member(Self.back)
+    try await member(Self.removed, leftAt: Self.now - 28 * Self.day, reason: "REMOVED")
+
+    try await heard(catchUp())
+    #expect(try await removeOutbox.getAllQueued().isEmpty)
+
+    _ = try await storage.groupMembers.markKnowsUsAdmin(ourDid: Self.ours, did: Self.back)
+    try await heard(catchUp())
+    #expect(try await removeOutbox.getAllQueued().map(\.removedDid) == [Self.removed])
   }
 
   @Test("the creator owes a member who is back the roster and what it missed, soon")

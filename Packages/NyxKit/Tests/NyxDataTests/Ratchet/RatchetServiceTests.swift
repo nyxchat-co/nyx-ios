@@ -702,6 +702,25 @@ struct RatchetServiceTests {
     #expect(bob.directory.returns == [Self.now + 28 * day, Self.now + 60 * day])
   }
 
+  @Test(
+    "a frame that names us as the group's admin is told to the directory before its sender's return is handled"
+  )
+  func adminMarkComesBeforeTheReturn() async throws {
+    let (alice, bob) = try await started()
+    _ = try await bob.receive(try await alice.seal("m-1", to: bob), from: alice)
+    #expect(bob.directory.told.isEmpty)
+
+    clock.advance(by: .seconds(32 * 24 * 60 * 60))
+    let marked = try await alice.service.encrypt(
+      ourDid: alice.did, peerDid: bob.did,
+      plaintext: RatchetWire.innerBytes(
+        id: "m-2", type: RatchetPeer.chatType, body: "{}",
+        createdTime: clock.currentTimeMillis, adm: true))
+    _ = try await bob.receive(marked, from: alice)
+
+    #expect(bob.directory.told == ["adm \(bob.did) \(alice.did)", "back"])
+  }
+
   /// An `init` of `reason` from a peer whose keys are new, that names `have_until` as a restore does.
   private func newKeyInit(
     reason: InitReason, from alice: RatchetPeer, to bob: RatchetPeer
