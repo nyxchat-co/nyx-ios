@@ -438,6 +438,10 @@ public protocol MediatorAdvertising: Sendable {
   /// Advertises `did` after a change, in the background, and returns at once
   /// (`MediatorAuthAdvertiser.advertiseLater(_:)`).
   func advertiseLater(_ did: String)
+
+  /// `advertiseLater(_:)` for many DIDs, one after another
+  /// (`MediatorAuthAdvertiser.advertiseLater(inTurn:)`).
+  func advertiseLater(inTurn dids: [String])
 }
 
 extension MediatorAdvertising {

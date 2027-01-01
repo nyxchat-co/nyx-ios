@@ -18,6 +18,9 @@ final class FakeMediator: MediatorFramePacking, MediatorConnectionWriter {
 
   private let correlator: ControlCorrelator
   private let frames = OSAllocatedUnfairLock(initialState: [JSONObject]())
+  /// The answers kept back, oldest first, or nil while every frame is answered as it is written.
+  private let unanswered = OSAllocatedUnfairLock<[(connectionID: Int, id: String)]?>(
+    initialState: nil)
 
   init(correlator: ControlCorrelator) {
     self.correlator = correlator
@@ -25,6 +28,19 @@ final class FakeMediator: MediatorFramePacking, MediatorConnectionWriter {
 
   /// Every control plaintext handed to Navia, in order.
   var plaintexts: [JSONObject] { frames.withLock { $0 } }
+
+  /// Keeps back the answer to every frame written from now on, until `answerNext()`.
+  func holdAnswers() {
+    unanswered.withLock { $0 = [] }
+  }
+
+  /// ACKs the oldest frame whose answer is kept back.
+  func answerNext() {
+    let next = unanswered.withLock { held in
+      held?.isEmpty == false ? held?.removeFirst() : nil
+    }
+    if let next { correlator.onAck(connectionID: next.connectionID, ids: [next.id]) }
+  }
 
   func packDirect(_ plaintext: String, from: String, to: String, openNavia: Bool) async throws
     -> MediatorPack
@@ -37,7 +53,11 @@ final class FakeMediator: MediatorFramePacking, MediatorConnectionWriter {
   func sendOnConnection(_ connectionID: Int, frame: String) async throws -> Bool {
     if frame.hasPrefix(Self.packed) {
       let id = String(frame.dropFirst(Self.packed.count))
-      correlator.onAck(connectionID: connectionID, ids: [id])
+      let held = unanswered.withLock { held in
+        held?.append((connectionID, id))
+        return held != nil
+      }
+      if !held { correlator.onAck(connectionID: connectionID, ids: [id]) }
     }
     return true
   }
@@ -134,6 +154,10 @@ final class FakeMediatorAdvertising: MediatorAdvertising {
   func advertiseLater(_ did: String) {
     state.withLock { $0.later.append(did) }
     laterHook.withLock { $0 }?(did)
+  }
+
+  func advertiseLater(inTurn dids: [String]) {
+    state.withLock { $0.later.append(contentsOf: dids) }
   }
 
   private let laterHook = OSAllocatedUnfairLock<(@Sendable (String) -> Void)?>(initialState: nil)
