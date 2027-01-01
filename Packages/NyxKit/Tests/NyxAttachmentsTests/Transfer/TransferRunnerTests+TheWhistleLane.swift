@@ -156,6 +156,33 @@ extension TransferRunnerTests {
     #expect(dispatch.dispatched == ["mail-message"])
   }
 
+  @Test("should not send what the preparing pass took back after the send pass read it")
+  func staleReadOfAnItemTakenBack() async throws {
+    // Given - the items of a message as a pass that only sends read them, all uploaded by the account
+    try await db.conversations.insertConversation(testConversation("mail-1"))
+    try await db.messages.insertMessage(testMessage("mail-message", conversationId: "mail-1"))
+    try await db.linkOnMailbox("mail-1")
+    try await db.attachments.insertAttachments([
+      testItem(
+        "mail-item", "mail-message", .uploaded, size: sealed.size, paddedSize: sealed.paddedSize,
+        localFile: "mail-item.nyxb", blobId: "account-blob", blobKey: sealed.key,
+        digest: sealed.digest, uploadedAt: 1, conversationId: "mail-1")
+    ])
+    let read = try await store.items("mail-message")
+
+    // When - the preparing pass takes the item back before that pass works on what it read
+    #expect(try await store.encryptAccountBlobsAgain("mail-message"))
+    let outcome = try await runner(lane: .whistle).message(
+      "mail-message", read, [.upload], { _ in }, TransferRunner.Run(token: 0, conversationId: nil))
+
+    // Then - it waits for the preparation
+    guard case .preparationPending = outcome else {
+      Issue.record("Expected the message to wait for its preparation")
+      return
+    }
+    #expect(dispatch.dispatched.isEmpty)
+  }
+
   @Test("should pass over a whistle message whose link is down and go on with another account's")
   func whistlePassesOverDownLink() async throws {
     // Given - the older message's account has no link up, the newer one's has

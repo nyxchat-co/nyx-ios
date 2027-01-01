@@ -45,7 +45,7 @@ struct WhistleTransfersLinksTests {
       authentications: { links.authentications() }, isUp: { links.isUp($0) },
       awaitUp: { await links.awaitUp($0, timeout: WhistleTransfers.linkWait) },
       awaitUpInTurn: { await links.awaitUpForTurn($0, timeout: WhistleTransfers.linkWait) },
-      giveUp: { links.giveUp($0) },
+      giveUp: { links.giveUp($0) }, writesNothing: { _ in false },
       thread: { conversationId in
         Self.dids[conversationId].map {
           WhistleThread(whistleDid: $0, organisation: "did:org", isOpen: true, isMailbox: true)

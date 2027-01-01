@@ -161,7 +161,9 @@ extension AppContainer {
         awaitUpInTurn: { [links = accountLinks] did in
           await links.awaitUpForTurn(did, timeout: WhistleTransfers.linkWait)
         },
-        giveUp: { [links = accountLinks] in links.giveUp($0) }, threads: whistleThreads,
+        giveUp: { [links = accountLinks] in links.giveUp($0) },
+        writesNothing: { [unowned self] in await session().firstWriteWait.holds($0) },
+        threads: whistleThreads,
         maximum: { [anonymity = maximumAnonymity] in anonymity.isOn },
         mainSending: { [unowned self] in await transferRunner.hasUnsent() },
         turns: whistleTurns, tor: torController)

@@ -354,8 +354,7 @@ private func makeController(
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
   isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
-  answers: AsyncStream<CallRelayResult>? = nil, signaling: (any CallSignaling)? = nil,
-  ownDid: @escaping @Sendable (String) async -> String? = { $0 }
+  answers: AsyncStream<CallRelayResult>? = nil, signaling: (any CallSignaling)? = nil
 ) -> CallController {
   CallController(
     signaling: signaling
@@ -366,7 +365,6 @@ private func makeController(
     store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
     environment: FakeEnvironment(recorder: recorder, takesPin: takesPin),
     clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
-    ownDid: ownDid,
     isAppActive: { await foreground?.active ?? false },
     answerNeedsApp: { answerNeedsApp },
     isMailbox: { mailboxes.contains($0) },
@@ -377,8 +375,12 @@ private func makeController(
 /// This device's own DID in the chat of `peer`, on a linked device.
 private let ownDevice = "did:peer:2.device"
 
+/// `peer` as a linked device resolves it: our root, and the DID it speaks as.
+private let linkedPeer = CallPeer(
+  conversationID: peer.conversationID, ourDid: peer.ourDid, peerDid: peer.peerDid,
+  displayName: peer.displayName, deviceDid: ownDevice)
+
 private struct LinkedDevices: CallDevices {
-  func ourDid(_ root: String) async -> String? { ownDevice }
   func peerDids(_ root: String) async -> [String] { [root] }
 }
 
@@ -1427,51 +1429,6 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await !recorder.grantsAsked.isEmpty })
   }
 
-  @Test(
-    "a linked device answers the call of a chat on its own mailbox: warned first, and everything goes from its own DID on that link"
-  )
-  func linkedDeviceAnswersOnItsMailbox() async {
-    let recorder = Recorder()
-    let holds = LinkHolds()
-    let mailbox = MailboxWire()
-    let main = FakeConnectionWriter()
-    // The chat's peer carries our root, as the store gives it on every device
-    let controller = makeController(
-      recorder, foreground: Foreground(true), mailboxes: [ownDevice], holds: holds,
-      signaling: linkedSignaling(mailbox: mailbox, main: main), ownDid: { _ in ownDevice })
-    await controller.handle(.sessionUsable(true))
-    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
-    #expect(await controller.needsMailboxWarning(controller.state.callID))
-
-    await controller.handle(.accept(media: [.audio]))
-    #expect(mailbox.types.isEmpty)
-    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
-    await controller.handle(.accept(media: [.audio]))
-    #expect(
-      await eventually {
-        mailbox.types == [CallRelay.typeIceServersRequest, CallRelay.typeRelay]
-      })
-    await controller.handle(.hangUp)
-
-    #expect(await eventually { mailbox.types.contains(CallRelay.typeIceServersRelease) })
-    #expect(await eventually { mailbox.types.filter { $0 == CallRelay.typeRelay }.count == 2 })
-    #expect(mailbox.dids == [ownDevice])
-    #expect(main.writes.isEmpty)
-    #expect(await eventually { holds.all == ["hold:\(ownDevice)", "release:\(ownDevice)"] })
-  }
-
-  @Test("with our own DID unread a call is warned of and holds no link")
-  func unreadDidWarns() async {
-    let recorder = Recorder()
-    let holds = LinkHolds()
-    let controller = makeController(recorder, holds: holds, ownDid: { _ in nil })
-    await controller.handle(.sessionUsable(true))
-    await controller.handle(.offerReceived(peer: peer, signal: ringingOffer, ageMs: 100))
-
-    #expect(await controller.needsMailboxWarning(controller.state.callID))
-    #expect(holds.all.isEmpty)
-  }
-
   @Test("the release of a call goes on the DID the call asked on, not on a later offer's")
   func releaseKeepsItsOwnDid() async {
     let recorder = Recorder()
@@ -1494,6 +1451,38 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await eventually { await !recorder.releasedFrom.isEmpty })
     #expect(await recorder.releasedFrom.allSatisfy { $0 == peer.ourDid })
+  }
+
+  @Test(
+    "a linked device answers the call of a chat on its own mailbox: warned first, and everything goes from its own DID on that link"
+  )
+  func linkedDeviceAnswersOnItsMailbox() async {
+    let recorder = Recorder()
+    let holds = LinkHolds()
+    let mailbox = MailboxWire()
+    let main = FakeConnectionWriter()
+    let controller = makeController(
+      recorder, foreground: Foreground(true), mailboxes: [ownDevice], holds: holds,
+      signaling: linkedSignaling(mailbox: mailbox, main: main))
+    await controller.handle(.sessionUsable(true))
+    await controller.handle(.offerReceived(peer: linkedPeer, signal: ringingOffer, ageMs: 100))
+    #expect(await controller.needsMailboxWarning(controller.state.callID))
+
+    await controller.handle(.accept(media: [.audio]))
+    #expect(mailbox.types.isEmpty)
+    await controller.confirmMailboxWarning(callID: ringingOffer.callId)
+    await controller.handle(.accept(media: [.audio]))
+    #expect(
+      await eventually {
+        mailbox.types == [CallRelay.typeIceServersRequest, CallRelay.typeRelay]
+      })
+    await controller.handle(.hangUp)
+
+    #expect(await eventually { mailbox.types.contains(CallRelay.typeIceServersRelease) })
+    #expect(await eventually { mailbox.types.filter { $0 == CallRelay.typeRelay }.count == 2 })
+    #expect(mailbox.dids == [ownDevice])
+    #expect(main.writes.isEmpty)
+    #expect(await eventually { holds.all == ["hold:\(ownDevice)", "release:\(ownDevice)"] })
   }
 
   @Test("a system answer of a mailbox call is held: no TURN, no answer, a notice on a locked phone")

@@ -25,9 +25,9 @@ public actor CallController {
   private let answerNeedsApp: @Sendable () -> Bool
   /// Holds (true) or releases (false) the link of a mailbox DID for the life of a call on it.
   private let holdLink: @Sendable (_ mailboxDid: String, _ held: Bool) async -> Void
-  /// The mailboxes whose links calls hold, each under our DID in its chat: the running call's and
-  /// the waiting ring's, and a finished call's until its `end` and TURN release have gone out.
-  private var heldLinks: [String: String] = [:]
+  /// The mailbox DIDs whose links calls hold: the running call's and the waiting ring's, and a
+  /// finished call's until its `end` and TURN release have gone out.
+  private var heldLinkDids: Set<String> = []
   private let log = NyxLog(.app)
 
   private var engine: (any CallMediaEngine)?
@@ -62,17 +62,13 @@ public actor CallController {
   /// The DID of ours each TURN username was granted on, so a release goes on the socket of the
   /// call that asked, whatever call runs now.
   private var grantOwner: [String: String] = [:]
-  /// The DID of ours that the calls of a chat with our DID `root` go from: `root` on the main
-  /// device, this device's own DID under it on a linked one. Nil when it cannot be read.
-  private let ownDid: @Sendable (String) async -> String?
   /// Whether a DID of ours is a mailbox, whose calls show the person's IP address
   /// to the call server.
   private let isMailboxLookup: @Sendable (String) async throws -> Bool
-  /// Whether the calls of the chat of `root` go from a mailbox. One that cannot be told counts as a
-  /// mailbox: the person is warned, and nothing is requested before they accept.
-  private func isMailbox(_ root: String) async -> Bool {
-    guard let did = await ownDid(root) else { return true }
-    return (try? await isMailboxLookup(did)) ?? true
+  /// Whether `did` is a mailbox. A registry that cannot tell counts as a mailbox: the person is
+  /// warned, and nothing is requested before they accept.
+  private func isMailbox(_ did: String) async -> Bool {
+    (try? await isMailboxLookup(did)) ?? true
   }
 
   /// Whether the app is locked at this moment; a park is no lock.
@@ -137,7 +133,6 @@ public actor CallController {
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
     store: any CallStore, environment: any CallEnvironment, clock: any CallClock,
-    ownDid: @escaping @Sendable (String) async -> String?,
     isAppActive: @escaping @Sendable () async -> Bool = { false },
     answerNeedsApp: @escaping @Sendable () -> Bool = { false }, seen: [String: Bool] = [:],
     isMailbox: @escaping @Sendable (String) async throws -> Bool = { _ in false },
@@ -145,7 +140,6 @@ public actor CallController {
     leavesTor: @escaping @Sendable () async -> Bool = { false },
     isLocked: @escaping @Sendable () -> Bool
   ) {
-    self.ownDid = ownDid
     isMailboxLookup = isMailbox
     self.leavesTor = leavesTor
     self.isLocked = isLocked
@@ -459,8 +453,8 @@ public actor CallController {
     guard let waiting = state.waiting, waiting.callID == callID, let on = state.callID,
       consents.contains(on), let peer = state.peer
     else { return false }
-    guard await !isMailbox(peer.ourDid) else { return false }
-    return await !isMailbox(waiting.peer.ourDid)
+    guard await !isMailbox(peer.wireDid) else { return false }
+    return await !isMailbox(waiting.peer.wireDid)
   }
 
   /// Whether the call `callID`, running or waiting, shows the IP address and the person has still
@@ -472,7 +466,7 @@ public actor CallController {
     let peer =
       callID == state.callID
       ? state.peer : state.waiting?.callID == callID ? state.waiting?.peer : nil
-    guard let peer, await needsWarning(peer.ourDid), !isAccepted(callID) else { return false }
+    guard let peer, await needsWarning(peer.wireDid), !isAccepted(callID) else { return false }
     return await !coveredByCallOn(callID)
   }
 
@@ -484,7 +478,7 @@ public actor CallController {
     let callID: String?
     switch event {
     case .start(let started, _):
-      guard await needsWarning(started.ourDid) else { return true }
+      guard await needsWarning(started.wireDid) else { return true }
       return warned
     case .accept, .answerTapped:
       // A call that is over is answered by nothing, so nothing of it is held
@@ -496,7 +490,7 @@ public actor CallController {
       callID = waiting
     default: return true
     }
-    guard let peer, await needsWarning(peer.ourDid) else { return true }
+    guard let peer, await needsWarning(peer.wireDid) else { return true }
     guard let callID, isAccepted(callID) else {
       if case .endAndAnswerWaiting(let waiting) = event, await coveredByCallOn(waiting) {
         return true
@@ -597,7 +591,7 @@ public actor CallController {
       ringWarning = .none
     }
     if let peer = machine.state.peer {
-      activeDid = peer.ourDid
+      activeDid = peer.wireDid
     }
     // Whatever ended the call, a timer included, takes the person's consent with it
     if machine.state.phase == .ended || isReplaced {
@@ -662,22 +656,20 @@ public actor CallController {
     Diag.event(.callSetup, (.outcome, outcome), (.ice, 0))
   }
 
-  /// Our DIDs in the chats of the running call, of the waiting ring and of a ring turned down while
-  /// it could still be answered: the links those calls need.
-  private var wantedLinkRoots: Set<String> {
+  /// The mailbox DIDs of the running call, of the waiting ring and of a ring turned down while it
+  /// could still be answered: the links they need.
+  private var wantedLinkDids: Set<String> {
     let state = machine.state
-    let live = state.isNonTerminal ? [state.peer?.ourDid, state.waiting?.peer.ourDid] : []
+    let live = state.isNonTerminal ? [state.peer?.wireDid, state.waiting?.peer.wireDid] : []
     return Set(live.compactMap { $0 }).union(machine.keptOfferDids)
   }
 
-  /// A call on a mailbox, running or waiting, holds that mailbox's link while it is not over.
+  /// A call on a mailbox DID, running or waiting, holds that mailbox's link while it is not over.
   /// Only a registry that says so holds a link: a lookup that fails holds nothing.
   private func holdMailboxLinks() async {
-    for root in wantedLinkRoots where heldLinks[root] == nil {
-      guard let did = await ownDid(root), (try? await isMailboxLookup(did)) == true else {
-        continue
-      }
-      heldLinks[root] = did
+    for did in wantedLinkDids.subtracting(heldLinkDids) {
+      guard (try? await isMailboxLookup(did)) == true else { continue }
+      heldLinkDids.insert(did)
       await holdLink(did, true)
     }
   }
@@ -685,11 +677,10 @@ public actor CallController {
   /// Gives back the links no call needs once their `end`, TURN release and log write are out.
   private func releaseMailboxLinks() {
     guard inFlight == 0 else { return }
-    let wanted = wantedLinkRoots
-    let done = heldLinks.filter { !wanted.contains($0.key) }
+    let done = heldLinkDids.subtracting(wantedLinkDids)
     guard !done.isEmpty else { return }
-    for root in done.keys { heldLinks[root] = nil }
-    Task { [holdLink] in for did in done.values { await holdLink(did, false) } }
+    heldLinkDids.subtract(done)
+    Task { [holdLink] in for did in done { await holdLink(did, false) } }
   }
 
   private func publish() {
@@ -1007,7 +998,7 @@ public actor CallController {
   private func run(_ effect: CallEffect) {
     switch effect {
     case .requestIceServers(let token):
-      let ourDid = machine.state.peer?.ourDid ?? activeDid
+      let ourDid = machine.state.peer?.wireDid ?? activeDid
       let callID = machine.state.callID
       grantRequest = Task {
         if await self.holdGrantForWarning(token: token, ourDid: ourDid, callID: callID) { return }

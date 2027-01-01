@@ -93,9 +93,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
 
   private func relayToDevices(_ signal: CallSignal, peer: CallPeer) async -> CallRelayResult {
     guard let devices else { return await relayOne(signal, to: peer) }
-    guard let ours = await devices.ourDid(peer.ourDid) else {
-      return .failed(.unavailable, mayBeQueued: false)
-    }
+    let ours = peer.wireDid
     let fallback = await devices.peerDids(peer.peerDid)
     if signal.kind == .offer { routes.setOutgoing(signal.callId, devices: fallback) }
     let targets = routes.targets(signal.callId, fallback: fallback)
@@ -153,7 +151,8 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// `end {elsewhere}` to the devices of the peer that did not take the call: they stop ringing
   /// and log no missed call.
   private func tellElsewhere(_ callId: String, devices others: [String], peer: CallPeer) async {
-    guard !others.isEmpty, let devices, let ours = await devices.ourDid(peer.ourDid) else { return }
+    guard !others.isEmpty, devices != nil else { return }
+    let ours = peer.wireDid
     let end = CallSignal(callId: callId, seq: Self.elsewhereSeq, payload: .end(.elsewhere))
     _ = await relay(end, ours: ours, targets: others, peer: peer)
   }
@@ -333,17 +332,12 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   }
 
   public func requestIceServers(from ourDid: String?) async -> CallGrantResult {
-    var from = ourDid
-    if let ourDid, let devices {
-      guard let own = await devices.ourDid(ourDid) else { return .refused(.unavailable) }
-      from = own
-    }
     let id = newID()
     let result: ControlResult
     do {
       result = try await send(
         CallRelay.typeIceServersRequest, requires: [.iceServers], members: JSONObject(), id: id,
-        from: from)
+        from: ourDid)
     } catch {
       return .refused(.unavailable)
     }
@@ -363,15 +357,10 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   }
 
   public func release(usernames: [String], from ourDid: String?) async {
-    var from = ourDid
-    if let ourDid, let devices {
-      guard let own = await devices.ourDid(ourDid) else { return }
-      from = own
-    }
     for username in usernames {
       _ = try? await send(
         CallRelay.typeIceServersRelease, requires: [.iceServers],
-        members: CallRelay.releaseMembers(username: username), id: nil, from: from)
+        members: CallRelay.releaseMembers(username: username), id: nil, from: ourDid)
     }
   }
 

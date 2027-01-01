@@ -292,6 +292,8 @@ public final class ItemDownloader: Sendable {
           held = HeldGrant(grant, issuedAt: clock())
           state.withLock { $0.heldGrants[key] = held }
         case .failed(let failure):
+          // A grant that was never asked for does not count against the item's
+          if case .notSent = failure { returnToBudget(key) }
           return try await refused(current, failure)
         }
       }
@@ -524,6 +526,13 @@ public final class ItemDownloader: Sendable {
       let taken = count < Self.grantBudget
       state.grantsAsked[key] = taken ? count + 1 : count
       return taken
+    }
+  }
+
+  /// Gives back the grant `takeFromBudget(_:)` counted.
+  private func returnToBudget(_ key: CodeUnitKey) {
+    state.withLock { state in
+      state.grantsAsked[key] = state.grantsAsked[key].map { $0 - 1 }
     }
   }
 

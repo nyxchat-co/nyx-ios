@@ -176,7 +176,7 @@ public struct CallMachine: Sendable {
 
   /// Our DIDs of the offers kept from rings that are over, whose links stay up as long as a ring
   /// that nobody picks up would have held them.
-  public var keptOfferDids: Set<String> { Set(filedOffers.map(\.peer.ourDid)) }
+  public var keptOfferDids: Set<String> { Set(filedOffers.map(\.peer.wireDid)) }
 
   /// Applies `event` at the monotonic time `now` and returns what to do about it, in order.
   public mutating func handle(_ event: CallEvent, now: Int64) -> [CallEffect] {

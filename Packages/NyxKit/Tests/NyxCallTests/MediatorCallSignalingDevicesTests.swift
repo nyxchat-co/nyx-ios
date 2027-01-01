@@ -32,10 +32,8 @@ private final class RelayLog: WhistleControl {
 }
 
 private struct FixedDevices: CallDevices {
-  let ours: String?
   let peers: [String]
 
-  func ourDid(_ root: String) async -> String? { ours }
   func peerDids(_ root: String) async -> [String] { peers }
 }
 
@@ -52,11 +50,10 @@ struct MediatorCallSignalingDevicesTests {
   private let packer = FakeFramePacker()
 
   private let peer = CallPeer(
-    conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana")
+    conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana",
+    deviceDid: Self.us)
 
-  private func signaling(
-    ours: String? = Self.us, held: String? = nil
-  ) -> MediatorCallSignaling {
+  private func signaling() -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     correlator.onAuthenticated(
       connectionID: 1,
@@ -70,9 +67,9 @@ struct MediatorCallSignalingDevicesTests {
     packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
-      firstWriteHeld: { $0 == held },
+      firstWriteHeld: { _ in false },
       isMailbox: { _ in true }, mailboxControl: log,
-      devices: FixedDevices(ours: ours, peers: [Self.root, Self.phone, Self.laptop]))
+      devices: FixedDevices(peers: [Self.root, Self.phone, Self.laptop]))
   }
 
   private static func signal(_ payload: CallSignal.Payload, seq: Int64 = 1) -> CallSignal {
@@ -187,29 +184,5 @@ struct MediatorCallSignalingDevicesTests {
     #expect(log.nexts == [Self.laptop])
     #expect(log.wakes == [nil])
     #expect(!stray)
-  }
-
-  @Test("TURN is asked for and given back from this device's own DID, not from our root")
-  func turnGoesFromOurDevice() async {
-    let signaling = signaling()
-
-    _ = await signaling.requestIceServers(from: peer.ourDid)
-    await signaling.release(usernames: ["u"], from: peer.ourDid)
-
-    #expect(log.relays.map(\.did) == [Self.us, Self.us])
-  }
-
-  @Test("nothing of a call is sent with our own DID unread, or while its mailbox is held")
-  func nothingSent() async {
-    for signaling in [signaling(ours: nil), signaling(held: Self.us)] {
-      let relayed = await signaling.relay(Self.offer, to: peer)
-      let grant = await signaling.requestIceServers(from: peer.ourDid)
-      await signaling.release(usernames: ["u"], from: peer.ourDid)
-
-      #expect(relayed != .acked)
-      if case .granted = grant { Issue.record("TURN granted") }
-    }
-
-    #expect(log.relays.isEmpty)
   }
 }

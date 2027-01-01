@@ -963,7 +963,7 @@ public final class SessionContainer: Sendable {
     single {
       MailboxRepositoryImpl(
         store: mailboxStore, conversationStore: conversationStore,
-        groupMemberStore: groupMemberStore,
+        groupMemberStore: groupMemberStore, devices: deviceDirectory,
         messages: { [unowned self] in messageRepository })
     }
   }

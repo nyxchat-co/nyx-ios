@@ -23,6 +23,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   private let controller: CallController
   private let signaling: MediatorCallSignaling
   private let store: @Sendable () -> GRDBCallStore
+  private let devices: SessionCallDevices
   private let torForAll: @Sendable () -> AsyncStream<Bool>
   private let isMailbox: @Sendable (String) async -> Bool
   private let pinMailbox: @Sendable (_ conversationID: String, _ open: Bool) async -> Void
@@ -32,7 +33,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
 
   init(
     controller: CallController, signaling: MediatorCallSignaling,
-    store: @escaping @Sendable () -> GRDBCallStore,
+    store: @escaping @Sendable () -> GRDBCallStore, devices: SessionCallDevices,
     torForAll: @escaping @Sendable () -> AsyncStream<Bool>,
     chats: @escaping @Sendable () -> any ChatSetupDirectory,
     isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
@@ -47,6 +48,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     self.controller = controller
     self.signaling = signaling
     self.store = store
+    self.devices = devices
     self.torForAll = torForAll
     self.chats = chats
   }
@@ -66,9 +68,12 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
   public func peer(from peerDid: String, to ourDid: String) async -> CallPeer? {
     let peerRoot = await rootOf(peerDid)
     let ourRoot = await rootOf(ourDid)
-    if let found = try? await store().peer(from: peerRoot, to: ourRoot) { return found }
+    let found = try? await store().peer(from: peerRoot, to: ourRoot)
+    if let peer = await devices.speaking(found, at: ourDid) { return peer }
     for await state in await controller.observeState() {
-      return state.liveCall(from: peerRoot, to: ourRoot)
+      // The DID it arrived at first: a root that moved under the call is no longer the call's
+      return state.liveCall(from: peerRoot, to: ourDid)
+        ?? state.liveCall(from: peerRoot, to: ourRoot)
     }
     return nil
   }
@@ -142,9 +147,14 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
     // A mailbox's features are those of its own link, which may not be up yet: its call is offered
     let mailbox = await isMailbox(conversationID)
     return Self.availability(
-      isCallable: (try? await store().callPeer(conversationID: conversationID)) != nil,
+      isCallable: await callPeer(conversationID: conversationID) != nil,
       tor: tor, offered: signaling.isOffered || mailbox,
       busy: await controller.state.isNonTerminal, mailbox: mailbox)
+  }
+
+  /// Whom a call from `conversationID` rings, with the DID this device speaks as.
+  private func callPeer(conversationID: String) async -> CallPeer? {
+    await devices.speaking(try? await store().callPeer(conversationID: conversationID))
   }
 
   /// What a call button does, from the facts it depends on, in the order they matter.
@@ -223,7 +233,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
 
   public func start(conversationID: String, media: Set<CallMedia>, warned: Bool) async {
     guard await availability(conversationID: conversationID).buttonWorks,
-      let peer = try? await store().callPeer(conversationID: conversationID),
+      let peer = await callPeer(conversationID: conversationID),
       await microphone()
     else { return }
     // A refused camera places the call with audio only
