@@ -1483,10 +1483,10 @@ public struct DeviceStore: Sendable {
   public func deleteOwnDevice(id: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?)",
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?, ?, ?, ?)",
         arguments: [
           Self.replacedPrefix + id, Self.codePrefix + id, Self.ringsAgainPrefix + id,
-          Self.relinkOwedPrefix + id, Self.relinkKeptPrefix + id,
+          Self.relinkOwedPrefix + id, Self.relinkKeptPrefix + id, Self.givesClosingsPrefix + id,
         ])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
       // What a device that is gone reported, and what a main device that is gone had said
@@ -1535,6 +1535,7 @@ public struct DeviceStore: Sendable {
         Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix, Self.relinkOwedPrefix,
         Self.relinkKeptPrefix, Self.resignedPrefix, Self.unsettledPrefix, Self.setupAskedPrefix,
         Self.setupSeenPrefix, Self.setupOfferedPrefix, Self.heldKeysPrefix, Self.mainHoldsKey,
+        Self.givesClosingsPrefix,
       ] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",

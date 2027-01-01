@@ -215,6 +215,9 @@ public actor LinkDeviceUseCase {
     // said in the chats
     await outbox.snapshotBegins(deviceId: device.id)
     await noteCarried()
+    // Ahead of the name, which puts the device on the screen. Unstored, its row asks for an update
+    // until the first closing is in
+    if accept.closings { try? await store.noteGivesClosings(id: device.id) }
     guard
       (try? await store.nameOwnDevice(id: device.id, name: name, platform: accept.platform))
         == true
@@ -441,24 +444,45 @@ public struct SnapshotSender: Sendable {
 public struct LinkedDevicesServiceImpl: LinkedDevicesService {
   private let linkUseCase: LinkDeviceUseCase
   private let unlinkUseCase: UnlinkDeviceUseCase
+  private let declareUseCase: DeclareLostUseCase
   private let store: DeviceStore
   private let directory: DeviceDirectory
+  private let maximum: @Sendable () -> Bool
 
   public init(
-    link: LinkDeviceUseCase, unlink: UnlinkDeviceUseCase, store: DeviceStore,
-    directory: DeviceDirectory
+    link: LinkDeviceUseCase, unlink: UnlinkDeviceUseCase, declare: DeclareLostUseCase,
+    store: DeviceStore, directory: DeviceDirectory, maximum: @escaping @Sendable () -> Bool
   ) {
     linkUseCase = link
     unlinkUseCase = unlink
+    declareUseCase = declare
     self.store = store
     self.directory = directory
+    self.maximum = maximum
   }
 
   public func isMain() async -> Bool { (try? await directory.isMain()) ?? true }
 
   public func devices() async -> [LinkedDeviceRow] {
-    ((try? await store.ownDevices()) ?? []).filter { !$0.main }.map {
-      LinkedDeviceRow(id: $0.id, name: $0.name, platform: $0.platform, pending: $0.name.isEmpty)
+    let uncuttable = (try? await store.uncuttableDevices()) ?? []
+    return ((try? await store.ownDevices()) ?? []).filter { !$0.main }.map {
+      LinkedDeviceRow(
+        id: $0.id, name: $0.name, platform: $0.platform, pending: $0.name.isEmpty,
+        cannotBeCut: uncuttable.contains($0.id))
+    }
+  }
+
+  public func isMaximum() async -> Bool { maximum() }
+
+  public func removal() async -> RemovalStatus {
+    do {
+      return RemovalStatus(
+        untold: try await store.removalsOwed(upTo: RemovalTelling.atOnce),
+        held: try await store.holdsClosings(at: OwedCloses.heldBack),
+        waiting: try await store.removalsOwed(upTo: RemovalTelling.quiet) > 0)
+    } catch {
+      NyxLog(.chat).warning("What is left of a removal was not read: \(errorTypeName(error))")
+      return RemovalStatus()
     }
   }
 
@@ -466,7 +490,11 @@ public struct LinkedDevicesServiceImpl: LinkedDevicesService {
 
   public func link(_ code: LinkCode) async -> LinkOutcome { await linkUseCase.link(code) }
 
-  public func unlink(_ id: String) async -> UnlinkOutcome { await unlinkUseCase(id) }
+  public func unlink(_ id: String, lost: Bool) async -> UnlinkOutcome {
+    await unlinkUseCase(id, atOnce: lost)
+  }
+
+  public func declareLost() async { await declareUseCase() }
 
   public func linkStage() async -> LinkStage { linkUseCase.stage.value }
 

@@ -58,19 +58,10 @@ public struct LinkedDevicesScreen: View {
           }
         }
       }
-      .modalBlur(state.removing != nil)
+      .modalBlur(state.removing != nil || state.declaring)
 
-      InfoModal(
-        isVisible: state.removing != nil,
-        title: L10n.string(.linkedDevicesRemoveTitle),
-        message: L10n.string(
-          .linkedDevicesRemoveMessage,
-          Self.name(state.removing)),
-        primaryButtonText: L10n.string(.linkedDevicesRemove),
-        secondaryButtonText: L10n.string(.backupActionCancel),
-        onPrimaryClick: viewModel.onRemoveConfirmed,
-        onSecondaryClick: viewModel.onRemoveDismissed,
-        onDismiss: viewModel.onRemoveDismissed)
+      removeModal(state)
+      declareModal(state)
     }
     .pinStepUp(viewModel.stepUp)
     .toolbar(.hidden, for: .navigationBar)
@@ -102,13 +93,85 @@ public struct LinkedDevicesScreen: View {
   }
 
   /// What the list says under a device: that it has not answered, that it was linked below
-  /// maximum, or its platform.
+  /// maximum, that it cannot be cut off yet, or its platform.
   static func supportingText(_ row: LinkedDeviceRow, belowMaximum: RelinkNeed) -> String {
     if row.pending { return L10n.string(.linkedDevicesPending) }
     if belowMaximum.devices.contains(where: { $0.id == row.id }) {
       return L10n.string(.maxAnonymityRelinkRow)
     }
+    if row.cannotBeCut { return L10n.string(.linkedDevicesCannotCut) }
     return platformName(row.platform)
+  }
+
+  /// What the removal dialog says: what is removed, at Maximum and for a device with no closing
+  /// when to say it is lost, and what saying so costs.
+  static func removalMessage(_ row: LinkedDeviceRow?, maximum: Bool) -> String {
+    let removal = L10n.string(.linkedDevicesRemoveMessage, name(row))
+    // A device that never answered holds nothing, and no contact has heard of it
+    guard let row, !row.pending else { return removal }
+    let when = maximum || row.cannotBeCut ? L10n.string(.linkedDevicesLostWhen) : nil
+    return [removal, when, lostCost(maximum: maximum)].compactMap { $0 }.joined(separator: "\n\n")
+  }
+
+  static func lostCost(maximum: Bool) -> String {
+    L10n.string(maximum ? .linkedDevicesLostCostMaximum : .linkedDevicesLostCost)
+  }
+
+  /// The line on what is left of a removal.
+  static func removedText(_ removal: RemovalStatus) -> String {
+    removal.untold > 0
+      ? L10n.plural(.linkedDevicesUntold, count: removal.untold)
+      : L10n.string(.linkedDevicesNotCut)
+  }
+
+  /// Removing a device, with the second choice for one that was lost or stolen.
+  private func removeModal(_ state: LinkedDevicesUiState) -> some View {
+    let pending = state.removing?.pending ?? false
+    let cancel = L10n.string(.backupActionCancel)
+    return InfoModal(
+      isVisible: state.removing != nil,
+      title: L10n.string(.linkedDevicesRemoveTitle),
+      message: Self.removalMessage(state.removing, maximum: state.maximum),
+      primaryButtonText: L10n.string(.linkedDevicesRemove),
+      secondaryButtonText: pending ? cancel : L10n.string(.linkedDevicesLost),
+      tertiaryButtonText: pending ? nil : cancel,
+      onPrimaryClick: viewModel.onRemoveConfirmed,
+      onSecondaryClick: pending ? viewModel.onRemoveDismissed : viewModel.onLostOrStolen,
+      onTertiaryClick: viewModel.onRemoveDismissed,
+      onDismiss: viewModel.onRemoveDismissed)
+  }
+
+  /// Saying so of a device that is already removed.
+  private func declareModal(_ state: LinkedDevicesUiState) -> some View {
+    InfoModal(
+      isVisible: state.declaring,
+      title: L10n.string(.linkedDevicesRemovedTitle),
+      message: Self.lostCost(maximum: state.maximum),
+      primaryButtonText: L10n.string(.linkedDevicesLost),
+      secondaryButtonText: L10n.string(.backupActionCancel),
+      onPrimaryClick: viewModel.onRemovedLost,
+      onSecondaryClick: viewModel.onRemovedDismissed,
+      onDismiss: viewModel.onRemovedDismissed)
+  }
+
+  /// A button to say the removed device was lost or stolen, while that would still send
+  /// something; plain text otherwise.
+  @ViewBuilder
+  private func removedLine(_ removal: RemovalStatus) -> some View {
+    let line = Self.removedText(removal)
+    if removal.mayDeclare {
+      let lost = L10n.string(.linkedDevicesLost)
+      SettingsCard {
+        SettingsRow(
+          label: line, onClick: viewModel.onRemovedClicked, onClickLabel: lost,
+          supportingText: lost)
+      }
+    } else {
+      Text(line)
+        .settingsTextStyle(NyxTypography.bodyMedium)
+        .foregroundStyle(supporting)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
   }
 
   private var supporting: Color {
@@ -144,6 +207,7 @@ public struct LinkedDevicesScreen: View {
         }
       }
     }
+    if state.removal.untold > 0 || state.removal.held { removedLine(state.removal) }
   }
 
   private var scanner: some View {

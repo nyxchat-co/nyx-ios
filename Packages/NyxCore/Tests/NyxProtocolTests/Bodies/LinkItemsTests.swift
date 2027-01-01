@@ -21,6 +21,10 @@ struct LinkItemsTests {
 
     let accept = LinkAcceptBody(nonce: "n1", name: "Phone", platform: "ios")
     #expect(LinkAcceptBody.decode(.object(accept.encoded())) == accept)
+    // `closings` is said only when it holds, and an app before 1.0.3 never says it
+    #expect(accept.encoded().opt("closings") == nil && !accept.closings)
+    let gives = LinkAcceptBody(nonce: "n1", name: "Phone", platform: "ios", closings: true)
+    #expect(LinkAcceptBody.decode(.object(gives.encoded()))?.closings == true)
     #expect(LinkAcceptBody.decode(.object(LinkBody(nonce: "n1", name: "x").encoded())) == nil)
   }
 

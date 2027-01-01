@@ -191,7 +191,8 @@ public struct MailboxStore: Sendable {
           OR EXISTS (SELECT 1 FROM message_control_outbox o \
             WHERE o.conversation_id = m.conversation AND (o.kind IN (\(kinds)) \
             OR (o.removal = \(RemovalTelling.atOnce) \
-              AND NOT EXISTS (SELECT 1 FROM devices v WHERE v.device_did = o.recipient_did))) \
+              AND NOT EXISTS (SELECT 1 FROM devices v \
+              WHERE v.device_did = o.recipient_did AND v.root_did <> v.device_did))) \
             AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
             AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \

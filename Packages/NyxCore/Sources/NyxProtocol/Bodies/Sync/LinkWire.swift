@@ -38,16 +38,20 @@ public struct LinkBody: Sendable, Equatable, CustomStringConvertible {
   public var description: String { "LinkBody([REDACTED])" }
 }
 
-/// The body of a `link-accept` frame, the new device's answer: `{"nonce", "name", "platform"}`.
+/// The body of a `link-accept` frame, the new device's answer:
+/// `{"nonce", "name", "platform", "closings"}`. `closings` says it gives the closings of its DIDs,
+/// which an app before 1.0.3 does not say.
 public struct LinkAcceptBody: Sendable, Equatable, CustomStringConvertible {
   public let nonce: String
   public let name: String
   public let platform: String
+  public let closings: Bool
 
-  public init(nonce: String, name: String, platform: String) {
+  public init(nonce: String, name: String, platform: String, closings: Bool = false) {
     self.nonce = nonce
     self.name = String(name.prefix(LinkBody.maxName))
     self.platform = String(platform.prefix(LinkBody.maxName))
+    self.closings = closings
   }
 
   public func encoded() -> JSONObject {
@@ -55,6 +59,7 @@ public struct LinkAcceptBody: Sendable, Equatable, CustomStringConvertible {
     body.put("nonce", nonce)
     body.put("name", name)
     body.put("platform", platform)
+    if closings { body.put("closings", true) }
     return body
   }
 
@@ -62,7 +67,9 @@ public struct LinkAcceptBody: Sendable, Equatable, CustomStringConvertible {
     guard let object = body?.objectValue, let nonce = object.optNonEmptyString("nonce"),
       let platform = object.optNonEmptyString("platform")
     else { return nil }
-    return LinkAcceptBody(nonce: nonce, name: object.optString("name"), platform: platform)
+    return LinkAcceptBody(
+      nonce: nonce, name: object.optString("name"), platform: platform,
+      closings: object.opt("closings") == .bool(true))
   }
 
   public static func frameOf(

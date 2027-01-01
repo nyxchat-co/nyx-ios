@@ -6903,8 +6903,10 @@ quietly, as nyx-android does, and it goes behind the next frame to that peer. Tw
 sooner: a linked device's ask `announce {conv, at}`, and a message of that peer the mediator took
 within 10 s by this phone's clock (`StaleListRelay`), also when no linked device is left. A removed
 device's list is owed the same way and wakes no phone of its own. Only for a device the person says
-was lost (`UnlinkDeviceUseCase`, `atOnce`, which no screen offers yet) does it leave at once: the
-queued row keeps that (`removal`), and at Maximum its mailbox owes it, so the sweep takes it.
+was lost or stolen, in the remove dialog or afterwards, does it leave at once
+(`UnlinkDeviceUseCase`, `atOnce`; `DeclareLostUseCase`): the queued row keeps that (`removal`), and
+at Maximum its mailbox owes it, so the sweep takes it. A list that waits for a contact's own linked
+device keeps no mailbox dialled.
 
 The main device serves `announce` outside the inbound pipeline, one at a time for a chat
 (`RootRequests`). The answer is `{announced}`, the chat, with `owed` naming whose list could not
@@ -7011,10 +7013,16 @@ The rules are nyx-android's (navia's `docs/protocol.md`, 5.15 and 7.6; `docs/pro
   its sign-in wipes it only when the closing verifies for that DID (`LeaveWhenClosed`).
 - Main device: keeps them in `device_closings` (`ClosingStore`, `DeviceClosings`, the account DID
   one per device), and at a removal presents them with `did-close` (`OwedCloses`,
-  `MediatorDidCloser`), on a main connection or on a mailbox's own link. At Maximum those on a
-  mailbox need the person's choice (`UnlinkDeviceUseCase`, `atOnce`), which no screen offers yet.
-  There the account DID goes only for a device with another DID on the main connection. A closing
-  whose mailbox is over is left out (`MailboxStore.isOver`).
+  `MediatorDidCloser`), on a main connection or on a mailbox's own link. Those on a mailbox are
+  held unless the person says the device was lost or stolen; a held one goes below Maximum, and at
+  Maximum only after that choice (`UnlinkDeviceUseCase`, `atOnce`; `DeclareLostUseCase`,
+  `OwedCloses.hurry`). At Maximum the account DID goes only for a device with another DID on the
+  main connection. A closing whose mailbox is over is left out (`MailboxStore.isOver`).
+- Linked devices: a device that never gave a closing says so on its row (`link-accept` with
+  `closings`, `gives-closings:` in `sync_revs`; `DeviceStore.uncuttableDevices`). The remove dialog
+  offers "lost or stolen" beside Remove. While contacts are not told of a removal, or closings are
+  held, a line under the list says it (`RemovalStatus`, without blocked and hidden chats), and is a
+  button for that same choice while it would still send something. The choice asks for the PIN.
 - Contact: a device the mediator answers as closed is not heard until its root sends its list
   (`DeviceDirectory.closed`), and no list tag goes to that root meanwhile. A call that rings hands
   the caller the list it is still owed (`CallerListRelease`).

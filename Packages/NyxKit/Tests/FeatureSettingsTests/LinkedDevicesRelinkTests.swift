@@ -37,7 +37,10 @@ private struct StillDevices: LinkedDevicesService {
   func devices() async -> [LinkedDeviceRow] { [] }
   func check(_ text: String) async -> LinkCheck { .notACode }
   func link(_ code: LinkCode) async -> LinkOutcome { .failed }
-  func unlink(_ id: String) async -> UnlinkOutcome { .refused }
+  func unlink(_ id: String, lost: Bool) async -> UnlinkOutcome { .refused }
+  func isMaximum() async -> Bool { false }
+  func removal() async -> RemovalStatus { RemovalStatus() }
+  func declareLost() async {}
   func linkStage() async -> LinkStage { .idle }
   func cancelLink() async {}
   func failureShown() async {}

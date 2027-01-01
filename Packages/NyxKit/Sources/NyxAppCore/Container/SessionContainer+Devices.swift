@@ -218,8 +218,12 @@ extension SessionContainer {
   var linkedDevices: LinkedDevicesServiceImpl {
     single {
       LinkedDevicesServiceImpl(
-        link: linkDeviceUseCase, unlink: unlinkDeviceUseCase, store: deviceStore,
-        directory: deviceDirectory)
+        link: linkDeviceUseCase, unlink: unlinkDeviceUseCase,
+        declare: DeclareLostUseCase(
+          store: deviceStore, directory: deviceDirectory, closes: owedCloses,
+          flush: { [unowned self] in _ = try? await controlOutboxRepository.flush() }),
+        store: deviceStore, directory: deviceDirectory,
+        maximum: { [anonymity = app.maximumAnonymity] in anonymity.isOn })
     }
   }
 

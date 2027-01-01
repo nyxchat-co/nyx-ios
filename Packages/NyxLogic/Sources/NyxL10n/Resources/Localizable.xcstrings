@@ -74813,6 +74813,89 @@
         }
       }
     },
+    "linked_devices_cannot_cut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدّث Nyx على هذا الجهاز ليمكن قطعه إذا فُقد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Nyx auf diesem Gerät, damit es abgeschnitten werden kann, falls es verloren geht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Nyx on this device, so that it can be cut off if it gets lost"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza Nyx en este dispositivo para poder desconectarlo si se pierde"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx را در این دستگاه به‌روز کن تا اگر گم شد بتوان ارتباطش را قطع کرد"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mets à jour Nyx sur cet appareil, pour pouvoir le couper s'il est perdu"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna Nyx su questo dispositivo, per poterlo scollegare del tutto se si perde"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紛失したときに遮断できるよう、このデバイスの Nyx をアップデートしてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "분실했을 때 차단할 수 있도록 이 기기의 Nyx를 업데이트해 주세요"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualize o Nyx neste dispositivo, para que ele possa ser cortado se for perdido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновите Nyx на этом устройстве, чтобы его можно было отрезать, если оно потеряется"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ažuriraj Nyx na ovom uređaju, da bi mogao da se odseče ako se izgubi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新此设备上的 Nyx，这样设备丢失时可以切断其连接"
+          }
+        }
+      }
+    },
     "linked_devices_is_linked" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -74979,6 +75062,338 @@
         }
       }
     },
+    "linked_devices_lost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فُقد أو سُرق"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es ist verloren oder gestohlen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It is lost or stolen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ha perdido o lo han robado"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "گم یا دزدیده شده"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il est perdu ou volé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È stato perso o rubato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "紛失または盗難にあった"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "분실했거나 도난당했어요"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele foi perdido ou roubado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оно потеряно или украдено"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izgubljen je ili ukraden"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它已丢失或被盗"
+          }
+        }
+      }
+    },
+    "linked_devices_lost_cost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا اخترت «فُقد أو سُرق»، تُبلَّغ جهات اتصالك الآن، وقد يصل إلى من يستخدم إصدارًا أقدم من Nyx إشعار فارغ."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du „verloren oder gestohlen“ wählst, erfahren es deine Kontakte sofort, und wer eine ältere Version von Nyx nutzt, bekommt eventuell eine leere Benachrichtigung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you choose lost or stolen, your contacts are told now, and those on an older version of Nyx may get an empty notification."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si eliges perdido o robado, se avisa ahora a tus contactos, y quienes usen una versión anterior de Nyx pueden recibir una notificación vacía."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر «گم یا دزدیده شده» را انتخاب کنی، مخاطبانت همین حالا باخبر می‌شوند و کسانی که نسخهٔ قدیمی‌تر Nyx دارند ممکن است یک اعلان خالی بگیرند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si tu choisis perdu ou volé, tes contacts sont prévenus maintenant, et ceux qui ont une ancienne version de Nyx peuvent recevoir une notification vide."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se scegli perso o rubato, i tuoi contatti vengono avvisati subito, e chi usa una versione precedente di Nyx può ricevere una notifica vuota."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「紛失または盗難」を選ぶと、連絡先にはすぐに知らされ、古いバージョンの Nyx を使っている相手には空の通知が届くことがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "분실 또는 도난을 선택하면 연락처에 바로 알리며, 이전 버전의 Nyx를 쓰는 상대는 빈 알림을 받을 수 있어요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se você escolher perdido ou roubado, seus contatos são avisados agora, e quem usa uma versão antiga do Nyx pode receber uma notificação vazia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если выбрать «потеряно или украдено», контакты узнают об этом сразу, а те, у кого старая версия Nyx, могут получить пустое уведомление."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako izabereš da je izgubljen ili ukraden, tvoji kontakti se obaveštavaju odmah, a oni sa starijom verzijom Nyx-a mogu dobiti prazno obaveštenje."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果选择“丢失或被盗”，会立即告知你的联系人，使用旧版 Nyx 的联系人可能会收到一条空通知。"
+          }
+        }
+      }
+    },
+    "linked_devices_lost_cost_maximum" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا اخترت «فُقد أو سُرق»، يمكن للخادم أن يعرف أن المحادثات الموجودة على هذا الجهاز تخص شخصًا واحدًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du „verloren oder gestohlen“ wählst, kann der Server erkennen, dass die Chats auf diesem Gerät zu einer Person gehören."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you choose lost or stolen, the server can tell that the chats on this device belong to one person."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si eliges perdido o robado, el servidor puede saber que los chats de este dispositivo son de una misma persona."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر «گم یا دزدیده شده» را انتخاب کنی، سرور می‌تواند بفهمد گفتگوهای این دستگاه مال یک نفر است."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si tu choisis perdu ou volé, le serveur peut savoir que les conversations de cet appareil sont à une même personne."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se scegli perso o rubato, il server può capire che le chat su questo dispositivo sono di una stessa persona."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「紛失または盗難」を選ぶと、このデバイスのチャットが同じ人のものだとサーバーに分かる可能性があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "분실 또는 도난을 선택하면 이 기기의 대화들이 한 사람의 것임을 서버가 알 수 있어요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se você escolher perdido ou roubado, o servidor pode saber que as conversas deste dispositivo são de uma mesma pessoa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если выбрать «потеряно или украдено», сервер сможет понять, что чаты на этом устройстве принадлежат одному человеку."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako izabereš da je izgubljen ili ukraden, server može da vidi da razgovori sa ovog uređaja pripadaju jednoj osobi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果选择“丢失或被盗”，服务器可能得知此设备上的聊天属于同一个人。"
+          }
+        }
+      }
+    },
+    "linked_devices_lost_when" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا كان من الممكن أن يكون لدى شخص آخر، فاختر «فُقد أو سُرق»: وإلا فقد يظل يستقبل الرسائل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn es jemand anderes haben könnte, wähle „verloren oder gestohlen“: Sonst könnte es weiter Nachrichten empfangen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If someone else may have it, choose lost or stolen: otherwise it could go on receiving messages."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si puede que lo tenga otra persona, elige perdido o robado: si no, podría seguir recibiendo mensajes."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر ممکن است دست کس دیگری باشد، «گم یا دزدیده شده» را انتخاب کن: وگرنه ممکن است همچنان پیام دریافت کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si quelqu'un d'autre l'a peut-être, choisis perdu ou volé : sinon il pourrait continuer à recevoir des messages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se potrebbe averlo qualcun altro, scegli perso o rubato: altrimenti potrebbe continuare a ricevere messaggi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかの人が持っているかもしれない場合は「紛失または盗難」を選んでください。そうしないと、メッセージを受け取り続けるおそれがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 사람이 가지고 있을 수 있다면 분실 또는 도난을 선택하세요. 그러지 않으면 메시지를 계속 받을 수 있어요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se outra pessoa puder estar com ele, escolha perdido ou roubado: caso contrário, ele pode continuar recebendo mensagens."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если оно может быть у кого-то другого, выберите «потеряно или украдено»: иначе оно может и дальше получать сообщения."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako je možda kod nekog drugog, izaberi da je izgubljen ili ukraden: inače bi mogao i dalje da prima poruke."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果它可能在别人手里，请选择“丢失或被盗”：否则它可能会继续收到消息。"
+          }
+        }
+      }
+    },
     "linked_devices_none" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -75058,6 +75473,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "还没有关联设备。"
+          }
+        }
+      }
+    },
+    "linked_devices_not_cut" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُقطع بعد جهاز أُزيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein entferntes Gerät ist noch nicht abgeschnitten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A removed device is not cut off yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositivo quitado aún no está desconectado"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ارتباط یک دستگاه حذف‌شده هنوز قطع نشده"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un appareil retiré n'est pas encore coupé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositivo rimosso non è ancora scollegato del tutto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除したデバイスはまだ遮断されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거한 기기가 아직 차단되지 않았어요"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um dispositivo removido ainda não foi cortado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалённое устройство ещё не отрезано"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uklonjeni uređaj još nije odsečen"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一台已移除的设备尚未切断连接"
           }
         }
       }
@@ -76307,6 +76805,89 @@
         }
       }
     },
+    "linked_devices_removed_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جهاز أُزيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entferntes Gerät"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removed device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivo quitado"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دستگاه حذف‌شده"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appareil retiré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivo rimosso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除したデバイス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거한 기기"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivo removido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалённое устройство"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uklonjen uređaj"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已移除的设备"
+          }
+        }
+      }
+    },
     "linked_devices_scan_hint" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -76718,6 +77299,293 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "关联设备"
+          }
+        }
+      }
+    },
+    "linked_devices_untold" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جهات اتصال لا تعرف بعد أن جهازًا أُزيل"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جهة اتصال لا تعرف بعد أن جهازًا أُزيل"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "جهة اتصال واحدة لا تعرف بعد أن جهازًا أُزيل"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جهة اتصال لا تعرف بعد أن جهازًا أُزيل"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "جهتا اتصال لا تعرفان بعد أن جهازًا أُزيل"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا توجد جهة اتصال لا تعرف أن جهازًا أُزيل"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Kontakt weiß noch nicht, dass ein Gerät entfernt wurde"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Kontakte wissen noch nicht, dass ein Gerät entfernt wurde"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contact does not know yet that a device was removed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contacts do not know yet that a device was removed"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contactos aún no saben que se quitó un dispositivo"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contacto aún no sabe que se quitó un dispositivo"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contactos aún no saben que se quitó un dispositivo"
+                }
+              }
+            }
+          }
+        },
+        "fa" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld مخاطب هنوز نمی‌داند دستگاهی حذف شده"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld مخاطب هنوز نمی‌دانند دستگاهی حذف شده"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contacts ne savent pas encore qu'un appareil a été retiré"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contact ne sait pas encore qu'un appareil a été retiré"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contacts ne savent pas encore qu'un appareil a été retiré"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contatti non sanno ancora che un dispositivo è stato rimosso"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contatto non sa ancora che un dispositivo è stato rimosso"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contatti non sanno ancora che un dispositivo è stato rimosso"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "デバイスが削除されたことをまだ知らない連絡先が %lld 件あります"
+                }
+              }
+            }
+          }
+        },
+        "ko" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "연락처 %lld명은 기기가 제거된 것을 아직 몰라요"
+                }
+              }
+            }
+          }
+        },
+        "pt" : {
+          "variations" : {
+            "plural" : {
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contatos ainda não sabem que um dispositivo foi removido"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contato ainda não sabe que um dispositivo foi removido"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld contatos ainda não sabem que um dispositivo foi removido"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld контакта ещё не знают, что устройство удалено"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld контактов ещё не знают, что устройство удалено"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld контакт ещё не знает, что устройство удалено"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld контакта ещё не знают, что устройство удалено"
+                }
+              }
+            }
+          }
+        },
+        "sr-Latn" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kontakta još ne znaju da je uređaj uklonjen"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kontakt još ne zna da je uređaj uklonjen"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld kontakata još ne zna da je uređaj uklonjen"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans" : {
+          "variations" : {
+            "plural" : {
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "还有 %lld 位联系人不知道有设备已被移除"
+                }
+              }
+            }
           }
         }
       }

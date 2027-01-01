@@ -418,7 +418,8 @@ public actor JoinAccountUseCase: JoinFlow {
   public func onLink(ourDid: String, from: String, _ link: NyxProtocol.LinkBody) async {
     let claimed = try? await turn.withLock { await claim(ourDid: ourDid, from: from, link) }
     guard claimed == true else { return }
-    let body = LinkAcceptBody(nonce: link.nonce, name: env.deviceName(), platform: env.platform())
+    let body = LinkAcceptBody(
+      nonce: link.nonce, name: env.deviceName(), platform: env.platform(), closings: true)
     let sent = await transport.send(
       envelope: LinkAcceptBody.frameOf(body, from: ourDid, to: from), ourDid: ourDid, peerDid: from)
     if sent == .refused { log.warning("The link-accept was refused") }

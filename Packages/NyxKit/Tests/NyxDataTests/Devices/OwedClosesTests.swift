@@ -242,6 +242,42 @@ struct OwedClosesTests {
     #expect(try await owed.dueMailboxes().isEmpty)
   }
 
+  @Test("a held closing that was in no frame stays held when the mediator asks to wait")
+  func heldBeyondTheFrame() async throws {
+    maximum = true
+    let count = LinkItems.maxClosings + 1
+    for number in 0..<count { try await hold("d\(number)", via: "did:mailbox") }
+    let owed = closes(mailboxes: ["did:mailbox"])
+    try await owed.owe(ownDeviceId: "d1")
+
+    maximum = false
+    wire.answer(.rateLimited(retryAfterSeconds: 20))
+    await owed.run(onLink: "did:mailbox")
+    maximum = true
+    clock.advance(by: .seconds(20))
+    try await store.choose(ownDeviceId: "d1")
+    await owed.run(onLink: "did:mailbox")
+
+    // The frame that was refused, sent again; the one row beyond it is still held
+    #expect(wire.frames.map(\.dids.count) == [LinkItems.maxClosings, LinkItems.maxClosings])
+  }
+
+  @Test("a removed device said lost afterwards has what is held for it presented")
+  func hurried() async throws {
+    maximum = true
+    try await hold("b-chat", via: "did:mailbox")
+    let owed = closes(mailboxes: ["did:mailbox"])
+    try await owed.owe(ownDeviceId: "d1")
+    await owed.run(onLink: "did:mailbox")
+    #expect(wire.frames.isEmpty)
+
+    try await owed.hurry()
+
+    #expect(try await owed.dueMailboxes() == ["did:mailbox"])
+    await owed.run(onLink: "did:mailbox")
+    #expect(wire.frames == [.init(dids: ["b-chat"], mailbox: "did:mailbox")])
+  }
+
   @Test("a level that was lower for a while leaves nothing due at Maximum")
   func dippedLevel() async throws {
     maximum = true

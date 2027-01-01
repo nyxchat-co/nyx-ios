@@ -9,16 +9,17 @@ import NyxProtocol
 ///
 /// At Maximum each closing goes only on the socket that already forwards to its DID: on the main
 /// connection, or on a mailbox's own link, and the ones on a mailbox only when the person chose to
-/// cut at once. That choice is stored with the device: without it a level that was lower for a
-/// while leaves nothing due. Below Maximum every closing is owed, and that of a link pair that is a
-/// mailbox goes on the main connection, as the pair never leaves its mailbox. The account DID goes
+/// cut at once. That choice is stored with the device. Without it a closing on a mailbox is held,
+/// and a level that was lower for a while changes nothing of what is still held. Below Maximum
+/// every closing is owed, and that of a link pair that is a mailbox goes on the main connection, as
+/// the pair never leaves its mailbox. The account DID goes
 /// after every other owed DID of its device that can go, and never alone; at Maximum only for a
 /// device that has one of those on the main connection already. A closing the mediator
 /// answered with `ok` or `invalid` is kept and presented again about a week later: a mediator
 /// restored from an older copy would have forgotten it, and `invalid` is also what a DID it could
 /// not resolve gets.
 public actor OwedCloses: UnlinkRetry {
-  /// Marks a closing of a removed device that is held back while the level is Maximum.
+  /// Marks a closing of a removed device that has no time yet: it is due below Maximum only.
   static let heldBack = Int64.max
   private static let day: Int64 = 24 * 60 * 60 * 1000
   public static let againAfter: Range<Int64> = (5 * day)..<(9 * day)
@@ -56,24 +57,34 @@ public actor OwedCloses: UnlinkRetry {
     self.clock = clock
   }
 
-  /// Owes the closings of the removed device `ownDeviceId`. At Maximum those on a mailbox wait
-  /// unless `atOnce`, which only the person chooses.
+  /// Owes the closings of the removed device `ownDeviceId`. Those on a mailbox are held unless
+  /// `atOnce`, which only the person chooses: they go below Maximum and wait at it.
   public func owe(ownDeviceId: String, atOnce: Bool = false) async throws {
-    let isMaximum = maximum()
     if atOnce { try await closings.choose(ownDeviceId: ownDeviceId) }
     var free: [String] = []
     var held: [String] = []
     for row in try await closings.closings(ownDeviceId: ownDeviceId)
     where row.owedAt == nil || row.owedAt == Self.heldBack {
-      if !atOnce, isMaximum, try await isMailbox(row.via) {
+      if !atOnce, try await isMailbox(row.via) {
         held.append(row.did)
       } else {
         free.append(row.did)
       }
     }
     if !free.isEmpty { try await closings.owe(free, at: clock.currentTimeMillis) }
-    // Marked all the same: it is how the device is known to be removed once the level is lowered
+    // Marked all the same: it is how the device is known to be removed
     if !held.isEmpty { try await closings.owe(held, at: Self.heldBack) }
+  }
+
+  /// The person says the removed devices were lost or stolen: what is held for them is due now.
+  public func hurry() async throws {
+    let owing = try await closings.closingsOfOwingDevices()
+    // The choice is said of every removed device: none of them is listed any more
+    for ownDeviceId in Set(owing.map(\.ownDeviceId)) {
+      try await closings.choose(ownDeviceId: ownDeviceId)
+    }
+    let held = owing.filter { $0.owedAt == Self.heldBack }.map(\.did)
+    if !held.isEmpty { try await closings.owe(held, at: clock.currentTimeMillis) }
   }
 
   /// The mailboxes of ours on which a closing waits to be presented.
@@ -113,13 +124,15 @@ public actor OwedCloses: UnlinkRetry {
         unavailable = false
         try await settle(frame, results, retryAfter: retryAfter, next: next)
       case .rateLimited(let retryAfter):
-        return try await later(left, seconds: retryAfter ?? Self.rateLimitedSeconds)
+        return try await later(
+          toRetry(left, sent: frame.count), seconds: retryAfter ?? Self.rateLimitedSeconds)
       case .unavailable(let retryAfter):
         // A frame the store could not take in time goes again under a new id, and smaller when
         // that keeps happening
         if unavailable { batch = max(1, frame.count / 2) }
         unavailable = true
-        return try await later(left, seconds: retryAfter ?? Self.unavailableSeconds)
+        return try await later(
+          toRetry(left, sent: frame.count), seconds: retryAfter ?? Self.unavailableSeconds)
       case .notTaken:
         return
       }
@@ -165,6 +178,13 @@ public actor OwedCloses: UnlinkRetry {
     if !taken.isEmpty { try await closings.owe(taken, at: next) }
     try await later(
       answers.filter { $0.1 == .later }.map(\.0), seconds: retryAfter ?? Self.rateLimitedSeconds)
+  }
+
+  /// What gets a time to go again after a refused frame of the first `sent`: a held row that was
+  /// in no frame stays held.
+  private func toRetry(_ rows: [DeviceClosingRecord], sent: Int) -> [DeviceClosingRecord] {
+    rows.enumerated().filter { $0.offset < sent || $0.element.owedAt != Self.heldBack }
+      .map(\.element)
   }
 
   private func later(_ rows: [DeviceClosingRecord], seconds: Int64) async throws {

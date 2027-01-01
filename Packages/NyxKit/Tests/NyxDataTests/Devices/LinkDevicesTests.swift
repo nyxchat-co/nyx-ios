@@ -114,6 +114,19 @@ struct LinkDevicesTests {
     #expect(try await store.ownDevice(id: Self.nonce)?.name == "Tablet")
   }
 
+  @Test(
+    "a new device that says it gives closings is not asked to update before they are in",
+    arguments: [true, false])
+  func saysItGivesClosings(gives: Bool) async throws {
+    let use = linker()
+    _ = await use.link(code())
+    await use.accepted(
+      peerDid: "did:peer:new",
+      LinkAcceptBody(nonce: Self.nonce, name: "Tablet", platform: "ios", closings: gives))
+
+    #expect(try await store.uncuttableDevices() == (gives ? [] : [Self.nonce]))
+  }
+
   @Test("a linked device is told the account's level, queued ahead of the snapshot")
   func levelToldAtLinking() async throws {
     wire.answer(.noSession)
@@ -1453,6 +1466,7 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
     var sent: [String] = []
     var retired: [String] = []
     var sendResult: WireResult = .acked
+    var linkBundle: PeerBundle?
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -1470,7 +1484,12 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
     return "did:peer:ours"
   }
   func advertiseLink(_ did: String) async -> Bool { true }
-  func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
+  var linkBundle: PeerBundle? {
+    get { state.withLock { $0.linkBundle } }
+    set { state.withLock { $0.linkBundle = newValue } }
+  }
+
+  func mintLinkBundle(ourDid: String) async -> PeerBundle? { linkBundle }
   func mintDeviceDid(conversation: String) async -> String? { nil }
   func deviceDidsKept(_ dids: [String]) {}
   func discardDeviceDid(_ did: String) async {}
