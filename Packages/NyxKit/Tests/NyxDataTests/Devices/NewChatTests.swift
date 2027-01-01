@@ -216,27 +216,11 @@ struct NewChatTests {
     try await chat("c1")
     // The latest chat, so its DID is the first minted
     try await chat("c2", at: 1)
-    let correlator = ControlCorrelator()
-    let mediator = FakeMediator(correlator: correlator)
-    correlator.onAuthenticated(
-      connectionID: 1,
-      session: MediatorSession(nonce: "nonce", features: Set(MediatorFeature.allCases)))
-    let db = db
     let asked = OSAllocatedUnfairLock(initialState: 0)
-    let advertiser = MediatorAuthAdvertiser(
-      controlClient: controlClient(
-        correlator: correlator, mediator: mediator, mediatorDID: "did:peer:2.EzMediator"),
-      ringAuthority: FakeCallRingAuthority(),
-      attributes: {
-        ReceiveDidAttributesReader(
-          conversationStore: db.conversations, groupMemberStore: db.groupMembers,
-          callStore: GRDBCallStore(database: db.database), deviceStore: db.deviceStore)
-      },
-      pushAllowed: { true },
-      isMailbox: { did in
-        asked.withLock { $0 += 1 }
-        return did == "did:mb:device-1"
-      })
+    let (advertiser, mediator) = advertiser { did in
+      asked.withLock { $0 += 1 }
+      return did == "did:mb:device-1"
+    }
     let transport = MintingTransport(advertiser: advertiser)
 
     try await minter(anonymity: FixedAnonymity(isOn: false), transport: transport).mintAll()
@@ -248,6 +232,71 @@ struct NewChatTests {
     let members = attributes(of: mediator.plaintexts[0], nonce: "nonce")
     #expect(members["call"] == .bool(true))
     #expect(members["call_auth"] != nil)
+  }
+
+  @Test("the link transport advertises the DIDs it is handed as callable, one after another")
+  func transportAdvertisesInTurn() async throws {
+    try await linkTo(main: true)
+    for id in ["c1", "c2"] {
+      try await chat(id)
+      try await fileDevice(of: id)
+    }
+    let (advertiser, mediator) = advertiser()
+    mediator.holdAnswers()
+    let transport = NaviaLinkTransport(
+      navia: FakeNaviaRepository(), origin: MediatorOriginConfig(origin: nil),
+      mediatorDID: "did:peer:2.EzMediator", advertiser: advertiser,
+      keyDirectory: FakeInviteKeyDirectory(), wire: ScriptedControlWire(), account: db.account,
+      socket: FakeWebSocketRepository(), ratchet: { fatalError("no session is touched") },
+      receiveDids: MintedMailboxes(), anonymity: FixedAnonymity(isOn: false),
+      mailboxes: MailboxStore(database: db.database), closer: FakeMailboxCloser())
+
+    transport.deviceDidsKept(["did:mb:c1", "did:mb:c2"])
+
+    try await written(1, by: mediator)
+    // Long enough for a second advertise that did not wait to be written
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(mediator.plaintexts.count == 1)
+    mediator.answerNext()
+    try await written(2, by: mediator)
+    mediator.answerNext()
+    #expect(mediator.plaintexts.map { $0.optString("from") } == ["did:mb:c1", "did:mb:c2"])
+    for frame in mediator.plaintexts {
+      let members = attributes(of: frame, nonce: "nonce")
+      #expect(members["call"] == .bool(true))
+      #expect(members["call_auth"] != nil)
+    }
+  }
+
+  /// The advertise writer on a connection with every feature, over the rows of `db`.
+  private func advertiser(
+    isMailbox: @escaping @Sendable (String) -> Bool = { _ in false }
+  ) -> (MediatorAuthAdvertiser, FakeMediator) {
+    let correlator = ControlCorrelator()
+    let mediator = FakeMediator(correlator: correlator)
+    correlator.onAuthenticated(
+      connectionID: 1,
+      session: MediatorSession(nonce: "nonce", features: Set(MediatorFeature.allCases)))
+    let db = db
+    let advertiser = MediatorAuthAdvertiser(
+      controlClient: controlClient(
+        correlator: correlator, mediator: mediator, mediatorDID: "did:peer:2.EzMediator"),
+      ringAuthority: FakeCallRingAuthority(),
+      attributes: {
+        ReceiveDidAttributesReader(
+          conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+          callStore: GRDBCallStore(database: db.database), deviceStore: db.deviceStore)
+      },
+      pushAllowed: { true }, isMailbox: { isMailbox($0) })
+    return (advertiser, mediator)
+  }
+
+  /// Waits for `mediator` to have been written `count` frames, and fails after five seconds.
+  private func written(_ count: Int, by mediator: FakeMediator) async throws {
+    for _ in 0..<1_000 where mediator.plaintexts.count < count {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(mediator.plaintexts.count >= count)
   }
 
   struct Line: Sendable, CustomTestStringConvertible {
