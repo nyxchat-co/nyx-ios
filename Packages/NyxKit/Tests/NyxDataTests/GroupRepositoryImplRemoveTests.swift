@@ -1,5 +1,6 @@
 import Foundation
 import NyxDomain
+import NyxFoundation
 import NyxPersistence
 import NyxProtocol
 import NyxTestSupport
