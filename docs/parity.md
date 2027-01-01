@@ -1342,7 +1342,8 @@ a call stored before it reads as not known to have been joined or not, so its ro
 for a member's call and never "Missed call". 42 to 43 adds `contact_pictures`, the picture the
 user puts on a contact, which goes with its chat. 43 to 44 adds `group_leave_outbox.successor_did`,
 the member a queued leave of a group's admin names (Room 37). 44 to 45 adds `device_closings`, the
-closings of a linked device's DIDs, which no backup carries (Room 38).
+closings of a linked device's DIDs, which no backup carries, and `message_control_outbox.removal`
+(Room 38).
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
 reads Room's export (`room_38.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each
@@ -6861,8 +6862,10 @@ swipe (`RelinkSheet.kt`), tells a device whose pair is no mailbox of a mailbox r
 Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row
 quietly, as nyx-android does, and it goes behind the next frame to that peer. Two things release it
 sooner: a linked device's ask `announce {conv, at}`, and a message of that peer the mediator took
-within 10 s by this phone's clock (`StaleListRelay`). A removed device's list still leaves at once
-below Maximum.
+within 10 s by this phone's clock (`StaleListRelay`), also when no linked device is left. A removed
+device's list is owed the same way and wakes no phone of its own. Only for a device the person says
+was lost (`UnlinkDeviceUseCase`, `atOnce`, which no screen offers yet) does it leave at once: the
+queued row keeps that (`removal`), and at Maximum its mailbox owes it, so the sweep takes it.
 
 The main device serves `announce` outside the inbound pipeline, one at a time for a chat
 (`RootRequests`). The answer is `{announced}`, the chat, with `owed` naming whose list could not

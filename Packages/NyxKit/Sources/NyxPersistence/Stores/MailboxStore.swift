@@ -155,8 +155,8 @@ public struct MailboxStore: Sendable {
 
   /// The DIDs of the mailboxes that hold something the person did which is newer than their last
   /// authentication, or still queued after `owingStuckAfterMs`: a deleted chat, a leave, a removal,
-  /// an invite or its answer, a control frame of their chat that goes alone, a message not sent
-  /// yet, or a copy for another device that leaves from it alone. A leave that waits for its time is dated by that time. What waits for a link pair does
+  /// an invite or its answer, a control frame of their chat that goes alone, a list the person said
+  /// goes at once (not the copy to a peer's linked device), a message not sent yet, or a copy for another device that leaves from it alone. A leave that waits for its time is dated by that time. What waits for a link pair does
   /// not count: a report queued right after a mint must not bring its mailbox up early. Nothing
   /// dated after `now` counts, since a clock set back would keep it new for good.
   public func owing(now: Int64) async throws -> [String] {
@@ -189,7 +189,9 @@ public struct MailboxStore: Sendable {
           OR EXISTS (SELECT 1 FROM group_roster_outbox o \
             WHERE o.group_id = m.conversation AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM message_control_outbox o \
-            WHERE o.conversation_id = m.conversation AND o.kind IN (\(kinds)) \
+            WHERE o.conversation_id = m.conversation AND (o.kind IN (\(kinds)) \
+            OR (o.removal = \(RemovalTelling.atOnce) \
+              AND NOT EXISTS (SELECT 1 FROM devices v WHERE v.device_did = o.recipient_did))) \
             AND \(owed("o.queued_at"))) \
           OR EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = m.conversation \
             AND x.status IN ('SENDING', 'FAILED') AND x.scheduled_at IS NULL \

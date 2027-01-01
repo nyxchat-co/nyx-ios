@@ -9,7 +9,8 @@ import NyxProtocol
 ///
 /// The device is told to leave (`sync unlink`: it closes its own accounts and wipes through the
 /// retire path) and the lists are signed anew without it. The peers get the new lists quietly,
-/// behind the next frame to each of them, so two contacts never see the change at the same moment.
+/// behind the next frame to each of them, so a removal wakes no contact's phone; only for a device
+/// the person says was lost or stolen are they all told at once.
 /// Removal stops new messages to the device; it cannot erase what the device already holds. The
 /// mediator is handed the closings the device signed, which end its DIDs there (`OwedCloses`). A
 /// device that cannot be reached still goes: it is gone from the account either way, and the
@@ -21,12 +22,15 @@ public final class UnlinkDeviceUseCase: Sendable {
   private let outbox: SyncOutbox
   private let transport: any DeviceLinkTransport
   private let closes: OwedCloses
+  private let flush: @Sendable () async -> Void
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, lists: OwnDeviceLists, outbox: SyncOutbox,
-    transport: any DeviceLinkTransport, closes: OwedCloses
+    transport: any DeviceLinkTransport, closes: OwedCloses,
+    flush: @escaping @Sendable () async -> Void
   ) {
+    self.flush = flush
     self.closes = closes
     self.store = store
     self.directory = directory
@@ -35,8 +39,8 @@ public final class UnlinkDeviceUseCase: Sendable {
     self.transport = transport
   }
 
-  /// At Maximum the closings that go on a mailbox wait, unless `atOnce`, which only the person
-  /// chooses.
+  /// With `atOnce`, which only the person chooses, every contact is told now, and at Maximum the
+  /// closings that go on a mailbox do not wait.
   public func callAsFunction(_ ownDeviceId: String, atOnce: Bool = false) async -> UnlinkOutcome {
     let found: OwnDeviceRecord?
     let isMain: Bool
@@ -55,7 +59,7 @@ public final class UnlinkDeviceUseCase: Sendable {
     let reached = if queued { await outbox.nothingOwedTo(deviceId: device.id) } else { false }
     // The lists first: they need the device's rows, which the removal retires
     do {
-      try await lists.withdraw(ownDeviceId: device.id)
+      try await lists.withdraw(ownDeviceId: device.id, atOnce: atOnce)
       try await closes.owe(ownDeviceId: device.id, atOnce: atOnce)
       if !reached { try await store.oweUnlink(device) }
       try await store.deleteOwnDevice(id: device.id)
@@ -69,6 +73,8 @@ public final class UnlinkDeviceUseCase: Sendable {
       log.debug("A removed device was not told")
     }
     await closes.run()
+    // The removal is whole by now; what does not get through stays owed, marked to go at once
+    if atOnce { await flush() }
     return reached ? .removed : .removedUnreached
   }
 

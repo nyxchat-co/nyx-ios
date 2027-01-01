@@ -164,7 +164,6 @@ struct MailboxMoveBackTests {
     #expect(try await tablet.devices(of: newDid) == [LinkedTablet.did])
     #expect(try await tablet.isSentList(of: newDid))
     #expect(tablet.owed == [peer])
-    #expect(tablet.released.isEmpty)
   }
 
   // MARK: Starting

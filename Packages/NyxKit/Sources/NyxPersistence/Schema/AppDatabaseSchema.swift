@@ -13,7 +13,8 @@ import NyxFoundation
 /// is the number a backup manifest names, which each platform compares with its own (`BackupDatabase.appSchema`),
 /// so it follows Room's `@Database(version)` and never `version`. Room 31 to 38 added `messages.from_sync`,
 /// `diag_event`, `pending_unlinks`, `mailboxes.moves_to`, `group_ring_keys`, `contact_pictures`,
-/// the `successor_did` of `group_leave_outbox` and `device_closings`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
+/// the `successor_did` of `group_leave_outbox`, `device_closings` and the `removal` of
+/// `message_control_outbox`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
 /// (`kind`, `code`) and `mailboxes` with Room's columns (`replaces`, `old_close_at`, `confirmed_at`,
 /// `last_traffic_at`, `renew_epoch`, `renew_not_before`), so a backup restores them on either
 /// platform. 29 made `messages.repeat` NOT NULL
@@ -145,9 +146,9 @@ enum AppDatabaseSchema {
     """
     CREATE TABLE IF NOT EXISTS `message_control_outbox` (`kind` TEXT NOT NULL, `conversation_id` \
     TEXT NOT NULL, `target_sender_did` TEXT NOT NULL, `target_wire_id` TEXT NOT NULL, \
-    `recipient_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `payload` TEXT, PRIMARY \
-    KEY(`kind`, `conversation_id`, `target_sender_did`, `target_wire_id`, `recipient_did`), \
-    FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE \
+    `recipient_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `payload` TEXT, `removal` \
+    INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`kind`, `conversation_id`, `target_sender_did`, \
+    `target_wire_id`, `recipient_did`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE \
     CASCADE )
     """,
     """
@@ -666,7 +667,8 @@ enum AppDatabaseSchema {
     Migration(from: 43, to: 44, rebuilds: []) { db in
       try db.execute(sql: "ALTER TABLE `group_leave_outbox` ADD COLUMN `successor_did` TEXT")
     },
-    // The closings of linked devices' DIDs. A new table only, so no row is read
+    // The closings of linked devices' DIDs, and whether a queued list tells of a removal: one
+    // queued before the upgrade tells of none
     Migration(from: 44, to: 45, rebuilds: []) { db in
       try db.execute(
         sql: """
@@ -674,6 +676,8 @@ enum AppDatabaseSchema {
           NOT NULL, `via` TEXT NOT NULL, `sig` BLOB NOT NULL, `account` INTEGER NOT NULL, `link` \
           INTEGER NOT NULL, `owed_at` INTEGER, PRIMARY KEY(`did`))
           """)
+      try db.execute(
+        sql: "ALTER TABLE `message_control_outbox` ADD COLUMN `removal` INTEGER NOT NULL DEFAULT 0")
     },
   ]
 

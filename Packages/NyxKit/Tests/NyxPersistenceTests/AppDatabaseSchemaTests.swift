@@ -308,8 +308,28 @@ struct AppDatabaseSchemaTests {
     #expect(try await store.closings(ownDeviceId: "d1") == [closing])
   }
 
+  @Test("a list queued before the upgrade stays queued and tells of no removal")
+  func shippedQueuedListTellsOfNoRemoval() async throws {
+    let directory = try TestDirectory()
+    try plantShipped(
+      in: directory,
+      adding: [
+        """
+        INSERT INTO message_control_outbox (kind, conversation_id, target_sender_did, \
+        target_wire_id, recipient_did, queued_at) VALUES ('DEVICES', 'g1', '', '', 'did:a', 5)
+        """
+      ])
+
+    let database = try openDatabase(in: directory)
+    defer { try? database.close() }
+
+    let rows = try await MessageControlOutboxStore(database: database).getAll()
+    #expect(rows.map(\.recipientDid) == ["did:a"])
+    #expect(rows.map(\.removal) == [RemovalTelling.none])
+  }
+
   /// A file as 1.0.2 left it, with a group, three calls of it and a leave still owed.
-  private func plantShipped(in directory: TestDirectory) throws {
+  private func plantShipped(in directory: TestDirectory, adding: [String] = []) throws {
     let shipped = [
       AppDatabaseSchema.statements, AppDatabaseSchema.callStatements,
       AppDatabaseSchema.payStatements, AppDatabaseSchema.mailboxStatements,
@@ -321,6 +341,7 @@ struct AppDatabaseSchemaTests {
         $0.hasPrefix("CREATE TABLE IF NOT EXISTS `group_calls`") ? Self.shippedGroupCalls : $0
       }
       .map { $0.replacing(" `successor_did` TEXT,", with: "") }
+      .map { $0.replacing(" `removal` INTEGER NOT NULL DEFAULT 0,", with: "") }
     // Byte for byte what a build at 41 ran
     let digest = SHA256.hash(data: Data(shipped.joined(separator: "\n").utf8))
       .map { String(format: "%02x", $0) }.joined()
@@ -344,7 +365,7 @@ struct AppDatabaseSchemaTests {
           INSERT INTO group_leave_outbox (group_id, recipient_did, our_group_did, queued_at, erase) \
           VALUES ('g2', 'did:a', 'did:me', 1000, 1)
           """,
-        ]), in: directory)
+        ] + adding), in: directory)
   }
 
   @Test(

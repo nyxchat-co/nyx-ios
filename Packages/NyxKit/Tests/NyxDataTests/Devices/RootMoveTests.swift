@@ -35,7 +35,7 @@ struct RootMoveTests {
     lists = OwnDeviceLists(
       store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      signer: signer, outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
+      signer: signer, outbox: outbox, oweList: { _, _, _, _ in }, spares: { _, _ in nil },
       usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false })
   }
 

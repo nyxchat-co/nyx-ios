@@ -39,9 +39,9 @@ public struct OwnDeviceLists: RebindLists {
   private let signer: any ListSigner
   private let outbox: SyncOutbox
   private let oweList:
-    @Sendable (_ conversationId: String, _ recipient: String, _ body: DevicesBody) async throws ->
-      Void
-  private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
+    @Sendable (
+      _ conversationId: String, _ recipient: String, _ body: DevicesBody, _ removal: Int
+    ) async throws -> Void
   private let spares: SpareSource
   private let usedLocally: UsedLocally
   private let forgetDevice: @Sendable (String) async throws -> Void
@@ -53,17 +53,15 @@ public struct OwnDeviceLists: RebindLists {
 
   public init(
     store: DeviceStore, roots: OwnRoots, signer: any ListSigner, outbox: SyncOutbox,
-    oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
+    oweList: @escaping @Sendable (String, String, DevicesBody, Int) async throws -> Void,
     spares: @escaping SpareSource, usedLocally: @escaping UsedLocally,
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
     isMailbox: @escaping IsMailbox,
-    release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
     rings: RingTokenSync? = nil, closings: any KeyClosings = NoKeyClosings(),
     clock: any NyxClock = SystemClock()
   ) {
     self.closings = closings
     self.rings = rings
-    self.release = release
     self.store = store
     self.roots = roots
     self.signer = signer
@@ -146,17 +144,19 @@ public struct OwnDeviceLists: RebindLists {
       for recipient in try await recipients(of: [bundle.peer]) {
         try await oweList(
           chat.conversationId, recipient,
-          DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]))
+          DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]),
+          RemovalTelling.none)
       }
     }
   }
 
   /// Signs the next version of the lists without the devices of `ownDeviceId`, and owes each peer
-  /// of those roots the new list, and below Maximum sends it at once so a contact stops writing to
-  /// the removed device. The device's rows are retired, so no frame of it is
-  /// taken again. The roots that changed are returned.
+  /// of those roots the new list. Nothing is sent from here: the row goes behind the next frame to
+  /// that peer, as at linking, or with `atOnce` on the next pass of the outbox. The device's rows
+  /// are retired, so no frame of it is taken again. The roots that changed are returned.
   @discardableResult
-  public func withdraw(ownDeviceId: String) async throws -> [String] {
+  public func withdraw(ownDeviceId: String, atOnce: Bool = false) async throws -> [String] {
+    let telling = atOnce ? RemovalTelling.atOnce : RemovalTelling.quiet
     // Retired rows too: a removal that ended part way left them out of the table's list but maybe
     // not out of the signed one
     let gone = try await store.everyDevice(ownedBy: ownDeviceId)
@@ -174,8 +174,7 @@ public struct OwnDeviceLists: RebindLists {
       changed.append(row.rootDid)
       for recipient in try await recipients(of: chat.peers) {
         try await oweList(
-          chat.conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
-        await release(chat.conversationId, recipient)
+          chat.conversationId, recipient, DevicesBody(list: list.blob, bundles: []), telling)
       }
     }
     for device in try await store.ownDevices() where device.id != ownDeviceId {
@@ -289,7 +288,8 @@ public struct OwnDeviceLists: RebindLists {
     }
     if let blob = list?.blob, let chat = try await roots.of(new) {
       for recipient in try await recipients(of: chat.peers) {
-        try await oweList(chat.conversationId, recipient, DevicesBody(list: blob, bundles: []))
+        try await oweList(
+          chat.conversationId, recipient, DevicesBody(list: blob, bundles: []), RemovalTelling.none)
       }
     }
     try await store.forgetResigned(root: new)

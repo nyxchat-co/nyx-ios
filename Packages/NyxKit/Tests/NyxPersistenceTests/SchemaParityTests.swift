@@ -141,7 +141,7 @@ struct SchemaParityTests {
     42: "12da3b9455316dbe268a782a0e39f9738edaa77da6989dd9b263f61bd0ba2bba",
     43: "0b5f5a704958827492f98aa6adccfc21dc7e7cfaf2f7844ee68a75892d315e13",
     44: "ec62251f86ac83e367c5c3cf868f64b272cdafe593c8393e041ac1abf2b22016",
-    45: "162cbf8b6a9c7e4eb6f5865210fdc577d8688ffcdef91af83036f67ec9c42644",
+    45: "f65d76533ba65f78e0183aab2bea0c5dddf7f12977ed6db9d3c8503a6030f48b",
   ]
 
   /// What is wrong with the statements of `version` having `digest`, given the `known` digests of

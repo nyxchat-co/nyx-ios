@@ -53,7 +53,7 @@ struct MailboxOwingStoreTests {
       """
     },
     {
-      "INSERT INTO message_control_outbox VALUES ('DELETE', 'chat-1', 's', 'w', 'peer', \($0), NULL)"
+      "INSERT INTO message_control_outbox VALUES ('DELETE', 'chat-1', 's', 'w', 'peer', \($0), NULL, 0)"
     },
     {
       """
@@ -62,7 +62,15 @@ struct MailboxOwingStoreTests {
       """
     },
     { copyForOurDevice(at: $0) },
+    { list(to: "peer", at: $0, removal: RemovalTelling.atOnce) },
   ]
+
+  static func list(to recipient: String, at: Int, removal: Int) -> String {
+    """
+    INSERT INTO message_control_outbox VALUES ('DEVICES', 'chat-1', '', '', '\(recipient)', \(at), \
+    NULL, \(removal))
+    """
+  }
 
   /// A queued copy for another device of ours that keeps the mailbox it leaves from, its chat
   /// being gone.
@@ -118,6 +126,20 @@ struct MailboxOwingStoreTests {
     #expect(try await store.owing(now: 500) == [Self.box])
   }
 
+  @Test("a list that waits for a frame, or for a contact's computer, makes no mailbox owe")
+  func waitingListOwesNothing() async throws {
+    try await write(
+      """
+      INSERT INTO devices (root_did, device_did, ik) VALUES \
+      ('did:peer:2.EzAna', 'did:peer:2.EzAnasLaptop', x'01')
+      """)
+    try await write(Self.list(to: "peer", at: 150, removal: RemovalTelling.quiet))
+    try await write(
+      Self.list(to: "did:peer:2.EzAnasLaptop", at: 150, removal: RemovalTelling.atOnce))
+
+    #expect(try await store.owing(now: 1_000) == [])
+  }
+
   @Test("a report queued for a link pair leaves the pair's turn in the sweep where it was")
   func linkPairKeepsItsTurn() async throws {
     let link = "did:peer:2.EzLink"
@@ -170,7 +192,7 @@ struct MailboxOwingStoreTests {
   @Test("what every chat is owed at once, such as a new name, makes no mailbox owe")
   func nameOwesNothing() async throws {
     try await write(
-      "INSERT INTO message_control_outbox VALUES ('PROFILE_NAME', 'chat-1', '', '', 'peer', 150, NULL)"
+      "INSERT INTO message_control_outbox VALUES ('PROFILE_NAME', 'chat-1', '', '', 'peer', 150, NULL, 0)"
     )
 
     #expect(try await store.owing(now: 1_000) == [])

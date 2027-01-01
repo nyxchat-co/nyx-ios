@@ -41,6 +41,18 @@ public struct MessageControlOutboxStore: Sendable {
     }
   }
 
+  /// The `removal` of the queued `devices` row of `recipientDid`, or nil when there is none.
+  public func removalOf(conversationId: String, recipientDid: String) async throws -> Int? {
+    try await database.read { db in
+      try Int.fetchOne(
+        db,
+        sql: """
+          SELECT removal FROM message_control_outbox WHERE kind = 'DEVICES' \
+          AND conversation_id = :conversationId AND recipient_did = :recipientDid
+          """, arguments: ["conversationId": conversationId, "recipientDid": recipientDid])
+    }
+  }
+
   /// Every queued row, the oldest first.
   public func getAll() async throws -> [MessageControlOutboxRecord] {
     try await database.read { db in

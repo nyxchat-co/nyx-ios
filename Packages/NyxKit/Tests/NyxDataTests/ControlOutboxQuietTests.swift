@@ -159,6 +159,27 @@ struct ControlOutboxQuietTests {
     #expect(try await owed == ["DEVICES|\(Self.ana)"])
   }
 
+  @Test(
+    "a lost device's list leaves on a plain pass with nothing kept in memory, a quiet removal's waits"
+  )
+  func lostDeviceListLeavesByItsStoredMark() async throws {
+    follows.withLock { $0 = false }
+    try await direct("d1", peer: Self.ana)
+    try await direct("d2", peer: Self.ben)
+    try await repository.oweDevices(
+      conversationId: "d1", recipient: Self.ana, body: devicesBody,
+      removal: RemovalTelling.atOnce)
+    try await repository.oweDevices(
+      conversationId: "d2", recipient: Self.ben, body: devicesBody, removal: RemovalTelling.quiet)
+    // A later list over the row takes the removal in, and keeps its mark
+    try await repository.oweDevices(conversationId: "d1", recipient: Self.ana, body: devicesBody)
+
+    _ = try await repository.flush()
+
+    #expect(try types == [DIDCommType.devices.rawValue])
+    #expect(try await owed == ["DEVICES|\(Self.ben)"])
+  }
+
   @Test("an announce leaves the at-once mark of a list that already had it")
   func releaseKeepsAnEarlierMark() async throws {
     follows.withLock { $0 = false }

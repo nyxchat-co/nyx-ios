@@ -76,9 +76,9 @@ extension SessionContainer {
       OwnDeviceLists(
         store: deviceStore, roots: ownRoots, signer: NaviaListSigner(navia: app.naviaManager),
         outbox: syncOutbox,
-        oweList: { [unowned self] conversationId, recipient, list in
+        oweList: { [unowned self] conversationId, recipient, list, removal in
           try await controlOutboxRepository.oweDevices(
-            conversationId: conversationId, recipient: recipient, body: list)
+            conversationId: conversationId, recipient: recipient, body: list, removal: removal)
         },
         spares: { [unowned self] root, peer in
           guard let ik = try await ratchetService.pinnedKey(ourDid: root, peerDid: peer),
@@ -94,9 +94,6 @@ extension SessionContainer {
         },
         forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
         isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
-        release: { [unowned self] conversationId, recipient in
-          await releaseDeviceList(conversationId: conversationId, recipient: recipient)
-        },
         rings: ringTokenSync, closings: deviceClosings, clock: app.systemClock)
     }
   }
@@ -156,7 +153,8 @@ extension SessionContainer {
     single {
       UnlinkDeviceUseCase(
         store: deviceStore, directory: deviceDirectory, lists: ownDeviceLists, outbox: syncOutbox,
-        transport: linkTransport, closes: owedCloses)
+        transport: linkTransport, closes: owedCloses,
+        flush: { [unowned self] in _ = try? await controlOutboxRepository.flush() })
     }
   }
 

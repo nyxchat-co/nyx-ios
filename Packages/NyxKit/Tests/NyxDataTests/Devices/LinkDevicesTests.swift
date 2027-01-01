@@ -172,12 +172,12 @@ struct LinkDevicesTests {
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: { _ in false })
     let unlink = UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
-      closes: owedCloses(storage))
+      closes: owedCloses(storage), flush: {})
 
     let outcome = await unlink(Self.nonce)
 
@@ -280,13 +280,13 @@ struct LinkDevicesTests {
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: { _ in false })
     wire.answer(.unconfirmed)
     let outcome = await UnlinkDeviceUseCase(
       store: store, directory: directory, lists: lists, outbox: outbox, transport: transport,
-      closes: owedCloses(storage)
+      closes: owedCloses(storage), flush: {}
     )(Self.nonce)
 
     #expect(outcome == .removedUnreached)
@@ -368,7 +368,7 @@ struct LinkDevicesTests {
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: NamingListSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: NamingListSigner(), outbox: outbox, oweList: { _, _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: { _ in false })
     let keys = DeviceKeys(root: root, did: device, ik: ik, bundles: [])
@@ -400,6 +400,19 @@ struct LinkDevicesTests {
     #expect(try await store.ownDevice(id: Self.nonce) != nil)
   }
 
+  @Test("only the removal of a lost device sends what is owed at once", arguments: [false, true])
+  func lostDeviceSendsAtOnce(lost: Bool) async throws {
+    _ = await linker().link(code())
+    let flushed = OSAllocatedUnfairLock(initialState: 0)
+    let unlink = unlinkUseCase(
+      storage: storage, outbox: outbox, transport: transport,
+      flush: { flushed.withLock { $0 += 1 } })
+
+    _ = await unlink(Self.nonce, atOnce: lost)
+
+    #expect(flushed.withLock { $0 } == (lost ? 1 : 0))
+  }
+
   @Test("removing a device forgets its sessions and no one else's")
   func unlinkForgetsItsSessions() async throws {
     _ = await linker().link(code())
@@ -427,7 +440,7 @@ struct LinkDevicesTests {
   }
 
   @Test(
-    "the list of a new device is queued quietly, with a spare handed over or none, and a removed device's list leaves at once",
+    "a new device's list and a removed one's are owed, marked at once only for a lost device",
     arguments: [false, true])
   func linkingListIsQuiet(hasSpare: Bool) async throws {
     let root = "did:peer:2.EzRoot"
@@ -441,13 +454,14 @@ struct LinkDevicesTests {
         ]))
     _ = await linker().link(code())
     let device = try #require(try await store.ownDevice(id: Self.nonce))
-    let released = OSAllocatedUnfairLock(initialState: [String]())
-    let owed = OSAllocatedUnfairLock(initialState: [String]())
+    let owed = OSAllocatedUnfairLock(initialState: [Int]())
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       signer: FakeLinkSigner(), outbox: outbox,
-      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
+      oweList: { _, recipient, _, removal in
+        if recipient == peer { owed.withLock { $0.append(removal) } }
+      },
       spares: { root, peer in
         hasSpare
           ? SpareHandOver(
@@ -455,8 +469,7 @@ struct LinkDevicesTests {
             spare: SpareBundle(
               otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0))
           : nil
-      }, usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false },
-      release: { _, recipient in released.withLock { $0.append(recipient) } })
+      }, usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false })
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
     let keys = DeviceKeys(
@@ -464,11 +477,11 @@ struct LinkDevicesTests {
       bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
 
     try await lists.takeKeys(from: device, keys)
-    #expect(owed.withLock { $0 } == [peer])
-    #expect(released.withLock { $0 } == [])
-
     try await lists.withdraw(ownDeviceId: device.id)
-    #expect(released.withLock { $0 } == [peer])
+    try await lists.withdraw(ownDeviceId: device.id, atOnce: true)
+
+    #expect(
+      owed.withLock { $0 } == [RemovalTelling.none, RemovalTelling.quiet, RemovalTelling.atOnce])
   }
 
   @Test("a removed device's DID is forgotten again once its row is retired")
@@ -485,7 +498,7 @@ struct LinkDevicesTests {
     let lists = OwnDeviceLists(
       store: store,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in },
+      signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in },
       spares: { _, _ in nil }, usedLocally: { _ in false },
       forgetDevice: { gone in
         let retired = try await store.device(gone)?.retiredAt != nil
@@ -1455,12 +1468,12 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
 /// The removal of a device, over the fakes of the link tests.
 func unlinkUseCase(
   storage: TestDatabase, outbox: SyncOutbox, transport: FakeDeviceLinkTransport,
-  closings: any DidCloser = FakeDidCloser()
+  closings: any DidCloser = FakeDidCloser(), flush: @escaping @Sendable () async -> Void = {}
 ) -> UnlinkDeviceUseCase {
   let lists = OwnDeviceLists(
     store: storage.deviceStore,
     roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-    signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
+    signer: FakeLinkSigner(), outbox: outbox, oweList: { _, _, _, _ in }, spares: { _, _ in nil },
     usedLocally: { _ in false },
     forgetDevice: { did in
       try await RatchetStore(database: storage.database).deletePairsWith(peerDid: did)
@@ -1468,7 +1481,7 @@ func unlinkUseCase(
   return UnlinkDeviceUseCase(
     store: storage.deviceStore, directory: DeviceDirectory(store: storage.deviceStore),
     lists: lists, outbox: outbox, transport: transport,
-    closes: owedCloses(storage, wire: closings))
+    closes: owedCloses(storage, wire: closings), flush: flush)
 }
 
 /// `PendingLinkStore` in memory.

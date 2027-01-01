@@ -415,7 +415,6 @@ struct MailboxMigratorTests {
     #expect(try await tablet.devices(of: rotation.mailboxDid) == [LinkedTablet.did])
     #expect(try await tablet.isSentList(of: rotation.mailboxDid))
     #expect(tablet.owed.last == peer)
-    if !whileAwaited { #expect(tablet.released.isEmpty) }
   }
 
   @Test("the lists an earlier session left are settled once in each session")
