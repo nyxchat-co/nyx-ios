@@ -6830,6 +6830,21 @@ and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker'
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
 the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
 
+A device linked below Maximum has a link pair that is no mailbox, and gets one only by being linked
+again (`RelinkAtMaximum`, as nyx-android's). The sheet of a raise names such devices, and its yes
+asks for the PIN; the yes is noted before the level changes (`relink-owed:<id>` in `sync_revs`) and
+the devices are unlinked once `storeRaise` holds, at the change or at the next session
+(`AccountLevelCatchUp`). A level that did not take unlinks nothing. An account at Maximum already is
+asked once (`RelinkSheet`, over the app past the PIN); "Not now" keeps the device
+(`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices. No chat moves
+either way while an unlink is owed or a device is not asked about. Linked devices do not follow from
+a root that is no mailbox onto a mailbox: their rows are retired and no list under the new root
+names them. A removal signs no list of a root no chat has, and a list of a move is signed anew when
+the devices it names are no longer the ones there are (`list-resigned:<root>`), which the contacts
+are then owed. iOS differs: a linked device has no Unlink button on Linked devices, so the note there
+stands alone; and if the list of that sheet's devices cannot be read, the raise shows no sheet and
+says it failed.
+
 ## Linking a computer
 
 Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row

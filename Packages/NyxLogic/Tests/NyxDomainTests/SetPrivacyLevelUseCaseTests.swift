@@ -17,6 +17,84 @@ struct SetPrivacyLevelUseCaseTests {
     SetPrivacyLevelUseCase(routes: routes, push: registration)
   }
 
+  /// What a change of the level asked of the devices to unlink, with the level each step saw.
+  private final class Unlinking: RelinkOnRaise {
+    private struct Unwritten: Error {}
+
+    private let log = OSAllocatedUnfairLock(initialState: [String]())
+    private let routes: FakeMediatorRouteRepository
+    private let refusesToNote: Bool
+
+    init(_ routes: FakeMediatorRouteRepository, refusesToNote: Bool = false) {
+      self.routes = routes
+      self.refusesToNote = refusesToNote
+    }
+
+    var steps: [String] { log.withLock { $0 } }
+
+    func owe(_ ids: [String]) async throws {
+      if refusesToNote { throw Unwritten() }
+      let level = routes.privacyLevel
+      log.withLock { $0.append("owe \(ids.joined(separator: ",")) at \(level)") }
+    }
+
+    func finish() async throws {
+      let level = routes.privacyLevel
+      log.withLock { $0.append("finish at \(level)") }
+    }
+  }
+
+  private func unlinking(
+    _ routes: FakeMediatorRouteRepository, refusesToNote: Bool = false
+  ) -> (SetPrivacyLevelUseCase, Unlinking) {
+    let relink = Unlinking(routes, refusesToNote: refusesToNote)
+    let useCase = useCase(routes)
+    useCase.setRelink { relink }
+    return (useCase, relink)
+  }
+
+  @Test("the yes to unlink is noted before the raise and finished once it holds")
+  func yesIsNotedBeforeTheRaise() async {
+    let (useCase, relink) = unlinking(routes)
+
+    #expect(await useCase(.maximum, unlinking: ["d1", "d2"]) == .applied)
+
+    #expect(relink.steps == ["owe d1,d2 at standard", "finish at maximum"])
+  }
+
+  @Test("a raise that did not take is finished at the level it left")
+  func failedRaiseFinishesBelow() async {
+    let routes = FakeMediatorRouteRepository()
+    routes.raiseFails(true)
+    let (useCase, relink) = unlinking(routes)
+
+    #expect(await useCase(.maximum, unlinking: ["d1"]) == .notChanged)
+
+    #expect(relink.steps == ["owe d1 at standard", "finish at standard"])
+  }
+
+  @Test("a move below maximum notes nothing, and a yes that cannot be noted moves nothing")
+  func onlyMaximumNotes() async {
+    let (useCase, relink) = unlinking(routes)
+    #expect(await useCase(.tor, unlinking: ["d1"]) == .applied)
+    #expect(relink.steps == ["finish at tor"])
+
+    let refused = FakeMediatorRouteRepository()
+    let (unwritten, _) = unlinking(refused, refusesToNote: true)
+    #expect(await unwritten(.maximum, unlinking: ["d1"]) == .failed)
+    #expect(refused.calls.isEmpty)
+  }
+
+  @Test("a yes given at maximum is noted and finished, and what was left is finished again")
+  func yesAtMaximum() async {
+    let (useCase, relink) = unlinking(FakeMediatorRouteRepository(level: .maximum))
+
+    await useCase.unlinkAtMaximum(["d1"])
+    await useCase.finishRelink()
+
+    #expect(relink.steps == ["owe d1 at maximum", "finish at maximum", "finish at maximum"])
+  }
+
   @Test("each level maps to the flags its consumers read")
   func flags() {
     let table: [(PrivacyLevel, tor: Bool, maximum: Bool, push: Bool)] = [

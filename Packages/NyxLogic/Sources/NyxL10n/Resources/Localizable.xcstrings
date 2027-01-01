@@ -81783,6 +81783,338 @@
         }
       }
     },
+    "max_anonymity_relink_devices" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيُلغى ربط الأجهزة المربوطة قبل مستوى «أقصى» ويجب ربطها من جديد: %1$@. ستُفقد المحادثات التي عليها والرسائل التي لم تُرسل منها بعد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor der Stufe „Maximum“ verknüpfte Geräte werden getrennt und müssen neu verknüpft werden: %1$@. Chats darauf und noch nicht gesendete Nachrichten von ihnen gehen verloren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices linked before Maximum will be unlinked and have to be linked again: %1$@. Chats on them and messages not sent yet from them are lost."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los dispositivos vinculados antes del nivel Máximo se desvincularán y habrá que vincularlos de nuevo: %1$@. Se perderán sus chats y los mensajes que aún no hayan enviado."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دستگاه‌هایی که پیش از سطح «بیشینه» پیوند شده‌اند جدا می‌شوند و باید دوباره پیوند شوند: %1$@. گفتگوهای روی آن‌ها و پیام‌هایی که هنوز از آن‌ها فرستاده نشده از دست می‌رود."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appareils liés avant le niveau Maximum seront dissociés et devront être liés de nouveau : %1$@. Les conversations qu'ils contiennent et les messages pas encore envoyés depuis ceux-ci seront perdus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I dispositivi collegati prima del livello Massimo verranno scollegati e andranno collegati di nuovo: %1$@. Le chat su di essi e i messaggi non ancora inviati da essi andranno persi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最大」より前にリンクしたデバイスはリンクが解除され、もう一度リンクする必要があります: %1$@。それらのデバイスのチャットと、そこから未送信のメッセージは失われます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘최대’ 수준 전에 연결한 기기는 연결이 해제되며 다시 연결해야 해요: %1$@. 그 기기의 채팅과 아직 보내지 않은 메시지는 사라져요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os dispositivos vinculados antes do nível Máximo serão desvinculados e terão de ser vinculados de novo: %1$@. As conversas neles e as mensagens ainda não enviadas a partir deles serão perdidas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устройства, привязанные до уровня «Максимальный», будут отвязаны, и их нужно привязать заново: %1$@. Чаты на них и ещё не отправленные с них сообщения будут потеряны."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uređaji povezani pre nivoa „Maksimalni“ biće odvezani i moraju se ponovo povezati: %1$@. Razgovori na njima i još neposlate poruke sa njih biće izgubljeni."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“最高”级别之前关联的设备将被取消关联，需要重新关联：%1$@。这些设备上的聊天和尚未从这些设备发出的消息将会丢失。"
+          }
+        }
+      }
+    },
+    "max_anonymity_relink_keep" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا أبقيتها، تتوقف كل محادثة عن العمل عليها بمجرد انتقالها إلى مستوى «أقصى»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn du sie behältst, funktioniert jeder Chat darauf nicht mehr, sobald er auf „Maximum“ umgezogen ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you keep them, each chat stops working on them once it has moved to Maximum."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si los conservas, cada chat dejará de funcionar en ellos en cuanto pase al nivel Máximo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر نگهشان دارید، هر گفتگو همین که به سطح «بیشینه» منتقل شود دیگر روی آن‌ها کار نمی‌کند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si vous les gardez, chaque conversation cesse d'y fonctionner dès qu'elle passe au niveau Maximum."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se li tieni, ogni chat smette di funzionare su di essi appena passa al livello Massimo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのまま残すと、チャットは「最大」に移行されたものからそれらのデバイスで使えなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그대로 두면 채팅이 ‘최대’로 옮겨지는 대로 그 기기에서는 사용할 수 없게 돼요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se os mantiver, cada conversa deixa de funcionar neles assim que passar para o nível Máximo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если оставить их, каждый чат перестанет на них работать, как только перейдёт на уровень «Максимальный»."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ako ih zadržite, svaki razgovor će prestati da radi na njima čim pređe na nivo „Maksimalni“."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果保留这些设备，每个聊天一旦迁移到“最高”级别，就无法再在其上使用。"
+          }
+        }
+      }
+    },
+    "max_anonymity_relink_row" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رُبط قبل مستوى «أقصى». تتوقف المحادثات عن العمل عليه مع انتقالها إلى ذلك المستوى. أزله واربطه من جديد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vor „Maximum“ verknüpft. Chats funktionieren darauf nicht mehr, sobald sie auf diese Stufe umziehen. Entferne es und verknüpfe es neu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked before Maximum. Chats stop working on it as they move to that level. Remove it and link it again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculado antes del nivel Máximo. Los chats dejan de funcionar en él a medida que pasan a ese nivel. Quítalo y vincúlalo de nuevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "پیش از «بیشینه» پیوند شده است. گفتگوها با منتقل شدن به آن سطح دیگر روی آن کار نمی‌کنند. حذفش کنید و دوباره پیوندش دهید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lié avant le niveau Maximum. Les conversations cessent d'y fonctionner à mesure qu'elles passent à ce niveau. Retirez-le et liez-le de nouveau."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collegato prima del livello Massimo. Le chat smettono di funzionare su di esso man mano che passano a quel livello. Rimuovilo e collegalo di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最大」より前にリンクされています。チャットは「最大」に移行されるとこのデバイスで使えなくなります。削除してもう一度リンクしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘최대’ 전에 연결한 기기예요. 채팅이 그 수준으로 옮겨지면 이 기기에서는 사용할 수 없어요. 제거한 뒤 다시 연결하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculado antes do nível Máximo. As conversas deixam de funcionar nele à medida que passam para esse nível. Remova-o e vincule-o de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Привязано до уровня «Максимальный». Чаты перестают на нём работать по мере перехода на этот уровень. Удалите его и привяжите заново."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povezan pre nivoa „Maksimalni“. Razgovori na njemu prestaju da rade kako prelaze na taj nivo. Uklonite ga i povežite ponovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“最高”级别之前关联。聊天迁移到该级别后将无法在此设备上使用。请移除后重新关联。"
+          }
+        }
+      }
+    },
+    "max_anonymity_relink_this" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رُبط هذا الجهاز قبل مستوى «أقصى». لاستخدامه بهذا المستوى، ألغِ ربطه واربطه من جديد من هاتفك. ستُفقد المحادثات التي عليه والرسائل التي لم تُرسل منه بعد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Gerät wurde vor der Stufe „Maximum“ verknüpft. Um es auf dieser Stufe zu nutzen, trenne es und verknüpfe es neu von deinem Telefon aus. Chats darauf und noch nicht gesendete Nachrichten von ihm gehen verloren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device was linked before Maximum. To use it at Maximum, unlink it and link it again from your phone. Chats on it and messages not sent yet from it are lost."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este dispositivo se vinculó antes del nivel Máximo. Para usarlo en ese nivel, desvincúlalo y vuelve a vincularlo desde tu teléfono. Se perderán sus chats y los mensajes que aún no haya enviado."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این دستگاه پیش از سطح «بیشینه» پیوند شده است. برای استفاده از آن در این سطح، جدایش کنید و دوباره از تلفن خود پیوندش دهید. گفتگوهای روی آن و پیام‌هایی که هنوز از آن فرستاده نشده از دست می‌رود."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet appareil a été lié avant le niveau Maximum. Pour l'utiliser à ce niveau, dissociez-le puis liez-le de nouveau depuis votre téléphone. Ses conversations et les messages pas encore envoyés depuis celui-ci seront perdus."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo dispositivo è stato collegato prima del livello Massimo. Per usarlo a quel livello, scollegalo e collegalo di nuovo dal telefono. Le sue chat e i messaggi non ancora inviati da qui andranno persi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスは「最大」より前にリンクされました。「最大」で使うには、リンクを解除してスマートフォンからもう一度リンクしてください。このデバイスのチャットと、ここから未送信のメッセージは失われます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기는 ‘최대’ 수준 전에 연결했어요. ‘최대’에서 사용하려면 연결을 해제한 뒤 휴대전화에서 다시 연결하세요. 이 기기의 채팅과 아직 보내지 않은 메시지는 사라져요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este dispositivo foi vinculado antes do nível Máximo. Para usá-lo nesse nível, desvincule-o e vincule-o de novo a partir do telefone. As conversas nele e as mensagens ainda não enviadas a partir dele serão perdidas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это устройство привязано до уровня «Максимальный». Чтобы использовать его на этом уровне, отвяжите его и привяжите заново с телефона. Чаты на нём и ещё не отправленные с него сообщения будут потеряны."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj uređaj je povezan pre nivoa „Maksimalni“. Da biste ga koristili na tom nivou, odvežite ga i ponovo povežite sa telefona. Razgovori na njemu i još neposlate poruke sa njega biće izgubljeni."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备是在“最高”级别之前关联的。要在该级别使用它，请取消关联，再用手机重新关联。此设备上的聊天和尚未从此设备发出的消息将会丢失。"
+          }
+        }
+      }
+    },
     "maximum_from_main_device" : {
       "extractionState" : "manual",
       "localizations" : {

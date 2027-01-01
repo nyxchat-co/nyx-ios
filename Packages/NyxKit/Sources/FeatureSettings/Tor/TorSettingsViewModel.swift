@@ -1,4 +1,5 @@
 import Foundation
+import NyxDesignSystem
 import NyxDomain
 import NyxFoundation
 import Observation
@@ -52,6 +53,8 @@ public struct TorSettingsUiState: Sendable, Hashable, CustomStringConvertible {
   /// A linked device picked a level below its main device's: the screen says where to lower it
   /// first.
   public var showLowerOnMain: Bool
+  /// What the raise to maximum that waits asks of the devices linked below it.
+  public var relink = RelinkNeed()
   /// How far the move of the chats between the main account and mailboxes is, for the progress card.
   public var moveProgress: MailboxMigrationProgress?
 
@@ -130,6 +133,9 @@ public struct Anonymity: Sendable {
 /// had not run by then is skipped, and one that was running ends with a release of its own. The
 /// draft of the bridge lines lives here and in no saved state, since it holds bridge addresses.
 ///
+/// A move to maximum names the devices it unlinks on the sheet that asks, and asks for the PIN
+/// before it does.
+///
 /// The privacy level is picked from a selector; the change runs past the screen for the same
 /// reason as Apply, and the level itself is held by `SetPrivacyLevelUseCase`, not by the screen:
 /// leaving the screen changes nothing.
@@ -152,6 +158,10 @@ public final class TorSettingsViewModel: BaseViewModel {
   private let isTorForAllAvailable: IsTorForAllAvailableUseCase
   private let setPrivacyLevel: SetPrivacyLevelUseCase
   private let anonymity: Anonymity?
+  private let relink: any RelinkService
+
+  /// The PIN prompt in front of a move that unlinks a device.
+  @ObservationIgnored public let stepUp: PinStepUpPrompt
 
   @ObservationIgnored private let torCalls = AsyncLock()
   @ObservationIgnored private var hasAppeared = false
@@ -178,10 +188,14 @@ public final class TorSettingsViewModel: BaseViewModel {
     observePrivacyLevel: ObservePrivacyLevelUseCase,
     isTorForAllAvailable: IsTorForAllAvailableUseCase,
     setPrivacyLevel: SetPrivacyLevelUseCase,
+    relink: any RelinkService,
+    pinStepUp: PinStepUp,
     anonymity: Anonymity? = nil,
     globalErrorHandler: (any ErrorHandler)? = nil
   ) {
     self.anonymity = anonymity
+    self.relink = relink
+    stepUp = pinStepUp.prompt()
     self.observeState = observeState
     self.observeRoute = observeRoute
     self.getBridges = getBridges
@@ -352,7 +366,7 @@ public final class TorSettingsViewModel: BaseViewModel {
     state.notice = nil
     // A raise is never below anybody
     if level > state.privacyLevel {
-      state.pendingLevel = level
+      askToRaise(level)
       return
     }
     Task { [self] in
@@ -369,6 +383,19 @@ public final class TorSettingsViewModel: BaseViewModel {
     }
   }
 
+  /// The sheet of a raise names what it unlinks, so it waits until that is read.
+  private func askToRaise(_ level: PrivacyLevel) {
+    Task { [self] in
+      do {
+        state.relink = try await relink.need()
+        state.pendingLevel = level
+      } catch {
+        log.warning("The linked devices were not read: \(errorTypeName(error))")
+        state.notice = .failed
+      }
+    }
+  }
+
   public func onLowerOnMainDismissed() {
     state.showLowerOnMain = false
   }
@@ -379,18 +406,31 @@ public final class TorSettingsViewModel: BaseViewModel {
 
   public func onLevelConfirmed() {
     guard let level = state.pendingLevel else { return }
+    let unlinking = level.maxAnonymity ? state.relink.devices.map(\.id) : []
+    if unlinking.isEmpty {
+      confirmed(level)
+    } else {
+      // Closing the prompt leaves the sheet as it was, and nothing changed
+      stepUp.require { [self] in
+        guard state.pendingLevel == level else { return }
+        confirmed(level, unlinking: unlinking)
+      }
+    }
+  }
+
+  private func confirmed(_ level: PrivacyLevel, unlinking: [String] = []) {
     state.pendingLevel = nil
     guard !state.isSwitchingRoute, level != state.privacyLevel else { return }
-    applyLevel(level)
+    applyLevel(level, unlinking: unlinking)
   }
 
   /// The change runs past the screen, so leaving it does not cut it short.
-  private func applyLevel(_ level: PrivacyLevel) {
+  private func applyLevel(_ level: PrivacyLevel, unlinking: [String] = []) {
     changingLevel = true
     state.isSwitchingRoute = true
     state.notice = nil
     Task { [self] in
-      let result = await setPrivacyLevel(level)
+      let result = await setPrivacyLevel(level, unlinking: unlinking)
       state.notice =
         switch result {
         case .applied, .belowMain: nil

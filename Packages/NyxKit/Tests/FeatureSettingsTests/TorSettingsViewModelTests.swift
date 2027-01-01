@@ -17,6 +17,7 @@ struct TorSettingsViewModelTests {
   private let routes = FakeMediatorRouteRepository()
   private let registration = FakePushRegistrationRepository()
   private let sink = RecordingLogSink()
+  private let relink = FakeRelinkService()
   private let bin = TorViewModelBin()
 
   private func viewModel() -> TorSettingsViewModel { viewModel(over: routes) }
@@ -36,7 +37,8 @@ struct TorSettingsViewModelTests {
           resetTor: ResetTorUseCase(repository: repository),
           observePrivacyLevel: ObservePrivacyLevelUseCase(repository: routes),
           isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: routes),
-          setPrivacyLevel: level ?? setPrivacyLevel(routes))
+          setPrivacyLevel: level ?? setPrivacyLevel(routes),
+          relink: relink, pinStepUp: PinStepUpTesting.stepUp())
       })
   }
 
@@ -263,6 +265,41 @@ struct TorSettingsViewModelTests {
     #expect(vm.state.notice == nil)
   }
 
+  @Test("a raise that unlinks a device asks for the PIN, and a prompt closed changes nothing")
+  func unlinkAsksForThePin() async {
+    relink.set(RelinkNeed(devices: [RelinkDevice(id: "d1", name: "Tablet")]))
+    let level = setPrivacyLevel(routes)
+    level.setRelink { [relink] in relink }
+    let vm = viewModel(over: routes, level: level)
+    vm.onAppear()
+    vm.onPrivacyLevelSelected(.maximum)
+    #expect(await waitUntil { vm.state.pendingLevel == .maximum })
+    #expect(vm.state.relink.devices.map(\.name) == ["Tablet"])
+
+    vm.onLevelConfirmed()
+    #expect(vm.stepUp.state != nil)
+    vm.stepUp.dismiss()
+    #expect(vm.state.pendingLevel == .maximum)
+    #expect(routes.calls.isEmpty && relink.owed.isEmpty)
+
+    vm.onLevelConfirmed()
+    #expect(await PinStepUpTesting.pass(vm.stepUp))
+    #expect(await waitUntil { vm.state.privacyLevel == .maximum && !vm.state.isSwitchingRoute })
+    #expect(relink.owed == ["d1"])
+  }
+
+  @Test("a raise whose devices cannot be read asks nothing and says it failed")
+  func unreadDevicesStopTheRaise() async {
+    relink.failReads()
+    let vm = viewModel()
+    vm.onAppear()
+
+    vm.onPrivacyLevelSelected(.maximum)
+
+    #expect(await waitUntil { vm.state.notice == .failed })
+    #expect(vm.state.pendingLevel == nil && routes.calls.isEmpty)
+  }
+
   enum Refusal { case raiseUnstored, lowerFails, raiseFails }
 
   @Test(
@@ -290,6 +327,7 @@ struct TorSettingsViewModelTests {
     #expect(await waitUntil { vm.state.privacyLevel == from })
 
     vm.onPrivacyLevelSelected(to)
+    if to.maxAnonymity { #expect(await waitUntil { vm.state.pendingLevel == to }) }
     vm.onLevelConfirmed()
 
     #expect(await waitUntil { vm.state.notice == notice && !vm.state.isSwitchingRoute })

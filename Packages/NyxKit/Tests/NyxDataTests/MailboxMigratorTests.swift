@@ -51,6 +51,7 @@ struct MailboxMigratorTests {
 
   private func migrator(
     on: Bool = true, lists: any RebindLists = NoRebindLists(),
+    movesHeld: @escaping @Sendable () async -> Bool = { false },
     devicesPending: @escaping @Sendable () async -> Int = { 0 },
     mintDevice: @escaping @Sendable () async -> Void = {},
     mintDevices: @escaping @Sendable () async -> Int = { 0 }, isMain: Bool = true,
@@ -67,6 +68,7 @@ struct MailboxMigratorTests {
       receiveDids: minting, naviaRepository: navia, channel: channel,
       hasSession: { did, _ in answered.withLock { $0.contains(did) } }, closeDid: { _ in true },
       oweResend: oweResend, linkedDevices: linkedDevices, lists: lists,
+      movesHeld: movesHeld,
       linkPair: linkPair ?? .none(), firstWrites: .none(storage),
       devicesPending: devicesPending,
       mintDevice: mintDevice, mintDevices: mintDevices, isMain: { isMain },
@@ -414,6 +416,19 @@ struct MailboxMigratorTests {
     #expect(try await tablet.isSentList(of: rotation.mailboxDid))
     #expect(tablet.owed.last == peer)
     if !whileAwaited { #expect(tablet.released.isEmpty) }
+  }
+
+  @Test("no chat moves while the moves are held")
+  func heldMovesNothing() async {
+    let held = OSAllocatedUnfairLock(initialState: true)
+    let migrator = migrator(movesHeld: { held.withLock { $0 } })
+
+    await migrator.run()
+    #expect(channel.rotations.isEmpty)
+
+    held.withLock { $0 = false }
+    await migrator.run()
+    #expect(channel.rotations.count == 1)
   }
 
   @Test("a linked device moves no chat")
