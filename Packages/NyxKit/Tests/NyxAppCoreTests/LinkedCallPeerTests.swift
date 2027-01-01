@@ -2,6 +2,7 @@ import Foundation
 import NyxData
 import NyxDomain
 import NyxPersistence
+import NyxProtocol
 import NyxSecurity
 import NyxTestSupport
 import Testing
@@ -9,10 +10,11 @@ import Testing
 @testable import NyxAppCore
 @testable import NyxCall
 
-/// The peer of a call on a linked device carries the DID this device speaks as, through the
-/// shipping container: the chat itself names the main device's.
+/// Linked devices through the shipping container: the peer of a call carries the DID this device
+/// speaks as, where the chat itself names the main device's, and the main device gives the ring
+/// tokens again. The database is the test host's one, so each test clears the devices it files.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct LinkedCallPeerTests {
   private static let chat = "c1"
   private static let root = "did:peer:2.EzOurRoot"
@@ -34,6 +36,7 @@ struct LinkedCallPeerTests {
         controller: QuietCallController())
     }
     let session = container.session()
+    try await session.deviceStore.deleteAllOwnDevices()
     try await session.conversationStore.insertConversation(
       ConversationMapper.toEntity(
         Conversation(
@@ -92,6 +95,35 @@ struct LinkedCallPeerTests {
 
     #expect(try await store.callPeer(conversationID: Self.chat) == nil)
 
+    try await session.deviceStore.deleteAllOwnDevices()
+    #expect(manager.onLocked())
+    try #require(await waitUntil { !manager.isAuthenticated })
+    try session.database.close()
+  }
+
+  @Test("a read that names its messages, from a linked device, gives it the ring tokens again")
+  func heardDeviceIsGivenTheTokens() async throws {
+    let harness = try ContainerHarness()
+    try harness.makeDatabase()
+    let container = harness.container
+    let manager = container.authenticationStateManager
+    manager.setSetupCompletedState(true)
+    container.keyGate.load(.testKeys())
+    try await manager.onLoginSuccess()
+    let session = container.session()
+    try await session.deviceStore.deleteAllOwnDevices()
+    try await session.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "computer", platform: "desktop", main: false, linkOurDid: "ours",
+        linkPeerDid: "peer"))
+
+    try await session.syncApplier.applySync(
+      messageJson: SyncBody.frameOf(
+        [.read(conv: "none", until: 1, ids: [])], from: "peer", to: "ours"))
+
+    #expect(try await session.deviceStore.gaveRingsAgain(deviceId: "d1"))
+
+    try await session.deviceStore.deleteAllOwnDevices()
     #expect(manager.onLocked())
     try #require(await waitUntil { !manager.isAuthenticated })
     try session.database.close()

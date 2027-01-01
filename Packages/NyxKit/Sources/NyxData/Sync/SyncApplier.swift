@@ -29,6 +29,9 @@ public struct SyncEffects: Sendable {
   public var retellPicture: @Sendable (_ conversationId: String?) async -> Void
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
+  /// The linked device `deviceId` wrote this main device an item that only an app which keeps
+  /// ring tokens writes (`RingTokenSync.giveAgain`).
+  public var heardRingKeeper: @Sendable (_ deviceId: String) async -> Void
   /// An item that linking owns, from the device `device` that may send it.
   public var linking: @Sendable (_ item: SyncItem, _ device: OwnDeviceRecord) async throws -> Void
   /// Deletes the direct chat the way a `chat-delete` of its peer does, without telling anyone.
@@ -105,8 +108,10 @@ public struct SyncEffects: Sendable {
     groupCallStarted:
       @escaping @Sendable (GroupCallStartBody, String, String, Int64) async throws -> Void = {
         _, _, _, _ in
-      }
+      },
+    heardRingKeeper: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
+    self.heardRingKeeper = heardRingKeeper
     self.groupCallStarted = groupCallStarted
     self.retellPicture = retellPicture
     self.makeAvatar = makeAvatar
@@ -262,6 +267,7 @@ public final class SyncApplier: SyncFramesRepository {
       var late: Set<String> = []
       // A level that could not be taken holds up nothing else: the frame fails once the rest is in
       var untaken: (any Error)?
+      var keepsRings = false
       for item in SyncBody.decode(frame.body) {
         guard
           Self.allows(item.kind, senderIsMain: sender.main, receiverIsMain: receiverIsMain)
@@ -270,12 +276,14 @@ public final class SyncApplier: SyncFramesRepository {
             "A sync item that this device may not send was dropped: \(item.kind.rawValue)")
           continue
         }
+        if !sender.main, Self.isOfRingKeeper(item) { keepsRings = true }
         do {
           if let chat = try await apply(item, from: sender) { late.insert(chat) }
         } catch  where item.kind == .settings {
           untaken = error
         }
       }
+      if keepsRings { await effects.heardRingKeeper(sender.id) }
       try await tellOfLate(late)
       if let untaken { throw untaken }
     }
@@ -290,6 +298,7 @@ public final class SyncApplier: SyncFramesRepository {
   ) async throws {
     try await SyncOutbox.$applyingRemote.withValue(true) {
       var late: Set<String> = []
+      var keepsRings = false
       for item in SyncBody.decode(body) {
         let ofChat: Bool
         switch item.kind {
@@ -307,9 +316,21 @@ public final class SyncApplier: SyncFramesRepository {
           log.warning("A member list of a linked device was dropped")
           continue
         }
+        if Self.isOfRingKeeper(item) { keepsRings = true }
         if let chat = try await applyItem(item, linked: linked) { late.insert(chat) }
       }
+      if keepsRings, let linked { await effects.heardRingKeeper(linked) }
       try await tellOfLate(late)
+    }
+  }
+
+  /// A `read` that names the messages and a `sent` that says when: members that came with the
+  /// keeping of ring tokens.
+  private static func isOfRingKeeper(_ item: SyncItem) -> Bool {
+    switch item {
+    case .read(_, _, let ids): ids != nil
+    case .sent(_, _, let sentAt): sentAt != nil
+    default: false
     }
   }
 

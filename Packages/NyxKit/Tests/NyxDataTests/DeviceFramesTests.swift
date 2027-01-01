@@ -3,6 +3,7 @@ import NyxFoundation
 import NyxNavia
 import NyxProtocol
 import Testing
+import os
 
 @testable import NyxData
 @testable import NyxPersistence
@@ -146,6 +147,22 @@ struct DeviceFramesTests {
     #expect(try await storage.devices.isRetired(Self.laptop))
     #expect(try await storage.ratchet.sessionCount(ourDid: Self.ours, peerDid: Self.phone) == 0)
     #expect(try await storage.devices.listTag(Self.root) == nil)
+  }
+
+  @Test("after a rebind what hangs on the root is told, with a list or without")
+  func reboundIsTold() async throws {
+    try await givenAMovedRoot()
+    let told = OSAllocatedUnfairLock(initialState: 0)
+    let verifier = verifier
+    let telling = DeviceListIntake(
+      store: storage.deviceStore, ratchet: storage.ratchet, peers: directory,
+      verify: { try await verifier.verify($0, root: $1) },
+      onApplied: { told.withLock { $0 += 1 } })
+
+    try await telling.applyRebound(
+      ourDid: Self.ours, oldRoot: Self.root, newRoot: Self.newRoot, list: nil)
+
+    #expect(told.withLock { $0 } == 1)
   }
 
   @Test("a list signed under another root does not follow the rebind")

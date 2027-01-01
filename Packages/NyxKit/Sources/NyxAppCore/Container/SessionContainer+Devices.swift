@@ -83,7 +83,7 @@ extension SessionContainer {
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
-        clock: app.systemClock)
+        rings: ringTokenSync, clock: app.systemClock)
     }
   }
 
@@ -404,6 +404,10 @@ extension SessionContainer {
     single {
       RingTokenSync(
         store: deviceStore, directory: deviceDirectory, roots: ownRoots, outbox: syncOutbox,
+        level: { [unowned app] in
+          app.mediatorRouteRepository.isLevelKnown
+            ? app.mediatorRouteRepository.privacyLevel.backupName : nil
+        },
         derive: { [naviaManager = app.naviaManager] ours, callee in
           try await naviaManager.ringToken(ownDid: ours, peerDid: callee)
         })

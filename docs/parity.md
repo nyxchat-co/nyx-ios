@@ -6909,6 +6909,18 @@ The sync items and their rules are nyx-android's (`docs/protocols/groups.md`).
   an act; nyx-android appends each.
 - Nothing of a whistle is queued for a device.
 
+## Calls of a linked device
+
+The rules are nyx-android's (`docs/protocols/calls.md`).
+
+- Ring tokens given again: the first item from a linked device that only an app which keeps ring
+  tokens writes (`ids` on a `read`, `sent_at` on a `sent`, on the link pair or a chat's mailbox)
+  makes the main device queue it the account's name and level under the revision held, then the
+  token of every chat (`RingTokenSync.giveAgain`), once, noted in `sync_revs` as
+  `rings-again:<device id>`. A move of a chat, ours or the contact's, gives the token of the new
+  pair (`forgetGiven`, `OwnDeviceLists.settle`, `DeviceListIntake.applyRebound`). None of it leaves
+  as a frame of its own.
+
 ## Group admin handover
 
 The rules are nyx-android's (`docs/protocols/groups.md`, "Handing the group over").

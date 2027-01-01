@@ -659,6 +659,67 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  // MARK: - Ring tokens given again
+
+  private static let ringsAgainPrefix = "rings-again:"
+
+  /// Whether the linked device `deviceId` was given its ring tokens once more, on being heard to
+  /// run an app that keeps them.
+  public func gaveRingsAgain(deviceId: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db, sql: "SELECT 1 FROM sync_revs WHERE key = ?",
+        arguments: [Self.ringsAgainPrefix + deviceId]) ?? false
+    }
+  }
+
+  public func noteRingsAgain(deviceId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: [Self.ringsAgainPrefix + deviceId])
+    }
+  }
+
+  /// The linked devices `gaveRingsAgain` holds for.
+  public func devicesGivenRingsAgain() async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT substr(key, length(:prefix) + 1) FROM sync_revs \
+          WHERE substr(key, 1, length(:prefix)) = :prefix
+          """,
+        arguments: ["prefix": Self.ringsAgainPrefix])
+    }
+  }
+
+  /// Drops every such mark, so that each device is given its tokens again when next heard.
+  public func forgetRingsAgain() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
+        arguments: ["prefix": Self.ringsAgainPrefix])
+    }
+  }
+
+  /// Forgets that the tokens of `callees`, of every callee when nil, were given to `deviceIds`.
+  public func forgetRingGiven(deviceIds: [String], callees: [String]? = nil) async throws {
+    try await database.write { db in
+      for deviceId in deviceIds {
+        guard let callees else {
+          try db.execute(sql: "DELETE FROM ring_given WHERE device_id = ?", arguments: [deviceId])
+          continue
+        }
+        for callee in callees {
+          try db.execute(
+            sql: "DELETE FROM ring_given WHERE device_id = ? AND callee = ?",
+            arguments: [deviceId, callee])
+        }
+      }
+    }
+  }
+
   // MARK: - Linking
 
   /// Stores `list` as it is, as the main device signed it or as a linked device received it, with
@@ -1060,8 +1121,8 @@ public struct DeviceStore: Sendable {
   public func deleteOwnDevice(id: String) async throws {
     try await database.write { db in
       try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
-        arguments: [Self.replacedPrefix + id, Self.codePrefix + id])
+        sql: "DELETE FROM sync_revs WHERE key IN (?, ?, ?)",
+        arguments: [Self.replacedPrefix + id, Self.codePrefix + id, Self.ringsAgainPrefix + id])
       try db.execute(sql: "DELETE FROM own_devices WHERE id = :id", arguments: ["id": id])
       // A raise kept for a linked device is nobody's once none is linked
       try db.execute(
@@ -1092,7 +1153,7 @@ public struct DeviceStore: Sendable {
         sql:
           "DELETE FROM sync_revs WHERE key LIKE '\(Self.replacedPrefix)%' OR key LIKE '\(Self.codePrefix)%'"
       )
-      for prefix in [Self.movedRootPrefix, Self.firstWritePrefix] {
+      for prefix in [Self.movedRootPrefix, Self.firstWritePrefix, Self.ringsAgainPrefix] {
         try db.execute(
           sql: "DELETE FROM sync_revs WHERE substr(key, 1, length(:prefix)) = :prefix",
           arguments: ["prefix": prefix])

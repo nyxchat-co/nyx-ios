@@ -35,7 +35,7 @@ struct LinkedTablet {
     return LinkedTablet(db: db, device: device)
   }
 
-  init(db: TestDatabase, device: OwnDeviceRecord) {
+  init(db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
     let wire = ScriptedControlWire()
@@ -44,17 +44,20 @@ struct LinkedTablet {
     self.device = device
     releasedLog = released
     owedLog = owed
+    let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
+    let outbox = SyncOutbox(
+      store: SyncStore(database: db.database), devices: db.deviceStore,
+      conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
+      clock: ManualClock(wallMillis: 10_000))
+    let rings = RingTokenSync(
+      store: db.deviceStore, directory: db.devices, roots: roots, outbox: outbox,
+      derive: { _, _ in Data(count: 32) })
     lists = OwnDeviceLists(
-      store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      signer: NamingListSigner(),
-      outbox: SyncOutbox(
-        store: SyncStore(database: db.database), devices: db.deviceStore,
-        conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
-        clock: ManualClock(wallMillis: 10_000)),
+      store: db.deviceStore, roots: roots, signer: NamingListSigner(), outbox: outbox,
       oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      release: { _, recipient in released.withLock { $0.append(recipient) } })
+      release: { _, recipient in released.withLock { $0.append(recipient) } },
+      rings: givesRings ? rings : nil)
   }
 
   func report(root: String, peer: String) async throws {
@@ -119,6 +122,30 @@ struct MovedRootTests {
     #expect(try await tablet.isSentList(of: Self.third))
     #expect(tablet.owed == [Self.ana])
     #expect(tablet.released.isEmpty)
+  }
+
+  @Test("the token of a moved chat is given anew once the move is settled, and not with it")
+  func movedChatIsGivenAgain() async throws {
+    try await chat(from: Self.second)
+    let device = try await LinkedTablet.link(to: db).device
+    let tablet = LinkedTablet(db: db, device: device, givesRings: true)
+    try await db.deviceStore.noteRingsAgain(deviceId: device.id)
+    try await db.deviceStore.markRingGiven(deviceId: device.id, callees: [Self.ana])
+    func owed() async throws -> [String] {
+      try await db.deviceStore.ringNotGiven(deviceId: device.id, among: [Self.ana])
+    }
+    func queued() async throws -> Int {
+      try await SyncStore(database: db.database).pending(deviceId: device.id)
+        .filter { $0.body.contains(Self.ana) }.count
+    }
+
+    try await tablet.lists.moved(old: Self.first, new: Self.second)
+    #expect(try await owed() == [Self.ana])
+    #expect(try await queued() == 0)
+
+    try await tablet.lists.settle(new: Self.second)
+    #expect(try await owed().isEmpty)
+    #expect(try await queued() == 1)
   }
 
   @Test("a later move from the same root replaces the note of an earlier one")

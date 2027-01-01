@@ -71,7 +71,8 @@ struct HubRelayTests {
   private func applier(
     _ outbox: SyncOutbox, routes: any SyncRoutes = LinkPairSyncRoutes(),
     whileDecoding: @escaping @Sendable () async -> Void = {},
-    beforePassingOn: @escaping @Sendable () async -> Void = {}
+    beforePassingOn: @escaping @Sendable () async -> Void = {},
+    heard: @escaping @Sendable (String) async -> Void = { _ in }
   ) -> SyncApplier {
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
@@ -127,7 +128,8 @@ struct HubRelayTests {
           return $0.last == 0 ? nil : $0 + Data([7])
         },
         takeAvatar: { try await account.takeAvatar($0, rev: $1) },
-        retellPicture: { await outbox.retellPicture(conversationId: $0) }),
+        retellPicture: { await outbox.retellPicture(conversationId: $0) },
+        heardRingKeeper: heard),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -768,5 +770,27 @@ struct HubRelayTests {
 
     await outbox.flush(.conversation(Self.chat))
     #expect(wire.sent.map(\.to) == ["did:mb:c1-d2"])
+  }
+
+  @Test(
+    "a read that names its messages, or a sent that says when, is heard as of an app with ring tokens",
+    arguments: [
+      (SyncItem.read(conv: chat, until: 5, ids: []), true),
+      (SyncItem.read(conv: chat, until: 5, ids: nil), false),
+      (SyncItem.sent(conv: chat, inner: JSONObject(), sentAt: 5), true),
+      (SyncItem.sent(conv: chat, inner: JSONObject()), false),
+    ])
+  func heardOnEitherPair(item: SyncItem, isHeard: Bool) async throws {
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.root, deviceDid: Self.inChat, ik: Data(count: 32), ownerDeviceId: "d1"))
+    let heard = OSAllocatedUnfairLock(initialState: [String]())
+    let note: @Sendable (String) async -> Void = { id in heard.withLock { $0.append(id) } }
+
+    try await fromD1(applier(outbox(), heard: note), [item])
+    try await applier(outbox(Isolated()), routes: Isolated(), heard: note)
+      .applySync(messageJson: onChatMailbox([item], via: Self.inChat))
+
+    #expect(heard.withLock { $0 } == (isHeard ? ["d1", "d1"] : []))
   }
 }

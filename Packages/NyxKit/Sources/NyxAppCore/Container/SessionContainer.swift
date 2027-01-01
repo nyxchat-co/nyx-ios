@@ -445,7 +445,8 @@ public final class SessionContainer: Sendable {
             else { return }
             _ = try await groupCallRepository.applyStart(
               start, from: ourDid, conversation: conversation, receivedAt: at)
-          }),
+          },
+          heardRingKeeper: { [unowned self] in await ringTokenSync.giveAgain(deviceId: $0) }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
   }
