@@ -110,9 +110,12 @@ public struct DeviceDirectory: Sendable {
     return try await store.list(root: did)?.own == true
   }
 
-  /// The tag of the list of the root `did` belongs to, the `dl` of a message sent to `did`.
+  /// The tag of the list of the root `did` belongs to, the `dl` of a message sent to `did`. Nil
+  /// while a device of that root is marked closed, which asks the root for its list again.
   public func listTag(forPeer did: String) async throws -> String? {
-    try await listTag(rootOf(did))
+    let root = try await rootOf(did)
+    if try await store.hasClosed(root: root) { return nil }
+    return try await listTag(root)
   }
 
   /// The spare bundle `peerDid` parked with our `ourDid`, taken out of the store, or nil when it

@@ -179,4 +179,38 @@ struct OwedClosesTests {
 
     #expect(wire.frames == [.init(dids: ["b-chat"], mailbox: "did:mailbox")])
   }
+
+  @Test("a level that was lower for a while leaves nothing due at Maximum")
+  func dippedLevel() async throws {
+    maximum = true
+    try await hold("b-chat", via: "did:mailbox")
+    let owed = closes(mailboxes: ["did:mailbox"])
+    try await owed.owe(ownDeviceId: "d1")
+
+    // The pass of a main connection, which does not carry this one
+    maximum = false
+    await owed.run()
+    maximum = true
+    await owed.run(onLink: "did:mailbox")
+
+    #expect(wire.frames.isEmpty)
+    #expect(try await owed.dueMailboxes().isEmpty)
+    #expect(try await store.closings(ownDeviceId: "d1").map(\.owedAt) == [OwedCloses.heldBack])
+  }
+
+  @Test("a device removed below Maximum is not closed on a mailbox at Maximum without the choice")
+  func raisedLevel() async throws {
+    try await hold("a-account", account: true)
+    try await hold("b-chat", via: "did:mailbox")
+    try await hold("c-other")
+    let owed = closes(mailboxes: ["did:mailbox"])
+    try await owed.owe(ownDeviceId: "d1")
+
+    maximum = true
+    await owed.run()
+    await owed.run(onLink: "did:mailbox")
+
+    #expect(wire.frames == [.init(dids: ["c-other", "a-account"], mailbox: nil)])
+    #expect(try await owed.dueMailboxes().isEmpty)
+  }
 }

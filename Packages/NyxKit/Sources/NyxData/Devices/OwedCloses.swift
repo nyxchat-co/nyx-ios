@@ -9,11 +9,13 @@ import NyxProtocol
 ///
 /// At Maximum each closing goes only on the socket that already forwards to its DID: on the main
 /// connection, or on a mailbox's own link, and the ones on a mailbox only when the person chose to
-/// cut at once. Below Maximum every closing is owed, and that of a link pair that is a mailbox goes
-/// on the main connection, as the pair never leaves its mailbox. The account DID goes after every
-/// other owed DID of its device, and never alone. A closing the mediator answered with `ok` or
-/// `invalid` is kept and presented again about a week later: a mediator restored from an older copy
-/// would have forgotten it, and `invalid` is also what a DID it could not resolve gets.
+/// cut at once. That choice is stored with the device: without it a level that was lower for a
+/// while leaves nothing due. Below Maximum every closing is owed, and that of a link pair that is a
+/// mailbox goes on the main connection, as the pair never leaves its mailbox. The account DID goes
+/// after every other owed DID of its device that can go, and never alone. A closing the mediator
+/// answered with `ok` or `invalid` is kept and presented again about a week later: a mediator
+/// restored from an older copy would have forgotten it, and `invalid` is also what a DID it could
+/// not resolve gets.
 public actor OwedCloses: UnlinkRetry {
   /// Marks a closing of a removed device that is held back while the level is Maximum.
   static let heldBack = Int64.max
@@ -54,6 +56,7 @@ public actor OwedCloses: UnlinkRetry {
   /// unless `atOnce`, which only the person chooses.
   public func owe(ownDeviceId: String, atOnce: Bool = false) async throws {
     let isMaximum = maximum()
+    if atOnce { try await closings.choose(ownDeviceId: ownDeviceId) }
     var free: [String] = []
     var held: [String] = []
     for row in try await closings.closings(ownDeviceId: ownDeviceId)
@@ -72,10 +75,11 @@ public actor OwedCloses: UnlinkRetry {
   /// The mailboxes of ours on which a closing waits to be presented.
   public func dueMailboxes() async throws -> Set<String> {
     let now = clock.currentTimeMillis
-    let isMaximum = maximum()
+    let level = try await level()
     var due: Set<String> = []
-    for row in try await closings.closingsOfOwingDevices() where Self.isDue(row, now) {
-      if let mailbox = try await mailbox(of: row, maximum: isMaximum) { due.insert(mailbox) }
+    for row in try await closings.closingsOfOwingDevices() {
+      let mailbox = try await mailbox(of: row, maximum: level.maximum)
+      if let mailbox, Self.isDue(row, mailbox, level, now) { due.insert(mailbox) }
     }
     return due
   }
@@ -97,14 +101,7 @@ public actor OwedCloses: UnlinkRetry {
 
   private func present(_ up: String?) async throws {
     if up == nil { try await ask() }
-    let isMaximum = maximum()
-    // What waited while the level was Maximum is owed with the rest below it
-    if !isMaximum {
-      let waiting = try await closings.closingsOfOwingDevices()
-        .filter { $0.owedAt == Self.heldBack }.map(\.did)
-      if !waiting.isEmpty { try await closings.owe(waiting, at: clock.currentTimeMillis) }
-    }
-    var left = try await due(up, maximum: isMaximum)
+    var left = try await due(up)
     let next = clock.currentTimeMillis + again()
     while !left.isEmpty {
       let frame = Array(left.prefix(batch))
@@ -128,26 +125,31 @@ public actor OwedCloses: UnlinkRetry {
   }
 
   /// What is due on the socket `up`, the account DIDs last.
-  private func due(_ up: String?, maximum: Bool) async throws -> [DeviceClosingRecord] {
+  private func due(_ up: String?) async throws -> [DeviceClosingRecord] {
     let now = clock.currentTimeMillis
-    let owed = try await closings.closingsOfOwingDevices()
+    let level = try await level()
+    var owed: [(row: DeviceClosingRecord, mailbox: String?)] = []
+    for row in try await closings.closingsOfOwingDevices() {
+      owed.append((row, try await mailbox(of: row, maximum: level.maximum)))
+    }
     var accounts: [DeviceClosingRecord] = []
     var others: [DeviceClosingRecord] = []
-    for row in owed where Self.isDue(row, now) {
-      let mailbox = try await mailbox(of: row, maximum: maximum)
+    for (row, mailbox) in owed where Self.isDue(row, mailbox, level, now) {
       guard mailbox.map({ CodeUnitKey($0) }) == up.map({ CodeUnitKey($0) }) else { continue }
       if row.account { accounts.append(row) } else { others.append(row) }
     }
     let sending = Set(others.map { CodeUnitKey($0.did) })
-    // Every other owed DID of the device has been presented or goes ahead of it; one that is not
-    // owed at Maximum is not waited for
+    // Every other DID of the device that can go has been presented or goes ahead of it
     let last = accounts.filter { account in
       let rest = owed.filter {
-        $0.ownDeviceId == account.ownDeviceId && !$0.account && $0.owedAt != nil
-          && $0.owedAt != Self.heldBack
+        $0.row.ownDeviceId == account.ownDeviceId && !$0.row.account
+          && Self.canGo($0.row, $0.mailbox, level)
       }
       return !rest.isEmpty
-        && rest.allSatisfy { sending.contains(CodeUnitKey($0.did)) || !Self.isDue($0, now) }
+        && rest.allSatisfy {
+          sending.contains(CodeUnitKey($0.row.did))
+            || !Self.isDue($0.row, $0.mailbox, level, now)
+        }
     }
     return others + last
   }
@@ -169,8 +171,31 @@ public actor OwedCloses: UnlinkRetry {
     try await closings.owe(rows.map(\.did), at: clock.currentTimeMillis + wait * 1000)
   }
 
-  private static func isDue(_ row: DeviceClosingRecord, _ now: Int64) -> Bool {
-    row.owedAt.map { $0 <= now } ?? false
+  /// The level, and the devices the person chose to cut at once.
+  private struct Level {
+    let maximum: Bool
+    let chosen: Set<String>
+  }
+
+  private func level() async throws -> Level {
+    Level(maximum: maximum(), chosen: try await closings.chosen())
+  }
+
+  /// Whether `row`, which goes on `mailbox`, can be presented at this level at all: one of a
+  /// removed device, and at Maximum neither held back nor on a mailbox without the person's choice.
+  private static func canGo(_ row: DeviceClosingRecord, _ mailbox: String?, _ level: Level) -> Bool
+  {
+    if row.owedAt == nil { return false }
+    if !level.maximum { return true }
+    return row.owedAt != heldBack && (mailbox == nil || level.chosen.contains(row.ownDeviceId))
+  }
+
+  private static func isDue(
+    _ row: DeviceClosingRecord, _ mailbox: String?, _ level: Level, _ now: Int64
+  ) -> Bool {
+    guard canGo(row, mailbox, level), let at = row.owedAt else { return false }
+    // Held back: it is due as soon as it can go, and stays marked until it is presented
+    return at == heldBack || at <= now
   }
 
   /// The mailbox on whose link this closing goes, nil for the main connection.

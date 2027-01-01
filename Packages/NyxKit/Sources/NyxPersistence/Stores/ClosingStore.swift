@@ -104,6 +104,31 @@ public struct ClosingStore: Sendable {
     }
   }
 
+  private static let cutPrefix = "closings-cut:"
+
+  /// The person chose to cut the removed device `ownDeviceId` off at once.
+  public func choose(ownDeviceId: String) async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, 1)",
+        arguments: [Self.cutPrefix + ownDeviceId])
+    }
+  }
+
+  /// The removed devices the person chose to cut off at once.
+  public func chosen() async throws -> Set<String> {
+    try await database.read { db in
+      try Set(
+        String.fetchAll(
+          db,
+          sql: """
+            SELECT substr(key, length(:prefix) + 1) FROM sync_revs \
+            WHERE substr(key, 1, length(:prefix)) = :prefix
+            """,
+          arguments: ["prefix": Self.cutPrefix]))
+    }
+  }
+
   private static let askedPrefix = "closings-asked:"
 
   /// When the linked device was last asked for the closings that are missing; the mark is never

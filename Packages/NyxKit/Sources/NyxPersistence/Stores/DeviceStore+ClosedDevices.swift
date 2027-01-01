@@ -35,7 +35,19 @@ extension DeviceStore {
     }
   }
 
-  /// A list of `root` was applied: it says what its devices are, whatever the mediator said
+  /// Whether a device of `root` is marked closed.
+  public func hasClosed(root: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key IN \
+          (SELECT ? || device_did FROM devices WHERE root_did = ?))
+          """, arguments: [Self.closedPrefix, root]) ?? false
+    }
+  }
+
+  /// A list of `root` was applied, or the root sent the one we hold: it says what its devices are, whatever the mediator said
   /// before.
   public func forgetClosed(root: String) async throws {
     try await database.write { db in

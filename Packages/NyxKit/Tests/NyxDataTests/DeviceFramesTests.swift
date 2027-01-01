@@ -115,18 +115,24 @@ struct DeviceFramesTests {
     directory.know(Self.ours, Self.newRoot)
   }
 
-  @Test("the next list of its root takes back a device the mediator called closed")
+  @Test("a closed device stays out until its root sends a list, and no tag goes to the root")
   func aListTakesBackAClosedDevice() async throws {
-    _ = try await intake.apply(list(3, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+    let held = list(3, devices: [Self.phone, Self.laptop])
+    _ = try await intake.apply(held, ourDid: Self.ours)
     await storage.devices.closed(Self.phone)
     #expect(try await storage.devices.peerDevices(Self.root) == [Self.laptop])
+    #expect(try await storage.devices.listTag(forPeer: Self.laptop) == nil)
 
-    // A list that is no news says nothing about the device
-    _ = try await intake.apply(list(3, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+    // A copy that came beside a device's message is not the root's word
+    _ = try await intake.apply(held, ourDid: Self.ours, vouchedBy: Self.phone)
     #expect(try await storage.devices.peerDevices(Self.root) == [Self.laptop])
 
-    _ = try await intake.apply(list(4, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
+    _ = try await intake.apply(held, ourDid: Self.ours, expectedRoot: Self.root)
+    #expect(try await storage.devices.peerDevices(Self.root) == [Self.phone, Self.laptop])
+    #expect(try await storage.devices.listTag(forPeer: Self.laptop) == "tag-3")
 
+    await storage.devices.closed(Self.phone)
+    _ = try await intake.apply(list(4, devices: [Self.phone, Self.laptop]), ourDid: Self.ours)
     #expect(try await storage.devices.peerDevices(Self.root) == [Self.phone, Self.laptop])
   }
 

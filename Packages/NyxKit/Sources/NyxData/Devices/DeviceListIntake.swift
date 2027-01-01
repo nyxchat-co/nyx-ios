@@ -86,6 +86,10 @@ public struct DeviceListIntake: Sendable {
       list, devices: rows, now: clock.currentTimeMillis, ourDid: ourDid, vouchedBy: vouchedBy)
     {
     case .notNewer:
+      // The root itself sent the list we hold: what it says of its devices stands
+      if expectedRoot != nil, try await store.list(root: root)?.version == list.version {
+        try await store.forgetClosed(root: root)
+      }
       return .unchanged
     case .refused:
       Diag.event(.deviceListRefused, (.reason, 1))
