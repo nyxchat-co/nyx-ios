@@ -45,6 +45,7 @@ public struct DeleteAccountScreen: View {
     .pinStepUp(viewModel.stepUp, subtitle: L10n.string(.deleteAccountStepUpSubtitle))
     .toolbar(.hidden, for: .navigationBar)
     .accessibilityAction(.escape) { if !state.working { onBack() } }
+    .task { viewModel.onAppear() }
   }
 
   @ViewBuilder
@@ -54,13 +55,15 @@ public struct DeleteAccountScreen: View {
       .foregroundStyle(supporting)
 
     VStack(alignment: .leading, spacing: NyxDimensions.spacingSmall) {
-      ForEach(Self.limitKeys, id: \.self) { key in
+      ForEach(Self.limitKeys(handsOver: viewModel.handsOver), id: \.self) { key in
         Text(L10n.string(key))
           .settingsTextStyle(NyxTypography.bodySmall)
           .foregroundStyle(supporting)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+
+    adminGroups
 
     Button(action: openHowItWorks) {
       Text(L10n.string(.deleteAccountHowItWorks))
@@ -75,8 +78,38 @@ public struct DeleteAccountScreen: View {
     if state.wipeFailed {
       ErrorBanner(message: L10n.string(.deleteAccountWipeFailed))
     } else if state.failed {
-      ErrorBanner(message: L10n.string(.deleteAccountFailed))
+      ErrorBanner(
+        message: L10n.string(
+          state.groupsLeft ? .deleteAccountFailedGroupsLeft : .deleteAccountFailed))
     }
+  }
+
+  /// The groups the account is admin of, each with who gets it.
+  @ViewBuilder
+  private var adminGroups: some View {
+    if !viewModel.groups.isEmpty {
+      VStack(alignment: .leading, spacing: NyxDimensions.spacingSmall) {
+        Text(L10n.string(.deleteAccountGroups))
+          .settingsTextStyle(NyxTypography.bodyMedium)
+          .foregroundStyle(theme.colorScheme.onBackground.color)
+        ForEach(viewModel.groups, id: \.groupId) { group in
+          VStack(alignment: .leading, spacing: 0) {
+            Text(group.name)
+              .settingsTextStyle(NyxTypography.bodyMedium)
+              .foregroundStyle(theme.colorScheme.onBackground.color)
+            Text(Self.nextAdminLine(group))
+              .settingsTextStyle(NyxTypography.bodySmall)
+              .foregroundStyle(supporting)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  static func nextAdminLine(_ group: AdminGroup) -> String {
+    group.successorName.map { L10n.string(.deleteAccountGroupNext, $0) }
+      ?? L10n.string(.deleteAccountGroupNone)
   }
 
   private func actions(_ state: DeleteAccountUiState) -> some View {
@@ -135,8 +168,10 @@ public struct DeleteAccountScreen: View {
   }
 
   /// The lines under the explanation: what the delete leaves.
-  static let limitKeys: [L10nKey] = [
-    .deleteAccountLimitContacts, .deleteAccountLimitSubscription, .deleteAccountLimitBackups,
-    .deleteAccountLimitMailboxes,
-  ]
+  static func limitKeys(handsOver: Bool) -> [L10nKey] {
+    [
+      handsOver ? .deleteAccountLimitContactsHandover : .deleteAccountLimitContacts,
+      .deleteAccountLimitSubscription, .deleteAccountLimitBackups, .deleteAccountLimitMailboxes,
+    ]
+  }
 }

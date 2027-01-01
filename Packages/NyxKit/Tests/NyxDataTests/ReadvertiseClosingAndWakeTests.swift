@@ -70,6 +70,7 @@ struct ReadvertiseClosingAndWakeTests {
     routing = CountingRoutingRepository(
       MediatorRoutingRepositoryImpl(
         conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+        endedMemberships: EndedGroupMembershipStore(database: storage.database),
         mediatorAuthAdvertiser: advertiser, clock: ManualClock(wallMillis: Self.now)))
     pass = ReadvertiseReceiveDidsUseCase(
       inviteRepository: FakeInviteRepository(),
@@ -258,6 +259,10 @@ final class CountingRoutingRepository: MediatorRoutingRepository {
 
   func agedOutPendingDids() async throws -> [String] {
     try await repository.agedOutPendingDids()
+  }
+
+  func endedGroupReceiveDids() async throws -> [String] {
+    try await repository.endedGroupReceiveDids()
   }
 
   func advertisesAttributes() -> Bool {

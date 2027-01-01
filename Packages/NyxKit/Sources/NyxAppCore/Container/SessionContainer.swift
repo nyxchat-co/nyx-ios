@@ -541,6 +541,7 @@ public final class SessionContainer: Sendable {
     single {
       MediatorRoutingRepositoryImpl(
         conversationStore: conversationStore, groupMemberStore: groupMemberStore,
+        endedMemberships: EndedGroupMembershipStore(database: database),
         deviceStore: deviceStore, mediatorAuthAdvertiser: app.mediatorAuthAdvertiser)
     }
   }
@@ -982,9 +983,19 @@ public final class SessionContainer: Sendable {
   }
   /// The account delete: the mediator first, then this phone, which opens Welcome with no note.
   var deleteAccountUseCase: DeleteAccountUseCase {
-    DeleteAccountUseCase(
+    // Held by the handover itself, which a delete that stops waiting for it leaves running while
+    // the phone is wiped
+    let maximum = app.maximumAnonymity
+    let directory = deviceDirectory
+    let migrator = mailboxMigrator
+    let handOver = HandOverGroupsUseCase(
+      messages: messageRepository, groups: groupRepository, mailboxes: mailboxRepository,
+      isMaximum: { maximum.isOn },
+      isMain: { (try? await directory.isMain()) ?? false },
+      ownMoveEnds: { await migrator.ownMoveEnds(groupId: $0) })
+    return DeleteAccountUseCase(
       inviteRepository: inviteRepository, mediatorRoutingRepository: mediatorRoutingRepository,
-      mailboxRegistry: mailboxRepository, channel: app.accountCloseChannel,
+      mailboxRegistry: mailboxRepository, channel: app.accountCloseChannel, handOver: handOver,
       otherDevices: accountDeleteSync,
       retire: { [retire = app.retireDevice()] in try await retire(notice: false) })
   }

@@ -483,6 +483,9 @@ public protocol GroupRepository: Sendable {
   /// Groups we left whose `group-leave` is still owed to at least one member, oldest queue first.
   func getGroupsWithPendingLeave() async throws -> [String]
 
+  /// The DIDs of ours that the leave still owed for `groupId` goes from.
+  func getPendingLeaveDids(groupId: String) async throws -> [String]
+
   /// Replays the leave outbox of `groupId`: a fresh `group-leave` from the group DID we left from
   /// to every member still queued. A row goes once its frame has been handed to the socket.
   ///
