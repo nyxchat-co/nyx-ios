@@ -148,6 +148,10 @@ public enum AccountLevelRole: Sendable, Hashable {
 ///
 /// A linked device goes no lower than its main device (`AccountLevelRole`). Its raise is sent to
 /// the main device, its lowering to nobody.
+///
+/// A move to Maximum that comes with the person's yes also unlinks the devices that were linked
+/// below it (`RelinkOnRaise`): the yes is noted before the change, the devices go only once the level
+/// is in force, and a change that failed unlinks nothing.
 public final class SetPrivacyLevelUseCase: Sendable {
   private let routes: any MediatorRouteRepository
   private let push: any PushRegistrationRepository
@@ -158,6 +162,8 @@ public final class SetPrivacyLevelUseCase: Sendable {
   private let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
   private let role = OSAllocatedUnfairLock<@Sendable () async throws -> AccountLevelRole>(
     initialState: { .main })
+  private let relink = OSAllocatedUnfairLock<(@Sendable () -> any RelinkOnRaise)?>(
+    initialState: nil)
 
   public init(routes: any MediatorRouteRepository, push: any PushRegistrationRepository) {
     self.routes = routes
@@ -168,6 +174,35 @@ public final class SetPrivacyLevelUseCase: Sendable {
   /// lowers nothing.
   public func setRole(_ provider: @escaping @Sendable () async throws -> AccountLevelRole) {
     role.withLock { $0 = provider }
+  }
+
+  /// What unlinks the devices linked below Maximum, asked at each change that needs it.
+  public func setRelink(_ provider: @escaping @Sendable () -> any RelinkOnRaise) {
+    relink.withLock { $0 = provider }
+  }
+
+  /// The person's yes, given once Maximum is in force, to unlinking `ids`.
+  public func unlinkAtMaximum(_ ids: [String]) async {
+    _ = await serialized {
+      do {
+        try await relink.withLock { $0 }?().owe(ids)
+      } catch {
+        return
+      }
+      await finishUnlink()
+    }
+  }
+
+  /// Finishes an unlink that an earlier run left noted.
+  public func finishRelink() async {
+    _ = await serialized { await finishUnlink() }
+  }
+
+  /// What could not be unlinked stays noted for the next time, and the change of the level it came
+  /// with stands. The level is changed already, so a caller that is cancelled still finishes.
+  private func finishUnlink() async {
+    guard let provider = relink.withLock({ $0 }) else { return }
+    await Task { try? await provider().finish() }.value
   }
 
   /// Whether this is a linked device for which `target` is lower than both its level and what it
@@ -229,9 +264,12 @@ public final class SetPrivacyLevelUseCase: Sendable {
   /// `switching` as it stands now.
   public var isSwitching: Bool { busy.withLock { $0.count > 0 } }
 
-  /// A change the person asked for.
-  public func callAsFunction(_ target: PrivacyLevel) async -> PrivacyLevelResult {
-    await inTurn(target, ifAt: nil, leaving: nil) ?? .notChanged
+  /// A change the person asked for. `unlinking` are the devices they agreed to unlink with a move
+  /// to Maximum.
+  public func callAsFunction(_ target: PrivacyLevel, unlinking ids: [String] = []) async
+    -> PrivacyLevelResult
+  {
+    await inTurn(target, ifAt: nil, leaving: nil, unlinking: ids) ?? .notChanged
   }
 
   /// A change tapped while the level was `expected`: nil, with nothing done, when it is another one
@@ -256,16 +294,18 @@ public final class SetPrivacyLevelUseCase: Sendable {
 
   /// One change the person asked for. Nil only when the level is not `expected`.
   private func inTurn(
-    _ target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?
+    _ target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?,
+    unlinking ids: [String] = []
   ) async -> PrivacyLevelResult? {
     let done: PrivacyLevelResult?? = await serialized {
-      await changeByThePerson(to: target, ifAt: expected, leaving: leaving)
+      await changeByThePerson(to: target, ifAt: expected, leaving: leaving, unlinking: ids)
     }
     return done ?? .notChanged
   }
 
   private func changeByThePerson(
-    to target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?
+    to target: PrivacyLevel, ifAt expected: PrivacyLevel?, leaving: PrivacyLevel?,
+    unlinking ids: [String]
   ) async -> PrivacyLevelResult? {
     let from = routes.privacyLevel
     if let expected, from != expected { return nil }
@@ -278,7 +318,17 @@ public final class SetPrivacyLevelUseCase: Sendable {
     // The person's pick is the later word than a raise still owed to a linked device. Let go before
     // the change: a process that ends while it is carried along must not take the raise next time
     if from != target, !isLinked { await letKeptRaiseGo() }
+    // Noted before the change: a process that ends between the two leaves the unlink to the next
+    // session
+    if target.maxAnonymity, !ids.isEmpty {
+      do {
+        try await relink.withLock { $0 }?().owe(ids)
+      } catch {
+        return .failed
+      }
+    }
     let result = await change(to: target, leaving: leaving)
+    await finishUnlink()
     // A linked device's lowering is its own matter: the main device takes raises only
     if from != target, !isLinked, result == .applied || result == .notSaved { await tell(target) }
     return result

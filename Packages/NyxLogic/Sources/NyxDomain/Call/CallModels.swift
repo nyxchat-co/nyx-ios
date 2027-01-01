@@ -274,6 +274,10 @@ public protocol CallsFacade: Sendable {
   /// the conversation `ACTIVE`, `DIRECT` and not blocked, nothing else going on.
   func observeCallable(conversationID: String) -> AsyncStream<CallAvailability>
 
+  /// Whether a call is offered in `conversationID` on this device at all, a group's included, the
+  /// current answer first (`ChatSetupDirectory.observeNoCall`).
+  func observeCallsHere(conversationID: String) -> AsyncStream<Bool>
+
   /// Whether `conversationID` is a chat on a mailbox of the maximum anonymity mode.
   func isMailboxChat(conversationID: String) async -> Bool
 
@@ -323,6 +327,15 @@ public protocol CallsFacade: Sendable {
   func setCameraEnabled(_ enabled: Bool) async
   func flipCamera() async
   func setSpeaker(_ on: Bool) async
+}
+
+extension CallsFacade {
+  public func observeCallsHere(conversationID: String) -> AsyncStream<Bool> {
+    AsyncStream { continuation in
+      continuation.yield(true)
+      continuation.finish()
+    }
+  }
 }
 
 /// Whether the call buttons of a conversation work, and why not (`docs/protocols/calls.md`, "On the

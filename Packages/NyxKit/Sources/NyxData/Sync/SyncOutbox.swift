@@ -95,6 +95,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     case leaving(String)
     /// The items of no chat, for something the person just did in linking or in the account.
     case linking
+    /// As `linking`, for one device: at Maximum no other pair is written.
+    case device(String)
     /// The items of no chat that nobody asked for just now: none on an isolated link pair.
     case unaskedLinking
     /// The items of no chat, for work a mailbox caused: on a link pair only where that pair is the
@@ -112,6 +114,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   public enum Send: Sendable {
     /// Now, bringing the link pair up if need be: the person asked for it.
     case now
+    /// As `now`, and at Maximum over the pair of this device alone.
+    case alone
     /// Now below Maximum. On an isolated link pair only once its link is up: a send that answers a
     /// frame would time the two together.
     case unasked
@@ -598,6 +602,38 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// The account's name and level, queued once more for `deviceId` alone, for one that lost the
+  /// item that told them. The revision is the one already held, so a device that has both sees no
+  /// change, and only what that revision can stand for goes: the name where it says when it was
+  /// chosen, and the level as it was told, while it is the one in force (`levelInForce`, nil for a
+  /// guess). Nothing is sent here. False when storage failed.
+  func queueSettingsAgain(deviceId: String, levelInForce: String?) async -> Bool {
+    do {
+      return try await numbering.withLock {
+        // With none held, nothing was ever told
+        guard let rev = try await store.rev("settings") else { return true }
+        let nameRev = try await store.accountNameRev()
+        let name: String? = if nameRev != nil { try await store.accountName() } else { nil }
+        let told = try await devices.sentLevel()
+        let level = levelInForce.flatMap { inForce in
+          PrivacyLevel(backupName: inForce).flatMap(PrivacyLevel.allCases.firstIndex(of:)) == told
+            ? inForce : nil
+        }
+        if name == nil && level == nil { return true }
+        return await queueFor(
+          deviceId: deviceId,
+          items: [
+            .settings(
+              SyncSettingsState(
+                rev: rev, name: name, level: level, nameRev: name == nil ? nil : nameRev))
+          ], send: .later)
+      }
+    } catch {
+      log.warning("A settings item could not be queued: \(errorTypeName(error))")
+      return false
+    }
+  }
+
   private func queueSettings(_ state: SyncSettingsState) async {
     let own = await ownDevices()
     let isLinked = own.contains(where: \.main)
@@ -745,6 +781,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     onQueued()
     switch send {
     case .now: await flush(.linking)
+    case .alone: await flush(.device(deviceId))
     case .unasked: await flush(.unaskedLinking)
     case .later: break
     }
@@ -1064,7 +1101,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var scope: Scope =
       switch (requested, MailboxReach.current) {
       case (.leaving(let id), .some): .conversation(id)
-      case (.linking, .some(let reach)): .reached(reach.mailbox)
+      case (.linking, .some(let reach)), (.device, .some(let reach)): .reached(reach.mailbox)
       default: requested
       }
     // Below Maximum a pass sends everything whatever its scope. One a mailbox's frame caused says
@@ -1115,7 +1152,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     if case .conversation(let id) = scope, id == Conversation.noteToSelfSyncId {
       await spreadLinkPairs()
     }
-    for device in await ownDevices() where !device.linkPeerDid.isEmpty {
+    var targets = await ownDevices()
+    if case .device(let id) = scope, await routes.perConversation() {
+      targets = targets.filter { $0.id == id }
+    }
+    for device in targets where !device.linkPeerDid.isEmpty {
       switch await deliver(to: device, within: scope) {
       case .held: return
       case .moveOn: continue
@@ -1208,7 +1249,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       case .conversation:
         dial = behindNote && key == note
         if behindNote && key != note && !isolated { continue }
-      case .leaving, .linking: dial = true
+      case .leaving, .linking, .device: dial = true
       case .all, .unaskedLinking:
         if isolated { continue }
       // A pair that is no mailbox is written for a mailbox's work never: the frame of the main
@@ -1405,7 +1446,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     switch scope {
     case .all, .mailbox, .heard: true
     case .conversation(let id), .leaving(let id): key == "conv:\(id)"
-    case .linking, .unaskedLinking, .reached: !key.hasPrefix("conv:")
+    case .linking, .device, .unaskedLinking, .reached: !key.hasPrefix("conv:")
     }
   }
 

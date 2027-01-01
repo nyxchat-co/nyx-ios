@@ -328,8 +328,8 @@ public actor LinkDeviceUseCase {
     let answered = (try? await store.ownDevice(id: device.id))?.name.isEmpty == false
     var outcome = UnlinkOutcome.refused
     if answered { outcome = await unlink(device.id) }
-    var removed = outcome != .refused
-    if outcome == .refused {
+    var removed = outcome == .removed || outcome == .removedUnreached
+    if !removed {
       do {
         try await store.deleteOwnDevice(id: device.id)
         removed = true

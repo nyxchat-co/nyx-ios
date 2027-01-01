@@ -25,17 +25,26 @@ struct LinkedTablet {
 
   /// The contacts whose `devices` row left at once, and those owed one.
   var released: [String] { releasedLog.withLock { $0 } }
+  /// The link DIDs of the devices that were written to.
+  var sentTo: [String] { wire.sent.map(\.to) }
   var owed: [String] { owedLog.withLock { $0 } }
 
-  static func link(to db: TestDatabase) async throws -> LinkedTablet {
+  static func link(
+    to db: TestDatabase, mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
+  ) async throws -> LinkedTablet {
     let device = OwnDeviceRecord(
       id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: "l-ours",
       linkPeerDid: "l-peer")
     try await db.deviceStore.putOwnDevice(device)
-    return LinkedTablet(db: db, device: device)
+    return LinkedTablet(db: db, device: device, mailboxes: mailboxes, beforeOwing: beforeOwing)
   }
 
-  init(db: TestDatabase, device: OwnDeviceRecord) {
+  init(
+    db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false,
+    mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
+  ) {
     let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
     let wire = ScriptedControlWire()
@@ -44,17 +53,24 @@ struct LinkedTablet {
     self.device = device
     releasedLog = released
     owedLog = owed
+    let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
+    let outbox = SyncOutbox(
+      store: SyncStore(database: db.database), devices: db.deviceStore,
+      conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
+      clock: ManualClock(wallMillis: 10_000))
+    let rings = RingTokenSync(
+      store: db.deviceStore, directory: db.devices, roots: roots, outbox: outbox,
+      isMailbox: mailboxes, derive: { _, _ in Data(count: 32) })
     lists = OwnDeviceLists(
-      store: db.deviceStore,
-      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      signer: NamingListSigner(),
-      outbox: SyncOutbox(
-        store: SyncStore(database: db.database), devices: db.deviceStore,
-        conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
-        clock: ManualClock(wallMillis: 10_000)),
-      oweList: { _, recipient, _ in owed.withLock { $0.append(recipient) } },
+      store: db.deviceStore, roots: roots, signer: NamingListSigner(), outbox: outbox,
+      oweList: { _, recipient, _ in
+        try beforeOwing()
+        owed.withLock { $0.append(recipient) }
+      },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
-      release: { _, recipient in released.withLock { $0.append(recipient) } })
+      isMailbox: mailboxes,
+      release: { _, recipient in released.withLock { $0.append(recipient) } },
+      rings: givesRings ? rings : nil)
   }
 
   func report(root: String, peer: String) async throws {
@@ -119,6 +135,30 @@ struct MovedRootTests {
     #expect(try await tablet.isSentList(of: Self.third))
     #expect(tablet.owed == [Self.ana])
     #expect(tablet.released.isEmpty)
+  }
+
+  @Test("the token of a moved chat is given anew once the move is settled, and not with it")
+  func movedChatIsGivenAgain() async throws {
+    try await chat(from: Self.second)
+    let device = try await LinkedTablet.link(to: db).device
+    let tablet = LinkedTablet(db: db, device: device, givesRings: true)
+    try await db.deviceStore.noteRingsAgain(deviceId: device.id)
+    try await db.deviceStore.markRingGiven(deviceId: device.id, callees: [Self.ana])
+    func owed() async throws -> [String] {
+      try await db.deviceStore.ringNotGiven(deviceId: device.id, among: [Self.ana])
+    }
+    func queued() async throws -> Int {
+      try await SyncStore(database: db.database).pending(deviceId: device.id)
+        .filter { $0.body.contains(Self.ana) }.count
+    }
+
+    try await tablet.lists.moved(old: Self.first, new: Self.second)
+    #expect(try await owed() == [Self.ana])
+    #expect(try await queued() == 0)
+
+    try await tablet.lists.settle(new: Self.second)
+    #expect(try await owed().isEmpty)
+    #expect(try await queued() == 1)
   }
 
   @Test("a later move from the same root replaces the note of an earlier one")

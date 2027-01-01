@@ -30,6 +30,7 @@ extension AppContainer {
     single {
       let useCase = SetPrivacyLevelUseCase(routes: mediatorRouteRepository, push: pushRegistrar)
       useCase.setSyncRecorder(SessionSyncRecorder { [unowned self] in session().syncOutbox })
+      useCase.setRelink { [unowned self] in session().relinkAtMaximum }
       useCase.setRole { [unowned self] in
         let session = session()
         if try await session.deviceDirectory.isMain() { return .main }
@@ -98,7 +99,9 @@ extension AppContainer {
   }
 
   private var callDevices: SessionCallDevices {
-    SessionCallDevices(directory: { [unowned self] in session().deviceDirectory })
+    SessionCallDevices(
+      directory: { [unowned self] in session().deviceDirectory },
+      allows: { [unowned self] in await session().linkedCallRule.allows($0) })
   }
 
   var callController: CallController {
@@ -315,6 +318,14 @@ extension AppContainer {
     }
   }
 
+  /// Whether nothing of a call is written from `did`, a DID of ours: one that may not write yet
+  /// (`FirstWriteWait`), or one no call is taken from (`LinkedCallRule`). A call to it neither
+  /// rings nor is noted here.
+  func isCallHeld(at did: String) async -> Bool {
+    if await session().firstWriteWait.holds(did) { return true }
+    return !(await session().linkedCallRule.allows(did))
+  }
+
   /// Starts everything calls need at launch: PushKit, the call lane and the follow of the
   /// session. Safe to call more than once.
   public func startCalls() {
@@ -326,7 +337,7 @@ extension AppContainer {
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
-        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
+        firstWriteHeld: { [unowned self] in await isCallHeld(at: $0) },
         inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile
@@ -432,17 +443,20 @@ extension AppContainer {
 /// `CallDevices` over the session's device directory, which exists only once the session does.
 struct SessionCallDevices: CallDevices {
   let directory: @Sendable () -> DeviceDirectory
+  /// `LinkedCallRule.allows`.
+  var allows: @Sendable (String) async -> Bool = { _ in true }
 
   /// `peer` with the DID this device speaks as in its chat, fixed from here on whatever moves
   /// while the call lasts. `address` is the DID a signal arrived at. Nil on a linked device with
-  /// no DID of its own in the chat, and when that cannot be read: nothing of a call then goes.
+  /// no DID of its own in the chat, when that cannot be read, and where no call is taken from that
+  /// DID: nothing of a call then goes.
   func speaking(_ peer: CallPeer?, at address: String? = nil) async -> CallPeer? {
     guard var peer else { return nil }
     var wire = address
     if wire.map({ $0.utf8.elementsEqual(peer.ourDid.utf8) }) ?? true {
       wire = try? await directory().speakingDid(peer.ourDid)
     }
-    guard let wire else { return nil }
+    guard let wire, await allows(wire) else { return nil }
     peer.deviceDid = wire.utf8.elementsEqual(peer.ourDid.utf8) ? nil : wire
     return peer
   }
@@ -454,6 +468,8 @@ struct SessionCallDevices: CallDevices {
   func peerDids(_ root: String) async -> [String] {
     [root] + ((try? await directory().peerDevices(root)) ?? [])
   }
+
+  func mayCall(from wireDid: String) async -> Bool { await allows(wireDid) }
 }
 
 /// `CallStore` over the session's database, which exists only once the session does.

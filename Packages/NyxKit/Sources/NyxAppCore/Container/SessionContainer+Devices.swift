@@ -54,7 +54,20 @@ extension SessionContainer {
     single {
       ChatSetups(
         store: deviceStore, anonymity: app.maximumAnonymity,
-        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) })
+        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) },
+        mayCall: { [unowned self] in await linkedCallRule.allows($0) })
+    }
+  }
+
+  /// Which DID of this device anything of a call may be written from.
+  var linkedCallRule: LinkedCallRule {
+    single {
+      LinkedCallRule(
+        directory: deviceDirectory, store: deviceStore,
+        isMaximum: { [unowned app] in app.maximumAnonymity.isOn },
+        isMailbox: { [naviaManager = app.naviaManager] in
+          try await naviaManager.isMailboxDid($0)
+        })
     }
   }
 
@@ -80,10 +93,21 @@ extension SessionContainer {
           try await !conversationStore.findAnyConversationCandidates(did).isEmpty
         },
         forgetDevice: { [unowned self] did in try await ratchetService.forgetDevice(did) },
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
         release: { [unowned self] conversationId, recipient in
           await releaseDeviceList(conversationId: conversationId, recipient: recipient)
         },
-        clock: app.systemClock)
+        rings: ringTokenSync, clock: app.systemClock)
+    }
+  }
+
+  /// The devices linked below Maximum: which the person is asked about, and what is done with a yes.
+  var relinkAtMaximum: RelinkAtMaximum {
+    single {
+      RelinkAtMaximum(
+        store: deviceStore, directory: deviceDirectory, routes: app.mediatorRouteRepository,
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        unlink: { [unowned self] id in await unlinkDeviceUseCase(id) })
     }
   }
 
@@ -395,7 +419,8 @@ extension SessionContainer {
         devices: deviceStore,
         level: { [unowned app] in app.mediatorRouteRepository.privacyLevel },
         takeOver: { [unowned app] in await app.setPrivacyLevel.takeOver($0) },
-        tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() })
+        tell: { [unowned app] in await app.setPrivacyLevel.tellInForce() },
+        finishRelink: { [unowned app] in await app.setPrivacyLevel.finishRelink() })
     }
   }
 
@@ -404,6 +429,11 @@ extension SessionContainer {
     single {
       RingTokenSync(
         store: deviceStore, directory: deviceDirectory, roots: ownRoots, outbox: syncOutbox,
+        level: { [unowned app] in
+          app.mediatorRouteRepository.isLevelKnown
+            ? app.mediatorRouteRepository.privacyLevel.backupName : nil
+        },
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
         derive: { [naviaManager = app.naviaManager] ours, callee in
           try await naviaManager.ringToken(ownDid: ours, peerDid: callee)
         })
@@ -415,7 +445,8 @@ extension SessionContainer {
     single {
       ContactSync(
         store: deviceStore, directory: deviceDirectory, source: app.backupArchiveImpl,
-        roots: ownRoots, outbox: syncOutbox)
+        roots: ownRoots, outbox: syncOutbox,
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil })
     }
   }
 

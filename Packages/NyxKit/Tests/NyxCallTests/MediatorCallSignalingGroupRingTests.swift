@@ -20,6 +20,8 @@ struct MediatorCallSignalingGroupRingTests {
 
   private struct LinkedDevice: CallDevices {
     var ours: String? = MediatorCallSignalingGroupRingTests.device
+    var allowed = true
+    func mayCall(from wireDid: String) async -> Bool { allowed }
     func peerDids(_ root: String) async -> [String] { [root] }
     func ourDid(_ root: String) async -> String? { ours }
   }
@@ -34,7 +36,7 @@ struct MediatorCallSignalingGroupRingTests {
 
   private func signaling(
     _ outcome: Outcome = .notWritten, ours: String? = MediatorCallSignalingGroupRingTests.device,
-    mailbox: String? = nil
+    mailbox: String? = nil, allowed: Bool = true
   ) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     if outcome != .noConnection {
@@ -66,7 +68,8 @@ struct MediatorCallSignalingGroupRingTests {
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
       firstWriteHeld: { _ in false }, introduced: { _ in true },
-      isMailbox: { $0 == mailbox }, devices: LinkedDevice(ours: ours), newID: { "relay" })
+      isMailbox: { $0 == mailbox }, devices: LinkedDevice(ours: ours, allowed: allowed),
+      newID: { "relay" })
   }
 
   @Test(
@@ -95,13 +98,15 @@ struct MediatorCallSignalingGroupRingTests {
   }
 
   @Test(
-    "no ring leaves a device with no DID of its own in the group, or one that speaks from a mailbox",
-    arguments: [(nil, nil), (device, device)] as [(String?, String?)])
-  func noRing(ours: String?, mailbox: String?) async {
+    "no ring leaves a device with no DID of its own in the group, one that speaks from a mailbox, or one no call is taken from",
+    arguments: [(nil, nil, true), (device, device, true), (device, nil, false)]
+      as [(String?, String?, Bool)])
+  func noRing(ours: String?, mailbox: String?, allowed: Bool) async {
     let ring = GroupStartRinger.Ring(
       groupId: "g1", callId: "c1", ourRoot: Self.root, member: Self.member, key: Self.key)
 
-    #expect(await !signaling(.taken, ours: ours, mailbox: mailbox).ringGroup(ring, ttlS: 31))
+    let signaling = signaling(.taken, ours: ours, mailbox: mailbox, allowed: allowed)
+    #expect(await !signaling.ringGroup(ring, ttlS: 31))
     #expect(packer.calls.isEmpty)
   }
 

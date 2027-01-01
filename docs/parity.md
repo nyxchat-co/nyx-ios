@@ -6830,6 +6830,31 @@ and `inviter` (the invite's group DID) beside `group_id`, which keeps the asker'
 it. The main device accepts its own row of that invite, answers done when it holds none and is in
 the group already, and otherwise reads `group_id` as a row id (`AccountRootOps.acceptGroup`).
 
+A device linked below Maximum has a link pair that is no mailbox, and gets one only by being linked
+again (`RelinkAtMaximum`, as nyx-android's). The sheet of a raise names such devices, and its yes
+asks for the PIN; the yes is noted before the level changes (`relink-owed:<id>` in `sync_revs`) and
+the devices are unlinked once `storeRaise` holds, at the change or at the next session
+(`AccountLevelCatchUp`). A level that did not take unlinks nothing. A yes for a device that is gone
+already, or that the removal refuses, is forgotten; one that could not be carried out stays. An
+account at Maximum already is asked once (`RelinkSheet`, over the app past the PIN); "Not now" keeps
+the device (`relink-kept:<id>`), with a note on its row and, on that device, under Linked devices.
+No chat moves either way while an unlink is owed or a device is not asked about. Linked devices do
+not follow from a root that is no mailbox onto a mailbox: their rows are retired and no list under
+the new root names them. A root that is a mailbox is told to no device whose pair is none: no
+`contact` item of its chat, no DID of the device filed under it, no list. A removal signs no list of
+a root no chat has, and a list of a move is signed anew when the devices it names are no longer the
+ones there are (`list-resigned:<root>`), which the contacts are then owed. A move whose list was not
+settled before the session ended is settled by the next (`list-unsettled:<root>`). At Maximum a
+removal writes the pair of the removed device at once, and what the other devices are owed waits for
+their own turn.
+
+iOS differs: a linked device has no Unlink button on Linked devices, so the note there stands alone;
+if the list of that sheet's devices cannot be read, the raise shows no sheet and says it failed; a
+tap beside the asking sheet, or a swipe, answers nothing and it asks again when the session next
+opens, and the sheet takes no tap in its first second in front. nyx-android keeps the device on a
+swipe (`RelinkSheet.kt`), tells a device whose pair is no mailbox of a mailbox root (`SyncOutbox`,
+`OwnDeviceLists`), and dials every pair at a removal; the same changes are owed there.
+
 ## Linking a computer
 
 Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row
@@ -6908,6 +6933,30 @@ The sync items and their rules are nyx-android's (`docs/protocols/groups.md`).
   act alone. A queued `conv` row replaces the older one of its chat, unless that one tells of such
   an act; nyx-android appends each.
 - Nothing of a whistle is queued for a device.
+
+## Calls of a linked device
+
+The rules are nyx-android's (`docs/protocols/calls.md`).
+
+- Ring tokens given again: the first item from a linked device that only an app which keeps ring
+  tokens writes (`ids` on a `read`, `sent_at` on a `sent`, on the link pair or a chat's mailbox)
+  makes the main device queue it the account's name and level under the revision held, then the
+  token of every chat (`RingTokenSync.giveAgain`), once, noted in `sync_revs` as
+  `rings-again:<device id>`. A move of a chat, ours or the contact's, gives the token of the new
+  pair (`forgetGiven`, `OwnDeviceLists.settle`, `DeviceListIntake.applyRebound`). None of it leaves
+  as a frame of its own.
+- At Maximum a linked device takes part in a call only from a mailbox of its own (`LinkedCallRule`):
+  asked where a call is placed, answered, rung for or granted TURN (`SessionCallDevices`,
+  `MediatorCallSignaling`), for a group seat (`DeviceGroupCallSeats`), by the call buttons
+  (`ChatSetupDirectory.observeNoCall`) and by the advertise (`ReceiveDidAttributesReader`). A call
+  or a group ring to such a DID neither rings nor is noted as missed (`AppContainer.isCallHeld`),
+  and what the main device tells of its level advertises the DIDs again
+  (`SyncEffects.mainLevelMoved`).
+- A level raised during a 1:1 call refuses every signal after it, so no end reaches the other side,
+  and media already connected runs until it drops. A group call already joined goes on.
+
+iOS differences: a refused DID is advertised with no peer to ring, where nyx-android advertises it
+as before.
 
 ## Group admin handover
 

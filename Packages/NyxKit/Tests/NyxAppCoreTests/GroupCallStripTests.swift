@@ -212,6 +212,7 @@ private struct NoChannel: GroupCallKeyChannel {
 /// Every member sits under its root, as on an account of one device.
 struct RootSeats: GroupCallSeats {
   func ours(root: String) async -> String? { root }
+  func standing(root: String) async -> String? { root }
   func of(roots: [String]) async -> [String: String] {
     Dictionary(uniqueKeysWithValues: roots.map { ($0, $0) })
   }

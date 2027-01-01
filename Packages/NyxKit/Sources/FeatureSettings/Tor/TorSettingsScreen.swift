@@ -64,13 +64,14 @@ public struct TorSettingsScreen: View {
 
       if let level = state.pendingLevel {
         MaxAnonymitySheet(
-          entering: level.maxAnonymity, onConfirm: viewModel.onLevelConfirmed,
+          entering: level.maxAnonymity, relink: state.relink, onConfirm: viewModel.onLevelConfirmed,
           onCancel: viewModel.onLevelDismissed)
       }
       if state.showLowerOnMain {
         LowerOnMainSheet(onClose: viewModel.onLowerOnMainDismissed)
       }
     }
+    .pinStepUp(viewModel.stepUp)
     .onAppear { viewModel.onAppear() }
   }
 
@@ -235,6 +236,7 @@ private struct LowerOnMainSheet: View {
 /// the sheet that asks.
 private struct MaxAnonymitySheet: View {
   let entering: Bool
+  let relink: RelinkNeed
   let onConfirm: () -> Void
   let onCancel: () -> Void
 
@@ -244,6 +246,11 @@ private struct MaxAnonymitySheet: View {
     BottomSheetModal(title: L10n.string(.maxAnonTitle), onDismiss: onCancel) {
       VStack(alignment: .leading, spacing: NyxDimensions.sectionGap) {
         VStack(alignment: .leading, spacing: NyxDimensions.paragraphGap) {
+          if entering, let warning = TorSettingsCopy.relink(relink) {
+            Text(warning)
+              .settingsTextStyle(NyxTypography.bodyMedium)
+              .foregroundStyle(theme.colorScheme.onSurface.color)
+          }
           ForEach(TorSettingsCopy.anonymityLines(entering: entering), id: \.self) { line in
             Text(L10n.string(line))
               .settingsTextStyle(NyxTypography.bodyMedium)

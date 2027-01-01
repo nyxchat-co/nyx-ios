@@ -207,6 +207,25 @@ struct ReceiveDidAttributesReaderTests {
     #expect(attrs.callPeer == Self.peerDID)
   }
 
+  @Test(
+    "a DID of a linked device that no call is taken from is no number to ring, and still a chat's",
+    arguments: [true, false])
+  func linkedDid(mayCall: Bool) async throws {
+    let device = "did:peer:2.Ez6LSdeviceDid"
+    let reader = ReceiveDidAttributesReader(
+      conversationStore: storage.conversations, groupMemberStore: storage.groupMembers,
+      callStore: storage.calls, deviceStore: storage.deviceStore, mayCall: { _ in mayCall },
+      now: { Self.now })
+    try await stored(row(.direct, .active))
+    try await storage.deviceStore.putThisDevice(
+      DeviceRecord(rootDid: Self.ourDID, deviceDid: device, ik: Data([1]), thisDevice: true))
+
+    let attrs = try #require(try await reader.attributesFor(device, request: .changed))
+
+    #expect(attrs.didClass == .chat)
+    #expect(attrs.callPeer == (mayCall ? Self.peerDID : nil))
+  }
+
   @Test("a conversation deleted since the pass listed it is skipped")
   func deletedConversationIsSkipped() async throws {
     #expect(try await listed(.conversation) == nil)
