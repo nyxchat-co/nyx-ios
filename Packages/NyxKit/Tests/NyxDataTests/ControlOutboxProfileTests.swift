@@ -311,6 +311,18 @@ struct ControlOutboxProfileTests {
     #expect(sync.calls == ["picture own", "picture own"])
   }
 
+  @Test("our other devices are told of our picture switched off for a contact, and not of it on")
+  func tellsOurOtherDevicesOfSharingOff() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+
+    _ = try await repository.setShareAvatar(conversationId: "d1", share: false)
+    _ = try await repository.setShareAvatar(conversationId: "d1", share: true)
+
+    #expect(sync.calls == ["conv d1 sharing-off"])
+  }
+
   @Test("nobody else renames: not a member, not an active group, not to a blank or the same name")
   func refusals() async throws {
     try await group("theirs", others: ["did:peer:2.EzX"], creator: false)

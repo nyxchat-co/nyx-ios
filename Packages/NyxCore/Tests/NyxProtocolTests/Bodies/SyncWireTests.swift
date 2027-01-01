@@ -10,8 +10,11 @@ struct SyncWireTests {
   private static let pinnedSha256 =
     "bc9abc048224db7a0ebf0b5f1a50025bb2ff9fbf51647f58f6c772723994d266"
 
-  private func fixtureItems() throws -> [JSONObject] {
-    let text = String(decoding: try Fixtures.data("sync_v1.json"), as: UTF8.self)
+  private static let stateSha256 =
+    "fec8e0c27b85f0c71a3142c0725da4ec596ac1deb7f1f91679a162bf95bb8007"
+
+  private func fixtureItems(_ name: String = "sync_v1.json") throws -> [JSONObject] {
+    let text = String(decoding: try Fixtures.data(name), as: UTF8.self)
     let root = try JSONObject(parsing: text)
     let items = try #require(
       root.optJSONObject("sync")?.optJSONObject("body")?.optJSONArray("items"))
@@ -29,6 +32,26 @@ struct SyncWireTests {
     #expect(digest.map { String(format: "%02x", $0) }.joined() == Self.pinnedSha256)
     let provenance = String(decoding: try Fixtures.data("PROVENANCE.md"), as: UTF8.self)
     #expect(provenance.contains(Self.pinnedSha256))
+  }
+
+  @Test("what 1.0.3 added is read as Android writes it, and written back the same")
+  func stateItems() throws {
+    let digest = SHA256.hash(data: try Fixtures.data("sync_state_v1.json"))
+    #expect(digest.map { String(format: "%02x", $0) }.joined() == Self.stateSha256)
+    let provenance = String(decoding: try Fixtures.data("PROVENANCE.md"), as: UTF8.self)
+    #expect(provenance.contains(Self.stateSha256))
+    let objects = try fixtureItems("sync_state_v1.json")
+    #expect(objects.count == 6)
+    for object in objects {
+      let item = try #require(SyncItem.decode(object), "\(object.optString("t"))")
+      // `sent_at` comes with the change that counts a timer from it, which is not this one
+      let written = try #require(
+        try Self.tree(item.encoded()).mutableCopy() as? NSMutableDictionary)
+      let read = try #require(try Self.tree(object).mutableCopy() as? NSMutableDictionary)
+      written.removeObject(forKey: "sent_at")
+      read.removeObject(forKey: "sent_at")
+      #expect(written == read, "\(item.kind)")
+    }
   }
 
   @Test("every item of the fixture decodes to its kind, and encodes back to the same object")

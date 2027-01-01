@@ -1,0 +1,16 @@
+{
+  "about": "Sync items and members added in 1.0.3, beside sync_v1.json. A `sent` item names in `sent_at` when the message left the device: a disappearing timer runs from it. Public test data: the picture is the four bytes of an empty JPEG, which a receiver that decodes it refuses.",
+  "sync": {
+    "type": "navia/1.0/sync",
+    "body": {
+      "items": [
+        { "t": "conv", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000000, "mute_until": 0, "pinned": false, "archived": false, "blocked": false, "share_avatar": false, "unread": true },
+        { "t": "settings", "rev": 1800000000000, "name": "Ana", "name_rev": 1799999999000 },
+        { "t": "picture", "rev": 1800000000000, "jpeg": "/9j/2Q==" },
+        { "t": "picture", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000001, "jpeg": "/9j/2Q==" },
+        { "t": "picture", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "rev": 1800000000002 },
+        { "t": "sent", "conv": "6f1c2a34-9b1e-4c6f-8a52-0d3b7e5a1f20", "sent_at": 1800007200000, "inner": { "id": "5f0b1c52-6a39-4f5e-9d0b-7c2d4a1e8b12", "type": "https://example.org/protocols/basic/1.0/message", "body": { "text": "gone in an hour", "timer": { "secs": 3600, "rev": 2 } }, "created_time": 1800000000000 } }
+      ]
+    }
+  }
+}

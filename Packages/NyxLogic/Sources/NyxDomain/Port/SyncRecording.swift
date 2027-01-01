@@ -17,6 +17,11 @@ public protocol SyncRecording: Sendable {
   /// they stand now.
   func conversationChanged(_ conversationId: String) async
 
+  /// As `conversationChanged`, with what the person just did and no other change of the chat
+  /// repeats: `sharingStopped` when our picture was switched off for its contact, `unread` when the
+  /// chat was marked unread by hand or the mark taken off.
+  func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?) async
+
   /// Our profile picture (`conversationId` nil), or the one we chose for the contact of that chat,
   /// changed or went.
   func pictureChanged(conversationId: String?) async

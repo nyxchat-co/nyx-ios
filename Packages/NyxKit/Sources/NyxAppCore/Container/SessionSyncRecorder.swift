@@ -22,6 +22,11 @@ struct SessionSyncRecorder: SyncRecording {
     await target().conversationChanged(conversationId)
   }
 
+  func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?) async {
+    await target().conversationChanged(
+      conversationId, sharingStopped: sharingStopped, unread: unread)
+  }
+
   func pictureChanged(conversationId: String?) async {
     await target().pictureChanged(conversationId: conversationId)
   }

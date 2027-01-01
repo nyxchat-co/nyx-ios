@@ -259,6 +259,7 @@ extension MessageRepositoryImpl {
     try await setFlag(conversationIds) {
       try await conversationStore.setMarkedUnread(ids: $0, marked: unread)
     }
+    await recordConversations(conversationIds, unread: unread)
   }
 
   public func setConversationsHidden(conversationIds: [String], hidden: Bool) async throws {

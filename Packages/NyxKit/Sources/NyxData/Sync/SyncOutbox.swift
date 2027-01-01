@@ -198,6 +198,12 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   }
 
   public func conversationChanged(_ conversationId: String) async {
+    await conversationChanged(conversationId, sharingStopped: false, unread: nil)
+  }
+
+  public func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?)
+    async
+  {
     guard !Self.applyingRemote, !(await ownDevices()).isEmpty else { return }
     try? await numbering.withLock {
       guard let record = try? await conversations.getConversationById(conversationId) else {
@@ -209,7 +215,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       guard let rev = try? await store.nextRev(key, now: clock.currentTimeMillis) else { return }
       let state = SyncConversationState(
         conv: conv, rev: rev, muteUntil: record.mutedUntil ?? 0, pinned: record.isPinned,
-        archived: record.isArchived, blocked: record.blocked, nickname: nickname)
+        archived: record.isArchived, blocked: record.blocked, nickname: nickname,
+        shareAvatar: sharingStopped ? false : nil, unread: unread)
       await queue(.conv(state), replacing: true)
     }
   }

@@ -489,6 +489,57 @@ struct HubRelayTests {
     #expect(toD2.allSatisfy { $0.envelope.utf8.count < 65_536 })
   }
 
+  private func conv(
+    _ rev: Int64, pinned: Bool = false, shareAvatar: Bool? = nil, unread: Bool? = nil
+  ) -> SyncItem {
+    .conv(
+      SyncConversationState(
+        conv: Self.chat, rev: rev, pinned: pinned, shareAvatar: shareAvatar, unread: unread))
+  }
+
+  private func record() async throws -> ConversationRecord {
+    try #require(try await db.conversations.getConversationById(Self.chat))
+  }
+
+  @Test("a picture switched off holds whatever came since, and an item never switches it on")
+  func sharingOff() async throws {
+    let applier = applier(outbox())
+    try await fromD1(applier, [conv(200, pinned: true, unread: true)])
+    #expect(try await record().shareAvatar)
+    #expect(try await record().markedUnread)
+    try await store.clear(deviceId: "d2")
+
+    // Older than the pin above: the switch alone is taken and passed on
+    try await fromD1(applier, [conv(100, shareAvatar: false, unread: false)])
+
+    #expect(try await !record().shareAvatar)
+    #expect(try await record().isPinned)
+    #expect(try await record().markedUnread)
+    #expect(try await owed("d2") == [conv(100, shareAvatar: false, unread: false)])
+
+    try await fromD1(applier, [conv(300, shareAvatar: true)])
+    #expect(try await !record().shareAvatar)
+  }
+
+  @Test("a queued act of a chat is not replaced by its later states, which replace each other")
+  func actsStayQueued() async throws {
+    let outbox = outbox()
+    wire.answer(.held)
+
+    await outbox.conversationChanged(Self.chat, sharingStopped: false, unread: true)
+    await outbox.conversationChanged(Self.chat)
+    await outbox.conversationChanged(Self.chat, sharingStopped: true, unread: nil)
+    await outbox.conversationChanged(Self.chat)
+
+    let states = try await owed("d2").compactMap { item -> SyncConversationState? in
+      guard case .conv(let state) = item else { return nil }
+      return state
+    }
+    #expect(states.map(\.unread) == [true, nil, nil])
+    #expect(states.map(\.shareAvatar) == [nil, false, nil])
+    #expect(states.map(\.rev) == states.map(\.rev).sorted())
+  }
+
   private func onChatMailbox(_ items: [SyncItem], via: String) throws -> String {
     var document = try JSONObject(
       parsing: SyncBody.frameOf(items, from: Self.root, to: Self.root))

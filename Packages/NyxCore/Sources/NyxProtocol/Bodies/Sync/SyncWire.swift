@@ -53,10 +53,14 @@ public struct SyncConversationState: Sendable, Hashable {
   public let archived: Bool
   public let blocked: Bool
   public let nickname: String?
+  /// False when our picture was switched off for this contact. An item never switches it on.
+  public let shareAvatar: Bool?
+  /// Set when the chat was just marked unread by hand, or the mark taken off.
+  public let unread: Bool?
 
   public init(
     conv: String, rev: Int64, muteUntil: Int64 = 0, pinned: Bool = false, archived: Bool = false,
-    blocked: Bool = false, nickname: String? = nil
+    blocked: Bool = false, nickname: String? = nil, shareAvatar: Bool? = nil, unread: Bool? = nil
   ) {
     self.conv = conv
     self.rev = rev
@@ -65,6 +69,8 @@ public struct SyncConversationState: Sendable, Hashable {
     self.archived = archived
     self.blocked = blocked
     self.nickname = nickname
+    self.shareAvatar = shareAvatar
+    self.unread = unread
   }
 }
 
@@ -157,6 +163,8 @@ public enum SyncItem: Sendable, Equatable {
       json.put("archived", state.archived)
       json.put("blocked", state.blocked)
       if let nickname = state.nickname { json.put("nickname", nickname) }
+      if let shareAvatar = state.shareAvatar { json.put("share_avatar", shareAvatar) }
+      if let unread = state.unread { json.put("unread", unread) }
     case .localDelete(let conv, let ids):
       json.put(Self.fieldConv, conv)
       json.put("ids", JSONArray(ids))
@@ -204,8 +212,8 @@ public enum SyncItem: Sendable, Equatable {
           conv: conv, rev: json.optLong("rev"), muteUntil: json.optLong("mute_until"),
           pinned: json.optBoolean("pinned"), archived: json.optBoolean("archived"),
           blocked: json.optBoolean("blocked"),
-          nickname: json.optNonEmptyString("nickname").map { String($0.prefix(SyncBody.maxText)) }
-        ))
+          nickname: json.optNonEmptyString("nickname").map { String($0.prefix(SyncBody.maxText)) },
+          shareAvatar: flag(json.opt("share_avatar")), unread: flag(json.opt("unread"))))
     case .localDelete:
       guard let conv = json.optNonEmptyString(fieldConv), let ids = json.optJSONArray("ids")
       else { return nil }
@@ -233,6 +241,11 @@ public enum SyncItem: Sendable, Equatable {
 }
 
 extension SyncItem {
+  /// A boolean, or nil for anything else.
+  private static func flag(_ value: JSONValue?) -> Bool? {
+    if case .bool(let flag)? = value { flag } else { nil }
+  }
+
   /// A number that is no negative one, or nil for anything else.
   private static func revision(_ value: JSONValue?) -> Int64? {
     let rev: Int64? =

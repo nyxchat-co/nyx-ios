@@ -38,6 +38,11 @@ final class RecordingSync: SyncRecording {
 
   func conversationChanged(_ conversationId: String) async { add("conv \(conversationId)") }
 
+  func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?) async {
+    let act = sharingStopped ? "sharing-off" : "unread=\(unread ?? false)"
+    add("conv \(conversationId) \(act)")
+  }
+
   func pictureChanged(conversationId: String?) async { add("picture \(conversationId ?? "own")") }
 
   func localDelete(conversationId: String, wireIds: [String]) async {
@@ -170,6 +175,16 @@ struct SyncHooksTests {
       conversationIds: [Self.chat], archived: true)
 
     #expect(sync.calls == ["conv \(Self.chat)", "conv \(Self.chat)"])
+  }
+
+  @Test("a mark as unread, and its removal, are told with the state of the chat")
+  func markedUnread() async throws {
+    try await harness.repository.setConversationsMarkedUnread(
+      conversationIds: [Self.chat], unread: true)
+    try await harness.repository.setConversationsMarkedUnread(
+      conversationIds: [Self.chat], unread: false)
+
+    #expect(sync.calls == ["conv \(Self.chat) unread=true", "conv \(Self.chat) unread=false"])
   }
 
   @Test("a block sends what the chat owes without waiting for a frame of it")

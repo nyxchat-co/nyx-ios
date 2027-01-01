@@ -854,6 +854,11 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       }
       return true
     }
+    // Queued for our devices before the caller flushes what the contact is owed, which may wait
+    if shared && !share {
+      await syncRecorder.withLock { $0 }?.conversationChanged(
+        conversationId, sharingStopped: true, unread: nil)
+    }
     if shared { acted(in: conversationId) }
     return shared
   }

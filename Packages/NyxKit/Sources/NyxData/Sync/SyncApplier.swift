@@ -781,9 +781,12 @@ public final class SyncApplier: SyncFramesRepository {
     // By the id the item names the chat with: this device numbers its own changes under that one
     let key = "conv:\(state.conv)"
     let now = clock.currentTimeMillis
-    guard let before = try await conversations.getConversationById(conv),
-      try await store.wouldRaiseRev(key, to: state.rev, now: now)
-    else { return false }
+    guard let before = try await conversations.getConversationById(conv) else { return false }
+    // A picture switched off holds whatever came since: no sync switches it back on, so no other
+    // change can have overtaken it
+    guard try await store.wouldRaiseRev(key, to: state.rev, now: now) else {
+      return try await stopSharing(before, as: state)
+    }
     let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
     let ids = [conv]
     // What is advertised goes first, with the advertise right behind it: a run that finds it
@@ -803,7 +806,23 @@ public final class SyncApplier: SyncFramesRepository {
     if try await contacts.getContactById(conv) != nil {
       try await contacts.setNickname(contactId: conv, nickname: state.nickname)
     }
+    if let unread = state.unread, unread != before.markedUnread {
+      try await conversations.setMarkedUnread(ids: ids, marked: unread)
+    }
+    _ = try await stopSharing(before, as: state)
     _ = try await store.raiseRev(key, to: state.rev, now: now)
+    return true
+  }
+
+  /// Switches our picture off for the contact of a direct chat, never on. The flag alone is
+  /// written, so the contact is sent nothing from here. False when `state` asks for no such thing.
+  private func stopSharing(_ chat: ConversationRecord, as state: SyncConversationState) async throws
+    -> Bool
+  {
+    guard state.shareAvatar == false, chat.type == ConversationType.direct.rawValue else {
+      return false
+    }
+    try await conversations.setShareAvatar(conversationId: chat.id, share: false)
     return true
   }
 
