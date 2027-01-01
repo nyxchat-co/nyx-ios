@@ -160,6 +160,33 @@ struct MessageRepositoryImplRatchetTests {
     #expect(try await window.next()?.messages.map(\.status) == [.sent])
   }
 
+  @Test(
+    "should show a message this linked device holds back until its contact can know it as sending")
+  func showsAHeldBackMessageAsSending() async throws {
+    try await harness.db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "l-ours",
+        linkPeerDid: "l-peer"))
+    let heard = OSAllocatedUnfairLock(initialState: false)
+    let introductions = Introductions(
+      directory: harness.db.devices,
+      requests: { fatalError("nothing is asked of the main device") }, atMaximum: { false },
+      heard: { _, _ in heard.withLock { $0 } }, chatOf: { _, _ in Self.directId },
+      changed: { _ in })
+    repository.setIntroductions { introductions }
+    harness.navia.setAwaitingSession(from: Self.ourDid, to: Self.bobDid)
+    let message = try await repository.sendMessage(directMessage())
+
+    for (known, shown) in [(false, MessageStatus.sending), (true, MessageStatus.sent)] {
+      heard.withLock { $0 = known }
+      var window = repository.getMessageWindow(
+        conversationId: message.conversationId, limit: 5
+      ).makeAsyncIterator()
+
+      #expect(try await window.next()?.messages.map(\.status) == [shown], "known \(known)")
+    }
+  }
+
   @Test("should fail a message still waiting in a chat that was closed, and not show it as sent")
   func failsAWaitingMessageOfAClosedChat() async throws {
     harness.navia.setAwaitingSession(from: Self.ourDid, to: Self.bobDid)

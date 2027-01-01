@@ -16,26 +16,32 @@ import NyxProtocol
 ///
 /// A pack that finds no session throws `RatchetNoSessionError` after asking the peer for one
 /// (`RatchetService.requestReset`, rate-limited): the caller keeps the copy queued, it does not
-/// fail it.
+/// fail it. A linked device asks a contact for a session only once the contact can know it
+/// (`Introductions`).
 public struct RatchetSealer: RatchetPacking {
   private let service: @Sendable () -> RatchetService
   private let devices: @Sendable () -> DeviceDirectory
   private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
+  private let introductions: (@Sendable () -> Introductions)?
   private let clock: any NyxClock
   private let newID: @Sendable () -> String
 
-  /// - Parameter firstWriteHeld: whether nothing is to be written from our DID yet
-  ///   (`FirstWriteWait`); what would leave stays queued.
+  /// - Parameters:
+  ///   - firstWriteHeld: whether nothing is to be written from our DID yet (`FirstWriteWait`); what
+  ///     would leave stays queued.
+  ///   - introductions: nil where this device is never a linked one, as in a test.
   public init(
     service: @escaping @Sendable () -> RatchetService,
     devices: @escaping @Sendable () -> DeviceDirectory,
     firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    introductions: (@Sendable () -> Introductions)?,
     clock: any NyxClock = SystemClock(),
     newID: @escaping @Sendable () -> String = WireLimits.newID
   ) {
     self.service = service
     self.devices = devices
     self.firstWriteHeld = firstWriteHeld
+    self.introductions = introductions
     self.clock = clock
     self.newID = newID
   }
@@ -63,9 +69,7 @@ public struct RatchetSealer: RatchetPacking {
       if ratchet.isHeld(ourDid: from, peerDid: to) { throw error }
       // A device that parked a spare is reached from it, so no `init` has to leave for it
       guard try await startFromSpare(ratchet, from: from, to: to) else {
-        if try await mayAskForSession(from: from, to: to) {
-          await ratchet.requestReset(ourDid: from, peerDid: to, reason: .new)
-        }
+        if try await mayAskForSession(from: from, to: to) { await askSession(from: from, to: to) }
         throw error
       }
       ct = try await ratchet.encryptUnlessHeld(ourDid: from, peerDid: to, plaintext: plaintext)
@@ -96,6 +100,20 @@ public struct RatchetSealer: RatchetPacking {
     else { return false }
     let bundle = PeerBundle(ik: ik, otk: otk, kem: kem, caps: UInt8(truncatingIfNeeded: spare.caps))
     return try await ratchet.startOutbound(ourDid: from, peerDid: to, bundle: bundle)
+  }
+
+  /// Asks `to` for a session: at once where it can know `from`, else once the main device has
+  /// announced their chat.
+  private func askSession(from: String, to: String) async {
+    guard let introductions else {
+      return await service().requestReset(ourDid: from, peerDid: to, reason: .new)
+    }
+    await introductions().whenKnown(ourDid: from, peerDid: to) { [service] in
+      let ratchet = service()
+      if try await !ratchet.hasSession(ourDid: from, peerDid: to) {
+        await ratchet.requestReset(ourDid: from, peerDid: to, reason: .new)
+      }
+    }
   }
 
   /// Whether a pack that found no session may ask the peer for one. A frame that is no message of
@@ -136,11 +154,15 @@ public struct RatchetSealer: RatchetPacking {
 
   public func peersAdded(ourGroupDid: String, memberDids: [String]) async throws {
     let ratchet = service()
+    let known = introductions?()
+    let speaking = try await devices().ourDeviceDid(ourGroupDid)
     for member in memberDids {
       // A string comparison by code units, as Kotlin's `String.compareTo`
       if Self.isLess(ourGroupDid, member),
         try await ratchet.needsSession(ourDid: ourGroupDid, peerDid: member)
       {
+        // A linked device a new member cannot know yet leaves the asking to the main device
+        if let known, try await !known.isKnown(ourDid: speaking, peerDid: member) { continue }
         await ratchet.requestReset(ourDid: ourGroupDid, peerDid: member, reason: .new)
       }
     }

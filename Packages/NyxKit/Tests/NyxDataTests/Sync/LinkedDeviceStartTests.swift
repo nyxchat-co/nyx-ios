@@ -31,7 +31,7 @@ struct LinkedDeviceStartTests {
   private func sealer(for peer: RatchetPeer) -> RatchetSealer {
     RatchetSealer(
       service: { peer.service }, devices: { peer.storage.devices }, firstWriteHeld: { _ in false },
-      clock: clock)
+      introductions: nil, clock: clock)
   }
 
   /// The phone's identity key pinned at Alice, and its bundle parked with her as a spare.
@@ -384,6 +384,60 @@ struct LinkedDeviceStartTests {
     #expect(fixture.owed.withLock { $0.count } == row.owed)
     #expect(fixture.released.withLock { $0.count } == row.released)
   }
+
+  struct Live: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    /// How long before now the mediator took each message, by our clock; nil when none is named.
+    var ages: [Int64?]
+    var maximum = false
+    let released: Int
+  }
+
+  static let liveMessages: [Live] = [
+    Live(testDescription: "a live message", ages: [1_000], released: 1),
+    Live(testDescription: "two on one stale list", ages: [1_000, 1_000], released: 1),
+    Live(testDescription: "the mediator's clock a little ahead", ages: [-10_000], released: 1),
+    Live(testDescription: "one that waited", ages: [10_001], released: 0),
+    Live(testDescription: "clocks that disagree", ages: [-10_001], released: 0),
+    Live(testDescription: "no time named", ages: [nil], released: 0),
+    Live(testDescription: "at Maximum", ages: [1_000], maximum: true, released: 0),
+  ]
+
+  @Test(
+    "a live message with a stale list releases the list once, and no other does",
+    arguments: liveMessages)
+  func staleLiveMessage(row: Live) async throws {
+    let fixture = try await RelayFixture(maximum: row.maximum)
+
+    for age in row.ages {
+      try await fixture.check(
+        dl: "stale", type: DIDCommType.basicMessage.rawValue,
+        receivedAt: age.map { RelayFixture.now - $0 })
+    }
+
+    #expect(fixture.owed.withLock { $0.count } == row.ages.count)
+    #expect(fixture.released.withLock { $0.count } == row.released)
+  }
+
+  @Test("a list that could not leave does not use up its release, and the lock keeps none spent")
+  func releaseSpentOnlyByWhatLeft() async throws {
+    let fixture = try await RelayFixture()
+    func live() async throws {
+      try await fixture.check(
+        dl: "stale", type: DIDCommType.basicMessage.rawValue, receivedAt: RelayFixture.now)
+    }
+
+    fixture.leaves.withLock { $0 = false }
+    try await live()
+    fixture.leaves.withLock { $0 = true }
+    try await live()
+    try await live()
+    #expect(fixture.released.withLock { $0.count } == 2, "the one that left spends it")
+
+    await fixture.relay.onLocked()
+    try await live()
+    #expect(fixture.released.withLock { $0.count } == 3)
+  }
 }
 
 /// The main device of an account with one linked device, unless it is made alone, a chat with a
@@ -403,6 +457,8 @@ private struct RelayFixture {
   let relay: StaleListRelay
   let owed = OSAllocatedUnfairLock(initialState: [String]())
   let released = OSAllocatedUnfairLock(initialState: [String]())
+  /// Whether a released list leaves.
+  let leaves = OSAllocatedUnfairLock(initialState: true)
 
   init(
     isAlone: Bool = false, filed: Bool = true, hasList: Bool = true,
@@ -418,6 +474,7 @@ private struct RelayFixture {
       routes: LinkedBacklogTests.Routes(maximum: maximum), clock: clock)
     let owed = owed
     let released = released
+    let leaves = leaves
     relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox,
@@ -427,6 +484,7 @@ private struct RelayFixture {
       },
       release: { conversation, recipient in
         released.withLock { $0.append("\(conversation) \(recipient)") }
+        return leaves.withLock { $0 }
       }, clock: clock)
     if group {
       try await db.insert(
@@ -472,7 +530,7 @@ private struct RelayFixture {
   /// with `asLinked`, on a device that is linked (the account's main device is another one).
   func check(
     dl: String?, type: String, asLinked: Bool = false, innerCreated: Int64? = nil,
-    via: String? = nil, newCall: Bool = false, receivedAt: Int64 = arrived, sentAt: Int64? = nil
+    via: String? = nil, newCall: Bool = false, receivedAt: Int64? = arrived, sentAt: Int64? = nil
   ) async throws {
     if asLinked {
       try await db.deviceStore.putOwnDevice(
@@ -481,8 +539,10 @@ private struct RelayFixture {
           linkPeerDid: "m-peer"))
     }
     var document = InboundMessageJson.build(
-      id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi", receivedAt: receivedAt,
+      id: "m-1", type: type, from: Self.peer, to: [Self.ours], body: "hi",
+      receivedAt: receivedAt ?? Self.arrived,
       channel: InboundChannel.ratchet, via: via, dl: dl, innerCreated: innerCreated)
+    if receivedAt == nil { _ = document.remove(InboundReceivedAt.fieldReceivedAt) }
     if let sentAt { document.put(InboundReceivedAt.fieldSentAt, sentAt) }
     try await relay.check(messageJson: InboundMessageJson.render(document), newCall: newCall)
   }

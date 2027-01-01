@@ -57,6 +57,8 @@ struct GroupCallManagerTests {
   private let identities = Feed<[String: Data]>()
   /// What the manager did with the pairs a call holds, in order.
   private let pairs = OSAllocatedUnfairLock(initialState: [String]())
+  /// The groups announced before a call of theirs is entered.
+  private let introduced = OSAllocatedUnfairLock(initialState: [String]())
   private let isOnMailbox = OSAllocatedUnfairLock(initialState: false)
   /// Whether nothing may be written from our seat yet.
   private let isHeld = OSAllocatedUnfairLock(initialState: false)
@@ -125,6 +127,7 @@ struct GroupCallManagerTests {
       firstWriteHeld: { [isHeld] _ in isHeld.withLock { $0 } },
       keepPairsHeld: { [pairs] in pairs.withLock { $0.append("keep") } },
       releasePairs: { [pairs] in pairs.withLock { $0.append("release") } }, isLinked: { linked },
+      introduce: { [introduced] id in introduced.withLock { $0.append(id) } },
       leavesTor: { isTor.withLock { $0 } }, isLocked: { [isLocked] in isLocked.withLock { $0 } },
       holdSession: { held in log.withLock { $0.append("hold \(held)") } },
       takeRing: { $0 == "c" ? ringing : nil }, isBusy: { _ in busy },
@@ -304,6 +307,16 @@ struct GroupCallManagerTests {
       #expect(await manager.start(groupId: "g", video: false, warned: false) == start)
     }
     #expect(await manager.join(callId: "c", warned: false) == row.join)
+    await manager.hangUp()
+  }
+
+  @Test("a call is entered only once its group was announced")
+  func announcedBeforeTheJoin() async {
+    let (manager, _) = linkedManager()
+
+    _ = await manager.join(callId: "c", warned: false)
+
+    #expect(introduced.withLock { $0 } == ["g"])
     await manager.hangUp()
   }
 

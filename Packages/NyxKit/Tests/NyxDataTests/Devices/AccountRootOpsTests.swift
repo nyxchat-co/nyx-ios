@@ -43,7 +43,8 @@ struct AccountRootOpsTests {
       historyServer: HistoryServer(
         sessions: FakeTransferSessions(), archive: EmptyLinkArchive(),
         directory: DeviceDirectory(store: try TestDatabase().deviceStore)),
-      spread: { [told] chats in told.withLock { $0.append(chats) } })
+      spread: { [told] chats in told.withLock { $0.append(chats) } },
+      releaseLists: { _ in [] })
   }
 
   @Test("a chat that is hidden or not active is answered as someone we have no chat with")

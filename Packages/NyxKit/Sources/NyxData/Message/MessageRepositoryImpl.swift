@@ -196,6 +196,10 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
   /// is built (`setSyncRecorder(_:)`).
   let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
 
+  /// Says whether a contact can know this linked device yet, set with `syncRecorder`
+  /// (`setIntroductions(_:)`); nil is a device that is never a linked one.
+  let introductions = OSAllocatedUnfairLock<(@Sendable () -> Introductions)?>(initialState: nil)
+
   /// Whether the history of a linked device is still to come, set with `syncRecorder`
   /// (`setHistoryOwed(_:)`); nil is never.
   let historyOwed = OSAllocatedUnfairLock<(@Sendable () async throws -> Bool)?>(initialState: nil)

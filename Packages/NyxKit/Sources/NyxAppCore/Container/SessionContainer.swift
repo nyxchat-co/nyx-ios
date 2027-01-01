@@ -185,7 +185,8 @@ public final class SessionContainer: Sendable {
         clock: app.systemClock,
         ownRootNaming: { [unowned self] did in try? await deviceDirectory.rootNaming(did) },
         firstWriteHeld: { [unowned self] did in await firstWriteWait.holds(did) },
-        firstWriteAsked: { [unowned self] did in await firstWriteWait.asked(did) })
+        firstWriteAsked: { [unowned self] did in await firstWriteWait.asked(did) },
+        introductions: { [unowned self] in introductions })
     }
   }
   var receiveDidAttributesReader: ReceiveDidAttributesReader {
@@ -283,6 +284,7 @@ public final class SessionContainer: Sendable {
         followers: { [unowned self] in peerFrameFollowers }, devices: deviceDirectory,
         inFlight: sendsInFlight)
       repository.setSyncRecorder(syncOutbox)
+      repository.setIntroductions { [unowned self] in introductions }
       repository.setHistoryOwed { [unowned self] in try await owesHistory() }
       return repository
     }

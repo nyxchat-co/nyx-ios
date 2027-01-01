@@ -69,6 +69,12 @@ extension AppContainer {
           navia: naviaManager, directory: { [unowned self] in session().deviceDirectory },
           store: { [unowned self] in session().deviceStore }),
         firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
+        introduced: { [unowned self] peer in
+          let introductions = session().introductions
+          let known = try? await introductions.isKnown(ourDid: peer.wireDid, peerDid: peer.peerDid)
+          if known == true { return true }
+          return await introductions.ensure(peer.conversationID, wait: Introductions.callWait)
+        },
         funding: SessionPayFunding(funder: { [unowned self] in session().pay.funder }),
         isPayEnforced: { [unowned self] in session().pay.engine.isEnforced },
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },

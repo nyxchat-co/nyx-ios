@@ -493,13 +493,15 @@ public final class AppContainer: Sendable {
 
   /// Android's `Set<AppLockCleanup>`: the transfers' cleanup, the camera's frames and videos, the
   /// copies of the attach sheet's picks, the share that waits for a conversation, the open hidden
-  /// list, the count of wrong secret codes, the ratchet's open accounts, and the `delivered`
-  /// receipts still owed.
+  /// list, the count of wrong secret codes, what a linked device waits to hear of its chats, the
+  /// `announce` asks under way, the lists already released, the ratchet's open accounts, and the
+  /// `delivered` receipts still owed.
   var appLockCleanups: [any AppLockCleanup] {
     [
       transferLockCleanup, capturedFrames, cameraVideos, pickedFiles,
       PendingShareLockCleanup(store: pendingShareStore), hiddenReveal,
-      session().hiddenCodeRepository,
+      session().hiddenCodeRepository, session().introductions, session().rootRequests,
+      session().staleListRelay,
       RatchetLockCleanup(provider: ratchetCryptoProvider),
       deliveredReceipts,
     ]

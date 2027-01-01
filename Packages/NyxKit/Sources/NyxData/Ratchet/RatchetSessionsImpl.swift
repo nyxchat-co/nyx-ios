@@ -27,6 +27,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   private let movedBack: @Sendable (_ ourDid: String) -> Void
   private let forgetMarks: @Sendable (_ did: String) async -> Void
   private let backupOutdated: @Sendable () -> Void
+  private let introductions: (@Sendable () -> Introductions)?
   private let clock: any NyxClock
   private let sleeper: any Clock<Duration>
   private let log = NyxLog(.navia)
@@ -54,6 +55,7 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   ///   - forgetMarks: the DID the contact left in that move takes no more marks.
   ///   - clock: the time the last resend of a pair is measured on.
   ///   - sleeper: what a resend put off waits on.
+  ///   - introductions: nil where this device is never a linked one, as in a test.
   public init(
     service: @escaping @Sendable () -> RatchetService,
     messages: @escaping @Sendable () -> any MessageRepository,
@@ -70,8 +72,10 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     sleeper: any Clock<Duration> = ContinuousClock(),
     ownRootNaming: @escaping @Sendable (String) async -> String?,
     firstWriteHeld: @escaping @Sendable (String) async -> Bool,
-    firstWriteAsked: @escaping @Sendable (String) async -> Void
+    firstWriteAsked: @escaping @Sendable (String) async -> Void,
+    introductions: (@Sendable () -> Introductions)?
   ) {
+    self.introductions = introductions
     self.firstWriteHeld = firstWriteHeld
     self.firstWriteAsked = firstWriteAsked
     self.service = service
@@ -246,14 +250,17 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
   /// arrived since (`MessageRepository.pairsAwaitingSession()`). A nudge that nobody collected, a
   /// flush that threw and a process that died between the commit of a session and its flush all
   /// end up here.
+  /// On a linked device a waiting pair with no session asks for one again (`Introductions.resume`):
+  /// what waited for the main device to announce it was held in memory only.
   private func sweep(
     _ ratchet: RatchetService, onSessionReady: @Sendable () async -> Void,
     later: Deferrals
   ) async {
     do {
+      let owed = try await owedPairs(ratchet)
       var pairs: [RatchetPair] = []
       // A connect writes no isolated mailbox: theirs waits for their own link
-      for pair in try await owedPairs(ratchet) where !(await isolated.isIsolated(pair.ourDid)) {
+      for pair in owed.ready where !(await isolated.isIsolated(pair.ourDid)) {
         pairs.append(pair)
       }
       for pair in pairs {
@@ -267,7 +274,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         }
       }
       // A session made while nothing collected `sessionReady` still parks its spare
-      for peer in try await directory.allPeers() {
+      let peers = try await directory.allPeers()
+      for peer in peers {
         if !ratchet.isHeld(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid),
           try await ratchet.hasSession(ourDid: peer.pair.ourDid, peerDid: peer.pair.peerDid)
         {
@@ -275,6 +283,12 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
         }
       }
       if !pairs.isEmpty { await onSessionReady() }
+      if let introductions, !owed.unmet.isEmpty {
+        let since = Dictionary(peers.map { ($0.pair, $0.since) }) { first, _ in first }
+        for (asked, stored) in owed.unmet where !(await isolated.isIsolated(asked.ourDid)) {
+          await askAgain(ratchet, introductions(), asked, since: since[stored] ?? 0)
+        }
+      }
     } catch is CancellationError {
       return
     } catch {
@@ -282,9 +296,33 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     }
   }
 
-  /// The pairs with a session that something waits on: what the sessions owe and what the outbox
-  /// holds for a session that has arrived since.
-  private func owedPairs(_ ratchet: RatchetService) async throws -> [RatchetPair] {
+  /// Asks a session for a pair that holds an unsent message. Each `init` wakes the contact, so one
+  /// that does not answer is asked no sooner than a day later while the pair is young and a week
+  /// later after that, whatever the number of connects.
+  func askAgain(
+    _ ratchet: RatchetService, _ introductions: Introductions, _ pair: RatchetPair, since: Int64
+  ) async {
+    let young = clock.currentTimeMillis - since < Self.youngPairAge.wholeMilliseconds
+    let interval = young ? Self.youngPairAge : Self.oldPairInterval
+    do {
+      try await introductions.resume(ourDid: pair.ourDid, peerDid: pair.peerDid) {
+        if try await ratchet.needsSession(
+          ourDid: pair.ourDid, peerDid: pair.peerDid, minInterval: interval)
+        {
+          await ratchet.requestReset(ourDid: pair.ourDid, peerDid: pair.peerDid, reason: .new)
+        }
+      }
+    } catch {
+      log.error("A waiting pair was not asked for (\(errorTypeName(error)))")
+    }
+  }
+
+  /// What something waits on. `ready` are the pairs with a session: what the sessions owe and what
+  /// the outbox holds for a session that has arrived since. `unmet` are the pairs the outbox holds
+  /// something for and that have none, as they are asked for and as the outbox names them.
+  private func owedPairs(_ ratchet: RatchetService) async throws -> (
+    ready: [RatchetPair], unmet: [(asked: RatchetPair, stored: RatchetPair)]
+  ) {
     var pairs: [RatchetPair] = []
     var seen: Set<RatchetPair> = []
     func add(_ pair: RatchetPair) {
@@ -293,12 +331,19 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
     for work in try await ratchet.owedWork() {
       add(RatchetPair(ourDid: work.ourDid, peerDid: work.peerDid))
     }
+    var unmet: [(asked: RatchetPair, stored: RatchetPair)] = []
+    let linked = introductions?()
     for pair in try await messages().pairsAwaitingSession() {
-      if try await ratchet.hasSession(ourDid: pair.ourDid, peerDid: pair.peerDid) {
-        add(RatchetPair(ourDid: pair.ourDid, peerDid: pair.peerDid))
+      // The outbox names our root, and a linked device holds the session under its own DID
+      let wire = try await linked?.wireOf(pair.ourDid)
+      let asked = RatchetPair(ourDid: wire ?? pair.ourDid, peerDid: pair.peerDid)
+      if try await ratchet.hasSession(ourDid: asked.ourDid, peerDid: asked.peerDid) {
+        add(asked)
+      } else if wire != nil {
+        unmet.append((asked, pair))
       }
     }
-    return pairs
+    return (pairs, unmet)
   }
 
   public func serveMailbox(_ did: String) async -> [RatchetPair] {
@@ -307,7 +352,8 @@ public final class RatchetSessionsImpl: RatchetSessions, Sendable {
       let ratchet = service()
       var served: [RatchetPair] = []
       do {
-        for pair in try await owedPairs(ratchet) where pair.ourDid.utf8.elementsEqual(did.utf8) {
+        for pair in try await owedPairs(ratchet).ready
+        where pair.ourDid.utf8.elementsEqual(did.utf8) {
           do {
             // A resend put off stays owed until a later link-up
             _ = try await serve(ratchet, ourDid: pair.ourDid, peerDid: pair.peerDid)

@@ -15,6 +15,10 @@ import os
 /// where the handlers dedupe it with the copy a device already got, and the sender is owed the
 /// current list as a quiet `devices` row, which goes behind the next frame to it.
 ///
+/// A message the mediator took within the last `liveMs` by our clock shows that its sender is
+/// connected: the row leaves right behind it and wakes nobody. One with no time, or an older one,
+/// leaves the row quiet.
+///
 /// A device with no DID under that root got no copy whatever the sender named, so it is relayed
 /// to as well. At Maximum a device makes its DID in a chat some time after it is linked, and what
 /// is relayed waits for it (`SyncOutbox`).
@@ -26,7 +30,9 @@ import os
 /// started, so it is owed the list even when no linked device is left, and the row leaves at once.
 /// At Maximum it waits as every other quiet row does: a frame to one chat alone there would tell
 /// the mediator which pair the start came over.
-public final class StaleListRelay: Sendable {
+public final class StaleListRelay: AppLockCleanup {
+  private static let liveMs: Int64 = 10_000
+
   private let devices: DeviceStore
   private let conversations: ConversationStore
   private let groupMembers: GroupMemberStore
@@ -34,9 +40,10 @@ public final class StaleListRelay: Sendable {
   private let oweList:
     @Sendable (_ conversationId: String, _ recipient: String, _ list: DevicesBody)
       async throws -> Void
-  private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
+  private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Bool
   private let clock: any NyxClock
-  /// The recipients and list tags a call start has already sent a list to, in this process.
+  /// The recipients and list tags a list has already been released to, since the app started or was
+  /// locked.
   let released = OSAllocatedUnfairLock(initialState: Set<[String?]>())
 
   /// The erase of this phone: what the erased account sent says nothing of the next one.
@@ -44,11 +51,13 @@ public final class StaleListRelay: Sendable {
     released.withLock { $0 = [] }
   }
 
+  @MainActor public func onLocked() { forgetReleased() }
+
   public init(
     devices: DeviceStore, conversations: ConversationStore, groupMembers: GroupMemberStore,
     outbox: SyncOutbox,
     oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
-    release: @escaping @Sendable (String, String) async -> Void,
+    release: @escaping @Sendable (String, String) async -> Bool,
     clock: any NyxClock = SystemClock()
   ) {
     self.devices = devices
@@ -114,13 +123,22 @@ public final class StaleListRelay: Sendable {
     guard let list = missed else { return }
     let recipient = json.optNonEmptyString(InboundMessageJson.fieldVia) ?? from
     try await oweList(conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
-    // Only a call new here, and once for each recipient and list: a start sent again and again
-    // makes this phone answer once
-    if callStart, newCall,
+    // Only a call new here or a live message, and once for each recipient and list: what is sent
+    // again and again makes this phone answer once. At Maximum the row waits
+    let due = callStart ? newCall : isLive(json)
+    if due, !(await outbox.isPerConversation()),
       released.withLock({ $0.insert([recipient, list.tag]).inserted })
     {
-      await release(conversationId, recipient)
+      // Spent only by a row that went: one that could not leave is tried again by the next
+      if !(await release(conversationId, recipient)) {
+        released.withLock { _ = $0.remove([recipient, list.tag]) }
+      }
     }
+  }
+
+  private func isLive(_ json: JSONObject) -> Bool {
+    guard let received = InboundReceivedAt.of(json) else { return false }
+    return abs(clock.currentTimeMillis - received) <= Self.liveMs
   }
 
   /// Whether `device` has a DID filed under `root`, one of `named` when that is given.

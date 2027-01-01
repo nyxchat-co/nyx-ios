@@ -405,7 +405,10 @@ private final class ScriptedAsker: MainDeviceAsking {
   var asked: [String] { state.withLock { $0.asked } }
   var lastArgs: JSONObject? { state.withLock { $0.lastArgs } }
 
-  func askOnce(_ op: String, args: JSONObject, timeout: Duration) async -> RootRequests.Reply {
+  func askOnce(
+    _ op: String, args: JSONObject, timeout: Duration,
+    later: (@Sendable (RootRequests.Reply) async -> Void)?
+  ) async -> RootRequests.Reply {
     await ask(op, args: args, timeout: timeout)
   }
 

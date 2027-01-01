@@ -111,7 +111,7 @@ struct MovedChatRestoreTests {
         let inside = TransactionSession.current != nil
         forgotten.withLock { $0.append((did, inside)) }
       }, clock: clock, ownRootNaming: { _ in nil }, firstWriteHeld: { _ in false },
-      firstWriteAsked: { _ in })
+      firstWriteAsked: { _ in }, introductions: nil)
     pipeline.manager.addMessageHandler(id: "moves") { json in
       if try JSONObject(parsing: json).optString("type") == DIDCommType.didRebind.rawValue {
         try await moves.applyDidRebind(messageJson: json)

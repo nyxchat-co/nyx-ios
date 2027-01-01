@@ -411,7 +411,8 @@ private final class MailboxWire: WhistleControl {
 /// The signaling of a linked device whose mailbox links are `mailbox`. The main socket is up and
 /// offers calls, so that whatever would go on it is seen in `main`.
 private func linkedSignaling(
-  mailbox: MailboxWire, main: FakeConnectionWriter
+  mailbox: MailboxWire, main: FakeConnectionWriter,
+  introduced: @escaping @Sendable (CallPeer) async -> Bool = { _ in true }
 ) -> MediatorCallSignaling {
   let correlator = ControlCorrelator()
   correlator.onAuthenticated(
@@ -426,7 +427,8 @@ private func linkedSignaling(
     lockDeadlineCheck: FakeLockDeadlineCheck(), mediatorDID: "did:peer:2.mediator")
   return MediatorCallSignaling(
     client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
-    firstWriteHeld: { _ in false }, isMailbox: { $0 == ownDevice }, mailboxControl: mailbox,
+    firstWriteHeld: { _ in false }, introduced: introduced, isMailbox: { $0 == ownDevice },
+    mailboxControl: mailbox,
     devices: LinkedDevices())
 }
 
@@ -485,6 +487,40 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
     #expect(await eventually { await !recorder.endRequests.isEmpty })
     #expect(await eventually { await !recorder.filed.isEmpty })
     #expect(await eventually { await recorder.released.first == ["u"] })
+  }
+
+  @Test("a call hung up while its contact learns of this device sends neither offer nor end")
+  func hungUpDuringTheAnnouncement() async {
+    let recorder = Recorder()
+    let mailbox = MailboxWire()
+    let (gate, release) = AsyncStream.makeStream(of: Void.self)
+    let asks = OSAllocatedUnfairLock(initialState: 0)
+    let signaling = linkedSignaling(
+      mailbox: mailbox, main: FakeConnectionWriter(),
+      introduced: { _ in
+        // The first call waits; a cancelled wait ends at once
+        if asks.withLock({
+          $0 += 1
+          return $0 == 1
+        }) {
+          for await _ in gate { break }
+        }
+        return true
+      })
+    // The controller is given no mailbox chat, so that `start` asks for no confirmation
+    let controller = makeController(recorder, signaling: signaling)
+    let relays = { mailbox.types.filter { $0 == CallRelay.typeRelay }.count }
+    await controller.handle(.start(peer: linkedPeer, media: [.audio]))
+    #expect(await eventually { asks.withLock { $0 } == 1 })
+
+    await controller.handle(.hangUp)
+    release.yield()
+    // A second call: once its offer is out, whatever was before it in line has been
+    await controller.handle(.start(peer: linkedPeer, media: [.audio]))
+    #expect(await eventually { asks.withLock { $0 } == 2 })
+    #expect(await eventually { relays() >= 1 })
+
+    #expect(relays() == 1)
   }
 
   @Test("a signal that waits for a connection does not hold back the end of its call")

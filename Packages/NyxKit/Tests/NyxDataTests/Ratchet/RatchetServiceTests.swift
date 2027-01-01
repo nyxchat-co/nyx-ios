@@ -790,7 +790,7 @@ struct RatchetServiceTests {
       directory: alice.directory, initSender: { fatalError("unused") },
       control: { FakeControlOutboxRepository() }, ownRootNaming: { _ in nil },
       firstWriteHeld: { _ in false },
-      firstWriteAsked: { _ in })
+      firstWriteAsked: { _ in }, introductions: nil)
 
     await sessions.announceRestored()
 
@@ -810,7 +810,7 @@ struct RatchetServiceTests {
       directory: alice.directory, initSender: { fatalError("unused") },
       control: { FakeControlOutboxRepository() }, clock: clock, ownRootNaming: { _ in nil },
       firstWriteHeld: { _ in false },
-      firstWriteAsked: { _ in }
+      firstWriteAsked: { _ in }, introductions: nil
     ).announceRestored()
     return alice.initSender.all.count - before
   }

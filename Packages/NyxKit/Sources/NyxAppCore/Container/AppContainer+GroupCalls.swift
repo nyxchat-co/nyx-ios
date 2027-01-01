@@ -303,6 +303,9 @@ extension AppContainer {
         keepPairsHeld: { [unowned self] in session().ratchetService.keepHeld() },
         releasePairs: { [unowned self] in await session().ratchetService.releaseHeld() },
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },
+        introduce: { [unowned self] groupId in
+          await session().introductions.ensure(groupId, wait: Introductions.callWait)
+        },
         leavesTor: { [unowned self] in mediatorRouteRepository.isTorForAll },
         isLocked: isAppLocked,
         holdSession: holdSession, takeRing: { [unowned self] in await takeGroupRing(of: $0) },

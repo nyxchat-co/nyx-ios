@@ -53,7 +53,7 @@ struct MediatorCallSignalingDevicesTests {
     conversationID: "c1", ourDid: "did:peer:2.EzOurRoot", peerDid: Self.root, displayName: "Ana",
     deviceDid: Self.us)
 
-  private func signaling() -> MediatorCallSignaling {
+  private func signaling(introduced: Bool = true) -> MediatorCallSignaling {
     let correlator = ControlCorrelator()
     correlator.onAuthenticated(
       connectionID: 1,
@@ -67,7 +67,7 @@ struct MediatorCallSignalingDevicesTests {
     packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
-      firstWriteHeld: { _ in false },
+      firstWriteHeld: { _ in false }, introduced: { _ in introduced },
       isMailbox: { _ in true }, mailboxControl: log,
       devices: FixedDevices(peers: [Self.root, Self.phone, Self.laptop]))
   }
@@ -88,6 +88,15 @@ struct MediatorCallSignalingDevicesTests {
     #expect(log.nexts.count == 3)
     #expect(Set(log.relays.map(\.did)) == [Self.us])
     #expect(Set(packer.calls.map(\.from)) == [Self.us])
+  }
+
+  @Test("an offer to a contact that cannot know this device yet fails, and nothing is relayed")
+  func offerWaitsForTheContactToKnowUs() async {
+    let result = await signaling(introduced: false).relay(Self.offer, to: peer)
+
+    #expect(result == .failed(.unavailable, mayBeQueued: false))
+    #expect(log.relays.isEmpty)
+    #expect(packer.calls.isEmpty)
   }
 
   @Test("the first answer wins: the others are told elsewhere and a second answer is dropped")

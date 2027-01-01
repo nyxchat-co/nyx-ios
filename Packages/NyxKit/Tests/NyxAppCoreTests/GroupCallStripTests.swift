@@ -169,7 +169,7 @@ struct GroupCallRequestTests {
       members: { _ in AsyncStream { $0.finish() } }, makeMedia: { LiveKitGroupCallMedia() },
       makeChannel: { _ in NoChannel() }, system: NoSystem(), seats: RootSeats(),
       isOnMailbox: { _ in false }, firstWriteHeld: { _ in false }, keepPairsHeld: {},
-      releasePairs: {}, isLinked: { linked },
+      releasePairs: {}, isLinked: { linked }, introduce: { _ in },
       leavesTor: { true }, isLocked: { false })
   }
 }

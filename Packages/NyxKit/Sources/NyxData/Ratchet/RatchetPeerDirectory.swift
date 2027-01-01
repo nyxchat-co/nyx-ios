@@ -136,6 +136,30 @@ public struct StoreRatchetPeerDirectory: RatchetPeerDirectory {
     return try await groupMemberStore.getOurGroupDid(groupId: member.groupId) == ourDid
   }
 
+  /// The ACTIVE direct chat or group in which `ourDid` and the root `peerDid` talk, or nil when
+  /// there is none.
+  public func conversationOf(ourDid: String, peerDid: String) async throws -> String? {
+    let ourRoot = try await devices.rootOf(ourDid)
+    for record in try await conversationStore.findAnyConversationCandidates(peerDid) {
+      let conversation = ConversationMapper.toDomainModel(record)
+      // Never a chat with an organisation: nothing of a whistle reaches another device of ours
+      guard conversation.type == .direct, conversation.status == .active else { continue }
+      let participants = conversation.participants
+      if participants.contains(where: { $0.isCurrentUser && $0.userId == ourRoot })
+        && participants.contains(where: { !$0.isCurrentUser && $0.userId == peerDid })
+      {
+        return record.id
+      }
+    }
+    for row in try await groupMemberStore.findAllRowsByGroupDid(peerDid)
+    where row.leftAt == nil && !row.isSelf {
+      if try await groupMemberStore.getOurGroupDid(groupId: row.groupId) == ourRoot {
+        return row.groupId
+      }
+    }
+    return nil
+  }
+
   public func isOurGroupDid(_ did: String) async throws -> Bool {
     let root = try await devices.rootOf(did)
     return try await groupMemberStore.getAllOurGroupDids().contains(root)

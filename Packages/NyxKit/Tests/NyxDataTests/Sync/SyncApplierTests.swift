@@ -52,7 +52,7 @@ struct SyncApplierTests {
       contacts: db.contacts, wire: ScriptedControlWire(), draw: { $0.lowerBound }, clock: clock)
     let relay = StaleListRelay(
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
-      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
+      outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in true }, clock: clock)
     let log = effects
     let queue = outbox
     let account = AccountStore(database: db.database)
