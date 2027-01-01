@@ -18,12 +18,13 @@ struct NewChatTests {
   private let db: TestDatabase
   private let transport = MintingTransport()
   private let outbox: SyncOutbox
+  private let wire = ScriptedControlWire()
 
   init() throws {
     db = try TestDatabase()
     outbox = SyncOutbox(
       store: SyncStore(database: db.database), devices: db.deviceStore,
-      conversations: db.conversations, contacts: db.contacts, wire: ScriptedControlWire(),
+      conversations: db.conversations, contacts: db.contacts, wire: wire,
       draw: { $0.lowerBound },
       clock: ManualClock(wallMillis: 10_000))
   }
@@ -38,7 +39,7 @@ struct NewChatTests {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: anonymity, levelChosen: { true }, pairIsMailbox: { _ in true })
+      anonymity: anonymity, levelChosen: { true }, isMailbox: { !$0.hasPrefix("did:peer:") })
   }
 
   private func linkTo(main: Bool) async throws {
@@ -401,7 +402,7 @@ struct NewChatTests {
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
       anonymity: FixedAnonymity(isOn: true), levelChosen: { true },
-      pairIsMailbox: { $0 != "l-ours" })
+      isMailbox: { $0 != "l-ours" })
 
     #expect(try await minter.pending() == 0)
     #expect(try await minter.mintAll() == 0)
@@ -421,7 +422,7 @@ struct NewChatTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
-      anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, pairIsMailbox: { _ in true })
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, isMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)
     #expect(transport.conversations == ["new"])
@@ -515,6 +516,43 @@ struct NewChatTests {
     #expect(sleeper.nextDeadline == .at(.milliseconds(120_000)))
     sleeper.advance(by: .milliseconds(120_000))
     #expect(await values.next() == .some(.waitingForMain))
+  }
+
+  @Test("a hidden chat that was opened is asked for as any other")
+  func asksInAHiddenChat() async throws {
+    try await linkTo(main: true)
+    try await chat("c1", hidden: true)
+    try await db.deviceStore.noteMainHoldsUnmoved()
+
+    #expect(await asking().ask("c1"))
+
+    #expect(transport.conversations == ["c1"])
+    #expect(try await db.deviceStore.isSetupAsked("did:mb:device-1"))
+  }
+
+  @Test("at Maximum a DID that is no mailbox is not told of or used: a mailbox takes its place")
+  func replacesAPlainDid() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await db.deviceStore.noteMainHoldsUnmoved()
+    // Made below Maximum, its report still queued
+    let plain = "did:peer:2.EzPlainDevice"
+    let root = "did:peer:2.EzMec1"
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(rootDid: root, deviceDid: plain, ik: Data([1]), thisDevice: true))
+    let queued = DeviceKeys(root: root, did: plain, ik: Data([1]), mailbox: false, bundles: [])
+    try await SyncStore(database: db.database).enqueue(
+      deviceId: "d1", kind: SyncKind.deviceKeys.rawValue, conversationId: nil,
+      body: try #require(LinkItems.deviceKeys(queued).encoded().serialized()), now: 1,
+      replacing: false)
+
+    #expect(await asking().ask("c1"))
+
+    #expect(transport.discarded == [plain])
+    #expect(try await db.deviceStore.thisDevices().map(\.deviceDid) == ["did:mb:device-1"])
+    let sent = wire.sent.map(\.envelope).joined()
+    #expect(!sent.contains(plain))
+    #expect(sent.contains("did:mb:device-1") && sent.contains(#""mailbox":true"#))
   }
 
   @Test("a chat whose ask is on its way says it is being set up before its DID is made")

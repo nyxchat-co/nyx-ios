@@ -72,7 +72,7 @@ struct KeyReportTests {
   private func report(_ name: String, mailbox: Bool = true) -> DeviceKeys {
     DeviceKeys(
       root: "did:peer:\(name)", did: mailbox ? "did:mb:\(name)" : "did:peer:\(name)-device",
-      ik: Data([4]), bundles: [])
+      ik: Data([4]), mailbox: mailbox, bundles: [])
   }
 
   /// What the minter does with a DID it made.
@@ -258,6 +258,54 @@ struct KeyReportTests {
     await outbox.sessionReady(ourDid: Self.link, peerDid: Self.peerLink)
 
     #expect(reports.isEmpty)
+  }
+
+  @Test("at Maximum a queued report of a DID that is no mailbox does not leave, however late")
+  func noMailboxNoReport() async throws {
+    try await pair()
+    let outbox = outbox()
+    try await keep("r1", mailbox: false, in: outbox)
+
+    clock.advance(by: hours(24))
+    await linkUp(outbox)
+    clock.advance(by: hours(200))
+    await otherLinkUp(outbox)
+    await linkUp(outbox)
+
+    #expect(reports.isEmpty)
+  }
+
+  @Test(
+    "at Maximum what a move queued leaves on a link-up of the sweep, or days late, and on no other",
+    arguments: [false, true])
+  func movedListsWaitForTheSweep(late: Bool) async throws {
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Tablet", platform: "ios", main: false, linkOurDid: Self.link,
+        linkPeerDid: Self.peerLink))
+    let outbox = outbox()
+    let list = OwnList(root: "did:peer:r", blob: Data([1]))
+    #expect(
+      await outbox.queueFor(
+        deviceId: "d1", items: [LinkItems.lists(OwnLists(lists: [list], spares: []))],
+        send: .swept))
+
+    await outbox.flush()
+    await outbox.flush(.linking)
+    await otherLinkUp(outbox)
+    #expect(wire.sent.isEmpty)
+    // A sign-out and a link do not wait for it
+    #expect(await outbox.nothingOwedTo(deviceId: "d1"))
+
+    if late {
+      clock.advance(by: hours(120))
+      await otherLinkUp(outbox)
+    } else {
+      await linkUp(outbox)
+    }
+
+    #expect(wire.sent.count == 1)
+    #expect(!wire.sent.map(\.envelope).joined().contains("kept_for_sweep"))
   }
 
   @Test("at Maximum a link pair that is no mailbox carries no report, whatever runs")

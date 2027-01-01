@@ -586,12 +586,21 @@ public struct DeviceStore: Sendable {
         let held = try Self.ownList(root: root, db), version > held.version,
         Self.names(held.blob, own), !Self.names(blob, own)
       else { return nil }
-      try db.execute(sql: "DELETE FROM devices WHERE device_did = ?", arguments: [own])
-      try db.execute(
-        sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
-        arguments: [Self.setupAskedPrefix + own, Self.firstWritePrefix + own])
+      try Self.forget(ownDid: own, db)
       return own
     }
+  }
+
+  /// Drops the DID `did` of this device, with what was kept of an ask for it.
+  public func forgetThisDevice(_ did: String) async throws {
+    try await database.write { db in try Self.forget(ownDid: did, db) }
+  }
+
+  private static func forget(ownDid did: String, _ db: Database) throws {
+    try db.execute(sql: "DELETE FROM devices WHERE device_did = ?", arguments: [did])
+    try db.execute(
+      sql: "DELETE FROM sync_revs WHERE key IN (?, ?)",
+      arguments: [setupAskedPrefix + did, firstWritePrefix + did])
   }
 
   private static func thisDevice(root: String, _ db: Database) throws -> String? {

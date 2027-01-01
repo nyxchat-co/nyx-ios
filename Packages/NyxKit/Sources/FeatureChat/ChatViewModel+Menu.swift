@@ -148,11 +148,11 @@ extension ChatViewModel {
     state.showChatSetup = state.canAskForChat
   }
 
-  /// The word is closed, by either answer or without one: it does not come up by itself again for
-  /// this chat.
+  /// The word is closed, by either answer or without one. Where it offered the setup, it does not
+  /// come up by itself again for this chat; one that could only explain is not that word.
   public func onChatSetupClosed() {
     state.showChatSetup = false
-    guard let chatAsks else { return }
+    guard state.chatSetupOffered, let chatAsks else { return }
     let id = conversationId
     Task { await chatAsks.explained(id) }
   }

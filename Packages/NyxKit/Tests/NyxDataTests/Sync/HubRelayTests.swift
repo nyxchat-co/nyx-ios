@@ -173,7 +173,7 @@ struct HubRelayTests {
 
     // The name alone goes on: the level a linked device hears is the main one's
     var passed = items
-    passed[4] = .settings(SyncSettingsState(rev: 7, name: "Ana"))
+    passed[4] = .settings(SyncSettingsState(rev: 7, name: "Ana", holdsUnmoved: true))
     #expect(try await owed("d2") == passed)
     #expect(try await owed("d1").isEmpty)
     #expect(wire.sent.isEmpty)
@@ -403,7 +403,10 @@ struct HubRelayTests {
 
     #expect(
       try await owed("d2")
-        == [.settings(SyncSettingsState(rev: 10_000, name: "Ana", nameRev: nameRev))])
+        == [
+          .settings(
+            SyncSettingsState(rev: 10_000, name: "Ana", nameRev: nameRev, holdsUnmoved: true))
+        ])
   }
 
   @Test("a picture switched off under a revision far past our clock is neither taken nor passed on")
@@ -439,7 +442,8 @@ struct HubRelayTests {
       try await owed("d2")
         == [
           .settings(
-            SyncSettingsState(rev: said[0], name: "Ana", level: "medium", nameRev: 5))
+            SyncSettingsState(
+              rev: said[0], name: "Ana", level: "medium", nameRev: 5, holdsUnmoved: true))
         ])
   }
 
@@ -452,7 +456,9 @@ struct HubRelayTests {
 
     #expect(
       try await owed("d2")
-        == [.settings(SyncSettingsState(rev: 500, name: "Ana", level: "medium"))])
+        == [
+          .settings(SyncSettingsState(rev: 500, name: "Ana", level: "medium", holdsUnmoved: true))
+        ])
   }
 
   @Test("an item of linking is not taken for queued where the devices cannot be read")
@@ -533,6 +539,11 @@ struct HubRelayTests {
     .settings(SyncSettingsState(rev: rev, name: name, level: level, nameRev: nameRev))
   }
 
+  /// A settings item as the main device tells a linked one.
+  private func told(_ rev: Int64, _ name: String, nameRev: Int64?) -> SyncItem {
+    .settings(SyncSettingsState(rev: rev, name: name, nameRev: nameRev, holdsUnmoved: true))
+  }
+
   @Test("a name goes on with its revision, and one past our clock or older than ours does not")
   func nameRevision() async throws {
     try await db.account.setDisplayName("Mine")
@@ -551,7 +562,7 @@ struct HubRelayTests {
 
     #expect(try await name() == "Ana")
     #expect(try await db.account.get()?.nameRev == hours)
-    #expect(try await owed("d2") == [settings(10_000, "Ana", nameRev: hours)])
+    #expect(try await owed("d2") == [told(10_000, "Ana", nameRev: hours)])
   }
 
   @Test("a name is ordered by its own revision, whatever settings came since and the level does")
@@ -567,7 +578,7 @@ struct HubRelayTests {
       try await fromD1(applier, [settings(30_000, "Third", nameRev: 7, level: "maximum")])
     }
     #expect(try await name() == "Third")
-    #expect(try await owed("d2") == [settings(10_000, "Third", nameRev: 7)])
+    #expect(try await owed("d2") == [told(10_000, "Third", nameRev: 7)])
   }
 
   @Test("a name taken here rewrites the one still queued, with its revision")
@@ -577,13 +588,13 @@ struct HubRelayTests {
     try await db.account.setDisplayName("Old")
     try await db.account.setNameRev(5)
     await outbox.settingsChanged(name: "Old", level: nil)
-    #expect(try await owed("d2") == [settings(10_000, "Old", nameRev: 5)])
+    #expect(try await owed("d2") == [told(10_000, "Old", nameRev: 5)])
 
     try await fromD1(applier(outbox), [settings(9_000, "Ana", nameRev: 9)])
 
     // The one passed on joins ours: the later rev, and the name chosen last
-    #expect(try await owed("d2") == [settings(10_000, "Ana", nameRev: 9)])
-    #expect(try await owed("d1") == [settings(10_000, "Ana", nameRev: 9)])
+    #expect(try await owed("d2") == [told(10_000, "Ana", nameRev: 9)])
+    #expect(try await owed("d1") == [told(10_000, "Ana", nameRev: 9)])
   }
 
   private static func jpeg(_ mark: UInt8) -> Data { Data([0xFF, 0xD8, 0xFF, mark]) }

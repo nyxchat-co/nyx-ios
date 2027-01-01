@@ -418,8 +418,36 @@ struct MailboxMigratorTests {
 
     #expect(
       lists.moves.withLock { $0 } == [
-        "\(rotation.oldDid) \(rotation.mailboxDid)", "settled \(rotation.mailboxDid)",
+        "\(rotation.oldDid) \(rotation.mailboxDid)", "settled \(rotation.mailboxDid)", "sent",
       ])
+  }
+
+  @Test("the lists of a move go out once it is stored, not while it holds the writer")
+  func listsGoOutAfterTheMove() async throws {
+    let tablet = try await LinkedTablet.link(to: storage)
+    let migrator = migrator(lists: tablet.lists)
+    await migrator.run()
+    let rotation = try #require(channel.rotations.first)
+    let (chat, peer) =
+      rotation.oldDid == Self.ourOne ? ("chat-1", Self.peerOfOne) : ("chat-2", Self.peerOfTwo)
+    try await tablet.report(root: rotation.oldDid, peer: peer)
+    // Whether each frame of the move left after it was committed: a reader outside the
+    // transaction sees nothing of it before that
+    let committed = OSAllocatedUnfairLock(initialState: [Bool]())
+    let conversations = storage.conversations
+    tablet.onSend {
+      let record = await Task.detached { try? await conversations.getConversationById(chat) }.value
+      let moved = record.map { ConversationMapper.toDomainModel($0) }?.participants
+        .contains { $0.isCurrentUser && $0.userId == rotation.mailboxDid }
+      committed.withLock { $0.append(moved == true) }
+    }
+
+    answered.withLock { _ = $0.insert(rotation.mailboxDid) }
+    await migrator.run()
+
+    let frames = committed.withLock { $0 }
+    #expect(!frames.isEmpty)
+    #expect(frames.allSatisfy { $0 })
   }
 
   @Test(
@@ -846,6 +874,10 @@ final class RecordingRebindLists: RebindLists {
 
   func settle(new: String) async throws {
     moves.withLock { $0.append("settled \(new)") }
+  }
+
+  func sendMoved() async throws {
+    moves.withLock { $0.append("sent") }
   }
 
   func settleLeft() async throws {

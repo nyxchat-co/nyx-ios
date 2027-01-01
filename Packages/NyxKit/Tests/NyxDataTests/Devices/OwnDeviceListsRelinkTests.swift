@@ -37,6 +37,14 @@ struct OwnDeviceListsRelinkTests {
     return queued
   }
 
+  /// Whether every list queued for the tablet is marked for the sweep of its pair.
+  private func waitsForTheSweep(_ tablet: LinkedTablet) async throws -> Bool {
+    let rows = try await SyncStore(database: db.database).pending(deviceId: tablet.device.id)
+      .filter { $0.kind == SyncKind.lists.rawValue }
+    return try rows.count > 0
+      && rows.allSatisfy { try JSONObject(parsing: $0.body).has(SyncOutbox.keptForSweep) }
+  }
+
   private struct Unread: Error {}
 
   /// `onMailbox` is whether the pair of the tablet is one, as a device linked at Maximum has it.
@@ -102,7 +110,7 @@ struct OwnDeviceListsRelinkTests {
     maximum.withLock { $0 = true }
     let tablet = try await tablet(onMailbox: true)
 
-    try await tablet.report(root: Self.plain, peer: Self.ana)
+    try await tablet.report(root: Self.plain, peer: Self.ana, mailbox: true)
 
     #expect(try await db.deviceStore.device(LinkedTablet.did) == nil)
     #expect(tablet.owed.isEmpty)
@@ -113,6 +121,7 @@ struct OwnDeviceListsRelinkTests {
 
     try await speak(from: Self.mailbox)
     try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+    try await tablet.lists.sendMoved()
 
     #expect(try await tablet.devices(of: Self.mailbox) == [LinkedTablet.did])
     #expect(try await named(Self.mailbox) == [LinkedTablet.did])
@@ -120,7 +129,29 @@ struct OwnDeviceListsRelinkTests {
     #expect(try await db.deviceStore.heldKeys().isEmpty)
     // The answer waits for its pair's own link, not sent with the move
     #expect(try await queuedLists(tablet)[Self.mailbox] == [LinkedTablet.did])
+    #expect(try await waitsForTheSweep(tablet))
     #expect(tablet.sent.isEmpty)
+  }
+
+  @Test(
+    "a report of a DID that is no mailbox is not kept: it is filed as it comes, and left behind"
+  )
+  func plainReportNotHeld() async throws {
+    try await chat(from: Self.plain)
+    maximum.withLock { $0 = true }
+    let tablet = try await tablet(onMailbox: true)
+
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+
+    #expect(try await tablet.devices(of: Self.plain) == [LinkedTablet.did])
+    #expect(try await db.deviceStore.heldKeys().isEmpty)
+
+    try await speak(from: Self.mailbox)
+    try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+    try await tablet.lists.sendMoved()
+
+    #expect(try await tablet.devices(of: Self.mailbox).isEmpty)
+    #expect(try await named(Self.mailbox) == nil)
   }
 
   @Test("the devices left behind get the old root's list naming none, sent with nothing")
@@ -133,8 +164,10 @@ struct OwnDeviceListsRelinkTests {
 
     try await speak(from: Self.mailbox)
     try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+    try await tablet.lists.sendMoved()
 
     #expect(try await queuedLists(tablet)[Self.plain] == [])
+    #expect(try await waitsForTheSweep(tablet))
     #expect(tablet.sent.count == sent)
   }
 
@@ -263,6 +296,22 @@ struct OwnDeviceListsRelinkTests {
 
     #expect(try await named(Self.next) == [])
     #expect(tablet.owed.count == owed + 1)
+  }
+
+  @Test("the list signed anew for a move waits for the sweep of the pair")
+  func resignedWaitsForTheSweep() async throws {
+    try await chat(from: Self.next)
+    let tablet = try await tablet()
+    // One reported while the answer to the move was awaited: filed, and no list names it
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: Self.next, deviceDid: LinkedTablet.did, ik: LinkedTablet.spare.otk,
+        ownerDeviceId: tablet.device.id))
+
+    try await tablet.lists.settle(new: Self.next)
+
+    #expect(try await named(Self.next) == [LinkedTablet.did])
+    #expect(try await waitsForTheSweep(tablet))
   }
 
   @Test("a removal signs no list of a root no chat has, and signs off what an earlier one left")

@@ -33,8 +33,8 @@ public struct DeviceMinter: Sendable {
   private let anonymity: any MaximumAnonymityRepository
   /// Whether the person or the main device has chosen a level: until then none is below Maximum.
   private let levelChosen: @Sendable () -> Bool
-  /// Whether our DID of the link pair is a mailbox.
-  private let pairIsMailbox: @Sendable (_ ourDid: String) async -> Bool
+  /// Whether a DID of ours is a mailbox. It throws where that cannot be read.
+  private let isMailbox: @Sendable (_ ourDid: String) async throws -> Bool
   /// One pass at a time: two would each make a DID for the same root.
   private let pass = AsyncLock()
 
@@ -42,11 +42,11 @@ public struct DeviceMinter: Sendable {
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
     directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository,
     levelChosen: @escaping @Sendable () -> Bool,
-    pairIsMailbox: @escaping @Sendable (String) async -> Bool
+    isMailbox: @escaping @Sendable (String) async throws -> Bool
   ) {
     self.anonymity = anonymity
     self.levelChosen = levelChosen
-    self.pairIsMailbox = pairIsMailbox
+    self.isMailbox = isMailbox
     self.directory = directory
     self.roots = roots
     self.transport = transport
@@ -69,7 +69,7 @@ public struct DeviceMinter: Sendable {
     let chats = try await roots.all().filter { !done.contains($0.root) }
     guard atMaximum else { return chats }
     guard let main = try await store.ownDevices().first(where: \.main),
-      await pairIsMailbox(main.linkOurDid)
+      try await isMailbox(main.linkOurDid)
     else { return [] }
     let new = Set(try await store.newChats().map(CodeUnitKey.init))
     return chats.filter { new.contains(CodeUnitKey($0.conversationId)) }
@@ -124,14 +124,21 @@ public struct DeviceMinter: Sendable {
     _ conversationId: String, noted: @Sendable (_ did: String) async throws -> Void
   ) async throws -> Bool {
     let asked = try await pass.withLock { () async throws -> (did: String, owed: Bool)? in
+      // Not `all()`, which leaves the hidden chats out: this one was opened and asked for
       guard try await !directory.isMain(),
-        let chat = try await roots.all().first(where: {
-          $0.conversationId.utf8.elementsEqual(conversationId.utf8)
-        })
+        let root = try await roots.rootOfConversation(conversationId),
+        let chat = try await roots.of(root)
       else { return nil }
       var did = try await store.thisDevices().first {
         $0.rootDid.utf8.elementsEqual(chat.root.utf8)
       }?.deviceDid
+      // One made below Maximum is no mailbox: at Maximum it is neither told of nor used again
+      if atMaximum, let old = did, !(try await isMailbox(old)) {
+        try await outbox.forgetReports(old)
+        try await store.forgetThisDevice(old)
+        await transport.discardDeviceDid(old)
+        did = nil
+      }
       if did == nil { did = await transport.mintDeviceDid(conversation: conversationId) }
       guard let did else { return nil }
       let owed = try await !store.isNamedHere(root: chat.root)
@@ -175,9 +182,10 @@ public struct DeviceMinter: Sendable {
     let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
       Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
     }
+    let mailbox = try await isMailbox(did)
     let reports = (parts.isEmpty ? [[]] : parts).map { part in
       DeviceKeys(
-        root: chat.root, did: did, ik: ik,
+        root: chat.root, did: did, ik: ik, mailbox: mailbox,
         bundles: part.map {
           DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
         })

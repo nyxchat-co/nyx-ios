@@ -347,7 +347,7 @@ struct LinkDevicesTests {
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: { _ in false }, isMaximum: { false },
       transaction: GRDBTransactionRunner(database: storage.database))
-    let keys = DeviceKeys(root: root, did: device, ik: ik, bundles: [])
+    let keys = DeviceKeys(root: root, did: device, ik: ik, mailbox: false, bundles: [])
 
     try await lists.takeKeys(from: tablet, keys)
 
@@ -438,7 +438,7 @@ struct LinkDevicesTests {
     let spare = SpareBundle(
       otk: Data(repeating: 4, count: 32), kem: Data(repeating: 5, count: 1184), caps: 0)
     let keys = DeviceKeys(
-      root: root, did: "did:peer:2.EzDevice", ik: Data(repeating: 9, count: 32),
+      root: root, did: "did:peer:2.EzDevice", ik: Data(repeating: 9, count: 32), mailbox: false,
       bundles: [DeviceKeyBundle(owner: "did:peer:2.EzDevice", peer: peer, spare: spare)])
 
     try await lists.takeKeys(from: device, keys)

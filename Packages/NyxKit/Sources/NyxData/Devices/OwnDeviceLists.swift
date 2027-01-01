@@ -135,7 +135,9 @@ public struct OwnDeviceLists: RebindLists {
     }
     // Where the root is now: the device reports the one it holds, which may have moved since
     let root = chat.root
-    if try await waitsForItsMove(root) {
+    // Only a mailbox is kept for the move. A DID that is none, made below Maximum, is taken as it
+    // comes: filed under the root as it stands, and left behind when that moves onto one
+    if keys.mailbox, try await waitsForItsMove(root) {
       guard let item = LinkItems.deviceKeys(keys).encoded().serialized() else { return }
       try await store.holdKeys(root: keys.root, ownDeviceId: device.id, item: item)
       return
@@ -172,7 +174,7 @@ public struct OwnDeviceLists: RebindLists {
         deviceId: device.id,
         items: LinkItems.lists(
           chunked: OwnLists(lists: [OwnList(root: root, blob: signed.blob)], spares: handed)),
-        send: atOnce ? .now : .later)
+        send: atOnce ? .now : .swept)
     }
     guard let blob = list?.blob else { return }
     for bundle in keys.bundles where chat.peers.contains(bundle.peer) {
@@ -265,9 +267,9 @@ public struct OwnDeviceLists: RebindLists {
       if try await !Self.hears(device, of: new, isMailbox: isMailbox) { deaf.insert(device.id) }
     }
     // The notice is owed by the write that moves them
-    let told = try await transaction {
+    try await transaction {
       let lists = try await follow(old: old, new: new, behind: behind, left: left)
-      if lists.isEmpty { return false }
+      if lists.isEmpty { return }
       for device in try await store.ownDevices() {
         let heard =
           deaf.contains(device.id)
@@ -276,13 +278,15 @@ public struct OwnDeviceLists: RebindLists {
         guard
           await outbox.queueFor(
             deviceId: device.id,
-            items: LinkItems.lists(chunked: OwnLists(lists: heard, spares: [])), send: .later)
+            items: LinkItems.lists(chunked: OwnLists(lists: heard, spares: [])), send: .swept)
         else { throw ListNotQueued() }
       }
-      return true
     }
+  }
+
+  public func sendMoved() async throws {
     // At Maximum it waits for its pair's own link: sent behind the move, it would be tied to it
-    if told, !isMaximum() { await outbox.flush(.linking) }
+    if !isMaximum() { await outbox.flush(.linking) }
     try await takeHeld()
   }
 
@@ -394,7 +398,7 @@ public struct OwnDeviceLists: RebindLists {
         deviceId: device.id,
         items: LinkItems.lists(
           chunked: OwnLists(lists: [OwnList(root: root, blob: blob)], spares: [])),
-        send: .later)
+        send: .swept)
     }
   }
 

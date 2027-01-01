@@ -76,11 +76,14 @@ struct LinkedTablet {
       release: { _, recipient in released.withLock { $0.append(recipient) } })
   }
 
-  func report(root: String, peer: String) async throws {
+  /// Runs `hook` while each frame is on its way.
+  func onSend(_ hook: @escaping @Sendable () async -> Void) { wire.onSend(hook) }
+
+  func report(root: String, peer: String, mailbox: Bool = false) async throws {
     try await lists.takeKeys(
       from: device,
       DeviceKeys(
-        root: root, did: Self.did, ik: Data(repeating: 9, count: 32),
+        root: root, did: Self.did, ik: Data(repeating: 9, count: 32), mailbox: mailbox,
         bundles: [DeviceKeyBundle(owner: Self.did, peer: peer, spare: Self.spare)]))
   }
 

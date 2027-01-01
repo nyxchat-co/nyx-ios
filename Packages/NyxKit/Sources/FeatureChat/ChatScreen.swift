@@ -1093,7 +1093,7 @@ public struct ChatScreen: View {
         onUseHere: state.canAskForChat ? { viewModel.onChatSetupRequested() } : nil)
     }
 
-    if state.showChatSetup, let setup = state.chatSetup, !state.isBlocked {
+    if state.isChatSetupShowing, let setup = state.chatSetup {
       chatSetupModal(setup, offered: state.chatSetupOffered)
     }
 

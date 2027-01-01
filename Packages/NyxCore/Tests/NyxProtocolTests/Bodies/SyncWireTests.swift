@@ -8,7 +8,7 @@ import Testing
 /// `SyncWire` against `sync_v1.json`, the bodies navia's `docs/protocol.md` (7.7) fixes.
 struct SyncWireTests {
   private static let pinnedSha256 =
-    "bc9abc048224db7a0ebf0b5f1a50025bb2ff9fbf51647f58f6c772723994d266"
+    "a79fbb2af70eafd9be11204ef9069abd033b0eefee74ad4813fe8590c349aee9"
 
   private static let stateSha256 =
     "58ea577f2b7aa8347978efbc63b1be082329d45df9e0ad6bb19280a7dbc367ac"
@@ -58,6 +58,22 @@ struct SyncWireTests {
       #expect(item.kind.rawValue == object.optString("t"))
       #expect(try Self.tree(item.encoded()) == Self.tree(object), "\(item.kind)")
     }
+  }
+
+  @Test("a report of a mailbox says so, and one without the member is of none")
+  func mailboxReport() throws {
+    let text = String(decoding: try Fixtures.data("sync_v1.json"), as: UTF8.self)
+    let marked = try #require(
+      try JSONObject(parsing: text).optJSONObject("device_keys_mailbox"))
+    let item = try #require(SyncItem.decode(marked))
+    let keys = try #require(LinkItems.deviceKeys(of: item))
+    #expect(keys.mailbox)
+    #expect(try Self.tree(LinkItems.deviceKeys(keys).encoded()) == Self.tree(marked))
+
+    let unmarked = DeviceKeys(
+      root: keys.root, did: keys.did, ik: keys.ik, mailbox: false,
+      bundles: keys.bundles)
+    #expect(!LinkItems.deviceKeys(unmarked).encoded().has("mailbox"))
   }
 
   @Test("the contact item of the fixture reads as a chat with its rows record, and writes back")

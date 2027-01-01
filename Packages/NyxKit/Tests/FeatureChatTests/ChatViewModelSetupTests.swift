@@ -105,8 +105,10 @@ struct ChatViewModelSetupTests {
   }
 
   /// A chat on a device that can ask for it where `asks` says so.
-  private func chat(asking asks: StubChatSetups) async -> ChatViewModel {
-    let vm = await chat()
+  private func chat(
+    asking asks: StubChatSetups, _ edit: (inout Conversation) -> Void = { _ in }
+  ) async -> ChatViewModel {
+    let vm = await chat(edit)
     vm.chatAsks = ObserveChatSetupUseCase(directory: asks)
     return vm
   }
@@ -155,6 +157,24 @@ struct ChatViewModelSetupTests {
     #expect(again.state.showChatSetup)
   }
 
+  @Test("closing a word that could not offer the setup leaves the offer to come up by itself")
+  func explanationAloneIsNotTheWord() async {
+    let asks = StubChatSetups()
+    let vm = await chat(asking: asks)
+    await says(.notSetUp, to: vm)
+    #expect(await waitUntil { vm.state.showChatSetup })
+
+    vm.onChatSetupClosed()
+
+    // The chat opened again, once it can be asked for
+    asks.offers = true
+    fixture.chatSetup = AsyncStream<ChatSetup?>.makeStream()
+    let again = await chat(asking: asks)
+    await says(.notSetUp, to: again)
+    #expect(await waitUntil { again.state.showChatSetup })
+    #expect(asks.explainedChats.isEmpty)
+  }
+
   @Test("yes asks for the chat, and an ask that cannot be made says so")
   func accepted() async {
     let asks = StubChatSetups()
@@ -172,12 +192,19 @@ struct ChatViewModelSetupTests {
     #expect(asks.asked == [ChatFixture.didConversation().id])
   }
 
-  @Test("a blocked contact's chat says it is blocked, not that it is not set up")
+  @Test("a blocked contact's chat says it is blocked, not that it is not set up, and stays clear")
   func blockedSaysNothing() async {
-    let vm = await chat { $0.blocked = true }
+    let asks = StubChatSetups()
+    asks.offers = true
+    let vm = await chat(asking: asks) { $0.blocked = true }
 
     await says(.notSetUp, to: vm)
+    // A later reading is taken only once the first one is done with
+    await says(.beingSetUp, to: vm)
 
     #expect(ChatStatusBannerContent(state: vm.state) == nil)
+    // The screen blurs behind a modal, and draws none of this one here
+    #expect(!vm.state.isAnyModalShowing)
+    #expect(!vm.state.isChatSetupShowing)
   }
 }

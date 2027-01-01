@@ -531,8 +531,11 @@ public struct ChatUiState: Sendable {
       || memberPendingRemoval != nil || showLeaveGroupConfirmation || showChatMenu
       || showTimerSheet || showMuteSheet || showCloseWhistleConfirmation || showDeleteConfirmation
       || showBlockConfirmation || showReportSheet || showDeleteUnreachable || showDeleteProgress
-      || showsVoiceWarningDialog || showChatSetup
+      || showsVoiceWarningDialog || isChatSetupShowing
   }
+
+  /// The word on `chatSetup` is on screen: never in the chat of a blocked contact.
+  public var isChatSetupShowing: Bool { showChatSetup && chatSetup != nil && !isBlocked }
 
   /// Whether the chat's menu offers to use it on this device: not while an ask is on its way.
   public var canAskForChat: Bool {
