@@ -37,8 +37,8 @@ public struct PresencePlan: Sendable, Hashable {
   public var reminders: [Reminder]
   /// When the system is asked to wake the app for the next look at the clocks.
   public var wakeAfterMs: Int64
-  /// The stages already out and still true: a reminder of one of these that is in Notification
-  /// Centre stays there. Every other stage in Notification Centre is stale and goes.
+  /// The stages whose reminder stays when it is in Notification Centre: every stage once the first
+  /// reminder is true, none before it, so an unlock takes them all away.
   public var shownStages: Set<Int>
 
   public init(reminders: [Reminder], wakeAfterMs: Int64, shownStages: Set<Int> = []) {
@@ -396,20 +396,25 @@ public final class PresenceCheck: PresenceConfirming, PresenceResetting {
     return PresencePolicy.stage(applied)
   }
 
-  /// What the system is asked to do for `state`: each reminder whose time is ahead at its time, one
-  /// whose time has passed and was not out before at once, and the next wake-up.
+  /// What the system is asked to do for `state`: each reminder whose time is ahead at its time, the
+  /// highest one whose time has passed and was not out before at once, and the next wake-up. From
+  /// the first reminder on, what is in Notification Centre stays: after a restart iOS delivers the
+  /// planned ones before any look, and taking them away would leave nothing until the next stage.
   private func plan(for state: PresenceState, remindedBefore: Int) -> PresencePlan {
     let interval = state.effectiveIntervalMs
-    var shown = Set<Int>()
-    let reminders = PresencePolicy.reminderLeads(intervalMs: interval).enumerated().compactMap {
-      index, lead -> PresencePlan.Reminder? in
+    let current = PresencePolicy.stage(state)
+    let leads = PresencePolicy.reminderLeads(intervalMs: interval)
+    let reminders = leads.enumerated().compactMap { index, lead -> PresencePlan.Reminder? in
       let stage = index + 1
       let delay = interval - lead - state.usedMs
       if delay > 0 { return PresencePlan.Reminder(stage: stage, delayMs: delay) }
-      if stage > remindedBefore { return PresencePlan.Reminder(stage: stage, delayMs: 0) }
-      shown.insert(stage)
+      // A lower stage that has passed too says nothing more: posting it would bring several at once
+      if stage == current && stage > remindedBefore {
+        return PresencePlan.Reminder(stage: stage, delayMs: 0)
+      }
       return nil
     }
+    let shown = current >= 1 ? Set(1...leads.count) : []
     return PresencePlan(
       reminders: reminders, wakeAfterMs: PresencePolicy.nextTickDelay(state), shownStages: shown)
   }

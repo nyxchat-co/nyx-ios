@@ -109,22 +109,23 @@ public enum PresencePolicy {
   /// Within one boot only the monotonic clock counts: a change of the date, forward or back, does
   /// nothing. A boot is new when its id differs, or when the monotonic clock is below the anchor
   /// (no boot id, or a reused one). Across a boot the wall clock counts the gap, but never past the
-  /// last reminder: a clock set forward must not erase the phone by itself, so only the monotonic
-  /// time of the boot that follows can make the deadline due. A wall clock behind the anchor is a
-  /// gap nobody can know, and the count jumps to the first reminder. The count never goes down.
+  /// first reminder: a clock set forward must not erase the phone by itself, so only monotonic time
+  /// within a boot takes the count further, and the owner gets every reminder and the time after it
+  /// to unlock. A wall clock behind the anchor is a gap nobody can know, and the count jumps to the
+  /// first reminder. The count never goes down.
   public static func advance(_ state: PresenceState, now: PresenceNow) -> PresenceState {
     let interval = state.effectiveIntervalMs
     let sameBoot = now.boot == state.anchorBoot && now.elapsedMs >= state.anchorElapsedMs
+    let firstStageStart = interval - (reminderLeads(intervalMs: interval).first ?? 0)
     let used: Int64
     if sameBoot {
       used = saturatingAdd(state.usedMs, now.elapsedMs - state.anchorElapsedMs)
     } else if now.wallMs >= state.anchorWallMs {
-      let lastLead = reminderLeads(intervalMs: interval).last ?? 0
       let counted = saturatingAdd(state.usedMs, now.wallMs - state.anchorWallMs)
-      used = min(counted, max(state.usedMs, interval - lastLead))
+      used = min(counted, max(state.usedMs, firstStageStart))
     } else {
       // The clock is behind a moment it has seen: the owner gets the whole reminder window
-      used = max(state.usedMs, interval - (reminderLeads(intervalMs: interval).first ?? 0))
+      used = max(state.usedMs, firstStageStart)
     }
     var next = state
     next.intervalMs = interval

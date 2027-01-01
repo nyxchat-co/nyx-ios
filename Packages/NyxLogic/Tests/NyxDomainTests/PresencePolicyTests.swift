@@ -194,7 +194,7 @@ import Testing
     #expect(afterReboot.usedMs == 4 * Self.hour)
   }
 
-  // MARK: The shared vector: a wall gap across a boot stops at the last reminder
+  // MARK: The shared vector: a wall gap across a boot stops at the first reminder
   // (the same rows as nyx-android's `PresencePolicyTest`)
 
   struct CapCase: CustomTestStringConvertible, Sendable {
@@ -206,6 +206,7 @@ import Testing
     let due: Bool
     var startElapsed: Int64 = 1_000
     var startBoot: String? = "5"
+    var interval: Int64 = PresencePolicyTests.interval
     var testDescription: String { name }
   }
 
@@ -215,15 +216,23 @@ import Testing
     CapCase(
       name: "new boot, gap 10 x interval", usedBefore: 2 * hour,
       now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: tenIntervals),
-      usedAfter: interval - hour, stage: 3, due: false),
+      usedAfter: interval - day, stage: 1, due: false),
     CapCase(
       name: "new boot from 30 min left, big gap", usedBefore: interval - 30 * 60_000,
       now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: tenIntervals),
       usedAfter: interval - 30 * 60_000, stage: 3, due: false),
     CapCase(
-      name: "new boot, gap lands exactly on the last stage", usedBefore: 0,
+      name: "new boot, gap lands exactly on the first stage", usedBefore: 0,
+      now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: 1_000_000 + interval - day),
+      usedAfter: interval - day, stage: 1, due: false),
+    CapCase(
+      name: "new boot, gap ends inside the reminder window", usedBefore: 0,
       now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: 1_000_000 + interval - hour),
-      usedAfter: interval - hour, stage: 3, due: false),
+      usedAfter: interval - day, stage: 1, due: false),
+    CapCase(
+      name: "the 24-hour rung stops 6 hours before", usedBefore: 0,
+      now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: 1_000_000 + 10 * day),
+      usedAfter: day - 6 * hour, stage: 1, due: false, interval: day),
     CapCase(
       name: "new boot already past the deadline", usedBefore: interval + hour,
       now: PresenceNow(elapsedMs: 60_000, boot: "6", wallMs: 1_000_000 + day),
@@ -231,14 +240,15 @@ import Testing
     CapCase(
       name: "the unknown boot id fallback is capped too", usedBefore: 2 * hour,
       now: PresenceNow(elapsedMs: 60_000, boot: nil, wallMs: tenIntervals),
-      usedAfter: interval - hour, stage: 3, due: false, startElapsed: 50_000_000, startBoot: nil),
+      usedAfter: interval - day, stage: 1, due: false, startElapsed: 50_000_000, startBoot: nil),
   ]
 
   @Test(arguments: capCases)
-  func aWallGapAcrossABootNeverGoesPastTheLastReminder(_ testCase: CapCase) {
+  func aWallGapAcrossABootBringsTheCountNoFurtherThanTheFirstReminder(_ testCase: CapCase) {
     let advanced = PresencePolicy.advance(
       Self.state(
-        used: testCase.usedBefore, elapsed: testCase.startElapsed, boot: testCase.startBoot),
+        used: testCase.usedBefore, elapsed: testCase.startElapsed, boot: testCase.startBoot,
+        interval: testCase.interval),
       now: testCase.now)
 
     #expect(advanced.usedMs == testCase.usedAfter)
@@ -254,9 +264,9 @@ import Testing
 
     let later = PresencePolicy.advance(
       capped,
-      now: PresenceNow(elapsedMs: 60_000 + Self.hour, boot: "6", wallMs: 1))
+      now: PresenceNow(elapsedMs: 60_000 + Self.day, boot: "6", wallMs: 1))
 
-    #expect(capped.usedMs == Self.interval - Self.hour)
+    #expect(capped.usedMs == Self.interval - Self.day)
     #expect(later.usedMs == Self.interval)
     #expect(PresencePolicy.stage(later) == 3)
     #expect(PresencePolicy.isDue(later))
