@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 /// The picture the user puts on a contact is theirs alone: the files that may read it are named
-/// here, so no outbox, extension or log comes to hold it unnoticed.
+/// here, so no extension, log or frame to anyone else comes to hold it unnoticed.
 struct ContactPictureReadersTests {
   private static let readers = [
     "Packages/NyxKit/Sources/NyxAttachments/View/AttachmentViewStore.swift",
@@ -10,6 +10,8 @@ struct ContactPictureReadersTests {
     "Packages/NyxKit/Sources/NyxPersistence/Schema/AppDatabaseSchema.swift",
     "Packages/NyxKit/Sources/NyxPersistence/Stores/ConversationStore+KnownContacts.swift",
     "Packages/NyxKit/Sources/NyxPersistence/Stores/ConversationStore.swift",
+    // Carried to the account's own devices in a `picture` item, and to nobody else
+    "Packages/NyxKit/Sources/NyxPersistence/Stores/SyncStore.swift",
   ]
 
   /// Who builds a reference to a picture that is not a contact's: a contact's comes only from
@@ -21,7 +23,7 @@ struct ContactPictureReadersTests {
     "Packages/NyxLogic/Sources/NyxDomain/Model/User/User.swift",
   ]
 
-  @Test("should be read by the screens and the backup only, and built into a picture in one place")
+  @Test("should be read to show, back up and reach our own devices, and built in one place")
   func readAndBuiltInNamedFiles() throws {
     let root = URL(filePath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
