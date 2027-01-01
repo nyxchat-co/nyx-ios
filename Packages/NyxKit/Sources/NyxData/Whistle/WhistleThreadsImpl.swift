@@ -9,7 +9,8 @@ public struct WhistleThreadsImpl: WhistleThreads {
   private let mailboxStore: (@Sendable () throws -> MailboxStore)?
 
   /// With `mailboxStore`, a chat that has a mailbox is a thread too: its blobs go on the mailbox's
-  /// own link, to the peer.
+  /// own link, to the peer, and the thread's `whistleDid` is that mailbox's DID. On a linked device
+  /// it is not the chat's own participant, which is the main device's.
   public init(
     conversationStore: @escaping @Sendable () throws -> ConversationStore,
     mailboxStore: (@Sendable () throws -> MailboxStore)? = nil
@@ -23,10 +24,12 @@ public struct WhistleThreadsImpl: WhistleThreads {
       return nil
     }
     let isMailbox = !KotlinText.equals(entity.type, ConversationType.whistle.rawValue)
+    var mailbox: String?
     if isMailbox {
       guard let mailboxStore,
-        try await mailboxStore().runsOnMailbox(conversation: conversationId)
+        let running = try await mailboxStore().runningMailbox(conversation: conversationId)
       else { return nil }
+      mailbox = running
     }
     let conversation = ConversationMapper.toDomainModel(entity)
     guard let own = conversation.participants.first(where: \.isCurrentUser)?.userId,
@@ -37,7 +40,7 @@ public struct WhistleThreadsImpl: WhistleThreads {
       KotlinText.isBlank($0) || KotlinText.equals($0, own) ? nil : $0
     }
     return WhistleThread(
-      whistleDid: own, organisation: organisation,
+      whistleDid: mailbox ?? own, organisation: organisation,
       isOpen: !KotlinText.equals(entity.status, ConversationStatus.closed.rawValue),
       isMailbox: isMailbox)
   }

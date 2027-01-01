@@ -4,10 +4,14 @@ public struct BlobLane: Sendable {
   public let grants: any BlobGrants
   public let uploads: any BlobUploads
   public let downloads: any BlobDownloads
+  /// Whether the lane is a mailbox's.
+  public let mailbox: Bool
 
   public init(
-    grants: any BlobGrants, uploads: any BlobUploads, downloads: any BlobDownloads
+    grants: any BlobGrants, uploads: any BlobUploads, downloads: any BlobDownloads,
+    mailbox: Bool = false
   ) {
+    self.mailbox = mailbox
     self.grants = grants
     self.uploads = uploads
     self.downloads = downloads

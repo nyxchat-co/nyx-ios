@@ -300,7 +300,8 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
       _ = try await store().markExpired(messageId)
       return .expired
     }
-    let uploaded = items.allSatisfy { Self.stepOf($0) == .uploaded }
+    var uploaded = items.allSatisfy { Self.stepOf($0) == .uploaded }
+    if uploaded { uploaded = try await !store().holdsAccountBlobs(messageId) }
     return uploaded ? .send : .transfer
   }
 
@@ -322,7 +323,9 @@ public final class TransferManager: AttachmentTransferRepository, TransferJobHan
     }
 
     failures.clear(messageId)
-    let items = try await store().resumeItems(messageId)
+    let resumed = try await store().resumeItems(messageId)
+    let again = try await store().encryptAccountBlobsAgain(messageId)
+    let items = again ? try await store().items(messageId) : resumed
     if !items.isEmpty && items.allSatisfy({ $0.isIn(.uploaded) }) { return .dispatch }
     if !visible() {
       log.info("Resend's transfer waits for the foreground")

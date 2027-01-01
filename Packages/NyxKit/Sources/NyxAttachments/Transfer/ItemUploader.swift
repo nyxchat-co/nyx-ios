@@ -144,7 +144,7 @@ public final class ItemUploader: Sendable {
         log.warning("Item's whistle thread has no blob lane; not uploaded")
         return .failed(.notAccepted)
       }
-      lane = UploadLane(grants: whistle.grants, uploads: whistle.uploads)
+      lane = UploadLane(grants: whistle.grants, uploads: whistle.uploads, mailbox: whistle.mailbox)
     } else {
       lane = UploadLane(grants: grants, uploads: uploads)
     }
@@ -177,6 +177,7 @@ public final class ItemUploader: Sendable {
   private struct UploadLane {
     let grants: any BlobGrants
     let uploads: any BlobUploads
+    var mailbox = false
   }
 
   private enum Granted {
@@ -216,7 +217,7 @@ public final class ItemUploader: Sendable {
     }
     var granted = item
     granted.blobId = grant.blobId
-    granted.uploadUrl = UploadSession.encode(grant.target)
+    granted.uploadUrl = UploadSession.encode(grant.target, mailbox: lane.mailbox)
     granted.transferState = TransferState.uploading.rawValue
     granted.transferredBytes = 0
     guard try await store.update(granted, from: item.transferState) else { return .refused(.gone) }
@@ -236,7 +237,7 @@ public final class ItemUploader: Sendable {
     var offset: Int64 = 0
     if queryFirst {
       switch try await lane.uploads.queryUpload(target: target, ciphertextSize: ciphertextSize) {
-      case .complete: return .done(try await uploaded(current, ciphertextSize))
+      case .complete: return .done(try await uploaded(lane, current, ciphertextSize))
       case .incomplete(let persistedBytes):
         offset = persistedBytes
         TransferProgress.current?.moved(item.id, offset, of: ciphertextSize)
@@ -251,7 +252,7 @@ public final class ItemUploader: Sendable {
         target: target, ciphertextSize: ciphertextSize, file: file, offset: offset, length: length)
       {
       case .complete:
-        return .done(try await uploaded(current, ciphertextSize))
+        return .done(try await uploaded(lane, current, ciphertextSize))
       case .incomplete(let persistedBytes):
         offset = persistedBytes
         var next = current
@@ -267,13 +268,13 @@ public final class ItemUploader: Sendable {
     return .done(.retry(afterMs: Self.retryAfterMs))
   }
 
-  private func uploaded(_ item: AttachmentRecord, _ ciphertextSize: Int64) async throws
-    -> UploadOutcome
+  private func uploaded(_ lane: UploadLane, _ item: AttachmentRecord, _ ciphertextSize: Int64)
+    async throws -> UploadOutcome
   {
     var done = item
     done.transferState = TransferState.uploaded.rawValue
     done.transferredBytes = ciphertextSize
-    done.uploadUrl = nil
+    done.uploadUrl = UploadSession.complete(mailbox: lane.mailbox)
     done.uploadedAt = clock()
     guard try await store.update(done, from: item.transferState) else { return .gone }
     TransferProgress.current?.moved(item.id, ciphertextSize, of: ciphertextSize)

@@ -61,7 +61,22 @@ final class TransferTestDatabase: Sendable {
   }
 
   func transferStore() -> TransferStore {
-    TransferStore(attachmentStore: attachments, messageStore: messages, transaction: transaction)
+    TransferStore(
+      attachmentStore: attachments, messageStore: messages,
+      mailboxStore: MailboxStore(database: database),
+      deviceStore: DeviceStore(database: database), transaction: transaction)
+  }
+
+  /// Makes this a linked device whose chat `conversationId` is on a mailbox of its own.
+  func linkOnMailbox(_ conversationId: String) async throws {
+    try await DeviceStore(database: database).putOwnDevice(
+      OwnDeviceRecord(
+        id: "main", name: "phone", platform: "android", main: true, linkOurDid: "ours",
+        linkPeerDid: "peer"))
+    let mailboxes = MailboxStore(database: database)
+    try await mailboxes.insert(
+      MailboxRecord(did: "did:peer:2.EzSeat", wakeKey: Data(repeating: 1, count: 32)))
+    try await mailboxes.bind(did: "did:peer:2.EzSeat", conversation: conversationId)
   }
 
   func downloadStore() -> DownloadStore {

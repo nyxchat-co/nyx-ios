@@ -92,6 +92,7 @@ extension AppContainer {
 
   var callController: CallController {
     single {
+      let devices = SessionCallDevices(directory: { [unowned self] in session().deviceDirectory })
       let controller = CallController(
         signaling: callSignaling, engines: WebRtcMediaEngineFactory(), system: callKitSystem,
         store: SessionCallStoreAdapter(store: { [unowned self] in session().callStore }),
@@ -115,7 +116,7 @@ extension AppContainer {
           clearMissed: { [notifier = incomingNotifier] in
             notifier.withdrawMissed(.missedCall, callID: $0)
           }),
-        clock: ContinuousCallClock(),
+        clock: ContinuousCallClock(), ownDid: { await devices.ourDid($0) },
         isAppActive: { await MainActor.run { UIApplication.shared.applicationState == .active } },
         answerNeedsApp: ringOpensApp,
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
@@ -421,8 +422,8 @@ extension AppContainer {
 struct SessionCallDevices: CallDevices {
   let directory: @Sendable () -> DeviceDirectory
 
-  func ourDid(_ root: String) async -> String {
-    (try? await directory().ourDeviceDid(root)) ?? root
+  func ourDid(_ root: String) async -> String? {
+    try? await directory().ourDeviceDid(root)
   }
 
   func peerDids(_ root: String) async -> [String] {

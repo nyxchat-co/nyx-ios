@@ -118,7 +118,12 @@ extension AppContainer {
       TorWhistleBlobLanes(
         threads: whistleThreads,
         control: accountLinks, torHttp: torHttp, onionHosts: platform.onionHosts,
-        foreground: { [visibility = platform.visibility] in visibility.isVisible() })
+        foreground: { [visibility = platform.visibility] in visibility.isVisible() },
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
+        // A device that cannot tell counts as linked: a blob left to expire costs nothing
+        leavesBlobs: { [unowned self] in
+          !((try? await session().deviceDirectory.isMain()) ?? false)
+        })
     }
   }
   /// The runner of the whistle lane, beside the main account's: its passes run in the foreground

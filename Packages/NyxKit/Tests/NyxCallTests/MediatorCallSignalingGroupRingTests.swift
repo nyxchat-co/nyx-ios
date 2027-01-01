@@ -19,7 +19,7 @@ struct MediatorCallSignalingGroupRingTests {
   static let key = Data(0..<32)
 
   private struct LinkedDevice: CallDevices {
-    func ourDid(_ root: String) async -> String { MediatorCallSignalingGroupRingTests.device }
+    func ourDid(_ root: String) async -> String? { MediatorCallSignalingGroupRingTests.device }
     func peerDids(_ root: String) async -> [String] { [root] }
   }
 

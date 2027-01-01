@@ -768,7 +768,17 @@ public final class TransferRunner: TransferPassRunning, Sendable {
     _ onPhase: @escaping @Sendable (TransferPhase) async throws -> Void,
     _ run: Run
   ) async throws -> MessageOutcome {
-    var items = before
+    // Only a chat on a mailbox holds an object that has to be made anew. The pass that prepares
+    // makes it, so no two do; a pass that only sends leaves the message to it
+    var again = false
+    if lane == .whistle {
+      if phases.contains(.prepare) {
+        again = try await store().encryptAccountBlobsAgain(messageId)
+      } else if try await store().holdsAccountBlobs(messageId) {
+        return .preparationPending
+      }
+    }
+    var items = again ? try await store().items(messageId) : before
     // A message with an item that left the pipeline (failed, or never one of ours) is not ours
     // to send
     if items.isEmpty || items.contains(where: { !Self.isOutgoing($0) }) { return .done }
