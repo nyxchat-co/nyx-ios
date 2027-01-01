@@ -202,6 +202,8 @@ extension WebSocketManager {
     // queued for no stage.
     let hello = AsyncOneShot<String>()
     let powOffer = OSAllocatedUnfairLock<PowOffer?>(initialState: nil)
+    // Set once this socket's AUTH is on its way: a `closed` refusal is read only after that
+    let authSent = OSAllocatedUnfairLock(initialState: false)
     readPauser.attach(socket)
     Task { [weak self] in
       var helloTaken = false
@@ -211,7 +213,7 @@ extension WebSocketManager {
         case .opened:
           onOpen(
             socket, generation: generation, plan: plan, route: route, hello: hello,
-            powOffer: powOffer)
+            powOffer: powOffer, authSent: authSent)
         case .text(let text):
           if isSuperseded(generation) { continue }
           // Counted on arrival, not on decode: the frame proves the mediator still serves this
@@ -233,6 +235,14 @@ extension WebSocketManager {
             log.debug("Mediator hello received")
             powOffer.withLock { $0 = MediatorDirectFrame.helloPowOf(text) }
             hello.complete(challenge)
+            continue
+          }
+          // The mediator answers the AUTH of a closed DID with its closing, before it ACKs anything
+          if authSent.withLock({ $0 }), !authenticatedOn(generation),
+            let closing = MediatorDirectFrame.closingOf(text)
+          {
+            let refusal = closedRefusal
+            Task { await refusal.take(did: plan.did, closing: closing) }
             continue
           }
           // The onion listener answers an AUTH whose proof is too cheap, or none, with this one
@@ -341,7 +351,8 @@ extension WebSocketManager {
 
   private func onOpen(
     _ socket: any WebSocketTransport, generation: Int, plan: MediatorAuthenticator.AuthPlan,
-    route: MediatorRoute, hello: AsyncOneShot<String>, powOffer: OSAllocatedUnfairLock<PowOffer?>
+    route: MediatorRoute, hello: AsyncOneShot<String>, powOffer: OSAllocatedUnfairLock<PowOffer?>,
+    authSent: OSAllocatedUnfairLock<Bool>
   ) {
     // Checked and marked open under the lock, so a redial that lands in between cannot be
     // followed by this retired socket reporting itself open.
@@ -368,7 +379,7 @@ extension WebSocketManager {
     Task { [weak self] in
       await self?.authenticate(
         socket, generation: generation, plan: plan, route: route, hello: hello,
-        powOffer: powOffer)
+        powOffer: powOffer, authSent: authSent)
     }
   }
 
@@ -394,7 +405,7 @@ extension WebSocketManager {
   private func authenticate(
     _ socket: any WebSocketTransport, generation: Int, plan: MediatorAuthenticator.AuthPlan,
     route: MediatorRoute, hello: AsyncOneShot<String>,
-    powOffer: OSAllocatedUnfairLock<PowOffer?>
+    powOffer: OSAllocatedUnfairLock<PowOffer?>, authSent: OSAllocatedUnfairLock<Bool>
   ) async {
     let authenticator = MediatorAuthenticator(
       packer: packer, lockDeadlineCheck: lockDeadlineCheck, socketDID: { nil },
@@ -420,7 +431,7 @@ extension WebSocketManager {
           ? AppConstants.Whistle.helloTimeout : AppConstants.Mediator.helloTimeout,
         timeout: onion
           ? AppConstants.Whistle.authAckTimeout : AppConstants.Mediator.authAckTimeout,
-        onionProof: proof)
+        onionProof: proof, onAuthSending: { authSent.withLock { $0 = true } })
     } catch {
       return
     }

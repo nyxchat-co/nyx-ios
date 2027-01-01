@@ -520,13 +520,37 @@ public struct LinkedDeviceRow: Sendable, Hashable, Identifiable {
   public let name: String
   public let platform: String
   public let pending: Bool
+  /// It has given no closing, so removing it cannot cut it off at the mediator.
+  public let cannotBeCut: Bool
 
-  public init(id: String, name: String, platform: String, pending: Bool) {
+  public init(
+    id: String, name: String, platform: String, pending: Bool, cannotBeCut: Bool = false
+  ) {
     self.id = id
     self.name = name
     self.platform = platform
     self.pending = pending
+    self.cannotBeCut = cannotBeCut
   }
+}
+
+/// What is left of the removals of devices.
+public struct RemovalStatus: Sendable, Equatable {
+  /// Contacts, chat by chat, that have not been told of a removed device yet.
+  public let untold: Int
+  /// The closings of a removed device are held.
+  public let held: Bool
+  /// A contact not told yet waits for the next message to it.
+  public let waiting: Bool
+
+  public init(untold: Int = 0, held: Bool = false, waiting: Bool = false) {
+    self.untold = untold
+    self.held = held
+    self.waiting = waiting
+  }
+
+  /// Whether saying that a removed device was lost or stolen would still send something.
+  public var mayDeclare: Bool { held || waiting }
 }
 
 /// What reading a link code on the Linked devices screen led to.
@@ -570,7 +594,17 @@ public protocol LinkedDevicesService: Sendable {
 
   func link(_ code: LinkCode) async -> LinkOutcome
 
-  func unlink(_ id: String) async -> UnlinkOutcome
+  /// Removes the device. With `lost` the person says it was lost or stolen: it is cut off now
+  /// and every contact is told now.
+  func unlink(_ id: String, lost: Bool) async -> UnlinkOutcome
+
+  /// Whether the account is at maximum anonymity, where cutting a device off costs something else.
+  func isMaximum() async -> Bool
+
+  func removal() async -> RemovalStatus
+
+  /// A device removed before was lost or stolen.
+  func declareLost() async
 
   /// Where the link the main device started has got to.
   func linkStage() async -> LinkStage

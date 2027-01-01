@@ -895,9 +895,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     // A report of this device's keys waits for its own time, as what a move queued waits for the
     // sweep at Maximum, and a sign-out waits for neither
     let sweeps = await routes.perConversation()
-    return owed.filter {
-      $0.kind != SyncKind.deviceKeys.rawValue && !(sweeps && Self.awaitsSweep($0))
-    }.count
+    return owed.filter { !Self.isReport($0.kind) && !(sweeps && Self.awaitsSweep($0)) }.count
   }
 
   /// The erase of the phone: what is kept in memory of the account's chats and devices.
@@ -1339,7 +1337,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
       // What the person asked for waits for no time, only for a pair a report may go on
       group = group.filter {
-        $0.kind != SyncKind.deviceKeys.rawValue || $0.id == report || (isolated && Self.isAsked($0))
+        !Self.isReport($0.kind) || $0.id == report || (isolated && Self.isAsked($0))
       }
       // The report was picked by its own time: a clock set back would otherwise hold it for good
       if case .mailbox(_, let authenticatedAt, _) = allowed {
@@ -1403,14 +1401,16 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  /// The reports of keys among `rows` that may be told at Maximum: those of a DID that is a
-  /// mailbox. One made below it is not told of here.
+  /// The reports among `rows` that may be told at Maximum: the closings, and the keys of a DID
+  /// that is a mailbox. Keys of one made below it are not told of here.
   private func reportsOfMailboxes(_ rows: [SyncOutboxRecord]) async -> [SyncOutboxRecord] {
     var reports: [SyncOutboxRecord] = []
-    for row in rows where row.kind == SyncKind.deviceKeys.rawValue {
-      guard let body = try? JSONObject(parsing: row.body),
-        await routes.isMailbox(body.optString("did"))
-      else { continue }
+    for row in rows where Self.isReport(row.kind) {
+      if row.kind == SyncKind.deviceKeys.rawValue {
+        guard let body = try? JSONObject(parsing: row.body),
+          await routes.isMailbox(body.optString("did"))
+        else { continue }
+      }
       reports.append(row)
     }
     return reports
@@ -1436,6 +1436,12 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
+  /// Whether a queued row of `kind` names this device's DIDs: a report of its keys or of their
+  /// closings.
+  private static func isReport(_ kind: String) -> Bool {
+    SyncKind(rawValue: kind).map(LinkItems.isReport) == true
+  }
+
   private static func isAsked(_ row: SyncOutboxRecord) -> Bool {
     row.kind == SyncKind.deviceKeys.rawValue
       && (try? JSONObject(parsing: row.body))?.has(keptReportAsked) == true
@@ -1443,7 +1449,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// Whether `row` is a report that keeps a time of its own.
   private func isTimed(_ row: SyncOutboxRecord) async -> Bool {
-    guard row.kind == SyncKind.deviceKeys.rawValue,
+    guard Self.isReport(row.kind),
       let body = try? JSONObject(parsing: row.body)
     else { return false }
     if body.has(Self.keptReportAt) { return true }
@@ -1619,10 +1625,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       }
       // A report's time stays on this phone. One that keeps the rules of a mailbox is filled to one
       // size: its own would tell how many members a group has
-      if case .linking(.deviceKeys, var report) = item {
+      if case .linking(let kind, var report) = item, LinkItems.isReport(kind) {
         report.remove(Self.keptReportAt)
         report.remove(Self.keptReportAsked)
-        item = .linking(.deviceKeys, report)
+        item = .linking(kind, report)
         if await isTimed(row) {
           item = LinkItems.filled(item)
           bytes = LinkItems.reportBytes
@@ -1651,7 +1657,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       // Reports the person asked for move no gap
       if [.acked, .refused, .unconfirmed].contains(result),
         zip(frame.ids, frame.items).contains(where: {
-          $1.kind == .deviceKeys && !asked.contains($0)
+          LinkItems.isReport($1.kind) && !asked.contains($0)
         })
       {
         await startGap(ourDid)

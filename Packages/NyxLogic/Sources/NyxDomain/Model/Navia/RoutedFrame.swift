@@ -18,6 +18,10 @@ public struct RoutedFrame: Sendable, Hashable, CustomStringConvertible, CustomDe
   public let payRequired: [PayMark]
   public let payOptional: [PayMark]
 
+  /// The peer's DID the forward is for, where the sender acts on a refusal that says the DID is
+  /// closed; nil otherwise.
+  public var destination: String?
+
   public init(
     frame: String, ackId: String, payRequired: [PayMark] = [], payOptional: [PayMark] = []
   ) {

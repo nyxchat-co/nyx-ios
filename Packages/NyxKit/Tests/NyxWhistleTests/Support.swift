@@ -240,13 +240,13 @@ final class FakeWhistleNavia: WhistleNavia {
   func packLinkRouted(_ message: String, from: String, to: String, kind: LinkKind) async throws
     -> WhistlePacked
   {
-    try pack(message, from: from, kind: kind)
+    try pack(message, from: from, to: to, kind: kind)
   }
 
   func packLinkRoutedIfOpen(_ message: String, from: String, to: String, kind: LinkKind)
     async throws -> WhistlePacked
   {
-    try pack(message, from: from, kind: kind)
+    try pack(message, from: from, to: to, kind: kind)
   }
 
   func isLinkDidIfOpen(_ did: String, kind: LinkKind) async throws -> Bool {
@@ -263,14 +263,17 @@ final class FakeWhistleNavia: WhistleNavia {
     try await isLinkDidIfOpen(did, kind: kind)
   }
 
-  private func pack(_ message: String, from: String, kind: LinkKind) throws -> WhistlePacked {
+  private func pack(_ message: String, from: String, to: String? = nil, kind: LinkKind) throws
+    -> WhistlePacked
+  {
     let packAs = state.withLock { state -> String? in
       state.calls.append("packRouted")
       state.kinds.insert(kind)
       return state.packAs
     }
     let id = try JSONObject(parsing: message).optString("id")
-    return WhistlePacked(whistleDid: packAs ?? from, text: message, ackId: id)
+    return WhistlePacked(
+      whistleDid: packAs ?? from, text: message, ackId: id, destination: to)
   }
 }
 

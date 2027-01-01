@@ -382,6 +382,21 @@ extension AppContainer {
     await naviaManager.close()
   }
 
+  /// Signs the closings of this device's DIDs, and reads the one a refused AUTH is answered with.
+  var closer: NaviaCloser {
+    single { NaviaCloser(navia: naviaManager) }
+  }
+
+  /// Wipes this linked device when the mediator refuses the AUTH of one of its DIDs with the DID's
+  /// closing. Both kinds of link and the main socket hand it the refusal.
+  var leaveWhenClosed: LeaveWhenClosed {
+    single {
+      LeaveWhenClosed(
+        closer: closer,
+        erase: { [unowned self] in try await retireDevice()(notice: false) })
+    }
+  }
+
   /// Erases this phone and takes the app to Welcome: the old phone of a transfer, and a phone
   /// whose account moved to another one.
   public func retireDevice() -> RetireDeviceUseCase {

@@ -379,7 +379,8 @@ extension WebSocketManager {
           connectionID: frame.generation, ids: nack.ids, code: nack.code,
           retryAfterSeconds: nack.retryAfterSeconds)
         let sends = ackTracker.onNackReceived(
-          nack.ids, code: nack.code, retryAfterSeconds: nack.retryAfterSeconds)
+          nack.ids, code: nack.code, retryAfterSeconds: nack.retryAfterSeconds,
+          closed: nack.closed)
         inboundLog.info(
           "NACK received from the mediator - \(nack.code.rawValue), \(nack.ids.count) id(s), \(requests) matched a control request, \(sends) a pending send"
         )

@@ -354,7 +354,9 @@ private func makeController(
   grantGate: AsyncStream<Void>? = nil, system: FakeSystem? = nil, iceWaits: Bool = false,
   takesPin: Bool = true, answerNeedsApp: Bool = false, interrupted: [CallLogEntry] = [],
   isLocked: @escaping @Sendable () -> Bool = { false }, usesTor: (@Sendable () -> Bool)? = nil,
-  answers: AsyncStream<CallRelayResult>? = nil, signaling: (any CallSignaling)? = nil
+  answers: AsyncStream<CallRelayResult>? = nil, signaling: (any CallSignaling)? = nil,
+  rang: @escaping @Sendable (_ callID: String, _ peer: CallPeer, _ ageMs: Int64) async -> Void =
+    { _, _, _ in }
 ) -> CallController {
   CallController(
     signaling: signaling
@@ -365,6 +367,7 @@ private func makeController(
     store: FakeStore(recorder: recorder, muted: muted, interrupted: interrupted),
     environment: FakeEnvironment(recorder: recorder, takesPin: takesPin),
     clock: clock ?? (hasty ? HastyClock() : FrozenClock()),
+    rang: rang,
     isAppActive: { await foreground?.active ?? false },
     answerNeedsApp: { answerNeedsApp },
     isMailbox: { mailboxes.contains($0) },
@@ -654,6 +657,48 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     #expect(await recorder.incoming.isEmpty)
     #expect(await recorder.notices == [true])
+  }
+
+  struct Offered: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    var muted = false
+    var filtered = false
+    var inGroupCall = false
+    var ageMs: Int64 = 100
+    let rings: Bool
+  }
+
+  @Test(
+    "only an offer the system rings for is told as rung",
+    arguments: [
+      Offered(testDescription: "a ringing call", rings: true),
+      Offered(testDescription: "a muted chat's", muted: true, rings: false),
+      Offered(testDescription: "one a Focus keeps quiet", filtered: true, rings: false),
+      Offered(testDescription: "one during a group call", inGroupCall: true, rings: false),
+      Offered(testDescription: "one whose caller gave up", ageMs: 50_000, rings: false),
+    ])
+  func toldAsRung(offered: Offered) async {
+    let told = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let controller = makeController(
+      Recorder(), foreground: Foreground(true),
+      reportFailure: offered.filtered ? CallSystemReportError.filtered : nil,
+      muted: offered.muted ? ["c1"] : [],
+      rang: { callID, peer, ageMs in
+        told.withLock { $0.append("\(callID) \(peer.conversationID) \(ageMs)") }
+      })
+
+    await controller.handle(
+      .offerReceived(
+        peer: peer, signal: ringingOffer, ageMs: offered.ageMs, inGroupCall: offered.inGroupCall))
+
+    let expected = offered.rings ? ["\(ringingOffer.callId) c1 \(offered.ageMs)"] : []
+    if offered.rings {
+      #expect(await eventually { told.withLock { $0 } == expected })
+    } else {
+      // A look-up of the mute runs before a ring is told, so give it its turn
+      try? await Task.sleep(for: .milliseconds(50))
+      #expect(told.withLock { $0 } == expected)
+    }
   }
 
   /// A notice that is not wanted ends quietly, so only a later one that is shows that none came.

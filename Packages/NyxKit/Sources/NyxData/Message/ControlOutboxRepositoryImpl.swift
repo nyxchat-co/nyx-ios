@@ -624,13 +624,19 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
 
   /// Owes `recipient`, a device of a peer root in the chat `conversationId`, our signed device
   /// list. It goes behind the next frame to that device, never alone, and replaces an older list
-  /// still queued for it.
-  public func oweDevices(conversationId: String, recipient: String, body: DevicesBody) async throws
-  {
+  /// still queued for it. With `removal` the list dropped a removed device (`RemovalTelling`).
+  public func oweDevices(
+    conversationId: String, recipient: String, body: DevicesBody,
+    removal: Int = RemovalTelling.none
+  ) async throws {
     try await transaction { [self] in
+      // A row that has not left yet still tells of the removal its list takes in
+      let queued = try await outboxStore.removalOf(
+        conversationId: conversationId, recipientDid: recipient)
       try await queue(
         .devices, conversationId: conversationId, recipient: recipient,
-        now: clock.currentTimeMillis, payload: body.encoded().serialized())
+        now: clock.currentTimeMillis, payload: body.encoded().serialized(),
+        removal: max(removal, queued ?? RemovalTelling.none))
     }
   }
 
@@ -1357,7 +1363,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           let atOnce =
             isDue
             && (claim.only != nil || state.withLock { $0.immediate.contains(keyOf(row)) }
-              || endsFreshStart(row, now))
+              || row.removal == RemovalTelling.atOnce || endsFreshStart(row, now))
           if released[row.recipientDid] == nil, !atOnce {
             // Held until a frame follows; one that has become moot is not held for ever
             if isDue, try await frameFor(row) == nil {
@@ -1948,7 +1954,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   @discardableResult
   private func queue(
     _ kind: ControlOutboxKind, conversationId: String, targetSenderDid: String = "",
-    targetWireId: String = "", recipient: String, now: Int64, payload: String? = nil
+    targetWireId: String = "", recipient: String, now: Int64, payload: String? = nil,
+    removal: Int = RemovalTelling.none
   ) async throws -> CodeUnitKey {
     let existing = try await outboxStore.queuedAt(
       kind: kind.rawValue, conversationId: conversationId, targetSenderDid: targetSenderDid,
@@ -1956,7 +1963,8 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
     let at = existing.map { max(now, $0 + 1) } ?? now
     let row = MessageControlOutboxRecord(
       kind: kind.rawValue, conversationId: conversationId, targetSenderDid: targetSenderDid,
-      targetWireId: targetWireId, recipientDid: recipient, queuedAt: at, payload: payload)
+      targetWireId: targetWireId, recipientDid: recipient, queuedAt: at, payload: payload,
+      removal: removal)
     try await outboxStore.enqueue(row)
     state.withLock { $0.attempts[keyOf(row)] = nil }
     return keyOf(row)

@@ -401,7 +401,7 @@ struct ExportScope: Sendable {
     "ratchet_sessions", "ratchet_peers", "calls", "call_seen", "pay_tokens", "pay_pending_issue",
     "pay_funded", "group_member_moves", "group_leave_delay", "group_calls", "spares_in",
     "spares_out", "sync_outbox", "sync_revs", "ring_tokens", "ring_given", "pending_unlinks",
-    "diag_event", "group_ring_keys",
+    "diag_event", "group_ring_keys", "device_closings",
   ]
 
   /// The attachment file names the plain conversations' items name: the ciphertext file of an

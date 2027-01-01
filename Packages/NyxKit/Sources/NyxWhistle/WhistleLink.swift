@@ -155,6 +155,11 @@ final class WhistleLink: Sendable {
   private let requestTor: @Sendable () -> Void
   private let onAuthenticated: @Sendable (String) async throws -> Void
   private let onDrained: @Sendable (WhistleLink) -> Void
+  /// The mediator answered this link's AUTH with a closing (navia's `docs/protocol.md`, 5.2); only
+  /// a mailbox of a linked device has one.
+  private let onClosedRefusal: @Sendable (Data) -> Void
+  /// A forward of this link was refused because the DID it was for is closed.
+  private let onClosedDestination: @Sendable (String) async -> Void
   private let mediatorDID: String
   private let clock: any Clock<Duration>
   private let wallClock: any NyxClock
@@ -214,6 +219,8 @@ final class WhistleLink: Sendable {
     requestTor: @escaping @Sendable () -> Void,
     onAuthenticated: @escaping @Sendable (String) async throws -> Void,
     onDrained: @escaping @Sendable (WhistleLink) -> Void,
+    onClosedRefusal: @escaping @Sendable (Data) -> Void = { _ in },
+    onClosedDestination: @escaping @Sendable (String) async -> Void = { _ in },
     clock: any Clock<Duration>,
     wallClock: any NyxClock,
     restoreCount: @escaping @Sendable () async -> Int? = { nil },
@@ -236,6 +243,8 @@ final class WhistleLink: Sendable {
     self.requestTor = requestTor
     self.onAuthenticated = onAuthenticated
     self.onDrained = onDrained
+    self.onClosedRefusal = onClosedRefusal
+    self.onClosedDestination = onClosedDestination
     self.clock = clock
     self.wallClock = wallClock
     self.restoreCount = restoreCount
@@ -436,7 +445,9 @@ final class WhistleLink: Sendable {
     let answer = try? await withTimeoutOrNil(timeout, clock: clock) { try await waiter.value() }
     switch answer {
     case .acked: result = .acked
-    case .nacked(let code, let retryAfter):
+    case .nacked(let code, let retryAfter, let closed):
+      // Before the caller acts on the refusal: it must find the device left out
+      if closed, let to = packed.destination { await onClosedDestination(to) }
       result = .nacked(code: code, retryAfterSeconds: retryAfter)
     case .failed: result = .failed(reason: "The link closed")
     case nil:
@@ -872,6 +883,11 @@ final class WhistleLink: Sendable {
             outcome = .powRequired
             break loop
           }
+          if let closing = MediatorDirectFrame.closingOf(text) {
+            onClosedRefusal(closing)
+            outcome = .failed
+            break loop
+          }
         }
         if text.hasPrefix(Self.authFailed) {
           outcome = .failed
@@ -959,7 +975,8 @@ final class WhistleLink: Sendable {
     case MediatorPlaintext.typeNack:
       let nack = MediatorDirectFrame.nackOf(unpacked.body)
       ackTracker.onNackReceived(
-        nack.ids, code: nack.code, retryAfterSeconds: nack.retryAfterSeconds)
+        nack.ids, code: nack.code, retryAfterSeconds: nack.retryAfterSeconds,
+        closed: nack.closed)
       correlator.onNack(
         connectionID: live.connectionId, ids: nack.ids, code: nack.code,
         retryAfterSeconds: nack.retryAfterSeconds)

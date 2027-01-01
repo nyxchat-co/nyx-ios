@@ -48,19 +48,20 @@ public final class AckTracker: AckTracking {
     return matched.count
   }
 
-  /// Ends every waiter whose id appears in `nackedIDs` with the refusal `code` and
-  /// `retryAfterSeconds`: the mediator refused that message.
+  /// Ends every waiter whose id appears in `nackedIDs` with the refusal `code`,
+  /// `retryAfterSeconds` and `closed`: the mediator refused that message.
   ///
   /// - Returns: how many outstanding waiters this NACK resolved.
   @discardableResult
-  public func onNackReceived(_ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?)
-    -> Int
-  {
+  public func onNackReceived(
+    _ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?, closed: Bool
+  ) -> Int {
     let matched: [AsyncOneShot<AckWait>] = waiters.withLock { waiters in
       nackedIDs.compactMap { waiters.removeValue(forKey: WireID($0)) }
     }
     for waiter in matched {
-      waiter.complete(.nacked(code: code, retryAfterSeconds: retryAfterSeconds))
+      waiter.complete(
+        .nacked(code: code, retryAfterSeconds: retryAfterSeconds, closed: closed))
     }
     return matched.count
   }
@@ -85,7 +86,9 @@ protocol AckTracking: MediatorAckWaiting {
 
   /// Ends every waiter whose id appears in `nackedIDs` with a refusal, and returns how many it
   /// ended.
-  func onNackReceived(_ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?) -> Int
+  func onNackReceived(
+    _ nackedIDs: [String], code: NackCode, retryAfterSeconds: Int64?, closed: Bool
+  ) -> Int
 
   /// Fails every outstanding waiter with `reason`.
   func failAll(reason: String)

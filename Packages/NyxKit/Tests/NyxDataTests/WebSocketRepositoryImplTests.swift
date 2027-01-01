@@ -227,7 +227,8 @@ struct WebSocketRepositoryImplTests {
       inboxJournal: { InboxJournalRecorder(store: database.inboxJournal, maxAttempts: 5) },
       ackTracker: AckTracker(), controlCorrelator: ControlCorrelator(),
       lockDeadlineCheck: FakeLockDeadlineCheck(), keyGate: KeyGate(), isInForeground: { true },
-      deviceEpoch: FakeDeviceEpoch(), supersededState: FakeSuperseded(), buildNumber: 1)
+      deviceEpoch: FakeDeviceEpoch(), supersededState: FakeSuperseded(), buildNumber: 1,
+      closedRefusal: NoClosedRefusal(), closedDestination: { _ in })
     let repository = WebSocketRepositoryImpl(webSocketManager: manager)
 
     #expect(!repository.isConnected)

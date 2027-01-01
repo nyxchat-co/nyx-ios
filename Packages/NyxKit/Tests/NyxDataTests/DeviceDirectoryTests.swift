@@ -57,6 +57,43 @@ struct DeviceDirectoryTests {
       ])
   }
 
+  @Test("a peer's device the mediator calls closed is left out until its root's list is applied")
+  func aClosedDevice() async throws {
+    try await apply("did:peer:2.a", version: 1, devices: ["did:peer:2.a2", "did:peer:2.a3"])
+    let directory = storage.devices
+
+    await directory.closed("did:peer:2.a2")
+
+    #expect(try await directory.rootOf("did:peer:2.a2") == "did:peer:2.a2")
+    #expect(try await directory.isRetired("did:peer:2.a2"))
+    #expect(try await directory.peerDevices("did:peer:2.a") == ["did:peer:2.a3"])
+    #expect(
+      try await directory.fanOut(["did:peer:2.a"]).map(\.did)
+        == ["did:peer:2.a", "did:peer:2.a3"])
+
+    try await storage.deviceStore.forgetClosed(root: "did:peer:2.a")
+
+    #expect(try await directory.rootOf("did:peer:2.a2") == "did:peer:2.a")
+    #expect(try await !directory.isRetired("did:peer:2.a2"))
+    #expect(try await directory.peerDevices("did:peer:2.a") == ["did:peer:2.a2", "did:peer:2.a3"])
+  }
+
+  @Test("a closed answer marks no root and no device of our own")
+  func closedMarksPeerDevicesOnly() async throws {
+    try await apply("did:peer:2.a", version: 1, devices: ["did:peer:2.a2"])
+    try await apply("did:peer:2.me", version: 1, own: true, devices: ["did:peer:2.me-linked"])
+    try await apply("did:peer:2.other", version: 1, devices: ["did:peer:2.other"])
+    let directory = storage.devices
+
+    let never = [
+      "did:peer:2.a", "did:peer:2.stranger", "did:peer:2.me-linked", "did:peer:2.other",
+    ]
+    for did in never { await directory.closed(did) }
+
+    for did in never { #expect(try await !directory.isRetired(did), "\(did)") }
+    #expect(try await storage.deviceStore.closedDids().isEmpty)
+  }
+
   @Test("our device DID is the root on the main device and the linked DID on a linked one")
   func ourDeviceDid() async throws {
     #expect(try await storage.devices.ourDeviceDid("did:peer:2.me") == "did:peer:2.me")

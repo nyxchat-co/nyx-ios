@@ -26,7 +26,7 @@ struct JoinRig {
     let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
     let minter = DeviceMinter(
       roots: roots, transport: transport, store: db.deviceStore, outbox: outbox,
-      directory: db.devices,
+      directory: db.devices, closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: (env as? LevelEnvironment)?.chosen == .maximum),
       levelChosen: { true }, isMailbox: { _ in true })
     let stage = try? marker.stage()

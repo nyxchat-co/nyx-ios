@@ -129,6 +129,25 @@ struct KeyReportTests {
     #expect(reports.joined().utf8.count > LinkItems.reportBytes)
   }
 
+  @Test("a report of this device's closings waits as a report of its keys does")
+  func closings() async throws {
+    try await pair()
+    let outbox = outbox()
+    await outbox.queueLinking(
+      LinkItems.closings(DidClosings(account: nil, link: nil, rows: [Data([1])])), send: .later)
+
+    // Neither a sign-out nor a leave waits for it
+    #expect(await outbox.owedCount(deviceId: "d1") == 0)
+    await linkUp(outbox)
+    #expect(wire.sent.isEmpty)
+
+    clock.advance(by: hours(3))
+    await linkUp(outbox)
+
+    #expect(wire.sent.count == 1)
+    #expect(wire.sent.map(\.envelope).joined().utf8.count > LinkItems.reportBytes)
+  }
+
   @Test(
     "one report leaves a pair, and the next one only a gap later",
     arguments: [WireResult.acked, .refused, .unconfirmed])
@@ -286,6 +305,8 @@ struct KeyReportTests {
     wire.answer(.noSession)
     try await keep("r1", mailbox: false, in: outbox)
     try await keep("r2", in: outbox)
+    await outbox.queueLinking(
+      LinkItems.closings(DidClosings(account: nil, link: nil, rows: [Data([1])])), send: .later)
     routes.maximum.withLock { $0 = true }
     wire.answer(.acked)
     wire.reset()
@@ -296,9 +317,14 @@ struct KeyReportTests {
     clock.advance(by: hours(200))
     await linkUp(outbox)
     await otherLinkUp(outbox)
+    // One report a gap: the other of the two that stayed
+    clock.advance(by: hours(200))
+    await linkUp(outbox)
 
     #expect(!reports.joined().contains("did:peer:r1-device"))
     #expect(reports.joined().contains("did:mb:r2"))
+    // The closings name no DID of their own, and are kept with what may be told
+    #expect(wire.sent.map(\.envelope).joined().contains(#""t":"closings""#))
     #expect(try await store.pending(deviceId: "d1", conversationId: nil).isEmpty)
   }
 

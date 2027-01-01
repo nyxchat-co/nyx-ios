@@ -64,6 +64,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
 
   /// Where the links that waited for Tor together take their gaps.
   private let spreadLine: SpreadLine
+  private let closedRefusal: any ClosedRefusal
+  private let closedDestination: @Sendable (String) async -> Void
   private let maximum: @Sendable () -> Bool
   private let log: NyxLog
 
@@ -105,7 +107,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     payFunding: @escaping @Sendable () -> (any PayFunding)? = { nil },
     mediatorDID: String,
     maximum: @escaping @Sendable () -> Bool,
-    spreadLine: SpreadLine
+    spreadLine: SpreadLine,
+    closedRefusal: any ClosedRefusal,
+    closedDestination: @escaping @Sendable (String) async -> Void
   ) {
     self.init(
       tor: tor, bridges: bridges, sockets: sockets, pow: UniffiPowSolver(), navia: navia,
@@ -113,7 +117,7 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
       payFunding: payFunding, mediatorDID: mediatorDID, clock: ContinuousClock(),
       wallClock: SystemClock(),
       randomUnit: { Double.random(in: 0...1) }, log: NyxLog(.whistles), maximum: maximum,
-      spreadLine: spreadLine)
+      spreadLine: spreadLine, closedRefusal: closedRefusal, closedDestination: closedDestination)
   }
 
   init(
@@ -133,7 +137,9 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     randomUnit: @escaping @Sendable () -> Double,
     log: NyxLog,
     maximum: @escaping @Sendable () -> Bool = { true },
-    spreadLine: SpreadLine? = nil
+    spreadLine: SpreadLine? = nil,
+    closedRefusal: any ClosedRefusal = NoClosedRefusal(),
+    closedDestination: @escaping @Sendable (String) async -> Void = { _ in }
   ) {
     self.tor = tor
     self.bridges = bridges
@@ -152,6 +158,8 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
     self.spreadLine = spreadLine ?? SpreadLine(clock: clock)
     self.log = log
     self.maximum = maximum
+    self.closedRefusal = closedRefusal
+    self.closedDestination = closedDestination
   }
 
   /// Tells `activity` of every frame and every send of every link, from now on.
@@ -339,6 +347,10 @@ public final class MailboxLinks: MailboxChannel, WhistleSession, Sendable {
         requestTor: { [weak self] in self?.askTor() },
         onAuthenticated: { [weak self] did in try await self?.onAuthenticated(did) },
         onDrained: { [weak self] link in self?.onDrained(link) },
+        onClosedRefusal: { [closedRefusal] closing in
+          Task { await closedRefusal.take(did: mailboxDid, closing: closing) }
+        },
+        onClosedDestination: closedDestination,
         clock: clock, wallClock: wallClock,
         restoreCount: { [registry] in try? await registry().restoreCount(of: mailboxDid) },
         onFrame: { [weak self] in self?.activity()?.frame(mailboxDid) },

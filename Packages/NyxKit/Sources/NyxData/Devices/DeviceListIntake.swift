@@ -86,11 +86,16 @@ public struct DeviceListIntake: Sendable {
       list, devices: rows, now: clock.currentTimeMillis, ourDid: ourDid, vouchedBy: vouchedBy)
     {
     case .notNewer:
+      // The root itself sent the list we hold: what it says of its devices stands
+      if expectedRoot != nil, try await store.list(root: root)?.version == list.version {
+        try await store.forgetClosed(root: root)
+      }
       return .unchanged
     case .refused:
       Diag.event(.deviceListRefused, (.reason, 1))
       return .refused
     case .applied(let removed):
+      try await store.forgetClosed(root: root)
       await onApplied()
       return .applied(removed: removed)
     }
@@ -131,6 +136,7 @@ public struct DeviceListIntake: Sendable {
     }
     let removed = try await store.startGeneration(
       root: root, ourDid: ourDid, list: list, devices: keptRows, now: clock.currentTimeMillis)
+    try await store.forgetClosed(root: root)
     if list != nil { await onApplied() }
     return removed
   }

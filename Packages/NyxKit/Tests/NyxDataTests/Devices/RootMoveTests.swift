@@ -35,7 +35,7 @@ struct RootMoveTests {
     lists = OwnDeviceLists(
       store: db.deviceStore,
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
-      signer: signer, outbox: outbox, oweList: { _, _, _ in }, spares: { _, _ in nil },
+      signer: signer, outbox: outbox, oweList: { _, _, _, _ in }, spares: { _, _ in nil },
       usedLocally: { _ in false }, forgetDevice: { _ in }, isMailbox: { _ in false },
       isMaximum: { false }, transaction: GRDBTransactionRunner(database: db.database))
   }
@@ -232,6 +232,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.pending() == 2)
@@ -272,6 +273,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: anonymity, levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)
@@ -285,6 +287,7 @@ struct RootMoveTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: StillTransport(), store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, isMailbox: { _ in true })
 
     #expect(try await minter.pending() == 0)

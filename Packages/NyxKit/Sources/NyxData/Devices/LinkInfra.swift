@@ -200,6 +200,38 @@ public struct NaviaLinkTransport: DeviceLinkTransport {
   }
 }
 
+/// `Closer` over Navia, which holds the key of each DID of ours.
+public struct NaviaCloser: Closer {
+  private let navia: NaviaManager
+  private let log = NyxLog(.chat)
+
+  public init(navia: NaviaManager) {
+    self.navia = navia
+  }
+
+  public func sign(_ did: String) async throws -> Data? {
+    try await unlessClosed { try await navia.signDidClosingIfOpen(did: did) }
+  }
+
+  public func owner(of closing: Data) async throws -> String? {
+    try await unlessClosed { try await navia.verifyDidClosingIfOpen(blob: closing) }
+  }
+
+  private func unlessClosed<T: Sendable>(_ call: () async throws -> T) async throws -> T? {
+    do {
+      return try await call()
+    } catch let closed as NaviaClosedError {
+      throw closed
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      // The type only: a Navia error can quote a DID
+      log.debug("A closing was not signed or not read: \(errorTypeName(error))")
+      return nil
+    }
+  }
+}
+
 /// `ListSigner` over Navia: the root's key is in its store on the main device.
 public struct NaviaListSigner: ListSigner {
   private let navia: NaviaManager

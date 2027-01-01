@@ -102,7 +102,8 @@ extension NaviaManager {
       let packed = try await navia.packRouted(
         try await sealed(message, from: from, to: to), from: from, to: to)
       let routed = try ownMediatorOnly(packed)
-      return WhistlePacked(whistleDid: from, text: routed.frame, ackId: routed.ackId)
+      return WhistlePacked(
+        whistleDid: from, text: routed.frame, ackId: routed.ackId, destination: to)
     }
   }
 
@@ -118,7 +119,8 @@ extension NaviaManager {
       let packed = try await currentInterface().packRouted(
         try await sealed(message, from: from, to: to), from: from, to: to)
       let routed = try ownMediatorOnly(packed)
-      return WhistlePacked(whistleDid: from, text: routed.frame, ackId: routed.ackId)
+      return WhistlePacked(
+        whistleDid: from, text: routed.frame, ackId: routed.ackId, destination: to)
     }
   }
 
@@ -197,7 +199,8 @@ extension NaviaManager {
       let packed = try await navia.packRouted(
         try await sealed(message, from: oldDid, to: to), from: oldDid, to: to)
       let routed = try ownMediatorOnly(packed)
-      return WhistlePacked(whistleDid: mailboxDid, text: routed.frame, ackId: routed.ackId)
+      return WhistlePacked(
+        whistleDid: mailboxDid, text: routed.frame, ackId: routed.ackId, destination: to)
     }
   }
 

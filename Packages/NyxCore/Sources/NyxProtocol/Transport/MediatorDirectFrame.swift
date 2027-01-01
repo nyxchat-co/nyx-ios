@@ -1,3 +1,6 @@
+import Foundation
+import NyxFoundation
+
 /// Pure parsing of the bodies of the mediator's direct frames, the control plane's part of
 /// `docs/protocols/whistles.md`, "Transport: one socket over Tor per whistle": the session in the
 /// ACK of the connection AUTH, the NACK, and the `request_id` of a content reply. The port of
@@ -43,6 +46,15 @@ public enum MediatorDirectFrame {
   /// The longest frame read as a hello: the real one is under 100 characters.
   private static let maxHelloFrameLength = 1024
 
+  /// The type of the mediator's plaintext answer to the AUTH of a closed DID (navia's
+  /// `docs/protocol.md`, 5.2).
+  public static let typeClosed = "https://didcomm.org/navia/1.0/closed"
+
+  /// The longest frame read as a `closed` refusal: a closing of a DID of 1000 bytes is 1428
+  /// characters.
+  private static let maxClosedFrameLength = 2048
+  private static let fieldClosed = "closed"
+
   /// The largest `min_client` the wire carries: a `u32`.
   private static let maxMinClient: Int64 = 0xFFFF_FFFF
 
@@ -63,10 +75,14 @@ public enum MediatorDirectFrame {
     /// (`NackCode.mayCarryRetryAfter`); nil otherwise.
     public let retryAfterSeconds: Int64?
 
-    public init(ids: [String], code: NackCode, retryAfterSeconds: Int64?) {
+    /// `closed`, beside `gone`: the DID forwarded to was closed by its own signature.
+    public let closed: Bool
+
+    public init(ids: [String], code: NackCode, retryAfterSeconds: Int64?, closed: Bool = false) {
       self.ids = ids
       self.code = code
       self.retryAfterSeconds = retryAfterSeconds
+      self.closed = closed
     }
 
     /// The code, the number of ids and the wait; the ids themselves stay out of the log.
@@ -151,6 +167,18 @@ public enum MediatorDirectFrame {
     return PowOffer(alg: alg, bitsKnown: Int(known), bitsNew: Int(new), bitsBox: box)
   }
 
+  /// The closing of `frame`, the mediator's plaintext answer to the AUTH of a closed DID
+  /// (`{"type": typeClosed, "closing": "<b64url>"}`), or nil when `frame` is not one. Anybody who
+  /// reaches the mediator can write such a frame: it says something only once the closing verifies
+  /// for our own DID.
+  public static func closingOf(_ frame: String) -> Data? {
+    guard frame.utf16.count <= maxClosedFrameLength, let fields = objectOf(frame),
+      case .string(let type) = fields.opt(fieldType), type.utf8.elementsEqual(typeClosed.utf8),
+      case .string(let closing) = fields.opt("closing")
+    else { return nil }
+    return Base64Url.decode(closing)
+  }
+
   private static func isBase64URL(_ unit: UInt16) -> Bool {
     (0x41...0x5A) ~= unit || (0x61...0x7A) ~= unit || (0x30...0x39) ~= unit || unit == 0x2D
       || unit == 0x5F
@@ -182,7 +210,9 @@ public enum MediatorDirectFrame {
     {
       retryAfter = seconds
     }
-    return Nack(ids: MediatorEnvelope.ackIDs(body), code: code, retryAfterSeconds: retryAfter)
+    return Nack(
+      ids: MediatorEnvelope.ackIDs(body), code: code, retryAfterSeconds: retryAfter,
+      closed: code == .gone && fields?.opt(fieldClosed) == .bool(true))
   }
 
   /// The `request_id` by which a content reply names the request it answers, or nil when it is
@@ -339,6 +369,10 @@ public struct MediatorConnection: Sendable, Hashable, CustomStringConvertible {
 public enum MediatorFeature: String, Sendable, CaseIterable {
   /// Blob grants and transports, `navia/1.0/blob-*` (`docs/protocols/attachments.md`).
   case blob = "blob/1"
+
+  /// `navia/1.0/did-close`, which closes a DID with its own closing (navia's `docs/protocol.md`,
+  /// 5.15).
+  case close = "close/1"
 
   /// `navia/1.0/call-relay`, the call lane, `navia/1.0/call-auth` on a mailbox link, and the
   /// advertise members `call` and `call_auth` (`docs/protocols/calls.md`, "Mediator control

@@ -30,7 +30,7 @@ struct MediatorDirectFrameTests {
   func readsEveryFeature() {
     let session = MediatorDirectFrame.sessionOf(
       ackBody(
-        #"{"nonce":"\#(Self.nonce)","features":["blob/1","call/2","ice-servers/1","gcall/1","push/1","apns/1","prekey/1","pay/1","slot/1"]}"#
+        #"{"nonce":"\#(Self.nonce)","features":["blob/1","call/2","ice-servers/1","gcall/1","push/1","apns/1","prekey/1","pay/1","slot/1","close/1"]}"#
       )
     )
 
@@ -173,6 +173,19 @@ struct MediatorDirectFrameTests {
     #expect(nack.ids == ["req-1"])
     #expect(nack.code == .rateLimited)
     #expect(nack.retryAfterSeconds == 600)
+  }
+
+  @Test("should read closed beside gone only, and only when it is true")
+  func closedBesideGone() {
+    let table: [(String, Bool)] = [
+      (#""code":"gone","closed":true"#, true), (#""code":"gone""#, false),
+      (#""code":"gone","closed":false"#, false), (#""code":"gone","closed":"true""#, false),
+      (#""code":"gone","closed":1"#, false), (#""code":"forbidden","closed":true"#, false),
+    ]
+    for (fields, closed) in table {
+      let nack = MediatorDirectFrame.nackOf(#"{"ids":["req-1"],\#(fields)}"#)
+      #expect(nack.closed == closed, "\(fields)")
+    }
   }
 
   @Test("should read update_required as its own code, with no retry")

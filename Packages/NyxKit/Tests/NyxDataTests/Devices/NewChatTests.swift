@@ -39,6 +39,7 @@ struct NewChatTests {
     DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: anonymity, levelChosen: { true }, isMailbox: { !$0.hasPrefix("did:peer:") })
   }
 
@@ -114,6 +115,64 @@ struct NewChatTests {
     try await minter.mintAll()
     #expect(transport.conversations == ["latest-new", "older-new"])
     #expect(try await minter.pending() == 0)
+  }
+
+  @Test("a report at Maximum says its DID is a mailbox, closes it and is admitted")
+  func reportAtMaximum() async throws {
+    try await linkTo(main: true)
+    try await chat("c1", at: 1)
+    try await markNew("c1")
+    // The wire takes nothing, so the report stays in the outbox, where it is read
+    wire.answer(.held)
+
+    #expect(try await minter(maximum: true).mintAll() == 1)
+
+    let pending = try await SyncStore(database: db.database).pending(deviceId: "d1")
+    let keys = try #require(
+      try pending.lazy.compactMap {
+        SyncItem.decode(try JSONObject(parsing: $0.body)).flatMap(LinkItems.deviceKeys(of:))
+      }.first)
+    #expect(keys.mailbox)
+    #expect(keys.close == FakeCloser.closing(keys.did))
+    // What the main device asks of it, once this one has given it any closing
+    let book = ClosingStore(database: db.database)
+    try await book.put(
+      DeviceClosingRecord(
+        did: "did:earlier", ownDeviceId: "d1", via: "did:root",
+        sig: FakeCloser.closing("did:earlier"), account: false, link: false))
+    let main = DeviceClosings(
+      devices: db.deviceStore, closings: book, closer: FakeCloser(), accountDid: { nil },
+      outbox: { [outbox] in outbox })
+    #expect(try await main.admits(ownDeviceId: "d1", keys))
+  }
+
+  @Test("a DID is reported with its closing, and one that cannot be signed is not kept")
+  func reportedWithClosing() async throws {
+    try await linkTo(main: true)
+    try await chat("c1", at: 1)
+    try await chat("c2", at: 2)
+    // The wire takes nothing, so the report stays in the outbox, where it is read
+    let wire = ScriptedControlWire()
+    wire.answer(.held)
+    let outbox = SyncOutbox(
+      store: SyncStore(database: db.database), devices: db.deviceStore,
+      conversations: db.conversations, contacts: db.contacts, wire: wire, draw: { $0.lowerBound },
+      clock: ManualClock(wallMillis: 10_000))
+    let minter = DeviceMinter(
+      roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
+      transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(unsigned: ["did:mb:device-1"]),
+      anonymity: FixedAnonymity(isOn: false), levelChosen: { true }, isMailbox: { _ in true })
+
+    #expect(try await minter.mintAll() == 1)
+
+    let reports = try await SyncStore(database: db.database).pending(deviceId: "d1")
+      .compactMap {
+        SyncItem.decode(try JSONObject(parsing: $0.body)).flatMap(LinkItems.deviceKeys(of:))
+      }
+    #expect(reports.map(\.did) == ["did:mb:device-2"])
+    #expect(reports.map(\.close) == [FakeCloser.closing("did:mb:device-2")])
+    #expect(try await db.deviceStore.thisDevices().map(\.deviceDid) == ["did:mb:device-2"])
   }
 
   @Test("the mark of a new chat goes once its DID is stored, and with the chat")
@@ -423,6 +482,7 @@ struct NewChatTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: true), levelChosen: { true },
       isMailbox: { $0 != "l-ours" })
 
@@ -445,6 +505,7 @@ struct NewChatTests {
     let minter = DeviceMinter(
       roots: OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers),
       transport: transport, store: db.deviceStore, outbox: outbox, directory: db.devices,
+      closer: FakeCloser(),
       anonymity: FixedAnonymity(isOn: false), levelChosen: { false }, isMailbox: { _ in true })
 
     #expect(try await minter.mintAll() == 1)

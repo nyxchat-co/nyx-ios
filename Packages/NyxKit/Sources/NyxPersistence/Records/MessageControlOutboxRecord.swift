@@ -31,6 +31,8 @@ public struct MessageControlOutboxRecord: Codable, Hashable, Sendable, Fetchable
   /// What a kind keeps with its row: the proof of a `CONFIRM`, as base64url; nil for the kinds
   /// rebuilt from the chat or the message.
   public var payload: String?
+  /// For a `DEVICES` row, whether it tells of a removed linked device (`RemovalTelling`).
+  public var removal: Int
 
   public init(
     kind: String,
@@ -39,7 +41,8 @@ public struct MessageControlOutboxRecord: Codable, Hashable, Sendable, Fetchable
     targetWireId: String = "",
     recipientDid: String,
     queuedAt: Int64,
-    payload: String? = nil
+    payload: String? = nil,
+    removal: Int = RemovalTelling.none
   ) {
     self.kind = kind
     self.conversationId = conversationId
@@ -48,6 +51,7 @@ public struct MessageControlOutboxRecord: Codable, Hashable, Sendable, Fetchable
     self.recipientDid = recipientDid
     self.queuedAt = queuedAt
     self.payload = payload
+    self.removal = removal
   }
 
   /// The columns, in Room's order, under Room's names.
@@ -59,11 +63,23 @@ public struct MessageControlOutboxRecord: Codable, Hashable, Sendable, Fetchable
     case recipientDid = "recipient_did"
     case queuedAt = "queued_at"
     case payload
+    case removal
   }
 
   public var description: String { "MessageControlOutboxRecord(kind=\(kind))" }
 
   public var debugDescription: String { description }
+}
+
+/// What `MessageControlOutboxRecord.removal` holds, the higher winning when a row is queued again.
+public enum RemovalTelling {
+  public static let none = 0
+  /// The list dropped a removed device, and goes like any list: behind the next frame to its
+  /// recipient.
+  public static let quiet = 1
+  /// The person said the removed device was lost or stolen: the row goes at once, also after a
+  /// restart.
+  public static let atOnce = 2
 }
 
 /// What a `message_control_outbox` row owes.

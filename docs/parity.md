@@ -7,8 +7,7 @@ test audit lists Android's call tests as not portable.
 ## Status against the shipped facts (2026-12-11)
 
 The tables below are the detail. In short, as of 2026-12-11 every user-visible feature of the Android app has an iOS
-counterpart in code except where noted. None of it has run on a device: iOS is built and tested on the simulator
-only, and there is no Apple team yet.
+counterpart in code except where noted. The iOS app is in the App Store.
 
 - Same on both: messaging, groups, attachments and voice notes, backup and phone-to-phone transfer, the 6-digit PIN
   with biometrics and the duress PIN, whistles over Tor, the three privacy levels (Standard, Tor for all chats,
@@ -1289,8 +1288,8 @@ paths are under `app/src/main/java/com/nyx/nyxchat/data/local`.
 
 | Area | Android | iOS | Status | Android tests | iOS tests |
 |---|---|---|---|---|---|
-| Database | `database/AppDatabase.kt` (Room, `@Database(version = 25)`, 31 entities), `di/DatabaseModule.kt` | `NyxDatabase`, a stable handle (`openForSession()`, `closeForLock()`, `close()`, `fileName`, `defaultDirectory()`, `observe(_:)`), `NyxDatabaseError`, `DatabasePassphrase`, `ObservationRegistry` | Done; the DAOs of the chat, group and feature tables below; the handle opens its pool with the key gate's passphrase at the PIN and closes it at the lock (see below) | SessionOpenHelperTest, SessionOpenHelperRoomTest, DaoFlowEndOnLockTest | CipherTests, PassphraseLifetimeTests, DatabaseLocationTests, ReaderConnectionsTests, NyxDatabaseLockTests, DaoFlowEndOnLockTests |
-| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/37.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 44 on iOS, Room's 37 (`room_37.json`, 52 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
+| Database | `database/AppDatabase.kt` (Room, `@Database(version = 38)`, 53 entities), `di/DatabaseModule.kt` | `NyxDatabase`, a stable handle (`openForSession()`, `closeForLock()`, `close()`, `fileName`, `defaultDirectory()`, `observe(_:)`), `NyxDatabaseError`, `DatabasePassphrase`, `ObservationRegistry` | Done; the DAOs of the chat, group and feature tables below; the handle opens its pool with the key gate's passphrase at the PIN and closes it at the lock (see below) | SessionOpenHelperTest, SessionOpenHelperRoomTest, DaoFlowEndOnLockTest | CipherTests, PassphraseLifetimeTests, DatabaseLocationTests, ReaderConnectionsTests, NyxDatabaseLockTests, DaoFlowEndOnLockTests |
+| Schema | `app/schemas/com.nyx.nyxchat.data.local.database.AppDatabase/38.json`, Room's export | `AppDatabaseSchema` (`statements`, `version`, `androidVersion`, `apply(to:)`) | Done; schema version 45 on iOS, Room's 38 (`room_38.json`, 53 entities; `androidVersion` is the number a backup manifest names, `version` only the iOS file's own), with the deliberate differences `SchemaParityTests` names: `call_seen` holds the call id and `seen_at`, not `call_hash` and `expires_at`; `mailboxes` has Room's columns beside three of its own (`renew_due_at`, `close_at`, `orphan_seen_at`), and keeps `wake_key` as a blob; the wallet's `pay_tokens`, `pay_pending_issue` and `pay_funded` have a shape of their own and are never in a backup, `pay_codes` is Room's, and `pay_parked` is not created; Room's `group_members.moved_to` and `group_leave_outbox.not_before` are the iOS tables `group_member_moves` and `group_leave_delay`. A backup holds Android's rows for all of these (`AndroidShape`): `mailboxes` with `wake_key` as base64url text and `state` as `PREPARING`, `ACTIVE` or `CLOSING`, and the two moves in the `moved_to` and `not_before` columns, so a backup made on either platform restores on the other, with the same tables carried and left out (`ExportScopeTests`, `AndroidArchiveTests`). `messages.remind_at`, `repeat` (NOT NULL, default `none`) and `sent_at`, `message_recipients.sent_at`, `conversations.pair_secret` and `account.wake_pad_seed` are Room's own columns. `sent_at` travels in a backup both ways as a nullable column, and an archive without it restores with NULL. A message's pin is Room's `pinned_at`, `pinned_until` and `pinned_by` columns of `messages`, kept on an update of the row, so a backup carries it both ways. The control frames' state of Room 21 is squashed in: the timer, view-once, edit and delete columns of `messages`, the timer and verification columns of `conversations`, which U25 fills without a schema change (`verified_via` and `verified_at`, kept from the first mark only; `scan_intake` and `scan_nonce`, the open camera scan that a `contact-confirm` answers), the timer of `incoming_group_invites`, and `message_reactions`, `message_pending_ops`, `message_control_outbox` and `message_tombstones`; Room 22 adds the hidden chats (`is_hidden`, `marked_unread`, `hidden_code`) and the media screen's columns of `attachments` with their index; Room 23 the scheduled send (`messages.scheduled_at` and its index); Room 24 the `account` table (the display name, the avatar and the mediator DID), which a backup does not carry as a table (`ExportScope.excludedTables`): the three travel in the settings record. `group_pending_frames`, the group chat and attachment frames held until the roster names their sender (`PendingGroupFrames`), was edited into 24 and is not carried either. Room 25 adds `chat_delete_outbox` (the `navia/1.0/chat-delete` a deleted direct chat still owes its peer; it outlives the conversation and is not carried by a backup) and the `erase` column of `group_leave_outbox`. | | SchemaParityTests, AppDatabaseSchemaTests, SchemaUseTests |
 | Transactions | `database/transaction/DatabaseTransactionRunner.kt` (`DatabaseTransactionRunner`, `RoomTransactionRunner`) | `DatabaseTransactionRunner`, `GRDBTransactionRunner` | Done | | TransactionRunnerTests |
 | Licences | | `DatabaseLicenses` (`Resources/Licenses`), `THIRD_PARTY_NOTICES.md` | Done | | DatabaseLicensesTests |
 | Contacts | `database/dao/ContactDao.kt`, `entity/ContactEntity.kt`, `mapper/ContactMapper.kt` | `ContactStore`, `ContactRecord`, `ContactMapper` | Done | ContactDaoTest | ContactStoreTests, ContactMapperTests, RecordColumnsTests |
@@ -1334,16 +1333,18 @@ GRDB's `ValueObservation` is named in `StoreObservation.swift` alone (`DaoFlowEn
 which registers every stream with the lock, as Android exposes each DAO `Flow` through
 `endOnLock()`.
 
-`AppDatabaseSchema` is Room's schema 37 as iOS's schema version 44, with Room's own
+`AppDatabaseSchema` is Room's schema 38 as iOS's schema version 45, with Room's own
 `createSql` for each table and index, in Room's order. The first public release shipped iOS's 41
 and Room's 35, and `scripts/ci-hygiene.sh schema` fails for a later version that has no migration
 from it. 41 to 42 adds `group_calls.joined_at`, which Android's table had from its first release;
 a call stored before it reads as not known to have been joined or not, so its row says neither
 for a member's call and never "Missed call". 42 to 43 adds `contact_pictures`, the picture the
 user puts on a contact, which goes with its chat. 43 to 44 adds `group_leave_outbox.successor_did`,
-the member a queued leave of a group's admin names (Room 37).
+the member a queued leave of a group's admin names (Room 37). 44 to 45 adds `device_closings`, the
+closings of a linked device's DIDs, which no backup carries, and `message_control_outbox.removal`
+(Room 38).
 The version is the file's `PRAGMA user_version`, where Room keeps its own. `SchemaParityTests`
-reads Room's export (`room_37.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
+reads Room's export (`room_38.json`, a byte copy pinned in `PROVENANCE.md`, so the oracle is
 Android's file and not the iOS statements) and holds the statements and a new database to it: each
 table, its columns (type, `NOT NULL`, default, primary key position), its `AUTOINCREMENT`, its
 indices (name, uniqueness, columns, order) and its foreign keys (columns, `ON UPDATE`,
@@ -1424,7 +1425,7 @@ with the record's key, does nothing when there is none (`updateRow`), and fails 
 method that returns a row count returns `changesCount`. A list parameter expands into one named
 placeholder per element (`SQLListParameter`), as Room expands it into one `?` per element, and an
 empty list matches nothing.
-`GroupAndFeaturesRecordTests` holds each record to `room_37.json`, its properties to the entity's
+`GroupAndFeaturesRecordTests` holds each record to `room_38.json`, its properties to the entity's
 fields and its columns to their column names, in order, and sends every column through a database
 and back, stored under its affinity and NULL only in a nullable column. nyx-android has no
 DAO test for the remove outbox, the ended memberships and the whistle features, and no test of
@@ -1894,7 +1895,7 @@ compiles `ArchiveHeader`, `ArchiveWriter`, `ArchiveReader`, `RowCodec`, `ExportS
 `BackupPrefs`, `RestoreMarker`, `Argon2Params`, `RecoveryPhrase`, `backupFileName` and `ThemeMode`
 (nyx-android `ed92f704`) and runs them against Tink's own `AesGcmHkdfStreaming`; nothing in
 `backup_archive_fixture.json` is edited by hand. `recovery_phrase_fixture.json` and
-`room_37.json` are nyx-android's own files, copied. `ios_archive_fixture.bin` is the one file the
+`room_38.json` are nyx-android's own files, copied. `ios_archive_fixture.bin` is the one file the
 Swift code writes (`BackupArchiveFixtureTests`, with fixed salts); `generate.sh --check` opens it
 with nyx-android's `ArchiveHeader`, Tink and `ArchiveReader` and holds its records to the ones the
 fixture lists, so a build that writes bytes Android cannot read stops there
@@ -3399,7 +3400,7 @@ Each entry: what Android does, what iOS does instead, and why.
   NyxAppCoreTests, which links every module as the app does, holds a binary to it:
   `sqlite3_open_v2` comes from SQLCipher's framework, `NyxDatabase` opens on SQLCipher and
   writes an encrypted file, and Navia's store round-trips beside it.
-- **Schema version.** Room keeps its schema version (25) in `PRAGMA user_version` and its identity
+- **Schema version.** Room keeps its schema version (37) in `PRAGMA user_version` and its identity
   hash in `room_master_table`. iOS keeps its own version, 8, in `PRAGMA user_version`, and no
   identity hash: `SchemaParityTests` stands in for it. A file at a version with no migration fails
   the open and stays as it is, as with Room.
@@ -6266,13 +6267,13 @@ Each entry: what Android does, what iOS does instead, and why.
   reaches the track's gesture at all is SwiftUI's and is not checked on a device.
 - **Recording strip.** While a voice note records, held or locked, the composer's field holds
   nyx-android's `RecordingStrip` (`ui/chat/components/RecordingStrip.kt`), which its desktop
-  composes: the red dot, the time and the waveform, then the cue to slide towards the start edge
-  while the mic is held; once locked the bin stands first and Send in the mic's slot. The Android
-  phone keeps its own row (the dot, the time, the cue, and Cancel once locked). iOS differs from
-  the desktop in the phone's own parts: the dot pulses, and the strip comes only once the press has
-  lasted a long press, so a tap shows "Hold to record" alone. The cue keeps its size: the
-  waveform gives way to it, down to nothing, and where it still does not fit (large text, a narrow
-  phone in a long language) it takes a line of its own. Held, VoiceOver cancels through the
+  phone and desktop compose: the red dot, the time and the waveform, then the cue to slide towards
+  the start edge while the mic is held; once locked the bin stands first and Send in the mic's slot.
+  The dot pulses on both phones. On iOS the strip comes only once the press has lasted a long press,
+  so a tap shows "Hold to record" alone. The cue keeps its size: on iOS the waveform gives way to it,
+  down to nothing, and where it still does not fit (large text, a narrow phone in a long language) it
+  takes a line of its own; Android moves the cue to its own line when fewer than six bars of the
+  waveform are left. Held, VoiceOver cancels through the
   mic's "Cancel recording" action. The field stays under the strip, hidden and taking nothing
   typed, so the keyboard stays up (`ComposerTextView.takesInput`). The time and the levels are in
   `VoiceMeter`, not in `ChatUiState`, so a sample redraws the strip alone; it keeps 128 levels,
@@ -6792,7 +6793,7 @@ chat list, the Whistles list and the hidden list select several rows at once.
   on this install (a restored archive) it asks the PIN and the sheet that sets a code instead, then
   opens (`NewConversationChoicesTests`, `MessageRepositoryImplNoteToSelfTests`).
 - **Schema.** The three changes of Android's schema 22 that these features need (`is_hidden`,
-  `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 37 (`room_37.json`).
+  `marked_unread`, `hidden_code`) are part of `AppDatabaseSchema`'s Room 38 (`room_38.json`).
   `hidden_code` is device-local and never exported (`ExportScope.excludedTables`), as the
   `scope` section of the backup fixture, written by Android's own `ExportScope`, says.
 - **Differences.** The note to self (see Platform differences, Note to self) is kept out of the
@@ -6818,7 +6819,7 @@ the same changes.
 At Maximum a linked device makes a DID of its own only for a chat made after it was linked: the join
 makes none, and a `contact` item marks its new chat or rejoined group (`new-chat:<conversation id>`
 in `sync_revs`, which no backup carries). The DIDs are made one per gap of the chat moves, the
-latest chat first; the chats of the snapshot get none. Until a chat has its DID, a line stands in
+latest chat first; the chats of the snapshot get none by themselves. Until a chat has its DID, a line stands in
 place of the composer (`linked_chat_not_set_up`, `linked_chat_being_set_up`). A `device-keys` report
 goes three hours after it was queued or later, one root's per pass and device, at Maximum on a
 link-up the sweep dialled (`SweptLinkUp`, `MailboxDialMarks`), or on any link-up of the pair once
@@ -6900,8 +6901,12 @@ device whose pair is no mailbox of a mailbox root (`MayBeTold`); here none is to
 Linking sends no contact a frame of its own. `OwnDeviceLists` queues each peer's `devices` row
 quietly, as nyx-android does, and it goes behind the next frame to that peer. Two things release it
 sooner: a linked device's ask `announce {conv, at}`, and a message of that peer the mediator took
-within 10 s by this phone's clock (`StaleListRelay`). A removed device's list still leaves at once
-below Maximum.
+within 10 s by this phone's clock (`StaleListRelay`), also when no linked device is left. A removed
+device's list is owed the same way and wakes no phone of its own. Only for a device the person says
+was lost or stolen, in the remove dialog or afterwards, does it leave at once
+(`UnlinkDeviceUseCase`, `atOnce`; `DeclareLostUseCase`): the queued row keeps that (`removal`), and
+at Maximum its mailbox owes it, so the sweep takes it. A list that waits for a contact's own linked
+device keeps no mailbox dialled.
 
 The main device serves `announce` outside the inbound pipeline, one at a time for a chat
 (`RootRequests`). The answer is `{announced}`, the chat, with `owed` naming whose list could not
@@ -6998,6 +7003,32 @@ The rules are nyx-android's (`docs/protocols/calls.md`).
 
 iOS differences: a refused DID is advertised with no peer to ring, where nyx-android advertises it
 as before.
+
+## Closing a removed device's DIDs
+
+The rules are nyx-android's (navia's `docs/protocol.md`, 5.15 and 7.6; `docs/protocols/mailboxes.md`).
+
+- Linked device: every DID it reports goes with a closing it signed (`LinkedClosings`,
+  `LinkedDeviceClosings`, `close` in `device-keys`, `closings`). A mediator's `closed` answer to
+  its sign-in wipes it only when the closing verifies for that DID (`LeaveWhenClosed`).
+- Main device: keeps them in `device_closings` (`ClosingStore`, `DeviceClosings`, the account DID
+  one per device), and at a removal presents them with `did-close` (`OwedCloses`,
+  `MediatorDidCloser`), on a main connection or on a mailbox's own link. Those on a mailbox are
+  held unless the person says the device was lost or stolen; a held one goes below Maximum, and at
+  Maximum only after that choice (`UnlinkDeviceUseCase`, `atOnce`; `DeclareLostUseCase`,
+  `OwedCloses.hurry`). At Maximum the account DID goes only for a device with another DID on the
+  main connection. A closing whose mailbox is over is left out (`MailboxStore.isOver`). A held
+  closing the mediator did not take stays held, its wait kept in memory (`OwedCloses.later`).
+- The removal is stored whole, in one transaction, before anything is sent, and the `unlink` is
+  owed over the pair until the mediator takes it (`UnlinkDeviceUseCase`, `OwedUnlinks`).
+- Linked devices: a device that never gave a closing says so on its row (`link-accept` with
+  `closings`, `gives-closings:` in `sync_revs`; `DeviceStore.uncuttableDevices`). The remove dialog
+  offers "lost or stolen" beside Remove. While contacts are not told of a removal, or closings are
+  held, a line under the list says it (`RemovalStatus`, without blocked and hidden chats), and is a
+  button for that same choice while it would still send something. The choice asks for the PIN.
+- Contact: a device the mediator answers as closed is not heard until its root sends its list
+  (`DeviceDirectory.closed`), and no list tag goes to that root meanwhile. A call that rings hands
+  the caller the list it is still owed (`CallerListRelease`).
 
 ## Group admin handover
 

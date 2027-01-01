@@ -8,7 +8,7 @@ import Testing
 /// `SyncWire` against `sync_v1.json`, the bodies navia's `docs/protocol.md` (7.7) fixes.
 struct SyncWireTests {
   private static let pinnedSha256 =
-    "a79fbb2af70eafd9be11204ef9069abd033b0eefee74ad4813fe8590c349aee9"
+    "dc794cae4cb8495ec1edf62988f42955f3f08b38d97e71892236a776938acb86"
 
   private static let stateSha256 =
     "58ea577f2b7aa8347978efbc63b1be082329d45df9e0ad6bb19280a7dbc367ac"
@@ -98,10 +98,33 @@ struct SyncWireTests {
       (.deviceKeys, .linked),
       (.lists, .main), (.snapshot, .main), (.ask, .linked), (.answer, .main), (.tokens, .main),
       (.ring, .main), (.unlink, .main), (.accountDelete, .main),
-      (.left, .linked),
+      (.left, .linked), (.closingsWant, .main), (.closings, .linked),
     ])
   func senders(kind: SyncKind, sender: SyncSender) {
     #expect(kind.sender == sender)
+  }
+
+  @Test(
+    "a report carries its closing, and closings are read up to 64 rows, each no longer than one")
+  func closings() throws {
+    let close = Data("close".utf8)
+    let keys = DeviceKeys(
+      root: "did:peer:root", did: "did:peer:mine", ik: Data(count: 32), mailbox: false, bundles: [],
+      close: close)
+    #expect(LinkItems.deviceKeys(of: LinkItems.deviceKeys(keys))?.close == close)
+
+    let full = DidClosings(account: close, link: nil, rows: Array(repeating: close, count: 64))
+    #expect(LinkItems.closings(of: LinkItems.closings(full)) == full)
+    let tooMany = DidClosings(account: nil, link: nil, rows: Array(repeating: close, count: 65))
+    #expect(LinkItems.closings(of: LinkItems.closings(tooMany)) == nil)
+
+    // One that is too long for a closing, or no text, is left out and the others are read
+    let long = String(repeating: "A", count: 1_501)
+    let read = try #require(
+      SyncItem.decode(
+        try JSONObject(parsing: #"{"t":"closings","link":7,"rows":["\#(long)","Y2xvc2U"]}"#))
+    )
+    #expect(LinkItems.closings(of: read) == DidClosings(account: nil, link: nil, rows: [close]))
   }
 
   @Test(

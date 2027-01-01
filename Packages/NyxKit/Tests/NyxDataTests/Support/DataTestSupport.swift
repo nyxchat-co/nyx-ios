@@ -22,14 +22,23 @@ final class TestDatabase: Sendable {
     self.folder = folder
     let statements = statements
     database = try NyxDatabase.open(
-      passphraseProvider: FakeDatabasePassphraseProvider(
-        passphrase: (0..<32).map { UInt8(truncatingIfNeeded: $0 &* 29 &+ 3) }),
+      passphraseProvider: Self.passphrase(),
       directory: folder.url,
       statementObserver: { statements.record($0) })
   }
 
   deinit {
     try? database.close()
+  }
+
+  /// The same files opened again, as the next session does after a lock or a process that ended.
+  func reopened() throws -> NyxDatabase {
+    try NyxDatabase.open(passphraseProvider: Self.passphrase(), directory: folder.url)
+  }
+
+  private static func passphrase() -> FakeDatabasePassphraseProvider {
+    FakeDatabasePassphraseProvider(
+      passphrase: (0..<32).map { UInt8(truncatingIfNeeded: $0 &* 29 &+ 3) })
   }
 
   var contacts: ContactStore { ContactStore(database: database) }

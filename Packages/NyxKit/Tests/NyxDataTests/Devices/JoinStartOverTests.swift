@@ -115,6 +115,24 @@ struct JoinStartOverTests {
     await sending.value
   }
 
+  @Test("the answer to the main device's link says that this one gives closings")
+  func acceptSaysItGivesClosings() async throws {
+    transport.linkBundle = PeerBundle(
+      ik: Data(repeating: 1, count: PeerBundle.keyBytes),
+      otk: Data(repeating: 2, count: PeerBundle.keyBytes),
+      kem: Data(repeating: 3, count: PeerBundle.kemBytes), caps: 1)
+    let rig = rig(stage: nil)
+    let code = await rig.join.showCode()
+    let nonce = try #require(code.flatMap { LinkCodec.parse($0) }?.nonce)
+
+    await rig.join.onLink(
+      ourDid: "did:peer:ours", from: "did:peer:main",
+      NyxProtocol.LinkBody(nonce: nonce, name: "Phone"))
+
+    let accept = try #require(transport.sentEnvelopes.last)
+    #expect(accept.contains("link-accept") && accept.contains(#""closings":true"#))
+  }
+
   private func givenPair(main: Bool) async throws {
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(

@@ -35,25 +35,47 @@ public struct DeviceKeyBundle: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// What a linked device tells the main device of the DID it minted under our `root`: the DID, its
-/// identity key and the bundles the peers start a session from. `mailbox` says the DID is one, and is
-/// absent from the item otherwise: the main device keeps only such a report until its chat has
-/// moved.
+/// identity key, the bundles the peers start a session from and `close`, the closing of the DID
+/// (navia's `docs/protocol.md`, 5.15), which an app before 1.0.3 does not send. `mailbox` says the
+/// DID is one, and is absent from the item otherwise: the main device keeps only such a report
+/// until its chat has moved.
 public struct DeviceKeys: Sendable, Equatable, CustomStringConvertible {
   public let root: String
   public let did: String
   public let ik: Data
   public let mailbox: Bool
   public let bundles: [DeviceKeyBundle]
+  public let close: Data?
 
-  public init(root: String, did: String, ik: Data, mailbox: Bool, bundles: [DeviceKeyBundle]) {
+  public init(
+    root: String, did: String, ik: Data, mailbox: Bool, bundles: [DeviceKeyBundle],
+    close: Data? = nil
+  ) {
     self.root = root
     self.did = did
     self.ik = ik
     self.mailbox = mailbox
     self.bundles = bundles
+    self.close = close
   }
 
   public var description: String { "DeviceKeys([REDACTED])" }
+}
+
+/// The closings a linked device gives the main device: of its account DID, of its link DID of the
+/// pair and, in `rows`, of DIDs it minted under our roots. One that is no bytes is left out.
+public struct DidClosings: Sendable, Equatable, CustomStringConvertible {
+  public let account: Data?
+  public let link: Data?
+  public let rows: [Data]
+
+  public init(account: Data?, link: Data?, rows: [Data]) {
+    self.account = account
+    self.link = link
+    self.rows = rows
+  }
+
+  public var description: String { "DidClosings(rows=\(rows.count))" }
 }
 
 /// The signed list of one of our roots, as the main device signed it.
@@ -168,7 +190,8 @@ public struct Answer: Sendable, Equatable, CustomStringConvertible {
 }
 
 /// The bodies of the `sync` items that belong to linking (navia's `docs/protocol.md`, 7.7):
-/// `snapshot`, `device-keys`, `lists`, `ask`, `answer`, `unlink` and `account-delete`. Each is
+/// `snapshot`, `device-keys`, `closings`, `lists`, `ask`, `answer`, `unlink` and
+/// `account-delete`. Each is
 /// written as a `SyncItem.linking` and read back from one; anything that is not exactly the shape
 /// is nil and dropped.
 public enum LinkItems {
@@ -197,6 +220,15 @@ public enum LinkItems {
   /// The largest list blob an item may carry: four devices of up to 2048 bytes of DID each, and
   /// the rest.
   public static let maxListBytes = 9_000
+
+  /// The most rows one `closings` item holds; a device with more sends more items.
+  public static let maxClosings = 64
+
+  /// The longest closing read, in base64url characters: one of a DID of 1000 bytes has 1428.
+  private static let maxClosingChars = 1500
+
+  /// The member of a `device-keys` item that carries the closing of its DID.
+  private static let close = "close"
 
   private static let maxId = 64
   private static let maxChunks = 4096
@@ -234,20 +266,34 @@ public enum LinkItems {
       bundles.put(.object(entry))
     }
     body.put("bundles", bundles)
+    if let closing = keys.close { body.put(close, Base64Url.encode(closing)) }
     return .linking(.deviceKeys, body)
   }
 
-  /// `report`, a `device-keys` item, filled to `reportBytes`; a larger one, and any other item,
-  /// as it is.
-  public static func filled(_ report: SyncItem) -> SyncItem {
-    guard case .linking(.deviceKeys, let body) = report else { return report }
-    return .linking(.deviceKeys, padded(body))
+  /// `report`, the object of a queued `device-keys` item, with the closing of its DID.
+  public static func withClosing(_ report: JSONObject, _ closing: Data) -> JSONObject {
+    var with = report
+    with.put(close, Base64Url.encode(closing))
+    return with
   }
 
-  private static func padded(_ body: JSONObject) -> JSONObject {
+  /// `report`, a `device-keys` or `closings` item, filled to `reportBytes`; a larger one, and any
+  /// other item, as it is.
+  public static func filled(_ report: SyncItem) -> SyncItem {
+    guard case .linking(let kind, let body) = report, isReport(kind) else { return report }
+    return .linking(kind, padded(kind, body))
+  }
+
+  /// Whether an item of `kind` is a report of a linked device's own DIDs: its keys, or their
+  /// closings.
+  public static func isReport(_ kind: SyncKind) -> Bool {
+    kind == .deviceKeys || kind == .closings
+  }
+
+  private static func padded(_ kind: SyncKind, _ body: JSONObject) -> JSONObject {
     var filled = body
     filled.put("pad", "")
-    let size = SyncItem.linking(.deviceKeys, filled).encoded().serialized()?.utf8.count
+    let size = SyncItem.linking(kind, filled).encoded().serialized()?.utf8.count
     guard let size, size < reportBytes else { return body }
     filled.put("pad", String(repeating: "0", count: reportBytes - size))
     return filled
@@ -267,7 +313,32 @@ public enum LinkItems {
       bundles.append(DeviceKeyBundle(owner: did, peer: peer, spare: spare))
     }
     return DeviceKeys(
-      root: root, did: did, ik: ik, mailbox: body.optBoolean("mailbox"), bundles: bundles)
+      root: root, did: did, ik: ik, mailbox: body.optBoolean("mailbox"), bundles: bundles,
+      close: closing(body.opt(close)))
+  }
+
+  public static func closings(_ value: DidClosings) -> SyncItem {
+    var body = JSONObject()
+    if let account = value.account { body.put("account", Base64Url.encode(account)) }
+    if let link = value.link { body.put("link", Base64Url.encode(link)) }
+    var rows = JSONArray()
+    for row in value.rows { rows.put(.string(Base64Url.encode(row))) }
+    body.put("rows", rows)
+    return .linking(.closings, body)
+  }
+
+  public static func closings(of item: SyncItem) -> DidClosings? {
+    guard let body = body(of: item, .closings) else { return nil }
+    let rows = body.optJSONArray("rows") ?? JSONArray()
+    guard rows.count <= maxClosings else { return nil }
+    return DidClosings(
+      account: closing(body.opt("account")), link: closing(body.opt("link")),
+      rows: (0..<rows.count).compactMap { closing(rows[$0]) })
+  }
+
+  private static func closing(_ value: JSONValue?) -> Data? {
+    guard case .string(let text)? = value, text.utf16.count <= maxClosingChars else { return nil }
+    return Base64Url.decode(text)
   }
 
   public static func lists(_ value: OwnLists) -> SyncItem {

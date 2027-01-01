@@ -157,11 +157,12 @@ struct ContactAtOnceTests {
         chunked: OwnLists(lists: [OwnList(root: "did:me-old", blob: Data([1]))], spares: [])),
       send: .later)
 
-    let outcome = await unlinkUseCase(
-      storage: db, outbox: outbox, transport: FakeDeviceLinkTransport())("pc")
+    let transport = FakeDeviceLinkTransport()
+    let outcome = await unlinkUseCase(storage: db, outbox: outbox, transport: transport)("pc")
 
     #expect(outcome == .removed)
-    #expect(wire.sent.map(\.to) == ["peer-pc"])
+    #expect(transport.sentEnvelopes.count == 1 && transport.retired == ["peer-pc"])
+    #expect(wire.sent.isEmpty)
     #expect(try await queued("phone").count == 2)
   }
 

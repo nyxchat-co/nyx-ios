@@ -23,11 +23,11 @@ import os
 /// to as well. At Maximum a device makes its DID in a chat some time after it is linked, and what
 /// is relayed waits for it (`SyncOutbox`).
 ///
-/// A linked device relays nothing, an account with one device has no list, and a type that is not
-/// a message between two people (a receipt, a roster) is not relayed.
+/// A linked device relays nothing, an account that never had one has no list, and a type that is
+/// not a message between two people (a receipt, a roster) is not relayed.
 ///
 /// The sender of a `gcall-start` with a stale tag may seat a removed device in the call it
-/// started, so it is owed the list even when no linked device is left, and the row leaves at once.
+/// started, so the row it is owed leaves at once.
 /// At Maximum it waits as every other quiet row does: a frame to one chat alone there would tell
 /// the mediator which pair the start came over.
 public final class StaleListRelay: AppLockCleanup {
@@ -80,7 +80,9 @@ public final class StaleListRelay: AppLockCleanup {
     else { return }
     let callStart = type == DIDCommType.gcallStart.rawValue
     let own = try await devices.ownDevices()
-    guard callStart || !own.isEmpty, !own.contains(where: { $0.main }) else { return }
+    // With the last device removed there is nobody to relay to, and the sender is still owed the
+    // list
+    guard !own.contains(where: { $0.main }) else { return }
     let list = try await devices.list(root: ourRoot).flatMap { $0.own ? $0 : nil }
     // The list the sender missed, when it named another than ours
     let missed = list.flatMap {

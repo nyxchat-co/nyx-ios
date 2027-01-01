@@ -16,6 +16,9 @@ import NyxProtocol
 /// none by themselves. A device whose link pair is no mailbox, as one linked below Maximum and
 /// raised later, makes none there: its pair is on the main connection, and a mailbox made beside it
 /// would be tied to the account.
+///
+/// Each DID is reported with its closing (`Closer`), without which the main device cannot cut it
+/// off.
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
   static let chatsAtMaximum = 1
@@ -29,6 +32,7 @@ public struct DeviceMinter: Sendable {
   private let store: DeviceStore
   private let outbox: SyncOutbox
   private let directory: DeviceDirectory
+  private let closer: any Closer
   /// Read before each DID: the level can reach Maximum while a pass runs.
   private let anonymity: any MaximumAnonymityRepository
   /// Whether the person or the main device has chosen a level: until then none is below Maximum.
@@ -40,7 +44,7 @@ public struct DeviceMinter: Sendable {
 
   public init(
     roots: OwnRoots, transport: any DeviceLinkTransport, store: DeviceStore, outbox: SyncOutbox,
-    directory: DeviceDirectory, anonymity: any MaximumAnonymityRepository,
+    directory: DeviceDirectory, closer: any Closer, anonymity: any MaximumAnonymityRepository,
     levelChosen: @escaping @Sendable () -> Bool,
     isMailbox: @escaping @Sendable (String) async throws -> Bool
   ) {
@@ -48,6 +52,7 @@ public struct DeviceMinter: Sendable {
     self.levelChosen = levelChosen
     self.isMailbox = isMailbox
     self.directory = directory
+    self.closer = closer
     self.roots = roots
     self.transport = transport
     self.store = store
@@ -170,7 +175,7 @@ public struct DeviceMinter: Sendable {
 
   /// Keeps `did` as this device's under the root of `chat`, in one write with the report that tells
   /// the main device of it, with the bundles the peers there start a session from. False when no
-  /// bundle could be made.
+  /// bundle or no closing could be made.
   private func report(_ chat: OwnRootChat, did: String, asked: Bool) async throws -> Bool {
     var bundles: [(peer: String, bundle: PeerBundle)] = []
     for peer in chat.peers {
@@ -179,6 +184,9 @@ public struct DeviceMinter: Sendable {
     var identity = bundles.first?.bundle.ik
     if identity == nil { identity = await transport.mintBundle(ourDid: did)?.ik }
     guard let ik = identity else { return false }
+    // A main device that cuts this one off lists no DID without its closing: one that was not
+    // signed is made again later
+    guard let close = try await closer.sign(did) else { return false }
     let parts = stride(from: 0, to: bundles.count, by: LinkItems.maxBundles).map {
       Array(bundles[$0..<min($0 + LinkItems.maxBundles, bundles.count)])
     }
@@ -188,7 +196,7 @@ public struct DeviceMinter: Sendable {
         root: chat.root, did: did, ik: ik, mailbox: mailbox,
         bundles: part.map {
           DeviceKeyBundle(owner: did, peer: $0.peer, spare: SpareBundle($0.bundle))
-        })
+        }, close: close)
     }
     try await outbox.keep(
       DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
@@ -410,7 +418,8 @@ public actor JoinAccountUseCase: JoinFlow {
   public func onLink(ourDid: String, from: String, _ link: NyxProtocol.LinkBody) async {
     let claimed = try? await turn.withLock { await claim(ourDid: ourDid, from: from, link) }
     guard claimed == true else { return }
-    let body = LinkAcceptBody(nonce: link.nonce, name: env.deviceName(), platform: env.platform())
+    let body = LinkAcceptBody(
+      nonce: link.nonce, name: env.deviceName(), platform: env.platform(), closings: true)
     let sent = await transport.send(
       envelope: LinkAcceptBody.frameOf(body, from: ourDid, to: from), ourDid: ourDid, peerDid: from)
     if sent == .refused { log.warning("The link-accept was refused") }

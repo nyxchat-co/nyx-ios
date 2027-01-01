@@ -51,6 +51,29 @@ extension WebSocketManagerConnectionTests {
     #expect(manager.updateRequired == nil)
   }
 
+  @Test("a gone that says closed hands over the DID the forward was for, before the send returns")
+  func routedSendToAClosedDid() async throws {
+    let handed = OSAllocatedUnfairLock<[String]>(initialState: [])
+    let manager = try await fixture.authenticatedManager(
+      closedDestination: { did in handed.withLock { $0.append(did) } })
+    var closed = forward(1)
+    closed.destination = "did:peer:2.closed"
+    var gone = forward(2)
+    gone.destination = "did:peer:2.gone"
+
+    let first = Task { [closed] in try await manager.sendRouted(frames: [closed]) }
+    try #require(await waitUntil { socketA.sent.contains("forward-1") })
+    fixture.deliverMediatorNack(socketA, ids: ["ack-1"], code: .gone, closed: true, frame: "nack-1")
+    #expect(try await first.value == [.nacked(code: .gone, retryAfterSeconds: nil)])
+    #expect(handed.withLock { $0 } == ["did:peer:2.closed"])
+
+    let second = Task { [gone] in try await manager.sendRouted(frames: [gone]) }
+    try #require(await waitUntil { socketA.sent.contains("forward-2") })
+    fixture.deliverMediatorNack(socketA, ids: ["ack-2"], code: .gone, frame: "nack-2")
+    #expect(try await second.value == [.nacked(code: .gone, retryAfterSeconds: nil)])
+    #expect(handed.withLock { $0 } == ["did:peer:2.closed"])
+  }
+
   @Test("the answers of a batch are awaited side by side and kept in order")
   func routedBatchMixedAnswers() async throws {
     let manager = try await fixture.authenticatedManager()

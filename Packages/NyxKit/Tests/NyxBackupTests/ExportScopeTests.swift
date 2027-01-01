@@ -80,7 +80,7 @@ final class ExportScopeTests {
     // The exported schema of the newest version is what the database builds, so a new entity shows
     // up here
     let root = try JSONObject(
-      parsing: String(decoding: Fixtures.data("room_37.json"), as: UTF8.self))
+      parsing: String(decoding: Fixtures.data("room_38.json"), as: UTF8.self))
     let entities = try #require(root.optJSONObject("database")?.optJSONArray("entities"))
     let inSchema = Set(
       try (0..<entities.count).map { index in
@@ -107,6 +107,7 @@ final class ExportScopeTests {
         "pay_pending_issue",
         "pay_funded", "group_member_moves", "group_leave_delay", "group_calls", "spares_in",
         "spares_out", "sync_outbox", "sync_revs", "ring_tokens", "ring_given", "pending_unlinks",
+        "device_closings",
         "diag_event", "group_ring_keys",
       ])
     // The log is never carried
@@ -683,7 +684,7 @@ final class ExportScopeTests {
     #expect(
       ExportScope.excludedTables.subtracting([
         "group_member_moves", "group_leave_delay", "sync_revs", "ring_tokens", "ring_given",
-        "pending_unlinks", "diag_event", "group_ring_keys",
+        "pending_unlinks", "diag_event", "group_ring_keys", "device_closings",
       ])
         == Set(try strings(fixture.optJSONArray("excluded_tables"))).subtracting(["pay_parked"]))
     #expect(ExportScope.attachmentFilesSQL == (try fixture.getString("attachment_files_sql")))

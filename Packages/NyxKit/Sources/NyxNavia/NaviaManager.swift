@@ -504,6 +504,27 @@ public actor NaviaManager {
     }
   }
 
+  /// The closing of `did` (navia's `docs/protocol.md`, 5.15), signed with its `#key-1`. It never
+  /// opens Navia.
+  ///
+  /// - Throws: `NaviaClosedError` when Navia is not open; `DidCommError` when `did` is malformed or
+  ///   its key is not in storage.
+  public func signDidClosingIfOpen(did: String) async throws -> Data {
+    try await withPromptCancellation {
+      try await currentInterface().signDidClosing(did: did)
+    }
+  }
+
+  /// The DID that `blob` closes. It never opens Navia.
+  ///
+  /// - Throws: `NaviaClosedError` when Navia is not open; `DidCommError` when `blob` is no closing
+  ///   or its signature does not verify.
+  public func verifyDidClosingIfOpen(blob: Data) async throws -> String {
+    try await withPromptCancellation {
+      try await currentInterface().verifyDidClosing(blob: blob)
+    }
+  }
+
   /// The `dl` tag of the signed list `blob`. Pure: it opens nothing.
   public nonisolated func deviceListTag(_ blob: Data) throws -> String {
     try NaviaBinding.deviceListTag(blob)
@@ -747,10 +768,12 @@ public actor NaviaManager {
       log.warning("Routed frame refused: the recipient names another mediator")
       throw ForeignMediatorError()
     }
-    return RoutedFrame(
+    var routed = RoutedFrame(
       frame: packed.frame, ackId: packed.ackId,
       payRequired: payTo.map { [PayMark(did: $0, kind: .in)] } ?? [],
       payOptional: payFrom.map { [PayMark(did: $0, kind: .in)] } ?? [])
+    routed.destination = payTo
+    return routed
   }
 
   /// The time `message` was written, when its envelope names one (a resend or a replay); nil

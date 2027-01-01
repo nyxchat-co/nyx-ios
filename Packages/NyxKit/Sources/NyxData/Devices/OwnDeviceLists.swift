@@ -19,8 +19,7 @@ import NyxProtocol
 /// noted, so a device DID reported under the old root later is filed under the new one. No device
 /// follows from a root that is no mailbox onto a mailbox: it has no DID in the chat from then on.
 ///
-/// At Maximum a DID is named only under a root that is a mailbox: a report for any other is kept
-/// until the chat has moved, or the level is lower (`takeHeld`).
+/// The closings a device signs go with its DIDs (`DeviceClosings`).
 ///
 /// Only the main device calls this: it is the one device that holds the keys of the roots.
 public struct OwnDeviceLists: RebindLists {
@@ -41,14 +40,15 @@ public struct OwnDeviceLists: RebindLists {
   private let signer: any ListSigner
   private let outbox: SyncOutbox
   private let oweList:
-    @Sendable (_ conversationId: String, _ recipient: String, _ body: DevicesBody) async throws ->
-      Void
-  private let release: @Sendable (_ conversationId: String, _ recipient: String) async -> Void
+    @Sendable (
+      _ conversationId: String, _ recipient: String, _ body: DevicesBody, _ removal: Int
+    ) async throws -> Void
   private let spares: SpareSource
   private let usedLocally: UsedLocally
   private let forgetDevice: @Sendable (String) async throws -> Void
   private let rings: RingTokenSync?
   private let isMailbox: IsMailbox
+  private let closings: any KeyClosings
   private let isMaximum: @Sendable () -> Bool
   private let transaction: any DatabaseTransactionRunner
   private let clock: any NyxClock
@@ -56,16 +56,16 @@ public struct OwnDeviceLists: RebindLists {
 
   public init(
     store: DeviceStore, roots: OwnRoots, signer: any ListSigner, outbox: SyncOutbox,
-    oweList: @escaping @Sendable (String, String, DevicesBody) async throws -> Void,
+    oweList: @escaping @Sendable (String, String, DevicesBody, Int) async throws -> Void,
     spares: @escaping SpareSource, usedLocally: @escaping UsedLocally,
     forgetDevice: @escaping @Sendable (String) async throws -> Void,
     isMailbox: @escaping IsMailbox, isMaximum: @escaping @Sendable () -> Bool,
     transaction: any DatabaseTransactionRunner,
-    release: @escaping @Sendable (String, String) async -> Void = { _, _ in },
-    rings: RingTokenSync? = nil, clock: any NyxClock = SystemClock()
+    rings: RingTokenSync? = nil, closings: any KeyClosings = NoKeyClosings(),
+    clock: any NyxClock = SystemClock()
   ) {
+    self.closings = closings
     self.rings = rings
-    self.release = release
     self.store = store
     self.roots = roots
     self.signer = signer
@@ -156,12 +156,19 @@ public struct OwnDeviceLists: RebindLists {
         log.debug("Device keys refused: the DID is in use or the list is full")
         return
       }
-      try await store.putThisDevice(
-        DeviceRecord(rootDid: root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
     } else if known?.rootDid != root || known?.ownerDeviceId != device.id {
       log.debug("Device keys refused: the DID belongs to another")
       return
     }
+    guard try await closings.admits(ownDeviceId: device.id, keys) else {
+      log.debug("Device keys refused: no closing for the DID")
+      return
+    }
+    if known == nil {
+      try await store.putThisDevice(
+        DeviceRecord(rootDid: root, deviceDid: keys.did, ik: keys.ik, ownerDeviceId: device.id))
+    }
+    try await closings.keep(ownDeviceId: device.id, root: root, keys)
     // The list names it: signed now for a DID filed here, and also for one that an earlier run
     // filed and stopped before it could sign
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
@@ -183,17 +190,23 @@ public struct OwnDeviceLists: RebindLists {
       for recipient in try await recipients(of: [bundle.peer]) {
         try await oweList(
           chat.conversationId, recipient,
-          DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]))
+          DevicesBody(list: blob, bundles: [.init(owner: keys.did, spare: bundle.spare)]),
+          RemovalTelling.none)
       }
     }
   }
 
   /// Signs the next version of the lists without the devices of `ownDeviceId`, and owes each peer
-  /// of those roots the new list, and below Maximum sends it at once so a contact stops writing to
-  /// the removed device. The device's rows are retired, so no frame of it is
-  /// taken again. The roots that changed are returned.
+  /// of those roots the new list. Nothing is sent from here: the row goes behind the next frame to
+  /// that peer, as at linking, or with `atOnce` on the next pass of the outbox. The device's rows
+  /// are retired, so no frame of it is taken again. The roots that changed are returned. With
+  /// `held` the caller is inside a transaction, and what the other devices of ours are owed waits
+  /// for `sendWithdrawn`.
   @discardableResult
-  public func withdraw(ownDeviceId: String) async throws -> [String] {
+  public func withdraw(
+    ownDeviceId: String, atOnce: Bool = false, held: Bool = false
+  ) async throws -> [String] {
+    let telling = atOnce ? RemovalTelling.atOnce : RemovalTelling.quiet
     // Retired rows too: a removal that ended part way left them out of the table's list but maybe
     // not out of the signed one
     let gone = try await store.everyDevice(ownedBy: ownDeviceId)
@@ -211,8 +224,7 @@ public struct OwnDeviceLists: RebindLists {
       changed.append(row.rootDid)
       for recipient in try await recipients(of: chat.peers) {
         try await oweList(
-          chat.conversationId, recipient, DevicesBody(list: list.blob, bundles: []))
-        await release(chat.conversationId, recipient)
+          chat.conversationId, recipient, DevicesBody(list: list.blob, bundles: []), telling)
       }
     }
     for device in try await store.ownDevices() where device.id != ownDeviceId {
@@ -227,10 +239,15 @@ public struct OwnDeviceLists: RebindLists {
         // At Maximum a send would write the other pairs right behind the one that went
         await outbox.queueFor(
           deviceId: device.id, items: LinkItems.lists(chunked: OwnLists(lists: lists, spares: [])),
-          send: isMaximum() ? .later : .unasked)
+          send: held || isMaximum() ? .later : .unasked)
       }
     }
     return changed
+  }
+
+  /// Sends what a removal held for the other devices of ours; at Maximum it waits on.
+  public func sendWithdrawn() async {
+    if !isMaximum() { await outbox.flush(.unaskedLinking) }
   }
 
   /// The list that goes with the `did-rebind` from `old` to `new`. The new root has no list yet,
@@ -304,6 +321,9 @@ public struct OwnDeviceLists: RebindLists {
       try await store.noteMovedRoot(from: old, to: new)
       await rings?.forgetGiven(movedRoot: new)
     }
+    // The closings go where the device rows go; those of devices that stay behind keep the socket
+    // they have
+    if !behind { try await closings.follow(old: old, new: new) }
     let list = try await store.list(root: new).flatMap { $0.own ? $0 : nil }
     // With no list under `new`, a device reported while the answer was awaited still follows
     let filed = try await store.linkedDevices(of: old)
@@ -380,7 +400,8 @@ public struct OwnDeviceLists: RebindLists {
     }
     if let blob = list?.blob, let chat = try await roots.of(new) {
       for recipient in try await recipients(of: chat.peers) {
-        try await oweList(chat.conversationId, recipient, DevicesBody(list: blob, bundles: []))
+        try await oweList(
+          chat.conversationId, recipient, DevicesBody(list: blob, bundles: []), RemovalTelling.none)
       }
     }
     try await store.forgetResigned(root: new)

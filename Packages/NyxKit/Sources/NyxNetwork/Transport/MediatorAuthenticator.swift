@@ -167,6 +167,9 @@ public struct MediatorAuthenticator: Sendable {
   /// pack, and the check is made again after it, as the search takes seconds; no counter is a
   /// failed AUTH.
   ///
+  /// `onAuthSending` is called right before the AUTH is written: what the mediator answers it with
+  /// can arrive before the write returns.
+  ///
   /// - Returns: `.acked`; `.timedOut` when no hello or no ACK came in time; `.notConnected` when
   ///   the connection was replaced or locked meanwhile, or the socket refused the frame (closing,
   ///   or its queue full); `.failed` when the AUTH could not be packed, the socket dropped while
@@ -181,7 +184,8 @@ public struct MediatorAuthenticator: Sendable {
     isCurrent: @Sendable () -> Bool,
     helloTimeout: Duration = AppConstants.Mediator.helloTimeout,
     timeout: Duration = AppConstants.Mediator.authAckTimeout,
-    onionProof: (@Sendable (_ challenge: String) async -> UInt64?)? = nil
+    onionProof: (@Sendable (_ challenge: String) async -> UInt64?)? = nil,
+    onAuthSending: @Sendable () -> Void = {}
   ) async throws -> AckResult {
     guard
       let challenge = try await withTimeoutOrNil(
@@ -229,6 +233,7 @@ public struct MediatorAuthenticator: Sendable {
     } catch {
       return .failed(reason: error.message)
     }
+    onAuthSending()
     guard socket.send(packed) else {
       log.warning("Socket refused the AUTH (closing or queue full)")
       return .notConnected
@@ -237,7 +242,7 @@ public struct MediatorAuthenticator: Sendable {
     let result: AckResult
     switch answer {
     case .acked: result = .acked
-    case .nacked(let code, let retryAfterSeconds):
+    case .nacked(let code, let retryAfterSeconds, _):
       result = .nacked(code: code, retryAfterSeconds: retryAfterSeconds)
     case .failed(let reason): result = .failed(reason: reason)
     case nil: result = .timedOut
@@ -279,8 +284,9 @@ public enum AckWait: Sendable, Equatable {
   /// The mediator ACKed the message.
   case acked
 
-  /// The mediator refused the message with a NACK: the code, and the `retry_after_s` it carried.
-  case nacked(code: NackCode, retryAfterSeconds: Int64?)
+  /// The mediator refused the message with a NACK: the code, the `retry_after_s` it carried, and
+  /// whether it says the DID forwarded to is closed.
+  case nacked(code: NackCode, retryAfterSeconds: Int64?, closed: Bool = false)
 
   /// The socket dropped while the message waited, for `reason`: what `AckTracker.failAll` fails
   /// its waiters with.

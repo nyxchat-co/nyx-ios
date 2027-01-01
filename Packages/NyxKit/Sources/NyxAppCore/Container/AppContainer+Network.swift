@@ -163,7 +163,8 @@ extension AppContainer {
         payFunding: { [unowned self] in session().pay.funder },
         mediatorDID: mediatorDID,
         maximum: { [anonymity = maximumAnonymity] in anonymity.isOn },
-        spreadLine: linkSpreadLine)
+        spreadLine: linkSpreadLine, closedRefusal: leaveWhenClosed,
+        closedDestination: { [unowned self] in await session().deviceDirectory.closed($0) })
     }
   }
 
@@ -196,6 +197,8 @@ extension AppContainer {
         isInForeground: { [unowned self] in webSocketLivenessMonitor.isInForeground },
         deviceEpoch: deviceEpochRepository, supersededState: accountSupersededRepository,
         buildNumber: Int64(Self.appVersionCode()),
+        closedRefusal: leaveWhenClosed,
+        closedDestination: { [unowned self] in await session().deviceDirectory.closed($0) },
         ratchet: SessionRatchetReceiving(service: { [unowned self] in session().ratchetService }),
         isBlockedPeer: { [unowned self] in
           try await session().conversationStore.isBlockedPeer($0)

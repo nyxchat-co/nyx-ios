@@ -420,6 +420,17 @@ struct LinkedDeviceStartTests {
     #expect(fixture.released.withLock { $0.count } == row.released)
   }
 
+  @Test("with the only device removed, a live message with the old list still gets ours")
+  func staleLiveMessageWithNoDeviceLeft() async throws {
+    let fixture = try await RelayFixture(isAlone: true)
+
+    try await fixture.check(
+      dl: "stale", type: DIDCommType.basicMessage.rawValue, receivedAt: RelayFixture.now)
+
+    #expect(fixture.owed.withLock { $0 } == ["chat-1 \(RelayFixture.peer) true"])
+    #expect(fixture.released.withLock { $0 } == ["chat-1 \(RelayFixture.peer)"])
+  }
+
   @Test("a list that could not leave does not use up its release, and the lock keeps none spent")
   func releaseSpentOnlyByWhatLeft() async throws {
     let fixture = try await RelayFixture()

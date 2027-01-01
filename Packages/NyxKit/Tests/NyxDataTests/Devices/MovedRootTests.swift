@@ -20,13 +20,11 @@ struct LinkedTablet {
   let device: OwnDeviceRecord
   let lists: OwnDeviceLists
   private let wire: ScriptedControlWire
-  private let releasedLog: OSAllocatedUnfairLock<[String]>
   private let owedLog: OSAllocatedUnfairLock<[String]>
 
-  /// The contacts whose `devices` row left at once, and those owed one.
-  var released: [String] { releasedLog.withLock { $0 } }
   /// The link DIDs of the devices that were written to.
   var sentTo: [String] { wire.sent.map(\.to) }
+  /// The contacts owed a `devices` row.
   var owed: [String] { owedLog.withLock { $0 } }
   /// The frames that went on the link pair.
   var sent: [String] { wire.sent.map(\.envelope) }
@@ -48,15 +46,14 @@ struct LinkedTablet {
     db: TestDatabase, device: OwnDeviceRecord, givesRings: Bool = false,
     mailboxes: @escaping OwnDeviceLists.IsMailbox = { _ in false },
     isMaximum: @escaping @Sendable () -> Bool = { false },
-    beforeOwing: @escaping @Sendable () throws -> Void = {}
+    beforeOwing: @escaping @Sendable () throws -> Void = {},
+    closings: any KeyClosings = NoKeyClosings()
   ) {
-    let released = OSAllocatedUnfairLock(initialState: [String]())
     let owed = OSAllocatedUnfairLock(initialState: [String]())
     let wire = ScriptedControlWire()
     self.wire = wire
     self.db = db
     self.device = device
-    releasedLog = released
     owedLog = owed
     let roots = OwnRoots(conversations: db.conversations, groupMembers: db.groupMembers)
     let outbox = SyncOutbox(
@@ -68,15 +65,14 @@ struct LinkedTablet {
       isMailbox: mailboxes, derive: { _, _ in Data(count: 32) })
     lists = OwnDeviceLists(
       store: db.deviceStore, roots: roots, signer: NamingListSigner(), outbox: outbox,
-      oweList: { _, recipient, _ in
+      oweList: { _, recipient, _, _ in
         try beforeOwing()
         owed.withLock { $0.append(recipient) }
       },
       spares: { _, _ in nil }, usedLocally: { _ in false }, forgetDevice: { _ in },
       isMailbox: mailboxes, isMaximum: isMaximum,
       transaction: GRDBTransactionRunner(database: db.database),
-      release: { _, recipient in released.withLock { $0.append(recipient) } },
-      rings: givesRings ? rings : nil)
+      rings: givesRings ? rings : nil, closings: closings)
   }
 
   /// Runs `hook` while each frame is on its way.
@@ -143,7 +139,6 @@ struct MovedRootTests {
     #expect(try await tablet.devices(of: Self.third) == [LinkedTablet.did])
     #expect(try await tablet.isSentList(of: Self.third))
     #expect(tablet.owed == [Self.ana])
-    #expect(tablet.released.isEmpty)
   }
 
   @Test("the token of a moved chat is given anew once the move is settled, and not with it")

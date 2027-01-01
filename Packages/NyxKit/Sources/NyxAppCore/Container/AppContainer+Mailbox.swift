@@ -32,7 +32,11 @@ extension AppContainer {
           marks: mailboxDialMarks,
           report: { [unowned self] in await session().linkReportSweep.due(openFor: $0) },
           leftAlone: { [unowned self] in await session().linkPairQuiet.held() },
-          askOwed: { [unowned self] in await session().firstWriteWait.owed() },
+          // A closing of a removed device that is due is owed on its mailbox too
+          askOwed: { [unowned self] in
+            let closing = try? await session().owedCloses.dueMailboxes()
+            return await session().firstWriteWait.owed().union(closing ?? [])
+          },
           awaitingLinkUp: { [unowned self] in await session().firstWriteWait.awaitingLinkUp() },
           transferring: { [unowned self] in await mailboxesInTransfer() }))
       mailboxLinks.observe(SchedulerActivity(scheduler: scheduler))

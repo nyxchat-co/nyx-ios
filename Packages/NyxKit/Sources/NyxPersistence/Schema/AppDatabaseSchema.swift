@@ -4,16 +4,17 @@ import NyxDomain
 import NyxFoundation
 
 /// The schema of the app's database: the tables, columns, indices and foreign keys of nyx-android's
-/// Room `AppDatabase` at its schema version 37 (`androidVersion`), which iOS keeps as its schema
-/// version 44 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
+/// Room `AppDatabase` at its schema version 38 (`androidVersion`), which iOS keeps as its schema
+/// version 45 (`version`, with the call dedupe set and the group calls of `callStatements`, the `mailboxes` table of
 /// `mailboxStatements`, the device tables of `deviceStatements`, the diagnostic log of `diagStatements` and the wallet of `payStatements` in a shape of their own, `pay_codes`
 /// being Room's, and the `group_member_moves` and `group_leave_delay` tables, which Room keeps as the `moved_to` column of
 /// `group_members` and the `not_before` column of `group_leave_outbox`). The two numbers are
 /// independent: `version` is only the `PRAGMA user_version` of this file, while `androidVersion`
 /// is the number a backup manifest names, which each platform compares with its own (`BackupDatabase.appSchema`),
-/// so it follows Room's `@Database(version)` and never `version`. Room 31 to 37 added `messages.from_sync`,
-/// `diag_event`, `pending_unlinks`, `mailboxes.moves_to`, `group_ring_keys`, `contact_pictures` and
-/// the `successor_did` of `group_leave_outbox`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
+/// so it follows Room's `@Database(version)` and never `version`. Room 31 to 38 added `messages.from_sync`,
+/// `diag_event`, `pending_unlinks`, `mailboxes.moves_to`, `group_ring_keys`, `contact_pictures`,
+/// the `successor_did` of `group_leave_outbox`, `device_closings` and the `removal` of
+/// `message_control_outbox`, which iOS has. Its own 31 aligned `pay_codes` with Room's key
 /// (`kind`, `code`) and `mailboxes` with Room's columns (`replaces`, `old_close_at`, `confirmed_at`,
 /// `last_traffic_at`, `renew_epoch`, `renew_not_before`), so a backup restores them on either
 /// platform. 29 made `messages.repeat` NOT NULL
@@ -55,19 +56,19 @@ import NyxFoundation
 /// filled in, as nyx-android's own migrations copy theirs: every column with its type (Room writes
 /// each column's affinity as its type), `NOT NULL` and default, the primary key, the foreign keys
 /// with their `ON UPDATE` and `ON DELETE` actions, and the indices and unique indices under Room's
-/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_37.json` in NyxCore)
+/// names. `SchemaParityTests` reads Room's own export (`Tests/Fixtures/room_38.json` in NyxCore)
 /// and compares it with the statements and with what SQLite reports of a database they created.
 ///
 /// Room's `room_master_table`, which holds its identity hash, is not created: the file's
 /// `PRAGMA user_version` holds `version`, as Room keeps its own there.
 enum AppDatabaseSchema {
   /// The schema version of this build, stored in the file's `PRAGMA user_version`.
-  static let version = 44
+  static let version = 45
 
-  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 37)`.
+  /// The Room schema version `statements` mirror: `AppDatabase`'s `@Database(version = 38)`.
   /// It rises with Android's: an archive of a newer schema is refused, so a number left behind stops
   /// every restore and transfer from an Android phone.
-  static let androidVersion = 37
+  static let androidVersion = 38
 
   /// The `CREATE TABLE` and `CREATE INDEX` statements, in the order Room creates them: each table
   /// of `entities` in turn, followed by its indices.
@@ -145,9 +146,9 @@ enum AppDatabaseSchema {
     """
     CREATE TABLE IF NOT EXISTS `message_control_outbox` (`kind` TEXT NOT NULL, `conversation_id` \
     TEXT NOT NULL, `target_sender_did` TEXT NOT NULL, `target_wire_id` TEXT NOT NULL, \
-    `recipient_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `payload` TEXT, PRIMARY \
-    KEY(`kind`, `conversation_id`, `target_sender_did`, `target_wire_id`, `recipient_did`), \
-    FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE \
+    `recipient_did` TEXT NOT NULL, `queued_at` INTEGER NOT NULL, `payload` TEXT, `removal` \
+    INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`kind`, `conversation_id`, `target_sender_did`, \
+    `target_wire_id`, `recipient_did`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE \
     CASCADE )
     """,
     """
@@ -549,6 +550,9 @@ enum AppDatabaseSchema {
   /// `pending_unlinks` is a removed linked device whose `unlink` the mediator has not taken yet,
   /// with the pair it is owed over; the pair stays open until it is. Version 39 added it.
   ///
+  /// `device_closings` holds, on the main device, the closings its linked devices signed for their
+  /// DIDs (`ClosingStore`). Version 45 added it.
+  ///
   /// The tables follow the Room schema 31 of the same lane. A backup carries `device_lists`,
   /// `devices` and `own_devices`, never the spares or the outbox (`ExportScope`).
   static let deviceStatements: [String] = [
@@ -604,6 +608,11 @@ enum AppDatabaseSchema {
     CREATE TABLE IF NOT EXISTS `pending_unlinks` (`device_id` TEXT NOT NULL, `link_our_did` TEXT \
     NOT NULL, `link_peer_did` TEXT NOT NULL, PRIMARY KEY(`device_id`))
     """,
+    """
+    CREATE TABLE IF NOT EXISTS `device_closings` (`did` TEXT NOT NULL, `own_device_id` TEXT NOT \
+    NULL, `via` TEXT NOT NULL, `sig` BLOB NOT NULL, `account` INTEGER NOT NULL, `link` INTEGER \
+    NOT NULL, `owed_at` INTEGER, PRIMARY KEY(`did`))
+    """,
   ]
 
   /// The diagnostic log: one row per event line, `t` being the line's own time (UTC seconds,
@@ -657,6 +666,18 @@ enum AppDatabaseSchema {
     // so a leave queued before this goes out naming nobody
     Migration(from: 43, to: 44, rebuilds: []) { db in
       try db.execute(sql: "ALTER TABLE `group_leave_outbox` ADD COLUMN `successor_did` TEXT")
+    },
+    // The closings of linked devices' DIDs, and whether a queued list tells of a removal: one
+    // queued before the upgrade tells of none
+    Migration(from: 44, to: 45, rebuilds: []) { db in
+      try db.execute(
+        sql: """
+          CREATE TABLE IF NOT EXISTS `device_closings` (`did` TEXT NOT NULL, `own_device_id` TEXT \
+          NOT NULL, `via` TEXT NOT NULL, `sig` BLOB NOT NULL, `account` INTEGER NOT NULL, `link` \
+          INTEGER NOT NULL, `owed_at` INTEGER, PRIMARY KEY(`did`))
+          """)
+      try db.execute(
+        sql: "ALTER TABLE `message_control_outbox` ADD COLUMN `removal` INTEGER NOT NULL DEFAULT 0")
     },
   ]
 
