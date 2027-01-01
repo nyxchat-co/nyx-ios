@@ -244,7 +244,7 @@ import Testing
   ]
 
   @Test(arguments: capCases)
-  func aWallGapAcrossABootNeverGoesPastTheLastReminder(_ testCase: CapCase) {
+  func aWallGapAcrossABootBringsTheCountNoFurtherThanTheFirstReminder(_ testCase: CapCase) {
     let advanced = PresencePolicy.advance(
       Self.state(
         used: testCase.usedBefore, elapsed: testCase.startElapsed, boot: testCase.startBoot,
