@@ -107,7 +107,7 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
             }
           },
           Task {
-            for await _ in chats().observeNotReady() { ticker.yield() }
+            for await _ in chats().observeNoCall() { ticker.yield() }
           },
         ]
         ticker.onTermination = { _ in
@@ -170,7 +170,19 @@ public final class CallsService: CallsFacade, CallPeerResolver, @unchecked Senda
 
   /// A row of a chat that takes no call yet is not one to call back from.
   public func observeLog() -> AsyncStream<[CallLogRow]> {
-    Self.withoutCalls(store().observeLogRows(), in: chats().observeNotReady())
+    Self.withoutCalls(store().observeLogRows(), in: chats().observeNoCall())
+  }
+
+  public func observeCallsHere(conversationID: String) -> AsyncStream<Bool> {
+    let (stream, continuation) = AsyncStream.makeStream(
+      of: Bool.self, bufferingPolicy: .bufferingNewest(1))
+    let noCall = chats().observeNoCall()
+    let task = Task {
+      for await none in noCall { continuation.yield(!none.contains(conversationID)) }
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
   }
 
   static func withoutCalls(

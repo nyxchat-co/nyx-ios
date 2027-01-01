@@ -71,7 +71,7 @@ public struct CallInbox: Sendable {
 
   /// `inGroupCall` is true while a group call is in progress: a one-to-one offer meanwhile never
   /// rings. A call to a DID of ours that `firstWriteHeld` neither rings nor is noted here: the main
-  /// device takes it, and nothing may be answered from that DID yet.
+  /// device takes it, and nothing of a call is written from that DID, yet or at this level.
   public init(
     resolver: any CallPeerResolver, target: any CallInboxTarget,
     firstWriteHeld: @escaping @Sendable (String) async -> Bool,

@@ -5,8 +5,12 @@ import Foundation
 /// Only the signed device lists say which DID is whose.
 public protocol GroupCallSeats: Sendable {
   /// The DID this device sits under in a call of a group where our root is `root`; nil on a linked
-  /// device that has none under it yet.
+  /// device that has none under it yet, or none a call is taken from.
   func ours(root: String) async -> String?
+
+  /// The DID of this device under `root`, whether or not a call is taken from it now: the seat a
+  /// call that is on was joined from.
+  func standing(root: String) async -> String?
 
   /// The seats the members `roots` may take, as seat DID to root.
   func of(roots: [String]) async -> [String: String]

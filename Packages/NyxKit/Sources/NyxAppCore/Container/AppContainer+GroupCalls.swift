@@ -115,15 +115,15 @@ extension AppContainer {
     return await groupCallManager.isInCall
   }
 
-  /// Whether nothing is to be written yet from the DID this device would sit in the calls of
-  /// `groupId` as (`FirstWriteWait`).
+  /// Whether nothing of a call is written from the DID this device would sit in the calls of
+  /// `groupId` as (`isCallHeld`).
   func isGroupSeatHeld(groupId: String) async -> Bool {
     let seats = DeviceGroupCallSeats(
       directory: session().deviceDirectory, store: session().deviceStore)
     guard let root = try? await session().groupMemberStore.getOurGroupDid(groupId: groupId),
-      let seat = await seats.ours(root: root)
+      let seat = await seats.standing(root: root)
     else { return false }
-    return await session().firstWriteWait.holds(seat)
+    return await isCallHeld(at: seat)
   }
 
   /// The rings of group calls, a start's and a VoIP push's.
@@ -298,8 +298,10 @@ extension AppContainer {
         },
         system: CallKitGroupCallSystem(system: callKitSystem),
         seats: SessionGroupCallSeats(seats: { [unowned self] in
-          DeviceGroupCallSeats(
-            directory: session().deviceDirectory, store: session().deviceStore)
+          let rule = session().linkedCallRule
+          return DeviceGroupCallSeats(
+            directory: session().deviceDirectory, store: session().deviceStore,
+            mayCall: { await rule.allows($0) })
         }),
         isOnMailbox: { [unowned self] in await isOnMailbox($0) },
         firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
@@ -392,6 +394,7 @@ struct SessionGroupCallSeats: GroupCallSeats {
   let seats: @Sendable () -> DeviceGroupCallSeats
 
   func ours(root: String) async -> String? { await seats().ours(root: root) }
+  func standing(root: String) async -> String? { await seats().standing(root: root) }
   func of(roots: [String]) async -> [String: String] { await seats().of(roots: roots) }
   func siblings(root: String, ours: String) async -> Set<String> {
     await seats().siblings(root: root, ours: ours)
