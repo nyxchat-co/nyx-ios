@@ -8,6 +8,7 @@ import NyxDomain
 import NyxFoundation
 import NyxNetwork
 import NyxPersistence
+import NyxProtocol
 import NyxPush
 import UIKit
 import UserNotifications
@@ -275,6 +276,18 @@ struct AppCallEnvironment: CallEnvironment {
   let confirmTitle: @Sendable () -> String
   let clock: @Sendable () -> Int64
   let ringEnded: @Sendable (String) -> Void
+  let tellTurnedDown: @Sendable (CallHandledBody, String, String, Int64) async -> Void
+  /// Shows the missed-call notice of a call in its turn among the other notices.
+  let postMissed:
+    @Sendable (_ callID: String?, _ post: @escaping @Sendable () async -> Void) -> Void
+  let clearMissed: @Sendable (_ callID: String) -> Void
+
+  func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async {
+    await tellTurnedDown(
+      CallHandledBody(callId: callID, how: .declined), conversationID, ourDid, ageMs)
+  }
+
+  func withdrawMissed(callID: String) async { clearMissed(callID) }
 
   func requestPin() async -> Bool {
     // The lock screen is the app's own: the answer brought the app forward, and the user
@@ -299,8 +312,11 @@ struct AppCallEnvironment: CallEnvironment {
   func dialAndDrain() async { await connect() }
   func redial() async { await connect() }
 
-  func notifyMissed(media: Set<CallMedia>) async {
-    try? await UNUserNotificationCenter.current().add(Self.missedCall(titled: missedTitle()))
+  func notifyMissed(media: Set<CallMedia>, callID: String?) async {
+    let title = missedTitle()
+    postMissed(callID) {
+      try? await UNUserNotificationCenter.current().add(Self.missedCall(titled: title))
+    }
   }
 
   /// The notice of the kind a cancel wake posts too, so one takes the other's place and both lead

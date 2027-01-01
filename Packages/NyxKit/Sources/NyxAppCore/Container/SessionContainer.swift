@@ -300,7 +300,9 @@ public final class SessionContainer: Sendable {
       SyncOutbox(
         store: syncStore, devices: deviceStore, conversations: conversationStore,
         contacts: contactStore, wire: controlWire, routes: syncRoutes, clock: app.systemClock,
-        spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) })
+        spread: { [links = app.mailboxLinks] pairs in links.spread(pairs) }
+      )
+      .sendingCallWords(app.callWordGate)
     }
   }
   var syncRoutes: MailboxSyncRoutes {
@@ -402,7 +404,14 @@ public final class SessionContainer: Sendable {
           },
           readElsewhere: { [unowned self] in await app.clearReadChatNotice() },
           noteToSelf: { [unowned self] in try await messageRepository.getOrCreateNoteToSelf().id },
-          quietNotice: { [unowned app] in app.incomingNotifier.notifyQuietly($0) }),
+          quietNotice: { [unowned app] in app.incomingNotifier.notifyQuietly($0) },
+          callHandled: { [unowned app] conversationId, word in
+            await app.callHandledElsewhere(word, conversationId: conversationId)
+          },
+          passOnCallWord: { [unowned self] inner, conversationId, ourDid, deviceId in
+            await syncOutbox.passOnCallWord(
+              inner, conversationId: conversationId, ourDid: ourDid, except: deviceId)
+          }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }
   }

@@ -29,6 +29,10 @@ import os
 /// have all been cleared, now or before; one that shows another kind too stays, since an alert
 /// cannot be edited.
 ///
+/// A missed call's notice is also told which call it was posted for, so that it can be withdrawn
+/// (`withdrawMissed(_:callID:)`) once none of the calls it stands for is left. That record is in
+/// memory: a notice it knows nothing of stays.
+///
 /// The protocols' calls return at once and never throw. The work runs after them, one call at a
 /// time in the order they were made, since the system's center answers asynchronously, where
 /// Android's answers at once. Safe from any thread.
@@ -148,6 +152,27 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     jobs.yield(.clear(kinds))
   }
 
+  /// Posts the missed-call notification of `kind` for the call `callID`, nil where nothing names
+  /// it; nothing while the app is in the foreground.
+  public func notifyMissed(_ kind: NotificationKind, callID: String?) {
+    guard !isInForeground() else { return }
+    jobs.yield(.missed(kind, callID: callID, post: nil))
+  }
+
+  /// The same for a notification of `kind` the caller builds itself and `post` shows, under the
+  /// kind's identifier.
+  public func postMissed(
+    _ kind: NotificationKind, callID: String?, post: @escaping @Sendable () async -> Void
+  ) {
+    jobs.yield(.missed(kind, callID: callID, post: post))
+  }
+
+  /// The call `callID` is no longer to be told of. The notification of `kind` posted here goes once
+  /// it stands for no call; a wake alert of the extension is left as it is.
+  public func withdrawMissed(_ kind: NotificationKind, callID: String) {
+    jobs.yield(.withdrawMissed(kind, callID: callID))
+  }
+
   public func forgetAlerts() {
     jobs.yield(.forgetAlerts)
   }
@@ -167,8 +192,17 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     case incoming(NotificationKind)
     case wake(Set<NotificationKind>, passively: Bool)
     case clear(Set<NotificationKind>)
+    case missed(NotificationKind, callID: String?, post: (@Sendable () async -> Void)?)
+    case withdrawMissed(NotificationKind, callID: String)
     case forgetAlerts
     case barrier(CheckedContinuation<Void, Never>)
+  }
+
+  /// What the missed-call notification of one kind stands for.
+  private struct Covered {
+    var calls: Set<String> = []
+    /// It stands for a call that nothing can name too, so it is never withdrawn.
+    var hasUnnamed = false
   }
 
   /// Runs the calls one at a time. Only its job loop calls `run(_:)`, so the alert times are read
@@ -183,6 +217,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     /// When each kind last alerted, on the monotonic clock. Memory only, like the token.
     private let lastAlertAt = OSAllocatedUnfairLock<[NotificationKind: ContinuousClock.Instant]>(
       initialState: [:])
+    private let covered = OSAllocatedUnfairLock<[NotificationKind: Covered]>(initialState: [:])
 
     init(
       center: any UserNotificationCenter, pushState: PushStateStore?, texts: WakeTexts,
@@ -203,6 +238,10 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
         await notifyWake(kinds, passively: passively)
       case .clear(let kinds):
         await clearIncoming(kinds)
+      case .missed(let kind, let callID, let post):
+        await notifyMissed(kind, callID: callID, post: post)
+      case .withdrawMissed(let kind, let callID):
+        withdrawMissed(kind, callID: callID)
       case .forgetAlerts:
         lastAlertAt.withLock { $0.removeAll() }
       case .barrier(let continuation):
@@ -212,6 +251,11 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
 
     private func notifyIncoming(_ kind: NotificationKind) async {
       guard await center.settings().allowsNotifications else { return }
+      await cover(kind, callID: nil)
+      await add(kind)
+    }
+
+    private func add(_ kind: NotificationKind) async {
       let alerts = await shouldAlert(kind)
       do {
         try await center.add(notification(of: kind, alerts: alerts))
@@ -224,6 +268,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     private func notifyWake(_ kinds: Set<NotificationKind>, passively: Bool) async {
       guard await center.settings().allowsNotifications else { return }
       for kind in WakeTexts.ordered(kinds) {
+        await cover(kind, callID: nil)
         var alerts = false
         if !passively { alerts = await shouldAlert(kind) }
         do {
@@ -235,7 +280,48 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
       }
     }
 
+    private func notifyMissed(
+      _ kind: NotificationKind, callID: String?, post: (@Sendable () async -> Void)?
+    ) async {
+      guard await center.settings().allowsNotifications else { return }
+      await cover(kind, callID: callID)
+      if let post { await post() } else { await add(kind) }
+    }
+
+    /// Records, before a post of a missed call's `kind`, what the notification stands for from now
+    /// on. One that is gone from the screen stands for nothing any more; one on the screen that was
+    /// not recorded here stands for calls that nothing can name.
+    private func cover(_ kind: NotificationKind, callID: String?) async {
+      guard kind == .missedCall || kind == .missedGroupCall else { return }
+      let isShowing = await isShowing(kind)
+      covered.withLock { covered in
+        var notice = isShowing ? covered[kind] ?? Covered(hasUnnamed: true) : Covered()
+        if let callID { notice.calls.insert(callID) } else { notice.hasUnnamed = true }
+        covered[kind] = notice
+      }
+    }
+
+    private func withdrawMissed(_ kind: NotificationKind, callID: String) {
+      let isEmpty = covered.withLock { covered -> Bool in
+        guard var notice = covered[kind], notice.calls.remove(callID) != nil else { return false }
+        covered[kind] = notice
+        return notice.calls.isEmpty && !notice.hasUnnamed
+      }
+      guard isEmpty else { return }
+      covered.withLock { $0[kind] = nil }
+      center.removeNotifications(withIdentifiers: [SystemIncomingNotifier.identifier(for: kind)])
+      lastAlertAt.withLock { $0[kind] = nil }
+    }
+
+    private func isShowing(_ kind: NotificationKind) async -> Bool {
+      let identifier = SystemIncomingNotifier.identifier(for: kind)
+      return await center.deliveredNotifications().contains { $0.identifier == identifier }
+    }
+
     private func clearIncoming(_ kinds: Set<NotificationKind>) async {
+      covered.withLock { covered in
+        for kind in kinds { covered[kind] = nil }
+      }
       let ordered = WakeTexts.ordered(kinds)
       center.removeNotifications(withIdentifiers: ordered.map(SystemIncomingNotifier.identifier))
       lastAlertAt.withLock { times in
@@ -267,8 +353,7 @@ public final class SystemIncomingNotifier: IncomingNotifier, WakeNotifier,
     /// did, or when nothing is known of its last alert (`forgetAlerts()`).
     private func shouldAlert(_ kind: NotificationKind) async -> Bool {
       let now = clock.monotonicNow
-      let identifier = SystemIncomingNotifier.identifier(for: kind)
-      let showing = await center.deliveredNotifications().contains { $0.identifier == identifier }
+      let showing = await isShowing(kind)
       return lastAlertAt.withLock { times in
         let alert =
           !showing

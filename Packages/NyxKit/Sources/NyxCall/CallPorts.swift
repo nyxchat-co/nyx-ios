@@ -205,7 +205,7 @@ public protocol CallEnvironment: Sendable {
   /// The redial after a ring wake with a usable session and no offer.
   func redial() async
   /// A generic "Missed call" notification, with no name.
-  func notifyMissed(media: Set<CallMedia>) async
+  func notifyMissed(media: Set<CallMedia>, callID: String?) async
   /// Posts or withdraws the one silent "Incoming call" notice of a muted chat's call: passive, no
   /// sound, no name.
   func showSilentIncoming(_ shown: Bool) async
@@ -214,6 +214,12 @@ public protocol CallEnvironment: Sendable {
   func showConfirmNeeded(_ shown: Bool) async
   /// The ring `id` a push woke is over.
   func ringFinished(id: String) async
+  /// The person turned `callID`, on the chat where we are `ourDid`, down here. It began to ring
+  /// `ageMs` ago. The other devices of the account are to stop ringing for it.
+  func turnedDown(callID: String, conversationID: String, ourDid: String, ageMs: Int64) async
+  /// The missed-call notice need not stand for `callID` any more, and goes once it stands for no
+  /// call. It comes behind the `notifyMissed` of that call.
+  func withdrawMissed(callID: String) async
   /// Wall clock in milliseconds, for the log only.
   func wallClockMs() -> Int64
 }

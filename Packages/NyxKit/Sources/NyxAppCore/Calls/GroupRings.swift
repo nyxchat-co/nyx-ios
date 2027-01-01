@@ -5,6 +5,7 @@ import NyxDomain
 import NyxFoundation
 import NyxGroupCall
 import NyxNetwork
+import NyxProtocol
 
 /// The one owner of the rings of group calls (`docs/protocols/group-calls.md`, "Who is notified"
 /// and "Ring wake"). It lives in the container, so a process with no scene rings too.
@@ -65,6 +66,13 @@ actor GroupRings {
     let notify: @Sendable (NotificationKind) -> Void
     /// Takes back a "New message" that a wake of the start put beside its ring.
     let clearStray: @Sendable () async -> Void
+    /// Posts the missed group call notification for the call.
+    let notifyMissed: @Sendable (_ callId: String) -> Void
+    /// The missed group call notification need not stand for the call any more.
+    let withdrawMissed: @Sendable (_ callId: String) -> Void
+    /// Tells the other devices of the account that the person turned down, or joined, a call of
+    /// the group, which began `ageMs` ago. It returns once the word is on its way.
+    let tell: @Sendable (_ word: CallHandledBody, _ groupId: String, _ ageMs: Int64) async -> Void
     let peek: @Sendable (GroupCall) async -> GroupCallPeek
     let holdRoute: @Sendable (GroupCall) async -> Void
     let releaseRoute: @Sendable (GroupCall) async -> Void
@@ -83,6 +91,9 @@ actor GroupRings {
   private struct Awaited {
     let uuid: UUID
     let callId: String
+    let groupId: String
+    /// When its ring was sent, on the monotonic clock.
+    let sentAt: Int64
     var answered: Bool
   }
 
@@ -131,12 +142,17 @@ actor GroupRings {
   private var unrung: [String] = []
   /// The calls the person turned down or joined here, the newest last: no push joins them again.
   private var settled: [String] = []
+  /// The calls another device of ours turned down or joined, the newest last: nothing of them
+  /// rings or is noticed here.
+  private var elsewhere: [String] = []
   /// The calls of the deliveries being worked on, whose starts are left to them.
   private(set) var taking: [String] = []
   private var takenWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
   private var isTakingRing = false
   private(set) var takeQueue: [CheckedContinuation<Void, Never>] = []
   private var holdsSession = false
+  /// The words about a call that have not left yet.
+  private var telling = 0 { didSet { updateHold() } }
   private var observers: [UUID: AsyncStream<GroupCallRingModel.Offer?>.Continuation] = [:]
 
   init(ports: Ports) {
@@ -285,7 +301,8 @@ actor GroupRings {
 
   /// Posts the notification a start that does not ring came with.
   private func post(_ start: IncomingGroupCall, of account: Int) {
-    guard account == self.account, start.call.callId != joined else { return }
+    let callId = start.call.callId
+    guard account == self.account, callId != joined, !elsewhere.contains(callId) else { return }
     if let notice = start.notice { ports.notify(notice) }
   }
 
@@ -331,7 +348,7 @@ actor GroupRings {
     }
     let sentAt = ports.monotonicMs() - delivery.ageMs
     let account = account
-    guard let generic = await takeOver(delivery) else {
+    guard let generic = await takeOver(delivery, sentAt: sentAt) else {
       // The start of a ring that is over would ring anew. One that was answered, and whose call did
       // not come in time, rings by the start's own rule
       guard let ringID = delivery.ringID, let ring = await ports.ringOutcome(ringID) else {
@@ -377,7 +394,9 @@ actor GroupRings {
     if ports.isLocked(), awaited(generic.uuid)?.answered == false { await appLocked() }
     // The app locked during the wait, which ended the ring
     guard let taken = awaited(generic.uuid) else {
-      if account == self.account { ports.notify(.missedGroupCall) }
+      if account == self.account, !elsewhere.contains(call.callId) {
+        ports.notifyMissed(call.callId)
+      }
       return
     }
     if taken.answered {
@@ -408,7 +427,9 @@ actor GroupRings {
   /// Takes the generic ring of `delivery`'s id over, nil when it takes none. One delivery at a
   /// time, in the order they came: an older ring of the group, still asking for the generic ring,
   /// must not turn a newer one away.
-  private func takeOver(_ delivery: GroupRingDelivery) async -> CallController.GenericRing? {
+  private func takeOver(
+    _ delivery: GroupRingDelivery, sentAt: Int64
+  ) async -> CallController.GenericRing? {
     await enterTake()
     defer { leaveTake() }
     // A muted or hidden chat rings nothing, and neither does a ring for another DID, or a call that
@@ -423,7 +444,9 @@ actor GroupRings {
     // A call that rang here rings no more, but an answered push joins it
     let generic = await ports.takeRing(delivery.ringID, handled.contains(delivery.callId))
     if let generic {
-      awaited = Awaited(uuid: generic.uuid, callId: delivery.callId, answered: generic.answered)
+      awaited = Awaited(
+        uuid: generic.uuid, callId: delivery.callId, groupId: delivery.groupId, sentAt: sentAt,
+        answered: generic.answered)
     }
     return generic
   }
@@ -519,18 +542,27 @@ actor GroupRings {
     case .answer(let uuid) where uuid == awaited?.uuid:
       awaited?.answered = true
       await showWait(uuid, isWarned: false, atPin: false)
-    case .end(let uuid, _) where uuid == awaited?.uuid:
-      if let callId = stopWaiting()?.callId {
-        claim(callId)
-        settle(callId)
+    case .end(let uuid, let source) where uuid == awaited?.uuid:
+      if let waited = stopWaiting() {
+        claim(waited.callId)
+        settle(waited.callId)
+        // An end of the system's own, for another call say, is no word of the person
+        if source == .unattributed {
+          tell(
+            CallHandledBody(groupId: waited.groupId, callId: waited.callId, how: .declined),
+            ageMs: ports.monotonicMs() - waited.sentAt, groupId: waited.groupId)
+        }
       }
       await ports.waitIsOver(uuid)
     case .answer(let uuid) where uuid == ringing?.system:
       await handOver(asksSystem: false)
-    case .end(let uuid, _) where uuid == ringing?.system:
+    case .end(let uuid, let source) where uuid == ringing?.system:
       // Over on the system already, a report of it that is still on its way included
       if reporting == uuid { reporting = nil }
-      if let callId = turnDown()?.call.callId { settle(callId) }
+      if let call = turnDown()?.call {
+        settle(call.callId)
+        if source == .unattributed { tell(.declined, of: call) }
+      }
     default:
       break
     }
@@ -568,18 +600,62 @@ actor GroupRings {
 
   /// "Not now": the ring goes, with no notice.
   func dismiss(_ callId: String) async {
-    guard ringing?.call.callId == callId else { return }
+    guard let call = ringing?.call, call.callId == callId else { return }
     settle(callId)
+    tell(.declined, of: call)
     await end(turnDown(), .unanswered)
   }
 
   /// Joining the offered call some other way, from the chat's strip, takes its ring down.
   func joined(_ callId: String) async {
+    // Every state of the call comes here; the other devices are told once
+    let isNews = joined != callId
     joined = callId
     settle(callId)
     unwatch(callId)
     if checking == callId { checking = nil }
     if ringing?.offer?.callId == callId { await end(stop(), .unanswered) }
+    // A call we started rings no device of ours
+    if isNews, let call = await ports.call(callId), !call.own { tell(.joined, of: call) }
+  }
+
+  private func tell(_ how: CallHandledBody.How, of call: GroupCall) {
+    tell(
+      CallHandledBody(groupId: call.groupId, callId: call.callId, how: how),
+      ageMs: ports.nowMs() - call.startedAt, groupId: call.groupId)
+  }
+
+  /// An open session is held until the word has left, as the ring that held it is over.
+  private func tell(_ word: CallHandledBody, ageMs: Int64, groupId: String) {
+    let holds = ports.isSessionOpen()
+    if holds { telling += 1 }
+    Task {
+      await ports.tell(word, groupId, ageMs)
+      if holds { telling -= 1 }
+    }
+  }
+
+  /// Another device of ours turned `callId` down, or joined it: nothing of it rings or is noticed
+  /// here any more, whether its start and its `gcall-ring` are read by now or not. A ring the
+  /// person answered here goes on, as does the call they are in. A declined one keeps its watch,
+  /// as one declined here does.
+  func handledElsewhere(_ callId: String, _ how: CallHandledBody.How) async {
+    let isAnsweredHere = awaited?.callId == callId && awaited?.answered == true
+    guard joined != callId, !isAnsweredHere else { return }
+    if !elsewhere.contains(callId) { Self.note(callId, in: &elsewhere) }
+    claim(callId)
+    if checking == callId { checking = nil }
+    let reason: CallSystemEndReason = how == .joined ? .answeredElsewhere : .declinedElsewhere
+    var ring: Ringing?
+    if ringing?.call.callId == callId { ring = how == .joined ? stop() : turnDown() }
+    if how == .joined { unwatch(callId) }
+    if awaited?.callId == callId, let waited = stopWaiting() {
+      await ports.waitIsOver(waited.uuid)
+      await ports.end(waited.uuid, reason)
+    }
+    await end(ring, reason)
+    ports.withdrawMissed(callId)
+    await ports.clearStray()
   }
 
   /// A `gcall-end` takes the ring of its call down, or the answer to it that waits.
@@ -598,6 +674,7 @@ actor GroupRings {
     handled = []
     unrung = []
     settled = []
+    elsewhere = []
     joined = nil
     unwatchDeclined()
     if let waited = stopWaiting() {
@@ -614,7 +691,7 @@ actor GroupRings {
     if awaited?.answered == false, let waited = stopWaiting() {
       claim(waited.callId)
       await ports.end(waited.uuid, .unanswered)
-      ports.notify(.missedGroupCall)
+      ports.notifyMissed(waited.callId)
     }
     await miss(.unanswered)
   }
@@ -715,11 +792,11 @@ actor GroupRings {
   private func missed(_ ring: Ringing?, _ reason: CallSystemEndReason) async {
     guard let ring, ring.system != nil else { return }
     await end(ring, reason)
-    ports.notify(.missedGroupCall)
+    ports.notifyMissed(ring.call.callId)
   }
 
   private func updateHold() {
-    let holds = awaited != nil || ringing != nil || !declined.isEmpty
+    let holds = awaited != nil || ringing != nil || !declined.isEmpty || telling > 0
     guard holds != holdsSession else { return }
     holdsSession = holds
     ports.holdSession(holds)

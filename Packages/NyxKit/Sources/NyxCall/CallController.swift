@@ -127,6 +127,8 @@ public actor CallController {
   private let signalLane: Lane
   /// The microphone switches, in the order they were made, never behind a slow media job.
   private let muteLane: Lane
+  /// The missed-call notices and their withdrawals, in the order they were made.
+  private let noticeLane: Lane
 
   public init(
     signaling: any CallSignaling, engines: any CallMediaEngineFactory, system: any CallSystem,
@@ -154,6 +156,7 @@ public actor CallController {
     mediaLane = Lane()
     signalLane = Lane()
     muteLane = Lane()
+    noticeLane = Lane()
   }
 
   /// Where a system event the one-to-one call does not own goes: the group call, which shares the
@@ -1138,14 +1141,24 @@ public actor CallController {
         }
         await self.endWork()
       }
-    case .notifyMissed(let media, let peer):
+    case .notifyMissed(let media, let peer, let callID):
       // A muted chat's missed call stays in the log only; a ring with no name has no chat
-      Task { [environment] in
-        if await self.isMuted(peer) { return }
-        await environment.notifyMissed(media: media)
+      noticeLane.run { [self, environment] in
+        if await isMuted(peer) { return }
+        await environment.notifyMissed(media: media, callID: callID)
       }
     case .ringFinished(let id):
       Task { [environment] in await environment.ringFinished(id: id) }
+    case .tellOwnDevices(let callID, let peer, let startedAtMs):
+      let ageMs = clock.nowMs() - startedAtMs
+      beginWork()
+      Task { [environment] in
+        await environment.turnedDown(
+          callID: callID, conversationID: peer.conversationID, ourDid: peer.ourDid, ageMs: ageMs)
+        await self.endWork()
+      }
+    case .withdrawMissed(let callID):
+      noticeLane.run { [environment] in await environment.withdrawMissed(callID: callID) }
     case .requestPin:
       Task { [environment, isAppActive] in
         if await isAppActive() { await self.handle(.appInFront) }
