@@ -104,7 +104,7 @@ struct MailboxSyncTests {
 
     await outbox.sent(conversationId: "c1", inner: Self.inner)
     await settled { wire.sent.count == 1 }
-    await outbox.read(conversationId: "c2", until: 5)
+    await outbox.read(conversationId: "c2", until: 5, wireIds: [])
     await outbox.flush(mailbox: "did:mb:ours2", authenticatedAt: 10_000)
     await settled { wire.sent.count == 2 }
 
@@ -124,8 +124,8 @@ struct MailboxSyncTests {
         pairs: [
           "c1": ("did:mb:ours1", "did:mb:theirs1"), "c2": ("did:mb:ours2", "did:mb:theirs2"),
         ], peers: ["did:peer:2.Ezc1": "c1", "did:peer:2.Ezc2": "c2"]))
-    await outbox.read(conversationId: "c1", until: 5)
-    await outbox.read(conversationId: "c2", until: 6)
+    await outbox.read(conversationId: "c1", until: 5, wireIds: [])
+    await outbox.read(conversationId: "c2", until: 6, wireIds: [])
     await outbox.localDelete(conversationId: "c2", wireIds: ["m1"])
     try await Task.sleep(for: .milliseconds(100))
     #expect(wire.sent.isEmpty, "nothing leaves without a frame of the person")
@@ -149,7 +149,7 @@ struct MailboxSyncTests {
     try await pairWith(main: false)
     try await chat("c1")
     let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
-    await outbox.read(conversationId: "c1", until: 5)
+    await outbox.read(conversationId: "c1", until: 5, wireIds: [])
 
     outbox.frameWent(to: "did:peer:2.Ezstranger")
     try await Task.sleep(for: .milliseconds(200))
@@ -403,7 +403,7 @@ struct MailboxSyncTests {
   func linkingSendsNoChat() async throws {
     try await pairWith(main: false)
     let outbox = outbox(Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:theirs1")]))
-    await outbox.read(conversationId: "c1", until: 5)
+    await outbox.read(conversationId: "c1", until: 5, wireIds: [])
 
     await outbox.queueFor(deviceId: "d1", items: [listsOf(["did:peer:r1"])])
 
@@ -451,7 +451,7 @@ struct MailboxSyncTests {
     try await pairWith(main: false)
     let outbox = outbox(
       Routes(pairs: ["c1": ("did:mb:ours1", "did:mb:t1"), "c2": ("did:mb:ours2", "did:mb:t2")]))
-    await outbox.read(conversationId: "c2", until: 5)
+    await outbox.read(conversationId: "c2", until: 5, wireIds: [])
     let sending = TestGate()
     let release = TestGate()
     wire.onSend { [wire] in

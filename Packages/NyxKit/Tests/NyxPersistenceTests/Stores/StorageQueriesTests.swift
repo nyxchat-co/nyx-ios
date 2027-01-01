@@ -53,8 +53,8 @@ struct StorageQueriesTests {
     timestamp: Int64 = Self.old, type: String = "TEXT"
   ) async throws -> MessageRecord {
     let record = MessageRecord(
-      id: id, wireId: id, conversationId: conversationId, senderId: "did:key:zAna", content: "text",
-      timestamp: timestamp, status: status, type: type)
+      id: id, wireId: "wire-\(id)", conversationId: conversationId, senderId: "did:key:zAna",
+      content: "text", timestamp: timestamp, status: status, type: type)
     try await messages.insertMessage(record)
     return record
   }
@@ -696,6 +696,32 @@ struct StorageQueriesTests {
     // Then
     #expect(try await unread(Self.chat) == 1)
     #expect(try await unread(Self.otherChat) == 0)
+  }
+
+  @Test("our own messages count as unread nowhere, whichever device of ours wrote them")
+  func ownAreNotUnread() async throws {
+    try await storage.conversations.updateUnreadCount(conversationId: Self.chat, unreadCount: 5)
+    try await message("theirs", status: "DELIVERED")
+    // Written here: it travels under its local id
+    try await messages.insertMessage(
+      MessageRecord(
+        id: "here", wireId: "here", conversationId: Self.chat, senderId: "did:key:zAna",
+        content: "text", timestamp: Self.old, status: "DELIVERED", type: "TEXT"))
+    // Written on another device of ours, and one of ours that no receipt moved yet
+    try await message("elsewhere", status: "DELIVERED")
+    try await messages.markFromSync(senderDid: "did:key:zAna", wireId: "wire-elsewhere")
+    try await message("sent", status: "SENT")
+
+    _ = try await messages.clampUnreadCounts()
+    #expect(try await unread(Self.chat) == 1)
+
+    try await storage.conversations.updateUnreadCount(conversationId: Self.chat, unreadCount: 5)
+    _ = try await messages.clampUnreadCount(Self.chat)
+    #expect(try await unread(Self.chat) == 1)
+
+    try await storage.conversations.updateUnreadCount(conversationId: Self.chat, unreadCount: 5)
+    try await messages.noteErased(conversationId: Self.chat, wasUnread: false)
+    #expect(try await unread(Self.chat) == 1)
   }
 
   @Test("should clamp every conversation at once")

@@ -32,7 +32,9 @@ final class RecordingSync: SyncRecording {
     add("sent \(conversationId) \(type.split(separator: "/").last ?? "")")
   }
 
-  func read(conversationId: String, until: Int64) async { add("read \(conversationId) \(until)") }
+  func read(conversationId: String, until: Int64, wireIds: [String]) async {
+    add("read \(conversationId) \(until) \(wireIds.joined(separator: ","))")
+  }
 
   func conversationChanged(_ conversationId: String) async { add("conv \(conversationId)") }
 
@@ -42,6 +44,9 @@ final class RecordingSync: SyncRecording {
 
   func chatDeleting(conversationId: String) async { add("chat-deleting \(conversationId)") }
   func chatDeleted(conversationId: String) async { add("chat-deleted \(conversationId)") }
+  func chatEnded(conversationId: String, moved: Bool) async {
+    add("ended \(conversationId) moved=\(moved)")
+  }
 
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
     if failing { throw TestFailure("disk") }
@@ -115,15 +120,32 @@ struct SyncHooksTests {
       message(id, in: Self.chat, from: Self.peer, at: at, status: .delivered))
   }
 
-  @Test("reading some messages tells the newest one as the read marker")
+  @Test("reading some messages tells the newest one as the read marker, and names them")
   func readSome() async throws {
     try await incoming("m1", at: 300)
     try await incoming("m2", at: 700)
 
     try await harness.repository.markMessagesAsRead(
-      conversationId: Self.chat, messageIds: ["m1", "m2"])
+      conversationId: Self.chat, messageIds: ["m2", "m1"])
 
-    #expect(sync.calls == ["read \(Self.chat) 700"])
+    #expect(sync.calls == ["read \(Self.chat) 700 m1,m2"])
+  }
+
+  @Test("while the history is still to come, the count loses only what was read now")
+  func readBeforeTheHistory() async throws {
+    // Two unread by the count, one of them not here yet
+    try await incoming("m1", at: 300)
+    harness.repository.setHistoryOwed { true }
+
+    try await harness.repository.markMessagesAsRead(
+      conversationId: Self.chat, messageIds: ["m1"])
+    try await harness.repository.markMessagesAsRead(
+      conversationId: Self.chat, messageIds: ["m1"])
+
+    #expect(try await harness.db.status(of: "m1") == "READ")
+    let chat = try await harness.db.conversations.getConversationById(Self.chat)
+    #expect(chat?.unreadCount == 1)
+    #expect(sync.calls == ["read \(Self.chat) 300 m1"])
   }
 
   @Test("opening the chat tells a read marker only when something was unread")
@@ -131,9 +153,11 @@ struct SyncHooksTests {
     try await harness.repository.markConversationAsRead(conversationId: Self.chat)
     #expect(sync.calls.isEmpty)
 
+    try await incoming("m2", at: 700)
     try await incoming("m1", at: 300)
     try await harness.repository.markConversationAsRead(conversationId: Self.chat)
     #expect(sync.calls.count == 1 && sync.calls[0].hasPrefix("read \(Self.chat) "))
+    #expect(sync.calls.first?.hasSuffix(" m1,m2") == true)
   }
 
   @Test("pin, mute and archive of chats tell each chat's state")
@@ -151,6 +175,38 @@ struct SyncHooksTests {
     try await harness.repository.setConversationBlocked(conversationId: Self.chat, blocked: true)
 
     #expect(sync.calls == ["conv \(Self.chat)", "flush \(Self.chat)"])
+  }
+
+  private func other(_ id: String, status: ConversationStatus) async throws {
+    try await harness.db.insert(
+      conversationRecord(
+        id: id, status: status, name: "Ana",
+        participants: [
+          participant(Self.ours + id, "Me", isCurrentUser: true),
+          participant(Self.peer, "Ana", isCurrentUser: false),
+        ]))
+  }
+
+  @Test("a chat that ends while it waits, or is folded into another, is told as ended")
+  func endedChats() async throws {
+    for id in ["deleted", "sibling", "unsent"] { try await other(id, status: .pending) }
+    try await other("folded", status: .active)
+    try await other("moved", status: .active)
+    try await harness.db.store(
+      message("m9", in: "moved", from: Self.peer, at: 10, status: .delivered))
+
+    try await harness.repository.deleteConversation("deleted", forEveryone: false)
+    _ = try await harness.repository.removePendingDirectConversation(
+      "sibling", moveMessagesTo: Self.chat)
+    _ = try await harness.repository.removeEmptyPendingDirect("unsent")
+    _ = try await harness.repository.foldDirectConversation("folded", into: Self.chat)
+    _ = try await harness.repository.foldDirectConversation("moved", into: Self.chat)
+
+    #expect(
+      sync.calls.filter { $0.hasPrefix("ended") } == [
+        "ended deleted moved=false", "ended sibling moved=false", "ended unsent moved=false",
+        "ended folded moved=false", "ended moved moved=true",
+      ])
   }
 
   @Test("a plain delete of a chat tells the other devices nothing")

@@ -340,12 +340,14 @@ final class BackupImporter: Sendable {
 
   /// Files the chats a `contact` item carries into a device that is set up already: a chat it
   /// holds is left out, unless it was accepted since (`accepted`) or is a group we left and joined
-  /// again (`rejoin`), and so is one whose rows are not those of its kind. Each chat is written
-  /// whole or not at all, and a filed one is marked as made after the link
-  /// (`DeviceStore.newChats()`).
+  /// again (`rejoin`), and so is one whose rows are not those of its kind. Those two change a chat
+  /// this device has, so the main device alone asks for them: it is the one that joins and pairs,
+  /// for a linked device too. Each chat is written whole or not at all, and a filed one is marked
+  /// as made after the link (`DeviceStore.newChats()`).
   ///
-  /// - Returns: the ids of the chats filed.
-  func fileContacts(_ items: [ContactRow]) async throws -> [String] {
+  /// - Returns: the ids of the chats filed or turned open, not of one that waits for the other
+  ///   person.
+  func fileContacts(_ items: [ContactRow], fromMain: Bool) async throws -> [String] {
     try await database.write { session in
       var inserter = RowInserter(session)
       var filed: [String] = []
@@ -358,8 +360,10 @@ final class BackupImporter: Sendable {
         try session.execute("SAVEPOINT contact_item")
         do {
           if known {
-            let accepted = try Self.accepted(item.conv, records, session, &inserter)
-            if try accepted || Self.rejoin(item.conv, records, session, &inserter) {
+            if fromMain,
+              try Self.accepted(item.conv, records, session, &inserter)
+                || Self.rejoin(item.conv, records, session, &inserter)
+            {
               try Self.markNew(item.conv, session)
               filed.append(item.conv)
             }
@@ -371,7 +375,10 @@ final class BackupImporter: Sendable {
           }
           try Self.markNew(item.conv, session)
           try session.execute("RELEASE contact_item")
-          filed.append(item.conv)
+          let waits =
+            records.first { $0.table == "conversations" }?.rows.first
+            .flatMap { Self.stored($0["status"]) } == ConversationStatus.pending.rawValue
+          if !waits { filed.append(item.conv) }
         } catch {
           try session.execute("ROLLBACK TO contact_item")
           try session.execute("RELEASE contact_item")
@@ -405,8 +412,14 @@ final class BackupImporter: Sendable {
     _ = try inserter.insert(RowCodec.Decoded(table: record.table, rows: rows))
   }
 
-  /// A direct chat still waiting for its acceptance when this device was linked, and active in
-  /// `records`: it becomes active here too, as a chat made after the link.
+  /// What a chat that turns active takes from the device that paired it. A pin or a mute stays.
+  private static let takenWhenActive = [
+    "status", "participants", "display_name", "name_rev", "has_avatar", "avatar_rev",
+    "verified_via", "verified_at",
+  ]
+
+  /// A direct chat still waiting for its acceptance here, and active in `records`: it becomes
+  /// active here too, with its contact and picture, as a chat made after the link.
   ///
   /// - Returns: whether it did.
   private static func accepted(
@@ -415,15 +428,21 @@ final class BackupImporter: Sendable {
   ) throws -> Bool {
     guard let chat = records.first(where: { $0.table == "conversations" })?.rows.first,
       stored(chat["status"]) == ConversationStatus.active.rawValue,
-      let participants = chat["participants"],
+      chat["participants"] != nil,
       try session.exists(
         "SELECT 1 FROM conversations WHERE id = ? AND type = 'DIRECT' AND status = 'PENDING'",
         [.text(id)])
     else { return false }
+    let taken = takenWhenActive.filter { chat[$0] != nil }
     try session.execute(
-      "UPDATE conversations SET status = ?, participants = ? WHERE id = ?",
-      [.text(ConversationStatus.active.rawValue), participants, .text(id)])
+      "UPDATE conversations SET \(taken.map { "\($0) = ?" }.joined(separator: ", ")) WHERE id = ?",
+      taken.compactMap { chat[$0] } + [.text(id)])
     for record in records where record.table == "contacts" {
+      try insert(record, session, &inserter)
+    }
+    let pictured = try session.exists(
+      "SELECT 1 FROM conversation_avatars WHERE conversation_id = ?", [.text(id)])
+    for record in records where record.table == "conversation_avatars" && !pictured {
       try insert(record, session, &inserter)
     }
     return true

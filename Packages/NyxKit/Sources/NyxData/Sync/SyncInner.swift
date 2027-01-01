@@ -52,12 +52,13 @@ enum SyncInner {
   }
 
   /// The types a message between two people can be, and so what an own device applies for a peer
-  /// or for us: the chat message, its attachment descriptor, the control frames of a message, a
-  /// group's roster and the start of its call.
+  /// or for us: the chat message, its attachment descriptor, the control frames of a message, the
+  /// name and picture of a person or a group, a group's roster and the start of its call.
   static let relayed: Set<String> = [
     DIDCommType.basicMessage.rawValue, DIDCommType.attachment.rawValue,
     DIDCommType.reaction.rawValue, DIDCommType.pin.rawValue, DIDCommType.messageEdit.rawValue,
     DIDCommType.messageDelete.rawValue, DIDCommType.chatTimer.rawValue,
+    DIDCommType.profile.rawValue, DIDCommType.groupInfo.rawValue,
     DIDCommType.groupMembers.rawValue, DIDCommType.gcallStart.rawValue,
   ]
 }

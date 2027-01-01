@@ -1,6 +1,8 @@
 import NyxFoundation
 import NyxLogicTestSupport
+import NyxProtocol
 import Testing
+import os
 
 @testable import NyxDomain
 
@@ -69,6 +71,34 @@ struct SendInviteMessageUseCaseTests {
       keys: Self.keys)
 
     #expect(try result.get() == "sent")
+  }
+
+  private final class WaitingChats: NewContactRings {
+    private let recorded = OSAllocatedUnfairLock(initialState: [String]())
+
+    var dids: [String] { recorded.withLock { $0 } }
+
+    func contactActive(conversationId: String) async {}
+    func contactWaiting(ownDid: String) async { recorded.withLock { $0.append(ownDid) } }
+  }
+
+  @Test(
+    "a chat whose invite left, or may have, is told as waiting",
+    arguments: [(0, true), (1, true), (2, false)])
+  func tellsAWaitingChat(outcome: Int, told: Bool) async throws {
+    let answers: [Result<String, any Error>] = [
+      .success("sent"), .failure(SendUnconfirmedError(reason: "timed out")),
+      .failure(TestFailure("socket closed")),
+    ]
+    givenSent(answers[outcome])
+    let chats = WaitingChats()
+
+    _ = try await SendInviteMessageUseCase(
+      inviteRepository: inviteRepository, newContactRings: chats)(
+        myDid: Self.myDid, contactDid: Self.contactDid, nonce: Self.nonce, contactName: "Sara",
+        keys: Self.keys)
+
+    #expect(chats.dids == (told ? [Self.myDid] : []))
   }
 
   @Test("should fail without sending when the name is blank or too long")

@@ -50,8 +50,14 @@ extension MessageRepositoryImpl {
     for conversationId in conversationIds { await recorder.conversationChanged(conversationId) }
   }
 
-  func recordRead(_ conversationId: String) async {
+  /// Whether this linked device still waits for the history of its main device: the unread counts
+  /// it got with the chats count messages it does not hold until then.
+  public func setHistoryOwed(_ owed: @escaping @Sendable () async throws -> Bool) {
+    historyOwed.withLock { $0 = owed }
+  }
+
+  func recordRead(_ conversationId: String, wireIds: [String]) async {
     await syncRecorder.withLock { $0 }?.read(
-      conversationId: conversationId, until: clock.currentTimeMillis)
+      conversationId: conversationId, until: clock.currentTimeMillis, wireIds: wireIds)
   }
 }

@@ -176,6 +176,67 @@ struct ProcessInviteAcceptUseCaseTests {
     #expect(rings.conversations == [Self.conversationId])
   }
 
+  @Test(
+    "should announce the chat once its contact is stored, after a failure to store it too",
+    arguments: [false, true])
+  func announcesBehindTheContact(failing: Bool) async throws {
+    givenPendingConversationBecomesActive()
+    let stored = OSAllocatedUnfairLock(initialState: false)
+    contactRepository.stub { stubs in
+      stubs.upsertDirectContact = { _, _, _ in
+        stored.withLock { $0 = true }
+        if failing { throw TestFailure("disk") }
+      }
+    }
+    rings.whenTold = { stored.withLock { $0 } }
+
+    _ = try? await useCase(inviteAccept())
+
+    #expect(rings.conversations == [Self.conversationId])
+    #expect(rings.sawStored == [true])
+  }
+
+  @Test(
+    "should announce the chat of an accept that is replayed, its row active already",
+    arguments: [false, true])
+  func announcesAReplay(stillListed: Bool) async throws {
+    // The run before ended between the activation and the announcement: the row is found as
+    // pending and refused, or not found as pending at all
+    givenPending(stillListed ? [pendingConversation()] : [], activates: false)
+    var active = pendingConversation()
+    active.status = .active
+    messageRepository.stub { [active] in $0.findConversationByParticipantDid = { _ in active } }
+
+    _ = try await useCase(inviteAccept())
+
+    #expect(rings.conversations == [Self.conversationId])
+  }
+
+  @Test(
+    "should set the default timer behind the announcement, and ahead of a merge",
+    arguments: [(false, 1), (true, 0)])
+  func timerBehindTheChat(mayMerge: Bool, toldBefore: Int) async throws {
+    givenPendingConversationBecomesActive()
+    let told = OSAllocatedUnfairLock(initialState: [Int]())
+    outbox.stub { [rings] stubs in
+      stubs.setChatTimer = { _, _ in
+        told.withLock { $0.append(rings.conversations.count) }
+        return .changed
+      }
+    }
+    let timer = ApplyDefaultChatTimerUseCase(
+      store: NewChatTimerStore(preferences: Preferences("86400")),
+      setChatTimer: SetChatTimerUseCase(
+        repository: outbox, flush: FlushControlOutboxUseCase(repository: outbox)))
+    let useCase = ProcessInviteAcceptUseCase(
+      messageRepository: messageRepository, contactRepository: contactRepository,
+      contactVerification: verification, defaultTimer: timer, newContactRings: rings)
+
+    _ = try await useCase(inviteAccept(known: mayMerge ? Self.known : nil))
+
+    #expect(told.withLock { $0 } == [toldBefore])
+  }
+
   // MARK: - Contacts
 
   @Test("should store the peer as a contact when the conversation becomes active")
@@ -614,9 +675,21 @@ struct ProcessInviteAcceptUseCaseTests {
 private final class RecordingNewContactRings: NewContactRings {
   private let recorded = OSAllocatedUnfairLock(initialState: [String]())
 
+  private let observer = OSAllocatedUnfairLock<(@Sendable () -> Bool)?>(initialState: nil)
+  private let seen = OSAllocatedUnfairLock(initialState: [Bool]())
+
   var conversations: [String] { recorded.withLock { $0 } }
+
+  /// What `whenTold` answered each time a chat was announced.
+  var sawStored: [Bool] { seen.withLock { $0 } }
+
+  var whenTold: (@Sendable () -> Bool)? {
+    get { observer.withLock { $0 } }
+    set { observer.withLock { $0 = newValue } }
+  }
 
   func contactActive(conversationId: String) async {
     recorded.withLock { $0.append(conversationId) }
+    if let answer = whenTold?() { seen.withLock { $0.append(answer) } }
   }
 }

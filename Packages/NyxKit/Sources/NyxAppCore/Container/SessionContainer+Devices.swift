@@ -98,7 +98,10 @@ extension SessionContainer {
   }
 
   var snapshotSender: SnapshotSender {
-    single { SnapshotSender(archive: app.backupArchiveImpl, outbox: syncOutbox) }
+    single {
+      SnapshotSender(
+        archive: app.backupArchiveImpl, contacts: app.backupArchiveImpl, outbox: syncOutbox)
+    }
   }
 
   var linkDeviceUseCase: LinkDeviceUseCase {
@@ -226,7 +229,8 @@ extension SessionContainer {
             flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
-        sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
+        sendInvite: SendInviteMessageUseCase(
+          inviteRepository: inviteRepository, newContactRings: newContactHooks))
     }
   }
 
@@ -253,7 +257,8 @@ extension SessionContainer {
             flush: flushControlOutboxUseCase, setups: chatSetups)
           _ = try? await delete(id)
         },
-        sendInvite: SendInviteMessageUseCase(inviteRepository: inviteRepository))
+        sendInvite: SendInviteMessageUseCase(
+          inviteRepository: inviteRepository, newContactRings: newContactHooks))
     }
   }
 
@@ -366,7 +371,7 @@ extension SessionContainer {
     single {
       ContactSync(
         store: deviceStore, directory: deviceDirectory, source: app.backupArchiveImpl,
-        outbox: syncOutbox)
+        roots: ownRoots, outbox: syncOutbox)
     }
   }
 

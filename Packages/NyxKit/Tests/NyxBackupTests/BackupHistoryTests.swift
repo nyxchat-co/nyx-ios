@@ -89,7 +89,7 @@ final class BackupHistoryTests {
         "unread_count": 0, "is_pinned": false, "timestamp": 1, "type": "GROUP", "status": "ACTIVE",
       ])
 
-    let filed = try await linked.importer().fileContacts([direct, group])
+    let filed = try await linked.importer().fileContacts([direct, group], fromMain: true)
 
     #expect(filed == ["c-direct"])
     // Only the filed chat is marked as made after the link
@@ -157,7 +157,7 @@ final class BackupHistoryTests {
     try await invite("d", group: "g2", status: "PENDING")
     let item = try membership("did:me-1", joinedAt: 100)
 
-    #expect(try await linked.importer().fileContacts([item]) == ["g1"])
+    #expect(try await linked.importer().fileContacts([item], fromMain: true) == ["g1"])
     #expect(try await statuses() == ["ACCEPTED", "ACCEPTED", "REJECTED", "PENDING"])
 
     // We left the group: an item of that membership answers no invite back into it
@@ -165,37 +165,60 @@ final class BackupHistoryTests {
       try session.execute("UPDATE group_members SET left_at = 200 WHERE is_self = 1")
       try session.execute("UPDATE incoming_group_invites SET status = 'PENDING' WHERE id = 'a'")
     }
-    #expect(try await linked.importer().fileContacts([item]).isEmpty)
+    #expect(try await linked.importer().fileContacts([item], fromMain: true).isEmpty)
     #expect(try await statuses().first == "PENDING")
   }
 
   @Test(
-    "a direct chat that waited for its acceptance at the link becomes active, as a new one",
+    "a direct chat that waited for its acceptance becomes active, on the main device's word alone",
     arguments: [
-      ("PENDING", "ACTIVE", true), ("PENDING", "PENDING", false), ("CLOSED", "ACTIVE", false),
+      ("PENDING", "ACTIVE", true, true), ("PENDING", "ACTIVE", false, false),
+      ("PENDING", "PENDING", true, false), ("CLOSED", "ACTIVE", true, false),
     ])
-  func takesAnAcceptance(held: String, carried: String, taken: Bool) async throws {
+  func takesAnAcceptance(held: String, carried: String, fromMain: Bool, taken: Bool) async throws {
     try await Seed.populate(main, whistle: false)
     try await main.backupDatabase.write { session in
       try session.execute(
-        "UPDATE conversations SET status = ? WHERE id = 'c-direct'", [.text(carried)])
+        """
+        UPDATE conversations SET status = ?, display_name = 'Bob', name_rev = 7, has_avatar = 1, \
+        avatar_rev = 9, verified_via = 'QR', verified_at = 5 WHERE id = 'c-direct'
+        """, [.text(carried)])
+      try session.execute("DELETE FROM conversation_avatars WHERE conversation_id = 'c-direct'")
     }
+    try await main.put("conversation_avatars", ["conversation_id": "c-direct", "jpeg": .blob([1])])
     let item = try #require(await main.exporter().contactRow(of: "c-direct"))
     try await linked.put(
       "conversations",
       [
         "id": "c-direct", "display_name": "Held", "participants": "[]", "unread_count": 0,
-        "is_pinned": false, "timestamp": 1, "type": "DIRECT", "status": .text(held),
+        "is_pinned": true, "timestamp": 1, "type": "DIRECT", "status": .text(held),
       ])
 
-    let filed = try await linked.importer().fileContacts([item])
+    let filed = try await linked.importer().fileContacts([item], fromMain: fromMain)
 
     #expect(filed == (taken ? ["c-direct"] : []))
     let chat = try #require(try await linked.dump("conversations").first)
     #expect(chat["status"] == .text(taken ? "ACTIVE" : held))
     #expect((chat["participants"] == "[]") == !taken)
+    #expect(chat["display_name"] == .text(taken ? "Bob" : "Held"))
+    let revs = [chat["name_rev"], chat["has_avatar"], chat["avatar_rev"], chat["verified_at"]]
+    #expect((revs == [.integer(7), .integer(1), .integer(9), .integer(5)]) == taken)
+    #expect(chat["is_pinned"] == .integer(1))
+    #expect(try await linked.count("conversation_avatars") == (taken ? 1 : 0))
     #expect(try await ids(linked, "contacts") == (taken ? ["contact-bob"] : []))
     #expect(try await ids(linked, "sync_revs", "key") == (taken ? ["new-chat:c-direct"] : []))
+  }
+
+  @Test("a chat that still waits is filed and asks for no DID of this device")
+  func filesAWaitingChat() async throws {
+    try await Seed.populate(main, whistle: false)
+    try await main.backupDatabase.write { session in
+      try session.execute("UPDATE conversations SET status = 'PENDING' WHERE id = 'c-direct'")
+    }
+    let item = try #require(await main.exporter().contactRow(of: "c-direct"))
+
+    #expect(try await linked.importer().fileContacts([item], fromMain: true).isEmpty)
+    #expect(try await ids(linked, "conversations") == ["c-direct"])
   }
 
   private func groupNow() async throws -> (status: RowValue?, ourDid: RowValue?) {
@@ -206,7 +229,7 @@ final class BackupHistoryTests {
   @Test("a group left and joined again opens again, and a late item of the first membership not")
   func rejoinsAGroup() async throws {
     let first = try membership("did:me-1", joinedAt: 100)
-    #expect(try await linked.importer().fileContacts([first]) == ["g1"])
+    #expect(try await linked.importer().fileContacts([first], fromMain: true) == ["g1"])
     try await linked.put(
       "messages",
       [
@@ -219,7 +242,7 @@ final class BackupHistoryTests {
       try session.execute("UPDATE conversations SET status = 'CLOSED'")
     }
 
-    #expect(try await linked.importer().fileContacts([first]).isEmpty)
+    #expect(try await linked.importer().fileContacts([first], fromMain: true).isEmpty)
     #expect(try await groupNow().status == "CLOSED")
     #expect(try await linked.count("group_members") == 0)
 
@@ -227,19 +250,20 @@ final class BackupHistoryTests {
       try session.execute("DELETE FROM sync_revs")
     }
     let second = try membership("did:me-2", joinedAt: 200)
-    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+    #expect(try await linked.importer().fileContacts([second], fromMain: true) == ["g1"])
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
     #expect(try await linked.dump("messages").first?["sender_id"] == "did:me-2")
     // The new membership has a new DID of ours to make a mailbox for
     #expect(try await ids(linked, "sync_revs", "key") == ["new-chat:g1"])
 
-    #expect(try await linked.importer().fileContacts([first]).isEmpty)
+    #expect(try await linked.importer().fileContacts([first], fromMain: true).isEmpty)
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
   }
 
   @Test("a chat whose row an Android 1.0.2 phone wrote takes its rejoin, and carries its contact")
   func readsTheShortenedParticipants() async throws {
-    _ = try await linked.importer().fileContacts([try membership("did:me-1", joinedAt: 100)])
+    _ = try await linked.importer().fileContacts(
+      [try membership("did:me-1", joinedAt: 100)], fromMain: true)
     try await linked.backupDatabase.write { session in
       try session.execute(
         """
@@ -248,7 +272,7 @@ final class BackupHistoryTests {
         """)
     }
     let second = try membership("did:me-2", joinedAt: 200)
-    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+    #expect(try await linked.importer().fileContacts([second], fromMain: true) == ["g1"])
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
 
     try await Seed.populate(main, whistle: false)
@@ -269,10 +293,11 @@ final class BackupHistoryTests {
 
   @Test("a new membership that comes ahead of the leave of the old one takes its place")
   func rejoinsAheadOfTheLeave() async throws {
-    _ = try await linked.importer().fileContacts([try membership("did:me-1", joinedAt: 100)])
+    _ = try await linked.importer().fileContacts(
+      [try membership("did:me-1", joinedAt: 100)], fromMain: true)
 
     let second = try membership("did:me-2", joinedAt: 200)
-    #expect(try await linked.importer().fileContacts([second]) == ["g1"])
+    #expect(try await linked.importer().fileContacts([second], fromMain: true) == ["g1"])
 
     #expect(try await groupNow() == ("ACTIVE", "did:me-2"))
     #expect(try await ids(linked, "ended_group_memberships", "our_group_did") == ["did:me-1"])
@@ -493,6 +518,20 @@ final class BackupHistoryTests {
 
     #expect(try await value(linked, "status", of: "r1") == .text("READ"))
     #expect(try await value(linked, "status", of: "r2") == .text("DELIVERED"))
+    let chat = try #require(try await linked.dump("conversations").first)
+    #expect(chat["unread_count"] == .integer(1))
+  }
+
+  @Test("what was read on the main device while the history was on its way lowers the count")
+  func countsWhatIsHeld() async throws {
+    // Three unread when the chat came over, two of them read on the main device since
+    try await bothChat(unread: 3)
+    try await say(main, "r1", wire: "w1", at: 100, status: "READ")
+    try await say(main, "r2", wire: "w2", at: 200, status: "READ")
+    try await say(main, "r3", wire: "w3", at: 300)
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
     let chat = try #require(try await linked.dump("conversations").first)
     #expect(chat["unread_count"] == .integer(1))
   }

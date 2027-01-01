@@ -27,6 +27,7 @@ struct BackupFailureTextTests {
     let keys: [DeviceTransferFailure: L10nKey] = [
       .invalidQr: .transferErrorInvalidQr, .expired: .transferErrorExpired,
       .noNetwork: .transferErrorNoNetwork, .unreachable: .transferErrorUnreachable,
+      .refused: .transferErrorUnreachable,
       .authFailed: .transferErrorAuthFailed, .sasRejected: .transferErrorSasRejected,
       .protocolViolation: .transferErrorProtocol, .peerClosed: .transferErrorPeerClosed,
       .timedOut: .transferErrorTimedOut, .cancelled: .transferErrorCancelled,

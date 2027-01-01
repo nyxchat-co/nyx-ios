@@ -46,6 +46,22 @@ public struct OwnRoots: Sendable {
     return chats
   }
 
+  /// The direct chats that wait for the other person's answer.
+  public func waiting() async throws -> [OwnRootChat] {
+    var chats: [OwnRootChat] = []
+    for record in try await conversations.getConversationsByType(ConversationType.direct.rawValue)
+    where record.status == ConversationStatus.pending.rawValue && !record.isHidden {
+      let participants = ConversationMapper.toDomainModel(record).participants
+      guard let own = participants.first(where: \.isCurrentUser)?.userId,
+        let peer = participants.first(where: { !$0.isCurrentUser })?.userId
+      else { continue }
+      chats.append(
+        OwnRootChat(
+          root: own, conversationId: record.id, peers: [peer], lastActivity: record.timestamp))
+    }
+    return chats
+  }
+
   /// Every ACTIVE direct chat and every group we are in, the most recently active first.
   public func all() async throws -> [OwnRootChat] {
     var chats = try await direct()

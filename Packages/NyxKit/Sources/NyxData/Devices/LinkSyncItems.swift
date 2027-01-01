@@ -69,8 +69,11 @@ public struct LinkSyncItems: Sendable {
       try await tokens.ring(body)
     case .contact:
       // A chat the main device made after linking: filed, and a DID is minted for it
+      // An app of 1.0 can send one ahead of the snapshot, which is filed only where there is no
+      // chat and would then be refused
       if let rows = LinkItems.contact(of: item), let contacts,
-        !(await contacts.file(rows)).isEmpty
+        !(try await join().awaitsSnapshot()),
+        !(await contacts.file(rows, fromMain: device.main)).isEmpty
       {
         await contactsFiled()
       }

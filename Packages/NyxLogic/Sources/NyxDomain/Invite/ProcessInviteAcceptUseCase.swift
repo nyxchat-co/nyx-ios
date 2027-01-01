@@ -180,9 +180,8 @@ public struct ProcessInviteAcceptUseCase: Sendable {
       log.warning("[SENDER] No PENDING conversation matches this INVITE-ACCEPT")
       let active = try await repairContactOfActiveRow(
         from: from, myDid: myDid, senderName: senderName)
-      // A replay of an accept that went active and died before its merge was made
       if let active,
-        let kept = try await mergeIntoKnownChat(active.id, body: body, from: from, nonce: nonce)
+        let kept = try await finishReplay(active.id, body: body, from: from, nonce: nonce)
       {
         return .success(conversationId: kept, senderName: senderName)
       }
@@ -205,7 +204,7 @@ public struct ProcessInviteAcceptUseCase: Sendable {
       let active = try await repairContactOfActiveRow(
         from: from, myDid: myDid, senderName: senderName)
       if let active,
-        let kept = try await mergeIntoKnownChat(active.id, body: body, from: from, nonce: nonce)
+        let kept = try await finishReplay(active.id, body: body, from: from, nonce: nonce)
       {
         return .success(conversationId: kept, senderName: senderName)
       }
@@ -214,20 +213,51 @@ public struct ProcessInviteAcceptUseCase: Sendable {
 
     log.info("[SENDER] Conversation updated to ACTIVE")
 
-    await newContactRings?.contactActive(conversationId: conversation.id)
-    await owePeerProfile?(conversation.id, handshake: true)
-    await defaultTimer?(conversationId: conversation.id)
+    // The timer's line would reach a linked device ahead of the chat, which drops it, so it is set
+    // behind the announcement; before a merge where one may fold this chat away
+    let mayMerge = InviteVerificationBody.parseKnown(.object(body)) != nil
+    if mayMerge { await defaultTimer?(conversationId: conversation.id) }
 
     try await removeSiblingPendingConversations(
       candidates.filter { !$0.id.isSameText(as: conversation.id) },
       activatedConversationId: conversation.id)
 
-    try await storeContact(conversation, from: from, senderName: senderName)
+    var kept = conversation.id
+    do {
+      try await storeContact(conversation, from: from, senderName: senderName)
+      log.info("[SENDER] INVITE-ACCEPT processed")
+      if let merged = try await mergeIntoKnownChat(
+        conversation.id, body: body, from: from, nonce: nonce)
+      {
+        kept = merged
+      }
+    } catch {
+      await announce(kept, applyingTimer: !mayMerge)
+      throw error
+    }
+    await announce(kept, applyingTimer: !mayMerge)
+    return .success(conversationId: kept, senderName: senderName)
+  }
 
-    log.info("[SENDER] INVITE-ACCEPT processed")
+  /// A replay of an accept whose row is active already: the run before may have died ahead of its
+  /// merge or of the announcement. Told twice, a linked device changes nothing.
+  ///
+  /// - Returns: the chat that stays, when the merge was made now.
+  private func finishReplay(
+    _ conversationId: String, body: JSONObject, from: String, nonce: String
+  ) async throws -> String? {
+    let kept = try await mergeIntoKnownChat(conversationId, body: body, from: from, nonce: nonce)
+    await newContactRings?.contactActive(conversationId: kept ?? conversationId)
+    return kept
+  }
 
-    let kept = try await mergeIntoKnownChat(conversation.id, body: body, from: from, nonce: nonce)
-    return .success(conversationId: kept ?? conversation.id, senderName: senderName)
+  /// Behind the contact and the merge, so that the chat goes out with its contact and is not one
+  /// that was folded. Owed after a failure too: the accept that runs again finds the chat active
+  /// and owes nothing.
+  private func announce(_ conversationId: String, applyingTimer: Bool) async {
+    await newContactRings?.contactActive(conversationId: conversationId)
+    if applyingTimer { await defaultTimer?(conversationId: conversationId) }
+    await owePeerProfile?(conversationId, handshake: true)
   }
 
   /// Folds `conversationId` into the chat of this device that the accept's `known` tags name.

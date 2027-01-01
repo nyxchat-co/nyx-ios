@@ -3,7 +3,7 @@ import Testing
 
 @testable import NyxDomain
 
-private final class Preferences: AutoDownloadPreferences, @unchecked Sendable {
+final class Preferences: AutoDownloadPreferences, @unchecked Sendable {
   var value: String?
 
   init(_ value: String? = nil) { self.value = value }

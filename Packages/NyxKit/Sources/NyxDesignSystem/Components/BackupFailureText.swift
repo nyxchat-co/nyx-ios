@@ -23,7 +23,7 @@ public enum BackupFailureText {
     case .invalidQr: .transferErrorInvalidQr
     case .expired: .transferErrorExpired
     case .noNetwork: .transferErrorNoNetwork
-    case .unreachable: .transferErrorUnreachable
+    case .unreachable, .refused: .transferErrorUnreachable
     case .authFailed: .transferErrorAuthFailed
     case .sasRejected: .transferErrorSasRejected
     case .protocolViolation: .transferErrorProtocol

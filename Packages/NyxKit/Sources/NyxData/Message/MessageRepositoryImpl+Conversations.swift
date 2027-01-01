@@ -202,11 +202,18 @@ extension MessageRepositoryImpl {
       }
 
       try await conversationStore.deleteConversationById(conversationId)
+      if KotlinText.equals(entity.type, ConversationType.direct.rawValue),
+        KotlinText.equals(entity.status, ConversationStatus.pending.rawValue)
+      {
+        await syncRecorder.withLock { $0 }?.chatEnded(
+          conversationId: conversationId, moved: false)
+      }
       return DeletedConversation(
         ourDid: ourDid, forgottenPeerDids: forgottenPeerDids, attachmentFiles: attachmentFiles,
         pickedSources: pickedSources, chatDeleteQueued: chatDeleteQueued)
     }
     guard let deleted else { return }
+    await syncRecorder.withLock { $0 }?.sendSoon()
     // The other devices of the account delete the chat too
     if deleted.chatDeleteQueued {
       await syncRecorder.withLock { $0 }?.chatDeleted(conversationId: conversationId)
@@ -277,10 +284,13 @@ extension MessageRepositoryImpl {
       try await conversationStore.takeContactPicture(from: conversationId, conversationId: keptId)
       try await contactStore.deleteContactById(conversationId)
       try await conversationStore.deleteConversationById(conversationId)
+      await syncRecorder.withLock { $0 }?.chatEnded(
+        conversationId: conversationId, moved: moved > 0)
       return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?
         .userId ?? ""
     }
     guard let removedDid else { return false }
+    await syncRecorder.withLock { $0 }?.sendSoon()
     try await endDid(removedDid, peerDids: [])
     return true
   }
@@ -322,10 +332,12 @@ extension MessageRepositoryImpl {
       }
       try await contactStore.deleteContactById(conversationId)
       try await conversationStore.deleteConversationById(conversationId)
+      await syncRecorder.withLock { $0 }?.chatEnded(conversationId: conversationId, moved: false)
       return ConversationMapper.toDomainModel(entity).participants.first(where: \.isCurrentUser)?
         .userId ?? ""
     }
     guard let removedDid else { return false }
+    await syncRecorder.withLock { $0 }?.sendSoon()
     // The removed row counts as deleted: its DID gets the closing advertise
     // (`docs/protocols/push.md`, "Advertise attributes and hints")
     try await endDid(removedDid, peerDids: [])
@@ -340,10 +352,12 @@ extension MessageRepositoryImpl {
         try await messageStore.getLatestMessageForConversation(conversationId) == nil
       else { return nil }
       try await conversationStore.deleteConversationById(conversationId)
+      await syncRecorder.withLock { $0 }?.chatEnded(conversationId: conversationId, moved: false)
       return try await peerDidsListedNowhereElse(
         [Self.peerDidOf(entity)].compactMap(\.self), conversationId)
     }
     guard let forgotten else { return false }
+    await syncRecorder.withLock { $0 }?.sendSoon()
     await payFunding?.forgetMarks(of: forgotten)
     return true
   }

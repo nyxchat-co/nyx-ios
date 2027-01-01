@@ -238,6 +238,7 @@ extension InviteRepositoryImpl {
       try await storeContact(conversationId, request)
       let kept = try await foldParkedMerge(
         nonce: request.inviteId, conversationId: conversationId, mode)
+      await newContactRings?.contactActive(conversationId: kept)
       await payFunding?.keepInviteMark(of: request.receiverDid)
       _ = try await removePendingConnection(request.inviteId, mode)
       return .success(conversationId: kept)
@@ -389,7 +390,6 @@ extension InviteRepositoryImpl {
       return .failed(message: "Could not activate the conversation")
     }
     flowLog.info("CONVERSATION ACTIVE")
-    await newContactRings?.contactActive(conversationId: conversationId)
 
     // STEP 7: Record the person we just paired with, so they appear in Contacts.
     try await storeContact(conversationId, request)
@@ -400,6 +400,7 @@ extension InviteRepositoryImpl {
     // holds it is burned.
     let kept = try await foldParkedMerge(
       nonce: request.inviteId, conversationId: conversationId, mode)
+    await newContactRings?.contactActive(conversationId: kept)
     await payFunding?.keepInviteMark(of: request.receiverDid)
     _ = try await removePendingConnection(request.inviteId, mode)
     if !pending.isCode {

@@ -136,7 +136,9 @@ struct ChatsTabHeaderTests {
 
   @Test(
     "the chats of a linked device wait under a strip until the messages are here",
-    arguments: [HistoryState.trying, .waiting, .receiving])
+    arguments: [
+      HistoryState.trying, .waiting, .needsTap, .asking, .failed, .noSpace, .receiving,
+    ])
   func historyStrip(history: HistoryState) throws {
     let model = LiveChats(chats(30))
     let screen = TabScreenHost(LiveChatsView(model: model), statusBar: true)

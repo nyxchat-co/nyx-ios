@@ -347,7 +347,7 @@ private final class LevelSyncLog: SyncRecording {
   }
 
   func sent(conversationId: String, inner: String) async {}
-  func read(conversationId: String, until: Int64) async {}
+  func read(conversationId: String, until: Int64, wireIds: [String]) async {}
   func conversationChanged(_ conversationId: String) async {}
   func localDelete(conversationId: String, wireIds: [String]) async {}
   func chatDeleting(conversationId: String) async {}

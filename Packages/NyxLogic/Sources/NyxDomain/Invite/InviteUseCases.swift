@@ -83,9 +83,13 @@ public struct SendInviteMessageUseCase: Sendable {
   private static let maxContactNameLength = 50
 
   private let inviteRepository: any InviteRepository
+  private let newContactRings: (any NewContactRings)?
 
-  public init(inviteRepository: any InviteRepository) {
+  public init(
+    inviteRepository: any InviteRepository, newContactRings: (any NewContactRings)? = nil
+  ) {
     self.inviteRepository = inviteRepository
+    self.newContactRings = newContactRings
   }
 
   /// Sends the INVITE message, with the nonce and my name, to a scanned contact.
@@ -127,10 +131,19 @@ public struct SendInviteMessageUseCase: Sendable {
       return .failure(AppError.validationError(message: "Contact name too long"))
     }
 
-    return try rethrowingCancellation(
+    let result = try rethrowingCancellation(
       await inviteRepository.sendInviteMessage(
         myDid: myDid, contactDid: contactDid, nonce: nonce, contactName: contactName,
         keys: keys, kem: kem, note: note))
+    // The chat stands now and waits for the answer; one whose invite did not go is deleted by
+    // the caller
+    switch result {
+    case .success: await newContactRings?.contactWaiting(ownDid: myDid)
+    case .failure(let error) where error is SendUnconfirmedError:
+      await newContactRings?.contactWaiting(ownDid: myDid)
+    case .failure: break
+    }
+    return result
   }
 }
 

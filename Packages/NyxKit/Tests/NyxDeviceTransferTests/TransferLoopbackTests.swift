@@ -295,17 +295,29 @@ struct TransferLoopbackTests {
     server.cancel()
   }
 
-  @Test("should report unreachable when every address is dead")
-  func allDeadAddressesAreUnreachable() async throws {
+  @Test(
+    "refused only when every address refuses, unreachable when one does not answer",
+    arguments: [false, true])
+  func deadAddresses(oneSilent: Bool) async throws {
+    var addrs = [TransferEndpoint(address: loopback, port: try deadPort())]
+    // A private address nothing answers at, dialled first: its deadline is the only one to pass
+    if oneSilent {
+      addrs.insert(TransferEndpoint(address: TransferAddress(10, 255, 255, 1), port: 9), at: 0)
+    }
     let qr = TransferQrPayload(
-      addrs: [TransferEndpoint(address: loopback, port: try deadPort())],
-      pk: [UInt8](repeating: 1, count: 32), sid: [UInt8](repeating: 0, count: 16),
+      addrs: addrs, pk: [UInt8](repeating: 1, count: 32), sid: [UInt8](repeating: 0, count: 16),
       psk: SecretBytes(copying: [UInt8](repeating: 0, count: 16)),
       expMillis: rig.wallClock.currentTimeMillis + 60_000
     ).encode()
     let client = rig.client(connectTimeout: .milliseconds(500))
-    #expect(await failure { try await client.connect(qr: qr) } == .unreachable)
-    #expect(client.state == .failed(.unreachable))
+    let expected: DeviceTransferFailure = oneSilent ? .unreachable : .refused
+    let connecting = Task { await failure { try await client.connect(qr: qr) } }
+    if oneSilent {
+      #expect(await rig.clock.waitForSleepers(1))
+      rig.clock.advance(by: .milliseconds(500))
+    }
+    #expect(await connecting.value == expected)
+    #expect(client.state == .failed(expected))
   }
 
   @Test("should never dial a public address in the code")

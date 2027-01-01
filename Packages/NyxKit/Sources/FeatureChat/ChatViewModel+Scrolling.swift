@@ -190,17 +190,20 @@ extension ChatViewModel {
     // The window holds the newest messages only. Opening the chat marks the whole conversation
     // read, as it did when the chat held all of it, so older unread messages count too: the
     // conversation's count says more is unread than the window shows
-    let wholeConversation =
-      state.hasOlderMessages && (state.conversation?.unreadCount ?? 0) > unreadMessageIds.count
+    let unreadCount = state.conversation?.unreadCount ?? 0
+    let wholeConversation = state.hasOlderMessages && unreadCount > unreadMessageIds.count
     // A chat the user marked unread by hand is read by opening it: marking the conversation read
-    // clears that mark
-    let markedUnread = state.conversation?.markedUnread == true
+    // clears that mark. One that is empty here may hold unread messages on another device, which
+    // nobody has seen
+    let markedUnread = state.conversation?.markedUnread == true && !messages.isEmpty
     let hasUnread = !unreadMessageIds.isEmpty || wholeConversation
-    if !hasLookedForUnread {
+    if !hasLookedForUnread && !messages.isEmpty {
       hasLookedForUnread = true
       if hasUnread { lookUpUnread(ownDid: ownDid) }
     }
-    if !hasUnread && !markedUnread { return }
+    // A count with no unread message behind it is counted again: marking no messages does that,
+    // and tells no other device
+    if !hasUnread && !markedUnread && unreadCount == 0 { return }
 
     launchWithErrorHandling { [self] in
       // What is unread is read before it is marked read

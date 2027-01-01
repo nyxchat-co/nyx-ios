@@ -73,11 +73,12 @@ final class StorageRepositoryImplTests: Sendable {
 
   private func message(
     _ id: String, _ conversationId: String, timestamp: Int64? = nil,
-    status: MessageStatus = .delivered, type: String = "FILE"
+    status: MessageStatus = .delivered, type: String = "FILE", wireId: String? = nil
   ) async throws {
     try await db.messages.insertMessage(
       MessageRecord(
-        id: id, wireId: id, conversationId: conversationId, senderId: "did:peer:2.Ez6LSpeer",
+        id: id, wireId: wireId ?? id, conversationId: conversationId,
+        senderId: "did:peer:2.Ez6LSpeer",
         content: "",
         timestamp: timestamp ?? old, status: status.rawValue, type: type))
   }
@@ -831,7 +832,8 @@ final class StorageRepositoryImplTests: Sendable {
   func autoDeleteClampsUnread() async throws {
     try await conversation("c", "Chat")
     try await message("old-unread", "c")
-    try await message("new-unread", "c", timestamp: recent)
+    // A received message is held under a local id of its own, and that is what tells it apart
+    try await message("new-unread", "c", timestamp: recent, wireId: "wire-new")
 
     _ = try await repository.autoDelete(olderThan: AutoDeletePeriod.days30.cutoff(now: now)!)
 

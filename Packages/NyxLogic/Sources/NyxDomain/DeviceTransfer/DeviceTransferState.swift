@@ -16,6 +16,9 @@ public enum DeviceTransferFailure: Sendable, Equatable, CaseIterable {
   /// None of the addresses in the code accepted a connection.
   case unreachable
 
+  /// Every address in the code refused the connection: nothing listens under the code any more.
+  case refused
+
   /// The other side failed the key proof or the confirmation, so nothing was exchanged.
   case authFailed
 

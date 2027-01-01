@@ -49,7 +49,8 @@ struct LinkWatchdogTests {
     linker = LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
       directory: DeviceDirectory(store: storage.deviceStore),
-      snapshots: SnapshotSender(archive: BigArchive(), outbox: outbox), outbox: outbox,
+      snapshots: SnapshotSender(archive: BigArchive(), contacts: NoContactRows(), outbox: outbox),
+      outbox: outbox,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
       pending: pending, isolated: LinkPairSyncRoutes(), sleeper: clock)
@@ -225,14 +226,15 @@ struct LinkWatchdogTests {
     let use = LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
       directory: DeviceDirectory(store: storage.deviceStore),
-      snapshots: SnapshotSender(archive: BigArchive(), outbox: maximum), outbox: maximum,
+      snapshots: SnapshotSender(archive: BigArchive(), contacts: NoContactRows(), outbox: maximum),
+      outbox: maximum,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       unlink: unlinkUseCase(storage: storage, outbox: maximum, transport: transport),
       pending: MemoryPendingLink(), isolated: LinkPairSyncRoutes(), sleeper: clock)
     _ = await use.link(code)
     await use.accepted(
       peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Desk", platform: "ios"))
-    await maximum.read(conversationId: "c1", until: 5)
+    await maximum.read(conversationId: "c1", until: 5, wireIds: [])
     let sync = SyncStore(database: storage.database)
     let snapshot = try await sync.pending(deviceId: Self.nonce).filter { $0.conversationId == nil }
     try await sync.remove(ids: snapshot.compactMap(\.id))
@@ -283,7 +285,8 @@ struct LinkWatchdogTests {
     LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: true), transport: transport, store: storage.deviceStore,
       directory: DeviceDirectory(store: storage.deviceStore),
-      snapshots: SnapshotSender(archive: BigArchive(), outbox: outbox), outbox: outbox,
+      snapshots: SnapshotSender(archive: BigArchive(), contacts: NoContactRows(), outbox: outbox),
+      outbox: outbox,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
       pending: pending, isolated: LinkPairSyncRoutes(), sleeper: TestClock())

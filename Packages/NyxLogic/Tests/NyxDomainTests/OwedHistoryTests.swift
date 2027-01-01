@@ -151,29 +151,152 @@ struct OwedHistoryTests {
 
     owed.tryNow()
     #expect(await reaches(1))
-    #expect(owed.historyState == .trying)
+    #expect(owed.historyState == .asking)
     fetcher.finish(.failed)
 
     #expect(await waitUntil { owed.historyState == .needsTap })
     #expect(fetcher.calls.map(\.byPerson) == [true])
-    #expect(fetcher.calls.map(\.answerWithin) == [.seconds(600)])
+    #expect(fetcher.calls.map(\.answerWithin) == [.seconds(20)])
     #expect(clock.sleeperCount == 0)
   }
 
-  @Test("above Standard a screen that waits is the person's try, until it stops waiting")
-  func aScreenThatWaitsIsThePerson() async {
+  @Test("above Standard a screen that begins to wait is one try, and one left open is no other")
+  func aScreenThatWaitsIsOneTry() async {
     route.move(to: .maximum)
     owed.setAwaited(true)
     #expect(await reaches(1))
-    fetcher.finish(.failed)
-    await pass(.seconds(10))
-    #expect(await reaches(2))
+    #expect(owed.historyState == .asking)
 
-    owed.setAwaited(false)
     fetcher.finish(.failed)
 
     #expect(await waitUntil { owed.historyState == .needsTap })
-    #expect(fetcher.calls.map(\.byPerson) == [true, true])
+    #expect(fetcher.calls.map(\.byPerson) == [true])
+    #expect(fetcher.calls.map(\.answerWithin) == [.seconds(20)])
+    #expect(clock.sleeperCount == 0)
+
+    // Coming to the front again is an act
+    owed.setAwaited(false)
+    owed.setAwaited(true)
+    #expect(await reaches(2))
+  }
+
+  @Test("above Standard nothing is dialled once the act is older than a code")
+  func anOldActDialsNothing() async {
+    route.move(to: .tor)
+    owed.tryNow()
+    owed.start()
+    #expect(await reaches(1))
+    #expect(fetcher.mayDial == true)
+
+    clock.advance(by: .seconds(TransferTiming.qrTtlSeconds))
+
+    #expect(fetcher.mayDial == false)
+  }
+
+  @Test(
+    "above Standard a screen that waits before the session opens is asked for, if it still waits",
+    arguments: [true, false])
+  func aScreenAheadOfTheSession(stays: Bool) async {
+    route.move(to: .maximum)
+    owed.start()
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    // The join that is about to end: no session to speak of yet
+    open.value = false
+    #expect(await waitUntil { owed.historyState == nil })
+
+    owed.setAwaited(true)
+    if !stays { owed.setAwaited(false) }
+    open.value = true
+
+    if stays {
+      #expect(await reaches(1))
+      #expect(fetcher.calls.map(\.byPerson) == [true])
+    } else {
+      #expect(await waitUntil { owed.historyState == .needsTap })
+      #expect(fetcher.calls.isEmpty)
+    }
+  }
+
+  @Test("a tap older than a code when the session opens starts nothing")
+  func aStaleTapIsNone() async {
+    route.move(to: .maximum)
+    owed.tryNow()
+    clock.advance(by: .seconds(TransferTiming.qrTtlSeconds))
+
+    owed.start()
+
+    #expect(await waitUntil { owed.historyState == .needsTap })
+    #expect(fetcher.calls.isEmpty)
+  }
+
+  @Test(
+    "a try of the person ends on another network, and with the screen that waited for it",
+    arguments: [true, false])
+  func whatTheTryWasForEnds(byNetwork: Bool) async {
+    route.move(to: .maximum)
+    owed.setAwaited(true)
+    #expect(await reaches(1))
+
+    if byNetwork {
+      #expect(await waitUntil { network.subscriberCount == 1 })
+      network.send(())
+    } else {
+      owed.setAwaited(false)
+    }
+
+    #expect(await waitUntil { fetcher.cancelled == 1 && owed.historyState == .needsTap })
+  }
+
+  @Test("a history that is coming in is not ended by another network")
+  func receivingGoesOn() async {
+    route.move(to: .maximum)
+    owed.tryNow()
+    owed.start()
+    #expect(await reaches(1))
+    #expect(await waitUntil { network.subscriberCount == 1 })
+    fetcher.receive()
+
+    network.send(())
+    owed.tryNow()
+
+    #expect(await waitUntil { fetcher.hurried == 1 })
+    #expect(fetcher.cancelled == 0)
+    #expect(owed.historyState == .receiving)
+  }
+
+  @Test("a full disk waits for the person")
+  func aFullDiskWaits() async {
+    fetcher.script([.noSpace])
+    owed.start()
+
+    #expect(await waitUntil { owed.historyState == .noSpace })
+    #expect(clock.sleeperCount == 0)
+    #expect(fetcher.calls.count == 1)
+
+    owed.tryNow()
+    #expect(await reaches(2))
+  }
+
+  @Test("a failed transfer says so and is tried again")
+  func aFailedTransferSaysSo() async {
+    fetcher.script([.failed])
+    owed.start()
+
+    #expect(await waitUntil { owed.historyState == .failed })
+    await pass(.seconds(60))
+    #expect(await reaches(2))
+  }
+
+  @Test("while somebody waits, the code of a main device out of reach is soon dialled again")
+  func redialsWhileAwaited() async {
+    fetcher.script([.unreachable])
+    owed.setAwaited(true)
+    #expect(await reaches(1))
+    #expect(await clock.waitForSleepers(1))
+
+    clock.advance(by: OwedHistory.redial)
+
+    #expect(await reaches(2))
   }
 
   @Test("a try under way ends when the level is raised", arguments: [false, true])
@@ -252,6 +375,8 @@ private final class ScriptedFetcher: HistoryFetcher {
     var hurried = 0
     var cancelled = 0
     var held: AsyncStream<HistoryFetchOutcome>.Continuation?
+    var mayDial: (@Sendable () -> Bool)?
+    var onReceiving: (@Sendable () -> Void)?
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -259,6 +384,11 @@ private final class ScriptedFetcher: HistoryFetcher {
   var calls: [Call] { state.withLock { $0.calls } }
   var hurried: Int { state.withLock { $0.hurried } }
   var cancelled: Int { state.withLock { $0.cancelled } }
+  /// Whether the last try may still dial.
+  var mayDial: Bool? { state.withLock { $0.mayDial }?() }
+
+  /// The history of the last try is on its way.
+  func receive() { state.withLock { $0.onReceiving }?() }
 
   func script(_ outcomes: [HistoryFetchOutcome]) { state.withLock { $0.script = outcomes } }
 
@@ -267,11 +397,14 @@ private final class ScriptedFetcher: HistoryFetcher {
   }
 
   func fetch(
-    answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
+    answerWithin: Duration, byPerson: Bool, mayDial: @escaping @Sendable () -> Bool,
+    onReceiving: @escaping @Sendable () -> Void
   ) async -> HistoryFetchOutcome {
     let (stream, held) = AsyncStream.makeStream(of: HistoryFetchOutcome.self)
     let scripted: HistoryFetchOutcome? = state.withLock { state in
       state.calls.append(Call(answerWithin: answerWithin, byPerson: byPerson))
+      state.mayDial = mayDial
+      state.onReceiving = onReceiving
       if !state.script.isEmpty { return state.script.removeFirst() }
       state.held = held
       return nil

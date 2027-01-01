@@ -68,6 +68,21 @@ extension ChatViewModelTests {
     #expect(fixture.markMessagesAsRead.calls.map(\.messageIds) == [["new"]])
   }
 
+  @Test("a count with no unread message behind it is counted again, naming none")
+  func countsAStuckChatAgain() async {
+    var conversation = ChatFixture.didConversation()
+    conversation.unreadCount = 3
+    fixture.stubConversation(conversation)
+    fixture.stubMessages([
+      ChatFixture.didMessage(id: "old", senderId: ChatFixture.otherDid, status: .read)
+    ])
+
+    _ = await fixture.loadedViewModel()
+
+    #expect(fixture.markMessagesAsRead.calls.map(\.messageIds) == [[]])
+    #expect(fixture.markMessagesAsRead.calls.map(\.wholeConversation) == [false])
+  }
+
   @Test("marks nothing while our own DID is still unknown")
   func marksNothingWithoutOwnDid() async {
     // Given a group whose participant list has not named us yet

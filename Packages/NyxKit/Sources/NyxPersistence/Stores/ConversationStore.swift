@@ -135,18 +135,31 @@ public struct ConversationStore: Sendable {
   /// Sets the unread count of `conversationId` to what its messages say, in one statement, so an
   /// incoming message counted meanwhile is not overwritten: the messages from anyone but
   /// `currentUserId` that are not read and not deleted. The mention mark stays only while such a
-  /// message is left.
+  /// message is left. A count that is right is not written, so an open chat that counts again does
+  /// not answer its own write.
   public func recountUnread(conversationId: String, currentUserId: String) async throws {
+    let unread = """
+      (SELECT COUNT(*) FROM messages WHERE conversation_id = :conversationId \
+      AND status <> 'READ' AND sender_id <> :currentUserId AND deleted_at IS NULL)
+      """
     try await execute(
       """
-      UPDATE conversations SET unread_count = (SELECT COUNT(*) FROM messages \
-      WHERE conversation_id = :conversationId AND status <> 'READ' \
-      AND sender_id <> :currentUserId AND deleted_at IS NULL), \
-      unread_mention = unread_mention AND EXISTS(SELECT 1 FROM messages \
-      WHERE conversation_id = :conversationId AND status <> 'READ' \
-      AND sender_id <> :currentUserId AND deleted_at IS NULL) WHERE id = :conversationId
+      UPDATE conversations SET unread_count = \(unread), \
+      unread_mention = unread_mention AND \(unread) > 0 WHERE id = :conversationId \
+      AND (unread_count <> \(unread) OR unread_mention > (\(unread) > 0))
       """,
       ["conversationId": conversationId, "currentUserId": currentUserId])
+  }
+
+  /// Takes `read` messages off the unread count of `conversationId`, and the mention mark with the
+  /// last one.
+  public func lowerUnread(conversationId: String, by read: Int) async throws {
+    try await execute(
+      """
+      UPDATE conversations SET unread_count = MAX(unread_count - :read, 0), \
+      unread_mention = unread_mention AND unread_count > :read WHERE id = :conversationId
+      """,
+      ["conversationId": conversationId, "read": read])
   }
 
   /// Moves the last activity of `conversationId` forward to `timestamp`, never back. A message

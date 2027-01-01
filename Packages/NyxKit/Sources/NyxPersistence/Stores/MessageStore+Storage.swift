@@ -124,9 +124,16 @@ extension MessageStore {
     }
   }
 
+  /// A message from someone else that is not read. Ours travel under their local id, and one that
+  /// another device of ours sent is marked `from_sync`.
+  private static let unreadReceived = """
+    messages.status NOT IN ('READ', 'SENT') AND messages.wire_id <> messages.id \
+    AND messages.from_sync = 0
+    """
+
   /// Tells the conversation row that one of its messages was erased: takes one off the unread
-  /// count when the message was an unread received one, never leaves it above the unread messages
-  /// the conversation still holds, and writes the row either way, so the
+  /// count when the message was an unread received one, never leaves it above the unread received
+  /// messages the conversation still holds, and writes the row either way, so the
   /// observers of the chat list read the preview and the count again.
   public func noteErased(conversationId: String, wasUnread: Bool) async throws {
     try await database.write { db in
@@ -134,37 +141,37 @@ extension MessageStore {
         sql: """
           UPDATE conversations SET unread_count = MIN(MAX(unread_count - :released, 0), \
           (SELECT COUNT(*) FROM messages WHERE messages.conversation_id = conversations.id \
-          AND messages.status <> 'READ' AND messages.deleted_at IS NULL)) \
+          AND \(Self.unreadReceived) AND messages.deleted_at IS NULL)) \
           WHERE id = :conversationId
           """,
         arguments: ["conversationId": conversationId, "released": wasUnread ? 1 : 0])
     }
   }
 
-  /// Lowers `conversationId`'s unread count to the messages it still holds that are not read;
-  /// never raises it.
+  /// Lowers `conversationId`'s unread count to the received messages it still holds that are not
+  /// read; never raises it.
   public func clampUnreadCount(_ conversationId: String) async throws -> Int {
     try await database.write { db in
       try db.execute(
         sql: """
           UPDATE conversations SET unread_count = MIN(unread_count, \
           (SELECT COUNT(*) FROM messages WHERE messages.conversation_id = conversations.id \
-          AND messages.status <> 'READ' AND messages.deleted_at IS NULL)) WHERE id = :conversationId
+          AND \(Self.unreadReceived) AND messages.deleted_at IS NULL)) WHERE id = :conversationId
           """,
         arguments: ["conversationId": conversationId])
       return db.changesCount
     }
   }
 
-  /// Lowers each conversation's unread count to the messages it still holds that are not read;
-  /// never raises it.
+  /// Lowers each conversation's unread count to the received messages it still holds that are not
+  /// read; never raises it.
   public func clampUnreadCounts() async throws -> Int {
     try await database.write { db in
       try db.execute(
         sql: """
           UPDATE conversations SET unread_count = MIN(unread_count, \
           (SELECT COUNT(*) FROM messages WHERE messages.conversation_id = conversations.id \
-          AND messages.status <> 'READ' AND messages.deleted_at IS NULL))
+          AND \(Self.unreadReceived) AND messages.deleted_at IS NULL))
           """)
       return db.changesCount
     }

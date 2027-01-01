@@ -29,6 +29,7 @@ final class TransferConnection: @unchecked Sendable {
   private let clock: any Clock<Duration>
   private let ready = AsyncOneShot<Bool>()
   private let policyRefusal = OSAllocatedUnfairLock(initialState: false)
+  private let peerRefusal = OSAllocatedUnfairLock(initialState: false)
   private let queue = DispatchQueue(label: "com.nyx.transfer.connection")
 
   /// Wraps `connection`, taken from a listener or dialled by `dial`.
@@ -90,6 +91,7 @@ final class TransferConnection: @unchecked Sendable {
           ready.complete(false)
           reader.fail(.peerClosed)
         case .refused:
+          peerRefusal.withLock { $0 = true }
           ready.complete(false)
           reader.fail(.peerClosed)
         case .retrying:
@@ -97,6 +99,7 @@ final class TransferConnection: @unchecked Sendable {
         }
       case .failed(let error):
         if error.isLocalNetworkRefusal { policyRefusal.withLock { $0 = true } }
+        if Self.answer(toWaiting: error) == .refused { peerRefusal.withLock { $0 = true } }
         ready.complete(false)
         reader.fail(Self.failure(of: error))
       case .cancelled:
@@ -118,6 +121,9 @@ final class TransferConnection: @unchecked Sendable {
 
   /// True when the connection ended because the system's local network policy refused it.
   var isPolicyDenied: Bool { policyRefusal.withLock { $0 } }
+
+  /// True when the peer refused the connection: nothing listens at the address.
+  var isRefused: Bool { peerRefusal.withLock { $0 } }
 
   /// Ends the connection and every read and write on it.
   func cancel() {

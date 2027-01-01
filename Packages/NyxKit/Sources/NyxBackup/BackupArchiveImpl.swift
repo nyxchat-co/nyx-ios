@@ -278,9 +278,9 @@ extension BackupArchiveImpl: ContactRowSource {
     }
   }
 
-  public func file(_ rows: [ContactRow]) async -> [String] {
+  public func file(_ rows: [ContactRow], fromMain: Bool) async -> [String] {
     do {
-      return try await importer.fileContacts(rows)
+      return try await importer.fileContacts(rows, fromMain: fromMain)
     } catch {
       log.warning("A contact item could not be filed: \(errorTypeName(error))")
       return []

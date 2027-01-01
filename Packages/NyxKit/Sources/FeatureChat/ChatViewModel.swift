@@ -608,7 +608,7 @@ public final class ChatViewModel: BaseViewModel {
     followWhistleLink()
 
     // Mark messages as read when entering chat
-    if conversation != nil && !messages.isEmpty {
+    if conversation != nil {
       markUnreadMessagesAsRead(messages)
     }
   }

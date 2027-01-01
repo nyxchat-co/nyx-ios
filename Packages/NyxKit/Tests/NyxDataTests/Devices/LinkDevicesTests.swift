@@ -44,7 +44,9 @@ struct LinkDevicesTests {
   private func linker(subscribed: Bool = true) -> LinkDeviceUseCase {
     LinkDeviceUseCase(
       env: FakeLinkEnvironment(subscribed: subscribed), transport: transport, store: store,
-      directory: directory, snapshots: SnapshotSender(archive: EmptyLinkArchive(), outbox: outbox),
+      directory: directory,
+      snapshots: SnapshotSender(
+        archive: EmptyLinkArchive(), contacts: NoContactRows(), outbox: outbox),
       outbox: outbox,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
       unlink: unlinkUseCase(storage: storage, outbox: outbox, transport: transport),
@@ -125,6 +127,28 @@ struct LinkDevicesTests {
     #expect(queued.map(\.kind) == ["settings", "snapshot"])
     let told = try JSONObject(parsing: try #require(queued.first?.body))
     #expect(told.optString("level") == "standard" && told.optLong("rev") == 501)
+  }
+
+  @Test("a waiting chat the snapshot carried is taken off the computer when it ends")
+  func endOfACarriedChat() async throws {
+    wire.answer(.noSession)
+    try await storage.insert(
+      conversationRecord(
+        id: "c1", status: .pending,
+        participants: [
+          participant("did:me", "Me", isCurrentUser: true),
+          participant("did:ana", "Ana", isCurrentUser: false),
+        ]))
+    let use = linker()
+    _ = await use.link(code())
+    await use.accepted(
+      peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Mac", platform: "desktop"))
+
+    try await storage.conversations.deleteConversationById("c1")
+    await outbox.chatEnded(conversationId: "c1", moved: false)
+
+    let queued = try await SyncStore(database: storage.database).pending(deviceId: Self.nonce)
+    #expect(queued.contains { $0.body.contains("chat-delete") })
   }
 
   @Test("a link-accept for a pair that no running link owns names nothing")
@@ -403,6 +427,45 @@ struct LinkDevicesTests {
     // Before the row is retired, for a run that stops in between, and after it, for a frame of the
     // device taken meanwhile, which would have pinned it anew
     #expect(forgot.withLock { $0 } == [false, true])
+  }
+
+  private final class FiledContacts: ContactRowSource {
+    private let words = OSAllocatedUnfairLock(initialState: [Bool]())
+
+    /// Whether each item filed came from the main device.
+    var fromMain: [Bool] { words.withLock { $0 } }
+
+    func contactRow(of conversationId: String) async -> ContactRow? { nil }
+    func file(_ rows: [ContactRow], fromMain: Bool) async -> [String] {
+      words.withLock { $0.append(fromMain) }
+      return []
+    }
+  }
+
+  @Test(
+    "a contact ahead of the snapshot is left out, and one behind it is filed on its sender's word",
+    arguments: [
+      (JoinStage.paired, false, [Bool]()), (JoinStage.filed, false, [false]),
+      (JoinStage.filed, true, [true]),
+    ])
+  func contactAndSnapshot(stage: JoinStage, main: Bool, filed: [Bool]) async throws {
+    let rig = JoinRig(
+      db: storage, outbox: outbox, transport: transport,
+      env: LevelEnvironment(chosen: .standard), archive: EmptyLinkArchive(),
+      marker: MemoryJoinMarker(stage))
+    let contacts = FiledContacts()
+    let items = LinkSyncItems(
+      join: { rig.join }, lists: { preconditionFailure("a contact asks for no list") },
+      requests: requests(), leaver: rig.leaver,
+      contacts: contacts)
+    let device = OwnDeviceRecord(
+      id: "d1", name: "Other", platform: "ios", main: main, linkOurDid: "o", linkPeerDid: "p")
+
+    try await items.take(
+      LinkItems.contact([ContactRow(conv: "c1", kind: ContactRow.direct, name: "Ana", data: [])]),
+      from: device)
+
+    #expect(contacts.fromMain == filed)
   }
 
   @Test("an ask with no main device to ask is answered at once")
@@ -882,6 +945,11 @@ struct FakeLinkEnvironment: LinkEnvironment {
   func subscribed() async -> Bool { subscribed }
   func deviceName() -> String { "Main" }
   func platform() -> String { "ios" }
+}
+
+struct NoContactRows: ContactRowSource {
+  func contactRow(of conversationId: String) async -> ContactRow? { nil }
+  func file(_ rows: [ContactRow], fromMain: Bool) async -> [String] { [] }
 }
 
 struct EmptyLinkArchive: LinkArchive {
