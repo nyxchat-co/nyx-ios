@@ -34,27 +34,53 @@ struct TableSpec: Sendable, Equatable {
   /// Columns that leave as null.
   let blanked: Set<String>
 
+  /// Messages and what goes with them: a backup file may leave a damaged row of such a table out.
+  /// In any other table damage fails the export.
+  let mayBeLost: Bool
+
+  /// For a row that belongs to another table's row: what `condition` says with a subquery, for an
+  /// export that cannot run it.
+  let parent: ParentRow?
+
   init(
     _ name: String, _ condition: String?, didColumn: String? = nil, columns: [String] = [],
-    blanked: Set<String> = []
+    blanked: Set<String> = [], mayBeLost: Bool = false, parent: ParentRow? = nil
   ) {
     self.name = name
     self.condition = condition
     self.didColumn = didColumn
     self.columns = columns
     self.blanked = blanked
+    self.mayBeLost = mayBeLost
+    self.parent = parent
   }
 
   /// The query for the rows of the table that may leave, in the order they were inserted.
   var selectSQL: String {
-    "SELECT t.*" + columns.map { ", \($0)" }.joined() + " FROM \(name) AS t"
-      + (condition.map { " WHERE \($0)" } ?? "") + " ORDER BY t.rowid"
+    selectList + " FROM \(name) AS t" + (condition.map { " WHERE \($0)" } ?? "")
+      + " ORDER BY t.rowid"
   }
+
+  /// `selectSQL` for the rows `rowids` alone, each looked up by its rowid: a scan would step onto
+  /// the damaged pages between them. Without `conditional`, for a row its `parent` decides on.
+  func selectSQL(rowids: some Sequence<Int64>, conditional: Bool) -> String {
+    selectList + " FROM \(name) AS t NOT INDEXED WHERE t.rowid IN ("
+      + rowids.map(String.init).joined(separator: ",") + ")"
+      + (conditional ? condition.map { " AND (\($0))" } ?? "" : "") + " ORDER BY t.rowid"
+  }
+
+  private var selectList: String { "SELECT t.*" + columns.map { ", \($0)" }.joined() }
 
   /// The query for how many rows the condition takes, before the DID column's filter.
   var countSQL: String {
     "SELECT COUNT(*) FROM \(name)" + (condition.map { " WHERE \($0)" } ?? "")
   }
+}
+
+/// The row of `table` that the `column` of a child row names.
+struct ParentRow: Sendable, Equatable {
+  let column: String
+  let table: String
 }
 
 /// The navia store categories the archive carries, and the two it only reads: the port of
@@ -196,6 +222,8 @@ struct ExportScope: Sendable {
   private static let plainMessages = "SELECT id FROM messages WHERE \(carriedMessage)"
   private static let notWhistleGroup = "group_id NOT IN (\(otherConversations))"
 
+  private static let ofMessage = ParentRow(column: "message_id", table: "messages")
+
   static let tables: [TableSpec] = [
     TableSpec("contacts", nil, didColumn: "did"),
     TableSpec("conversations", "type IN (\(plainTypes))"),
@@ -203,21 +231,28 @@ struct ExportScope: Sendable {
     TableSpec(
       "mailboxes", "conversation IS NULL OR conversation IN (\(plainConversations))",
       didColumn: "did"),
-    TableSpec("conversation_avatars", "conversation_id IN (\(plainConversations))"),
-    TableSpec("contact_pictures", "conversation_id IN (\(plainConversations))"),
+    TableSpec(
+      "conversation_avatars", "conversation_id IN (\(plainConversations))", mayBeLost: true),
+    TableSpec("contact_pictures", "conversation_id IN (\(plainConversations))", mayBeLost: true),
     TableSpec("account_avatar", nil),
-    TableSpec("messages", carriedMessage),
-    TableSpec("message_reactions", "message_id IN (\(plainMessages))"),
+    TableSpec("messages", carriedMessage, mayBeLost: true),
+    TableSpec(
+      "message_reactions", "message_id IN (\(plainMessages))", mayBeLost: true, parent: ofMessage),
     TableSpec(
       "message_control_outbox",
       "kind NOT IN ('GCALL_START', 'GCALL_END') AND conversation_id IN (\(plainConversations))"),
     TableSpec("message_tombstones", "conversation_id IN (\(plainConversations))"),
-    TableSpec("link_preview_thumbs", "message_id IN (\(plainMessages))"),
-    TableSpec("message_recipients", "message_id IN (\(plainMessages))"),
-    TableSpec("attachments", "message_id IN (\(plainMessages))"),
+    TableSpec(
+      "link_preview_thumbs", "message_id IN (\(plainMessages))", mayBeLost: true,
+      parent: ofMessage),
+    TableSpec(
+      "message_recipients", "message_id IN (\(plainMessages))", mayBeLost: true, parent: ofMessage),
+    TableSpec(
+      "attachments", "message_id IN (\(plainMessages))", mayBeLost: true, parent: ofMessage),
     TableSpec(
       "attachment_previews",
-      "attachment_id IN (SELECT id FROM attachments WHERE message_id IN (\(plainMessages)))"),
+      "attachment_id IN (SELECT id FROM attachments WHERE message_id IN (\(plainMessages)))",
+      mayBeLost: true, parent: ParentRow(column: "attachment_id", table: "attachments")),
     // The activation codes the person redeemed; the wallet's tokens are `pay_tokens`, not carried
     TableSpec("pay_codes", nil),
     // The signed device lists and the devices they name, and the other devices of the account

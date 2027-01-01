@@ -13115,6 +13115,89 @@
         }
       }
     },
+    "backup_create_done_incomplete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة جزء من بياناتك، وهو غير موجود في هذه النسخة الاحتياطية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Teil deiner Daten konnte nicht gelesen werden und fehlt in dieser Sicherung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Part of your data could not be read and is not in this backup."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer parte de tus datos y no está en esta copia de seguridad."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بخشی از داده‌های شما خوانده نشد و در این پشتیبان نیست."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une partie de vos données n'a pas pu être lue et ne figure pas dans cette sauvegarde."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere una parte dei dati, che quindi non è in questo backup."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のデータを読み取れなかったため、このバックアップには含まれていません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 데이터를 읽을 수 없어 이 백업에 포함되지 않았습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler parte dos seus dados, e ela não está neste backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Часть данных прочитать не удалось, и в эту резервную копию она не вошла."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deo podataka nije mogao da se pročita i nije u ovoj rezervnoj kopiji."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分数据无法读取，未包含在此备份中。"
+          }
+        }
+      }
+    },
     "backup_create_done_message" : {
       "extractionState" : "manual",
       "localizations" : {
