@@ -136,6 +136,10 @@ final class FakeMediatorAdvertising: MediatorAdvertising {
     laterHook.withLock { $0 }?(did)
   }
 
+  func advertiseLater(inTurn dids: [String]) {
+    state.withLock { $0.later.append(contentsOf: dids) }
+  }
+
   private let laterHook = OSAllocatedUnfairLock<(@Sendable (String) -> Void)?>(initialState: nil)
 
   /// Runs `body` with the DID of each `advertiseLater(_:)` from now on, once it is recorded.

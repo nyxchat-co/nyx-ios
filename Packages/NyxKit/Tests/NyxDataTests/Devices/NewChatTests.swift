@@ -2,6 +2,7 @@ import Foundation
 import NyxDomain
 import NyxFoundation
 import NyxNavia
+import NyxNetwork
 import NyxProtocol
 import NyxTestSupport
 import Testing
@@ -165,13 +166,88 @@ struct NewChatTests {
     try await chat("c1")
     try await chat("c2", at: 1)
     let level = FlippableAnonymity(isOn: false)
-    let transport = MintingTransport { level.isOn = true }
+    let transport = MintingTransport { _ in level.isOn = true }
     let minter = minter(anonymity: level, transport: transport)
 
     try await minter.mintAll()
 
     #expect(transport.conversations == ["c2"])
     #expect(try await minter.pending() == 0)
+  }
+
+  struct Pass: Sendable, CustomTestStringConvertible {
+    var name: String
+    /// The mint, counted from 0, that is cancelled as a lock cancels it, so its DID is not kept.
+    var cancelled: Int?
+    var limit = DeviceMinter.maxPerPass
+    /// The numbers of the DIDs of each hand-over.
+    var handedOver: [[Int]]
+
+    var testDescription: String { name }
+  }
+
+  static let passes: [Pass] = [
+    Pass(name: "a whole pass", handedOver: [[1], [2, 3]]),
+    Pass(name: "a pass cut short", cancelled: 2, handedOver: [[1], [2]]),
+    Pass(name: "a pass that stopped at its limit", limit: 2, handedOver: [[1]]),
+  ]
+
+  @Test(
+    "the first 40 DIDs of a device are handed over as each is kept, the rest after the pass",
+    arguments: passes)
+  func handsOver(pass: Pass) async throws {
+    try await linkTo(main: true)
+    for number in 1..<DeviceMinter.callableAtOnce { try await fileDevice(of: "old\(number)") }
+    for (number, id) in ["c1", "c2", "c3"].enumerated() { try await chat(id, at: Int64(number)) }
+    let transport = MintingTransport { mint in
+      if mint == pass.cancelled { withUnsafeCurrentTask { $0?.cancel() } }
+    }
+    let minter = minter(anonymity: FixedAnonymity(isOn: false), transport: transport)
+
+    _ = await Task { try await minter.mintAll(limit: pass.limit) }.result
+
+    let expected = pass.handedOver.map { $0.map { "did:mb:device-\($0)" } }
+    #expect(transport.handedOver == expected)
+  }
+
+  @Test("a chat's new DID is callable once it is kept, and a mailbox is not advertised")
+  func callableAfterTheMint() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    // The latest chat, so its DID is the first minted
+    try await chat("c2", at: 1)
+    let correlator = ControlCorrelator()
+    let mediator = FakeMediator(correlator: correlator)
+    correlator.onAuthenticated(
+      connectionID: 1,
+      session: MediatorSession(nonce: "nonce", features: Set(MediatorFeature.allCases)))
+    let db = db
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let advertiser = MediatorAuthAdvertiser(
+      controlClient: controlClient(
+        correlator: correlator, mediator: mediator, mediatorDID: "did:peer:2.EzMediator"),
+      ringAuthority: FakeCallRingAuthority(),
+      attributes: {
+        ReceiveDidAttributesReader(
+          conversationStore: db.conversations, groupMemberStore: db.groupMembers,
+          callStore: GRDBCallStore(database: db.database), deviceStore: db.deviceStore)
+      },
+      pushAllowed: { true },
+      isMailbox: { did in
+        asked.withLock { $0 += 1 }
+        return did == "did:mb:device-1"
+      })
+    let transport = MintingTransport(advertiser: advertiser)
+
+    try await minter(anonymity: FixedAnonymity(isOn: false), transport: transport).mintAll()
+    while asked.withLock({ $0 }) < 2 || mediator.plaintexts.isEmpty {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+
+    #expect(mediator.plaintexts.map { $0.optString("from") } == ["did:mb:device-2"])
+    let members = attributes(of: mediator.plaintexts[0], nonce: "nonce")
+    #expect(members["call"] == .bool(true))
+    #expect(members["call_auth"] != nil)
   }
 
   struct Line: Sendable, CustomTestStringConvertible {
@@ -368,17 +444,32 @@ struct NewChatTests {
 
 private final class MintingTransport: DeviceLinkTransport {
   private let made = OSAllocatedUnfairLock(initialState: [String]())
-  private let onMint: @Sendable () -> Void
+  private let kept = OSAllocatedUnfairLock(initialState: [[String]]())
+  /// Given the number of DIDs made before this one.
+  private let onMint: @Sendable (Int) -> Void
+  private let advertiser: (any MediatorAdvertising)?
 
-  init(onMint: @escaping @Sendable () -> Void = {}) { self.onMint = onMint }
+  init(
+    advertiser: (any MediatorAdvertising)? = nil,
+    onMint: @escaping @Sendable (Int) -> Void = { _ in }
+  ) {
+    self.advertiser = advertiser
+    self.onMint = onMint
+  }
 
   var conversations: [String] { made.withLock { $0 } }
+  var handedOver: [[String]] { kept.withLock { $0 } }
+
+  func deviceDidsKept(_ dids: [String]) {
+    kept.withLock { $0.append(dids) }
+    advertiser?.advertiseLater(inTurn: dids)
+  }
 
   func mintLinkDid() async -> String? { nil }
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? {
-    onMint()
+    onMint(made.withLock { $0.count })
     return made.withLock {
       $0.append(conversation)
       return "did:mb:device-\($0.count)"

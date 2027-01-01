@@ -147,6 +147,20 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
     }
   }
 
+  /// `advertiseLater(_:)` for many DIDs, one after another: all at once they would hold up the
+  /// messages sent on the same socket. After `rate_limited` the rest are held with every other
+  /// change, for the next connection's pass.
+  public func advertiseLater(inTurn dids: [String]) {
+    if dids.isEmpty { return }
+    Task { [self] in
+      for did in dids {
+        if case .error = try await advertise(did, request: .changed) {
+          log.debug("The advertise of a changed DID did not go through")
+        }
+      }
+    }
+  }
+
   /// Whether an advertise written now carries attributes: the current connection's session lists
   /// `push/1`. With no connection, or on any other, an advertise is the binding alone and a change
   /// (`AdvertiseRequest.changed`) sends nothing.

@@ -19,6 +19,10 @@ import NyxProtocol
 public struct DeviceMinter: Sendable {
   public static let maxPerPass = 400
   static let chatsAtMaximum = 1
+  /// How many DIDs of this device are advertised as soon as they are kept, so their chats can be
+  /// called while the rest are made. The mediator counts a new DID and its call verifier alike
+  /// against the 500 changes of an account's day, and a chat without a DID gets no messages.
+  static let callableAtOnce = 40
 
   private let roots: OwnRoots
   private let transport: any DeviceLinkTransport
@@ -87,6 +91,11 @@ public struct DeviceMinter: Sendable {
 
   private func mint(limit: Int) async throws -> Int {
     var count = 0
+    let made = try await store.thisDevices().count
+    var later: [String] = []
+    // After the last mint, also of a pass cut short. A pass that stopped at its limit has chats
+    // left to mint for, and the mints come first: the next connect advertises these
+    defer { if !later.isEmpty, count < limit { transport.deviceDidsKept(later) } }
     let startedAtMaximum = atMaximum
     for chat in try await waiting() {
       if count >= (atMaximum ? min(limit, Self.chatsAtMaximum) : limit) { break }
@@ -116,6 +125,11 @@ public struct DeviceMinter: Sendable {
       try await outbox.keep(
         DeviceRecord(rootDid: chat.root, deviceDid: did, ik: ik, thisDevice: true),
         reports: reports, madeFor: chat.conversationId)
+      if made + count < Self.callableAtOnce {
+        transport.deviceDidsKept([did])
+      } else {
+        later.append(did)
+      }
       count += 1
     }
     return count
