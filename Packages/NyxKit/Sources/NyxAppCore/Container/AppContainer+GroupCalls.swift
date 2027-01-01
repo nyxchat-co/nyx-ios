@@ -115,6 +115,17 @@ extension AppContainer {
     return await groupCallManager.isInCall
   }
 
+  /// Whether nothing is to be written yet from the DID this device would sit in the calls of
+  /// `groupId` as (`FirstWriteWait`).
+  func isGroupSeatHeld(groupId: String) async -> Bool {
+    let seats = DeviceGroupCallSeats(
+      directory: session().deviceDirectory, store: session().deviceStore)
+    guard let root = try? await session().groupMemberStore.getOurGroupDid(groupId: groupId),
+      let seat = await seats.ours(root: root)
+    else { return false }
+    return await session().firstWriteWait.holds(seat)
+  }
+
   /// The rings of group calls, a start's and a VoIP push's.
   var groupRings: GroupRings {
     single {
@@ -137,6 +148,7 @@ extension AppContainer {
           ourDid: { [unowned self] id in
             try? await session().groupMemberStore.getOurGroupDid(groupId: id)
           },
+          firstWriteHeld: { [unowned self] id in await isGroupSeatHeld(groupId: id) },
           rootOf: { [unowned self] did in
             (try? await session().ratchetService.rootOf(did)) ?? did
           },
@@ -287,6 +299,7 @@ extension AppContainer {
             directory: session().deviceDirectory, store: session().deviceStore)
         }),
         isOnMailbox: { [unowned self] in await isOnMailbox($0) },
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         keepPairsHeld: { [unowned self] in session().ratchetService.keepHeld() },
         releasePairs: { [unowned self] in await session().ratchetService.releaseHeld() },
         isLinked: { [unowned self] in await session().codeRelay.isLinked() },

@@ -31,6 +31,9 @@ actor GroupRings {
     let chat: @Sendable (String) async -> (silenced: Bool, members: Int)?
     /// Our DID in the group, which a `gcall-ring` for us is addressed to.
     let ourDid: @Sendable (String) async -> String?
+    /// Whether nothing is to be written yet from the DID we would sit in this group's calls as:
+    /// such a group neither rings nor leaves a notice here.
+    let firstWriteHeld: @Sendable (_ groupId: String) async -> Bool
     /// The root group DID of a member's DID, which a linked device rings or starts from.
     let rootOf: @Sendable (String) async -> String
     let groupName: @Sendable (String) async -> String?
@@ -240,6 +243,7 @@ actor GroupRings {
 
   /// A start the session recorded.
   func started(_ start: IncomingGroupCall) async {
+    if await ports.firstWriteHeld(start.call.groupId) { return }
     let callId = start.call.callId
     let account = account
     guard Self.rings(start, now: ports.nowMs()) else {
@@ -367,6 +371,7 @@ actor GroupRings {
     }
     let call = await start(of: delivery.callId, for: generic.uuid, sentAt: sentAt)
     let chat = await ports.chat(delivery.groupId)
+    let isHeld = await ports.firstWriteHeld(delivery.groupId)
     let ringer = await ports.rootOf(delivery.from)
     var starter: String?
     if let call { starter = await ports.rootOf(call.starterDid) }
@@ -378,7 +383,8 @@ actor GroupRings {
     let verdict = GroupPushRingVerdict.of(
       GroupPushRingVerdict.Facts(
         call: call, starterRoot: starter, ringerRoot: ringer, groupId: delivery.groupId,
-        silenced: chat?.silenced ?? true, memberCount: chat?.members ?? .max, handled: isDone,
+        silenced: isHeld || chat?.silenced ?? true, memberCount: chat?.members ?? .max,
+        handled: isDone,
         busy: busy, ringAgeMs: ports.monotonicMs() - sentAt, answered: isAnswered))
     guard verdict == .ring, let call, claim(call.callId) || isAnswered else {
       await refuse(generic.uuid, verdict, isOver: call?.isLive == false)

@@ -67,16 +67,20 @@ public struct CallInbox: Sendable {
   private let inGroupCall: @Sendable () async -> Bool
   private let routing: (any CallDeviceRouting)?
   private let groupRing: @Sendable (GroupRingDelivery) async -> Void
+  private let firstWriteHeld: @Sendable (_ ourDid: String) async -> Bool
 
   /// `inGroupCall` is true while a group call is in progress: a one-to-one offer meanwhile never
-  /// rings.
+  /// rings. A call to a DID of ours that `firstWriteHeld` neither rings nor is noted here: the main
+  /// device takes it, and nothing may be answered from that DID yet.
   public init(
     resolver: any CallPeerResolver, target: any CallInboxTarget,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
     inGroupCall: @escaping @Sendable () async -> Bool = { false },
     routing: (any CallDeviceRouting)? = nil,
     groupRing: @escaping @Sendable (GroupRingDelivery) async -> Void = { _ in }
   ) {
     self.groupRing = groupRing
+    self.firstWriteHeld = firstWriteHeld
     self.routing = routing
     self.resolver = resolver
     self.target = target
@@ -89,11 +93,13 @@ public struct CallInbox: Sendable {
   }
 
   /// A dropped offer never reaches the call, so its ring would run to the deadline: it ends now,
-  /// with the missed-call notice, except a blocked contact's, which stays quiet.
+  /// with the missed-call notice, except a blocked contact's and one to a held DID, which stay
+  /// quiet.
   private func unrung(_ ringID: String, from: String?, to: String?) async {
-    var isBlocked = false
-    if let from, let to { isBlocked = await resolver.isBlocked(from: from, to: to) }
-    await target.ringRead(id: ringID, missed: !isBlocked)
+    var isQuiet = false
+    if let from, let to { isQuiet = await resolver.isBlocked(from: from, to: to) }
+    if let to, await firstWriteHeld(to) { isQuiet = true }
+    await target.ringRead(id: ringID, missed: !isQuiet)
   }
 
   public func receive(_ delivery: CallLaneDelivery) async {
@@ -110,6 +116,13 @@ public struct CallInbox: Sendable {
       return
     }
     guard message.msgType.hasPrefix(CallConstants.typePrefix) else { return }
+    // Before the device routing, which answers some signals from our DID
+    if let to = message.to.first, await firstWriteHeld(to) {
+      if message.msgType == CallSignal.Kind.offer.type, let ringID = delivery.ringID {
+        await unrung(ringID, from: message.from, to: to)
+      }
+      return
+    }
     guard let (peer, signal) = await admitted(message) else {
       if message.msgType == CallSignal.Kind.offer.type, let ringID = delivery.ringID {
         await unrung(ringID, from: message.from, to: message.to.first)

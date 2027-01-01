@@ -6811,7 +6811,13 @@ for one overdue for a drawn 1 to 4 h of open app, each stretch counting 10 minut
 10 minutes open, or after 2 to 3 where the wait was used up before (`LinkReportSweep`). A new
 mailbox is written from a drawn 2 to 8 h after the list first names it (`FirstWriteWait`), on a
 link-up of the sweep or on the one opening its chat dialled (`OpenedLinkUp`); until one of those
-the sealer holds everything from it, answers to a wake included, and the line stays. None is made while
+the sealer holds everything from it, answers to a wake included, and the line stays. The two sends that pass
+no sealer are held the same way: a ratchet `init`, and call signals. Such a chat neither rings nor notes a
+missed call here (`CallInbox`, `MediatorCallSignaling`), and a group call on the seat is neither joined, started
+nor announced (`GroupCallManager`, `GroupRings`). A mailbox still up when its hours end is hung up and dialled
+by the sweep at its own turn, unless a call or a transfer is on it (`MailboxScheduler`,
+`MailboxDialer.awaitingFirstWrite`). Below Maximum, a chat whose DID is a mailbox no list names yet keeps the
+line until one does (`ChatSetups`). None is made while
 the link pair was up in a drawn 10 to 40 minutes; while one is ready and waits for that, the app
 does not dial the pair by itself for up to three sessions (`LinkPairQuiet`). A linked device
 whose link pair is no mailbox makes none at Maximum and reports none (`DeviceMinter`).

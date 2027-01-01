@@ -68,6 +68,7 @@ struct MediatorCallSignalingDevicesTests {
     packer.answer { _ in .packed(#"{"protected":"p","ciphertext":"c"}"#) }
     return MediatorCallSignaling(
       client: client, packer: packer, ringAuthority: FakeCallRingAuthority(),
+      firstWriteHeld: { _ in false },
       isMailbox: { _ in true }, mailboxControl: log,
       devices: FixedDevices(ours: Self.us, peers: [Self.root, Self.phone, Self.laptop]))
   }

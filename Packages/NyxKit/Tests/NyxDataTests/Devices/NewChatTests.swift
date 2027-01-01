@@ -216,7 +216,9 @@ struct NewChatTests {
     if line.marked { try await markNew("c1") }
     if line.made { try await fileDevice(of: "c1") }
     if line.named { try await nameDevice(of: "c1") }
-    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: line.maximum))
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: line.maximum), isMailbox: { _ in true }
+    )
 
     let first = await setups.observe("c1").first { _ in true }
 
@@ -228,7 +230,8 @@ struct NewChatTests {
     try await linkTo(main: true)
     try await chat("c1")
     try await chat("waiting", status: .pending)
-    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true })
     var values = setups.observeNotReady().makeAsyncIterator()
     #expect(await values.next() == ["c1"])
     #expect(await setups.isNotReady("c1"))
@@ -247,7 +250,8 @@ struct NewChatTests {
     try await linkTo(main: true)
     try await chat("c1")
     try await fileDevice(of: "c1")
-    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true })
     try await db.deviceStore.holdFirstWrite("did:mb:c1", until: 1)
     var values = setups.observe("c1").makeAsyncIterator()
     #expect(await values.next() == .some(.beingSetUp))
@@ -278,8 +282,10 @@ struct NewChatTests {
     #expect(try await minter.mintAll() == 0)
     #expect(transport.conversations.isEmpty)
     #expect(
-      await ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
-        .isNotReady("new"))
+      await ChatSetups(
+        store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true }
+      )
+      .isNotReady("new"))
   }
 
   @Test("until a level is chosen a mailbox is made as at Maximum, for a new chat only")
@@ -296,13 +302,38 @@ struct NewChatTests {
     #expect(transport.conversations == ["new"])
   }
 
-  @Test("below Maximum every chat is ready")
+  @Test("below Maximum a chat with no DID of ours, or with one that is no mailbox, is ready")
   func readyBelowMaximum() async throws {
     try await linkTo(main: true)
     try await chat("c1")
-    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: false))
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: false), isMailbox: { _ in false })
 
     #expect(await setups.observeNotReady().first { _ in true } == [])
+    #expect(!(await setups.isNotReady("c1")))
+    // Nor one the list does not name yet
+    try await fileDevice(of: "c1")
+    #expect(!(await setups.isNotReady("c1")))
+  }
+
+  @Test("below Maximum a chat whose mailbox the list does not name stays in setup until it does")
+  func unnamedMailboxBelowMaximum() async throws {
+    try await linkTo(main: true)
+    try await chat("c1")
+    try await fileDevice(of: "c1")
+    // A wait the lowered level has not dropped yet keeps nothing back once the list names the DID
+    try await db.deviceStore.holdFirstWrite("did:mb:c1", until: 1)
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: false),
+      isMailbox: { $0 == "did:mb:c1" })
+    var values = setups.observe("c1").makeAsyncIterator()
+    #expect(await values.next() == .some(.beingSetUp))
+    #expect(await setups.observeNotReady().first { _ in true } == ["c1"])
+    #expect(await setups.isNotReady("c1"))
+
+    try await nameDevice(of: "c1")
+
+    #expect(await values.next() == .some(nil))
     #expect(!(await setups.isNotReady("c1")))
   }
 
@@ -310,7 +341,8 @@ struct NewChatTests {
   func goesWithTheDid() async throws {
     try await linkTo(main: true)
     try await chat("c1")
-    let setups = ChatSetups(store: db.deviceStore, anonymity: FixedAnonymity(isOn: true))
+    let setups = ChatSetups(
+      store: db.deviceStore, anonymity: FixedAnonymity(isOn: true), isMailbox: { _ in true })
     var values = setups.observe("c1").makeAsyncIterator()
     #expect(await values.next() == .some(.notSetUp))
 

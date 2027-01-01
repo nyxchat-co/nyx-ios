@@ -56,7 +56,8 @@ struct GroupRingsPushTests {
     outcome: RingOutcome? = nil,
     isLocked: @escaping @Sendable () -> Bool = { false },
     nowMs: @escaping @Sendable () -> Int64 = { 100_000 },
-    answer: GroupCallAnswer? = nil, ourDid: String = "did:peer:2.EzUs", holds: Set<String>? = nil,
+    answer: GroupCallAnswer? = nil, ourDid: String = "did:peer:2.EzUs", held: Bool = false,
+    holds: Set<String>? = nil,
     onTake: (@Sendable (GroupRings, String?) async -> Void)? = nil,
     onWait: (@Sendable (GroupRings) async -> Void)? = nil,
     onRing: (@Sendable (GroupRings) async -> Void)? = nil
@@ -91,7 +92,7 @@ struct GroupRingsPushTests {
           return id == Self.callId ? call : Self.call(id, endedAt: nil)
         },
         queueSteps: { lane(clock.withLock { $0 }) },
-        muted: muted, ourDid: ourDid,
+        muted: muted, ourDid: ourDid, held: held,
         rootOf: { $0 == Self.memberLaptop ? Self.member : $0 },
         inGroupCall: { busy },
         isLocked: isLocked,
@@ -154,6 +155,20 @@ struct GroupRingsPushTests {
     await waitUntil { record.holds.withLock { $0 } == 0 }
     #expect(record.holds.withLock { $0 } == 0)
     #expect(record.sessionHolds.withLock { $0 } == 0)
+  }
+
+  @Test("a group this device may not write in yet neither rings nor leaves a notice")
+  func heldGroupStaysQuiet() async {
+    let record = Record()
+    let push = ring(record: record, held: true)
+
+    await push.received(delivery)
+    await push.started(
+      IncomingGroupCall(
+        call: Self.start, memberCount: 3, silenced: false, receivedAt: Self.start.startedAt))
+
+    #expect(record.all == ["end true remoteEnded"])
+    #expect(await !push.isEngaged)
   }
 
   @Test("a ring declined while the system shows it as the group call leaves nothing behind")

@@ -47,6 +47,32 @@ struct RatchetSealerTests {
     #expect(try await !sealer(for: alice).awaits(from: alice.did, to: bob.did))
   }
 
+  @Test(
+    "no init leaves a DID that may not be written from yet, and one leaves once it may",
+    arguments: [true, false])
+  func heldDidSendsNoInit(held: Bool) async throws {
+    let (alice, bob) = try peers()
+    let wire = FakeWhistleWire()
+    wire.carry(alice.did, up: true)
+    let sender = RatchetInitSender(
+      service: { alice.service },
+      navia: NaviaManager(
+        keyGate: KeyGate(),
+        mediatorOrigin: MediatorOriginConfig(origin: "https://mediator.example")),
+      webSocket: FakeWebSocketRepository(connected: true), whistleWire: wire,
+      firstWriteHeld: { _ in held })
+
+    await sender.send(ourDid: alice.did, peerDid: bob.did, reason: .new, haveUntil: nil)
+
+    if held {
+      try await Task.sleep(for: .milliseconds(200))
+      #expect(wire.sent.isEmpty)
+    } else {
+      await waitUntil { !wire.sent.isEmpty }
+      #expect(wire.sent.map(\.whistleDid) == [alice.did])
+    }
+  }
+
   @Test("a peer message leaves as the ratchet's message, and opens at the peer under its own id")
   func sealsAndOpens() async throws {
     let (alice, bob) = try peers()

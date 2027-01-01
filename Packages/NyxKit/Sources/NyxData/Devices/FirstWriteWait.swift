@@ -87,6 +87,11 @@ public struct FirstWriteWait: Sendable {
     Set(((try? await store.firstWrites()) ?? []).filter { $0.until <= 0 }.map(\.did))
   }
 
+  /// The mailboxes whose hours are over and that no link-up that may write first has reached.
+  public func awaitingLinkUp() async -> Set<String> {
+    Set(((try? await store.firstWrites()) ?? []).filter { $0.until == 0 }.map(\.did))
+  }
+
   /// The session with our root has been seen to for `did`.
   public func asked(_ did: String) async {
     do {

@@ -160,7 +160,8 @@ public final class SessionContainer: Sendable {
     single {
       RatchetInitSender(
         service: { [unowned self] in ratchetService }, navia: app.naviaManager,
-        webSocket: app.webSocketRepository, whistleWire: app.accountLinks)
+        webSocket: app.webSocketRepository, whistleWire: app.accountLinks,
+        firstWriteHeld: { [unowned self] did in await firstWriteWait.holds(did) })
     }
   }
   var ratchetSessions: RatchetSessionsImpl {

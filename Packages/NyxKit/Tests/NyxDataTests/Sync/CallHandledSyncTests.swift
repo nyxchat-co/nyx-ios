@@ -47,7 +47,7 @@ struct CallHandledSyncTests {
     let tor = usesTor
     outbox = SyncOutbox(
       store: store, devices: db.deviceStore, conversations: db.conversations,
-      contacts: db.contacts, wire: wire, clock: clock
+      contacts: db.contacts, wire: wire, draw: { $0.lowerBound }, clock: clock
     )
     .sendingCallWords(
       CallWordGate(usesTor: { tor.withLock { $0 } }, isMailbox: { $0 == "did:mailbox" }))

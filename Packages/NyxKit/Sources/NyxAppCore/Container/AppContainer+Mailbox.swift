@@ -32,10 +32,27 @@ extension AppContainer {
           marks: mailboxDialMarks,
           report: { [unowned self] in await session().linkReportSweep.due(openFor: $0) },
           leftAlone: { [unowned self] in await session().linkPairQuiet.held() },
-          askOwed: { [unowned self] in await session().firstWriteWait.owed() }))
+          askOwed: { [unowned self] in await session().firstWriteWait.owed() },
+          awaitingLinkUp: { [unowned self] in await session().firstWriteWait.awaitingLinkUp() },
+          transferring: { [unowned self] in await mailboxesInTransfer() }))
       mailboxLinks.observe(SchedulerActivity(scheduler: scheduler))
       return scheduler
     }
+  }
+
+  /// The mailboxes whose chat a transfer of this process is working on, in either lane.
+  func mailboxesInTransfer() async -> Set<String> {
+    let running = transferRunner.runningConversations()
+      .union(whistleTransferRunner.runningConversations())
+    var dids: Set<String> = []
+    for conversationId in running {
+      // The registry's DID, which on a linked device is not the chat's
+      if let did = try? await session().mailboxRepository.mailboxDid(conversationId: conversationId)
+      {
+        dids.insert(did)
+      }
+    }
+    return dids
   }
 
   var dailyMainDial: DailyMainDial {

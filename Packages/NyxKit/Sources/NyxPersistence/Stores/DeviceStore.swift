@@ -32,9 +32,12 @@ public struct ChatWithoutDevice: Sendable, Equatable {
   /// It is being set up: it has its DID, or it came after the link and waits for its mailbox
   /// (`DeviceStore.newChats()`).
   public let queued: Bool
+  /// Our DID of the chat while no list of the main device names it.
+  public let unnamed: String?
 
-  public init(queued: Bool) {
+  public init(queued: Bool, unnamed: String? = nil) {
     self.queued = queued
+    self.unnamed = unnamed
   }
 }
 
@@ -356,41 +359,54 @@ public struct DeviceStore: Sendable {
   public func observeChatWithoutDevice(conversation: String)
     -> AsyncThrowingStream<ChatWithoutDevice?, any Error>
   {
-    database.observe { db in
-      guard try Self.isLinkedDevice(db),
-        let chat = try ConversationRecord.fetchOne(db, key: conversation),
-        let missing = try Self.standing(of: chat, db)
-      else { return nil }
-      let marked =
-        try Bool.fetchOne(
-          db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)",
-          arguments: [Self.newChatPrefix + conversation]) == true
-      // A hidden direct chat is in no queue (`OwnRoots`)
-      return ChatWithoutDevice(
-        queued: missing == .unnamed
-          || marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
-    }
+    database.observe { db in try Self.withoutDevice(conversation: conversation, db) }
   }
 
-  /// The ids of every chat `observeChatWithoutDevice` answers for, the current ones first, then
+  /// Every chat `observeChatWithoutDevice` answers for, by its id, the current ones first, then
   /// after any change.
-  public func observeChatsWithoutDevice() -> AsyncThrowingStream<Set<String>, any Error> {
+  public func observeChatsWithoutDevice()
+    -> AsyncThrowingStream<[String: ChatWithoutDevice], any Error>
+  {
     database.observe { db in
-      guard try Self.isLinkedDevice(db) else { return [] }
+      guard try Self.isLinkedDevice(db) else { return [:] }
       let chats = try ConversationRecord.fetchAll(
         db, sql: "SELECT * FROM conversations WHERE status = ?",
         arguments: [ConversationStatus.active.rawValue])
-      return try Set(chats.filter { try Self.standing(of: $0, db) != nil }.map(\.id))
+      return try chats.reduce(into: [:]) { found, chat in
+        found[chat.id] = try Self.withoutDevice(chat, db)
+      }
     }
   }
 
-  /// Whether `observeChatWithoutDevice` answers for `conversation` now.
-  public func isChatWithoutDevice(conversation: String) async throws -> Bool {
-    try await database.read { db in
-      guard try Self.isLinkedDevice(db),
-        let chat = try ConversationRecord.fetchOne(db, key: conversation)
-      else { return false }
-      return try Self.standing(of: chat, db) != nil
+  /// What `observeChatWithoutDevice` answers for `conversation` now.
+  public func chatWithoutDevice(conversation: String) async throws -> ChatWithoutDevice? {
+    try await database.read { db in try Self.withoutDevice(conversation: conversation, db) }
+  }
+
+  private static func withoutDevice(conversation: String, _ db: Database) throws
+    -> ChatWithoutDevice?
+  {
+    guard try isLinkedDevice(db),
+      let chat = try ConversationRecord.fetchOne(db, key: conversation)
+    else { return nil }
+    return try withoutDevice(chat, db)
+  }
+
+  private static func withoutDevice(_ chat: ConversationRecord, _ db: Database) throws
+    -> ChatWithoutDevice?
+  {
+    guard let missing = try standing(of: chat, db) else { return nil }
+    switch missing {
+    case .unnamed(let own): return ChatWithoutDevice(queued: true, unnamed: own)
+    case .held: return ChatWithoutDevice(queued: true)
+    case .did:
+      let marked =
+        try Bool.fetchOne(
+          db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ?)",
+          arguments: [newChatPrefix + chat.id]) == true
+      // A hidden direct chat is in no queue (`OwnRoots`)
+      return ChatWithoutDevice(
+        queued: marked && !(chat.isHidden && chat.type == ConversationType.direct.rawValue))
     }
   }
 
@@ -402,7 +418,9 @@ public struct DeviceStore: Sendable {
     /// No DID of this device under the root.
     case did
     /// One the main device's list does not name yet: the other side does not know it.
-    case unnamed
+    case unnamed(String)
+    /// One the list names, which nothing is written from yet (`firstWritePrefix`).
+    case held
   }
 
   /// What a chat somebody writes to still lacks on this device; nil when it works.
@@ -440,11 +458,11 @@ public struct DeviceStore: Sendable {
     let list = try DeviceListRecord.fetchOne(
       db, sql: "SELECT * FROM device_lists WHERE root_did = ? AND own = 1", arguments: [root])
     let named = list.map { DeviceListBlob.devices(of: $0.blob) } ?? []
-    guard named.contains(where: { $0.utf8.elementsEqual(own.utf8) }) else { return .unnamed }
+    guard named.contains(where: { $0.utf8.elementsEqual(own.utf8) }) else { return .unnamed(own) }
     let held = try Bool.fetchOne(
       db, sql: "SELECT EXISTS (SELECT 1 FROM sync_revs WHERE key = ? AND rev >= 0)",
       arguments: [firstWritePrefix + own])
-    return held == true ? .unnamed : nil
+    return held == true ? .held : nil
   }
 
   // MARK: - First writes of new mailboxes

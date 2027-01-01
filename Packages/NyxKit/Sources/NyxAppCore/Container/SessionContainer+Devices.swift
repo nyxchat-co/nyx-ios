@@ -51,7 +51,11 @@ extension SessionContainer {
 
   /// Which chat of this linked device cannot be written in yet.
   var chatSetups: ChatSetups {
-    single { ChatSetups(store: deviceStore, anonymity: app.maximumAnonymity) }
+    single {
+      ChatSetups(
+        store: deviceStore, anonymity: app.maximumAnonymity,
+        isMailbox: { [unowned self] in await syncRoutes.isMailbox($0) })
+    }
   }
 
   var ownDeviceLists: OwnDeviceLists {

@@ -5,76 +5,101 @@ import NyxPersistence
 import os
 
 /// Which chat of a linked device cannot be written in yet: at Maximum, one the device has no DID of
-/// its own in, or one the main device's list does not name yet. nyx-android's `RoomChatSetups`.
+/// its own in, or one the main device's list does not name yet; below it, one whose DID is a mailbox
+/// the list does not name, which the other side cannot know. nyx-android's `RoomChatSetups`.
 public struct ChatSetups: ChatSetupDirectory {
   private let store: DeviceStore
   private let anonymity: any MaximumAnonymityRepository
+  private let isMailbox: @Sendable (_ did: String) async -> Bool
   private let log = NyxLog(.chat)
 
-  public init(store: DeviceStore, anonymity: any MaximumAnonymityRepository) {
+  public init(
+    store: DeviceStore, anonymity: any MaximumAnonymityRepository,
+    isMailbox: @escaping @Sendable (String) async -> Bool
+  ) {
     self.store = store
     self.anonymity = anonymity
+    self.isMailbox = isMailbox
   }
 
   public func observe(_ conversationId: String) -> AsyncStream<ChatSetup?> {
-    atMaximum(store.observeChatWithoutDevice(conversation: conversationId), else: nil) {
-      chat in chat.map { $0.queued ? .beingSetUp : .notSetUp }
+    atLevel(store.observeChatWithoutDevice(conversation: conversationId)) { chat, atMaximum in
+      guard let chat, await shows(chat, atMaximum: atMaximum) else { return nil }
+      return chat.queued ? ChatSetup.beingSetUp : .notSetUp
     }
   }
 
   public func observeNotReady() -> AsyncStream<Set<String>> {
-    atMaximum(store.observeChatsWithoutDevice(), else: []) { $0 }
+    atLevel(store.observeChatsWithoutDevice()) { chats, atMaximum in
+      var shown: Set<String> = []
+      for (id, chat) in chats {
+        if await shows(chat, atMaximum: atMaximum) { shown.insert(id) }
+      }
+      return shown
+    }
   }
 
   public func isNotReady(_ conversationId: String) async -> Bool {
-    guard anonymity.isOn else { return false }
     do {
-      return try await store.isChatWithoutDevice(conversation: conversationId)
+      guard let chat = try await store.chatWithoutDevice(conversation: conversationId)
+      else { return false }
+      return await shows(chat, atMaximum: anonymity.isOn)
     } catch {
       log.warning("Whether a chat is set up was not read: \(errorTypeName(error))")
       return false
     }
   }
 
-  private struct Latest<Value: Sendable, Answer: Sendable> {
-    var atMaximum: Bool?
-    var value: Value?
-    var sent: Answer?
+  private func shows(_ chat: ChatWithoutDevice, atMaximum: Bool) async -> Bool {
+    if atMaximum { return true }
+    guard let own = chat.unnamed else { return false }
+    return await isMailbox(own)
   }
 
-  /// `answer` of what `values` read while the level is Maximum, `below` under it: the first once
-  /// both are known, then each change. A read that fails ends the stream.
-  private func atMaximum<Value: Sendable, Answer: Sendable & Equatable>(
-    _ values: AsyncThrowingStream<Value, any Error>, else below: Answer,
-    _ answer: @escaping @Sendable (Value) -> Answer
+  /// `answer` of what `values` read at the level that is on: the first once both are known, then each
+  /// change. A read that fails ends the stream.
+  private func atLevel<Value: Sendable, Answer: Sendable & Equatable>(
+    _ values: AsyncThrowingStream<Value, any Error>,
+    _ answer: @escaping @Sendable (Value, _ atMaximum: Bool) async -> Answer
   ) -> AsyncStream<Answer> {
     let (stream, continuation) = AsyncStream.makeStream(
       of: Answer.self, bufferingPolicy: .bufferingNewest(1))
-    let latest = OSAllocatedUnfairLock(initialState: Latest<Value, Answer>())
-    let publish: @Sendable (@Sendable (inout Latest<Value, Answer>) -> Void) -> Void = { change in
+    let (inputs, input) = AsyncStream.makeStream(
+      of: (value: Value, atMaximum: Bool).self, bufferingPolicy: .bufferingNewest(1))
+    let latest = OSAllocatedUnfairLock(initialState: (value: Value?.none, atMaximum: Bool?.none))
+    let feed: @Sendable (@Sendable (inout (value: Value?, atMaximum: Bool?)) -> Void) -> Void = {
+      change in
       latest.withLock { latest in
         change(&latest)
-        guard let atMaximum = latest.atMaximum, let value = latest.value else { return }
-        let next = atMaximum ? answer(value) : below
-        if latest.sent == next { return }
-        latest.sent = next
-        continuation.yield(next)
+        guard let value = latest.value, let atMaximum = latest.atMaximum else { return }
+        input.yield((value, atMaximum))
       }
     }
     let task = Task { [anonymity, log] in
+      async let answers: Void = {
+        var sent: Answer?
+        for await (value, atMaximum) in inputs {
+          let next = await answer(value, atMaximum)
+          if sent == next { continue }
+          sent = next
+          continuation.yield(next)
+        }
+      }()
       await withTaskGroup(of: Void.self) { group in
         group.addTask {
-          for await atMaximum in anonymity.observe() { publish { $0.atMaximum = atMaximum } }
+          for await atMaximum in anonymity.observe() { feed { $0.atMaximum = atMaximum } }
         }
         group.addTask {
           do {
-            for try await value in values { publish { $0.value = value } }
+            for try await value in values { feed { $0.value = value } }
           } catch {
             log.warning("Whether a chat is set up was not read: \(errorTypeName(error))")
             continuation.finish()
           }
         }
       }
+      input.finish()
+      await answers
       continuation.finish()
     }
     continuation.onTermination = { _ in task.cancel() }

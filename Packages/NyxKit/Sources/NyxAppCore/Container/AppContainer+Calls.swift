@@ -68,6 +68,7 @@ extension AppContainer {
         ringAuthority: DeviceRingAuthority(
           navia: naviaManager, directory: { [unowned self] in session().deviceDirectory },
           store: { [unowned self] in session().deviceStore }),
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         funding: SessionPayFunding(funder: { [unowned self] in session().pay.funder }),
         isPayEnforced: { [unowned self] in session().pay.engine.isEnforced },
         isMailbox: { [unowned self] in try await accountLinks.carries($0) },
@@ -313,6 +314,7 @@ extension AppContainer {
       let signaling = callSignaling
       let inbox = CallInbox(
         resolver: callsService, target: controller,
+        firstWriteHeld: { [unowned self] in await session().firstWriteWait.holds($0) },
         inGroupCall: { [unowned self] in await isInGroupCall() },
         routing: signaling,
         // The ring waits for its start; the lane goes on meanwhile

@@ -249,6 +249,8 @@ public actor GroupCallManager {
   /// Whether a DID of ours is a mailbox, or cannot be told from one: a call under it shows the
   /// person's IP address to the media server, at every level.
   private let isOnMailbox: @Sendable (_ did: String) async -> Bool
+  /// Whether nothing is to be written from a DID of ours yet: no call is joined from it then.
+  private let firstWriteHeld: @Sendable (_ did: String) async -> Bool
   /// What a pair made in the room of a call is owed waits until after it.
   private let keepPairsHeld: @Sendable () -> Void
   private let releasePairs: @Sendable () async -> Void
@@ -300,6 +302,7 @@ public actor GroupCallManager {
     makeChannel: @escaping @Sendable (_ ourDid: String) -> any GroupCallKeyChannel,
     system: any GroupCallSystem, seats: any GroupCallSeats,
     isOnMailbox: @escaping @Sendable (_ did: String) async -> Bool,
+    firstWriteHeld: @escaping @Sendable (_ did: String) async -> Bool,
     keepPairsHeld: @escaping @Sendable () -> Void,
     releasePairs: @escaping @Sendable () async -> Void,
     isLinked: @escaping @Sendable () async -> Bool,
@@ -327,6 +330,7 @@ public actor GroupCallManager {
     self.system = system
     self.seats = seats
     self.isOnMailbox = isOnMailbox
+    self.firstWriteHeld = firstWriteHeld
     self.keepPairsHeld = keepPairsHeld
     self.releasePairs = releasePairs
     self.isLinked = isLinked
@@ -485,7 +489,9 @@ public actor GroupCallManager {
     guard let call = try? await store.call(callId: callId), call.isLive, let secret = call.secret
     else { return .failed(.gone) }
     guard let context = await context(call.groupId) else { return .failed(.unavailable) }
-    guard let place = await place(in: context) else { return .failed(.notReady) }
+    guard let place = await place(in: context), !(await firstWriteHeld(place.seatDid)) else {
+      return .failed(.notReady)
+    }
     if !mayShowAddress(onMailbox: place.isOnMailbox, warned: warned) { return .needsIpWarning }
     var system = replacing?.uuid ?? origin.ring?.system
     if replacing == nil, origin.ring == nil { system = await takeRing(callId) }

@@ -13,6 +13,7 @@ protocol MailboxLinkControl: Sendable {
   func pin(_ mailboxDid: String)
   func unpin(_ mailboxDid: String)
   func hangUp(_ mailboxDid: String)
+  func isHeldForCall(_ mailboxDid: String) -> Bool
   func torReady() -> Bool
   func awaitTor() async
   func giveUp(_ mailboxDid: String)
@@ -30,6 +31,10 @@ struct MailboxLinksDialer: MailboxDialer {
   let report: @Sendable (_ openFor: Duration) async -> String?
   let leftAlone: @Sendable () async -> Set<String>
   let askOwed: @Sendable () async -> Set<String>
+  /// The mailboxes whose first-write hours are over and that no link-up has written from.
+  let awaitingLinkUp: @Sendable () async -> Set<String>
+  /// The mailboxes whose chat has a transfer running.
+  let transferring: @Sendable () async -> Set<String>
 
   func mailboxes() async -> [MailboxActivity] {
     let rows = (try? await directory().activities()) ?? []
@@ -72,6 +77,12 @@ struct MailboxLinksDialer: MailboxDialer {
   func reportDue(openFor age: Duration) async -> String? { await report(age) }
 
   func held() async -> Set<String> { await leftAlone() }
+
+  func awaitingFirstWrite() async -> Set<String> {
+    let waiting = await awaitingLinkUp()
+    if waiting.isEmpty { return [] }
+    return await waiting.subtracting(transferring()).filter { !links.isHeldForCall($0) }
+  }
 
   func hangUp(_ did: String) async {
     links.hangUp(did)
