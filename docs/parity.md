@@ -6264,6 +6264,18 @@ Each entry: what Android does, what iOS does instead, and why.
   control status moves, so a note told to play before it loaded tells `.ready` as Media3 does, and
   the controller also lands the seek when sound starts. Whether a scroll that begins on a track
   reaches the track's gesture at all is SwiftUI's and is not checked on a device.
+- **Recording strip.** While a voice note records, held or locked, the composer's field holds
+  nyx-android's `RecordingStrip` (`ui/chat/components/RecordingStrip.kt`), which its desktop
+  composes: the red dot, the time and the waveform, then the cue to slide towards the start edge
+  while the mic is held; once locked the bin stands first and Send in the mic's slot. The Android
+  phone keeps its own row (the dot, the time, the cue, and Cancel once locked). iOS differs from
+  the desktop in the phone's own parts: the dot pulses, and the strip comes only once the press has
+  lasted a long press, so a tap shows "Hold to record" alone, and at the accessibility text sizes
+  the cue takes a line of its own. Held, VoiceOver cancels through the
+  mic's "Cancel recording" action. The field stays under the strip, hidden and taking nothing
+  typed, so the keyboard stays up (`ComposerTextView.takesInput`). The time and the levels are in
+  `VoiceMeter`, not in `ChatUiState`, so a sample redraws the strip alone; it keeps 128 levels,
+  Android's `VOICE_LEVEL_BARS`. Cases in `VoiceRecordingStripTests`.
 - **Pending voice note player.** The held note plays from its draft file through the container's
   `AttachmentViewStore`, which answers a `draft-` id from `VoiceDrafts` before the attachment
   store: the draft's playback item is a row shaped like a message's item, in the encrypted state,
