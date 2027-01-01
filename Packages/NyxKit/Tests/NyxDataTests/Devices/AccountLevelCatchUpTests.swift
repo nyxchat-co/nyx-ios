@@ -10,6 +10,7 @@ import os
 struct AccountLevelCatchUpTests {
   private let storage: TestDatabase
   private let done = OSAllocatedUnfairLock(initialState: [String]())
+  private let relinks = OSAllocatedUnfairLock(initialState: 0)
 
   init() throws {
     storage = try TestDatabase()
@@ -25,7 +26,8 @@ struct AccountLevelCatchUpTests {
         done.withLock { $0.append("take \(taken.backupName)") }
         return result
       },
-      tell: { [done] in done.withLock { $0.append("tell") } }
+      tell: { [done] in done.withLock { $0.append("tell") } },
+      finishRelink: { [relinks] in relinks.withLock { $0 += 1 } }
     ).run()
     return done.withLock { $0 }
   }
@@ -70,6 +72,18 @@ struct AccountLevelCatchUpTests {
     #expect(await run(at: .maximum) == ["take maximum", "tell"])
     #expect(try await storage.deviceStore.untakenLevel() == nil)
     #expect(await run() == [])
+  }
+
+  @Test(
+    "only the main device of an account with another finishes an unlink", arguments: [true, false])
+  func unlinkIsTheMainDevices(linked: Bool) async throws {
+    _ = await run()
+    #expect(relinks.withLock { $0 } == 0)
+
+    try await pair(main: linked)
+    _ = await run()
+
+    #expect(relinks.withLock { $0 } == (linked ? 0 : 1))
   }
 
   @Test("the main device tells the level it has not told, or told otherwise")

@@ -20,6 +20,7 @@ struct TorSettingsScreenTests {
   private let registration = FakePushRegistrationRepository()
   private let backs = Recorder<Void>()
   private let bin = TorViewModelBin()
+  private let relink = FakeRelinkService()
 
   private func viewModel(_ level: SetPrivacyLevelUseCase? = nil) -> TorSettingsViewModel {
     bin.keep(
@@ -33,7 +34,8 @@ struct TorSettingsScreenTests {
         resetTor: ResetTorUseCase(repository: repository),
         observePrivacyLevel: ObservePrivacyLevelUseCase(repository: routes),
         isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: routes),
-        setPrivacyLevel: level ?? SetPrivacyLevelUseCase(routes: routes, push: registration)))
+        setPrivacyLevel: level ?? SetPrivacyLevelUseCase(routes: routes, push: registration),
+        relink: relink, pinStepUp: PinStepUpTesting.stepUp()))
   }
 
   /// The screen over a view model that has appeared and shows `torState`.
@@ -219,11 +221,18 @@ struct TorSettingsScreenTests {
 
   @Test("should ask before maximum is entered, naming what it costs, and confirm or cancel")
   func maximumSheet() async throws {
+    let need = RelinkNeed(devices: [
+      RelinkDevice(id: "d1", name: "Tablet"), RelinkDevice(id: "d2", name: "Mac"),
+    ])
+    relink.set(need)
     let (view, vm) = await screen()
 
     try view.inspect().find(button: TorSettingsCopy.label(.maximum)).tap()
 
-    #expect(vm.state.pendingLevel == .maximum)
+    #expect(await waitUntil { vm.state.pendingLevel == .maximum })
+    let warning = try #require(TorSettingsCopy.relink(need))
+    #expect(warning.contains("Tablet, Mac"))
+    _ = try view.inspect().find(text: warning)
     #expect(routes.calls.isEmpty)
     for line in TorSettingsCopy.anonymityLines(entering: true) {
       _ = try view.inspect().find(text: L10n.string(line))
@@ -231,7 +240,9 @@ struct TorSettingsScreenTests {
     try view.inspect().find(button: L10n.string(.torForAllCancel)).tap()
     #expect(vm.state.pendingLevel == nil)
 
+    relink.set(RelinkNeed())
     vm.onPrivacyLevelSelected(.maximum)
+    #expect(await waitUntil { vm.state.pendingLevel == .maximum })
     try view.inspect().find(button: L10n.string(.maxAnonTurnOn)).tap()
 
     #expect(await waitUntil { vm.state.privacyLevel == .maximum })
@@ -328,7 +339,8 @@ struct TorSettingsScreenTests {
         resetTor: ResetTorUseCase(repository: repository),
         observePrivacyLevel: ObservePrivacyLevelUseCase(repository: hidden),
         isTorForAllAvailable: IsTorForAllAvailableUseCase(repository: hidden),
-        setPrivacyLevel: SetPrivacyLevelUseCase(routes: hidden, push: registration)))
+        setPrivacyLevel: SetPrivacyLevelUseCase(routes: hidden, push: registration),
+        relink: relink, pinStepUp: PinStepUpTesting.stepUp()))
     vm.onAppear()
     let view = TorSettingsScreen(viewModel: vm, onBack: {})
 

@@ -33,11 +33,19 @@ public final class UnlinkDeviceUseCase: Sendable {
   }
 
   public func callAsFunction(_ ownDeviceId: String) async -> UnlinkOutcome {
-    guard let device = try? await store.ownDevice(id: ownDeviceId), !device.main,
-      (try? await directory.isMain()) == true
-    else { return .refused }
+    let found: OwnDeviceRecord?
+    let isMain: Bool
+    do {
+      found = try await store.ownDevice(id: ownDeviceId)
+      isMain = try await directory.isMain()
+    } catch {
+      log.warning("A device could not be read: \(errorTypeName(error))")
+      return .failed
+    }
+    guard let device = found, !device.main, isMain else { return .refused }
     await outbox.forget(deviceId: device.id)
-    let queued = await outbox.queueFor(deviceId: device.id, items: [LinkItems.bare(.unlink)])
+    let queued = await outbox.queueFor(
+      deviceId: device.id, items: [LinkItems.bare(.unlink)], send: .alone)
     // An unlink that could not be queued leaves nothing owed in the queue, and was never sent
     let reached = if queued { await outbox.nothingOwedTo(deviceId: device.id) } else { false }
     // The lists first: they need the device's rows, which the removal retires
@@ -47,7 +55,7 @@ public final class UnlinkDeviceUseCase: Sendable {
       try await store.deleteOwnDevice(id: device.id)
     } catch {
       log.warning("A device could not be removed: \(errorTypeName(error))")
-      return .refused
+      return .failed
     }
     if reached {
       await transport.retire(ourDid: device.linkOurDid, peerDid: device.linkPeerDid)

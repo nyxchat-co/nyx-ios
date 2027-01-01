@@ -1,0 +1,207 @@
+import NyxDomain
+import NyxProtocol
+import Testing
+import os
+
+@testable import NyxData
+@testable import NyxPersistence
+
+/// What the lists do for devices that stay behind at a move, or leave while one is under way.
+@Suite(.timeLimit(.minutes(1)))
+struct OwnDeviceListsRelinkTests {
+  private static let plain = "did:peer:2.EzRootPlain"
+  private static let next = "did:peer:2.EzRootNext"
+  private static let mailbox = "did:peer:2.EzMbOne"
+  private static let otherMailbox = "did:peer:2.EzMbTwo"
+  private static let ana = "did:peer:2.EzAna"
+
+  private let db: TestDatabase
+
+  init() throws {
+    db = try TestDatabase()
+  }
+
+  private struct Unread: Error {}
+
+  /// `onMailbox` is whether the pair of the tablet is one, as a device linked at Maximum has it.
+  private func tablet(
+    onMailbox: Bool = false, unreadable: Bool = false,
+    beforeOwing: @escaping @Sendable () throws -> Void = {}
+  ) async throws -> LinkedTablet {
+    try await LinkedTablet.link(
+      to: db,
+      mailboxes: { did in
+        if unreadable && did == "l-ours" { throw Unread() }
+        return did.hasPrefix("did:peer:2.EzMb") || (onMailbox && did == "l-ours")
+      }, beforeOwing: beforeOwing)
+  }
+
+  /// Our chat with Ana, speaking from `root`.
+  private func chat(from root: String) async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "c1",
+        participants: [
+          participant(root, "Me", isCurrentUser: true),
+          participant(Self.ana, "Ana", isCurrentUser: false),
+        ]))
+  }
+
+  private func speak(from root: String) async throws {
+    try await db.conversations.updateParticipants(
+      conversationId: "c1",
+      participants: ConversationMapper.serializeParticipants([
+        participant(root, "Me", isCurrentUser: true),
+        participant(Self.ana, "Ana", isCurrentUser: false),
+      ]))
+  }
+
+  private func named(_ root: String) async throws -> [String]? {
+    try await db.deviceStore.list(root: root).map { DeviceListBlob.devices(of: $0.blob) }
+  }
+
+  @Test("a chat that moves onto a mailbox takes no linked device along, then or later")
+  func staysBehind() async throws {
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+
+    #expect(try await tablet.lists.listFor(old: Self.plain, new: Self.mailbox) == nil)
+    try await speak(from: Self.mailbox)
+    try await tablet.lists.moved(old: Self.plain, new: Self.mailbox)
+    try await tablet.lists.settle(new: Self.mailbox)
+    // The DID it had under the old root, reported late
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+
+    #expect(try await tablet.devices(of: Self.mailbox).isEmpty)
+    #expect(try await tablet.devices(of: Self.plain).isEmpty)
+    #expect(try await named(Self.mailbox) == nil)
+    #expect(try await named(Self.plain) == nil)
+  }
+
+  @Test("between two mailboxes the linked devices follow")
+  func followsBetweenMailboxes() async throws {
+    try await chat(from: Self.mailbox)
+    let tablet = try await tablet(onMailbox: true)
+    try await tablet.report(root: Self.mailbox, peer: Self.ana)
+
+    _ = try await tablet.lists.listFor(old: Self.mailbox, new: Self.otherMailbox)
+    try await speak(from: Self.otherMailbox)
+    try await tablet.lists.moved(old: Self.mailbox, new: Self.otherMailbox)
+
+    #expect(try await tablet.devices(of: Self.otherMailbox) == [LinkedTablet.did])
+    #expect(try await named(Self.otherMailbox) == [LinkedTablet.did])
+  }
+
+  @Test(
+    "a device whose pair is no mailbox, or cannot be read, files nothing under a mailbox root",
+    arguments: [false, true])
+  func mailboxRootNotFiled(unreadable: Bool) async throws {
+    try await chat(from: Self.mailbox)
+    let tablet = try await tablet(unreadable: unreadable)
+    try await db.deviceStore.noteMovedRoot(from: Self.plain, to: Self.mailbox)
+
+    try await tablet.report(root: Self.mailbox, peer: Self.ana)
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+
+    #expect(try await tablet.devices(of: Self.mailbox).isEmpty)
+    #expect(try await named(Self.mailbox) == nil)
+    #expect(tablet.owed.isEmpty)
+    #expect(tablet.sentTo.isEmpty)
+  }
+
+  @Test("the list of a mailbox root goes to no device whose pair is no mailbox")
+  func mailboxListSkipsPlainPairs() async throws {
+    try await chat(from: Self.mailbox)
+    let tablet = try await tablet(onMailbox: true)
+    try await db.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d2", name: "Mac", platform: "desktop", main: false, linkOurDid: "o2",
+        linkPeerDid: "p2"))
+    try await tablet.report(root: Self.mailbox, peer: Self.ana)
+    func toldTheMac() async throws -> Bool {
+      let owed = try await SyncStore(database: db.database).pending(deviceId: "d2")
+      return !owed.isEmpty || tablet.sentTo.contains("p2")
+    }
+
+    _ = try await tablet.lists.listFor(old: Self.mailbox, new: Self.otherMailbox)
+    try await speak(from: Self.otherMailbox)
+    try await tablet.lists.moved(old: Self.mailbox, new: Self.otherMailbox)
+    #expect(try await toldTheMac() == false)
+
+    try await tablet.lists.withdraw(ownDeviceId: tablet.device.id)
+    #expect(try await toldTheMac() == false)
+  }
+
+  @Test(
+    "a device removed while a chat moves is signed off its list, which the contact is owed once")
+  func removedWhileMoving() async throws {
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    _ = try await tablet.lists.listFor(old: Self.plain, new: Self.next)
+    #expect(try await named(Self.next) == [LinkedTablet.did])
+
+    try await db.deviceStore.retire(LinkedTablet.did, now: 1)
+    let again = try await tablet.lists.listFor(old: Self.plain, new: Self.next)
+    #expect(again.map { DeviceListBlob.devices(of: $0) } == [])
+
+    try await speak(from: Self.next)
+    let owed = tablet.owed.count
+    try await tablet.lists.moved(old: Self.plain, new: Self.next)
+    try await tablet.lists.settle(new: Self.next)
+    try await tablet.lists.settle(new: Self.next)
+
+    #expect(tablet.owed.count == owed + 1)
+  }
+
+  @Test(
+    "a move whose list was not settled, or not told, is settled by a later session",
+    arguments: [false, true])
+  func settledLater(owingFailed: Bool) async throws {
+    struct Killed: Error {}
+    let failing = OSAllocatedUnfairLock(initialState: false)
+    try await chat(from: Self.plain)
+    let tablet = try await tablet(beforeOwing: {
+      if failing.withLock({ $0 }) { throw Killed() }
+    })
+    // Reported and signed under the old root, and gone before the chat moved
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    _ = try await tablet.lists.listFor(old: Self.plain, new: Self.next)
+    try await db.deviceStore.retire(LinkedTablet.did, now: 1)
+    try await speak(from: Self.next)
+    try await tablet.lists.moved(old: Self.plain, new: Self.next)
+    let owed = tablet.owed.count
+
+    if owingFailed {
+      failing.withLock { $0 = true }
+      await #expect(throws: Killed.self) { try await tablet.lists.settle(new: Self.next) }
+      failing.withLock { $0 = false }
+    }
+    try await tablet.lists.settleLeft()
+    try await tablet.lists.settleLeft()
+
+    #expect(try await named(Self.next) == [])
+    #expect(tablet.owed.count == owed + 1)
+  }
+
+  @Test("a removal signs no list of a root no chat has, and signs off what an earlier one left")
+  func withdrawal() async throws {
+    let gone = "did:peer:2.EzRootGone"
+    try await chat(from: Self.plain)
+    let tablet = try await tablet()
+    try await db.deviceStore.putThisDevice(
+      DeviceRecord(
+        rootDid: gone, deviceDid: "did:peer:2.EzTabletOld", ik: LinkedTablet.spare.otk,
+        ownerDeviceId: tablet.device.id))
+    try await tablet.report(root: Self.plain, peer: Self.ana)
+    // A removal that ended after it retired the row and before it signed
+    try await db.deviceStore.retire(LinkedTablet.did, now: 1)
+
+    let changed = try await tablet.lists.withdraw(ownDeviceId: tablet.device.id)
+
+    #expect(changed == [Self.plain])
+    #expect(try await named(Self.plain) == [])
+    #expect(try await named(gone) == nil)
+  }
+}
