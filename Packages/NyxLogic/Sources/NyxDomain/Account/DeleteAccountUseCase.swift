@@ -26,7 +26,8 @@ public protocol AccountCloseChannel: Sendable {
 /// The mediator is told the receive DIDs in pages of `pageSize` (`account-close`; the mediator
 /// keeps no list of an account's DIDs, so the phone names them): the DIDs of the unexpired
 /// invites, of the direct conversations, of the groups and of the groups left whose keys are still
-/// here, once each, none of a mailbox. The `last`
+/// here, once each, none of a mailbox (`MailboxVerdict`). A delete that can tell none of them apart
+/// fails. The `last`
 /// page also ends the account's queue, registrations and slots, and the mediator then ends the
 /// socket. The close is marked as expected BEFORE that page goes out, and advertising stops before
 /// the first page, so no reconnect or readvertise pass can bind a DID again behind a page. A page is sent up to `tries` times under a
@@ -66,6 +67,7 @@ public struct DeleteAccountUseCase: Sendable {
   private let inviteRepository: any InviteRepository
   private let mediatorRoutingRepository: any MediatorRoutingRepository
   private let mailboxRegistry: any MailboxRegistry
+  private let mailboxVerdict: MailboxVerdict
   private let channel: any AccountCloseChannel
   private let handOver: HandOverGroupsUseCase
   private let retire: @Sendable () async throws -> Void
@@ -78,6 +80,7 @@ public struct DeleteAccountUseCase: Sendable {
     inviteRepository: any InviteRepository,
     mediatorRoutingRepository: any MediatorRoutingRepository,
     mailboxRegistry: any MailboxRegistry,
+    mailboxVerdict: @escaping MailboxVerdict,
     channel: any AccountCloseChannel,
     handOver: HandOverGroupsUseCase,
     otherDevices: (any AccountDeleteNotice)? = nil,
@@ -85,7 +88,8 @@ public struct DeleteAccountUseCase: Sendable {
   ) {
     self.init(
       inviteRepository: inviteRepository, mediatorRoutingRepository: mediatorRoutingRepository,
-      mailboxRegistry: mailboxRegistry, channel: channel, handOver: handOver,
+      mailboxRegistry: mailboxRegistry, mailboxVerdict: mailboxVerdict, channel: channel,
+      handOver: handOver,
       otherDevices: otherDevices, retire: retire, log: NyxLog(.websocket))
   }
 
@@ -93,6 +97,7 @@ public struct DeleteAccountUseCase: Sendable {
     inviteRepository: any InviteRepository,
     mediatorRoutingRepository: any MediatorRoutingRepository,
     mailboxRegistry: any MailboxRegistry,
+    mailboxVerdict: @escaping MailboxVerdict,
     channel: any AccountCloseChannel,
     handOver: HandOverGroupsUseCase,
     otherDevices: (any AccountDeleteNotice)? = nil,
@@ -103,6 +108,7 @@ public struct DeleteAccountUseCase: Sendable {
     self.inviteRepository = inviteRepository
     self.mediatorRoutingRepository = mediatorRoutingRepository
     self.mailboxRegistry = mailboxRegistry
+    self.mailboxVerdict = mailboxVerdict
     self.channel = channel
     self.handOver = handOver
     self.sleeper = sleeper
@@ -203,9 +209,15 @@ public struct DeleteAccountUseCase: Sendable {
   }
 
   /// The DIDs of the sources, deduped in order, with the blank and the mailbox ones out: the live
-  /// invites, the conversations and groups, those of groups left whose keys remain, and the two that can still be bound with no row to
-  /// receive on: a PENDING direct row that aged out and an expired invite not yet swept. The
-  /// mediator skips a DID that is not bound to this account.
+  /// invites, the conversations and groups, those of groups left whose keys remain, and the two
+  /// that can still be bound with no row to receive on: a PENDING direct row that aged out and an
+  /// expired invite not yet swept. The mediator skips a DID that is not bound to this account.
+  ///
+  /// A DID the `mailboxes` table or Navia knows as a mailbox, or Navia cannot answer for, is not
+  /// named.
+  ///
+  /// - Throws: also `MailboxesUnknownError` when Navia answers for none: the close would name
+  ///   nothing and still succeed.
   private func receiveDids() async throws -> [String] {
     var listed = Set(try await mailboxRegistry.mailboxDids().map(CodeUnitKey.init))
     var dids: [String] = []
@@ -216,9 +228,17 @@ public struct DeleteAccountUseCase: Sendable {
       try await mediatorRoutingRepository.agedOutPendingDids(),
       try await inviteRepository.expiredInviteDidsOrThrow(),
     ]
+    var answered = false
+    var unanswered = false
     for did in sources.joined() where !did.isBlank && listed.insert(CodeUnitKey(did)).inserted {
-      dids.append(did)
+      guard let mailbox = try await mailboxVerdict(did) else {
+        unanswered = true
+        continue
+      }
+      answered = true
+      if !mailbox { dids.append(did) }
     }
+    if unanswered && !answered { throw MailboxesUnknownError() }
     return dids
   }
 
@@ -243,3 +263,6 @@ public struct DeleteAccountUseCase: Sendable {
     return false
   }
 }
+
+/// Navia answered for none of the account's DIDs.
+private struct MailboxesUnknownError: Error {}

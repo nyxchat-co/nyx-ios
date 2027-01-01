@@ -988,14 +988,18 @@ public final class SessionContainer: Sendable {
     let maximum = app.maximumAnonymity
     let directory = deviceDirectory
     let migrator = mailboxMigrator
+    let navia = app.naviaManager
+    let verdict: MailboxVerdict = { try await navia.mailboxVerdictIfOpen($0) }
     let handOver = HandOverGroupsUseCase(
       messages: messageRepository, groups: groupRepository, mailboxes: mailboxRepository,
+      mailboxVerdict: verdict,
       isMaximum: { maximum.isOn },
       isMain: { (try? await directory.isMain()) ?? false },
       ownMoveEnds: { await migrator.ownMoveEnds(groupId: $0) })
     return DeleteAccountUseCase(
       inviteRepository: inviteRepository, mediatorRoutingRepository: mediatorRoutingRepository,
-      mailboxRegistry: mailboxRepository, channel: app.accountCloseChannel, handOver: handOver,
+      mailboxRegistry: mailboxRepository, mailboxVerdict: verdict,
+      channel: app.accountCloseChannel, handOver: handOver,
       otherDevices: accountDeleteSync,
       retire: { [retire = app.retireDevice()] in try await retire(notice: false) })
   }

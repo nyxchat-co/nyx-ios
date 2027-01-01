@@ -27,8 +27,6 @@ public struct EndedGroupMembershipStore: Sendable {
     }
   }
 
-  /// The memberships that ended before `endedBefore` whose DID still has its keys in Navia, oldest
-  /// first.
   /// The group DIDs of ended memberships whose keys are still here: the mediator may still have
   /// them bound to this account.
   public func getDidsWithKeys() async throws -> [String] {
@@ -39,6 +37,8 @@ public struct EndedGroupMembershipStore: Sendable {
     }
   }
 
+  /// The memberships that ended before `endedBefore` whose DID still has its keys in Navia, oldest
+  /// first.
   public func getWithKeysEndedBefore(endedBefore: Int64) async throws
     -> [EndedGroupMembershipRecord]
   {

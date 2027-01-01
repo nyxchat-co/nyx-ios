@@ -38,6 +38,20 @@ struct NaviaManagerWhistleTests {
 
   private let whistle = NaviaFixture.generatedDID
 
+  @Test("the mailbox verdict is nil where the registry cannot be read, and a closed Navia throws")
+  func mailboxVerdict() async throws {
+    let closed = manager()
+    await #expect(throws: NaviaClosedError.self) {
+      try await closed.mailboxVerdictIfOpen("did:peer:other")
+    }
+    let manager = try await managerWithWhistle()
+    #expect(try await manager.mailboxVerdictIfOpen("did:peer:other") == false)
+
+    navia.failRegistryReads()
+
+    #expect(try await manager.mailboxVerdictIfOpen("did:peer:third") == nil)
+  }
+
   @Test("a whistle DID is recorded in the registry before it is returned, as not established")
   func registersTheDid() async throws {
     let manager = manager()

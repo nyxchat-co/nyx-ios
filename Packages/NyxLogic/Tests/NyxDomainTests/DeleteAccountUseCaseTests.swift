@@ -61,19 +61,38 @@ struct DeleteAccountUseCaseTests {
   private let messages = FakeMessageRepository()
   private let groups = FakeGroupRepository()
   private let clock = TestClock()
+  private let navia = OSAllocatedUnfairLock(initialState: [String: Word]())
+
+  /// What Navia says of a DID other than "not a mailbox".
+  enum Word: Sendable {
+    case mailbox, unreadable, closed
+  }
+
+  private var verdict: MailboxVerdict {
+    let navia = navia
+    return { did in
+      switch navia.withLock({ $0[did] }) {
+      case .mailbox: return true
+      case .unreadable: return nil
+      case .closed: throw TestFailure("closed")
+      case nil: return false
+      }
+    }
+  }
 
   init() { channel = Channel(timeline) }
 
   private var handOver: HandOverGroupsUseCase {
     HandOverGroupsUseCase(
-      messages: messages, groups: groups, mailboxes: mailboxes, isMaximum: { false },
+      messages: messages, groups: groups, mailboxes: mailboxes, mailboxVerdict: verdict,
+      isMaximum: { false },
       isMain: { true }, ownMoveEnds: { _ in [] }, sleeper: clock)
   }
 
   /// Groups we administer, each with a member who can take over, as `did:b`. Leaving one records
-  /// "hand-over" and runs `leaving`.
+  /// "hand-over" and runs `leaving`. With `thenClosed` the database closes with the first leave.
   private func givenAdminGroups(
-    _ ids: [String], hidden: Set<String> = [], unable: Set<String> = [],
+    _ ids: [String], hidden: Set<String> = [], unable: Set<String> = [], thenClosed: Bool = false,
     leaving: @escaping @Sendable () async -> Void = {}
   ) {
     let left = OSAllocatedUnfairLock(initialState: Set<String>())
@@ -87,6 +106,9 @@ struct DeleteAccountUseCaseTests {
     messages.stub { $0.getConversationsIncludingHidden = { TestStreams.of(conversations) } }
     groups.stub {
       $0.observeGroupAdmin = { id in
+        if thenClosed, !left.withLock({ $0.isEmpty }) {
+          return TestStreams.failing(TestFailure("closed"))
+        }
         let isUs = !left.withLock { $0.contains(id) }
         return TestStreams.of(
           unable.contains(id)
@@ -108,14 +130,15 @@ struct DeleteAccountUseCaseTests {
     let timeline = timeline
     return DeleteAccountUseCase(
       inviteRepository: invites, mediatorRoutingRepository: routing, mailboxRegistry: mailboxes,
-      channel: channel, handOver: handOver, retire: { timeline.record("retire") },
+      mailboxVerdict: verdict, channel: channel, handOver: handOver,
+      retire: { timeline.record("retire") },
       log: NyxLog(.websocket), sleeper: clock)
   }
 
   private func wipeFails(_ timeline: Timeline) -> DeleteAccountUseCase {
     DeleteAccountUseCase(
       inviteRepository: invites, mediatorRoutingRepository: routing, mailboxRegistry: mailboxes,
-      channel: channel, handOver: handOver,
+      mailboxVerdict: verdict, channel: channel, handOver: handOver,
       retire: {
         timeline.record("retire")
         throw TestFailure("db")
@@ -142,7 +165,8 @@ struct DeleteAccountUseCaseTests {
     let timeline = timeline
     let useCase = DeleteAccountUseCase(
       inviteRepository: invites, mediatorRoutingRepository: routing, mailboxRegistry: mailboxes,
-      channel: channel, handOver: handOver, otherDevices: TimelineNotice(timeline: timeline),
+      mailboxVerdict: verdict, channel: channel, handOver: handOver,
+      otherDevices: TimelineNotice(timeline: timeline),
       retire: { timeline.record("retire") })
 
     #expect(await useCase() == .deleted)
@@ -268,7 +292,8 @@ struct DeleteAccountUseCaseTests {
     let timeline = timeline
     let useCase = DeleteAccountUseCase(
       inviteRepository: invites, mediatorRoutingRepository: routing, mailboxRegistry: mailboxes,
-      channel: channel, handOver: handOver, otherDevices: TimelineNotice(timeline: timeline),
+      mailboxVerdict: verdict, channel: channel, handOver: handOver,
+      otherDevices: TimelineNotice(timeline: timeline),
       retire: { timeline.record("retire") })
 
     #expect(await useCase() == .deleted)
@@ -342,6 +367,37 @@ struct DeleteAccountUseCaseTests {
     #expect(await useCase() == outcome)
 
     #expect(timeline.events.last == "stop:false")
+  }
+
+  @Test("a group left stays left when the session closes under the delete")
+  func aLeaveIsRemembered() async throws {
+    givenAdminGroups(["g"], thenClosed: true)
+    channel.answer(false, false, false)
+
+    #expect(await useCase() == .failedHandedOver)
+  }
+
+  @Test("a DID that Navia knows as a mailbox, or cannot answer for, is not named")
+  func naviasMailboxesAreNotNamed() async throws {
+    routing.conversationDids = ["here", "restored", "unreadable"]
+    navia.withLock { $0 = ["restored": .mailbox, "unreadable": .unreadable] }
+
+    #expect(await useCase() == .deleted)
+
+    #expect(channel.pages.map(\.dids) == [["here"]])
+  }
+
+  @Test(
+    "a delete that cannot tell its DIDs from mailboxes fails with no page",
+    arguments: [(["a", "gone"], Word.closed), (["gone"], Word.unreadable)])
+  func aDeleteThatCannotTellFails(dids: [String], word: Word) async throws {
+    routing.conversationDids = dids
+    navia.withLock { $0 = ["gone": word] }
+
+    #expect(await useCase() == .failed)
+
+    #expect(channel.pages.isEmpty)
+    #expect(timeline.events == ["stop:true", "stop:false"])
   }
 
   @Test("erase only wipes the phone with no frame")

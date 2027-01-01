@@ -49,6 +49,22 @@ extension NaviaManager {
     return keep(mailboxVerdict: !value.isEmpty, for: did)
   }
 
+  /// `isMailboxDidIfOpen(_:)` for a caller that leaves out what it cannot be sure of: nil when the
+  /// registry cannot be read for `did`.
+  ///
+  /// - Throws: `NaviaClosedError` when Navia is not open, which holds for every DID.
+  public func mailboxVerdictIfOpen(_ did: String) async throws -> Bool? {
+    do {
+      return try await isMailboxDidIfOpen(did)
+    } catch let closed as NaviaClosedError {
+      throw closed
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      return nil
+    }
+  }
+
   /// Whether the mediator has accepted the AUTH of mailbox account `did` before: it then asks for
   /// the lower proof-of-work cost. False for an unknown DID.
   ///

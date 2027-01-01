@@ -6931,9 +6931,6 @@ shows a nickname where there is one, where Android shows the name from the group
   `DeleteAccountUseCase` once the mediator is reached and before the first `account-close` page,
   for at most 10 s; the delete screen lists the groups with the next admin.
 
-Differs from Android: a delete that failed after a group was handed over announces the DIDs
-again, as after any failed delete.
-
 ## Before launch
 
 What the shipping build still needs, each found by a stage that could not settle it:

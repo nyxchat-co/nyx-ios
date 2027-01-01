@@ -14,6 +14,7 @@ struct HandOverGroupsUseCaseTests {
     var main = true
     var moving: Set<String> = []
     var owed: [String: (from: String, answers: Replies<GroupFanOutResult>)] = [:]
+    var navia: [String: Bool?] = [:]
   }
 
   private static let sent = GroupFanOutResult(sent: 1, queued: 0)
@@ -31,6 +32,7 @@ struct HandOverGroupsUseCaseTests {
     let world = world
     return HandOverGroupsUseCase(
       messages: messages, groups: groups, mailboxes: mailboxes,
+      mailboxVerdict: { did in world.withLock { $0.navia[did] ?? false } },
       isMaximum: { world.withLock { $0.maximum } }, isMain: { world.withLock { $0.main } },
       ownMoveEnds: { id in
         onLook(id)
@@ -205,6 +207,29 @@ struct HandOverGroupsUseCaseTests {
     #expect(left == ["a to did:b"])
     #expect(resends("owed-moving") == 0)
     #expect(resends("owed-mailbox") == 0)
+  }
+
+  @Test("a DID that Navia knows as a mailbox, or cannot answer for, speaks for no group")
+  func asksNaviaToo() async throws {
+    let ids = ["a", "restored", "unreadable"]
+    givenGroups(
+      ids,
+      admins: Dictionary(
+        uniqueKeysWithValues: ids.map { ($0, GroupAdmin(isUs: true, successors: ["did:b"])) }),
+      owing: ["owed": ("did:us-owed", [Self.sent])])
+    world.withLock {
+      $0.navia = [
+        "did:us-restored": true, "did:us-unreadable": nil, "did:us-owed": true,
+      ]
+    }
+    let useCase = useCase()
+
+    let planned = try await useCase.plan()
+    try await useCase(planned)
+
+    #expect(planned.map(\.successor) == ["did:b", nil, nil])
+    #expect(left == ["a to did:b"])
+    #expect(resends("owed") == 0)
   }
 
   @Test("no further group is left once the delete has given up")

@@ -1,4 +1,10 @@
 import NyxFoundation
+import os
+
+/// Navia's own word on whether a DID of ours is a mailbox, asked beside the `mailboxes` table: a
+/// restore can bring a mailbox back with no row. nil where it cannot tell for this DID; it throws
+/// where it can tell for none, as while it is closed.
+public typealias MailboxVerdict = @Sendable (_ did: String) async throws -> Bool?
 
 /// A group this account administers with others in it, as an account delete finds it. `successor`
 /// is the member who takes it over, the longest standing of those who can, and nil where nobody
@@ -37,10 +43,14 @@ public struct HandOverGroupsUseCase: Sendable {
   private let messages: any MessageRepository
   private let groups: any GroupRepository
   private let mailboxes: any MailboxRegistry
+  private let mailboxVerdict: MailboxVerdict
   private let isMaximum: @Sendable () -> Bool
   private let isMain: @Sendable () async -> Bool
   private let ownMoveEnds: @Sendable (String) async -> [String]
   private let sleeper: any Clock<Duration>
+  /// The groups `callAsFunction` has left, for `anyLeft`: the session can close under a delete,
+  /// and a closed database no longer says so.
+  private let left = OSAllocatedUnfairLock(initialState: Set<String>())
 
   /// `ownMoveEnds` are both DIDs of our own move of a group that is under way or was just made,
   /// else none (`GroupMoveLeave`).
@@ -48,19 +58,21 @@ public struct HandOverGroupsUseCase: Sendable {
     messages: any MessageRepository,
     groups: any GroupRepository,
     mailboxes: any MailboxRegistry,
+    mailboxVerdict: @escaping MailboxVerdict,
     isMaximum: @escaping @Sendable () -> Bool,
     isMain: @escaping @Sendable () async -> Bool,
     ownMoveEnds: @escaping @Sendable (String) async -> [String]
   ) {
     self.init(
-      messages: messages, groups: groups, mailboxes: mailboxes, isMaximum: isMaximum,
-      isMain: isMain, ownMoveEnds: ownMoveEnds, sleeper: ContinuousClock())
+      messages: messages, groups: groups, mailboxes: mailboxes, mailboxVerdict: mailboxVerdict,
+      isMaximum: isMaximum, isMain: isMain, ownMoveEnds: ownMoveEnds, sleeper: ContinuousClock())
   }
 
   init(
     messages: any MessageRepository,
     groups: any GroupRepository,
     mailboxes: any MailboxRegistry,
+    mailboxVerdict: @escaping MailboxVerdict,
     isMaximum: @escaping @Sendable () -> Bool,
     isMain: @escaping @Sendable () async -> Bool,
     ownMoveEnds: @escaping @Sendable (String) async -> [String],
@@ -69,6 +81,7 @@ public struct HandOverGroupsUseCase: Sendable {
     self.messages = messages
     self.groups = groups
     self.mailboxes = mailboxes
+    self.mailboxVerdict = mailboxVerdict
     self.isMaximum = isMaximum
     self.isMain = isMain
     self.ownMoveEnds = ownMoveEnds
@@ -120,7 +133,8 @@ public struct HandOverGroupsUseCase: Sendable {
       // A leave that has begun is finished whatever becomes of the caller, so a cancel is looked
       // at between two
       try Task.checkCancellation()
-      _ = await groups.leaveGroup(groupId: group.groupId, successor: successor)
+      let result = await groups.leaveGroup(groupId: group.groupId, successor: successor)
+      if result.value != nil { left.withLock { _ = $0.insert(group.groupId) } }
     }
     var owed = try await groups.getGroupsWithPendingLeave()
     while !owed.isEmpty {
@@ -137,8 +151,11 @@ public struct HandOverGroupsUseCase: Sendable {
     }
   }
 
-  /// Whether any of `planned` has been left: we are its admin no more.
+  /// Whether any of `planned` has been left: its leave here succeeded, or we are its admin no
+  /// more.
   public func anyLeft(_ planned: [AdminGroup]) async -> Bool {
+    let gone = left.withLock { $0 }
+    if planned.contains(where: { gone.contains($0.groupId) }) { return true }
     for group in planned {
       let admins = groups.observeGroupAdmin(groupId: group.groupId)
       if let admin = try? await admins.first(where: { _ in true }), !admin.isUs { return true }
@@ -167,7 +184,8 @@ public struct HandOverGroupsUseCase: Sendable {
   /// closed right after, which would tie the DIDs to each other.
   private func maySpeak(_ groupId: String, from ourDid: String?) async -> Bool {
     guard let ourDid, let boxes = try? await mailboxes.mailboxDids(),
-      !boxes.contains(where: { KotlinText.equals($0, ourDid) })
+      !boxes.contains(where: { KotlinText.equals($0, ourDid) }),
+      (try? await mailboxVerdict(ourDid)) == false
     else { return false }
     return await ownMoveEnds(groupId).isEmpty
   }

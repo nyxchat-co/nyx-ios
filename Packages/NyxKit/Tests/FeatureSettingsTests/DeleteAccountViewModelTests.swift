@@ -81,9 +81,11 @@ struct DeleteAccountViewModelTests {
         DeleteAccountUseCase(
           inviteRepository: FakeInviteRepository(),
           mediatorRoutingRepository: FakeMediatorRoutingRepository(),
-          mailboxRegistry: FakeMailboxRegistry(), channel: channel,
+          mailboxRegistry: FakeMailboxRegistry(), mailboxVerdict: { _ in false },
+          channel: channel,
           handOver: HandOverGroupsUseCase(
             messages: messages, groups: groups, mailboxes: FakeMailboxRegistry(),
+            mailboxVerdict: { _ in false },
             isMaximum: { isMaximum.withLock { $0 } }, isMain: { true },
             ownMoveEnds: { _ in [] }),
           retire: {
