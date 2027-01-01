@@ -16,8 +16,8 @@ import NyxProtocol
 ///   device's to repeat;
 /// - a line about the chat that both devices wrote for one event is kept once.
 ///
-/// It runs inside the caller's transaction and leaves the conversations alone, their unread counts
-/// included.
+/// It runs inside the caller's transaction and leaves the conversations alone, but for an unread
+/// count of more messages than the chat holds unread.
 struct HistoryFiling {
   private typealias Key = [UInt8]
 
@@ -38,6 +38,11 @@ struct HistoryFiling {
     case underItsRowId
     case underItsWireId
   }
+
+  /// A message from someone else that is not read: ours travel under their local id, and one that
+  /// another device of ours sent is marked `from_sync`.
+  private static let unread =
+    "status NOT IN ('READ', 'SENT') AND wire_id <> id AND from_sync = 0 AND type <> 'SYSTEM'"
 
   private static let owedCopies: Set<String> = ["SENDING", "FAILED", "AWAITING_SESSION"]
 
@@ -116,6 +121,7 @@ struct HistoryFiling {
   mutating func settle(files: [String]) throws {
     try dropLinesHeldTwice()
     try readWhatWasRead()
+    try countWhatIsHeld()
     try settleItems(files: files)
   }
 
@@ -215,8 +221,8 @@ struct HistoryFiling {
     for chat in heldBefore.keys {
       let beyond = try session.rows(
         """
-        SELECT id FROM messages WHERE conversation_id = ?1 AND status <> 'READ' AND wire_id <> id \
-        AND from_sync = 0 AND type <> 'SYSTEM' ORDER BY timestamp DESC, id DESC \
+        SELECT id FROM messages WHERE conversation_id = ?1 AND \(Self.unread) \
+        ORDER BY timestamp DESC, id DESC \
         LIMIT -1 OFFSET (SELECT unread_count FROM conversations WHERE id = ?1)
         """, [Self.value(chat)])
       for row in beyond where takenMessages.contains(Self.key(row["id"])) {
@@ -224,6 +230,15 @@ struct HistoryFiling {
           "UPDATE messages SET status = 'READ' WHERE id = ?", [row["id"] ?? .null])
       }
     }
+  }
+
+  /// What was read on the main device while the history was on its way is read in what came: the
+  /// count is no more than the messages held unread.
+  private func countWhatIsHeld() throws {
+    let held =
+      "(SELECT COUNT(*) FROM messages WHERE conversation_id = conversations.id AND \(Self.unread))"
+    try session.execute(
+      "UPDATE conversations SET unread_count = \(held) WHERE unread_count > \(held)", [])
   }
 
   /// An item whose file did not come is fetched again, or ends as expired when it has no blob to

@@ -87,7 +87,9 @@ public struct SyncSettingsState: Sendable, Hashable {
 public enum SyncItem: Sendable, Equatable {
   case sent(conv: String, inner: JSONObject)
   case recv(conv: String, from: String, receivedAt: Int64, inner: JSONObject)
-  case read(conv: String, until: Int64)
+  /// `ids` are the wire ids of the messages just read, the newest last; nil from an app that does
+  /// not name them.
+  case read(conv: String, until: Int64, ids: [String]? = [])
   case conv(SyncConversationState)
   case localDelete(conv: String, ids: [String])
   case settings(SyncSettingsState)
@@ -108,7 +110,7 @@ public enum SyncItem: Sendable, Equatable {
   /// The chat the item is about, when it names one.
   public var conversationId: String? {
     switch self {
-    case .sent(let conv, _), .recv(let conv, _, _, _), .read(let conv, _),
+    case .sent(let conv, _), .recv(let conv, _, _, _), .read(let conv, _, _),
       .localDelete(let conv, _):
       conv
     case .conv(let state): state.conv
@@ -133,9 +135,10 @@ public enum SyncItem: Sendable, Equatable {
       json.put("from", from)
       json.put("received_at", receivedAt)
       json.put(Self.fieldInner, inner)
-    case .read(let conv, let until):
+    case .read(let conv, let until, let ids):
       json.put(Self.fieldConv, conv)
       json.put("until", until)
+      if let ids { json.put("ids", JSONArray(ids)) }
     case .conv(let state):
       json.put(Self.fieldConv, state.conv)
       json.put("rev", state.rev)
@@ -176,7 +179,7 @@ public enum SyncItem: Sendable, Equatable {
         conv: conv, from: from, receivedAt: json.optLong("received_at"), inner: inner)
     case .read:
       guard let conv = json.optNonEmptyString(fieldConv), json.has("until") else { return nil }
-      return .read(conv: conv, until: json.optLong("until"))
+      return decodeRead(json, conv: conv, until: json.optLong("until"))
     case .conv:
       guard let conv = json.optNonEmptyString(fieldConv), json.has("rev") else { return nil }
       return .conv(
@@ -210,6 +213,51 @@ public enum SyncItem: Sendable, Equatable {
   }
 }
 
+extension SyncItem {
+  /// A `read` naming the newest of `wireIds`, the newest last, that it has room for: a peer chooses
+  /// its ids, and they can be longer than ours.
+  public static func read(conv: String, until: Int64, newestOf wireIds: [String]) -> SyncItem {
+    var seen = Set<[UInt8]>()
+    let distinct = wireIds.filter { seen.insert(Array($0.utf8)).inserted }
+    var room = SyncBody.maxReadBytes - bytes(of: .read(conv: conv, until: until))
+    var first = distinct.endIndex
+    let lowest = max(0, distinct.count - SyncBody.maxIds)
+    while first > lowest {
+      // The id as JSON writes it, and the comma before it
+      room -= bytes(of: distinct[first - 1]) + 1
+      if room < 0 { break }
+      first -= 1
+    }
+    return .read(conv: conv, until: until, ids: Array(distinct[first...]))
+  }
+
+  /// Ids that are no list, or more than an item may hold, count as not named: the read still stands
+  /// up to its time.
+  private static func decodeRead(_ json: JSONObject, conv: String, until: Int64) -> SyncItem {
+    guard let array = json.optJSONArray("ids"), array.count <= SyncBody.maxIds else {
+      return .read(conv: conv, until: until, ids: nil)
+    }
+    let named = SyncItem.read(
+      conv: conv, until: until,
+      ids: (0..<array.count).compactMap { array.optNonEmptyString($0) })
+    return bytes(of: named) <= SyncBody.maxReadBytes
+      ? named : .read(conv: conv, until: until, ids: nil)
+  }
+
+  private static func bytes(of item: SyncItem) -> Int {
+    item.encoded().serialized()?.utf8.count ?? .max
+  }
+
+  private static func bytes(of id: String) -> Int {
+    // Without the brackets of the array that holds it alone
+    var array = JSONArray()
+    array.put(.string(id))
+    var object = JSONObject()
+    object.put("i", array)
+    return (object.serialized()?.utf8.count ?? .max) - #"{"i":[]}"#.utf8.count
+  }
+}
+
 /// The body of a `navia/1.0/sync` frame: `{"items": [{"t": ...}]}`.
 public enum SyncBody {
   public static let fieldItems = "items"
@@ -217,8 +265,12 @@ public enum SyncBody {
   /// The most items one frame is read for; the rest is ignored.
   public static let maxItems = 256
 
-  /// The most wire ids one `local-delete` item holds; a longer list is cut on the way in.
+  /// The most wire ids one `local-delete` or `read` item holds.
   public static let maxIds = 500
+
+  /// What one `read` item takes as JSON: one that waits long at Maximum still leaves in a frame
+  /// with others.
+  public static let maxReadBytes = 24 * 1024
 
   /// The longest nickname or name an item carries; a longer one is cut on the way in.
   public static let maxText = 256

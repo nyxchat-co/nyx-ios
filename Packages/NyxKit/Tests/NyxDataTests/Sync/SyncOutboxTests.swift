@@ -96,7 +96,7 @@ struct SyncOutboxTests {
     try await link("d2")
     await outbox.sent(conversationId: "note-1", inner: Self.inner)
     await outbox.localDelete(conversationId: "note-1", wireIds: ["m1"])
-    await outbox.read(conversationId: "note-1", until: 5)
+    await outbox.read(conversationId: "note-1", until: 5, wireIds: [])
     await outbox.conversationChanged("note-1")
 
     let rows = try await store.pending(deviceId: "d2")
@@ -152,8 +152,8 @@ struct SyncOutboxTests {
   func readWaits() async throws {
     try await seedChat()
     try await link("d2")
-    await outbox.read(conversationId: Self.conversation, until: 10)
-    await outbox.read(conversationId: Self.conversation, until: 20)
+    await outbox.read(conversationId: Self.conversation, until: 10, wireIds: [])
+    await outbox.read(conversationId: Self.conversation, until: 20, wireIds: [])
 
     #expect(wire.sent.isEmpty)
     let rows = try await store.pending(deviceId: "d2")
@@ -161,6 +161,26 @@ struct SyncOutboxTests {
 
     await outbox.flush()
     #expect(wire.sent.count == 1)
+  }
+
+  @Test("a read joined with a queued one has the later time and the ids of both")
+  func readsJoin() async throws {
+    try await seedChat()
+    try await link("d2")
+    func queued() async throws -> SyncItem? {
+      let row = try #require(try await store.pending(deviceId: "d2").first)
+      return SyncItem.decode(try JSONObject(parsing: row.body))
+    }
+    await outbox.read(conversationId: Self.conversation, until: 20, wireIds: ["a", "b"])
+    await outbox.read(conversationId: Self.conversation, until: 10, wireIds: ["c", "a"])
+
+    #expect(
+      try await queued() == .read(conv: Self.conversation, until: 20, ids: ["c", "a", "b"]))
+
+    // Nothing new to say: the item keeps its place and its bytes
+    await outbox.read(conversationId: Self.conversation, until: 5, wireIds: ["b"])
+    #expect(
+      try await queued() == .read(conv: Self.conversation, until: 20, ids: ["c", "a", "b"]))
   }
 
   @Test("a mute, a delete for me and a setting wait for a frame of the person")
@@ -242,7 +262,7 @@ struct SyncOutboxTests {
     try await link("d2")
     await SyncOutbox.$applyingRemote.withValue(true) {
       await outbox.sent(conversationId: Self.conversation, inner: Self.inner)
-      await outbox.read(conversationId: Self.conversation, until: 10)
+      await outbox.read(conversationId: Self.conversation, until: 10, wireIds: [])
       await outbox.localDelete(conversationId: Self.conversation, wireIds: ["m1"])
     }
 
@@ -253,7 +273,7 @@ struct SyncOutboxTests {
   func noRecursion() async throws {
     try await seedChat()
     try await link("d2")
-    await outbox.read(conversationId: Self.conversation, until: 10)
+    await outbox.read(conversationId: Self.conversation, until: 10, wireIds: [])
     outbox.frameWent(to: "peer-d2")
 
     #expect(wire.sent.isEmpty)

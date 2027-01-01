@@ -155,18 +155,50 @@ extension MessageRepositoryImpl {
   }
 
   public func markMessagesAsRead(conversationId: String, messageIds: [String]) async throws {
-    var newest: Int64?
-    for messageId in messageIds {
-      try await messageStore.updateMessageStatus(
-        messageId: messageId, status: MessageStatus.read.rawValue)
-      if let row = try await messageStore.getMessageById(messageId) {
-        newest = max(newest ?? row.timestamp, row.timestamp)
+    let marked: [MessageRecord]
+    if try await historyOwed.withLock({ $0 })?() == true {
+      marked = try await markReadBeforeTheHistory(conversationId, messageIds)
+    } else {
+      var rows: [MessageRecord] = []
+      for messageId in messageIds {
+        try await messageStore.updateMessageStatus(
+          messageId: messageId, status: MessageStatus.read.rawValue)
+        if let row = try await messageStore.getMessageById(messageId) { rows.append(row) }
       }
+      try await refreshUnreadCount(conversationId)
+      marked = rows
     }
-    try await refreshUnreadCount(conversationId)
-    // The other devices read the chat up to the newest message this call marked
-    if let newest {
-      await syncRecorder.withLock { $0 }?.read(conversationId: conversationId, until: newest)
+    // The other devices read the chat up to the newest message this call marked, and those named
+    let rows = marked.sorted { $0.timestamp < $1.timestamp }
+    if let newest = rows.last?.timestamp {
+      await syncRecorder.withLock { $0 }?.read(
+        conversationId: conversationId, until: newest, wireIds: rows.map(\.wireId))
+    }
+  }
+
+  /// The count holds messages that are still to come, and those stay unread by it: it only loses
+  /// the ones read now.
+  private func markReadBeforeTheHistory(
+    _ conversationId: String, _ messageIds: [String]
+  ) async throws -> [MessageRecord] {
+    let ownId = try await currentUserIdOf(conversationId)
+    let messageStore = messageStore
+    let conversationStore = conversationStore
+    return try await transaction {
+      var read: [MessageRecord] = []
+      for messageId in messageIds {
+        guard let row = try await messageStore.getMessageById(messageId),
+          !KotlinText.equals(row.senderId, ownId),
+          !KotlinText.equals(row.status, MessageStatus.read.rawValue)
+        else { continue }
+        try await messageStore.updateMessageStatus(
+          messageId: messageId, status: MessageStatus.read.rawValue)
+        read.append(row)
+      }
+      if !read.isEmpty {
+        try await conversationStore.lowerUnread(conversationId: conversationId, by: read.count)
+      }
+      return read
     }
   }
 
@@ -177,10 +209,13 @@ extension MessageRepositoryImpl {
     // turn read
     let ownId = try await currentUserIdOf(conversationId)
     if KotlinText.isBlank(ownId) { return }
+    // Named before they are marked: the newest an item has room for
+    let wireIds = try await messageStore.unreadIncomingWireIds(
+      conversationId: conversationId, currentUserId: ownId, limit: SyncBody.maxIds)
     let marked = try await messageStore.markIncomingAsRead(
       conversationId: conversationId, currentUserId: ownId)
     try await refreshUnreadCount(conversationId)
-    if marked > 0 { await recordRead(conversationId) }
+    if marked > 0 { await recordRead(conversationId, wireIds: wireIds) }
   }
 
   public func markConversationsRead(conversationIds: [String]) async throws {

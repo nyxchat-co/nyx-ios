@@ -77,6 +77,44 @@ struct SyncWireTests {
         {"conv":"c"}]}
         """)
     let items = SyncBody.decode(.object(body))
-    #expect(items == [.read(conv: "c", until: 5)])
+    #expect(items == [.read(conv: "c", until: 5, ids: nil)])
+  }
+
+  @Test("a read keeps the newest ids that fit the item, by number and by bytes")
+  func readKeepsTheNewestIds() throws {
+    func ids(_ item: SyncItem) throws -> [String] {
+      guard case .read(_, _, let ids) = item else {
+        Issue.record("not a read")
+        return []
+      }
+      return try #require(ids)
+    }
+    let many = (0..<600).map { "m\($0)" }
+    #expect(
+      try ids(.read(conv: "c", until: 1, newestOf: many + ["m599"])) == Array(many.suffix(500)))
+
+    let long = (0..<200).map { "\($0)" + String(repeating: "/", count: 100) }
+    let item = SyncItem.read(conv: "c", until: 1, newestOf: long)
+    let kept = try ids(item)
+    let bytes = try #require(item.encoded().serialized()).utf8.count
+    // A slash takes two bytes on the wire, and one more id would not fit
+    #expect(bytes <= SyncBody.maxReadBytes && bytes > SyncBody.maxReadBytes - 250)
+    #expect(kept.count < 200 && kept == Array(long.suffix(kept.count)))
+  }
+
+  @Test(
+    "ids that are missing, no list or over a limit leave the read standing up to its time",
+    arguments: [
+      #"{"t":"read","conv":"c","until":9}"#,
+      #"{"t":"read","conv":"c","until":9,"ids":"m1"}"#,
+      #"{"t":"read","conv":"c","until":9,"ids":["#
+        + Array(repeating: "\"a\"", count: 501).joined(separator: ",") + "]}",
+      #"{"t":"read","conv":"c","until":9,"ids":[""#
+        + String(repeating: "a", count: 24 * 1024) + #""]}"#,
+    ])
+  func readWithoutUsableIds(text: String) throws {
+    let item = SyncItem.decode(try JSONObject(parsing: text))
+
+    #expect(item == .read(conv: "c", until: 9, ids: nil))
   }
 }

@@ -427,10 +427,11 @@ public struct MessageStore: Sendable {
   /// how many messages the chat window holds. It starts the clock of every one of them that has a
   /// lifetime and no clock yet.
   ///
-  /// With `until`, only the messages written at or before it, and their clocks start at `until`:
-  /// another device of the account read the chat then (navia's `docs/protocol.md`, 7.7).
+  /// With `until`, only the messages written at or before it and those `named`, and their clocks
+  /// start at `until`: another device of the account read the chat then (navia's
+  /// `docs/protocol.md`, 7.7). It names them because their time here can be later than that.
   public func markIncomingAsRead(
-    conversationId: String, currentUserId: String, until: Int64? = nil
+    conversationId: String, currentUserId: String, until: Int64? = nil, named: [String] = []
   ) async throws -> Int {
     try await database.write { db in
       var arguments: StatementArguments = [
@@ -442,6 +443,11 @@ public struct MessageStore: Sendable {
         arguments += ["until": until]
         start = ":until"
         bound = " AND timestamp <= :until"
+        if !named.isEmpty {
+          let list = SQLListParameter("named", named)
+          arguments = arguments &+ list.arguments
+          bound = " AND (timestamp <= :until OR id IN (\(list.placeholders)))"
+        }
       }
       try db.execute(
         sql: """
@@ -452,6 +458,45 @@ public struct MessageStore: Sendable {
           """,
         arguments: arguments)
       return db.changesCount
+    }
+  }
+
+  /// The wire ids of the newest `limit` unread messages from others, the newest last.
+  public func unreadIncomingWireIds(
+    conversationId: String, currentUserId: String, limit: Int
+  ) async throws -> [String] {
+    try await database.read { db in
+      try String.fetchAll(
+        db,
+        sql: """
+          SELECT wire_id FROM messages WHERE conversation_id = :conversationId \
+          AND sender_id <> :currentUserId AND status <> 'READ' AND type <> 'SYSTEM' \
+          ORDER BY timestamp DESC, id DESC LIMIT :limit
+          """,
+        arguments: [
+          "conversationId": conversationId, "currentUserId": currentUserId, "limit": limit,
+        ]
+      ).reversed()
+    }
+  }
+
+  /// The message from someone else stamped nearest to `at`, no further from it than `within`.
+  public func nearestIncoming(
+    conversationId: String, currentUserId: String, at: Int64, within: Int64
+  ) async throws -> String? {
+    try await database.read { db in
+      try String.fetchOne(
+        db,
+        sql: """
+          SELECT id FROM messages WHERE conversation_id = :conversationId \
+          AND sender_id <> :currentUserId AND type <> 'SYSTEM' \
+          AND timestamp BETWEEN :at - :within AND :at + :within \
+          ORDER BY ABS(timestamp - :at), timestamp LIMIT 1
+          """,
+        arguments: [
+          "conversationId": conversationId, "currentUserId": currentUserId, "at": at,
+          "within": within,
+        ])
     }
   }
 

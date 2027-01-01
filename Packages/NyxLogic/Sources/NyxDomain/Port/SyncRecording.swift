@@ -9,8 +9,9 @@ public protocol SyncRecording: Sendable {
   /// inner message that was sealed, `{id, type, body, created_time}`, with a text `body`.
   func sent(conversationId: String, inner: String) async
 
-  /// The chat `conversationId` was read up to `until` (epoch ms).
-  func read(conversationId: String, until: Int64) async
+  /// The chat `conversationId` was read up to `until` (epoch ms). `wireIds` are the messages just
+  /// marked, as far as they are known, the newest last.
+  func read(conversationId: String, until: Int64, wireIds: [String]) async
 
   /// The mute, pin, archive, block or nickname of the chat changed: the item carries all five as
   /// they stand now.

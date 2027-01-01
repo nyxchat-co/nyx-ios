@@ -232,7 +232,7 @@ struct LinkWatchdogTests {
     _ = await use.link(code)
     await use.accepted(
       peerDid: "did:peer:new", LinkAcceptBody(nonce: Self.nonce, name: "Desk", platform: "ios"))
-    await maximum.read(conversationId: "c1", until: 5)
+    await maximum.read(conversationId: "c1", until: 5, wireIds: [])
     let sync = SyncStore(database: storage.database)
     let snapshot = try await sync.pending(deviceId: Self.nonce).filter { $0.conversationId == nil }
     try await sync.remove(ids: snapshot.compactMap(\.id))

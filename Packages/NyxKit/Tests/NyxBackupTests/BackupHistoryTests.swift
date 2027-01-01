@@ -497,6 +497,20 @@ final class BackupHistoryTests {
     #expect(chat["unread_count"] == .integer(1))
   }
 
+  @Test("what was read on the main device while the history was on its way lowers the count")
+  func countsWhatIsHeld() async throws {
+    // Three unread when the chat came over, two of them read on the main device since
+    try await bothChat(unread: 3)
+    try await say(main, "r1", wire: "w1", at: 100, status: "READ")
+    try await say(main, "r2", wire: "w2", at: 200, status: "READ")
+    try await say(main, "r3", wire: "w3", at: 300)
+
+    try await linked.restoreHistory(try await main.historyBackup())
+
+    let chat = try #require(try await linked.dump("conversations").first)
+    #expect(chat["unread_count"] == .integer(1))
+  }
+
   @Test("this device never sends what the main device sent or still owes")
   func neverSendsForTheMainDevice() async throws {
     try await bothChat()

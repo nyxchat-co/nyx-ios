@@ -193,7 +193,7 @@ extension ChatViewModel {
   /// disappearing-messages timer starts at the read and must not start unseen.
   public func onScreenStarted() {
     screenVisible = true
-    if state.conversation != nil && !state.messages.isEmpty {
+    if state.conversation != nil {
       markUnreadMessagesAsRead(state.messages)
     }
   }

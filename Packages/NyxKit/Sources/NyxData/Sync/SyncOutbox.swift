@@ -164,9 +164,10 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     (try? await conversations.getConversationById(id)).map(syncId) ?? id
   }
 
-  public func read(conversationId: String, until: Int64) async {
+  public func read(conversationId: String, until: Int64, wireIds: [String]) async {
     guard !Self.applyingRemote else { return }
-    await queue(.read(conv: await syncId(ofChat: conversationId), until: until), replacing: true)
+    let conv = await syncId(ofChat: conversationId)
+    await queue(.read(conv: conv, until: until, newestOf: wireIds), replacing: true)
   }
 
   public func conversationChanged(_ conversationId: String) async {
@@ -623,18 +624,24 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     }
   }
 
-  /// `item` as it is queued for `device`: a `read` keeps the later `until` of the one queued, a
-  /// `settings` keeps the members the queued one holds and this one does not; nil when the queued
+  /// `item` as it is queued for `device`: a `read` takes the later `until` and names the messages
+  /// of both it and the one queued, a `settings` keeps the members the queued one holds and this one does not; nil when the queued
   /// item already says it.
   private func merged(_ item: SyncItem, for device: OwnDeviceRecord) async throws -> SyncItem? {
     switch item {
-    case .read(let conv, let until):
+    case .read(let conv, let until, let ids):
       guard
         let queued = try await store.queued(
           deviceId: device.id, kind: "read", conversationId: conv),
-        let existing = decode(queued), case .read(_, let before) = existing
+        let existing = decode(queued), case .read(_, let before, let beforeIds) = existing
       else { return item }
-      return before >= until ? nil : item
+      let old = beforeIds ?? []
+      let new = ids ?? []
+      let named = Set(old.map { Array($0.utf8) })
+      if before >= until && new.allSatisfy({ named.contains(Array($0.utf8)) }) { return nil }
+      return .read(
+        conv: conv, until: max(before, until),
+        newestOf: before <= until ? old + new : new + old)
     case .settings(let state):
       guard
         let queued = try await store.queued(

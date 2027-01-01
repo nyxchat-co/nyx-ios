@@ -166,7 +166,7 @@ struct CallHandledSyncTests {
     try await link("d2")
     wire.answer(.held)
     await tell()
-    await outbox.read(conversationId: Self.chat, until: 5)
+    await outbox.read(conversationId: Self.chat, until: 5, wireIds: [])
 
     usesTor.withLock { $0 = true }
     wire.reset()
@@ -201,7 +201,7 @@ struct CallHandledSyncTests {
     try await link("d2")
     wire.answer(.held)
     await tell()
-    await outbox.read(conversationId: Self.chat, until: 5)
+    await outbox.read(conversationId: Self.chat, until: 5, wireIds: [])
     try await db.database.write {
       try $0.execute(
         sql: "CREATE TRIGGER keep BEFORE DELETE ON sync_outbox BEGIN SELECT RAISE(ABORT, 'x'); END")

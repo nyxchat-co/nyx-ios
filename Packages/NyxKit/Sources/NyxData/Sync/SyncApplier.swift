@@ -354,8 +354,8 @@ public final class SyncApplier: SyncFramesRepository {
     case .recv(let conv, let from, let receivedAt, let inner):
       return try await applyRecv(
         conv: conv, from: from, receivedAt: receivedAt, inner: inner)
-    case .read(let conv, let until):
-      try await applyRead(conv: conv, until: until)
+    case .read(let conv, let until, let ids):
+      try await applyRead(conv: conv, until: until, ids: ids)
     case .conv(let state):
       try await applyConv(state)
     case .localDelete(let conv, let ids):
@@ -622,16 +622,47 @@ public final class SyncApplier: SyncFramesRepository {
 
   // MARK: - State
 
-  private func applyRead(conv named: String, until: Int64) async throws {
+  /// How far from its time an app that does not name what it read may have its newest message
+  /// stamped here: each device gets a frame of its own and moves the mediator's time onto its own
+  /// clock.
+  static let copySpreadMs: Int64 = 3_000
+
+  private func applyRead(conv named: String, until: Int64, ids: [String]?) async throws {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let own = ConversationMapper.toDomainModel(record).participants.first(where: \.isCurrentUser)
     else { return }
     try await conversations.setMarkedUnread(ids: [conv], marked: false)
+    let read: [String]
+    if let ids {
+      read = try await receivedAs(ids, in: conv, own: own.userId)
+    } else {
+      let nearest = try await messages.nearestIncoming(
+        conversationId: conv, currentUserId: own.userId, at: until, within: Self.copySpreadMs)
+      read = nearest.map { [$0] } ?? []
+    }
     _ = try await messages.markIncomingAsRead(
-      conversationId: conv, currentUserId: own.userId, until: until)
+      conversationId: conv, currentUserId: own.userId, until: until, named: read)
     try await conversations.recountUnread(conversationId: conv, currentUserId: own.userId)
     await effects.readElsewhere()
+  }
+
+  /// The messages from others that `wireIds` name. An id two of them carry names none: a member
+  /// of a group can reuse the id of another member's message.
+  private func receivedAs(_ wireIds: [String], in conv: String, own: String) async throws
+    -> [String]
+  {
+    var seen = Set<[UInt8]>()
+    let distinct = wireIds.filter { seen.insert(Array($0.utf8)).inserted }
+    var found: [[UInt8]: [String]] = [:]
+    for start in stride(from: 0, to: distinct.count, by: SyncBody.maxIds) {
+      let chunk = Array(distinct[start..<min(start + SyncBody.maxIds, distinct.count)])
+      for row in try await messages.resolveWireIds(conversationId: conv, wireIds: chunk)
+      where !KotlinText.equals(row.senderId, own) {
+        found[Array(row.wireId.utf8), default: []].append(row.id)
+      }
+    }
+    return found.values.compactMap { $0.count == 1 ? $0[0] : nil }
   }
 
   private func applyConv(_ state: SyncConversationState) async throws {

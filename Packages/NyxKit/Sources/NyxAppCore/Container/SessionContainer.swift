@@ -283,6 +283,7 @@ public final class SessionContainer: Sendable {
         followers: { [unowned self] in peerFrameFollowers }, devices: deviceDirectory,
         inFlight: sendsInFlight)
       repository.setSyncRecorder(syncOutbox)
+      repository.setHistoryOwed { [unowned self] in try await owesHistory() }
       return repository
     }
   }

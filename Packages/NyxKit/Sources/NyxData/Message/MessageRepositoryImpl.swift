@@ -196,6 +196,10 @@ public final class MessageRepositoryImpl: MessageRepository, AttachmentDispatch,
   /// is built (`setSyncRecorder(_:)`).
   let syncRecorder = OSAllocatedUnfairLock<(any SyncRecording)?>(initialState: nil)
 
+  /// Whether the history of a linked device is still to come, set with `syncRecorder`
+  /// (`setHistoryOwed(_:)`); nil is never.
+  let historyOwed = OSAllocatedUnfairLock<(@Sendable () async throws -> Bool)?>(initialState: nil)
+
   /// One send queue per conversation, so a conversation's messages leave in the order they were
   /// sent.
   ///

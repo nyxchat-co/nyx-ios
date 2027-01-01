@@ -105,7 +105,7 @@ struct MailboxIsolationTests {
       _ = try await db.conversations.updateDisappear(
         conversationId: id, secs: 60, rev: 1, expectedSecs: 0, expectedRev: 0)
       try await control.owePeerTimer(ourDid: ours, peerDid: peer)
-      await sync.read(conversationId: id, until: 5)
+      await sync.read(conversationId: id, until: 5, wireIds: [])
     }
     return (control, sync)
   }
@@ -174,7 +174,7 @@ struct MailboxIsolationTests {
 
     clock.advance(by: .seconds(1))
     try await control.owePeerTimer(ourDid: Self.ours2, peerDid: Self.peer2)
-    await sync.read(conversationId: "c2", until: 9)
+    await sync.read(conversationId: "c2", until: 9, wireIds: [])
     let before = wire.sent.count
     _ = try await control.flush(from: Self.ours2, authenticatedAt: Self.start)
     _ = try await control.flush()

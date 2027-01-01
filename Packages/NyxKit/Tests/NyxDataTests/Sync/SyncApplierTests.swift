@@ -287,6 +287,49 @@ struct SyncApplierTests {
     #expect(effects.events == ["readElsewhere"])
   }
 
+  private func isRead(_ id: String) async throws -> Bool {
+    try await db.messages.getMessageById(id)?.status == MessageStatus.read.rawValue
+  }
+
+  @Test("a read marks what it names whatever the time, but nothing of ours and no shared id")
+  func readByName() async throws {
+    try await incoming("late", at: 900)
+    try await incoming("other", at: 900)
+    // Two members of a group can send one id
+    try await db.store(
+      message("one", in: Self.chat, from: Self.peer, at: 900, status: .delivered)
+        .with(wireId: "shared"))
+    try await db.store(
+      message("two", in: Self.chat, from: "did:bo", at: 900, status: .delivered)
+        .with(wireId: "shared"))
+    try await db.store(
+      message("mine", in: Self.chat, from: Self.ours, at: 900, status: .sent))
+
+    try await apply([.read(conv: Self.chat, until: 500, ids: ["late", "shared", "mine", "gone"])])
+
+    #expect(try await isRead("late"))
+    for id in ["other", "one", "two", "mine"] { #expect(try await !isRead(id), "\(id)") }
+  }
+
+  @Test(
+    "a read that names nothing takes the one message nearest its time, just after it",
+    arguments: [
+      // What arrived, and whether the one at 1200 is read by a marker for 1000
+      ([Int64(1_200), 2_000], true),
+      ([4_200], false),
+      ([800, 1_200], false),
+      ([500, 1_200], true),
+    ])
+  func readWithoutIds(times: [Int64], marks: Bool) async throws {
+    for time in times { try await incoming("at\(time)", at: time) }
+
+    try await apply([.read(conv: Self.chat, until: 1_000, ids: nil)])
+
+    let later = try #require(times.first { $0 > 1_000 })
+    #expect(try await isRead("at\(later)") == marks)
+    if times.contains(2_000) { #expect(try await !isRead("at2000")) }
+  }
+
   @Test("a conv state with a higher rev wins and one that is not higher changes nothing")
   func conv() async throws {
     try await apply([
