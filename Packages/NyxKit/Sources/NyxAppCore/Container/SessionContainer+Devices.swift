@@ -433,6 +433,7 @@ extension SessionContainer {
           app.mediatorRouteRepository.isLevelKnown
             ? app.mediatorRouteRepository.privacyLevel.backupName : nil
         },
+        isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
         derive: { [naviaManager = app.naviaManager] ours, callee in
           try await naviaManager.ringToken(ownDid: ours, peerDid: callee)
         })

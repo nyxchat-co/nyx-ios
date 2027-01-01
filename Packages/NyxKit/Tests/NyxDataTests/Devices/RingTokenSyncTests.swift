@@ -42,13 +42,13 @@ struct RingTokenSyncTests {
 
   private func sync(
     main: Bool = true, derive: Bool = true, level: String? = nil,
-    failing: (callee: String, error: DidCommError)? = nil
+    failing: (callee: String, error: DidCommError)? = nil, mailboxes: Set<String> = []
   ) -> RingTokenSync {
     let derivations = derivations
     return RingTokenSync(
       store: storage.deviceStore, directory: storage.devices,
       roots: OwnRoots(conversations: storage.conversations, groupMembers: storage.groupMembers),
-      outbox: outbox, level: { level },
+      outbox: outbox, level: { level }, isMailbox: { mailboxes.contains($0) },
       derive: { _, callee in
         derivations.withLock { $0 += 1 }
         if let failing, failing.callee == callee { throw failing.error }
@@ -86,6 +86,18 @@ struct RingTokenSyncTests {
     #expect(sentText.contains("did:peer:2.EzPeer\""))
     #expect(sentText.contains("did:peer:2.EzPeerPhone"))
     #expect(sentText.components(separatedBy: "\"callee\"").count - 1 == 2)
+  }
+
+  @Test("a chat on a mailbox gives its tokens to a device only once its pair is a mailbox too")
+  func mailboxChatStaysWithMailboxDevices() async throws {
+    await sync(mailboxes: ["did:peer:2.EzOurs"]).give()
+    #expect(try await queued().isEmpty)
+    #expect(wire.sent.isEmpty)
+    #expect(derivations.withLock { $0 } == 0)
+
+    // Nothing was noted as given: the pair that is a mailbox now is given all of them
+    await sync(mailboxes: ["did:peer:2.EzOurs", "o"]).give()
+    #expect(sentText.contains("did:peer:2.EzPeerPhone"))
   }
 
   @Test("a contact that has just become active is queued for the linked devices, not sent")

@@ -60,7 +60,7 @@ struct LinkedTablet {
       clock: ManualClock(wallMillis: 10_000))
     let rings = RingTokenSync(
       store: db.deviceStore, directory: db.devices, roots: roots, outbox: outbox,
-      derive: { _, _ in Data(count: 32) })
+      isMailbox: mailboxes, derive: { _, _ in Data(count: 32) })
     lists = OwnDeviceLists(
       store: db.deviceStore, roots: roots, signer: NamingListSigner(), outbox: outbox,
       oweList: { _, recipient, _ in

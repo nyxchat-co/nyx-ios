@@ -7,7 +7,8 @@ import NyxProtocol
 
 /// What a linked device holds to ring a contact's devices (navia's `docs/protocol.md`, 7.7,
 /// `ring`): the main device derives `call_token(own root, callee)` for every DID of every contact,
-/// as only it holds the root keys, and gives each linked device the ones it lacks.
+/// as only it holds the root keys, and gives each linked device the ones it lacks. A device that
+/// may not be told of a chat's root (`OwnDeviceLists.hears`) is given none of that chat's.
 public struct RingTokenSync: Sendable {
   /// `call_token(ownRoot, callee)`: `NaviaManager.callTokenIfOpen`, nil while Navia is closed.
   public typealias Derive = @Sendable (_ ownRoot: String, _ callee: String) async throws -> Data?
@@ -20,18 +21,21 @@ public struct RingTokenSync: Sendable {
   private let roots: OwnRoots
   private let outbox: SyncOutbox
   private let level: Level
+  private let isMailbox: OwnDeviceLists.IsMailbox
   private let derive: Derive
   private let log = NyxLog(.chat)
 
   public init(
     store: DeviceStore, directory: DeviceDirectory, roots: OwnRoots, outbox: SyncOutbox,
-    level: @escaping Level = { nil }, derive: @escaping Derive
+    level: @escaping Level = { nil }, isMailbox: @escaping OwnDeviceLists.IsMailbox,
+    derive: @escaping Derive
   ) {
     self.store = store
     self.directory = directory
     self.roots = roots
     self.outbox = outbox
     self.level = level
+    self.isMailbox = isMailbox
     self.derive = derive
   }
 
@@ -63,7 +67,14 @@ public struct RingTokenSync: Sendable {
       let all = rootOf.keys.sorted()
       var owed: [(device: OwnDeviceRecord, callees: [String])] = []
       for device in linked {
-        let callees = try await store.ringNotGiven(deviceId: device.id, among: all)
+        var callees: [String] = []
+        for callee in try await store.ringNotGiven(deviceId: device.id, among: all) {
+          if let root = rootOf[callee],
+            try await OwnDeviceLists.hears(device, of: root, isMailbox: isMailbox)
+          {
+            callees.append(callee)
+          }
+        }
         if !callees.isEmpty { owed.append((device, callees)) }
       }
       var tokens: [String: Data] = [:]
