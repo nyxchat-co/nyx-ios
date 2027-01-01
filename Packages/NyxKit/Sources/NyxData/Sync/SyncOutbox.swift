@@ -112,6 +112,16 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var soon: Task<Void, Never>?
     /// The mailboxes of the chats being deleted, by chat and device, read while the chats stood.
     var gone: [String: [String: (our: String, peer: String)]] = [:]
+    /// The snapshot being made, until it is queued.
+    var snapshot: Snapshot?
+  }
+
+  /// The snapshot being made for one device, with the chats made meanwhile.
+  private struct Snapshot: Sendable {
+    let deviceId: String
+    var made: [String] = []
+    /// Once set, a chat made from here on needs an item of its own.
+    var closed = false
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -218,6 +228,127 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         keeping: gone ?? [:])
     } catch {
       log.warning("A sync item could not be queued: \(errorTypeName(error))")
+    }
+  }
+
+  /// The `sync_revs` key prefix of a chat the other devices were told of.
+  private static let toldPrefix = "contact:"
+  /// The one of a chat they were told of while it waited for the other person.
+  private static let waitingPrefix = "contact-waiting:"
+
+  /// Keeps that `conversationId` was told to the other devices, so its end can be told too.
+  func noteTold(_ conversationId: String, waiting: Bool) async {
+    do {
+      try await store.putRev(
+        (waiting ? Self.waitingPrefix : Self.toldPrefix) + conversationId, 1)
+    } catch {
+      log.warning("A told chat was not marked: \(errorTypeName(error))")
+    }
+  }
+
+  /// Told too where another device ended the chat: a second computer has it still, and the one
+  /// that did drops nothing it does not hold.
+  public func chatEnded(conversationId: String, moved: Bool) async {
+    let own = await ownDevices()
+    if own.isEmpty || own.contains(where: \.main) { return }
+    do {
+      let waited = try await store.rev(Self.waitingPrefix + conversationId) != nil
+      let active = try await store.rev(Self.toldPrefix + conversationId) != nil
+      let unsent = try await store.removeContactItems(conversationId: conversationId)
+      try await store.removeRev(Self.waitingPrefix + conversationId)
+      try await store.removeRev(Self.toldPrefix + conversationId)
+      guard active ? !moved : waited || unsent else { return }
+      let item = SyncItem.sent(
+        conv: conversationId,
+        inner: SyncInner.inner(
+          id: WireLimits.newID(), type: DIDCommType.chatDelete.rawValue, body: "{}",
+          createdTime: clock.currentTimeMillis))
+      // A chat nobody answered has no mailbox to a device of ours, so what ends it goes the way
+      // that told of it: the link pair, at that pair's turns
+      for device in own where device.platform == ContactSync.computer {
+        var json = item.encoded()
+        json.put(Self.keptOurDid, device.linkOurDid)
+        json.put(Self.keptPeerDid, device.linkPeerDid)
+        guard let body = json.serialized() else { continue }
+        try await store.enqueue(
+          deviceId: device.id, kind: item.kind.rawValue, conversationId: conversationId,
+          body: body, now: clock.currentTimeMillis, replacing: false)
+      }
+    } catch {
+      log.warning("The other devices were not told of an ended chat: \(errorTypeName(error))")
+    }
+  }
+
+  public func sendSoon() async {
+    await flushSoon()
+  }
+
+  // MARK: - The snapshot of a new device
+
+  /// The snapshot of `deviceId` is about to be read. The chats there are now are in it; one made
+  /// from here on goes to that device behind the snapshot, which is filed only on a device that has
+  /// no chat yet, and what is said in any chat goes behind both.
+  func snapshotBegins(deviceId: String) {
+    state.withLock { $0.snapshot = Snapshot(deviceId: deviceId) }
+  }
+
+  /// Whether `conversationId` needs no item for `device` now: the snapshot still to be made carries
+  /// it, or it follows the one being made.
+  func comesWithSnapshot(_ device: OwnDeviceRecord, conversationId: String) -> Bool {
+    let kept: Bool? = state.withLock { state in
+      guard var snapshot = state.snapshot, snapshot.deviceId == device.id else { return nil }
+      if !snapshot.closed {
+        snapshot.made.append(conversationId)
+        state.snapshot = snapshot
+      }
+      return !snapshot.closed
+    }
+    return kept ?? Self.isUnanswered(device)
+  }
+
+  /// Whether the snapshot of `device` is not queued yet. What is said in a chat waits for it: the
+  /// device drops an item of a chat it does not have.
+  private func awaitsSnapshot(_ device: OwnDeviceRecord) -> Bool {
+    state.withLock { $0.snapshot?.deviceId == device.id } || Self.isUnanswered(device)
+  }
+
+  /// A device has no name until it has answered the link, and its snapshot is made after that.
+  private static func isUnanswered(_ device: OwnDeviceRecord) -> Bool {
+    !device.main && device.name.isEmpty
+  }
+
+  /// Queues the snapshot `items` of `deviceId`, behind them the chats made while it was read, as
+  /// `contact` reads them, and behind both what those chats and the others are owed; then sends.
+  /// `onQueued` runs once all of it is queued. False when the snapshot could not be queued.
+  func queueSnapshot(
+    deviceId: String, items: [SyncItem],
+    contact: @Sendable (String) async -> SyncItem?,
+    onQueued: @Sendable () -> Void
+  ) async -> Bool {
+    defer { endSnapshot(deviceId: deviceId) }
+    guard await queueFor(deviceId: deviceId, items: items, send: .later) else { return false }
+    let made = state.withLock { state -> [String] in
+      guard state.snapshot?.deviceId == deviceId else { return [] }
+      state.snapshot?.closed = true
+      return state.snapshot?.made ?? []
+    }
+    var contacts: [SyncItem] = []
+    for conversationId in made {
+      if let item = await contact(conversationId) { contacts.append(item) }
+    }
+    await queueFor(deviceId: deviceId, items: contacts, send: .later)
+    do { try await store.moveChatItemsBehind(deviceId: deviceId) } catch {
+      log.warning("What waits for a snapshot was not moved behind it: \(errorTypeName(error))")
+    }
+    endSnapshot(deviceId: deviceId)
+    onQueued()
+    await flush(.linking)
+    return true
+  }
+
+  func endSnapshot(deviceId: String) {
+    state.withLock { state in
+      if state.snapshot?.deviceId == deviceId { state.snapshot = nil }
     }
   }
 
@@ -537,6 +668,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         state.recorded = []
         state.soon = nil
         state.gone = [:]
+        state.snapshot = nil
       }
       return state.soon
     }
@@ -804,10 +936,11 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// this pass may write are read: a chat that waits for its mailbox may hold many. Of the reports
   /// of this device's keys a pass takes one at most (`reportDue`).
   private func deliver(to device: OwnDeviceRecord, within allowed: Scope) async -> Outcome {
+    let awaitsSnapshot = awaitsSnapshot(device)
     guard await routes.perConversation() else {
-      guard let rows = try? await store.pending(deviceId: device.id), !rows.isEmpty else {
-        return .moveOn
-      }
+      guard var rows = try? await store.pending(deviceId: device.id) else { return .moveOn }
+      if awaitsSnapshot { rows = rows.filter { $0.conversationId == nil } }
+      if rows.isEmpty { return .moveOn }
       // A report of a mailbox keeps its time and its gap at every level: all of them going at
       // once after the level was lowered would tie those mailboxes together
       var timed: [SyncOutboxRecord] = []
@@ -836,6 +969,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       || (behindNote && !waiting.key.hasPrefix("conv:"))
     {
       let key = waiting.key
+      if waiting.conversation != nil && awaitsSnapshot { continue }
       var route = (our: device.linkOurDid, peer: device.linkPeerDid)
       // The note is no chat's mailbox: its items go on the link pair, behind a frame of their own
       if let conversation = waiting.conversation, conversation != Conversation.noteToSelfSyncId {
@@ -849,6 +983,13 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         // The rows wait for the chat's mailboxes of both devices
         guard let pair else { continue }
         route = pair
+      }
+      // On the link pair a chat's items go behind the snapshot that brings the chat
+      if waiting.conversation != nil && route == (device.linkOurDid, device.linkPeerDid),
+        (try? await store.queued(
+          deviceId: device.id, kind: SyncKind.snapshot.rawValue, conversationId: nil)) != nil
+      {
+        continue
       }
       let isolated = await routes.isIsolated(route.our)
       var dial = false

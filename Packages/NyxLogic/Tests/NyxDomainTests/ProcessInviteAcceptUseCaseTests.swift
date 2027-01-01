@@ -176,6 +176,26 @@ struct ProcessInviteAcceptUseCaseTests {
     #expect(rings.conversations == [Self.conversationId])
   }
 
+  @Test(
+    "should announce the chat once its contact is stored, after a failure to store it too",
+    arguments: [false, true])
+  func announcesBehindTheContact(failing: Bool) async throws {
+    givenPendingConversationBecomesActive()
+    let stored = OSAllocatedUnfairLock(initialState: false)
+    contactRepository.stub { stubs in
+      stubs.upsertDirectContact = { _, _, _ in
+        stored.withLock { $0 = true }
+        if failing { throw TestFailure("disk") }
+      }
+    }
+    rings.whenTold = { stored.withLock { $0 } }
+
+    _ = try? await useCase(inviteAccept())
+
+    #expect(rings.conversations == [Self.conversationId])
+    #expect(rings.sawStored == [true])
+  }
+
   // MARK: - Contacts
 
   @Test("should store the peer as a contact when the conversation becomes active")
@@ -614,9 +634,21 @@ struct ProcessInviteAcceptUseCaseTests {
 private final class RecordingNewContactRings: NewContactRings {
   private let recorded = OSAllocatedUnfairLock(initialState: [String]())
 
+  private let observer = OSAllocatedUnfairLock<(@Sendable () -> Bool)?>(initialState: nil)
+  private let seen = OSAllocatedUnfairLock(initialState: [Bool]())
+
   var conversations: [String] { recorded.withLock { $0 } }
+
+  /// What `whenTold` answered each time a chat was announced.
+  var sawStored: [Bool] { seen.withLock { $0 } }
+
+  var whenTold: (@Sendable () -> Bool)? {
+    get { observer.withLock { $0 } }
+    set { observer.withLock { $0 = newValue } }
+  }
 
   func contactActive(conversationId: String) async {
     recorded.withLock { $0.append(conversationId) }
+    if let answer = whenTold?() { seen.withLock { $0.append(answer) } }
   }
 }

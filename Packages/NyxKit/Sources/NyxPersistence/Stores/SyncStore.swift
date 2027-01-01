@@ -23,6 +23,8 @@ public struct SyncStore: Sendable {
   ) async throws {
     try await database.write { db in
       if kind == "recv", try SyncOutboxPurge.isOfGoneMessage(body, now: now, db) { return }
+      // A chat that ended after its rows were read: `removeContactItems` has run
+      if kind == "contact", try Self.isOfGoneChat(body, db) { return }
       if replacing {
         try db.execute(
           sql: """
@@ -37,6 +39,56 @@ public struct SyncStore: Sendable {
       if capped, kind == "sent" || kind == "recv", let conversationId {
         try SyncOutboxPurge.cap(deviceId: deviceId, conversationId: conversationId, db)
       }
+    }
+  }
+
+  /// Whether the `contact` item `body` tells of a chat this phone no longer has.
+  private static func isOfGoneChat(_ body: String, _ db: Database) throws -> Bool {
+    try Bool.fetchOne(
+      db,
+      sql: """
+        SELECT NOT EXISTS (SELECT 1 FROM conversations \
+        WHERE id = json_extract(:body, '$.rows[0].conv'))
+        """,
+      arguments: ["body": body]) ?? false
+  }
+
+  /// Drops the queued `contact` items that tell of the chat `conversationId`, and says whether
+  /// there was one.
+  public func removeContactItems(conversationId: String) async throws -> Bool {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE kind = 'contact' \
+          AND json_extract(body, '$.rows[0].conv') = :conversation
+          """,
+        arguments: ["conversation": conversationId])
+      return db.changesCount > 0
+    }
+  }
+
+  /// Queues what `deviceId` is owed in the chats again, in its order, behind all the rest it is
+  /// owed.
+  public func moveChatItemsBehind(deviceId: String) async throws {
+    try await database.write { db in
+      guard
+        let last = try Int64.fetchOne(
+          db, sql: "SELECT MAX(id) FROM sync_outbox WHERE device_id = :device",
+          arguments: ["device": deviceId])
+      else { return }
+      try db.execute(
+        sql: """
+          INSERT INTO sync_outbox (device_id, kind, conversation_id, body, queued_at) \
+          SELECT device_id, kind, conversation_id, body, queued_at FROM sync_outbox \
+          WHERE device_id = :device AND conversation_id IS NOT NULL ORDER BY id
+          """,
+        arguments: ["device": deviceId])
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox \
+          WHERE device_id = :device AND conversation_id IS NOT NULL AND id <= :last
+          """,
+        arguments: ["device": deviceId, "last": last])
     }
   }
 
@@ -191,6 +243,12 @@ public struct SyncStore: Sendable {
     try await database.write { db in
       try db.execute(
         sql: "INSERT OR REPLACE INTO sync_revs (key, rev) VALUES (?, ?)", arguments: [key, rev])
+    }
+  }
+
+  public func removeRev(_ key: String) async throws {
+    try await database.write { db in
+      try db.execute(sql: "DELETE FROM sync_revs WHERE key = :key", arguments: ["key": key])
     }
   }
 

@@ -442,7 +442,8 @@ extension AppShell {
       stopQrScanningUseCase: StopQrScanningUseCase(qrScanRepository: qrScan),
       validateConnectionCodeUseCase: ValidateConnectionCodeUseCase(qrScanRepository: qrScan),
       sendAuthMessageUseCase: SendAuthMessageUseCase(inviteRepository: invites),
-      sendInviteMessageUseCase: SendInviteMessageUseCase(inviteRepository: invites),
+      sendInviteMessageUseCase: SendInviteMessageUseCase(
+        inviteRepository: invites, newContactRings: session.newContactHooks),
       takeInviteCodeUseCase: TakeInviteCodeUseCase(inviteRepository: invites),
       wordCode: WordCode(words: Bip39Wordlist.english),
       unpaidCodes: app.unpaidCodeStore,

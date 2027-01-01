@@ -239,6 +239,13 @@ public actor JoinAccountUseCase: JoinFlow {
         keys: bundle.inviteKeys()))
   }
 
+  /// Whether the snapshot of the account is still to come. It holds every chat the main device
+  /// had when it was made.
+  public func awaitsSnapshot() throws -> Bool {
+    let stage = try marker.stage()
+    return stage == .code || stage == .paired
+  }
+
   /// Gives up the join: nothing of the code is left to answer, and its link DID is let go.
   public func cancel() async {
     do {

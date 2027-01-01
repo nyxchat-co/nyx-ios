@@ -606,14 +606,16 @@ struct SyncApplierTests {
     #expect(effects.events.first?.contains(Self.peer) == true)
   }
 
-  @Test("a relayed call start goes through the handlers")
-  func relayedCallStart() async throws {
+  @Test(
+    "a relayed call start, name and picture of a person or of a group go through the handlers",
+    arguments: [DIDCommType.gcallStart, .profile, .groupInfo])
+  func relayedFrames(type: DIDCommType) async throws {
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
         id: "main", name: "phone", platform: "android", main: true, linkOurDid: "m-ours",
         linkPeerDid: "m-peer"))
     let start = SyncItem.recv(
-      conv: Self.chat, from: Self.peer, receivedAt: 700, inner: inner("m1", .gcallStart, "{}"))
+      conv: Self.chat, from: Self.peer, receivedAt: 700, inner: inner("m1", type, "{}"))
 
     try await applier.applySync(
       messageJson: SyncBody.frameOf([start], from: "m-peer", to: "m-ours"))

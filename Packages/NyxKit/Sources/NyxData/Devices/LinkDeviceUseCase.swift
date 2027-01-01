@@ -211,6 +211,10 @@ public actor LinkDeviceUseCase {
       return
     }
     let name = accept.name.isEmpty ? accept.platform : accept.name
+    // Ahead of the name, which tells the outbox that the device answered and may be sent what is
+    // said in the chats
+    await outbox.snapshotBegins(deviceId: device.id)
+    await noteCarried()
     guard
       (try? await store.nameOwnDevice(id: device.id, name: name, platform: accept.platform))
         == true
@@ -234,6 +238,16 @@ public actor LinkDeviceUseCase {
       return
     }
     if current?.id == device.id && stage.value == .preparing { stage.value = .sending }
+  }
+
+  /// The snapshot carries the chats there are now: the devices count as told of them.
+  private func noteCarried() async {
+    for chat in (try? await roots.all()) ?? [] {
+      await outbox.noteTold(chat.conversationId, waiting: false)
+    }
+    for chat in (try? await roots.waiting()) ?? [] {
+      await outbox.noteTold(chat.conversationId, waiting: true)
+    }
   }
 
   private func supervise(_ device: OwnDeviceRecord) async {
@@ -395,10 +409,12 @@ public actor LinkDeviceUseCase {
 /// Makes the link snapshot and queues it, chunk by chunk, for the new device alone.
 public struct SnapshotSender: Sendable {
   private let archive: any LinkArchive
+  private let contacts: any ContactRowSource
   private let outbox: SyncOutbox
 
-  public init(archive: any LinkArchive, outbox: SyncOutbox) {
+  public init(archive: any LinkArchive, contacts: any ContactRowSource, outbox: SyncOutbox) {
     self.archive = archive
+    self.contacts = contacts
     self.outbox = outbox
   }
 
@@ -408,10 +424,15 @@ public struct SnapshotSender: Sendable {
   public func send(deviceId: String, onQueued: @escaping @Sendable () -> Void) async -> Bool {
     var key = LinkKeys.snapshotKey(nonce: deviceId)
     defer { key.wipeBytes() }
-    guard case .success(let data) = await archive.createLink(key: key) else { return false }
+    guard case .success(let data) = await archive.createLink(key: key) else {
+      await outbox.endSnapshot(deviceId: deviceId)
+      return false
+    }
     let chunks = SnapshotChunker.split(id: UUID().uuidString, archive: data)
-    return await outbox.queueFor(
-      deviceId: deviceId, items: chunks.map { LinkItems.snapshot($0) }, onQueued: onQueued)
+    return await outbox.queueSnapshot(
+      deviceId: deviceId, items: chunks.map { LinkItems.snapshot($0) },
+      contact: { await contacts.contactRow(of: $0).map { LinkItems.contact([$0]) } },
+      onQueued: onQueued)
   }
 }
 

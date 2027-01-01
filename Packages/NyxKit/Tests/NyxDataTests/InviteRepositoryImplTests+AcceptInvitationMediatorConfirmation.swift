@@ -92,18 +92,20 @@ extension InviteRepositoryImplTests {
   func givesRingTokensOnceActive() async throws {
     // Given
     harness.store[Fixture.nonce] = Fixture.storedRecord()
-    let rings = ActivatedConversations()
+    let harness = harness
+    let rings = ActivatedConversations { harness.contactUpserts.count }
 
     // When
     let result = try await harness.repository(newContactRings: rings).acceptInvitation(
       Fixture.acceptRequest())
 
-    // Then
+    // Then the chat is told with its contact already stored
     guard case .success(let conversationId) = result else {
       Issue.record("Expected success but was \(result)")
       return
     }
     #expect(rings.ids == [conversationId])
+    #expect(rings.contactsThen == [1])
   }
 
   @Test(
@@ -297,7 +299,10 @@ extension InviteRepositoryImplTests {
     try await harness.insertDirectConversation("conversation-1", .active)
 
     // When
-    let result = try await harness.repository().acceptInvitation(Fixture.acceptRequest())
+    let rings = ActivatedConversations()
+    let result = try await harness.repository(newContactRings: rings).acceptInvitation(
+      Fixture.acceptRequest())
+    #expect(rings.ids == ["conversation-1"])
 
     // Then no second row, no second INVITE-ACCEPT, and the nonce is burned
     #expect(result == .success(conversationId: "conversation-1"))
@@ -518,9 +523,19 @@ extension InviteRepositoryImplTests {
 private final class ActivatedConversations: NewContactRings {
   private let recorded = OSAllocatedUnfairLock(initialState: [String]())
 
+  private let stored = OSAllocatedUnfairLock(initialState: [Int]())
+  private let contacts: @Sendable () -> Int
+
+  init(contacts: @escaping @Sendable () -> Int = { 0 }) { self.contacts = contacts }
+
   var ids: [String] { recorded.withLock { $0 } }
 
+  /// How many contacts were stored each time a chat was told.
+  var contactsThen: [Int] { stored.withLock { $0 } }
+
   func contactActive(conversationId: String) async {
+    let count = contacts()
+    stored.withLock { $0.append(count) }
     recorded.withLock { $0.append(conversationId) }
   }
 }

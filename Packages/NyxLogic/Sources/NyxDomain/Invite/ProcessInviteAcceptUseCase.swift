@@ -214,20 +214,35 @@ public struct ProcessInviteAcceptUseCase: Sendable {
 
     log.info("[SENDER] Conversation updated to ACTIVE")
 
-    await newContactRings?.contactActive(conversationId: conversation.id)
-    await owePeerProfile?(conversation.id, handshake: true)
     await defaultTimer?(conversationId: conversation.id)
 
     try await removeSiblingPendingConversations(
       candidates.filter { !$0.id.isSameText(as: conversation.id) },
       activatedConversationId: conversation.id)
 
-    try await storeContact(conversation, from: from, senderName: senderName)
+    var kept = conversation.id
+    do {
+      try await storeContact(conversation, from: from, senderName: senderName)
+      log.info("[SENDER] INVITE-ACCEPT processed")
+      if let merged = try await mergeIntoKnownChat(
+        conversation.id, body: body, from: from, nonce: nonce)
+      {
+        kept = merged
+      }
+    } catch {
+      await announce(kept)
+      throw error
+    }
+    await announce(kept)
+    return .success(conversationId: kept, senderName: senderName)
+  }
 
-    log.info("[SENDER] INVITE-ACCEPT processed")
-
-    let kept = try await mergeIntoKnownChat(conversation.id, body: body, from: from, nonce: nonce)
-    return .success(conversationId: kept ?? conversation.id, senderName: senderName)
+  /// Behind the contact and the merge, so that the chat goes out with its contact and is not one
+  /// that was folded. Owed after a failure too: the accept that runs again finds the chat active
+  /// and owes nothing.
+  private func announce(_ conversationId: String) async {
+    await newContactRings?.contactActive(conversationId: conversationId)
+    await owePeerProfile?(conversationId, handshake: true)
   }
 
   /// Folds `conversationId` into the chat of this device that the accept's `known` tags name.

@@ -44,6 +44,9 @@ final class RecordingSync: SyncRecording {
 
   func chatDeleting(conversationId: String) async { add("chat-deleting \(conversationId)") }
   func chatDeleted(conversationId: String) async { add("chat-deleted \(conversationId)") }
+  func chatEnded(conversationId: String, moved: Bool) async {
+    add("ended \(conversationId) moved=\(moved)")
+  }
 
   func memberRemoved(groupId: String, memberDid: String, heard: HeardAction?) async throws {
     if failing { throw TestFailure("disk") }
@@ -172,6 +175,38 @@ struct SyncHooksTests {
     try await harness.repository.setConversationBlocked(conversationId: Self.chat, blocked: true)
 
     #expect(sync.calls == ["conv \(Self.chat)", "flush \(Self.chat)"])
+  }
+
+  private func other(_ id: String, status: ConversationStatus) async throws {
+    try await harness.db.insert(
+      conversationRecord(
+        id: id, status: status, name: "Ana",
+        participants: [
+          participant(Self.ours + id, "Me", isCurrentUser: true),
+          participant(Self.peer, "Ana", isCurrentUser: false),
+        ]))
+  }
+
+  @Test("a chat that ends while it waits, or is folded into another, is told as ended")
+  func endedChats() async throws {
+    for id in ["deleted", "sibling", "unsent"] { try await other(id, status: .pending) }
+    try await other("folded", status: .active)
+    try await other("moved", status: .active)
+    try await harness.db.store(
+      message("m9", in: "moved", from: Self.peer, at: 10, status: .delivered))
+
+    try await harness.repository.deleteConversation("deleted", forEveryone: false)
+    _ = try await harness.repository.removePendingDirectConversation(
+      "sibling", moveMessagesTo: Self.chat)
+    _ = try await harness.repository.removeEmptyPendingDirect("unsent")
+    _ = try await harness.repository.foldDirectConversation("folded", into: Self.chat)
+    _ = try await harness.repository.foldDirectConversation("moved", into: Self.chat)
+
+    #expect(
+      sync.calls.filter { $0.hasPrefix("ended") } == [
+        "ended deleted moved=false", "ended sibling moved=false", "ended unsent moved=false",
+        "ended folded moved=false", "ended moved moved=true",
+      ])
   }
 
   @Test("a plain delete of a chat tells the other devices nothing")

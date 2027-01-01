@@ -28,6 +28,16 @@ public protocol SyncRecording: Sendable {
   /// too, as the peer's own `chat-delete` would.
   func chatDeleted(conversationId: String) async
 
+  /// The direct chat `conversationId` ends here and no peer is told: it waited for the other
+  /// person, or it was a second chat with a contact, and `moved` says that messages of it went to
+  /// the chat that stays. The computers that were told of it delete it, but not one they may hold
+  /// messages in that would go with it. Called in the transaction that takes the rows, and sends
+  /// nothing: `sendSoon()` does.
+  func chatEnded(conversationId: String, moved: Bool) async
+
+  /// Sends what waits for no frame in a moment below Maximum, and nothing at Maximum.
+  func sendSoon() async
+
   /// We removed `memberDid` from our group `groupId`: the other devices remove the member too.
   /// Called in the transaction of the removal, which fails with this, and sends nothing:
   /// `flushChat(_:)` does. `heard` is the removal of another device this one carried out; only the
@@ -78,6 +88,8 @@ public protocol SyncRecording: Sendable {
 
 extension SyncRecording {
   public func sessionReady(ourDid: String, peerDid: String) async {}
+  public func chatEnded(conversationId: String, moved: Bool) async {}
+  public func sendSoon() async {}
 }
 
 /// A leave of `groupId` made here `at` (epoch ms) that is queued for the other devices; `erase` is

@@ -174,6 +174,13 @@ public protocol RootOps: Sendable {
 /// 7.7, `ring`); any other device does nothing.
 public protocol NewContactRings: Sendable {
   func contactActive(conversationId: String) async
+
+  /// We asked for a chat from our DID `ownDid`, and it waits for the other person's answer.
+  func contactWaiting(ownDid: String) async
+}
+
+extension NewContactRings {
+  public func contactWaiting(ownDid: String) async {}
 }
 
 /// The rows of a chat made after linking, as the `contact` item carries them (navia's
@@ -184,10 +191,12 @@ public protocol ContactRowSource: Sendable {
   /// chat.
   func contactRow(of conversationId: String) async -> ContactRow?
 
-  /// Files each chat of `rows` this device does not hold yet; a chat it holds, or whose rows are
-  /// not the shape of its kind, is left as it is. The invites that wait here to a group of `rows`
-  /// that we are a member of are answered. The ids of the chats it filed.
-  func file(_ rows: [ContactRow]) async -> [String]
+  /// Files each chat of `rows` this device does not hold yet, and changes one it holds where the
+  /// item comes `fromMain`; one whose rows are not the shape of its kind is left out. The invites
+  /// that wait here to a group of `rows` that we are a member of are answered. The ids of the
+  /// chats that are open here by it, which need a DID of this device: not of one that waits for
+  /// the other person.
+  func file(_ rows: [ContactRow], fromMain: Bool) async -> [String]
 }
 
 /// How a linked device takes a contact's one-time word code: it holds no root key, so the main
