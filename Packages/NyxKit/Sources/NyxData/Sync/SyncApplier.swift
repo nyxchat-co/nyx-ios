@@ -665,24 +665,36 @@ public final class SyncApplier: SyncFramesRepository {
     return found.values.compactMap { $0.count == 1 ? $0[0] : nil }
   }
 
+  /// The revision is kept after the effects, so a change that failed or was cut short is applied
+  /// when its frame runs again: each write sets what the item says.
   private func applyConv(_ state: SyncConversationState) async throws {
     let conv = try await localChat(state.conv)
+    // By the id the item names the chat with: this device numbers its own changes under that one
+    let key = "conv:\(state.conv)"
+    let now = clock.currentTimeMillis
     guard let before = try await conversations.getConversationById(conv),
-      try await store.raiseRev("conv:\(conv)", to: state.rev, now: clock.currentTimeMillis)
+      try await store.wouldRaiseRev(key, to: state.rev, now: now)
     else { return }
     let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
     let ids = [conv]
-    try await conversations.setMuted(ids: ids, mutedUntil: mutedUntil)
-    try await conversations.setArchived(ids: ids, archived: state.archived)
-    try await conversations.setPinned(ids: ids, pinned: state.pinned && !state.archived)
-    try await conversations.setBlocked(conversationId: conv, blocked: state.blocked)
-    if try await contacts.getContactById(conv) != nil {
-      try await contacts.setNickname(contactId: conv, nickname: state.nickname)
+    // What is advertised goes first, with the advertise right behind it: a run that finds it
+    // already written does not know that it changed
+    if before.mutedUntil != mutedUntil {
+      try await conversations.setMuted(ids: ids, mutedUntil: mutedUntil)
+    }
+    if before.blocked != state.blocked {
+      try await conversations.setBlocked(conversationId: conv, blocked: state.blocked)
     }
     let flipsAlways = (before.mutedUntil == .max) != (mutedUntil == .max)
     if flipsAlways || before.blocked != state.blocked {
       try await effects.readvertise(conv)
     }
+    try await conversations.setArchived(ids: ids, archived: state.archived)
+    try await conversations.setPinned(ids: ids, pinned: state.pinned && !state.archived)
+    if try await contacts.getContactById(conv) != nil {
+      try await contacts.setNickname(contactId: conv, nickname: state.nickname)
+    }
+    _ = try await store.raiseRev(key, to: state.rev, now: now)
   }
 
   private func applyLocalDelete(conv named: String, wireIds: [String]) async throws {

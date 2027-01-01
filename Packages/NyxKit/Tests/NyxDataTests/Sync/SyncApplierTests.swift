@@ -354,6 +354,51 @@ struct SyncApplierTests {
     #expect(row.isArchived && !row.isPinned && row.blocked && row.mutedUntil == nil)
   }
 
+  /// Makes every write of `column` of a chat fail, until the trigger is dropped.
+  private func refuseWrites(of column: String) async throws {
+    try await db.database.write { db in
+      try db.execute(
+        sql: """
+          CREATE TRIGGER no_room BEFORE UPDATE OF \(column) ON conversations \
+          BEGIN SELECT RAISE(ABORT, 'no room'); END
+          """)
+    }
+  }
+
+  @Test(
+    "a conv state that failed part way is applied when it comes again, and advertised once",
+    arguments: ["blocked", "is_archived"])
+  func convAgain(column: String) async throws {
+    let item = SyncItem.conv(
+      SyncConversationState(conv: Self.chat, rev: 5, muteUntil: .max, pinned: true, blocked: true))
+    try await refuseWrites(of: column)
+    await #expect(throws: (any Error).self) { try await apply([item]) }
+    try await db.database.write { db in try db.execute(sql: "DROP TRIGGER no_room") }
+
+    try await apply([item])
+    try await apply([item])
+
+    let row = try #require(try await db.conversations.getConversationById(Self.chat))
+    #expect(row.mutedUntil == .max && row.isPinned && row.blocked)
+    #expect(effects.events == ["readvertise \(Self.chat)"])
+    #expect(try await store.rev("conv:\(Self.chat)") == 5)
+  }
+
+  @Test("the revision of the note's state is kept under the id every device names it with")
+  func noteRevision() async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "note-1", type: .noteToSelf,
+        participants: [participant(Conversation.noteToSelfUserId, "", isCurrentUser: true)]))
+
+    try await apply([
+      .conv(SyncConversationState(conv: Conversation.noteToSelfSyncId, rev: 5, pinned: true))
+    ])
+
+    #expect(try await db.conversations.getConversationById("note-1")?.isPinned == true)
+    #expect(try await store.rev("conv:\(Conversation.noteToSelfSyncId)") == 5)
+  }
+
   @Test("settings take the name and a raised level, never a lower one")
   func settings() async throws {
     try await apply([.settings(SyncSettingsState(rev: 3, name: "Ana", level: "maximum"))])
