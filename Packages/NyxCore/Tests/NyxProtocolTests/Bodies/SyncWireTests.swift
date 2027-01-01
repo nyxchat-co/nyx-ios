@@ -69,6 +69,25 @@ struct SyncWireTests {
     #expect(kind.sender == sender)
   }
 
+  @Test(
+    "a name says when it was chosen, as a number that is not negative, and only with a name",
+    arguments: [
+      (#""name":"Ana","name_rev":5"#, Int64?(5)), (#""name":"Ana","name_rev":0"#, 0),
+      (#""name":"Ana","name_rev":-1"#, nil), (#""name":"Ana","name_rev":"5""#, nil),
+      (#""name":"Ana""#, nil),
+    ])
+  func nameRevision(members: String, rev: Int64?) throws {
+    let object = try JSONObject(parsing: #"{"t":"settings","rev":1,\#(members)}"#)
+    guard case .settings(let state)? = SyncItem.decode(object) else {
+      Issue.record("no settings item")
+      return
+    }
+    #expect(state.nameRev == rev)
+    #expect(
+      SyncItem.settings(SyncSettingsState(rev: 1, level: "medium", nameRev: 5)).encoded()
+        .serialized() == #"{"t":"settings","rev":1,"level":"medium"}"#)
+  }
+
   @Test("an unknown kind and an item that lacks a member are skipped, the others are read")
   func skipsWhatIsNotWhole() throws {
     let body = try JSONObject(

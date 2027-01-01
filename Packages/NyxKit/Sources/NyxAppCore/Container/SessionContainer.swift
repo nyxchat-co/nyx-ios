@@ -366,8 +366,7 @@ public final class SessionContainer: Sendable {
           applySettings: { [unowned self] name, level in
             if let name {
               try await syncOutbox.takeName(name, in: transaction) {
-                try await accountStore.setDisplayName(name)
-                try await groupMemberStore.setOurName(name)
+                try await controlOutboxRepository.takeDisplayName(name, rev: nil)
               }
             }
             guard let level else { return }
@@ -422,6 +421,11 @@ public final class SessionContainer: Sendable {
           },
           passOn: { [unowned self] item, deviceId in
             try await syncOutbox.passOn(item, from: deviceId)
+          },
+          takeName: { [unowned self] name, rev in
+            try await syncOutbox.takeName(name, in: transaction) {
+              try await controlOutboxRepository.takeDisplayName(name, rev: rev)
+            }
           }),
         relay: staleListRelay, routes: syncRoutes, clock: app.systemClock)
     }

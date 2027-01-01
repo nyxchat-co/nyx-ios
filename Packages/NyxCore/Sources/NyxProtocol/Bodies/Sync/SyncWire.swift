@@ -73,11 +73,15 @@ public struct SyncSettingsState: Sendable, Hashable {
   public let name: String?
   /// `standard`, `medium` or `maximum`.
   public let level: String?
+  /// The profile revision of `name`, which an app before 1.0.3 does not send. It goes only with a
+  /// name.
+  public let nameRev: Int64?
 
-  public init(rev: Int64, name: String? = nil, level: String? = nil) {
+  public init(rev: Int64, name: String? = nil, level: String? = nil, nameRev: Int64? = nil) {
     self.rev = rev
     self.name = name
     self.level = level
+    self.nameRev = nameRev
   }
 }
 
@@ -152,7 +156,10 @@ public enum SyncItem: Sendable, Equatable {
       json.put("ids", JSONArray(ids))
     case .settings(let state):
       json.put("rev", state.rev)
-      if let name = state.name { json.put("name", name) }
+      if let name = state.name {
+        json.put("name", name)
+        if let nameRev = state.nameRev { json.put("name_rev", nameRev) }
+      }
       if let level = state.level { json.put("level", level) }
     case .linking(_, let body):
       for entry in body.entries { try? json.put(entry.name, entry.value) }
@@ -201,7 +208,7 @@ public enum SyncItem: Sendable, Equatable {
         SyncSettingsState(
           rev: json.optLong("rev"),
           name: json.optNonEmptyString("name").map { String($0.prefix(SyncBody.maxText)) },
-          level: json.optNonEmptyString("level")))
+          level: json.optNonEmptyString("level"), nameRev: revision(json.opt("name_rev"))))
     case .contact, .deviceKeys, .lists, .snapshot, .ask, .answer, .tokens, .ring, .unlink,
       .accountDelete, .left:
       var body = JSONObject()
@@ -214,6 +221,17 @@ public enum SyncItem: Sendable, Equatable {
 }
 
 extension SyncItem {
+  /// A number that is no negative one, or nil for anything else.
+  private static func revision(_ value: JSONValue?) -> Int64? {
+    let rev: Int64? =
+      switch value {
+      case .integer(let value): value
+      case .double(let value): JavaText.toLong(value)
+      default: nil
+      }
+    return rev.flatMap { $0 >= 0 ? $0 : nil }
+  }
+
   /// A `read` naming the newest of `wireIds`, the newest last, that it has room for: a peer chooses
   /// its ids, and they can be longer than ours.
   public static func read(conv: String, until: Int64, newestOf wireIds: [String]) -> SyncItem {

@@ -16,6 +16,9 @@ public struct SyncEffects: Sendable {
   /// Sets the account's name here, and raises the level, without telling the peers or the other
   /// devices.
   public var applySettings: @Sendable (_ name: String?, _ level: PrivacyLevel?) async throws -> Void
+  /// Takes a name that says when it was chosen (`rev`), with all of a rename made here but the
+  /// frames to the contacts. False where the one held here is newer.
+  public var takeName: @Sendable (_ name: String, _ rev: Int64) async throws -> Bool
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
   /// An item that linking owns, from the device `device` that may send it.
@@ -80,8 +83,10 @@ public struct SyncEffects: Sendable {
     passOnCallWord: @escaping @Sendable (JSONObject, String, String, String) async -> Void = {
       _, _, _, _ in
     },
-    passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in }
+    passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in },
+    takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false }
   ) {
+    self.takeName = takeName
     self.passOn = passOn
     self.callHandled = callHandled
     self.passOnCallWord = passOnCallWord
@@ -315,15 +320,30 @@ public final class SyncApplier: SyncFramesRepository {
   /// lowered one too, and ordered by what that device told before: a change made here must not hide
   /// it. A linked device's level is answered with the one in force.
   private func takeSettings(_ state: SyncSettingsState, from sender: OwnDeviceRecord) async throws {
+    // A name whose revision is far past our clock would outrank every later rename, here and at
+    // the contacts
+    let name = state.name.flatMap { name in
+      Revisions.isSound(state.nameRev ?? 0, now: clock.currentTimeMillis) ? name : nil
+    }
+    // One that says when it was chosen is ordered by that alone, whatever the rest is ordered by
+    if let name, let nameRev = state.nameRev, !name.allSatisfy(\.isWhitespace),
+      try await effects.takeName(name, nameRev), !sender.main
+    {
+      try await effects.passOn(
+        .settings(SyncSettingsState(rev: state.rev, name: name, nameRev: nameRev)), sender.id)
+    }
+    // A device of 1.0 names no rev for a name: it goes by the item's
+    let unrevised = state.nameRev == nil ? name : nil
     if sender.main {
       try await followMain(state)
       _ = try await applySettings(
-        SyncSettingsState(rev: state.rev, name: state.name, level: nil))
+        SyncSettingsState(rev: state.rev, name: unrevised, level: nil))
       return
     }
     let named: String?
     do {
-      named = try await applySettings(state)
+      named = try await applySettings(
+        SyncSettingsState(rev: state.rev, name: unrevised, level: state.level))
     } catch {
       try await keepUntaken(state)
       throw error

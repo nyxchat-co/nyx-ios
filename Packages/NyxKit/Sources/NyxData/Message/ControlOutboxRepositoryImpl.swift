@@ -450,19 +450,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
           return (true, false)
         }
         guard let rev = nextProfileRev(account?.nameRev ?? 0) else { return (false, false) }
-        try await accountStore.setDisplayName(name)
-        try await accountStore.setNameRev(rev)
-        // A roster lets its sender rename themselves with no revision, so a stale self row would
-        // revert the name at every member
-        try await groupMemberStore.setOurName(name)
-        for groupId in try await groupMemberStore.getOurGroups() {
-          guard let group = try await conversationStore.getConversationById(groupId),
-            let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
-          else { continue }
-          try await MessageControlOps.renameParticipant(
-            conversationStore: conversationStore, conversation: group, did: ourGroupDid,
-            name: name)
-        }
+        try await writeOwnName(name, rev: rev)
 
         let now = clock.currentTimeMillis
         let chats =
@@ -484,6 +472,35 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       await syncRecorder.withLock { $0 }?.settingsChanged(name: name, level: nil)
     }
     return outcome.ok
+  }
+
+  /// Takes the name another device of ours set: all that a rename made here does but the frames to
+  /// the contacts, which that device owes. `rev` is its profile revision, nil from an app that does
+  /// not say. False when the name held here is newer.
+  public func takeDisplayName(_ name: String, rev: Int64?) async throws -> Bool {
+    try await transaction { [self] in
+      let held = Revisions.held(
+        try await accountStore.get()?.nameRev ?? 0, now: clock.currentTimeMillis)
+      if let rev, rev < held { return false }
+      try await writeOwnName(name, rev: rev.map { max($0, held) })
+      return true
+    }
+  }
+
+  /// Our name, its revision when there is one, and the rows that show us in the groups we are in.
+  private func writeOwnName(_ name: String, rev: Int64?) async throws {
+    try await accountStore.setDisplayName(name)
+    if let rev { try await accountStore.setNameRev(rev) }
+    // A roster lets its sender rename themselves with no revision, so a stale self row would revert
+    // the name at every member
+    try await groupMemberStore.setOurName(name)
+    for groupId in try await groupMemberStore.getOurGroups() {
+      guard let group = try await conversationStore.getConversationById(groupId),
+        let ourGroupDid = try await groupMemberStore.getOurGroupDid(groupId: groupId)
+      else { continue }
+      try await MessageControlOps.renameParticipant(
+        conversationStore: conversationStore, conversation: group, did: ourGroupDid, name: name)
+    }
   }
 
   public func renameGroup(groupId: String, name: String) async throws -> Bool {

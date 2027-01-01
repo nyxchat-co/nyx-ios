@@ -254,17 +254,25 @@ public struct SyncStore: Sendable {
     try await AccountStore(database: database).get()?.displayName
   }
 
-  /// Writes `name`, one just taken from another device, into every queued `settings` item that
-  /// names one: a later item keeps the queued name under a newer rev and would bring the old one
-  /// back.
+  /// The profile revision of `accountName`, nil while it has none.
+  public func accountNameRev() async throws -> Int64? {
+    let rev = try await AccountStore(database: database).get()?.nameRev ?? 0
+    return rev > 0 ? rev : nil
+  }
+
+  /// Writes `name`, one just taken from another device, and its revision into every queued
+  /// `settings` item that names one: a later item keeps the queued name under a newer rev and would
+  /// bring the old one back.
   public func renameQueuedSettings(to name: String) async throws {
+    let rev = try await accountNameRev()
     try await database.write { db in
       try db.execute(
         sql: """
-          UPDATE sync_outbox SET body = json_set(body, '$.name', :name) \
+          UPDATE sync_outbox SET body = CASE WHEN :rev IS NULL THEN json_set(body, '$.name', :name) \
+          ELSE json_set(body, '$.name', :name, '$.name_rev', :rev) END \
           WHERE kind = 'settings' AND json_extract(body, '$.name') IS NOT NULL
           """,
-        arguments: ["name": name])
+        arguments: ["name": name, "rev": rev])
     }
   }
 

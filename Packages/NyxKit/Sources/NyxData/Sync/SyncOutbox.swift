@@ -519,22 +519,27 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
       // level is told by one change at a time, so the caller's is the one in force
       let inForce: String? =
         if let name { (try? await store.accountName()) ?? name } else { nil }
-      await queueSettings(SyncSettingsState(rev: rev, name: inForce, level: level))
+      let nameRev: Int64? =
+        if inForce != nil { (try? await store.accountNameRev()) ?? nil } else { nil }
+      await queueSettings(
+        SyncSettingsState(rev: rev, name: inForce, level: level, nameRev: nameRev))
     }
   }
 
-  /// Another device named the account `name`: `keep` stores it, and a `settings` item still queued
-  /// with another name takes it, which would otherwise take it back under the rev of an answer. In
-  /// one write, between two saves of ours being queued: one that read the old name is queued by
-  /// then, and a later one reads the new name.
+  /// Another device named the account `name`: `keep` stores it, or answers false where the one
+  /// held here is newer, and a `settings` item still queued with another name takes it, which would
+  /// otherwise take it back under the rev of an answer. In one write, between two saves of ours
+  /// being queued: one that read the old name is queued by then, and a later one reads the new name.
+  @discardableResult
   public func takeName(
     _ name: String, in transaction: any DatabaseTransactionRunner,
-    keep: @Sendable () async throws -> Void
-  ) async throws {
+    keep: @Sendable () async throws -> Bool
+  ) async throws -> Bool {
     try await numbering.withLock {
       try await transaction {
-        try await keep()
+        guard try await keep() else { return false }
         try await store.renameQueuedSettings(to: name)
+        return true
       }
     }
   }
@@ -889,12 +894,26 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         newestOf: before <= until ? old + new : new + old)
     case .settings(let state):
       guard case .settings(let before)? = decode(queued) else { return item }
-      return .settings(
-        SyncSettingsState(
-          rev: state.rev, name: state.name ?? before.name, level: state.level ?? before.level))
+      return .settings(joined(before, state))
     default:
       return item
     }
+  }
+
+  /// One state for the queued `waiting` and `next`: what the later of the two says, and from the
+  /// other what that one does not. Of two names that say when they were chosen, the one chosen last.
+  private static func joined(_ waiting: SyncSettingsState, _ next: SyncSettingsState)
+    -> SyncSettingsState
+  {
+    let (earlier, later) = next.rev >= waiting.rev ? (waiting, next) : (next, waiting)
+    var named = later.name != nil ? later : earlier
+    if later.name != nil, earlier.name != nil, let before = earlier.nameRev,
+      let after = later.nameRev, before > after
+    {
+      named = earlier
+    }
+    return SyncSettingsState(
+      rev: later.rev, name: named.name, level: later.level ?? earlier.level, nameRev: named.nameRev)
   }
 
   private static func isRelayed(_ body: String) -> Bool {

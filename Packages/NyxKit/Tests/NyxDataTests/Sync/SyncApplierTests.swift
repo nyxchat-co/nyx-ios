@@ -67,6 +67,7 @@ struct SyncApplierTests {
           if let name {
             try await queue.takeName(name, in: transaction) {
               try await account.setDisplayName(name)
+              return true
             }
           }
           if level != nil { await log.takingOver() }

@@ -168,6 +168,29 @@ struct ControlOutboxProfileTests {
     #expect(try await db.account.get()?.nameRev == Self.now)
   }
 
+  @Test("a name another device set renames us in our groups too, and owes no peer a frame")
+  func takenName() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    try await group("g1", others: ["did:peer:2.EzB"], creator: false)
+    try await db.account.setNameRev(Self.now)
+
+    #expect(try await !repository.takeDisplayName("Stale", rev: Self.now - 1))
+    #expect(try await repository.takeDisplayName("Taken", rev: Self.now + 1))
+
+    #expect(try await db.account.get()?.displayName == "Taken")
+    #expect(try await db.account.get()?.nameRev == Self.now + 1)
+    let member = try await db.groupMembers.getMember(groupId: "g1", groupDid: Self.groupMe)
+    #expect(member?.displayName == "Taken")
+    let group = try #require(try await db.conversations.getConversationById("g1"))
+    #expect(
+      ConversationMapper.toDomainModel(group).participants.first(where: \.isCurrentUser)?
+        .displayName == "Taken")
+    // A 1.0 device names no rev: the held one stays
+    #expect(try await repository.takeDisplayName("Older app", rev: nil))
+    #expect(try await db.account.get()?.nameRev == Self.now + 1)
+    #expect(try await owed.isEmpty)
+  }
+
   @Test("a name owed to a chat that was blocked since is dropped, not sent")
   func staleRows() async throws {
     try await direct("d1", peer: "did:peer:2.EzA")

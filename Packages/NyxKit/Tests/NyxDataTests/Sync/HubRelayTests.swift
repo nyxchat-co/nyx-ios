@@ -40,6 +40,8 @@ struct HubRelayTests {
   private let clock = ManualClock(wallMillis: 10_000)
   /// Set to fail the delete of a chat, as a lock in the middle of it would.
   private let deleteFails = OSAllocatedUnfairLock(initialState: false)
+  /// Set to fail the takeover of a level.
+  private let levelFails = OSAllocatedUnfairLock(initialState: false)
 
   init() async throws {
     db = try TestDatabase()
@@ -86,17 +88,33 @@ struct HubRelayTests {
       devices: db.deviceStore, conversations: db.conversations, groupMembers: db.groupMembers,
       outbox: outbox, oweList: { _, _, _ in }, release: { _, _ in }, clock: clock)
     let fails = deleteFails
+    let untaken = levelFails
+    let account = ControlOutboxRepositoryImpl(
+      conversationStore: db.conversations, messageStore: db.messages,
+      outboxStore: MessageControlOutboxStore(database: db.database),
+      groupMemberStore: db.groupMembers, accountStore: db.account,
+      chatDeletes: db.chatDeleteOutbox, transaction: transaction, wire: wire,
+      removePacked: { _ in }, clock: clock, log: RecordingLogSink().log(.chat))
     return SyncApplier(
       store: store, devices: db.deviceStore, conversations: db.conversations,
       messages: db.messages, contacts: db.contacts, groupMembers: db.groupMembers,
       transaction: transaction, control: control, deletion: deletion,
       effects: SyncEffects(
-        readvertise: { _ in }, inbound: { _ in }, applySettings: { _, _ in }, tellLevel: {},
+        readvertise: { _ in }, inbound: { _ in },
+        applySettings: { _, level in
+          if level != nil && untaken.withLock({ $0 }) { throw CancellationError() }
+        },
+        tellLevel: {},
         deleteChat: { _ in
           if fails.withLock({ $0 }) { throw CancellationError() }
         },
         noteToSelf: { "note-1" }, quietNotice: { _ in },
-        passOn: { try await outbox.passOn($0, from: $1) }),
+        passOn: { try await outbox.passOn($0, from: $1) },
+        takeName: { name, rev in
+          try await outbox.takeName(name, in: transaction) {
+            try await account.takeDisplayName(name, rev: rev)
+          }
+        }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -298,6 +316,69 @@ struct HubRelayTests {
     try await fromD1(applier(outbox()), [sent("m1"), sent("m2")])
 
     #expect(try await ids("d2") == ["m2"])
+  }
+
+  private func name() async throws -> String? {
+    try await db.account.get()?.displayName
+  }
+
+  private func settings(
+    _ rev: Int64, _ name: String, nameRev: Int64?, level: String? = nil
+  ) -> SyncItem {
+    .settings(SyncSettingsState(rev: rev, name: name, level: level, nameRev: nameRev))
+  }
+
+  @Test("a name goes on with its revision, and one past our clock or older than ours does not")
+  func nameRevision() async throws {
+    try await db.account.setDisplayName("Mine")
+    try await db.account.setNameRev(10_000)
+    let applier = applier(outbox())
+
+    try await fromD1(
+      applier, [settings(10_000, "Far", nameRev: 10_000 + Revisions.maxAhead + 1)])
+    try await fromD1(applier, [settings(10_001, "Old", nameRev: 9_999)])
+    #expect(try await name() == "Mine")
+    #expect(try await owed("d2").isEmpty)
+
+    // A device whose clock is some hours ahead is not shut out, and the level never goes on
+    let hours: Int64 = 10_000 + 5 * 60 * 60 * 1_000
+    try await fromD1(applier, [settings(10_002, "Ana", nameRev: hours, level: "medium")])
+
+    #expect(try await name() == "Ana")
+    #expect(try await db.account.get()?.nameRev == hours)
+    #expect(try await owed("d2") == [settings(10_002, "Ana", nameRev: hours)])
+  }
+
+  @Test("a name is ordered by its own revision, whatever settings came since and the level does")
+  func nameOrder() async throws {
+    let applier = applier(outbox())
+
+    try await fromD1(applier, [settings(20_000, "First", nameRev: 5)])
+    try await fromD1(applier, [settings(10_000, "Second", nameRev: 6)])
+    #expect(try await name() == "Second")
+
+    levelFails.withLock { $0 = true }
+    await #expect(throws: CancellationError.self) {
+      try await fromD1(applier, [settings(30_000, "Third", nameRev: 7, level: "maximum")])
+    }
+    #expect(try await name() == "Third")
+    #expect(try await owed("d2") == [settings(30_000, "Third", nameRev: 7)])
+  }
+
+  @Test("a name taken here rewrites the one still queued, with its revision")
+  func queuedName() async throws {
+    let outbox = outbox()
+    wire.answer(.held)
+    try await db.account.setDisplayName("Old")
+    try await db.account.setNameRev(5)
+    await outbox.settingsChanged(name: "Old", level: nil)
+    #expect(try await owed("d2") == [settings(10_000, "Old", nameRev: 5)])
+
+    try await fromD1(applier(outbox), [settings(9_000, "Ana", nameRev: 9)])
+
+    // The one passed on joins ours: the later rev, and the name chosen last
+    #expect(try await owed("d2") == [settings(10_000, "Ana", nameRev: 9)])
+    #expect(try await owed("d1") == [settings(10_000, "Ana", nameRev: 9)])
   }
 
   private func onChatMailbox(_ items: [SyncItem], via: String) throws -> String {
