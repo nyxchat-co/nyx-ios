@@ -168,7 +168,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   // MARK: - SyncRecording
 
-  public func sent(conversationId: String, inner: String) async {
+  public func sent(conversationId: String, inner: String, sentAt: Int64?) async {
     guard !Self.applyingRemote, let json = try? JSONObject(parsing: inner),
       let id = json.optNonEmptyString("id"), isFirstRecord(id)
     else { return }
@@ -178,7 +178,9 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         || record.type == ConversationType.noteToSelf.rawValue
     else { return }
     let conv = syncId(of: record)
-    await queue(.sent(conv: conv, inner: json), replacing: false, sends: .conversation(conv))
+    await queue(
+      .sent(conv: conv, inner: json, sentAt: sentAt), replacing: false,
+      sends: .conversation(conv))
   }
 
   /// The chat as an item names it: the note to self goes by one id on every device.
@@ -473,7 +475,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     var leaves: [(SyncOutboxRecord, String, JSONObject)] = []
     for device in try await devices.ownDevices() {
       for row in try await store.pending(deviceId: device.id) {
-        guard case .sent(let conversation, let inner) = decode(row),
+        guard case .sent(let conversation, let inner, _) = decode(row),
           inner.optString("type") == DIDCommType.groupLeave.rawValue
         else { continue }
         leaves.append((row, conversation, inner))
@@ -1538,7 +1540,7 @@ extension SyncOutbox {
   }
 
   private func isCallWord(_ row: SyncOutboxRecord) -> Bool {
-    guard case .sent(_, let inner) = decode(row) else { return false }
+    guard case .sent(_, let inner, _) = decode(row) else { return false }
     return inner.optString("type") == DIDCommType.gcallHandled.rawValue
   }
 }

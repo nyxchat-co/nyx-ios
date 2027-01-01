@@ -346,7 +346,7 @@ private final class LevelSyncLog: SyncRecording {
     told.withLock { $0.append("in force \(level)") }
   }
 
-  func sent(conversationId: String, inner: String) async {}
+  func sent(conversationId: String, inner: String, sentAt: Int64?) async {}
   func read(conversationId: String, until: Int64, wireIds: [String]) async {}
   func conversationChanged(_ conversationId: String) async {}
   func conversationChanged(_ conversationId: String, sharingStopped: Bool, unread: Bool?) async {}

@@ -28,6 +28,10 @@ public enum ViewOnceOpen: Sendable, Hashable {
 ///
 /// A whistle thread keeps its device-local setting and is not touched by any of this.
 public protocol MessageLifetimeRepository: Sendable {
+  /// Starts the clock of the messages another device of ours sent that are stored with a lifetime
+  /// and no time, from when they were sent. Called once, ahead of the first sweep.
+  func startMissingClocks() async throws
+
   /// The earliest time a message is due to go, or nil when no clock runs. Emits again whenever it
   /// moves.
   func observeNextExpiry() -> AsyncThrowingStream<Int64?, any Error>

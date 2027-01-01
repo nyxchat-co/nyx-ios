@@ -39,11 +39,12 @@ public struct SyncEffects: Sendable {
   /// Adds the members the main device lists in the handler document `document`, its `group-members`.
   public var members: @Sendable (_ document: String) async throws -> Void
   /// Files the descriptor of an attachment message the other device sent, as ours and sent: its
-  /// items wait to be downloaded. `body` is the descriptor and `bodyBytes` its size on the wire.
+  /// items wait to be downloaded. `body` is the descriptor and `bodyBytes` its size on the wire,
+  /// `at` the time it was written and `sentAt` when it left that device, where the item says.
   public var storeAttachment:
     @Sendable (
       _ conversationId: String, _ ourDid: String, _ wireId: String, _ body: JSONObject,
-      _ bodyBytes: Int, _ at: Int64
+      _ bodyBytes: Int, _ at: Int64, _ sentAt: Int64?
     ) async throws -> Void
   /// A chat was read on another device: the notification of unread messages goes when none is left.
   public var readElsewhere: @Sendable () async -> Void
@@ -78,9 +79,8 @@ public struct SyncEffects: Sendable {
     },
     members: @escaping @Sendable (String) async throws -> Void = { _ in },
     storeAttachment:
-      @escaping @Sendable (String, String, String, JSONObject, Int, Int64) async throws -> Void = {
-        _, _, _, _, _, _ in
-      },
+      @escaping @Sendable (String, String, String, JSONObject, Int, Int64, Int64?) async throws
+      -> Void = { _, _, _, _, _, _, _ in },
     readElsewhere: @escaping @Sendable () async -> Void = {},
     noteToSelf: @escaping @Sendable () async throws -> String = { throw CancellationError() },
     quietNotice: @escaping @Sendable (NotificationKind) async -> Void,
@@ -304,7 +304,7 @@ public final class SyncApplier: SyncFramesRepository {
       try await effects.linking(item, sender)
       return nil
     }
-    if case .sent(let conv, let inner) = item, !sender.main,
+    if case .sent(let conv, let inner, _) = item, !sender.main,
       inner.optString("type") == DIDCommType.groupRemove.rawValue,
       try await !devices.isListed(sender.id, inGroup: conv)
     {
@@ -315,7 +315,7 @@ public final class SyncApplier: SyncFramesRepository {
       log.warning("A member list of a linked device was dropped")
       return nil
     }
-    if case .sent(let conv, let inner) = item,
+    if case .sent(let conv, let inner, _) = item,
       inner.optString("type") == DIDCommType.gcallHandled.rawValue
     {
       try await takeCallWord(inner, conv: conv, from: sender)
@@ -393,7 +393,7 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   private static func isRoster(_ item: SyncItem) -> Bool {
-    guard case .sent(_, let inner) = item else { return false }
+    guard case .sent(_, let inner, _) = item else { return false }
     return inner.optString("type") == DIDCommType.groupMembers.rawValue
   }
 
@@ -402,15 +402,15 @@ public final class SyncApplier: SyncFramesRepository {
   private func applyItem(_ item: SyncItem, linked: String?) async throws -> String? {
     let taken: Bool
     switch item {
-    case .sent(let conv, let inner):
+    case .sent(let conv, let inner, let sentAt):
       // Queued before the chat goes: a lock or a kill between the two would lose it, as the frame
       // that runs again finds no chat
       if let linked, try await isChatDelete(conv: conv, inner: inner) {
         try await effects.passOn(item, linked)
-        _ = try await applySent(conv: conv, inner: inner)
+        _ = try await applySent(conv: conv, inner: inner, sentAt: sentAt)
         return nil
       }
-      taken = try await applySent(conv: conv, inner: inner)
+      taken = try await applySent(conv: conv, inner: inner, sentAt: sentAt)
     case .recv(let conv, let from, let receivedAt, let inner):
       return try await applyRecv(
         conv: conv, from: from, receivedAt: receivedAt, inner: inner)
@@ -451,7 +451,8 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   /// False when nothing of it was taken.
-  private func applySent(conv named: String, inner: JSONObject) async throws -> Bool {
+  private func applySent(conv named: String, inner: JSONObject, sentAt: Int64?) async throws -> Bool
+  {
     let conv = try await localChat(named)
     guard let record = try await conversations.getConversationById(conv),
       let ourDid = try await ourDid(in: record), let id = inner.optNonEmptyString("id"),
@@ -466,7 +467,8 @@ public final class SyncApplier: SyncFramesRepository {
     let payload = SyncInner.document(inner, from: ourDid, to: [], receivedAt: created) ?? ""
     switch type {
     case DIDCommType.basicMessage.rawValue:
-      try await storeSent(record, ourDid: ourDid, wireId: id, text: text, at: created)
+      try await storeSent(
+        record, ourDid: ourDid, wireId: id, text: text, at: created, sentAt: sentAt)
     case DIDCommType.reaction.rawValue:
       guard let reaction = ReactionBody.decode(body) else { return false }
       _ = try await control.applyReaction(
@@ -490,7 +492,7 @@ public final class SyncApplier: SyncFramesRepository {
     case DIDCommType.attachment.rawValue:
       guard let body = try? JSONObject(parsing: text) else { return false }
       try await effects.storeAttachment(
-        conv, ourDid, id, body, text.utf8.count, created)
+        conv, ourDid, id, body, text.utf8.count, created, sentAt)
       try await messages.markFromSync(senderDid: ourDid, wireId: id)
     case DIDCommType.chatDelete.rawValue:
       guard record.type == ConversationType.direct.rawValue else { return false }
@@ -527,9 +529,12 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   /// The message another device of ours wrote, filed as ours and sent: the unread count, the
-  /// notifier and the receipt queue are not touched.
+  /// notifier and the receipt queue are not touched. Its clock runs from `sentAt`, when it left
+  /// that device (`MessageControlOps.expiryOfSent`); one whose time is over is not stored, and
+  /// leaves what the sweep would.
   private func storeSent(
-    _ record: ConversationRecord, ourDid: String, wireId: String, text: String, at time: Int64
+    _ record: ConversationRecord, ourDid: String, wireId: String, text: String, at time: Int64,
+    sentAt: Int64?
   ) async throws {
     let isGroup = record.type == ConversationType.group.rawValue
     let split = ReplyToCodec.splitBody(text, isWhistle: false, isGroup: isGroup)
@@ -559,9 +564,17 @@ public final class SyncApplier: SyncFramesRepository {
         messageStore: messages, reply: stored.replyTo, now: now)
       var row = MessageMapper.toEntity(withQuote)
       row.fromSync = true
-      try await messages.insertNewMessage(row)
-      if let thumb { try await messages.insertThumb(thumb) }
-      try await MessageControlOps.applyParked(messageStore: messages, stored: row, now: now)
+      row.expiresAt = MessageControlOps.expiryOfSent(
+        in: ConversationType(rawValue: record.type), ttlSecs: row.ttlSecs, sentAt: sentAt,
+        now: now)
+      if let expiresAt = row.expiresAt, expiresAt <= now {
+        try await MessageControlOps.removeRow(
+          messageStore: messages, row: row, now: now, purgingCopies: false)
+      } else {
+        try await messages.insertNewMessage(row)
+        if let thumb { try await messages.insertThumb(thumb) }
+        try await MessageControlOps.applyParked(messageStore: messages, stored: row, now: now)
+      }
       if let timer = split.timer {
         _ = try await MessageControlOps.adoptTimer(
           messageStore: messages, conversationStore: conversations, conversationId: record.id,

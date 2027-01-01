@@ -113,6 +113,61 @@ struct MessageLifetimeRepositoryImplTests {
     #expect(try await sync.pending(deviceId: "device").isEmpty)
   }
 
+  /// A message filed with a lifetime of a minute.
+  private func timed(
+    _ id: String, in chat: String = MessageLifetimeRepositoryImplTests.chat,
+    status: String = "SENT",
+    at: Int64 = MessageLifetimeRepositoryImplTests.now - 10_000, expiresAt: Int64? = nil,
+    fromSync: Bool = true
+  ) -> MessageRecord {
+    MessageRecord(
+      id: id, wireId: "wire-\(id)", conversationId: chat, senderId: Self.ours, content: "mine",
+      timestamp: at, status: status, type: "TEXT", ttlSecs: 60, expiresAt: expiresAt,
+      fromSync: fromSync)
+  }
+
+  @Test("a clock that is missing on a message our other device sent starts from its send")
+  func startsMissingClocks() async throws {
+    try await db.insert(
+      conversationRecord(id: "note", type: .noteToSelf, participants: []),
+      conversationRecord(id: "org", type: .whistle, participants: []))
+    let rows = [
+      timed("sent"), timed("delivered", status: "DELIVERED"), timed("read", status: "READ"),
+      timed("ahead", at: Self.now + 3_600_000), timed("running", expiresAt: Self.now + 5),
+      timed("waiting", status: "SENDING"), timed("failed", status: "FAILED"),
+      timed("scheduled", status: "SCHEDULED"),
+      timed("unread", status: "DELIVERED", fromSync: false),
+      timed("note-row", in: "note"), timed("org-row", in: "org"),
+    ]
+    for row in rows { try await db.messages.insertNewMessage(row) }
+
+    try await repository.startMissingClocks()
+
+    var clocks: [String: Int64] = [:]
+    for row in rows {
+      clocks[row.id] = try await db.messages.getMessageById(row.id)?.expiresAt
+    }
+    #expect(
+      clocks == [
+        "sent": Self.now + 50_000, "delivered": Self.now + 50_000, "read": Self.now + 50_000,
+        "ahead": Self.now + 60_000, "running": Self.now + 5,
+      ])
+  }
+
+  @Test("the sweep takes an overdue one and its files once its clock has started")
+  func sweepsAStartedClock() async throws {
+    try await db.messages.insertNewMessage(timed("old", at: Self.now - 120_000))
+    try await db.attachments.insertAttachments([
+      item("a1", message: "old", state: "AVAILABLE", file: "a1.bin")
+    ])
+
+    try await repository.startMissingClocks()
+    let result = try await repository.expireDue()
+
+    #expect(result == ExpiryResult(expired: 1, heldBack: 0))
+    #expect(effects.files == ["a1.bin"])
+  }
+
   @Test("the tombstone of an expired message gates for 35 days")
   func tombstoneRetention() async throws {
     try await db.messages.insertNewMessage(received("r1", expiresAt: Self.now - 1))

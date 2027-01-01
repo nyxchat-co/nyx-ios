@@ -44,13 +44,7 @@ struct SyncWireTests {
     #expect(objects.count == 6)
     for object in objects {
       let item = try #require(SyncItem.decode(object), "\(object.optString("t"))")
-      // `sent_at` comes with the change that counts a timer from it, which is not this one
-      let written = try #require(
-        try Self.tree(item.encoded()).mutableCopy() as? NSMutableDictionary)
-      let read = try #require(try Self.tree(object).mutableCopy() as? NSMutableDictionary)
-      written.removeObject(forKey: "sent_at")
-      read.removeObject(forKey: "sent_at")
-      #expect(written == read, "\(item.kind)")
+      #expect(try Self.tree(item.encoded()) == Self.tree(object), "\(item.kind)")
     }
   }
 
