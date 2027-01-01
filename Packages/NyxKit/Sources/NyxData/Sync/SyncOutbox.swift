@@ -684,7 +684,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   /// False when it could not be stored for one of them.
   @discardableResult
   public func queueLinking(_ item: SyncItem, send: Send = .now) async -> Bool {
-    let own = await ownDevices()
+    // Devices that cannot be read owe nothing and are told nothing: that is not queued
+    guard let own = try? await devices.ownDevices() else { return false }
     let main = !own.contains { $0.main }
     var queued = true
     for device in own
@@ -862,7 +863,7 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
     for device in targets {
       let route = routes[device.id]
       let body: @Sendable (String?) -> String? = { queued in
-        guard let merged = Self.merged(item, with: queued) else { return nil }
+        guard let merged = Self.merged(item, with: queued, passingOn: passingOn) else { return nil }
         var json = merged.encoded()
         // A row that holds something of ours too stays owed as ours
         if passingOn && queued.map(Self.isRelayed) != false { json.put(Self.relayed, Int64(1)) }
@@ -913,8 +914,8 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
 
   /// `item` as it is queued for `device`: a `read` takes the later `until` and names the messages
   /// of both it and the one queued, a `settings` keeps the members the queued one holds and this one does not; nil when the queued
-  /// item already says it.
-  private static func merged(_ item: SyncItem, with queued: String?) -> SyncItem? {
+  /// item already says it. `passingOn` tells that `item` is what a linked device did.
+  private static func merged(_ item: SyncItem, with queued: String?, passingOn: Bool) -> SyncItem? {
     switch item {
     case .read(let conv, let until, let ids):
       guard case .read(_, let before, let beforeIds)? = decode(queued) else { return item }
@@ -927,7 +928,14 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
         newestOf: before <= until ? old + new : new + old)
     case .settings(let state):
       guard case .settings(let before)? = decode(queued) else { return item }
-      return .settings(joined(before, state))
+      let next = joined(before, state)
+      // The level this main device says keeps the revision it was said with: a name passed on
+      // from a linked device must not lift it
+      let said =
+        passingOn ? before : queued.map(isRelayed) == true ? state : nil
+      guard let said, said.level != nil else { return .settings(next) }
+      return .settings(
+        SyncSettingsState(rev: said.rev, name: next.name, level: next.level, nameRev: next.nameRev))
     default:
       return item
     }
@@ -1028,19 +1036,25 @@ public final class SyncOutbox: SyncRecording, PeerFrameFollower {
   func flush(_ requested: Scope) async {
     // Only the person's own leave or act in linking brings a link up: one carried out for what
     // arrived does not
-    let scope: Scope =
+    var scope: Scope =
       switch (requested, MailboxReach.current) {
       case (.leaving(let id), .some): .conversation(id)
       case (.linking, .some(let reach)): .reached(reach.mailbox)
       default: requested
       }
+    // Below Maximum a pass sends everything whatever its scope. One a mailbox's frame caused says
+    // which mailbox, and holds back what was passed on
+    if let mailbox = MailboxReach.current?.mailbox, !(await routes.perConversation()) {
+      scope = .reached(mailbox)
+    }
+    let asked = scope
     let mine = state.withLock { state -> Bool in
       if state.running {
-        state.requested.insert(scope)
+        state.requested.insert(asked)
         return false
       }
       state.running = true
-      state.requested = [scope]
+      state.requested = [asked]
       return true
     }
     if !mine { return }
@@ -1528,19 +1542,11 @@ extension SyncOutbox {
   private func dropCallWords() async -> Bool {
     guard callWordGate.withLock({ $0 })?.usesTor() == true else { return true }
     do {
-      for device in try await devices.ownDevices() {
-        let words = try await store.pending(deviceId: device.id).filter(isCallWord)
-        try await store.remove(ids: words.compactMap(\.id))
-      }
+      try await store.removeCallWords()
       return true
     } catch {
       log.warning("A word about a call was not dropped: \(errorTypeName(error))")
       return false
     }
-  }
-
-  private func isCallWord(_ row: SyncOutboxRecord) -> Bool {
-    guard case .sent(_, let inner, _) = decode(row) else { return false }
-    return inner.optString("type") == DIDCommType.gcallHandled.rawValue
   }
 }

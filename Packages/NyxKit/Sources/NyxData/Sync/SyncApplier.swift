@@ -23,7 +23,7 @@ public struct SyncEffects: Sendable {
   public var makeAvatar: @Sendable (_ jpeg: Data) async -> Data?
   /// Stores the account's picture another device set (`rev`), nil for none, and owes no contact a
   /// frame.
-  public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64) async throws -> Void
+  public var takeAvatar: @Sendable (_ jpeg: Data?, _ rev: Int64, _ held: Data?) async throws -> Bool
   /// Queues the level in force for the linked devices.
   public var tellLevel: @Sendable () async -> Void
   /// An item that linking owns, from the device `device` that may send it.
@@ -91,7 +91,7 @@ public struct SyncEffects: Sendable {
     passOn: @escaping @Sendable (SyncItem, String) async throws -> Void = { _, _ in },
     takeName: @escaping @Sendable (String, Int64) async throws -> Bool = { _, _ in false },
     makeAvatar: @escaping @Sendable (Data) async -> Data? = { _ in nil },
-    takeAvatar: @escaping @Sendable (Data?, Int64) async throws -> Void = { _, _ in }
+    takeAvatar: @escaping @Sendable (Data?, Int64, Data?) async throws -> Bool = { _, _, _ in true }
   ) {
     self.makeAvatar = makeAvatar
     self.takeAvatar = takeAvatar
@@ -341,35 +341,37 @@ public final class SyncApplier: SyncFramesRepository {
     if let name, let nameRev = state.nameRev, !name.allSatisfy(\.isWhitespace),
       try await effects.takeName(name, nameRev), !sender.main
     {
-      try await effects.passOn(
-        .settings(SyncSettingsState(rev: state.rev, name: name, nameRev: nameRev)), sender.id)
+      try await effects.passOn(nameAlone(name, nameRev: nameRev, rev: state.rev), sender.id)
     }
     // A device of 1.0 names no rev for a name: it goes by the item's
     let unrevised = state.nameRev == nil ? name : nil
     if sender.main {
       try await followMain(state)
-      _ = try await applySettings(
-        SyncSettingsState(rev: state.rev, name: unrevised, level: nil))
+      try await applySettings(SyncSettingsState(rev: state.rev, name: unrevised, level: nil))
       return
     }
-    let named: String?
     do {
-      named = try await applySettings(
-        SyncSettingsState(rev: state.rev, name: unrevised, level: state.level))
+      try await applySettings(
+        SyncSettingsState(rev: state.rev, name: unrevised, level: state.level),
+        passingNameFrom: sender.id)
     } catch {
       try await keepUntaken(state)
       throw error
-    }
-    // The name alone: the level a linked device hears is the main one's, which tells it itself
-    if let named {
-      try await effects.passOn(
-        .settings(SyncSettingsState(rev: state.rev, name: named)), sender.id)
     }
     // Applied or not: the linked device does not know what became of its raise, and the other
     // linked ones did not hear of it. Only a main device answers
     if state.level != nil, try await !devices.ownDevices().contains(where: \.main) {
       await effects.tellLevel()
     }
+  }
+
+  /// A `settings` item that carries the name and nothing else: the level a linked device hears is
+  /// the main one's, which tells it itself. Its revision is not past our clock: a linked device's
+  /// could otherwise outrank what this main device says next.
+  private func nameAlone(_ name: String, nameRev: Int64? = nil, rev: Int64) -> SyncItem {
+    .settings(
+      SyncSettingsState(
+        rev: min(rev, clock.currentTimeMillis), name: name, nameRev: nameRev))
   }
 
   /// A linked device's raise that this main device could not take, which its session's start tries
@@ -417,17 +419,15 @@ public final class SyncApplier: SyncFramesRepository {
     case .read(let conv, let until, let ids):
       taken = try await applyRead(conv: conv, until: until, ids: ids)
     case .conv(let state):
-      taken = try await applyConv(state)
+      try await applyConv(state, linked: linked)
+      return nil
     case .localDelete(let conv, let ids):
       taken = try await applyLocalDelete(conv: conv, wireIds: ids)
     case .settings(let state):
-      _ = try await applySettings(state)
+      try await applySettings(state)
       return nil
     case .picture(let conv, let rev, let jpeg):
-      // What is passed on is the picture as it is stored here, not as it came
-      if let stored = try await applyPicture(conv: conv, rev: rev, jpeg: jpeg), let linked {
-        try await effects.passOn(stored, linked)
-      }
+      try await applyPicture(conv: conv, rev: rev, jpeg: jpeg, linked: linked)
       return nil
     case .linking:
       return nil
@@ -761,44 +761,64 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   /// Takes our picture (`named` nil) or the one of a direct chat's contact, ordered apart from all
-  /// else. The item as it was stored, or nil when nothing of it was.
-  private func applyPicture(conv named: String?, rev: Int64, jpeg: Data?) async throws -> SyncItem?
+  /// else. What is passed on is the picture as it is stored here, not as it came, and the revision
+  /// is kept after that: a run cut short does both again when its frame does.
+  private func applyPicture(conv named: String?, rev: Int64, jpeg: Data?, linked: String?)
+    async throws
   {
     if let named {
       guard
         try await conversations.getConversationById(named)?.type
           == ConversationType.direct.rawValue
-      else { return nil }
+      else { return }
     }
     let key = SyncOutbox.pictureKey(named)
     let now = clock.currentTimeMillis
-    guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return nil }
+    guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return }
+    let held = try await store.picture(of: named)?.jpeg
     var made: Data?
     if let jpeg {
-      guard let anew = await effects.makeAvatar(jpeg) else { return nil }
+      guard let anew = await effects.makeAvatar(jpeg) else { return }
       made = anew
     }
-    if let named {
-      try await conversations.setContactPicture(conversationId: named, jpeg: made, now: now)
-    } else {
-      try await effects.takeAvatar(made, rev)
-    }
+    // Decoding takes long: one saved here meanwhile stays, and has its own way to the others
+    guard try await store.wouldRaiseRev(key, to: rev, now: now) else { return }
+    let stored =
+      if let named {
+        try await conversations.setContactPicture(
+          conversationId: named, jpeg: made, over: held, now: now)
+      } else {
+        try await effects.takeAvatar(made, rev, held)
+      }
+    guard stored else { return }
+    try await passOn(.picture(conv: named, rev: rev, jpeg: made), from: linked)
     _ = try await store.raiseRev(key, to: rev, now: now)
-    return .picture(conv: named, rev: rev, jpeg: made)
   }
 
-  /// The revision is kept after the effects, so a change that failed or was cut short is applied
-  /// when its frame runs again: each write sets what the item says.
-  private func applyConv(_ state: SyncConversationState) async throws -> Bool {
+  /// Queues `item` for the other linked devices, where a linked one sent what it tells of.
+  private func passOn(_ item: SyncItem, from linked: String?) async throws {
+    if let linked { try await effects.passOn(item, linked) }
+  }
+
+  /// The revision is kept after the effects and after the item is queued for the other linked
+  /// devices, so a change that failed or was cut short is applied and passed on when its frame runs
+  /// again: each write sets what the item says.
+  private func applyConv(_ state: SyncConversationState, linked: String?) async throws {
     let conv = try await localChat(state.conv)
     // By the id the item names the chat with: this device numbers its own changes under that one
     let key = "conv:\(state.conv)"
     let now = clock.currentTimeMillis
-    guard let before = try await conversations.getConversationById(conv) else { return false }
+    // One far past our clock is taken in no part, and goes no further
+    guard Revisions.isSound(state.rev, now: now),
+      let before = try await conversations.getConversationById(conv)
+    else { return }
     // A picture switched off holds whatever came since: no sync switches it back on, so no other
     // change can have overtaken it
     guard try await store.wouldRaiseRev(key, to: state.rev, now: now) else {
-      return try await stopSharing(before, as: state)
+      if try await stopSharing(before, as: state) {
+        try await passOn(.conv(state), from: linked)
+      }
+      return
     }
     let mutedUntil: Int64? = state.muteUntil == 0 ? nil : state.muteUntil
     let ids = [conv]
@@ -823,8 +843,8 @@ public final class SyncApplier: SyncFramesRepository {
       try await conversations.setMarkedUnread(ids: ids, marked: unread)
     }
     _ = try await stopSharing(before, as: state)
+    try await passOn(.conv(state), from: linked)
     _ = try await store.raiseRev(key, to: state.rev, now: now)
-    return true
   }
 
   /// Switches our picture off for the contact of a direct chat, never on. The flag alone is
@@ -851,10 +871,12 @@ public final class SyncApplier: SyncFramesRepository {
   }
 
   /// The revision is kept after the effect, so one that failed is done when its frame runs again.
-  /// Returns the name taken, if one was.
-  private func applySettings(_ state: SyncSettingsState) async throws -> String? {
+  /// `sender` is the linked device whose name, taken here, is passed on to the others before that.
+  private func applySettings(_ state: SyncSettingsState, passingNameFrom sender: String? = nil)
+    async throws
+  {
     let now = clock.currentTimeMillis
-    guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return nil }
+    guard try await store.wouldRaiseRev("settings", to: state.rev, now: now) else { return }
     let level = state.level.flatMap(PrivacyLevel.init(deviceName:))
     let name = state.name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
     if name != nil || level != nil {
@@ -862,8 +884,8 @@ public final class SyncApplier: SyncFramesRepository {
       try await effects.applySettings(name, level)
       if let level { try await forgetTaken(level) }
     }
+    if let name { try await passOn(nameAlone(name, rev: state.rev), from: sender) }
     _ = try await store.raiseRev("settings", to: state.rev, now: now)
-    return name
   }
 
   /// A raise kept from a run that failed is in force and stored once a level as high has been

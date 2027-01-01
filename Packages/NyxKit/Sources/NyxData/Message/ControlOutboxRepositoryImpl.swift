@@ -453,7 +453,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   public func setDisplayName(_ name: String) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as Android's `NonCancellable` does
     let outcome = try await Task { [self] () async throws -> (ok: Bool, renamed: Bool) in
-      try await transaction { [self] in
+      let outcome = try await transaction { [self] () async throws -> (ok: Bool, renamed: Bool) in
         let account = try await accountStore.get()
         if account?.displayName.map({ KotlinText.equals($0, name) }) == true {
           return (true, false)
@@ -476,10 +476,12 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         return (true, true)
       }
+      // Told in the same task: the screen's end would otherwise lose what our devices are owed
+      if outcome.renamed {
+        await syncRecorder.withLock { $0 }?.settingsChanged(name: name, level: nil)
+      }
+      return outcome
     }.value
-    if outcome.renamed {
-      await syncRecorder.withLock { $0 }?.settingsChanged(name: name, level: nil)
-    }
     return outcome.ok
   }
 
@@ -890,7 +892,7 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
   public func setAvatar(_ jpeg: Data?) async throws -> Bool {
     // Runs to the end whatever happens to the caller, as `setDisplayName` does
     let outcome = try await Task { [self] () async throws -> (ok: Bool, changed: Bool) in
-      try await transaction { [self] in
+      let outcome = try await transaction { [self] () async throws -> (ok: Bool, changed: Bool) in
         let held = try await accountStore.avatarJpeg()
         if jpeg == nil && held == nil { return (true, false) }
         if let jpeg, jpeg == held { return (true, false) }
@@ -913,25 +915,39 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
         }
         return (true, true)
       }
+      // Queued for our devices before the caller flushes what the contacts are owed, which may
+      // wait, and in this task, which the screen's end does not cancel
+      if outcome.changed {
+        await syncRecorder.withLock { $0 }?.pictureChanged(conversationId: nil)
+      }
+      return outcome
     }.value
-    // Queued for our devices before the caller flushes what the contacts are owed, which may wait
-    if outcome.changed {
-      await syncRecorder.withLock { $0 }?.pictureChanged(conversationId: nil)
-    }
     return outcome.ok
   }
 
   /// Writes the picture another device of ours set, nil for none, under `rev` or the newer one
-  /// held, and owes no contact a frame.
-  public func takeAvatar(_ jpeg: Data?, rev: Int64) async throws {
+  /// held, and owes no contact a frame. Only while the picture stored is still `over`: one the
+  /// person set meanwhile stays, and then this answers false.
+  public func takeAvatar(_ jpeg: Data?, rev: Int64, over: Data?) async throws -> Bool {
     try await transaction { [self] in
+      guard try await accountStore.avatarJpeg() == over else { return false }
       let held = Revisions.held(
         try await accountStore.get()?.avatarRev ?? 0, now: clock.currentTimeMillis)
       try await accountStore.setAvatarJpeg(jpeg, rev: max(held, rev))
+      return true
     }
   }
 
   public func setShareAvatar(conversationId: String, share: Bool) async throws -> Bool {
+    // Runs to the end whatever happens to the caller, as `setDisplayName` does
+    let shared = try await Task { [self] () async throws -> Bool in
+      try await writeShareAvatar(conversationId: conversationId, share: share)
+    }.value
+    if shared { acted(in: conversationId) }
+    return shared
+  }
+
+  private func writeShareAvatar(conversationId: String, share: Bool) async throws -> Bool {
     let shared = try await transaction { [self] () async throws -> Bool in
       guard let entity = try await conversationStore.getConversationById(conversationId),
         KotlinText.equals(entity.type, ConversationType.direct.rawValue)
@@ -960,7 +976,6 @@ public final class ControlOutboxRepositoryImpl: ControlOutboxRepository, GroupCa
       await syncRecorder.withLock { $0 }?.conversationChanged(
         conversationId, sharingStopped: true, unread: nil)
     }
-    if shared { acted(in: conversationId) }
     return shared
   }
 

@@ -247,20 +247,41 @@ public struct ConversationStore: Sendable {
   /// Nothing happens for a chat that is gone or is not a direct one.
   public func setContactPicture(conversationId: String, jpeg: Data?, now: Int64) async throws {
     try await database.write { db in
-      guard let jpeg else {
-        return try db.execute(
-          sql: "DELETE FROM contact_pictures WHERE conversation_id = :id",
-          arguments: ["id": conversationId])
-      }
-      try db.execute(
-        sql: """
-          INSERT OR REPLACE INTO contact_pictures (conversation_id, jpeg, rev) \
-          SELECT id, :jpeg, max(:now, coalesce( \
-          (SELECT rev + 1 FROM contact_pictures WHERE conversation_id = :id), :now)) \
-          FROM conversations WHERE id = :id AND type = 'DIRECT'
-          """,
-        arguments: ["id": conversationId, "jpeg": jpeg, "now": now])
+      try Self.putContactPicture(conversationId, jpeg, now, db)
     }
+  }
+
+  /// As `setContactPicture`, while the one stored is still `held`: one saved meanwhile stays.
+  /// - Returns: whether it was written.
+  public func setContactPicture(conversationId: String, jpeg: Data?, over held: Data?, now: Int64)
+    async throws -> Bool
+  {
+    try await database.write { db in
+      let stored = try Data.fetchOne(
+        db, sql: "SELECT jpeg FROM contact_pictures WHERE conversation_id = :id",
+        arguments: ["id": conversationId])
+      guard stored == held else { return false }
+      try Self.putContactPicture(conversationId, jpeg, now, db)
+      return true
+    }
+  }
+
+  private static func putContactPicture(
+    _ conversationId: String, _ jpeg: Data?, _ now: Int64, _ db: Database
+  ) throws {
+    guard let jpeg else {
+      return try db.execute(
+        sql: "DELETE FROM contact_pictures WHERE conversation_id = :id",
+        arguments: ["id": conversationId])
+    }
+    try db.execute(
+      sql: """
+        INSERT OR REPLACE INTO contact_pictures (conversation_id, jpeg, rev) \
+        SELECT id, :jpeg, max(:now, coalesce( \
+        (SELECT rev + 1 FROM contact_pictures WHERE conversation_id = :id), :now)) \
+        FROM conversations WHERE id = :id AND type = 'DIRECT'
+        """,
+      arguments: ["id": conversationId, "jpeg": jpeg, "now": now])
   }
 
   /// Moves the picture put on the contact of the chat `from` to the chat `conversationId`, unless

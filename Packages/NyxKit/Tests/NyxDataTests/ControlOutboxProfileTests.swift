@@ -323,6 +323,23 @@ struct ControlOutboxProfileTests {
     #expect(sync.calls == ["conv d1 sharing-off"])
   }
 
+  @Test("our name and picture are told to our devices when the screen that set them is gone")
+  func tellsThoughCancelled() async throws {
+    try await direct("d1", peer: "did:peer:2.EzA")
+    let sync = RecordingSync()
+    repository.setSyncRecorder(sync)
+    let repository = self.repository
+
+    try await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      _ = try await repository.setDisplayName("New")
+      _ = try await repository.setAvatar(Data([1]))
+      _ = try await repository.setShareAvatar(conversationId: "d1", share: false)
+    }.value
+
+    #expect(sync.calls == ["settings New -", "picture own", "conv d1 sharing-off"])
+  }
+
   @Test("nobody else renames: not a member, not an active group, not to a blank or the same name")
   func refusals() async throws {
     try await group("theirs", others: ["did:peer:2.EzX"], creator: false)

@@ -68,7 +68,8 @@ struct HubRelayTests {
   }
 
   private func applier(
-    _ outbox: SyncOutbox, routes: any SyncRoutes = LinkPairSyncRoutes()
+    _ outbox: SyncOutbox, routes: any SyncRoutes = LinkPairSyncRoutes(),
+    whileDecoding: @escaping @Sendable () async -> Void = {}
   ) -> SyncApplier {
     let transaction = GRDBTransactionRunner(database: db.database)
     let control = MessageControlRepositoryImpl(
@@ -116,8 +117,11 @@ struct HubRelayTests {
           }
         },
         // Stands in for the decoder: a mark of 0 is refused, any other comes out changed
-        makeAvatar: { $0.last == 0 ? nil : $0 + Data([7]) },
-        takeAvatar: { try await account.takeAvatar($0, rev: $1) }),
+        makeAvatar: {
+          await whileDecoding()
+          return $0.last == 0 ? nil : $0 + Data([7])
+        },
+        takeAvatar: { try await account.takeAvatar($0, rev: $1, over: $2) }),
       relay: relay, routes: routes, clock: clock)
   }
 
@@ -258,15 +262,17 @@ struct HubRelayTests {
     #expect(waiting.last == "new")
   }
 
-  @Test("behind a frame that arrived on a held pair below Maximum nothing passed on leaves")
-  func noEcho() async throws {
+  @Test(
+    "behind a frame that arrived on a held pair below Maximum nothing passed on leaves",
+    arguments: [SyncOutbox.Scope.linking, .unaskedLinking, .all])
+  func noEcho(scope: SyncOutbox.Scope) async throws {
     let outbox = outbox()
     try await fromD1(applier(outbox), [sent("m1")])
     _ = await outbox.queueFor(
       deviceId: "d2", items: [LinkItems.bare(.unlink)], send: .later)
 
     await MailboxReach.$current.withValue(MailboxReach(mailbox: "ours-d2")) {
-      await outbox.flush(.linking)
+      await outbox.flush(scope)
     }
     #expect(wire.sent.count == 1)
     #expect(try await ids("d2") == ["m1"])
@@ -275,6 +281,130 @@ struct HubRelayTests {
     #expect(wire.sent.map(\.to) == ["link-d2", "link-d2"])
     #expect(try await owed("d2").isEmpty)
     #expect(!wire.sent.contains { $0.envelope.contains("relayed") })
+  }
+
+  @Test(
+    "a change that could not be queued for the others is passed on when its frame comes again",
+    arguments: ["conv", "picture", "name"])
+  func relayCutShort(kind: String) async throws {
+    let item: SyncItem =
+      switch kind {
+      case "conv": state(100)
+      case "picture": .picture(conv: Self.chat, rev: 100, jpeg: Data([1]))
+      default: .settings(SyncSettingsState(rev: 7, name: "Ana"))
+      }
+    let applier = applier(outbox())
+    try await db.execute(
+      "CREATE TRIGGER no_room BEFORE INSERT ON sync_outbox BEGIN SELECT RAISE(ABORT, 'full'); END")
+    await #expect(throws: (any Error).self) { try await fromD1(applier, [item]) }
+
+    try await db.execute("DROP TRIGGER no_room")
+    try await fromD1(applier, [item])
+
+    #expect(try await owed("d2").map(\.kind) == [item.kind])
+  }
+
+  @Test(
+    "a picture saved here while an older one is decoded stays, and the older one goes no further",
+    arguments: [false, true])
+  func savedWhileDecoding(own: Bool) async throws {
+    let conversations = db.conversations
+    let account = db.account
+    let ours = Data([9])
+    try await account.setDisplayName("Me")
+    let applier = applier(
+      outbox(),
+      whileDecoding: {
+        if own {
+          try? await account.setAvatarJpeg(ours, rev: 5)
+        } else {
+          try? await conversations.setContactPicture(
+            conversationId: Self.chat, jpeg: ours, now: 5)
+        }
+      })
+
+    try await fromD1(applier, [.picture(conv: own ? nil : Self.chat, rev: 100, jpeg: Data([1]))])
+
+    let stored =
+      own
+      ? try await account.avatarJpeg()
+      : try await conversations.contactPictureJpeg(conversationId: Self.chat)
+    #expect(stored == ours)
+    #expect(try await owed("d2").isEmpty)
+  }
+
+  @Test(
+    "a name passed on does not carry a revision ahead of our clock",
+    arguments: [(Int64(10_000) + 400 * 86_400_000, Int64(5) as Int64?), (11_000, nil)])
+  func relayedNameRev(rev: Int64, nameRev: Int64?) async throws {
+    try await fromD1(
+      applier(outbox()),
+      [.settings(SyncSettingsState(rev: rev, name: "Ana", nameRev: nameRev))])
+
+    #expect(
+      try await owed("d2")
+        == [.settings(SyncSettingsState(rev: 10_000, name: "Ana", nameRev: nameRev))])
+  }
+
+  @Test("a picture switched off under a revision far past our clock is neither taken nor passed on")
+  func unsoundSharingOff() async throws {
+    try await fromD1(
+      applier(outbox()),
+      [
+        .conv(
+          SyncConversationState(
+            conv: Self.chat, rev: 10_000 + 400 * 86_400_000, shareAvatar: false))
+      ])
+
+    #expect(try await db.conversations.getConversationById(Self.chat)?.shareAvatar == true)
+    #expect(try await owed("d2").isEmpty)
+  }
+
+  @Test(
+    "a name passed on leaves the level the main device says under its own revision",
+    arguments: [false, true])
+  func ownLevelKeepsItsRev(relayedFirst: Bool) async throws {
+    let outbox = outbox()
+    let name = SyncItem.settings(SyncSettingsState(rev: 500, name: "Ana", nameRev: 5))
+    if relayedFirst { try await outbox.passOn(name, from: "d1") }
+    await outbox.tellLevel("medium")
+    let said = try await owed("d2").compactMap { item -> Int64? in
+      guard case .settings(let state) = item, state.level != nil else { return nil }
+      return state.rev
+    }
+    if !relayedFirst { try await outbox.passOn(name, from: "d1") }
+
+    #expect(said.count == 1 && said != [500])
+    #expect(
+      try await owed("d2")
+        == [
+          .settings(
+            SyncSettingsState(rev: said[0], name: "Ana", level: "medium", nameRev: 5))
+        ])
+  }
+
+  @Test("an item of linking is not taken for queued where the devices cannot be read")
+  func unreadDevices() async throws {
+    let outbox = outbox()
+    try await db.execute("ALTER TABLE own_devices RENAME TO gone")
+
+    #expect(await outbox.queueLinking(LinkItems.bare(.accountDelete)) == false)
+  }
+
+  @Test("a word of a ring is dropped for every device, and nothing else")
+  func callWordsDropped() async throws {
+    let row = "INSERT INTO sync_outbox (device_id, kind, body, queued_at) VALUES "
+    try await db.execute(
+      row
+        + #"('d1', 'sent', '{"t":"sent","inner":{"type":"\#(DIDCommType.gcallHandled.rawValue)"}}', 1),"#
+        + #"('d2', 'sent', '{"t":"sent","inner":{"type":"\#(DIDCommType.gcallHandled.rawValue)"}}', 1),"#
+        + #"('d2', 'sent', '{"t":"sent","inner":{"type":"other"}}', 1), ('d2', 'sent', 'broken', 1)"#
+    )
+
+    try await store.removeCallWords()
+
+    #expect(try await store.pending(deviceId: "d1").isEmpty)
+    #expect(try await store.pending(deviceId: "d2").count == 2)
   }
 
   @Test("nothing passed on waits longer than thirty days, a delete included")

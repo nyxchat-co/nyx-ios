@@ -287,6 +287,18 @@ public struct SyncStore: Sendable {
     }
   }
 
+  /// Drops the words of a ring that wait for any device.
+  public func removeCallWords() async throws {
+    try await database.write { db in
+      try db.execute(
+        sql: """
+          DELETE FROM sync_outbox WHERE kind = 'sent' AND \
+          CASE WHEN json_valid(body) THEN json_extract(body, '$.inner.type') END = ?
+          """,
+        arguments: [DIDCommType.gcallHandled.rawValue])
+    }
+  }
+
   /// Removes the rows `ids`, the ones a frame carried that the mediator took.
   public func remove(ids: [Int64]) async throws {
     if ids.isEmpty { return }

@@ -25,7 +25,11 @@ final class RecordingSync: SyncRecording {
     set { refuses.withLock { $0 = newValue } }
   }
 
-  private func add(_ line: String) { lines.withLock { $0.append(line) } }
+  // Marked where the caller's task is cancelled: a recorder that reads the database would fail
+  private func add(_ line: String) {
+    let told = Task.isCancelled ? "\(line) (cancelled)" : line
+    lines.withLock { $0.append(told) }
+  }
 
   private let times = OSAllocatedUnfairLock(initialState: [Int64?]())
 
@@ -191,6 +195,19 @@ struct SyncHooksTests {
       conversationIds: [Self.chat], unread: false)
 
     #expect(sync.calls == ["conv \(Self.chat) unread=true", "conv \(Self.chat) unread=false"])
+  }
+
+  @Test("a mark as unread is told when the screen that made it is gone")
+  func markedUnreadThoughCancelled() async throws {
+    let repository = harness.repository
+
+    try await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      try await repository.setConversationsMarkedUnread(
+        conversationIds: [Self.chat], unread: true)
+    }.value
+
+    #expect(sync.calls == ["conv \(Self.chat) unread=true"])
   }
 
   @Test("a block sends what the chat owes without waiting for a frame of it")

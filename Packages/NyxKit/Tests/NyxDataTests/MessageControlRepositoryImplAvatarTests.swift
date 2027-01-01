@@ -80,16 +80,18 @@ struct MessageControlRepositoryImplAvatarTests {
         avatar: ProfileAvatar(rev: rev, jpeg: Self.jpeg))
     }
     #expect(try await !picture(ceiling + 1))
-    #expect(try await !repository.applyPeerName(
-      conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: ceiling + 1, value: "Bo"),
-      receivedAt: 2))
+    #expect(
+      try await !repository.applyPeerName(
+        conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: ceiling + 1, value: "Bo"),
+        receivedAt: 2))
 
     try await harness.db.conversations.setNameRev(conversationId: "c1", rev: ceiling + 2)
     try await harness.db.conversations.setAvatar(conversationId: "c1", jpeg: nil, rev: ceiling + 2)
     #expect(try await picture(5))
-    #expect(try await repository.applyPeerName(
-      conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: 5, value: "Bo"),
-      receivedAt: 2))
+    #expect(
+      try await repository.applyPeerName(
+        conversationId: "c1", peerDid: Self.peer, name: ProfileName(rev: 5, value: "Bo"),
+        receivedAt: 2))
   }
 
   @Test("a picture from someone who is no party of the chat is not applied")
