@@ -672,7 +672,7 @@ final class BackupImporter: Sendable {
       try history.set(collected.value.newestMessageMs)
       // Imported: nothing below reads the secrets again
       Self.wipeNaviaValues(collected)
-      try await commitSettings(collected.value, manifest: manifest)
+      try await commitSettings(collected.value, manifest: manifest, link: link)
       // Setup is complete: the restore has succeeded, and nothing below may undo it. What fails
       // here is left for `recover()`, which clears a flag a completed setup left set.
       await finishRestore()
@@ -1135,18 +1135,24 @@ final class BackupImporter: Sendable {
     return max(current, archived + 1)
   }
 
-  private func commitSettings(_ collected: Collected, manifest: Manifest) async throws {
+  private func commitSettings(_ collected: Collected, manifest: Manifest, link: Bool) async throws {
     let carried = collected.prefs
     guard
       let displayName = carried.strings[BackupPrefKeys.displayName],
       !AndroidText.isBlank(displayName)
     else { throw ArchiveError.corrupt }
+    let held = try await prefs.read()
     // The new phone has no enrolled biometric key; the user turns it on again.
     var written = carried
     written.bools[BackupPrefKeys.biometrics] = false
+    if link {
+      for key in BackupPrefKeys.askedInSetup where held.strings[key] != nil {
+        written.strings[key] = nil
+      }
+    }
     // What the writes below add where there was nothing is journalled first, so an undo or a
     // recovery before the setup flag takes it back. A value that was there stays, overwritten.
-    try await journalNewSettings(written)
+    try journalNewSettings(written, held: held)
     try await prefs.write(written)
     if try deviceEpoch.get() == nil { try journal("E", "") }
     try deviceEpoch.set(restoredEpoch(manifest.deviceEpoch))
@@ -1156,10 +1162,9 @@ final class BackupImporter: Sendable {
       biometricsEnabled: false)
   }
 
-  /// Journals the key of each setting of `written` that the store holds no value for yet, as `write`
-  /// names it (the profile's display name and avatar are the profile's, not written).
-  private func journalNewSettings(_ written: BackupPrefs) async throws {
-    let held = try await prefs.read()
+  /// Journals the key of each setting of `written` that the store holds no value for yet (`held`),
+  /// as `write` names it (the profile's display name and avatar are the profile's, not written).
+  private func journalNewSettings(_ written: BackupPrefs, held: BackupPrefs) throws {
     var keys: [String] = []
     for key in written.strings.keys
     where !BackupPrefKeys.same(key, BackupPrefKeys.displayName)

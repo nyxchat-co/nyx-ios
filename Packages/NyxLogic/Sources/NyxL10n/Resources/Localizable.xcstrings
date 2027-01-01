@@ -19049,89 +19049,6 @@
         }
       }
     },
-    "biometrics_reconfirm_subtitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أكّد بصمتك أو وجهك لمتابعة فتح Nyx بهما"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bestätige deinen Fingerabdruck oder dein Gesicht, um Nyx weiterhin damit zu entsperren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirm your fingerprint or face to keep unlocking Nyx with it"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirma tu huella o rostro para seguir desbloqueando Nyx con ellos"
-          }
-        },
-        "fa" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "برای ادامهٔ باز کردن قفل Nyx با اثر انگشت یا چهره، آن را دوباره تأیید کنید"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirmez votre empreinte ou votre visage pour continuer à déverrouiller Nyx avec"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conferma la tua impronta o il tuo viso per continuare a sbloccare Nyx con essi"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指紋または顔を確認して、引き続きNyxのロック解除に使用します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지문이나 얼굴을 확인하면 계속 Nyx 잠금 해제에 사용할 수 있습니다"
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confirme sua impressão digital ou rosto para continuar desbloqueando o Nyx com eles"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Подтвердите отпечаток пальца или лицо, чтобы и дальше разблокировать Nyx с их помощью"
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Potvrdite otisak prsta ili lice da biste i dalje otključavali Nyx njima"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请确认您的指纹或面部，以便继续用它解锁 Nyx"
-          }
-        }
-      }
-    },
     "biometrics_setup_failed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19377,6 +19294,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "启用生物识别\n登录"
+          }
+        }
+      }
+    },
+    "biometrics_unlock_title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح قفل Nyx"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx entsperren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock Nyx"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear Nyx"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "باز کردن قفل Nyx"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déverrouiller Nyx"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sblocca Nyx"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyxのロックを解除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx 잠금 해제"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear o Nyx"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разблокировать Nyx"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otključajte Nyx"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解锁 Nyx"
           }
         }
       }
@@ -78542,79 +78542,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انقر على الزر أدناه\nللتحقق باستخدام %1$@."
+            "value" : "انقر على الزر أدناه للتحقق باستخدام %1$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tippe unten, um dich mit\n%1$@ zu bestätigen."
+            "value" : "Tippe unten, um dich mit %1$@ zu bestätigen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap the button below\nto verify with %1$@."
+            "value" : "Tap the button below to verify with %1$@."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca el botón de abajo\npara verificar con %1$@."
+            "value" : "Toca el botón de abajo para verificar con %1$@."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "برای تأیید با %1$@،\nروی دکمهٔ زیر ضربه بزنید."
+            "value" : "برای تأیید با %1$@، روی دکمهٔ زیر ضربه بزنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez le bouton ci-dessous\npour vérifier avec %1$@."
+            "value" : "Touchez le bouton ci-dessous pour vérifier avec %1$@."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca il pulsante qui sotto\nper verificare con %1$@."
+            "value" : "Tocca il pulsante qui sotto per verificare con %1$@."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下のボタンをタップして\n%1$@で認証してください。"
+            "value" : "下のボタンをタップして%1$@で認証してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아래 버튼을 눌러\n%1$@로 인증하세요."
+            "value" : "아래 버튼을 눌러 %1$@로 인증하세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque no botão abaixo\npara verificar com %1$@."
+            "value" : "Toque no botão abaixo para verificar com %1$@."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нажмите кнопку ниже,\nчтобы подтвердить с помощью %1$@."
+            "value" : "Нажмите кнопку ниже, чтобы подтвердить с помощью %1$@."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodirnite dugme ispod\nda potvrdite pomoću %1$@-a."
+            "value" : "Dodirnite dugme ispod da potvrdite pomoću %1$@-a."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点击下方按钮,\n使用 %1$@ 验证。"
+            "value" : "点击下方按钮,使用 %1$@ 验证。"
           }
         }
       }
@@ -78626,79 +78626,79 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انقر على الأيقونة في الأسفل\nلفتح القفل باستخدام Face ID أو Touch ID."
+            "value" : "انقر على الأيقونة في الأسفل لفتح القفل باستخدام Face ID أو Touch ID."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tippe unten auf das Symbol,\num mit Face ID oder Touch ID zu entsperren."
+            "value" : "Tippe unten auf das Symbol, um mit Face ID oder Touch ID zu entsperren."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap the icon at the bottom\nto unlock with Face ID or Touch ID."
+            "value" : "Tap the icon at the bottom to unlock with Face ID or Touch ID."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca el icono de abajo\npara desbloquear con Face ID o Touch ID."
+            "value" : "Toca el icono de abajo para desbloquear con Face ID o Touch ID."
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "برای باز کردن قفل با Face ID یا Touch ID،\nروی نماد پایین ضربه بزنید."
+            "value" : "برای باز کردن قفل با Face ID یا Touch ID، روی نماد پایین ضربه بزنید."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez l'icône en bas\npour déverrouiller avec Face ID ou Touch ID."
+            "value" : "Touchez l'icône en bas pour déverrouiller avec Face ID ou Touch ID."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca l'icona in basso\nper sbloccare con Face ID o Touch ID."
+            "value" : "Tocca l'icona in basso per sbloccare con Face ID o Touch ID."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下のアイコンをタップして\nFace ID または Touch ID で解除してください。"
+            "value" : "下のアイコンをタップして Face ID または Touch ID で解除してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아래 아이콘을 눌러\nFace ID 또는 Touch ID로 잠금을 해제해 주세요."
+            "value" : "아래 아이콘을 눌러 Face ID 또는 Touch ID로 잠금을 해제해 주세요."
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque no ícone abaixo\npara desbloquear com Face ID ou Touch ID."
+            "value" : "Toque no ícone abaixo para desbloquear com Face ID ou Touch ID."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нажмите на значок внизу,\nчтобы разблокировать с помощью Face ID или Touch ID."
+            "value" : "Нажмите на значок внизу, чтобы разблокировать с помощью Face ID или Touch ID."
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodirnite ikonu pri dnu\nda otključate pomoću Face ID-a ili Touch ID-a."
+            "value" : "Dodirnite ikonu pri dnu da otključate pomoću Face ID-a ili Touch ID-a."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请点按下方图标\n通过 Face ID 或 Touch ID 解锁。"
+            "value" : "请点按下方图标通过 Face ID 或 Touch ID 解锁。"
           }
         }
       }
