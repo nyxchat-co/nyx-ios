@@ -21,6 +21,7 @@ final class FakeAutoDownloads: AutoDownloadsControl {
     var resumed = 0
     var stopped = 0
     var leftToTap: [String] = []
+    var retried = 0
   }
 
   private let state = OSAllocatedUnfairLock(initialState: State())
@@ -29,6 +30,7 @@ final class FakeAutoDownloads: AutoDownloadsControl {
   var resumed: Int { state.withLock { $0.resumed } }
   var stopped: Int { state.withLock { $0.stopped } }
   var leftToTap: [String] { state.withLock { $0.leftToTap } }
+  var retried: Int { state.withLock { $0.retried } }
 
   func enqueue(_ messageId: String) {
     state.withLock { $0.enqueued.append(messageId) }
@@ -44,6 +46,10 @@ final class FakeAutoDownloads: AutoDownloadsControl {
 
   func leaveToTap(_ itemId: String) {
     state.withLock { $0.leftToTap.append(itemId) }
+  }
+
+  func retryWaiting() {
+    state.withLock { $0.retried += 1 }
   }
 }
 

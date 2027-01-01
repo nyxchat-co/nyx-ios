@@ -25,14 +25,23 @@ public final class DownloadStore: Sendable {
     /// Whether the conversation has a mailbox of the maximum anonymity mode.
     public let mailbox: Bool
 
-    public init(senderDid: String, conversationType: ConversationType, mailbox: Bool = false) {
+    /// Whether the chat waits for a DID of this device (`TransferStore.waitsForOwnDid`).
+    public let waits: Bool
+
+    public init(
+      senderDid: String, conversationType: ConversationType, mailbox: Bool = false,
+      waits: Bool = false
+    ) {
       self.senderDid = senderDid
       self.conversationType = conversationType
       self.mailbox = mailbox
+      self.waits = waits
     }
 
     /// The lane its transfers run in.
-    public var lane: TransferLane { TransferLane.of(conversationType, mailbox: mailbox) }
+    public var lane: TransferLane {
+      TransferLane.of(conversationType, mailbox: mailbox || waits)
+    }
 
     /// The DID stays out, so an origin never leaks it into a log.
     public var description: String {
@@ -51,12 +60,15 @@ public final class DownloadStore: Sendable {
   private let conversationStore: ConversationStore
   private let mailboxStore: MailboxStore?
   private let transaction: any DatabaseTransactionRunner
+  private let waitsForOwnDid: @Sendable (String) async throws -> Bool
 
   public init(
     attachmentStore: AttachmentStore, messageStore: MessageStore,
     conversationStore: ConversationStore, mailboxStore: MailboxStore? = nil,
-    transaction: any DatabaseTransactionRunner
+    transaction: any DatabaseTransactionRunner,
+    waitsForOwnDid: @escaping @Sendable (String) async throws -> Bool
   ) {
+    self.waitsForOwnDid = waitsForOwnDid
     self.attachmentStore = attachmentStore
     self.messageStore = messageStore
     self.conversationStore = conversationStore
@@ -83,7 +95,14 @@ public final class DownloadStore: Sendable {
     else { return nil }
     let mailbox =
       try await mailboxStore?.runsOnMailbox(conversation: message.conversationId) ?? false
-    return Origin(senderDid: message.senderId, conversationType: type, mailbox: mailbox)
+    return Origin(
+      senderDid: message.senderId, conversationType: type, mailbox: mailbox,
+      waits: try await waits(conversation: message.conversationId))
+  }
+
+  /// `TransferStore.waitsForOwnDid` for `conversationId`.
+  public func waits(conversation conversationId: String) async throws -> Bool {
+    try await waitsForOwnDid(conversationId)
   }
 
   /// Every item of `lane` being downloaded, oldest message first; every lane's when `lane` is nil.

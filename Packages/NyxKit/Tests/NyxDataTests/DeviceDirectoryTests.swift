@@ -66,6 +66,24 @@ struct DeviceDirectoryTests {
     #expect(try await storage.devices.ourDeviceDid("did:peer:2.me") == "did:peer:2.me-linked")
   }
 
+  @Test("a linked device speaks as its own DID of a root, and never as the root itself")
+  func speakingDid() async throws {
+    let directory = storage.devices
+    #expect(try await directory.speakingDid("did:peer:2.me") == "did:peer:2.me")
+    try await storage.deviceStore.putOwnDevice(
+      OwnDeviceRecord(
+        id: "d1", name: "Phone", platform: "ios", main: true, linkOurDid: "did:peer:2.l1",
+        linkPeerDid: "did:peer:2.l2"))
+    try await apply("did:peer:2.me", version: 1, own: true, devices: ["did:peer:2.me-linked"])
+    #expect(try await directory.speakingDid("did:peer:2.me") == "did:peer:2.me-linked")
+
+    // The main device moved the root: nothing is left under the old one
+    try await storage.deviceStore.moveRoot(from: "did:peer:2.me", to: "did:peer:2.moved")
+
+    #expect(try await directory.speakingDid("did:peer:2.me") == nil)
+    #expect(try await directory.speakingDid("did:peer:2.moved") == "did:peer:2.me-linked")
+  }
+
   @Test("a device is the main one unless an own device says it is the main")
   func isMain() async throws {
     #expect(try await storage.devices.isMain())

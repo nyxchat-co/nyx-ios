@@ -1,3 +1,4 @@
+import Foundation
 import NyxDomain
 import NyxPersistence
 import NyxProtocol
@@ -83,6 +84,33 @@ struct WhistleThreadsImplTests {
 
     #expect(thread.organisation == nil)
     #expect(thread.whistleDid == Self.own)
+  }
+
+  @Test("should name a mailbox chat's thread by the mailbox, not by the chat's own participant")
+  func mailboxOfThisDevice() async throws {
+    try await insert(
+      type: .direct,
+      participants: [
+        participant(Self.own, "Me", isCurrentUser: true),
+        participant(Self.organisation, "Sara", isCurrentUser: false),
+      ])
+    let mailboxes = MailboxStore(database: storage.database)
+    // A linked device's mailbox of a chat is a DID of its own under the chat's
+    try await mailboxes.insert(
+      MailboxRecord(
+        did: "did:peer:2.EzThisDevice", conversation: "c-1",
+        wakeKey: Data(repeating: 1, count: 32), state: .active))
+    let store = storage.conversations
+
+    let thread = try await WhistleThreadsImpl(
+      conversationStore: { store }, mailboxStore: { mailboxes }
+    ).thread(conversationId: "c-1")
+
+    #expect(
+      thread
+        == WhistleThread(
+          whistleDid: "did:peer:2.EzThisDevice", organisation: Self.organisation, isOpen: true,
+          isMailbox: true))
   }
 
   @Test("should have no thread without an own participant")

@@ -67,6 +67,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   private let deleteWhistleBlobs:
     @Sendable (_ conversationId: String, _ blobIds: [String]) async ->
       Void
+  private let waitsForOwnDid: @Sendable (_ conversationId: String) async throws -> Bool
   private let accountOf: @Sendable (_ conversationId: String) async -> BlobAccount
   private let deleteMailboxBlobs:
     @Sendable (_ mailboxDid: String, _ blobIds: [String]) async -> Void
@@ -78,7 +79,8 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
   enum BlobAccount: Sendable, Hashable {
     case main
     case mailbox(String)
-    /// The store cannot tell: nothing is asked, so nothing goes on the wrong account.
+    /// The store cannot tell, or the chat waits for a DID of this device: nothing is asked, so
+    /// nothing goes on the wrong account.
     case untold
   }
 
@@ -102,6 +104,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     whistleLanes: @escaping @Sendable () -> any WhistleBlobLanes,
     mailboxStore: MailboxStore,
     mailboxLinkUps: @escaping @Sendable () -> AsyncStream<String>,
+    waitsForOwnDid: @escaping @Sendable (_ conversationId: String) async throws -> Bool,
     clearer: @escaping @Sendable () -> any IncomingNotificationsClearer
   ) {
     let mailboxBlobs = MailboxBlobDeletes(lanes: whistleLanes, linkUps: mailboxLinkUps)
@@ -109,7 +112,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       messageStore: messageStore, attachmentStore: attachmentStore,
       conversationStore: conversationStore, groupMemberStore: groupMemberStore,
       outboxStore: outboxStore, outgoingAttachments: outgoingAttachments,
-      transaction: transaction, clock: clock,
+      transaction: transaction, clock: clock, waitsForOwnDid: waitsForOwnDid,
       deleteFiles: { await files.deleteFiles($0) },
       clearDecrypted: {
         imageCache().clear()
@@ -150,6 +153,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     outgoingAttachments: any OutgoingAttachments,
     transaction: any DatabaseTransactionRunner,
     clock: any NyxClock,
+    waitsForOwnDid: @escaping @Sendable (_ conversationId: String) async throws -> Bool,
     deleteFiles: @escaping @Sendable ([String]) async -> Void,
     clearDecrypted: @escaping @Sendable () async -> Void,
     removePacked: @escaping @Sendable (String) async throws -> Void,
@@ -173,6 +177,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     self.outgoingAttachments = outgoingAttachments
     self.transaction = transaction
     self.clock = clock
+    self.waitsForOwnDid = waitsForOwnDid
     self.deleteFiles = deleteFiles
     self.clearDecrypted = clearDecrypted
     self.removePacked = removePacked
@@ -241,7 +246,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     if await isWhistleThread(conversationId) {
       return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread, ownLane: true)
     }
-    switch await accountOf(conversationId) {
+    switch await blobAccount(conversationId) {
     case .main:
       return ConversationLeftovers(blobIds: blobIds, hadUnread: hadUnread)
     case .mailbox(let did):
@@ -437,6 +442,16 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
     }
   }
 
+  /// `accountOf`, asked only of a chat that does not wait for a DID of this device.
+  private func blobAccount(_ conversationId: String) async -> BlobAccount {
+    do {
+      if try await waitsForOwnDid(conversationId) { return .untold }
+    } catch {
+      return .untold
+    }
+    return await accountOf(conversationId)
+  }
+
   /// The rows of `conversationId` with one of `messageIds`, read in chunks that stay under
   /// SQLite's limit on bound variables.
   private func rowsOf(_ conversationId: String, _ messageIds: [String]) async throws
@@ -483,7 +498,7 @@ public final class MessageDeletionRepositoryImpl: MessageDeletionRepository {
       if await isWhistleThread(row.conversationId) {
         gone.whistleBlobIds[row.conversationId, default: []] += blobIds
       } else {
-        switch await accountOf(row.conversationId) {
+        switch await blobAccount(row.conversationId) {
         case .main: gone.blobIds += blobIds
         case .mailbox(let did): gone.mailboxBlobIds[did, default: []] += blobIds
         case .untold: break

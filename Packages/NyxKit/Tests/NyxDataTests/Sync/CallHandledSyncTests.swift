@@ -43,7 +43,8 @@ struct CallHandledSyncTests {
       conversationStore: db.conversations, groupMemberStore: db.groupMembers,
       outboxStore: MessageControlOutboxStore(database: db.database),
       outgoingAttachments: FakeOutgoingAttachments(), transaction: transaction, clock: clock,
-      deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+      waitsForOwnDid: { _ in false }, deleteFiles: { _ in }, clearDecrypted: {},
+      removePacked: { _ in }, deleteBlobs: { _ in },
       log: RecordingLogSink().log(.persistence))
     let tor = usesTor
     let settled = isSettled

@@ -366,6 +366,26 @@ final class ItemDownloaderTests: Sendable {
     #expect(grants.downloadRequests.count == 13)
   }
 
+  @Test("should not count a grant that was never asked for against the item's 12")
+  func unsentGrantIsNotCounted() async throws {
+    // Given - the request never leaves, more often than an item has grants
+    try await downloading()
+    let downloader = downloader()
+    for _ in 0..<13 {
+      grants.failDownload(.notSent(.notConnected))
+      _ = try await download(with: downloader)
+    }
+
+    // When - it can be asked for
+    grants.grantDownload(ciphertextSize: sealed.ciphertextSize)
+    downloads.serve(sealed.bytes)
+    let outcome = try await download(with: downloader)
+
+    // Then
+    #expect(outcome == .settled(.available))
+    #expect(grants.downloadRequests.count == 14)
+  }
+
   // MARK: - The device
 
   @Test(

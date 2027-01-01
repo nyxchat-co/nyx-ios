@@ -23,6 +23,8 @@ struct WhistleTransfersTests {
   let gaps = TestClock()
   let maximum = OSAllocatedUnfairLock(initialState: true)
   let mainSending = OSAllocatedUnfairLock(initialState: false)
+  /// The accounts that write nothing yet.
+  let silent = OSAllocatedUnfairLock(initialState: Set<String>())
   let transfers: Box
 
   /// Keeps the transfers alive: its tasks hold it weakly.
@@ -37,12 +39,14 @@ struct WhistleTransfersTests {
     let accounts = accounts
     let maximum = maximum
     let mainSending = mainSending
+    let silent = silent
     transfers = Box(
       WhistleTransfers(
         runner: { passes }, session: session, visibility: visibility,
         authentications: { accounts.authentications() }, isUp: { accounts.isUp($0) },
         awaitUp: { await accounts.awaitUp($0) }, awaitUpInTurn: { await accounts.awaitUp($0) },
         giveUp: { accounts.drop($0) },
+        writesNothing: { did in silent.withLock { $0.contains(did) } },
         thread: { accounts.thread($0) },
         maximum: { maximum.withLock { $0 } }, mainSending: { mainSending.withLock { $0 } },
         turns: ChatTurns(clock: gaps, randomUnit: { 0.5 }), tor: tor, clock: clock))
@@ -253,6 +257,31 @@ struct WhistleTransfersTests {
 
     // Then
     #expect(await ran("mail-1:send"))
+  }
+
+  @Test("should dial no link for a chat that writes nothing yet, and rest nothing after its turn")
+  func silentChatTakesNoTurn() async throws {
+    // Given - a chat whose mailbox writes nothing yet, with a download tapped
+    silent.withLock { $0 = [Self.did("mail-1")] }
+    passes.working = ["mail-1"]
+    driver.kick(conversationId: "mail-1", for: .queued)
+
+    // When - its turn comes
+    await passGap()
+    try await settle()
+
+    // Then - no link is dialled and nothing goes
+    #expect(accounts.dialled.isEmpty)
+    #expect(sends.isEmpty)
+
+    // When - another chat asks for a turn
+    passes.working = ["mail-2"]
+    accounts.up(Self.did("mail-2"))
+    driver.kick(conversationId: "mail-2", for: .queued)
+    await passGap()
+
+    // Then - it goes after a gap alone, with no rest before it
+    #expect(await ran("mail-2:send"))
   }
 
   @Test(

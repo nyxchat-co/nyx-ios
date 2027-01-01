@@ -36,7 +36,7 @@ struct MessageDeletionRepositoryImplTests {
       outboxStore: MessageControlOutboxStore(database: db.database),
       outgoingAttachments: attachments,
       transaction: GRDBTransactionRunner(database: db.database), clock: clock,
-      deleteFiles: { effects.record(files: $0) },
+      waitsForOwnDid: { _ in false }, deleteFiles: { effects.record(files: $0) },
       clearDecrypted: { effects.recordClear() },
       removePacked: { effects.record(packed: $0) },
       deleteBlobs: { effects.record(blobs: $0) },
@@ -141,7 +141,7 @@ struct MessageDeletionRepositoryImplTests {
   }
 
   private func mailboxRepository(
-    ownLane: OSAllocatedUnfairLock<[String: [String]]>
+    ownLane: OSAllocatedUnfairLock<[String: [String]]>, waiting: Bool = false
   ) -> MessageDeletionRepositoryImpl {
     let effects = effects
     return MessageDeletionRepositoryImpl(
@@ -150,11 +150,11 @@ struct MessageDeletionRepositoryImplTests {
       outboxStore: MessageControlOutboxStore(database: db.database),
       outgoingAttachments: attachments,
       transaction: GRDBTransactionRunner(database: db.database), clock: clock,
-      deleteFiles: { effects.record(files: $0) },
+      waitsForOwnDid: { _ in waiting }, deleteFiles: { effects.record(files: $0) },
       clearDecrypted: { effects.recordClear() },
       removePacked: { effects.record(packed: $0) },
       deleteBlobs: { effects.record(blobs: $0) },
-      accountOf: { $0 == Self.chat ? .mailbox("mbx") : .main },
+      accountOf: { waiting || $0 != Self.chat ? .main : .mailbox("mbx") },
       deleteMailboxBlobs: { did, blobs in ownLane.withLock { $0[did, default: []] += blobs } },
       log: RecordingLogSink().log(.persistence))
   }
@@ -179,6 +179,21 @@ struct MessageDeletionRepositoryImplTests {
     await repository.clearLeftovers(conversationId: "gone", leftovers: leftovers)
     #expect(ownLane.withLock { $0["mbx"] }?.sorted() == ["blob-1", "blob-1", "blob-2"])
     #expect(effects.blobs == [])
+  }
+
+  @Test("a chat that waits for a DID of this device asks no account to delete its blobs")
+  func waitingChatAsksNoDelete() async throws {
+    let ownLane = OSAllocatedUnfairLock(initialState: [String: [String]]())
+    let repository = mailboxRepository(ownLane: ownLane, waiting: true)
+    try await db.messages.insertNewMessage(own("o1"))
+    try await db.attachments.insertAttachments([item("a1", message: "o1", blobId: "blob-1")])
+    let leftovers = try await repository.leftoversOf(conversationId: Self.chat)
+
+    _ = try await repository.deleteForEveryone(conversationId: Self.chat, messageIds: ["o1"])
+
+    #expect(leftovers.blobIds == [])
+    #expect(effects.blobs == [])
+    #expect(ownLane.withLock { $0 } == [:])
   }
 
   /// The chat's move onto the mailbox `mbx`, answered at `at`.
@@ -284,7 +299,8 @@ struct MessageDeletionRepositoryImplTests {
         outboxStore: MessageControlOutboxStore(database: db.database),
         outgoingAttachments: attachments,
         transaction: GRDBTransactionRunner(database: db.database), clock: clock,
-        deleteFiles: { _ in }, clearDecrypted: {}, removePacked: { _ in }, deleteBlobs: { _ in },
+        waitsForOwnDid: { _ in false }, deleteFiles: { _ in }, clearDecrypted: {},
+        removePacked: { _ in }, deleteBlobs: { _ in },
         accountOf: { .mailbox("mbx-\($0)") },
         deleteMailboxBlobs: { did, _ in
           asked.withLock { $0.append(did) }

@@ -52,8 +52,11 @@ extension TransferRunnerTests {
     let grants = FakeBlobGrants()
     let uploads = FakeBlobUploads()
     let downloads = FakeBlobDownloads()
+    var mailbox = false
 
-    var lane: BlobLane { BlobLane(grants: grants, uploads: uploads, downloads: downloads) }
+    var lane: BlobLane {
+      BlobLane(grants: grants, uploads: uploads, downloads: downloads, mailbox: mailbox)
+    }
   }
 
   /// A repository that says each of `conversationIds` takes files.
@@ -112,6 +115,72 @@ extension TransferRunnerTests {
     #expect(dispatch.dispatched == ["whistle-message"])
     #expect(lane.grants.uploadRequests.count == 1)
     #expect(grants.uploadRequests.isEmpty)
+  }
+
+  @Test("should make an object the account was granted anew, and upload it by the mailbox")
+  func accountObjectGoesAgainByTheMailbox() async throws {
+    // Given - a linked device, and an item of a chat now on its mailbox that the account uploaded
+    try await db.conversations.insertConversation(testConversation("mail-1"))
+    try await db.messages.insertMessage(testMessage("mail-message", conversationId: "mail-1"))
+    try await db.linkOnMailbox("mail-1")
+    try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+    try Data(sealed.bytes).write(to: attachmentsDir.appending(path: "mail-item.nyxb"))
+    try await db.attachments.insertAttachments([
+      testItem(
+        "mail-item", "mail-message", .uploaded, size: sealed.size, paddedSize: sealed.paddedSize,
+        localFile: "mail-item.nyxb", blobId: "account-blob", blobKey: sealed.key,
+        digest: sealed.digest, uploadedAt: 1, conversationId: "mail-1")
+    ])
+    let lane = TestLane(mailbox: true)
+    lane.grants.grant()
+    lane.uploads.answerPut(.complete)
+
+    let runner = runner(lane: .whistle, whistleLanes: lanesOf(["mail-1": lane]))
+
+    // When / Then - a pass that only sends leaves the account's object unnamed and unsent
+    #expect(try await runner.run([.upload]) == .done)
+    #expect(try await stateOf("mail-item") == TransferState.uploaded.rawValue)
+    #expect(dispatch.dispatched.isEmpty)
+
+    // When - the pass that prepares, then one that sends
+    #expect(try await runner.run([.prepare]) == .done)
+    #expect(try await runner.run([.upload]) == .done)
+
+    // Then - a fresh object by the mailbox, marked as one, and nothing by the account
+    let item = try await db.stored("mail-item")
+    #expect(item.blobId != nil && item.blobId != "account-blob")
+    #expect(item.blobKey != sealed.key)
+    #expect(item.uploadUrl == UploadSession.complete(mailbox: true))
+    #expect(lane.grants.uploadRequests.count == 1)
+    #expect(grants.uploadRequests.isEmpty)
+    #expect(dispatch.dispatched == ["mail-message"])
+  }
+
+  @Test("should not send what the preparing pass took back after the send pass read it")
+  func staleReadOfAnItemTakenBack() async throws {
+    // Given - the items of a message as a pass that only sends read them, all uploaded by the account
+    try await db.conversations.insertConversation(testConversation("mail-1"))
+    try await db.messages.insertMessage(testMessage("mail-message", conversationId: "mail-1"))
+    try await db.linkOnMailbox("mail-1")
+    try await db.attachments.insertAttachments([
+      testItem(
+        "mail-item", "mail-message", .uploaded, size: sealed.size, paddedSize: sealed.paddedSize,
+        localFile: "mail-item.nyxb", blobId: "account-blob", blobKey: sealed.key,
+        digest: sealed.digest, uploadedAt: 1, conversationId: "mail-1")
+    ])
+    let read = try await store.items("mail-message")
+
+    // When - the preparing pass takes the item back before that pass works on what it read
+    #expect(try await store.encryptAccountBlobsAgain("mail-message"))
+    let outcome = try await runner(lane: .whistle).message(
+      "mail-message", read, [.upload], { _ in }, TransferRunner.Run(token: 0, conversationId: nil))
+
+    // Then - it waits for the preparation
+    guard case .preparationPending = outcome else {
+      Issue.record("Expected the message to wait for its preparation")
+      return
+    }
+    #expect(dispatch.dispatched.isEmpty)
   }
 
   @Test("should pass over a whistle message whose link is down and go on with another account's")

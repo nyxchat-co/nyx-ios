@@ -71,6 +71,41 @@ extension TransferManagerTests {
     #expect(whistleTransfers.resumes == 1)
   }
 
+  @Test("should tell the whistle lane of a send in a chat that waits for its own DID as queued")
+  func waitingChatIsQueued() async throws {
+    // Given - a linked device at Maximum, with no DID of its own in the chat
+    try await db.insertChatWithParticipants()
+    try await db.linkDevice()
+    try await message()
+    try await encrypted()
+    let manager = manager(store: db.transferStore(atMaximum: { true }))
+
+    // When
+    try await manager.enqueueSend(messageId: Self.messageID)
+
+    // Then - no job of the main account, and nothing of the chat goes at once
+    #expect(whistleTransfers.kicked == ["\(testConversationID):queued"])
+    #expect(scheduler.scheduled == [])
+  }
+
+  @Test("should reschedule at once when the level is lowered from Maximum")
+  func loweredLevelReschedules() async throws {
+    // Given - work that no job was made for
+    try await message()
+    try await encrypted()
+    let (levels, level) = AsyncStream<Bool>.makeStream()
+    let manager = manager(levels: levels)
+
+    // When
+    level.yield(true)
+    level.yield(false)
+
+    // Then - with no new connection and no return to the foreground
+    #expect(await waitUntil { scheduler.scheduled.count == 1 })
+    #expect(autoDownloads.retried == 1)
+    withExtendedLifetime(manager) {}
+  }
+
   @Test("should hand a cancelled message's chat back to the whistle lane, as queued")
   func cancelHandsTheChatBack() async throws {
     // Given - the pass that was stopped may have left other messages of the chat behind it

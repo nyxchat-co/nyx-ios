@@ -93,7 +93,7 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
 
   private func relayToDevices(_ signal: CallSignal, peer: CallPeer) async -> CallRelayResult {
     guard let devices else { return await relayOne(signal, to: peer) }
-    let ours = await devices.ourDid(peer.ourDid)
+    let ours = peer.wireDid
     let fallback = await devices.peerDids(peer.peerDid)
     if signal.kind == .offer { routes.setOutgoing(signal.callId, devices: fallback) }
     let targets = routes.targets(signal.callId, fallback: fallback)
@@ -151,8 +151,8 @@ public final class MediatorCallSignaling: CallSignaling, CallDeviceRouting {
   /// `end {elsewhere}` to the devices of the peer that did not take the call: they stop ringing
   /// and log no missed call.
   private func tellElsewhere(_ callId: String, devices others: [String], peer: CallPeer) async {
-    guard !others.isEmpty, let devices else { return }
-    let ours = await devices.ourDid(peer.ourDid)
+    guard !others.isEmpty, devices != nil else { return }
+    let ours = peer.wireDid
     let end = CallSignal(callId: callId, seq: Self.elsewhereSeq, payload: .end(.elsewhere))
     _ = await relay(end, ours: ours, targets: others, peer: peer)
   }

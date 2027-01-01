@@ -57,6 +57,13 @@ public struct DeviceDirectory: Sendable {
     try await store.thisDevice(root: root) ?? root
   }
 
+  /// The DID this device can speak as under our root `root`: `ourDeviceDid(_:)`, but nil on a
+  /// linked device with none there, which holds no key of the root.
+  public func speakingDid(_ root: String) async throws -> String? {
+    if let own = try await store.thisDevice(root: root) { return own }
+    return try await isMain() ? root : nil
+  }
+
   /// Our root this linked device made `did` under, once that root's own signed list names `did`:
   /// from then on the main device holds it. Nil on the main device.
   public func rootNaming(_ did: String) async throws -> String? {
@@ -144,6 +151,11 @@ extension DeviceDirectory? {
 
   func ourDeviceDid(_ root: String) async throws -> String {
     if let self { return try await self.ourDeviceDid(root) }
+    return root
+  }
+
+  func speakingDid(_ root: String) async throws -> String? {
+    if let self { return try await self.speakingDid(root) }
     return root
   }
 }

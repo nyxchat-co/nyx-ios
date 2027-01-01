@@ -453,8 +453,8 @@ public actor CallController {
     guard let waiting = state.waiting, waiting.callID == callID, let on = state.callID,
       consents.contains(on), let peer = state.peer
     else { return false }
-    guard await !isMailbox(peer.ourDid) else { return false }
-    return await !isMailbox(waiting.peer.ourDid)
+    guard await !isMailbox(peer.wireDid) else { return false }
+    return await !isMailbox(waiting.peer.wireDid)
   }
 
   /// Whether the call `callID`, running or waiting, shows the IP address and the person has still
@@ -466,7 +466,7 @@ public actor CallController {
     let peer =
       callID == state.callID
       ? state.peer : state.waiting?.callID == callID ? state.waiting?.peer : nil
-    guard let peer, await needsWarning(peer.ourDid), !isAccepted(callID) else { return false }
+    guard let peer, await needsWarning(peer.wireDid), !isAccepted(callID) else { return false }
     return await !coveredByCallOn(callID)
   }
 
@@ -478,7 +478,7 @@ public actor CallController {
     let callID: String?
     switch event {
     case .start(let started, _):
-      guard await needsWarning(started.ourDid) else { return true }
+      guard await needsWarning(started.wireDid) else { return true }
       return warned
     case .accept, .answerTapped:
       // A call that is over is answered by nothing, so nothing of it is held
@@ -490,7 +490,7 @@ public actor CallController {
       callID = waiting
     default: return true
     }
-    guard let peer, await needsWarning(peer.ourDid) else { return true }
+    guard let peer, await needsWarning(peer.wireDid) else { return true }
     guard let callID, isAccepted(callID) else {
       if case .endAndAnswerWaiting(let waiting) = event, await coveredByCallOn(waiting) {
         return true
@@ -591,7 +591,7 @@ public actor CallController {
       ringWarning = .none
     }
     if let peer = machine.state.peer {
-      activeDid = peer.ourDid
+      activeDid = peer.wireDid
     }
     // Whatever ended the call, a timer included, takes the person's consent with it
     if machine.state.phase == .ended || isReplaced {
@@ -660,7 +660,7 @@ public actor CallController {
   /// could still be answered: the links they need.
   private var wantedLinkDids: Set<String> {
     let state = machine.state
-    let live = state.isNonTerminal ? [state.peer?.ourDid, state.waiting?.peer.ourDid] : []
+    let live = state.isNonTerminal ? [state.peer?.wireDid, state.waiting?.peer.wireDid] : []
     return Set(live.compactMap { $0 }).union(machine.keptOfferDids)
   }
 
@@ -998,7 +998,7 @@ public actor CallController {
   private func run(_ effect: CallEffect) {
     switch effect {
     case .requestIceServers(let token):
-      let ourDid = machine.state.peer?.ourDid ?? activeDid
+      let ourDid = machine.state.peer?.wireDid ?? activeDid
       let callID = machine.state.callID
       grantRequest = Task {
         if await self.holdGrantForWarning(token: token, ourDid: ourDid, callID: callID) { return }

@@ -164,6 +164,31 @@ extension TransferManagerTests {
     #expect(try await manager.resend(Self.messageID) == .expired)
   }
 
+  @Test("should make an account's object anew for a chat on a mailbox of a linked device")
+  func resendsByTheMailbox() async throws {
+    // Given - a claimed message whose item the account uploaded, in a chat now on a mailbox
+    try await message()
+    try await db.attachments.insertAttachments([
+      testItem(
+        "uploaded", Self.messageID, .uploaded, paddedSize: Self.padded, localFile: "a.nyxb",
+        blobId: testBlobID, blobKey: Data(count: 32), digest: Data(count: 32),
+        uploadedAt: Self.now)
+    ])
+    try await db.linkOnMailbox(testConversationID)
+    let manager = manager()
+
+    // When / Then - the descriptor alone would name the account's object
+    #expect(try await manager.replayOf(messageId: Self.messageID) == .transfer)
+    #expect(try await manager.resend(Self.messageID) == .transfer)
+
+    // Then - it is prepared again from this device's own copy, under no blob yet
+    let item = try await db.stored("uploaded")
+    #expect(item.transferState == TransferState.preparing.rawValue)
+    #expect(item.blobId == nil)
+    #expect(item.sourceUri == "a.nyxb")
+    #expect(item.blobKey != nil)
+  }
+
   @Test("should say what a replay needs, a text, an upload, or nothing beyond the descriptor")
   func saysWhatReplayNeeds() async throws {
     // Given - a text, a message with an item still to upload, and one with every item uploaded

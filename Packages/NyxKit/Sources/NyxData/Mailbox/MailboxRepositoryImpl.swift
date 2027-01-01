@@ -11,20 +11,23 @@ public final class MailboxRepositoryImpl: MailboxRegistry, MailboxDirectory {
   private let groupMemberStore: GroupMemberStore
   private let messages: @Sendable () -> any MessageRepository
   private let clock: any NyxClock
+  private let devices: DeviceDirectory
 
   public convenience init(
     store: MailboxStore, conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
-    messages: @escaping @Sendable () -> any MessageRepository
+    devices: DeviceDirectory, messages: @escaping @Sendable () -> any MessageRepository
   ) {
     self.init(
       store: store, conversationStore: conversationStore, groupMemberStore: groupMemberStore,
-      messages: messages, clock: SystemClock())
+      devices: devices, messages: messages, clock: SystemClock())
   }
 
   init(
     store: MailboxStore, conversationStore: ConversationStore, groupMemberStore: GroupMemberStore,
-    messages: @escaping @Sendable () -> any MessageRepository, clock: any NyxClock
+    devices: DeviceDirectory, messages: @escaping @Sendable () -> any MessageRepository,
+    clock: any NyxClock
   ) {
+    self.devices = devices
     self.store = store
     self.conversationStore = conversationStore
     self.groupMemberStore = groupMemberStore
@@ -70,8 +73,24 @@ public final class MailboxRepositoryImpl: MailboxRegistry, MailboxDirectory {
     return try await store.get(did: mailboxDid)?.gen
   }
 
+  /// The peer that may ring `mailboxDid`, as its chat changes. A linked device gives what stands
+  /// now and no more: a block that came by sync, written at once, would time its mailboxes
+  /// together. The mailbox's next link-up sends the chat as it stands then, and until then the
+  /// device refuses the call itself.
   public func callPeers(mailboxDid: String) -> AsyncStream<String?> {
-    Self.settled(store.observeCallPeer(did: mailboxDid))
+    let changes = Self.settled(store.observeCallPeer(did: mailboxDid))
+    let (stream, continuation) = AsyncStream.makeStream(
+      of: String?.self, bufferingPolicy: .bufferingNewest(1))
+    let task = Task { [devices] in
+      let main = (try? await devices.isMain()) == true
+      for await peer in changes {
+        continuation.yield(peer)
+        if !main { break }
+      }
+      continuation.finish()
+    }
+    continuation.onTermination = { _ in task.cancel() }
+    return stream
   }
 
   public func onLinkUp(mailboxDid: String) async throws {

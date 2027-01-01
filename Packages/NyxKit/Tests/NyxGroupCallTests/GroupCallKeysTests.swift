@@ -351,8 +351,10 @@ private struct PrefixChannel: GroupCallKeyChannel {
     clock.withLock { $0 = 3_000 }
     await h.keys.tick()
 
+    // Still in the room, its pid gets the packet of nothing that a pid of nobody gets
     let sent = h.media.log.withLock { $0.sent }.dropFirst(before)
-    #expect(sent.map(\.pid) == [h.pidB])
+    #expect(sent.map(\.pid) == [h.pidB, h.pidA])
+    if let cover = sent.last { #expect(await message(cover, member: "did:a") == nil) }
     #expect(h.media.log.withLock { $0.made } == [0])
 
     // its pid is refused from now on, as a sender and as a newcomer
@@ -363,7 +365,51 @@ private struct PrefixChannel: GroupCallKeyChannel {
     #expect(h.media.log.withLock { $0.keys[h.pidA] } == [0: Data(repeating: 5, count: 32)])
     #expect(h.proven == [h.pidB: "did:b"])
     // The cover a pid of nobody gets
-    #expect(h.media.log.withLock { $0.sent }.dropFirst(before).map(\.pid) == [h.pidB, h.pidA])
+    let after = h.media.log.withLock { $0.sent }.dropFirst(before)
+    #expect(after.map(\.pid) == [h.pidB, h.pidA, h.pidA])
+    if let cover = after.last { #expect(await message(cover, member: "did:a") == nil) }
+  }
+
+  @Test func aMembersOtherDeviceIsTakenUpAgainWhenTheMembersDidMoves() async {
+    let h = harness(seats: Self.seats(["did:a"], devices: ["did:a2": "did:a"]))
+    let device = GroupCallPid.make(secret: secret, groupDid: "did:a2")
+    let key = GroupCallDataMessage.key(
+      call: "call", pid: device, index: 0, key: Data(repeating: 5, count: 32))
+    await h.keys.peerPresent(device)
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:a"), from: device)
+    #expect(h.proven == [device: "did:a"])
+
+    await h.keys.rosterChanged(Self.seats(["did:new"], devices: ["did:a2": "did:new"]))
+    #expect(h.proven == [:])
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:new"), from: device)
+
+    #expect(h.proven == [device: "did:new"])
+  }
+
+  @Test("a device whose seat a roster does not list is taken up by a later one that does")
+  func aSeatListedAgainIsTakenUp() async {
+    let h = harness(seats: Self.seats(["did:a"], devices: ["did:a2": "did:a"]))
+    let device = GroupCallPid.make(secret: secret, groupDid: "did:a2")
+    let key = GroupCallDataMessage.key(
+      call: "call", pid: device, index: 0, key: Data(repeating: 5, count: 32))
+    await h.keys.peerPresent(device)
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:a"), from: device)
+
+    // The device rows have moved to the member's new DID and the member row has not
+    await h.keys.rosterChanged(Self.seats(["did:a"]))
+    #expect(h.proven == [:])
+    let before = h.media.log.withLock { $0.sent.count }
+    await h.keys.rosterChanged(Self.seats(["did:new"], devices: ["did:a2": "did:new"]))
+
+    // Asked again, and proven only by what it says now
+    #expect(h.media.log.withLock { $0.sent }.dropFirst(before).map(\.pid) == [device])
+    #expect(h.proven == [:])
+    await h.keys.received(
+      await packet(key, from: device, member: "did:a2", root: "did:new"), from: device)
+    #expect(h.proven == [device: "did:new"])
   }
 
   @Test func aMemberAddedDuringTheCallMapsAndAPidThatWasInTheRoomBeforeIsClaimed() async throws {

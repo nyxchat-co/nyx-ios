@@ -68,7 +68,8 @@ final class MessageRepositoryImplAttachmentTests: Sendable {
     files = AttachmentFileStore(referencedFileNames: { [] }, directory: folder.url)
     store = TransferStore(
       attachmentStore: AttachmentStore(database: db.database), messageStore: db.messages,
-      transaction: GRDBTransactionRunner(database: db.database))
+      deviceStore: nil, transaction: GRDBTransactionRunner(database: db.database),
+      atMaximum: { false })
     transfers = StubbedTransfers(store: store)
     repository = Self.repository(
       db: db, navia: navia, socket: socket, whistleWire: whistleWire, groups: groups,

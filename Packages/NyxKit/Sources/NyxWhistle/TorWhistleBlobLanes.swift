@@ -2,6 +2,7 @@ import Foundation
 import NyxAttachments
 import NyxDomain
 import NyxOnion
+import NyxProtocol
 import NyxTor
 import os
 
@@ -23,6 +24,10 @@ import os
 /// stored or a download grant it holds is of no use): nothing of a whistle that is over reaches its
 /// link or a Tor port, which the call would otherwise make anew for the account the whistle
 /// retired.
+///
+/// A mailbox that writes nothing yet (`FirstWriteWait`) asks for no grant: each ask is answered as
+/// one whose link is down, so its items wait. A linked device asks no delete from a mailbox: the
+/// blob may be one the account was granted or another device uploaded, so it is left to expire.
 public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
   private final class Account: Sendable {
     let places = Places(TorBlobTransfers.places)
@@ -41,15 +46,20 @@ public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
   private let foreground: @Sendable () -> Bool
   private let newSender: @Sendable (String) async throws -> any BlobRequestSender
   private let release: @Sendable (String) -> Void
+  /// Whether this device leaves the blobs of its mailboxes to expire: a linked one.
+  private let leavesBlobs: @Sendable () async -> Bool
   private let accounts = OSAllocatedUnfairLock(initialState: [String: Account]())
 
   /// The lanes of the app: transfers through the Tor session of `torHttp` for each whistle DID.
   public convenience init(
     threads: any WhistleThreads, control: any WhistleControl, torHttp: TorHttp,
-    onionHosts: OnionHosts, foreground: @escaping @Sendable () -> Bool
+    onionHosts: OnionHosts, foreground: @escaping @Sendable () -> Bool,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    leavesBlobs: @escaping @Sendable () async -> Bool
   ) {
     self.init(
       threads: threads, control: control, onionHosts: onionHosts, foreground: foreground,
+      firstWriteHeld: firstWriteHeld, leavesBlobs: leavesBlobs,
       newSender: { TorBlobSender(session: try await torHttp.session(for: $0)) },
       release: { torHttp.release($0) })
   }
@@ -57,12 +67,15 @@ public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
   init(
     threads: any WhistleThreads, control: any WhistleControl, onionHosts: OnionHosts,
     foreground: @escaping @Sendable () -> Bool,
+    firstWriteHeld: @escaping @Sendable (String) async -> Bool,
+    leavesBlobs: @escaping @Sendable () async -> Bool,
     newSender: @escaping @Sendable (String) async throws -> any BlobRequestSender,
     release: @escaping @Sendable (String) -> Void = { _ in }
   ) {
     self.release = release
+    self.leavesBlobs = leavesBlobs
     self.threads = threads
-    self.control = control
+    self.control = UnheldControl(control: control, isHeld: firstWriteHeld)
     self.onionHosts = onionHosts
     self.foreground = foreground
     self.newSender = newSender
@@ -90,19 +103,22 @@ public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
       urls: OnionBlobUrls(hosts: onionHosts, hostIndex: account.hostIndex),
       slots: account.places, foreground: foreground, hostIndex: account.hostIndex, isOpen: isOpen,
       inFlight: account.inFlight)
+    let grants = WhistleBlobControl(
+      whistleDid: whistleDid, isOpen: isOpen,
+      target: { try await thread()?.organisation }, control: control,
+      featureJudge: account.judge, needsTarget: !first.isMailbox)
     return BlobLane(
-      grants: WhistleBlobControl(
-        whistleDid: whistleDid, isOpen: isOpen,
-        target: { try await thread()?.organisation }, control: control,
-        featureJudge: account.judge, needsTarget: !first.isMailbox),
-      uploads: transfers, downloads: transfers)
+      grants: first.isMailbox ? KeptBlobs(grants: grants, keeps: leavesBlobs) : grants,
+      uploads: transfers, downloads: transfers, mailbox: first.isMailbox)
   }
 
   public func grantsOf(mailboxDid: String) -> (any BlobGrants)? {
-    WhistleBlobControl(
-      whistleDid: mailboxDid, isOpen: { true }, target: { nil }, control: control,
-      featureJudge: accounts.withLock { $0[mailboxDid]?.judge } ?? BlobFeatureJudge(),
-      needsTarget: false)
+    KeptBlobs(
+      grants: WhistleBlobControl(
+        whistleDid: mailboxDid, isOpen: { true }, target: { nil }, control: control,
+        featureJudge: accounts.withLock { $0[mailboxDid]?.judge } ?? BlobFeatureJudge(),
+        needsTarget: false),
+      keeps: leavesBlobs)
   }
 
   /// The isolation key of a mailbox's transfers.
@@ -112,5 +128,50 @@ public final class TorWhistleBlobLanes: WhistleBlobLanes, Sendable {
   /// lock or a logout ends it.
   public func clear() {
     accounts.withLock { $0.removeAll() }
+  }
+}
+
+/// `control` for the accounts that may write: a held one's request goes nowhere.
+private struct UnheldControl: WhistleControl {
+  let control: any WhistleControl
+  let isHeld: @Sendable (String) async -> Bool
+
+  func request(
+    whistleDid: String, type: String, requires: Set<MediatorFeature>, members: JSONObject,
+    id: String?, timeout: Duration
+  ) async throws -> ControlReply {
+    if await isHeld(whistleDid) {
+      return ControlReply(result: .notSent(.notConnected), connectionId: 0)
+    }
+    return try await control.request(
+      whistleDid: whistleDid, type: type, requires: requires, members: members, id: id,
+      timeout: timeout)
+  }
+
+  func authentications() -> AsyncStream<String> { control.authentications() }
+}
+
+/// A mailbox's grants, with no delete asked where the device `keeps` its blobs: it is answered as
+/// done, so no queue asks again.
+private struct KeptBlobs: BlobGrants {
+  let grants: any BlobGrants
+  let keeps: @Sendable () async -> Bool
+
+  func requestUpload(ciphertextSize: Int64, transports: [BlobTransport]) async throws
+    -> BlobControlResult<BlobUploadGrant>
+  {
+    try await grants.requestUpload(ciphertextSize: ciphertextSize, transports: transports)
+  }
+
+  func requestDownload(blobId: String, ciphertextSize: Int64, transports: [BlobTransport])
+    async throws -> BlobControlResult<BlobDownloadGrant>
+  {
+    try await grants.requestDownload(
+      blobId: blobId, ciphertextSize: ciphertextSize, transports: transports)
+  }
+
+  func delete(blobId: String) async throws -> BlobControlResult<Void> {
+    if await keeps() { return .success(()) }
+    return try await grants.delete(blobId: blobId)
   }
 }

@@ -22,6 +22,15 @@ struct CallStateLiveCallTests {
     #expect(live == Self.peer)
   }
 
+  @Test("a signal to the DID a linked device speaks as is the live call's")
+  func aDeviceDidIsAccepted() {
+    var linked = Self.peer
+    linked.deviceDid = "did:peer:2.EzDevice"
+    let live = state(.active, peer: linked)
+      .liveCall(from: "did:peer:2.EzTheirs", to: "did:peer:2.EzDevice")
+    #expect(live == linked)
+  }
+
   @Test(
     "a signal for no live call is dropped",
     arguments: [
