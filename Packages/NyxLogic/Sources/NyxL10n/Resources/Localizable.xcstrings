@@ -62280,6 +62280,338 @@
         }
       }
     },
+    "group_admin_automatic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في المجموعات التي تشرف عليها، يصبح العضو الأقدم القادر على تولي الأمر هو المشرف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Gruppen, in denen Sie Admin sind, wird das Mitglied Admin, das am längsten dabei ist und übernehmen kann."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In groups where you are the admin, the longest-standing member who can take over becomes the admin."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En los grupos donde eres admin, pasa a ser admin el miembro más antiguo que pueda tomar el relevo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در گروه‌هایی که مدیرشان هستید، قدیمی‌ترین عضوی که می‌تواند جای شما را بگیرد مدیر می‌شود."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans les groupes dont vous êtes admin, le membre le plus ancien qui peut prendre le relais devient admin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nei gruppi in cui sei admin, diventa admin il membro presente da più tempo che può subentrare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたが管理者のグループでは、引き継げるメンバーのうち参加が最も長い人が管理者になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "관리자인 그룹에서는 이어받을 수 있는 멤버 중 가장 오래된 멤버가 관리자가 됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nos grupos em que você é admin, passa a ser admin o membro mais antigo que pode assumir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В группах, где вы админ, админом становится участник, который состоит в группе дольше всех и может принять её."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "U grupama u kojima ste vi admin, novi admin postaje član koji je najduže u grupi, a može da je preuzme."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你担任管理员的群组中，可以接手的成员里加入最早的一位将成为管理员。"
+          }
+        }
+      }
+    },
+    "group_admin_choose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر المشرف التالي. المشرف وحده يستطيع إزالة الأعضاء وتغيير اسم المجموعة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wählen Sie den nächsten Admin. Nur der Admin kann Mitglieder entfernen und die Gruppe umbenennen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the next admin. Only the admin can remove members and rename the group."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige el próximo admin. Solo el admin puede quitar miembros y cambiar el nombre del grupo."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مدیر بعدی را انتخاب کنید. فقط مدیر گروه می‌تواند اعضا را حذف کند و نام گروه را تغییر دهد."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez le prochain admin. Seul l'admin peut retirer des membres et renommer le groupe."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli il prossimo admin. Solo l'admin può rimuovere membri e rinominare il gruppo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の管理者を選んでください。メンバーの削除とグループ名の変更ができるのは管理者だけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 관리자를 선택하세요. 멤버를 내보내고 그룹 이름을 바꾸는 것은 관리자만 할 수 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha o próximo admin. Só o admin pode remover membros e mudar o nome do grupo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите следующего админа. Только админ может удалять участников и переименовывать группу."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izaberite sledećeg admina. Samo admin može da uklanja članove i menja ime grupe."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择下一任管理员。只有管理员可以移除成员和更改群组名称。"
+          }
+        }
+      }
+    },
+    "group_admin_nobody" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا أحد هنا يستطيع تولي الأمر بعد. بعد مغادرتك لن يكون لهذه المجموعة مشرف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch kann hier niemand übernehmen. Wenn Sie die Gruppe verlassen, hat sie keinen Admin mehr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nobody here can take over yet. After you leave, this group will have no admin."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadie puede tomar el relevo todavía. Cuando salgas, este grupo no tendrá admin."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هنوز کسی اینجا نمی‌تواند جای شما را بگیرد. پس از خروج شما، این گروه مدیر نخواهد داشت."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personne ici ne peut encore prendre le relais. Après votre départ, ce groupe n'aura plus d'admin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuno può ancora subentrare. Dopo la tua uscita, questo gruppo non avrà un admin."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引き継げる人はまだいません。退出すると、このグループには管理者がいなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 이어받을 수 있는 사람이 없습니다. 나가면 이 그룹에는 관리자가 없게 됩니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda ninguém aqui pode assumir. Depois que sair, este grupo ficará sem admin."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока никто не может принять группу. После вашего выхода в ней не останется админа."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovde još niko ne može da preuzme grupu. Kada je napustite, grupa neće imati admina."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前还没有人可以接手。你离开后，这个群组将没有管理员。"
+          }
+        }
+      }
+    },
+    "group_admin_unlisted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأعضاء الذين لم يحدّثوا Nyx غير مدرجين."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder, die Nyx nicht aktualisiert haben, sind nicht aufgeführt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Members who have not updated Nyx are not listed."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los miembros que no han actualizado Nyx no aparecen."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعضایی که Nyx را به‌روز نکرده‌اند در فهرست نیستند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les membres qui n'ont pas mis Nyx à jour ne sont pas listés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I membri che non hanno aggiornato Nyx non sono elencati."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyxを更新していないメンバーは表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx를 업데이트하지 않은 멤버는 목록에 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os membros que não atualizaram o Nyx não aparecem na lista."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Участников, не обновивших Nyx, в списке нет."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Članovi koji nisu ažurirali Nyx nisu na spisku."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未更新 Nyx 的成员不在列表中。"
+          }
+        }
+      }
+    },
     "group_call_connecting" : {
       "comment" : "Status of a group call while it connects.",
       "extractionState" : "manual",
@@ -63947,89 +64279,6 @@
         }
       }
     },
-    "group_leave_confirm_body_creator" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ستتوقف عن تلقي رسائل هذه المجموعة. يبقى سجلها على هذا الجهاز، ولن تتمكن من العودة إلا إذا دعاك أحدهم مرة أخرى. أنت من أنشأ هذه المجموعة: بعد مغادرتك لن يتمكن أحد من إزالة الأعضاء أو تغيير اسمها."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sie erhalten keine Nachrichten dieser Gruppe mehr. Der Verlauf bleibt auf diesem Gerät, und Sie können nur zurückkehren, wenn jemand Sie erneut einlädt. Sie haben diese Gruppe erstellt: Wenn Sie sie verlassen, kann niemand mehr Mitglieder entfernen oder sie umbenennen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You will stop receiving this group's messages. Its history stays on this device, and you can only come back if someone invites you again. You created this group: after you leave, nobody can remove members or rename it."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dejarás de recibir los mensajes de este grupo. Su historial seguirá en este dispositivo, y solo podrás volver si alguien te invita de nuevo. Tú creaste este grupo: cuando salgas, nadie podrá quitar miembros ni cambiarle el nombre."
-          }
-        },
-        "fa" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "دیگر پیام‌های این گروه را دریافت نمی‌کنید. تاریخچهٔ آن روی همین دستگاه می‌ماند و فقط در صورتی که کسی دوباره دعوتتان کند می‌توانید برگردید. این گروه را شما ساخته‌اید: پس از خروج شما هیچ‌کس نمی‌تواند عضوی را حذف کند یا نام گروه را تغییر دهد."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vous ne recevrez plus les messages de ce groupe. Son historique reste sur cet appareil, et vous ne pourrez revenir que si quelqu'un vous invite à nouveau. Vous avez créé ce groupe : après votre départ, personne ne pourra retirer de membres ni le renommer."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non riceverai più i messaggi di questo gruppo. La cronologia resta su questo dispositivo e potrai tornare solo se qualcuno ti invita di nuovo. Hai creato tu questo gruppo: dopo la tua uscita nessuno potrà rimuovere membri o rinominarlo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このグループのメッセージは届かなくなります。履歴はこの端末に残り、誰かに再び招待された場合にのみ戻れます。このグループはあなたが作成したものです。退出すると、メンバーの削除やグループ名の変更は誰にもできなくなります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 그룹의 메시지를 더 이상 받지 않습니다. 기록은 이 기기에 남으며, 누군가 다시 초대해야만 돌아올 수 있습니다. 이 그룹은 직접 만든 그룹입니다. 나가면 아무도 멤버를 내보내거나 그룹 이름을 바꿀 수 없습니다."
-          }
-        },
-        "pt" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Você deixará de receber as mensagens deste grupo. O histórico continua neste aparelho, e você só poderá voltar se alguém o convidar novamente. Você criou este grupo: depois que sair, ninguém poderá remover membros nem mudar o nome dele."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вы перестанете получать сообщения этой группы. История останется на этом устройстве, а вернуться можно будет, только если вас снова пригласят. Эту группу создали вы: после вашего выхода никто не сможет удалять участников и переименовывать её."
-          }
-        },
-        "sr-Latn" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Više nećete primati poruke ove grupe. Istorija ostaje na ovom uređaju, a vratiti se možete samo ako vas neko ponovo pozove. Vi ste napravili ovu grupu: kada je napustite, niko neće moći da uklanja članove ni da joj promeni ime."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你将不再收到这个群组的消息。聊天记录会保留在此设备上，只有在有人再次邀请你时才能回来。这个群组是你创建的：你离开后，没有人能移除成员或更改群组名称。"
-          }
-        }
-      }
-    },
     "group_leave_confirm_cancel" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -64358,6 +64607,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法退出群组。请重试。"
+          }
+        }
+      }
+    },
+    "group_leave_on_main" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنت مشرف هذه المجموعة. غادرها من جهازك الرئيسي لتختار المشرف التالي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie sind Admin dieser Gruppe. Verlassen Sie sie auf Ihrem Hauptgerät, um den nächsten Admin zu wählen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You are this group's admin. Leave it on your main device to choose the next admin."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eres admin de este grupo. Sal desde tu dispositivo principal para elegir el próximo admin."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "شما مدیر گروه هستید. برای انتخاب مدیر بعدی، از دستگاه اصلی خود از گروه خارج شوید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous êtes admin de ce groupe. Quittez-le depuis votre appareil principal pour choisir le prochain admin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sei admin di questo gruppo. Escine dal tuo dispositivo principale per scegliere il prossimo admin."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたはこのグループの管理者です。次の管理者を選ぶには、メインデバイスから退出してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 그룹의 관리자입니다. 다음 관리자를 선택하려면 주 기기에서 나가세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você é admin deste grupo. Saia dele no seu dispositivo principal para escolher o próximo admin."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы админ этой группы. Чтобы выбрать следующего админа, выйдите из неё на основном устройстве."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vi ste admin ove grupe. Napustite je na glavnom uređaju da biste izabrali sledećeg admina."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你是这个群组的管理员。请在主设备上离开群组，以选择下一任管理员。"
           }
         }
       }
@@ -65641,6 +65973,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已邀请"
+          }
+        }
+      }
+    },
+    "group_members_picker_contacts_only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكنك دعوة جهات اتصالك فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie können nur Ihre Kontakte einladen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can invite only your contacts."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo puede invitar a sus contactos."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فقط می‌توانید مخاطبان خود را دعوت کنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous ne pouvez inviter que vos contacts."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puoi invitare solo i tuoi contatti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "招待できるのは自分の連絡先だけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 연락처만 초대할 수 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você só pode convidar os seus contatos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пригласить можно только свои контакты."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Možete pozvati samo svoje kontakte."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能邀请你的联系人。"
           }
         }
       }
@@ -67260,6 +67675,89 @@
         }
       }
     },
+    "group_no_admin" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس لهذه المجموعة مشرف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Gruppe hat keinen Admin."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This group has no admin."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este grupo no tiene admin."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "این گروه مدیر ندارد."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce groupe n'a pas d'admin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo gruppo non ha un admin."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このグループには管理者がいません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 그룹에는 관리자가 없습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este grupo não tem admin."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой группе нет админа."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova grupa nema admina."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个群组没有管理员。"
+          }
+        }
+      }
+    },
     "group_picture_changed_other" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -67671,6 +68169,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除"
+          }
+        }
+      }
+    },
+    "group_remove_confirm_old_members" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد يظل الأعضاء الذين يستخدمون إصدارًا قديمًا من Nyx يرون هذا الشخص ويراسلونه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mitglieder mit einer alten Version von Nyx sehen diese Person möglicherweise noch und schreiben ihr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Members on an old version of Nyx may still see this person and write to them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es posible que los miembros con una versión antigua de Nyx sigan viendo a esta persona y le escriban."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعضایی که نسخهٔ قدیمی Nyx دارند ممکن است همچنان این شخص را ببینند و برایش پیام بفرستند."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les membres qui ont une ancienne version de Nyx peuvent encore voir cette personne et lui écrire."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I membri con una vecchia versione di Nyx potrebbero ancora vedere questa persona e scriverle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いバージョンのNyxを使っているメンバーには、この人がまだ表示され、メッセージを送れる場合があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 버전의 Nyx를 쓰는 멤버에게는 이 사람이 계속 보이고 메시지를 보낼 수도 있습니다."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Membros com uma versão antiga do Nyx podem continuar vendo essa pessoa e escrevendo para ela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Участники со старой версией Nyx, возможно, по-прежнему видят этого человека и пишут ему."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Članovi sa starom verzijom Nyx-a možda i dalje vide ovu osobu i pišu joj."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用旧版 Nyx 的成员可能仍能看到此人并给其发消息。"
           }
         }
       }
@@ -68335,6 +68916,89 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你将群组重命名为 %1$@"
+          }
+        }
+      }
+    },
+    "group_same_members" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مجموعة جديدة بالأعضاء أنفسهم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Gruppe mit denselben Mitgliedern"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New group with the same members"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo grupo con los mismos miembros"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "گروه جدید با همین اعضا"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau groupe avec les mêmes membres"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuovo gruppo con gli stessi membri"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同じメンバーで新しいグループ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "같은 멤버로 새 그룹"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Novo grupo com os mesmos membros"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая группа с теми же участниками"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova grupa sa istim članovima"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用相同成员新建群组"
           }
         }
       }

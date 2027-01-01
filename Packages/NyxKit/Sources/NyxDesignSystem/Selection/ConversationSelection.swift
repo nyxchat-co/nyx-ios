@@ -34,6 +34,10 @@ public struct ConversationSelectionState: Hashable, Sendable, CustomStringConver
   public var unreachableName: String?
   /// A delete that waits for an organisation is running: a spinner covers the screen until it ends.
   public var isErasing = false
+  /// The delete that waits is of one group we are the admin of: who takes over, as leaving asks.
+  public var successors: SuccessorChoice?
+  /// The delete that waits is of several chats, with a group we are the admin of among them.
+  public var passesAdminOn = false
 
   public init() {}
 
@@ -86,6 +90,7 @@ public final class ConversationSelection {
     any UseCase<DeleteConversationUseCase.Params, DeleteConversationUseCase.Result>
   @ObservationIgnored private let closeWhistle: @Sendable (String) async -> AppResult<Void>
   @ObservationIgnored private let change: ChangeConversationsUseCase
+  @ObservationIgnored private let askSuccessor: any UseCase<String, SuccessorChoice?>
   @ObservationIgnored private let isHiddenCodeSet: any NoParamsUseCase<Bool>
   @ObservationIgnored private let setHiddenCode: any UseCase<SetHiddenCodeUseCase.Params, Void>
   @ObservationIgnored private let matchHiddenCode: any UseCase<String, Bool>
@@ -121,6 +126,7 @@ public final class ConversationSelection {
     >,
     closeWhistle: @escaping @Sendable (String) async -> AppResult<Void>,
     change: ChangeConversationsUseCase,
+    askSuccessor: any UseCase<String, SuccessorChoice?>,
     isHiddenCodeSet: any NoParamsUseCase<Bool>,
     setHiddenCode: any UseCase<SetHiddenCodeUseCase.Params, Void>,
     matchHiddenCode: any UseCase<String, Bool>,
@@ -134,6 +140,7 @@ public final class ConversationSelection {
     self.deleteConversation = deleteConversation
     self.closeWhistle = closeWhistle
     self.change = change
+    self.askSuccessor = askSuccessor
     self.isHiddenCodeSet = isHiddenCodeSet
     self.setHiddenCode = setHiddenCode
     self.matchHiddenCode = matchHiddenCode
@@ -211,7 +218,9 @@ public final class ConversationSelection {
     let targets = selected
     guard !targets.isEmpty, state.actions.contains(action) else { return }
     switch action {
-    case .delete, .closeWhistle:
+    case .delete:
+      confirmDelete(targets)
+    case .closeWhistle:
       state.pendingConfirmation = action
     case .hide:
       startHide(targets.map(\.id))
@@ -229,6 +238,44 @@ public final class ConversationSelection {
         }
       }
     }
+  }
+
+  /// Asks the delete's confirmation, and then looks at the groups we are in among `targets`: one
+  /// such group alone that we are the admin of asks who takes over, and among several the dialog says
+  /// what becomes of it. Confirmed before that is read, the group goes to the member who has been in
+  /// it the longest, who is the one the choice would have shown picked.
+  private func confirmDelete(_ targets: [Conversation]) {
+    state.pendingConfirmation = .delete
+    let groups = targets.filter {
+      $0.type == .group && $0.status == .active && !unready.contains($0.id)
+    }
+    guard !groups.isEmpty else { return }
+    let asked = state.selectedIds
+    launch { [self] in
+      var choice: SuccessorChoice?
+      do {
+        for group in groups {
+          choice = try await askSuccessor(group.id)
+          if choice != nil { break }
+        }
+      } catch {
+        log.warning("The admin of a group could not be read: \(errorTypeName(error))")
+      }
+      // Nothing is added to a question that was answered, dropped or asked of other chats meanwhile
+      guard let choice, state.pendingConfirmation == .delete, state.selectedIds == asked else {
+        return
+      }
+      if targets.count == 1 {
+        state.successors = choice
+      } else {
+        state.passesAdminOn = true
+      }
+    }
+  }
+
+  /// The member picked to take over the group whose chat is being deleted.
+  public func onSuccessorChosen(_ memberGroupDid: String) {
+    state.successors?.chosen = memberGroupDid
   }
 
   /// One action on a single row, for the sheet of a recent contact: the same rules and the same
@@ -268,8 +315,9 @@ public final class ConversationSelection {
   public func onConfirm(alsoOnOtherSide: Bool = false) {
     guard let action = state.pendingConfirmation else { return }
     let targets = selected
-    // Read before the selection ends, which stops following them
+    // Read before the selection ends, which stops following them and drops the choice
     let unready = unready
+    let successor = state.successors?.chosen
     exit()
     launch { [self] in
       var failed = 0
@@ -280,12 +328,13 @@ public final class ConversationSelection {
         await spread(targets.map(\.id))
         for target in targets {
           let outcome = await deleteOne(
-            target, alsoOnOtherSide: alsoOnOtherSide && !unready.contains(target.id))
+            target, alsoOnOtherSide: alsoOnOtherSide && !unready.contains(target.id),
+            successor: successor)
           // Alone, an unreachable whistle asks the person what to do; among others it counts as a
           // failure
           if outcome == .unreachable && targets.count == 1 {
             askUnreachable(target)
-          } else if outcome != .done {
+          } else if outcome == .failed || outcome == .unreachable {
             failed += 1
           }
         }
@@ -324,7 +373,7 @@ public final class ConversationSelection {
       switch await deleteOne(target, alsoOnOtherSide: alsoOnOtherSide) {
       case .unreachable: askUnreachable(target)
       case .failed: tellFailed(.errorConversationDeleteFailed)
-      case .done: break
+      case .done, .told: break
       }
     }
   }
@@ -340,6 +389,8 @@ public final class ConversationSelection {
       exit()
     } else {
       state.pendingConfirmation = nil
+      state.successors = nil
+      state.passesAdminOn = false
     }
   }
 
@@ -541,20 +592,25 @@ public final class ConversationSelection {
     conversation.type == .whistle && DeleteReach.isOffered(for: conversation)
   }
 
-  private enum DeleteOutcome { case done, failed, unreachable }
+  /// `told`: not deleted, and the person has been told why, so the batch's own line does not count
+  /// it.
+  private enum DeleteOutcome { case done, failed, unreachable, told }
 
   /// Deletes one conversation, for everyone when `alsoOnOtherSide` and the row has another side. A
   /// whistle whose organisation could not be asked is deleted nowhere.
-  private func deleteOne(_ conversation: Conversation, alsoOnOtherSide: Bool) async
-    -> DeleteOutcome
-  {
+  private func deleteOne(
+    _ conversation: Conversation, alsoOnOtherSide: Bool, successor: String? = nil
+  ) async -> DeleteOutcome {
     do {
       let params = DeleteConversationUseCase.Params(
-        conversationId: conversation.id, forEveryone: alsoOnOtherSide)
+        conversationId: conversation.id, forEveryone: alsoOnOtherSide, successor: successor)
       switch try await deleteConversation(params) {
       case .success:
         log.debug("Conversation deleted")
         return .done
+      case .adminOnMainDevice:
+        tellFailed(.groupLeaveOnMain)
+        return .told
       case .unreachable:
         log.warning("A whistle's organisation could not be asked to erase its thread")
         return .unreachable

@@ -372,7 +372,39 @@ struct GroupRepositoryImplHandoverTests {
         == GroupFanOutResult(sent: 3, queued: 0))
   }
 
+  @Test("says who administers the group: who can take over from us, and that it was handed to us")
+  func saysWhoAdministers() async throws {
+    try await givenGroup(admin: us)
+    try await harness.members.markKnowsUsAdmin(ourDid: us, did: carol)
+    try await harness.members.markKnowsUsAdmin(ourDid: us, did: dave)
+    try await harness.members.markLeft(
+      groupId: groupID, groupDid: dave, leftAt: 3_000, reason: "LEFT")
+
+    #expect(
+      try await whoAdministers()
+        == GroupAdmin(isUs: true, successors: [carol], unable: [bob], handedToUs: true))
+
+    try await becomeLinked()
+    #expect(try await whoAdministers()?.onMainDevice == false)
+  }
+
+  @Test("says a group has no admin once the one recorded has left")
+  func saysThereIsNoAdmin() async throws {
+    try await givenGroup(admin: bob)
+    #expect(try await whoAdministers() == GroupAdmin())
+
+    try await harness.members.markLeft(
+      groupId: groupID, groupDid: bob, leftAt: 3_000, reason: "LEFT")
+
+    #expect(try await whoAdministers() == GroupAdmin(isGone: true))
+  }
+
   // MARK: - Helpers
+
+  private func whoAdministers() async throws -> GroupAdmin? {
+    for try await admin in harness.repository.observeGroupAdmin(groupId: groupID) { return admin }
+    return nil
+  }
 
   /// Makes this device a linked one: the account's main device is another.
   private func becomeLinked() async throws {

@@ -341,7 +341,7 @@ struct ChatUiStateTests {
   func notSetUpTakesNoActions() {
     for chat in [Self.direct(), Self.group()] {
       var state = ChatUiState(conversation: chat)
-      state.isGroupCreator = true
+      state.groupAdmin = GroupAdmin(isUs: true)
       let group = chat.type == .group
       let offered = [true, group, group, group]
       func offers() -> [Bool] {

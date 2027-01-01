@@ -269,16 +269,23 @@ public struct DeleteConversationUseCase: UseCase {
     /// A delete for everyone of a whistle that its organisation could not be asked about: nothing
     /// was deleted.
     case unreachable
+    /// A linked device, a group the account administers: only the main device leaves it, so
+    /// nothing was sent or deleted.
+    case adminOnMainDevice
   }
 
   /// The conversation to delete, and whether the other side is asked to delete it too.
   public struct Params: Sendable, Hashable {
     public var conversationId: String
     public var forEveryone: Bool
+    /// Who takes over a group we are the admin of, as the person picked; nil where nobody was
+    /// asked.
+    public var successor: String?
 
-    public init(conversationId: String, forEveryone: Bool = false) {
+    public init(conversationId: String, forEveryone: Bool = false, successor: String? = nil) {
       self.conversationId = conversationId
       self.forEveryone = forEveryone
+      self.successor = successor
     }
   }
 
@@ -330,14 +337,18 @@ public struct DeleteConversationUseCase: UseCase {
       {
         // A task of its own, which leaving the screen does not cancel between the frame that
         // asks the other side and the delete here
-        return try await Task { try await deleteForEveryone(conversation) }.value
+        let successor = params.successor
+        return try await Task {
+          try await deleteForEveryone(conversation, successor: successor)
+        }.value
       }
       if !unready, try await isActiveGroupOfOurs(conversationId) {
-        let left = await groupRepository.leaveGroup(groupId: conversationId)
+        let heir = try await heir(of: conversationId, chosen: params.successor)
+        let left = await groupRepository.leaveGroup(groupId: conversationId, successor: heir)
         // A leave that failed may still have committed before its delivery failed; only a group
         // we are still in keeps its history.
         if case .error(let failure) = left, try await isActiveGroupOfOurs(conversationId) {
-          return .error(errorType: errorTypeName(failure))
+          return notLeft(failure)
         }
       }
       try await messageRepository.deleteConversation(conversationId)
@@ -349,7 +360,26 @@ public struct DeleteConversationUseCase: UseCase {
     }
   }
 
-  private func deleteForEveryone(_ conversation: Conversation) async throws -> Result {
+  /// Who takes `groupId` over as we leave it: `chosen`, or, where nobody was asked, as with
+  /// several chats at once, the member who has been in it the longest of those who can. Nil where
+  /// we hand nothing on or nobody can.
+  private func heir(of groupId: String, chosen: String?) async throws -> String? {
+    if let chosen { return chosen }
+    for try await admin in groupRepository.observeGroupAdmin(groupId: groupId) {
+      return admin.isUs && admin.onMainDevice ? admin.successors.first : nil
+    }
+    return nil
+  }
+
+  /// What a delete comes to when the leave it starts with failed, and we are still in the group.
+  private func notLeft(_ failure: AppError) -> Result {
+    if failure.cause as? GroupFailure == .adminOnMainDevice { return .adminOnMainDevice }
+    return .error(errorType: errorTypeName(failure))
+  }
+
+  private func deleteForEveryone(_ conversation: Conversation, successor: String?) async throws
+    -> Result
+  {
     let id = conversation.id
     // Read before the rows go: the blobs of our own messages
     let leftovers = try await messageDeletion.leftoversOf(conversationId: id)
@@ -365,9 +395,10 @@ public struct DeleteConversationUseCase: UseCase {
       try await messageRepository.deleteConversation(id)
     case .group:
       if try await isActiveGroupOfOurs(id) {
-        let left = await groupRepository.leaveGroup(groupId: id, eraseMine: true)
+        let heir = try await heir(of: id, chosen: successor)
+        let left = await groupRepository.leaveGroup(groupId: id, eraseMine: true, successor: heir)
         if case .error(let failure) = left, try await isActiveGroupOfOurs(id) {
-          return .error(errorType: errorTypeName(failure))
+          return notLeft(failure)
         }
       }
       try await delete(id, leftovers: leftovers) {

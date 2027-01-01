@@ -329,3 +329,35 @@ struct LeaveGroupUseCaseTests {
     #expect(result.failure != nil)
   }
 }
+
+@Suite("Asking who takes over", .timeLimit(.minutes(1)))
+struct AskSuccessorUseCaseTests {
+  @Test(
+    "asks as the leave sheet does: the members who can, by the name shown, the first one picked",
+    arguments: [
+      (true, true, true), (false, true, false), (true, false, false),
+    ])
+  func asks(isUs: Bool, onMainDevice: Bool, asked: Bool) async throws {
+    let repository = FakeGroupRepository()
+    let admin = GroupAdmin(
+      isUs: isUs, successors: ["did:b", "did:a"], unable: ["did:c"], onMainDevice: onMainDevice)
+    let members = [
+      GroupMember(name: "Ana", groupDid: "did:a"),
+      GroupMember(name: "Bo", groupDid: "did:b", nickname: "Boki"),
+      GroupMember(name: "Ceda", groupDid: "did:c"),
+    ]
+    repository.stub { stubs in
+      stubs.observeGroupAdmin = { _ in TestStreams.of(admin) }
+      stubs.getGroupMembers = { _ in TestStreams.of(members) }
+    }
+
+    let choice = try await AskSuccessorUseCase(groupRepository: repository)("group-1")
+
+    let expected = SuccessorChoice(
+      candidates: [
+        SuccessorCandidate(groupDid: "did:b", name: "Boki"),
+        SuccessorCandidate(groupDid: "did:a", name: "Ana"),
+      ], chosen: "did:b", someNotListed: true)
+    #expect(choice == (asked ? expected : nil))
+  }
+}

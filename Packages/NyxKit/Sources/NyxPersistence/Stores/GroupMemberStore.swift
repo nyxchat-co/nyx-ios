@@ -370,20 +370,6 @@ public struct GroupMemberStore: Sendable {
     }
   }
 
-  /// Whether we created `groupId`: our own row records its own group DID as the creator's. Nil
-  /// while we hold no row for the group. Now and on every change.
-  public func observeIsCreator(groupId: String) -> AsyncThrowingStream<Bool?, any Error> {
-    database.observe { db in
-      try Bool.fetchOne(
-        db,
-        sql: """
-          SELECT admin_did IS NOT NULL AND admin_did = group_did FROM group_members WHERE group_id \
-          = :groupId AND is_self = 1
-          """,
-        arguments: ["groupId": groupId])
-    }
-  }
-
   /// The group DIDs of all other current members (not self, not left), for message routing.
   public func getOtherMemberDids(groupId: String) async throws -> [String] {
     try await database.read { db in

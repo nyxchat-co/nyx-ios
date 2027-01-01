@@ -59,6 +59,7 @@ struct ChatsSearchIntegrationTests {
         >(.success),
         closeWhistle: { _ in .success(()) },
         change: ChangeConversationsUseCase(messageRepository: messages),
+        askSuccessor: StubUseCase<String, SuccessorChoice?>(nil),
         isHiddenCodeSet: StubNoParamsUseCase(false),
         setHiddenCode: StubUseCase<SetHiddenCodeUseCase.Params, Void>(()),
         matchHiddenCode: StubUseCase<String, Bool>(false),

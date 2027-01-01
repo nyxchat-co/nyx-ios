@@ -401,6 +401,7 @@ public final class GroupRepositoryImpl: GroupRepository {
         member.picture = contact?.picture
         member.nickname = contact?.nickname
         member.avatarSeed = contact?.chatId ?? firstDids[member.groupDid] ?? member.groupDid
+        member.chatId = contact?.chatId
         return member
       }
     }
@@ -436,8 +437,38 @@ public final class GroupRepositoryImpl: GroupRepository {
     }
   }
 
-  public func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error> {
-    mapStream(groupMemberStore.observeIsCreator(groupId: groupId)) { $0 == true }
+  public func observeGroupAdmin(groupId: String) -> AsyncThrowingStream<GroupAdmin, any Error> {
+    mapStreamAsync(groupMemberStore.getMembersIncludingLeft(groupId: groupId)) { [self] rows in
+      try await groupAdmin(groupId: groupId, rows: rows)
+    }
+  }
+
+  /// What `rows`, every row of `groupId` in join order, say about its admin.
+  private func groupAdmin(groupId: String, rows: [GroupMemberRecord]) async throws -> GroupAdmin {
+    guard let us = rows.first(where: \.isSelf), let recorded = us.adminDid else {
+      return GroupAdmin()
+    }
+    guard KotlinText.equals(recorded, us.groupDid) else {
+      let admin = try await groupMemberStore.currentDidOf(groupId: groupId, did: recorded)
+      return GroupAdmin(
+        isGone: rows.contains { KotlinText.equals($0.groupDid, admin) && $0.leftAt != nil })
+    }
+    var successors: [String] = []
+    var unable: [String] = []
+    for row in rows where !row.isSelf && row.leftAt == nil {
+      if try await groupMemberStore.canTakeOver(
+        groupId: groupId, ourGroupDid: us.groupDid, member: row)
+      {
+        successors.append(row.groupDid)
+      } else {
+        unable.append(row.groupDid)
+      }
+    }
+    return GroupAdmin(
+      isUs: true, successors: successors, unable: unable,
+      handedToUs: try await groupMemberStore.wasHandedTo(
+        groupId: groupId, ourGroupDid: us.groupDid),
+      onMainDevice: try await devices?.isMain() ?? true)
   }
 
   public func getGroupsWeWereRemovedFrom() -> AsyncThrowingStream<Set<String>, any Error> {

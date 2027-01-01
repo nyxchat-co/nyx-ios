@@ -174,10 +174,11 @@ public struct ChatUiState: Sendable {
   /// Groups only: the "leave group" confirmation and the leave it starts.
   public var showLeaveGroupConfirmation = false
   public var isLeavingGroup = false
-  /// Groups only (`docs/protocols/groups.md`, "Leaving and removal"): whether we created the group,
-  /// whether its creator removed us, the member whose removal waits for its confirmation, and the
-  /// removal it starts.
-  public var isGroupCreator = false
+  /// Groups only (`docs/protocols/groups.md`, "Leaving and removal" and "Handing the group over"):
+  /// who administers the group, whom the admin picked in the leave sheet, whether the admin removed
+  /// us, the member whose removal waits for its confirmation, and the removal it starts.
+  public var groupAdmin = GroupAdmin()
+  public var chosenSuccessorDid: String?
   public var wasRemovedFromGroup = false
   /// Why this linked device cannot write in the chat yet, or nil.
   public var chatSetup: ChatSetup?
@@ -588,14 +589,36 @@ public struct ChatUiState: Sendable {
     isGroup && actingConversation?.status == .active && !isLeavingGroup
   }
 
-  /// Removing a member is offered to the group's creator only, in an ACTIVE group, and not while a
+  /// Whether we are the group's admin: the removal of a member and the group's name and picture are
+  /// the admin's.
+  public var isGroupCreator: Bool { groupAdmin.isUs }
+
+  /// What leaving asks of the admin, nil when leaving takes the admin away from nobody.
+  public var leaveAsAdmin: LeaveAsAdmin? {
+    LeaveAsAdmin.asked(
+      of: groupAdmin,
+      members: members.map { SuccessorCandidate(groupDid: $0.groupDid, name: $0.name) },
+      chosen: chosenSuccessorDid)
+  }
+
+  /// A removal by an admin who was handed the group does not reach a member on an old version, other
+  /// than the one removed.
+  public var removalMissesSomeone: Bool {
+    guard groupAdmin.handedToUs, groupAdmin.onMainDevice else { return false }
+    let removed = memberPendingRemoval?.groupDid
+    return groupAdmin.unable.contains { did in
+      removed.map { !KotlinText.equals(did, $0) } ?? true
+    }
+  }
+
+  /// Removing a member is offered to the group's admin only, in an ACTIVE group, and not while a
   /// leave or another removal is under way (`docs/protocols/groups.md`, "Leaving and removal").
   public var canRemoveMembers: Bool {
     isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
       && !isRemovingMember
   }
 
-  /// Renaming is offered to the group's creator only, in an ACTIVE group (`group-info`).
+  /// Renaming is offered to the group's admin only, in an ACTIVE group (`group-info`).
   public var canRenameGroup: Bool {
     isGroup && actingConversation?.status == .active && isGroupCreator && !isLeavingGroup
   }

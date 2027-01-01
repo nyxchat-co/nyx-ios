@@ -44,13 +44,12 @@ public protocol GroupRepository: Sendable {
   /// group. A contact whose chat is hidden is left out.
   func getMemberNicknames() async throws -> [String: String]
 
-  /// Whether we created `groupId` (`docs/protocols/groups.md`, "Leaving and removal"): our own
-  /// member row records our group DID there as the creator's. False while we are not in the group,
-  /// and in a group we joined. Only the creator may remove a member (`removeMember`).
+  /// Who administers `groupId` (`docs/protocols/groups.md`, "Handing the group over"). Only the
+  /// admin may remove a member (`removeMember`) or change the group's name and picture.
   ///
   /// Cold: each stream reads the store when it is iterated and yields again on every change,
   /// until the caller stops iterating.
-  func observeIsGroupCreator(groupId: String) -> AsyncThrowingStream<Bool, any Error>
+  func observeGroupAdmin(groupId: String) -> AsyncThrowingStream<GroupAdmin, any Error>
 
   /// The groups whose creator removed us, or that never took us in after inviting us, and that we
   /// have not joined and left again since (`docs/protocols/groups.md`, "Leaving and removal"). A

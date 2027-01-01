@@ -202,7 +202,12 @@ final class ChatFixture {
   /// Whether we created the group: Android's `isGroupCreator.value`, set before the view model is
   /// built.
   func stubIsGroupCreator(_ isCreator: Bool) {
-    groupRepository.stub { $0.observeIsGroupCreator = { _ in TestStreams.of(isCreator) } }
+    stubGroupAdmin(GroupAdmin(isUs: isCreator))
+  }
+
+  /// Who administers the group, set before the view model is built.
+  func stubGroupAdmin(_ admin: GroupAdmin) {
+    groupRepository.stub { $0.observeGroupAdmin = { _ in TestStreams.of(admin) } }
   }
 
   /// A view model over the stubs, not yet on screen.
@@ -242,7 +247,7 @@ final class ChatFixture {
       renameGroupUseCase: RenameGroupUseCase(
         controlOutbox: FakeControlOutboxRepository(),
         flush: FlushControlOutboxUseCase(repository: FakeControlOutboxRepository())),
-      observeIsGroupCreatorUseCase: ObserveIsGroupCreatorUseCase(groupRepository: groupRepository),
+      observeGroupAdminUseCase: ObserveGroupAdminUseCase(groupRepository: groupRepository),
       getGroupsWeWereRemovedFromUseCase: GetGroupsWeWereRemovedFromUseCase(
         groupRepository: groupRepository),
       sendAttachmentsUseCase: sendAttachments,

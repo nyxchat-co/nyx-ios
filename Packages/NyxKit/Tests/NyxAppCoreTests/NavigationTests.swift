@@ -598,6 +598,10 @@ struct NavigationTests {
       (Destinations.restoreFile, .restoreFile),
       (Destinations.restoreTransfer, .restoreTransfer),
       (Destinations.groupMembersRoute("g1"), .groupMembers(groupId: "g1")),
+      (
+        Destinations.groupMembersRoute("g1", sameMembersAs: "g0"),
+        .groupMembers(groupId: "g1", sameMembersAs: "g0")
+      ),
       (Destinations.shareTarget, .shareTarget),
       (Destinations.orgDirectory, .orgDirectory),
       (Destinations.orgDetailRoute("o1"), .orgDetail(orgId: "o1")),

@@ -72,6 +72,32 @@ struct GroupMembersViewModelTests {
       ])
   }
 
+  @Test("a new group with another's members starts with our contacts among them, picked once")
+  func startsWithTheSameMembers() async {
+    stubConversations([
+      Self.directConversation("c1", Self.aliceDid, "Alice"),
+      Self.directConversation("c2", Self.bobDid, "Bob"),
+    ])
+    let members = [
+      GroupMember(name: "Alice", groupDid: "did:peer:g-alice", chatId: "c1"),
+      GroupMember(name: "Carol", groupDid: "did:peer:g-carol"),
+    ]
+    groupRepository.stub { $0.getGroupMembers = { _ in TestStreams.of(members) } }
+    let saved = GroupMembersSavedState()
+
+    let first = makeViewModel(savedState: saved, sameMembersAs: "group-0")
+    first.onAppear()
+    #expect(await advanceUntilIdle(first))
+    #expect(first.state.contactsOnly)
+    #expect(first.state.selectedDids == [Self.aliceDid])
+
+    first.onCandidateToggled(Self.aliceDid)
+    let again = makeViewModel(savedState: saved, sameMembersAs: "group-0")
+    again.onAppear()
+    #expect(await advanceUntilIdle(again))
+    #expect(again.state.selectedDids.isEmpty)
+  }
+
   @Test("should show the empty state when there are no direct conversations")
   func emptyState() async {
     // Given
@@ -633,10 +659,12 @@ struct GroupMembersViewModelTests {
 
   private func makeViewModel(
     savedState: GroupMembersSavedState = GroupMembersSavedState(),
-    anonymity: (any MaximumAnonymityRepository)? = nil
+    anonymity: (any MaximumAnonymityRepository)? = nil, sameMembersAs: String? = nil
   ) -> GroupMembersViewModel {
     GroupMembersViewModel(
       groupId: Self.groupId,
+      sameMembersAs: sameMembersAs,
+      getGroupMembersUseCase: GetGroupMembersUseCase(groupRepository: groupRepository),
       getConversationsUseCase: getConversations,
       getGroupInviteStandingUseCase: GetGroupInviteStandingUseCase(
         groupRepository: groupRepository),

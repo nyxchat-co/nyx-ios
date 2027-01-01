@@ -135,7 +135,7 @@ extension GroupRepositoryImplRemoveTests {
   }
 
   func isGroupCreator(_ groupId: String) async throws -> Bool? {
-    try await first(harness.repository.observeIsGroupCreator(groupId: groupId))
+    try await first(harness.repository.observeGroupAdmin(groupId: groupId))?.isUs
   }
 
   /// The DIDs of the roster entries a packed `group-members` frame marks `"admin": true`.
