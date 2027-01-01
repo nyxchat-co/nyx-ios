@@ -83144,6 +83144,89 @@
         }
       }
     },
+    "linked_history_failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تصل رسائلك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Nachrichten sind nicht angekommen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your messages did not arrive"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus mensajes no llegaron"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "پیام‌های شما نرسیدند"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les messages ne sont pas arrivés"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I tuoi messaggi non sono arrivati"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージが届きませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지가 도착하지 않았습니다"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas mensagens não chegaram"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщения не пришли"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poruke nisu stigle"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息未能到达"
+          }
+        }
+      }
+    },
     "linked_history_hint" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -83310,6 +83393,172 @@
         }
       }
     },
+    "linked_history_on_tap" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تزال رسائلك على جهازك الرئيسي. افتح Nyx عليه، وصِل الجهازين بشبكة Wi-Fi نفسها، ثم انقر هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Nachrichten sind noch auf deinem Hauptgerät. Öffne dort Nyx, verbinde beide Geräte mit demselben WLAN und tippe hier."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your messages are still on your main device. Open Nyx there, connect both devices to the same Wi-Fi network and tap here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus mensajes siguen en tu dispositivo principal. Abre Nyx allí, conecta ambos dispositivos a la misma red Wi-Fi y toca aquí."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "پیام‌های شما هنوز روی دستگاه اصلی هستند. Nyx را آنجا باز کنید، هر دو دستگاه را به یک شبکهٔ Wi-Fi وصل کنید و اینجا ضربه بزنید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tes messages sont encore sur ton appareil principal. Ouvre Nyx dessus, connecte les deux appareils au même réseau Wi-Fi et touche ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I tuoi messaggi sono ancora sul dispositivo principale. Apri Nyx lì, collega entrambi i dispositivi alla stessa rete Wi-Fi e tocca qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージはまだメインデバイスにあります。メインデバイスでNyxを開き、両方のデバイスを同じWi-Fiネットワークに接続して、ここをタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지가 아직 주 기기에 있습니다. 주 기기에서 Nyx를 열고 두 기기를 같은 Wi-Fi 네트워크에 연결한 다음 여기를 탭하세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas mensagens ainda estão no dispositivo principal. Abra o Nyx nele, conecte os dois dispositivos à mesma rede Wi-Fi e toque aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши сообщения ещё на основном устройстве. Откройте на нём Nyx, подключите оба устройства к одной сети Wi-Fi и нажмите здесь."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poruke su još na glavnom uređaju. Otvori Nyx na njemu, poveži oba uređaja na istu Wi-Fi mrežu i dodirni ovde."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "消息仍在主设备上。请在主设备上打开 Nyx，将两台设备连接到同一个 Wi-Fi 网络，然后轻点此处。"
+          }
+        }
+      }
+    },
+    "linked_history_open" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح Nyx على جهازك الرئيسي وأبقِه مفتوحًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne Nyx auf deinem Hauptgerät und lass es geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Nyx on your main device and keep it open."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Nyx en tu dispositivo principal y mantenlo abierto."
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nyx را روی دستگاه اصلی باز کنید و باز نگه دارید."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre Nyx sur ton appareil principal et garde-le ouvert."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Nyx sul dispositivo principale e tienilo aperto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスでNyxを開き、開いたままにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기에서 Nyx를 열고 열어 두세요."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra o Nyx no dispositivo principal e mantenha-o aberto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте Nyx на основном устройстве и не закрывайте."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otvori Nyx na glavnom uređaju i drži ga otvorenog."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在主设备上打开 Nyx 并保持打开。"
+          }
+        }
+      }
+    },
     "linked_history_receiving" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -83393,86 +83642,168 @@
         }
       }
     },
-    "linked_history_tap" : {
-      "comment" : "iOS only: the strip on a linked device above Standard, where the history comes only when the person taps.",
+    "linked_history_still_there" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لاستلام رسائلك، افتح Nyx على جهازك الرئيسي على شبكة Wi-Fi نفسها، ثم انقر هنا."
+            "value" : "لا تزال رسائلك على جهازك الرئيسي"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um deine Nachrichten zu erhalten, öffne Nyx auf deinem Hauptgerät im selben WLAN und tippe dann hier."
+            "value" : "Deine Nachrichten sind noch auf deinem Hauptgerät"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To get your messages, open Nyx on your main device on the same Wi-Fi network, then tap here."
+            "value" : "Your messages are still on your main device"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para recibir tus mensajes, abre Nyx en tu dispositivo principal en la misma red Wi-Fi y toca aquí."
+            "value" : "Tus mensajes siguen en tu dispositivo principal"
           }
         },
         "fa" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "برای دریافت پیام‌ها، Nyx را روی دستگاه اصلی در همان شبکهٔ Wi-Fi باز کنید و سپس اینجا ضربه بزنید."
+            "value" : "پیام‌های شما هنوز روی دستگاه اصلی هستند"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour recevoir tes messages, ouvre Nyx sur ton appareil principal sur le même réseau Wi-Fi, puis touche ici."
+            "value" : "Tes messages sont encore sur ton appareil principal"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Per ricevere i tuoi messaggi, apri Nyx sul dispositivo principale sulla stessa rete Wi-Fi, poi tocca qui."
+            "value" : "I tuoi messaggi sono ancora sul dispositivo principale"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メッセージを受け取るには、同じWi-Fiネットワークにあるメインデバイスで Nyx を開いてから、ここをタップしてください。"
+            "value" : "メッセージはまだメインデバイスにあります"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메시지를 받으려면 같은 Wi-Fi 네트워크에 있는 주 기기에서 Nyx를 연 다음 여기를 탭하세요."
+            "value" : "메시지가 아직 주 기기에 있습니다"
           }
         },
         "pt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para receber suas mensagens, abra o Nyx no dispositivo principal na mesma rede Wi-Fi e toque aqui."
+            "value" : "Suas mensagens ainda estão no dispositivo principal"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Чтобы получить сообщения, откройте Nyx на основном устройстве в той же сети Wi-Fi и нажмите здесь."
+            "value" : "Ваши сообщения ещё на основном устройстве"
           }
         },
         "sr-Latn" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Za poruke otvori Nyx na glavnom uređaju na istoj Wi-Fi mreži, pa dodirni ovde."
+            "value" : "Poruke su još na glavnom uređaju"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "要接收消息，请在同一 Wi-Fi 网络中的主设备上打开 Nyx，然后轻点此处。"
+            "value" : "消息仍在主设备上"
+          }
+        }
+      }
+    },
+    "linked_history_waiting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في انتظار رد جهازك الرئيسي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf die Antwort deines Hauptgeräts"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for your main device to answer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando la respuesta de tu dispositivo principal"
+          }
+        },
+        "fa" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "در انتظار پاسخ دستگاه اصلی"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de la réponse de ton appareil principal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In attesa della risposta del dispositivo principale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メインデバイスの応答を待っています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주 기기의 응답을 기다리는 중"
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando a resposta do dispositivo principal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ждём ответа основного устройства"
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Čeka se odgovor glavnog uređaja"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待主设备响应"
           }
         }
       }

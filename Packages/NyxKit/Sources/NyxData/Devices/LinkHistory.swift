@@ -66,10 +66,11 @@ public struct SessionHistoryFetcher: HistoryFetcher {
   }
 
   public func fetch(
-    answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
+    answerWithin: Duration, byPerson: Bool, mayDial: @escaping @Sendable () -> Bool,
+    onReceiving: @escaping @Sendable () -> Void
   ) async -> HistoryFetchOutcome {
     await resolve().fetch(
-      answerWithin: answerWithin, byPerson: byPerson, onReceiving: onReceiving)
+      answerWithin: answerWithin, byPerson: byPerson, mayDial: mayDial, onReceiving: onReceiving)
   }
 
   public func askNow() async {
@@ -126,10 +127,22 @@ public actor FetchHistoryUseCase: HistoryFetcher {
   }
 
   public func fetch(
-    answerWithin: Duration, byPerson: Bool, onReceiving: @escaping @Sendable () -> Void
+    answerWithin: Duration, byPerson: Bool, mayDial: @escaping @Sendable () -> Bool,
+    onReceiving: @escaping @Sendable () -> Void
   ) async -> HistoryFetchOutcome {
     guard await sessions.hasLocalNetwork() else { return .notOnNetwork }
-    if let held, isFresh(held) { return await dial(held, onReceiving) }
+    if let outcome = await attempt(answerWithin, byPerson, mayDial, onReceiving) { return outcome }
+    // Once: a main device that keeps answering with dead codes is left alone like one that cannot
+    // listen
+    return await attempt(answerWithin, byPerson, mayDial, onReceiving) ?? .notOnNetwork
+  }
+
+  /// Nil when nobody listens under the code that was dialled.
+  private func attempt(
+    _ answerWithin: Duration, _ byPerson: Bool, _ mayDial: @escaping @Sendable () -> Bool,
+    _ onReceiving: @escaping @Sendable () -> Void
+  ) async -> HistoryFetchOutcome? {
+    if let held, isFresh(held) { return await dial(held, mayDial, onReceiving) }
     held = nil
     do {
       guard try await ask(byPerson: byPerson) else { return .noMainDevice }
@@ -148,7 +161,7 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     switch reply {
     case .done(let result):
       guard let qr = result.optNonEmptyString("qr") else { return .failed }
-      return await dial(Code(qr: qr, came: elapsed() - age), onReceiving)
+      return await dial(Code(qr: qr, came: elapsed() - age), mayDial, onReceiving)
     case .noMainDevice: return .noMainDevice
     case .timedOut: return .mainAway
     case .failed: return .notOnNetwork
@@ -190,9 +203,14 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     elapsed() - code.came < .seconds(TransferTiming.qrTtlSeconds)
   }
 
-  private func dial(_ code: Code, _ onReceiving: @escaping @Sendable () -> Void) async
-    -> HistoryFetchOutcome
-  {
+  private func dial(
+    _ code: Code, _ mayDial: @Sendable () -> Bool,
+    _ onReceiving: @escaping @Sendable () -> Void
+  ) async -> HistoryFetchOutcome? {
+    guard mayDial() else {
+      held = code
+      return .mainAway
+    }
     held = nil
     dialling = true
     let erasesBefore = erases
@@ -215,7 +233,9 @@ public actor FetchHistoryUseCase: HistoryFetcher {
       switch error.failure {
       case .unreachable:
         if erases == erasesBefore, isFresh(code) { held = code }
-        return .notOnNetwork
+        return .unreachable
+      // The main device closed the session it opened for this code
+      case .refused: return nil
       case .invalidQr, .noNetwork: return .notOnNetwork
       default: return .failed
       }
@@ -237,9 +257,9 @@ public actor FetchHistoryUseCase: HistoryFetcher {
     let filed = await archive.restoreHistory(
       input: link.stream, key: link.key, onTaken: { receiver.cancel() })
     try Task.checkCancellation()
-    guard case .success = filed else {
+    if case .failed(let failure) = filed {
       receiver.cancel()
-      return .failed
+      return failure == .noSpace ? .noSpace : .failed
     }
     try await applyParked()
     try arrival.markArrived()

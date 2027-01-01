@@ -434,8 +434,11 @@ struct ChatsStateView: View {
     switch state.history {
     case .receiving:
       WhistleBanner(message: L10n.string(.linkedHistoryReceiving))
-    case .trying, .waiting: historyButton(.linkedHistoryBanner)
-    case .needsTap: historyButton(.linkedHistoryTap)
+    case .trying, .waiting, .failed: historyButton(.linkedHistoryBanner)
+    case .needsTap: historyButton(.linkedHistoryOnTap)
+    // The person tapped and it is being asked for: there is nothing more to tap
+    case .asking: WhistleBanner(message: L10n.string(.linkedHistoryWaiting))
+    case .noSpace: historyButton(.backupErrorNoSpace)
     case .settled, nil:
       EmptyView()
     }

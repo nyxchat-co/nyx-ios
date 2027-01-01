@@ -177,6 +177,8 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
   /// ends the attempt with `noNetwork`: the other addresses are on the same network.
   private func dial(_ payload: TransferQrPayload) async throws -> TransferConnection {
     let near = await networks?()
+    var dialled = 0
+    var refusals = 0
     for endpoint in payload.addrs {
       if let near, !near.contains(where: { $0.holds(endpoint.address) }) { continue }
       guard let connection = TransferConnection.dial(target(endpoint), clock: clock) else {
@@ -193,13 +195,15 @@ final class TransferClient: TransferReceiver, @unchecked Sendable {
       let ready = await connection.awaitReady()
       timer.cancel()
       if ready { return connection }
-      let refused = connection.isPolicyDenied
+      let denied = connection.isPolicyDenied
+      dialled += 1
+      if connection.isRefused { refusals += 1 }
       connection.cancel()
       if session.value.isTerminal { throw DeviceTransferException(.cancelled) }
       try Task.checkCancellation()
-      if refused { throw DeviceTransferException(.noNetwork) }
+      if denied { throw DeviceTransferException(.noNetwork) }
     }
-    throw DeviceTransferException(.unreachable)
+    throw DeviceTransferException(dialled > 0 && refusals == dialled ? .refused : .unreachable)
   }
 
   /// Waits for the old phone's confirmation tag and hands the channel over.

@@ -97,10 +97,11 @@ struct LinkHistoryTests {
       timer: timer)
   }
 
-  private func attempt(_ use: FetchHistoryUseCase, byPerson: Bool = true) async
-    -> HistoryFetchOutcome
-  {
-    await use.fetch(answerWithin: .seconds(20), byPerson: byPerson, onReceiving: {})
+  private func attempt(
+    _ use: FetchHistoryUseCase, byPerson: Bool = true, mayDial: Bool = true
+  ) async -> HistoryFetchOutcome {
+    await use.fetch(
+      answerWithin: .seconds(20), byPerson: byPerson, mayDial: { mayDial }, onReceiving: {})
   }
 
   private static let code = RootRequests.Reply.done(JSONObject(["qr": .string("lan-qr")]))
@@ -184,7 +185,7 @@ struct LinkHistoryTests {
     sessions.enqueue(unreachable)
     let use = fetch()
 
-    #expect(await attempt(use) == .notOnNetwork)
+    #expect(await attempt(use) == .unreachable)
     let receiver = pairedReceiver()
     #expect(await fetching(use, receiver) == .done)
     #expect(historyAsker.asked.count == 1)
@@ -200,10 +201,10 @@ struct LinkHistoryTests {
     await waitUntil { receiver.calls.contains(.awaitChannel) }
     timer.advance(by: .seconds(TransferTiming.qrTtlSeconds))
     receiver.fail(with: .unreachable)
-    #expect(await first == .notOnNetwork)
+    #expect(await first == .unreachable)
 
     failsToConnect()
-    #expect(await attempt(use) == .notOnNetwork)
+    #expect(await attempt(use) == .unreachable)
 
     #expect(historyAsker.asked.count == 2)
   }
@@ -213,13 +214,50 @@ struct LinkHistoryTests {
     historyAsker.reply = Self.code
     failsToConnect()
     let use = fetch()
-    #expect(await attempt(use) == .notOnNetwork)
+    #expect(await attempt(use) == .unreachable)
 
     await use.forget()
     failsToConnect()
-    #expect(await attempt(use) == .notOnNetwork)
+    #expect(await attempt(use) == .unreachable)
 
     #expect(historyAsker.asked.count == 2)
+  }
+
+  @Test("a code nobody listens under is dropped and another asked for, once")
+  func aRefusedCodeIsAskedForAgain() async throws {
+    historyAsker.reply = Self.code
+    for _ in 0..<2 {
+      let refusing = FakeTransferReceiver()
+      refusing.failConnect(with: .refused)
+      sessions.enqueue(refusing)
+    }
+
+    #expect(await attempt(fetch()) == .notOnNetwork)
+
+    #expect(historyAsker.asked.count == 2)
+    #expect(sessions.receivers.count == 2)
+  }
+
+  @Test("once nothing may be dialled the code is kept for the next try, which asks for none")
+  func aCodeIsKeptUndialled() async throws {
+    historyAsker.reply = Self.code
+    let use = fetch()
+
+    #expect(await attempt(use, mayDial: false) == .mainAway)
+    #expect(sessions.receivers.isEmpty)
+
+    let receiver = pairedReceiver()
+    #expect(await fetching(use, receiver) == .done)
+    #expect(historyAsker.asked.count == 1)
+  }
+
+  @Test("a history there is no room for says so")
+  func noRoom() async throws {
+    archive.restoreResult = .failed(.noSpace)
+    historyAsker.reply = Self.code
+
+    #expect(await fetching(fetch(), pairedReceiver()) == .noSpace)
+    #expect(try arrival.isOwed())
   }
 
   /// The next dial does not reach the main device.

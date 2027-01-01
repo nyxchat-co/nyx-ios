@@ -16,8 +16,11 @@ public struct LinkJoinUiState: Sendable {
   /// Whether the person may go on without the messages: they come by themselves, and a transfer
   /// at hand is not cut short.
   public var canGoOn: Bool {
-    history == .waiting || history == .needsTap || history == .receiving
+    history == .waiting || history == .failed || history == .receiving || isLeftToPerson
   }
+
+  /// Nothing follows until the person asks for the messages.
+  var isLeftToPerson: Bool { history == .needsTap || history == .noSpace }
 
   public init() {}
 }
@@ -127,6 +130,11 @@ public final class LinkJoinViewModel: BaseViewModel {
   public func onForegroundChanged(_ front: Bool) {
     inForeground = front
     followHistory()
+  }
+
+  /// Try again, where the messages are not tried for by themselves.
+  public func onMessagesClicked() {
+    owed.tryNow()
   }
 
   /// Into the app without the messages; they go on coming by themselves.

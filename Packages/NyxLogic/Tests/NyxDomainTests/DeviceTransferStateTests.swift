@@ -19,14 +19,14 @@ struct DeviceTransferStateTests {
     #expect(running.allSatisfy { !$0.isTerminal })
   }
 
-  @Test("should have the eleven failures of nyx-android")
-  func elevenFailures() {
+  @Test("should have the failures of nyx-android")
+  func failuresOfAndroid() {
     #expect(
       Set(DeviceTransferFailure.allCases) == [
-        .invalidQr, .expired, .noNetwork, .unreachable, .authFailed, .sasRejected,
+        .invalidQr, .expired, .noNetwork, .unreachable, .refused, .authFailed, .sasRejected,
         .protocolViolation, .peerClosed, .timedOut, .cancelled, .io,
       ])
-    #expect(DeviceTransferFailure.allCases.count == 11)
+    #expect(DeviceTransferFailure.allCases.count == 12)
   }
 
   @Test("should say nothing of the QR or the digits in a description")

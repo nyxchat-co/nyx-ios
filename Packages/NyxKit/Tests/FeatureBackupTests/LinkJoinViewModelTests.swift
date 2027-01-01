@@ -179,6 +179,23 @@ struct LinkJoinViewModelTests {
     #expect(history.awaited.last == false)
   }
 
+  @Test("where nothing follows by itself the screen says so, and Try again is a tap")
+  func leftToThePerson() async {
+    progress.set(.done)
+    history.set(.noSpace)
+    viewModel.start()
+    #expect(await waitUntil { viewModel.state.history == .noSpace })
+    #expect(viewModel.state.isLeftToPerson && viewModel.state.canGoOn)
+    let lines = LinkJoinScreen.lines(for: .noSpace)
+    #expect(lines.stage == .linkedHistoryFailed && lines.hint == .backupErrorNoSpace)
+    #expect(LinkJoinScreen.lines(for: .needsTap).stage == .linkedHistoryStillThere)
+    #expect(LinkJoinScreen.lines(for: .asking).stage == .linkedHistoryWaiting)
+
+    viewModel.onMessagesClicked()
+
+    #expect(history.tries == 1)
+  }
+
   @Test("messages that are tried for before the join is complete are no matter of this screen")
   func noWaitBeforeTheJoinIsDone() async {
     history.set(.settled)

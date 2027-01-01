@@ -135,20 +135,43 @@ public struct LinkJoinScreen: View {
 
   @ViewBuilder
   private func waitingForMessages(_ state: LinkJoinUiState) -> some View {
-    ProgressPanel(message: L10n.string(.linkedHistoryReceiving))
-    if state.history == .waiting {
-      let hint = L10n.string(.linkedHistoryHint)
+    let lines = Self.lines(for: state.history)
+    if state.isLeftToPerson {
+      ErrorLine(L10n.string(lines.stage))
+    } else {
+      ProgressPanel(message: L10n.string(lines.stage))
+    }
+    if let key = lines.hint {
+      let hint = L10n.string(key)
       Text(hint)
         .nyxTextStyleInLineBox(NyxTypography.bodyMedium)
         .foregroundStyle(
           theme.colorScheme.onBackground.copy(alpha: SettingsDefaults.secondaryAlpha)
         )
         .onAppear { PoliteAnnouncement.post(hint) }
+        .id(key)
+    }
+    if state.isLeftToPerson {
+      GlassButton(
+        L10n.string(.linkJoinTryAgain), size: .medium, fillsWidth: true,
+        action: viewModel.onMessagesClicked)
     }
     if state.canGoOn {
       FlatButton(
         L10n.string(.linkedHistoryLater), size: .medium, fillsWidth: true,
         action: viewModel.onLaterClicked)
+    }
+  }
+
+  /// What the last stage of a join waits for, and what the person can do about it.
+  static func lines(for history: HistoryState?) -> (stage: L10nKey, hint: L10nKey?) {
+    switch history {
+    case .asking: (.linkedHistoryWaiting, .linkedHistoryOpen)
+    case .needsTap: (.linkedHistoryStillThere, .linkedHistoryHint)
+    case .failed: (.linkedHistoryFailed, .linkedHistoryOpen)
+    case .noSpace: (.linkedHistoryFailed, .backupErrorNoSpace)
+    case .waiting: (.linkedHistoryReceiving, .linkedHistoryHint)
+    case .trying, .receiving, .settled, nil: (.linkedHistoryReceiving, nil)
     }
   }
 
