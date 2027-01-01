@@ -130,9 +130,10 @@ public struct UnfinishedJoin: Sendable {
     let sleeper = sleeper
     _ = await bounded(LinkCodec.leftNotice, on: sleeper) {
       while !Task.isCancelled {
-        // An item that is queued already is only sent again
-        await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
-        if await outbox.nothingOwedTo(deviceId: main.id) { break }
+        // An item that is queued already is only sent again. One that was not stored was not sent,
+        // though nothing is owed then
+        let queued = await outbox.queueFor(deviceId: main.id, items: [LinkItems.bare(.left)])
+        if queued, await outbox.nothingOwedTo(deviceId: main.id) { break }
         guard (try? await sleeper.sleep(for: Self.retry)) != nil else { break }
       }
       return true
