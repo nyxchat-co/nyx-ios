@@ -119,11 +119,18 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
   /// Reconciles our key in `groupId`, and advertises our DID there again when the key changed. A
   /// group that runs on a mailbox is left alone: its DID is not this socket's to ring. At Maximum,
   /// and before the level is read, no key is made or queued.
-  func reconcile(_ groupId: String) async {
+  func reconcile(_ groupId: String, among pass: [String]? = nil) async {
     guard isMaximum() == false else { return }
     do {
       if try await staysOffMain(groupId) { return }
-      let changed = try await outbox().reconcileGroupRingKey(groupId: groupId)
+      // The outbox picks the one whose number is raised among all that could be reconciled
+      let among: [String]
+      if let pass {
+        among = pass
+      } else {
+        among = try await offMain(try await groupMembers.getOurGroups())
+      }
+      let changed = try await outbox().reconcileGroupRingKey(groupId: groupId, among: among)
       // The level may have gone up while it ran, past the withdrawal
       if isMaximum() == true {
         await withdraw()
@@ -134,6 +141,15 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
     } catch {
       log.error("Ring key not reconciled (\(errorTypeName(error)))")
     }
+  }
+
+  /// Those of `groups` that `reconcile` does not leave alone.
+  private func offMain(_ groups: [String]) async throws -> [String] {
+    var kept: [String] = []
+    for groupId in groups {
+      if try await !staysOffMain(groupId) { kept.append(groupId) }
+    }
+    return kept
   }
 
   /// Whether the group runs on a mailbox, or the DID this device speaks as there is one.
@@ -173,10 +189,12 @@ public final class GroupRingKeyRepository: GroupRingKeyInbox, Sendable {
   }
 
   private func reconcileAll() async {
-    guard let groups = try? await groupMembers.getOurGroups() else { return }
-    for groupId in groups {
+    guard let groups = try? await groupMembers.getOurGroups(),
+      let among = try? await offMain(groups)
+    else { return }
+    for groupId in among {
       if Task.isCancelled { return }
-      await reconcile(groupId)
+      await reconcile(groupId, among: among)
     }
   }
 

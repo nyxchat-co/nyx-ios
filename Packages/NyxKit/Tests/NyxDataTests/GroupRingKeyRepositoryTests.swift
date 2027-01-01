@@ -131,11 +131,13 @@ struct GroupRingKeyRepositoryTests {
     try await until { advertised.withLock { $0.filter { $0 == "g2" }.count } == 2 }
     await repository.reconcile("g2")
     #expect(try await own()?.key == nil)
-    #expect(try await own()?.n == Self.hour)
+    // The first key here is numbered a day past the hour and one
+    let first = Self.hour + GroupCallLimits.ringKeyMaxAheadMs + 1
+    #expect(try await own()?.n == first)
 
     maximum.withLock { $0 = false }
     level.yield(false)
-    try await until { try await own()?.n == Self.hour + 1 }
+    try await until { try await own()?.n == first + 1 }
     level.finish()
     sessions.finish()
   }
