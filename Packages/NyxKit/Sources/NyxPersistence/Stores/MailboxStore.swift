@@ -213,6 +213,19 @@ public struct MailboxStore: Sendable {
     }
   }
 
+  /// Whether `did` is a mailbox that is over: closed, and the mediator has confirmed it.
+  public func isOver(did: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS (SELECT 1 FROM mailboxes \
+          WHERE did = :did AND state = 'closed' AND close_at = 0)
+          """,
+        arguments: ["did": did]) ?? false
+    }
+  }
+
   /// The DID of every mailbox a link may be dialled for: one that is not closed, and a closed one
   /// whose `mailbox-close` is still owed. A closed mailbox the mediator has confirmed is not
   /// among them, or an AUTH on it would make the mediator admit it as new.

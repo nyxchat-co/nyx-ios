@@ -112,11 +112,14 @@ struct MailboxCloserTests {
     at(5 * Self.hour)
     #expect(await closer.closeNextDue())
     #expect(try await store.dialableDids().contains(Self.mailbox))
+    // Closed here and not yet at the mediator: its link still comes up
+    #expect(try await !store.isOver(did: Self.mailbox))
 
     at(10 * Self.hour)
     #expect(await closer.closeNextDue())
     #expect(channel.closed == [Self.mailbox, Self.mailbox])
     #expect(!(try await store.dialableDids().contains(Self.mailbox)))
+    #expect(try await store.isOver(did: Self.mailbox))
   }
 
   @Test("a close waits while a chat-delete from that DID is still queued")

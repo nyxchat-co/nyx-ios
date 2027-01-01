@@ -6973,6 +6973,8 @@ The rules are nyx-android's (navia's `docs/protocol.md`, 5.15 and 7.6; `docs/pro
   one per device), and at a removal presents them with `did-close` (`OwedCloses`,
   `MediatorDidCloser`), on a main connection or on a mailbox's own link. At Maximum those on a
   mailbox need the person's choice (`UnlinkDeviceUseCase`, `atOnce`), which no screen offers yet.
+  There the account DID goes only for a device with another DID on the main connection. A closing
+  whose mailbox is over is left out (`MailboxStore.isOver`).
 - Contact: a device the mediator answers as closed is not heard until its root sends its list
   (`DeviceDirectory.closed`), and no list tag goes to that root meanwhile. A call that rings hands
   the caller the list it is still owed (`CallerListRelease`).

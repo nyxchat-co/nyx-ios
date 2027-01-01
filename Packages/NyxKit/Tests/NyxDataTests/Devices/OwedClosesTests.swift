@@ -167,6 +167,37 @@ struct OwedClosesTests {
     #expect(wire.frames.last == .init(dids: ["b-chat"], mailbox: "did:mailbox"))
   }
 
+  @Test(
+    "at Maximum the account DID goes only for a device with a DID on the main connection",
+    arguments: [false, true])
+  func accountAtMaximum(linkedBelow: Bool) async throws {
+    maximum = true
+    try await hold("a-account", account: true)
+    try await hold("b-chat", via: "did:mailbox")
+    try await hold("c-link", via: "did:pair", link: true)
+    if linkedBelow { try await hold("d-older") }
+    let owed = closes(mailboxes: ["did:mailbox", "did:pair"])
+    try await owed.owe(ownDeviceId: "d1", atOnce: true)
+
+    await owed.run(onLink: "did:mailbox")
+    await owed.run(onLink: "did:pair")
+    await owed.run()
+
+    let onMain: [FakeDidCloser.Frame] =
+      linkedBelow ? [.init(dids: ["d-older", "a-account"], mailbox: nil)] : []
+    #expect(
+      wire.frames
+        == [
+          .init(dids: ["b-chat"], mailbox: "did:mailbox"),
+          .init(dids: ["c-link"], mailbox: "did:pair"),
+        ] + onMain)
+    // What went on the link is what the device wipes on, with or without the account's closing
+    let erased = OSAllocatedUnfairLock(initialState: false)
+    await LeaveWhenClosed(closer: FakeCloser()) { erased.withLock { $0 = true } }
+      .take(did: "c-link", closing: FakeCloser.closing(wire.frames[1].dids[0]))
+    #expect(erased.withLock { $0 })
+  }
+
   @Test("what waited at Maximum is owed once the level is lowered")
   func loweredLevel() async throws {
     maximum = true
@@ -178,6 +209,21 @@ struct OwedClosesTests {
     await owed.run(onLink: "did:mailbox")
 
     #expect(wire.frames == [.init(dids: ["b-chat"], mailbox: "did:mailbox")])
+  }
+
+  @Test("the closing on a deleted chat's mailbox is not due, and the account does not wait for it")
+  func closedMailbox() async throws {
+    try await hold("a-account", account: true)
+    try await hold("b-chat", via: "did:mailbox")
+    try await hold("c-other")
+    let owed = owedCloses(
+      storage, wire: wire, mailboxes: ["did:mailbox"], closed: ["did:mailbox"], clock: clock)
+    try await owed.owe(ownDeviceId: "d1")
+
+    await owed.run()
+
+    #expect(wire.frames == [.init(dids: ["c-other", "a-account"], mailbox: nil)])
+    #expect(try await owed.dueMailboxes().isEmpty)
   }
 
   @Test("a level that was lower for a while leaves nothing due at Maximum")

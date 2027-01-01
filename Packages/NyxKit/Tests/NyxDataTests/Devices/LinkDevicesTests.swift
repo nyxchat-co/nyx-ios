@@ -400,6 +400,21 @@ struct LinkDevicesTests {
     #expect(try await store.ownDevice(id: Self.nonce) != nil)
   }
 
+  @Test("a removal is finished when the task that asked for it is cancelled")
+  func removalOutlivesItsCaller() async throws {
+    _ = await linker().link(code())
+    let unlink = unlinkUseCase(storage: storage, outbox: outbox, transport: transport)
+    let nonce = Self.nonce
+
+    let asked = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await unlink(nonce)
+    }
+
+    #expect(await asked.value != .failed)
+    #expect(try await store.ownDevice(id: nonce) == nil)
+  }
+
   @Test("only the removal of a lost device sends what is owed at once", arguments: [false, true])
   func lostDeviceSendsAtOnce(lost: Bool) async throws {
     _ = await linker().link(code())

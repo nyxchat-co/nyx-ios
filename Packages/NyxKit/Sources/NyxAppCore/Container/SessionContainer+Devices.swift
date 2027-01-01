@@ -189,6 +189,7 @@ extension SessionContainer {
             }
           }),
         isMailbox: { [unowned self] did in try await mailboxStore.get(did: did) != nil },
+        isClosed: { [unowned self] did in try await mailboxStore.isOver(did: did) },
         maximum: { [anonymity = app.maximumAnonymity] in anonymity.isOn },
         ask: { [unowned self] in try await deviceClosings.ask() }, clock: app.systemClock)
     }

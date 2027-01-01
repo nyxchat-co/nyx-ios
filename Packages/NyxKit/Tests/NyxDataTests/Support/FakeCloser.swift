@@ -59,10 +59,12 @@ final class FakeDidCloser: DidCloser {
 /// The removal's closings over a database, asking for nothing.
 func owedCloses(
   _ storage: TestDatabase, wire: any DidCloser = FakeDidCloser(),
-  mailboxes: Set<String> = [], maximum: @escaping @Sendable () -> Bool = { false },
+  mailboxes: Set<String> = [], closed: Set<String> = [],
+  maximum: @escaping @Sendable () -> Bool = { false },
   clock: any NyxClock = SystemClock()
 ) -> OwedCloses {
   OwedCloses(
     closings: ClosingStore(database: storage.database), wire: wire,
-    isMailbox: { mailboxes.contains($0) }, maximum: maximum, ask: {}, clock: clock)
+    isMailbox: { mailboxes.contains($0) }, isClosed: { closed.contains($0) }, maximum: maximum,
+    ask: {}, clock: clock)
 }

@@ -41,7 +41,14 @@ public final class UnlinkDeviceUseCase: Sendable {
 
   /// With `atOnce`, which only the person chooses, every contact is told now, and at Maximum the
   /// closings that go on a mailbox do not wait.
+  ///
+  /// The removal runs in a task of its own: what was confirmed is finished when the screen that
+  /// asked is left.
   public func callAsFunction(_ ownDeviceId: String, atOnce: Bool = false) async -> UnlinkOutcome {
+    await Task { await remove(ownDeviceId, atOnce: atOnce) }.value
+  }
+
+  private func remove(_ ownDeviceId: String, atOnce: Bool) async -> UnlinkOutcome {
     let found: OwnDeviceRecord?
     let isMain: Bool
     do {

@@ -12,7 +12,8 @@ import NyxProtocol
 /// cut at once. That choice is stored with the device: without it a level that was lower for a
 /// while leaves nothing due. Below Maximum every closing is owed, and that of a link pair that is a
 /// mailbox goes on the main connection, as the pair never leaves its mailbox. The account DID goes
-/// after every other owed DID of its device that can go, and never alone. A closing the mediator
+/// after every other owed DID of its device that can go, and never alone; at Maximum only for a
+/// device that has one of those on the main connection already. A closing the mediator
 /// answered with `ok` or `invalid` is kept and presented again about a week later: a mediator
 /// restored from an older copy would have forgotten it, and `invalid` is also what a DID it could
 /// not resolve gets.
@@ -27,6 +28,7 @@ public actor OwedCloses: UnlinkRetry {
   private let closings: ClosingStore
   private let wire: any DidCloser
   private let isMailbox: @Sendable (String) async throws -> Bool
+  private let isClosed: @Sendable (String) async throws -> Bool
   private let maximum: @Sendable () -> Bool
   private let ask: @Sendable () async throws -> Void
   private let again: @Sendable () -> Int64
@@ -39,6 +41,7 @@ public actor OwedCloses: UnlinkRetry {
   public init(
     closings: ClosingStore, wire: any DidCloser,
     isMailbox: @escaping @Sendable (String) async throws -> Bool,
+    isClosed: @escaping @Sendable (String) async throws -> Bool,
     maximum: @escaping @Sendable () -> Bool, ask: @escaping @Sendable () async throws -> Void,
     again: @escaping @Sendable () -> Int64 = { Int64.random(in: OwedCloses.againAfter) },
     clock: any NyxClock = SystemClock()
@@ -46,6 +49,7 @@ public actor OwedCloses: UnlinkRetry {
     self.closings = closings
     self.wire = wire
     self.isMailbox = isMailbox
+    self.isClosed = isClosed
     self.maximum = maximum
     self.ask = ask
     self.again = again
@@ -77,8 +81,7 @@ public actor OwedCloses: UnlinkRetry {
     let now = clock.currentTimeMillis
     let level = try await level()
     var due: Set<String> = []
-    for row in try await closings.closingsOfOwingDevices() {
-      let mailbox = try await mailbox(of: row, maximum: level.maximum)
+    for (row, mailbox) in try await routed(maximum: level.maximum) {
       if let mailbox, Self.isDue(row, mailbox, level, now) { due.insert(mailbox) }
     }
     return due
@@ -128,10 +131,7 @@ public actor OwedCloses: UnlinkRetry {
   private func due(_ up: String?) async throws -> [DeviceClosingRecord] {
     let now = clock.currentTimeMillis
     let level = try await level()
-    var owed: [(row: DeviceClosingRecord, mailbox: String?)] = []
-    for row in try await closings.closingsOfOwingDevices() {
-      owed.append((row, try await mailbox(of: row, maximum: level.maximum)))
-    }
+    let owed = try await routed(maximum: level.maximum)
     var accounts: [DeviceClosingRecord] = []
     var others: [DeviceClosingRecord] = []
     for (row, mailbox) in owed where Self.isDue(row, mailbox, level, now) {
@@ -141,10 +141,13 @@ public actor OwedCloses: UnlinkRetry {
     let sending = Set(others.map { CodeUnitKey($0.did) })
     // Every other DID of the device that can go has been presented or goes ahead of it
     let last = accounts.filter { account in
-      let rest = owed.filter {
+      let ofDevice = owed.filter {
         $0.row.ownDeviceId == account.ownDeviceId && !$0.row.account
-          && Self.canGo($0.row, $0.mailbox, level)
       }
+      // With every other DID on a mailbox the device was linked at Maximum: its account on the
+      // main connection would tie those chats to ours
+      if level.maximum && !ofDevice.contains(where: { $0.mailbox == nil }) { return false }
+      let rest = ofDevice.filter { Self.canGo($0.row, $0.mailbox, level) }
       return !rest.isEmpty
         && rest.allSatisfy {
           sending.contains(CodeUnitKey($0.row.did))
@@ -196,6 +199,21 @@ public actor OwedCloses: UnlinkRetry {
     guard canGo(row, mailbox, level), let at = row.owedAt else { return false }
     // Held back: it is due as soon as it can go, and stays marked until it is presented
     return at == heldBack || at <= now
+  }
+
+  /// The closings of removed devices that have a socket to go on, each with its mailbox.
+  private func routed(
+    maximum: Bool
+  ) async throws -> [(row: DeviceClosingRecord, mailbox: String?)] {
+    var routed: [(row: DeviceClosingRecord, mailbox: String?)] = []
+    for row in try await closings.closingsOfOwingDevices() {
+      let mailbox = try await mailbox(of: row, maximum: maximum)
+      // A mailbox that is over, as a deleted chat's becomes, is never dialled again: waited for,
+      // it would hold back the account's closing for good
+      if let mailbox, try await isClosed(mailbox) { continue }
+      routed.append((row, mailbox))
+    }
+    return routed
   }
 
   /// The mailbox on whose link this closing goes, nil for the main connection.
