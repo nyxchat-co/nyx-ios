@@ -306,6 +306,7 @@ private final class StillTransport: DeviceLinkTransport {
   func mintLinkDid() async -> String? { nil }
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
+  func deviceDidsKept(_ dids: [String]) {}
   func mintDeviceDid(conversation: String) async -> String? {
     onMint()
     return made.withLock {

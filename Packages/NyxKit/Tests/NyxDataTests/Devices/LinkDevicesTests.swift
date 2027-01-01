@@ -708,6 +708,24 @@ struct LinkDevicesTests {
     #expect(try sentItem() == fixture.optJSONObject(row.testDescription))
   }
 
+  @Test("a chat that still speaks from its mailbox sends no list on an ask")
+  func announceOfAMailboxChat() async throws {
+    let fixture = try Self.announceFixture()
+    let ask = try #require(fixture.optJSONObject("ask"))
+    let args = try #require(ask.optJSONObject("args"))
+    let device = try await linkedDevice()
+    let ops = FakeRootOps()
+    ops.moveToMailbox()
+    let requests = requests(ops: ops, clock: ManualClock(wallMillis: args.optLong("at")))
+
+    await requests.take(
+      from: device, Ask(id: ask.optString("id"), op: Ask.announce, args: args))
+    await requests.announcementsEnd()
+
+    #expect(ops.ran.isEmpty)
+    #expect(try sentItem() == fixture.optJSONObject("main_only"))
+  }
+
   private static func announce(_ id: String, _ conv: String = "c1") -> Ask {
     Ask(
       id: id, op: Ask.announce,
@@ -1299,6 +1317,13 @@ private final class FakeRootOps: RootOps {
 
   private let held = OSAllocatedUnfairLock(initialState: false)
 
+  private let onMailbox = OSAllocatedUnfairLock(initialState: false)
+
+  /// Puts every chat on a mailbox.
+  func moveToMailbox() { onMailbox.withLock { $0 = true } }
+
+  func staysOffMain(conversationId: String) async -> Bool { onMailbox.withLock { $0 } }
+
   /// Keeps `createGroup` from ending until `release`.
   func hold() { held.withLock { $0 = true } }
 
@@ -1384,6 +1409,7 @@ final class FakeDeviceLinkTransport: DeviceLinkTransport {
   func advertiseLink(_ did: String) async -> Bool { true }
   func mintLinkBundle(ourDid: String) async -> PeerBundle? { nil }
   func mintDeviceDid(conversation: String) async -> String? { nil }
+  func deviceDidsKept(_ dids: [String]) {}
   func mintBundle(ourDid: String) async -> PeerBundle? { nil }
   func startSession(ourDid: String, peerDid: String, keys: InviteKeys) async -> Bool { true }
   func send(envelope: String, ourDid: String, peerDid: String) async -> WireResult {

@@ -122,7 +122,7 @@ struct GroupCallStripRunTests {
       },
       makeChannel: { _ in OpenChannel() }, system: NoSystem(), seats: RootSeats(),
       isOnMailbox: { _ in false }, firstWriteHeld: { _ in false }, keepPairsHeld: {},
-      releasePairs: {}, isLinked: { false }, introduce: { _ in },
+      releasePairs: {}, introduce: { _ in true },
       leavesTor: { true }, isLocked: { false }, nowMs: nowMs)
   }
 }

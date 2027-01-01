@@ -37,9 +37,10 @@ public enum GroupCallJoinResult: Sendable, Equatable {
 /// with the pay-gated `gcall-open`, and the anonymous join that trades the call secret for a
 /// LiveKit token and a relay-only TURN credential.
 ///
-/// `gcall-open` goes from our group DID, on that DID's own socket (the mailbox's link when the DID
-/// is a mailbox). The join is an HTTP request that carries a room, a join token and a random
-/// participant id and nothing else, so the mediator learns of no account that joins.
+/// `gcall-open` goes from the DID this device speaks as in the group, on that DID's own socket (the
+/// mailbox's link when the DID is a mailbox). The join is an HTTP request that carries a room, a
+/// join token and a random participant id and nothing else, so the mediator learns of no account
+/// that joins.
 ///
 /// Over Tor a request goes to the onion host that answered last, and after every second failure in
 /// a row to a spare, which may not be up. After a failed join or patient peek the room goes on
@@ -111,8 +112,8 @@ public final class GroupCallGate: Sendable {
   /// True when the current connection lists `gcall/1`.
   public var isOffered: Bool { client.lists(.gcall) }
 
-  /// Opens the room of `secret` for our group DID `ourDid`. A refusal for want of a `room` mark is
-  /// paid for once, with a token of the wallet.
+  /// Opens the room of `secret` for `ourDid`, the DID this device speaks as in the group. A
+  /// refusal for want of a `room` mark is paid for once, with a token of the wallet.
   public func open(secret: GroupCallSecret, ourDid: String) async -> GroupCallOpenResult {
     let members = GroupCallControl.openMembers(did: ourDid, secret: secret)
     var id = newID()

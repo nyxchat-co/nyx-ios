@@ -38,6 +38,12 @@ public protocol DeviceLinkTransport: Sendable {
   /// and has no push.
   func mintDeviceDid(conversation: String) async -> String?
 
+  /// Has the device DIDs `dids`, which are kept by now, advertised as their chats ask, and returns
+  /// at once. `mintDeviceDid(conversation:)` cannot: which chat and contact a DID is for is known
+  /// once it is kept, and until this the mediator refuses every call signal to it. A mailbox is
+  /// never advertised.
+  func deviceDidsKept(_ dids: [String])
+
   /// A pre-key bundle of `ourDid` for one peer to start a session from, or nil. Each call is a
   /// bundle of its own.
   func mintBundle(ourDid: String) async -> PeerBundle?
@@ -167,6 +173,9 @@ public protocol RootOps: Sendable {
   /// The QR text of a LAN transfer of the history, in link mode, or nil when this device cannot
   /// listen or is serving one already.
   func history() async -> String?
+
+  /// Whether the chat still speaks from its mailbox, or may: it sends no list on an ask.
+  func staysOffMain(conversationId: String) async -> Bool
 
   /// Sends the device lists still queued for the chat `conversationId`; the recipients whose list
   /// is still queued after.

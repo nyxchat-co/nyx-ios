@@ -586,6 +586,11 @@ public actor RootRequests: AppLockCleanup {
       guard let conversationId = ask.args.optNonEmptyString("conv") else {
         return failed(ask.id, Self.errorFailed)
       }
+      // Nor does a chat that still speaks from its mailbox send a list by itself: the ask would
+      // tie the mailbox to the account
+      if await ops.staysOffMain(conversationId: conversationId) {
+        return failed(ask.id, Self.errorMainOnly)
+      }
       do {
         let owed = try await ops.announce(conversationId: conversationId)
         let chat = JSONValue.string(conversationId)

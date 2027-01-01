@@ -53,6 +53,20 @@ public enum GroupCallLimits {
   public static let ringMaxMembers = 8
   /// A start older than this, by network time, no longer rings.
   public static let ringMaxAgeMs: Int64 = 45_000
+  /// How far above our clock the `n` of a ring key is taken, the sender's clock when it made the
+  /// key. A higher one is cut down to this: as the higher `n` is kept, it would otherwise stand over
+  /// every later key.
+  public static let ringKeyMaxAheadMs: Int64 = 24 * 60 * 60 * 1_000
+  /// When a main device first raises the `n` of its ring key where a linked device was ever
+  /// listed, drawn for each group: within 5 days of its first look.
+  public static let ringKeyFirstRaiseMs: ClosedRange<Int64> = 0...(5 * 24 * 60 * 60 * 1_000)
+  /// And how long after a raise the next one is, drawn anew: 5 to 9 days.
+  public static let ringKeyRaiseMs: ClosedRange<Int64> =
+    (5 * 24 * 60 * 60 * 1_000)...(9 * 24 * 60 * 60 * 1_000)
+  /// How long after a linked device queued its ring key to a member it owes it again, drawn for
+  /// each: 5 to 9 days.
+  public static let ringKeyAgainMs: ClosedRange<Int64> =
+    (5 * 24 * 60 * 60 * 1_000)...(9 * 24 * 60 * 60 * 1_000)
   /// How long a tap on a call button waits in a room nobody else is in, before it gets a call of
   /// its own.
   public static let emptyRoomMs: Int64 = 8_000
@@ -145,6 +159,9 @@ public protocol GroupCallOutbox: Sendable {
 
   /// Sends what is owed.
   func flushGroupCalls() async
+
+  /// Whether a member got the start of `callId`, or may have. Asked after a flush.
+  func groupStartLeft(_ callId: String) async -> Bool
 }
 
 /// What a group call frame from a member does here.
@@ -167,8 +184,10 @@ public protocol GroupCallInbox: Sendable {
 
 /// Where a member's `gcall-ring-key` lands (`docs/protocols/group-calls.md`, "Ring wake").
 public protocol GroupRingKeyInbox: Sendable {
-  /// Takes the ring key of `from`, a DID of a current member of the group, when its `n` is greater
-  /// than the one held; an equal or older key changes nothing.
+  /// Takes the ring key of `from`, a DID of a current member of the group or of a device of one,
+  /// when its `n` is greater than the one held; an equal or older key changes nothing. An `n` more
+  /// than `GroupCallLimits.ringKeyMaxAheadMs` above the clock is taken as that far above it, the
+  /// later of two such keys staying.
   ///
   /// - Returns: whether the key was taken.
   func applyRingKey(_ body: GroupRingKeyBody, from: String) async throws -> Bool

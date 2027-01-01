@@ -50,6 +50,27 @@ struct MediatorAuthAdvertiserTests {
       log: sink.log(.websocket))
   }
 
+  @Test("a linked device advertises the DID it speaks as, whatever DID a caller names")
+  func advertisesTheDeviceDid() async throws {
+    connected()
+    ackEveryFrame()
+    let advertiser = MediatorAuthAdvertiser(
+      controlClient: MediatorControlClient(
+        correlator: correlator, writer: { [writer] in writer }, packer: packer,
+        mediatorDidRepository: FakeMediatorDidRepository(),
+        lockDeadlineCheck: FakeLockDeadlineCheck(), mediatorDID: Self.mediatorDID,
+        clock: clock, newID: WireLimits.newID, log: sink.log(.websocket)),
+      ringAuthority: FakeCallRingAuthority(),
+      attributes: { FakeAttributesReader() },
+      pushAllowed: { true },
+      log: sink.log(.websocket),
+      speakingAs: { $0 == Self.did ? "did:peer:2.EzTablet" : $0 })
+
+    _ = try await advertiser.advertise(Self.did, request: opening)
+
+    #expect(packer.calls.map(\.from) == ["did:peer:2.EzTablet"])
+  }
+
   /// An authenticated connection whose session lists no feature.
   private func connected() {
     correlator.onAuthenticated(

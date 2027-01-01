@@ -44,6 +44,10 @@ import os
 /// mediator's routing table — and the source would sit on a `PENDING` conversation forever with
 /// nothing to retry.
 ///
+/// **A linked device** is bound and rung under its own device DIDs, and a chat, a mute or a leave
+/// names the account's root, which it holds no key for. Whatever DID a caller names, the one this
+/// device speaks as (`speakingAs`) is advertised.
+///
 /// The attribute reader is reached through `attributes`, called only when an advertise carries
 /// attributes: it reads the database, and building this writer builds no database, as Android's
 /// `dagger.Lazy` keeps it. A change advertised in the background runs in a task of its own, as
@@ -62,6 +66,9 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
   /// Whether `did` is a mailbox, which binds itself on its own socket and is never advertised on
   /// this one.
   private let isMailbox: @Sendable (String) async -> Bool
+
+  /// The DID this device advertises where `did` is named.
+  private let speakingAs: @Sendable (String) async -> String
 
   /// True from the start of the account delete until the wipe after it is done: no advertise is
   /// written, so none binds a DID after its `account-close` page.
@@ -83,11 +90,13 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
     ringAuthority: any CallRingAuthority,
     attributes: @escaping @Sendable () -> any ReceiveDidAttributesReading,
     pushAllowed: @escaping @Sendable () -> Bool?,
-    isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false }
+    isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
+    speakingAs: @escaping @Sendable (String) async -> String = { $0 }
   ) {
     self.init(
       controlClient: controlClient, ringAuthority: ringAuthority, attributes: attributes,
-      pushAllowed: pushAllowed, log: NyxLog(.websocket), isMailbox: isMailbox)
+      pushAllowed: pushAllowed, log: NyxLog(.websocket), isMailbox: isMailbox,
+      speakingAs: speakingAs)
   }
 
   init(
@@ -96,9 +105,11 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
     attributes: @escaping @Sendable () -> any ReceiveDidAttributesReading,
     pushAllowed: @escaping @Sendable () -> Bool?,
     log: NyxLog,
-    isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false }
+    isMailbox: @escaping @Sendable (String) async -> Bool = { _ in false },
+    speakingAs: @escaping @Sendable (String) async -> String = { $0 }
   ) {
     self.isMailbox = isMailbox
+    self.speakingAs = speakingAs
     self.controlClient = controlClient
     self.ringAuthority = ringAuthority
     self.attributes = attributes
@@ -127,9 +138,10 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
     request: AdvertiseRequest,
     timeout: Duration = AppConstants.Mediator.authAckTimeout
   ) async throws -> AppResult<Void> {
-    if await isMailbox(did) { return .success(()) }
-    return try await locks.run(Array(did.utf8)) {
-      try await advertiseLocked(did, request: request, timeout: timeout)
+    let ours = await speakingAs(did)
+    if await isMailbox(ours) { return .success(()) }
+    return try await locks.run(Array(ours.utf8)) {
+      try await advertiseLocked(ours, request: request, timeout: timeout)
     }
   }
 
@@ -143,6 +155,20 @@ public final class MediatorAuthAdvertiser: MediatorAdvertising {
       try Task.checkCancellation()
       if case .error = try await advertise(did, request: .changed) {
         log.debug("The advertise of a changed DID did not go through")
+      }
+    }
+  }
+
+  /// `advertiseLater(_:)` for many DIDs, one after another: all at once they would hold up the
+  /// messages sent on the same socket. After `rate_limited` the rest are held with every other
+  /// change, for the next connection's pass.
+  public func advertiseLater(inTurn dids: [String]) {
+    if dids.isEmpty { return }
+    Task { [self] in
+      for did in dids {
+        if case .error = try await advertise(did, request: .changed) {
+          log.debug("The advertise of a changed DID did not go through")
+        }
       }
     }
   }

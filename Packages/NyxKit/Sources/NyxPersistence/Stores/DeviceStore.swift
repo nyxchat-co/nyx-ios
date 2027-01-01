@@ -227,6 +227,16 @@ public struct DeviceStore: Sendable {
     }
   }
 
+  /// Whether a device other than this one was ever listed under `root`, retired ones included.
+  public func hadDevices(root: String) async throws -> Bool {
+    try await database.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: "SELECT EXISTS (SELECT 1 FROM devices WHERE root_did = ? AND this_device = 0)",
+        arguments: [root]) ?? false
+    }
+  }
+
   /// The row of `did`, retired or not.
   public func device(_ did: String) async throws -> DeviceRecord? {
     try await database.read { db in

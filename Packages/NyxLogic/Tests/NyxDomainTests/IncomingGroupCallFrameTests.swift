@@ -18,6 +18,7 @@ struct IncomingGroupCallFrameTests {
   private let messages = FakeMessageRepository()
   private let groups = FakeGroupRepository()
   private let inbox = RecordingGroupCallInbox()
+  private let ringKeys = RecordingRingKeyInbox()
   private let notifier = RecordingIncomingNotifier()
   private let logSink = RecordingLogSink()
   private let handler: IncomingControlFrameHandler
@@ -31,7 +32,7 @@ struct IncomingGroupCallFrameTests {
         sender: sender, messages: messages, deletion: FakeMessageDeletionRepository(),
         log: logSink.log(.chat)),
       clock: ManualClock(wallMillis: 1_000_000), incomingNotifier: notifier, groupCalls: inbox,
-      log: logSink.log(.chat))
+      ringKeys: ringKeys, log: logSink.log(.chat))
     groups.stub { stubs in
       stubs.findGroupIdByMemberDid = { $0 == Self.memberDid ? "g1" : nil }
       stubs.getOurGroupDid = { _ in Self.ourGroupDid }
@@ -87,6 +88,26 @@ struct IncomingGroupCallFrameTests {
     #expect(inbox.starts.isEmpty)
   }
 
+  @Test(
+    "the plain ring key is a main device's, the device type a linked one's, filed under it",
+    arguments: [
+      (DIDCommType.gcallRingKey, nil, "did:peer:2.EzMemberGroupDid"),
+      (.gcallRingKey, "did:peer:2.EzTablet", nil),
+      (.gcallRingKeyDevice, "did:peer:2.EzTablet", "did:peer:2.EzTablet"),
+      (.gcallRingKeyDevice, nil, nil),
+    ] as [(DIDCommType, String?, String?)])
+  func ringKeyByItsSender(type: DIDCommType, via: String?, filed: String?) async throws {
+    let body = GroupRingKeyBody(groupId: "g1", key: Data(repeating: 1, count: 32), n: 5)
+    let message = try JSONObject(
+      parsing: frame(type, from: Self.memberDid, body: body.encoded()))
+    var received = message
+    if let via { received.put(InboundMessageJson.fieldVia, via) }
+
+    try await handler.handleMessage(#require(received.serialized()))
+
+    #expect(ringKeys.filed == (filed.map { [$0] } ?? []))
+  }
+
   @Test("an end for the group of its sender reaches the inbox, and one for another does not")
   func endIsPerGroup() async throws {
     let body = { (group: String) in
@@ -97,6 +118,18 @@ struct IncomingGroupCallFrameTests {
     try await handler.handleMessage(frame(.gcallEnd, from: Self.memberDid, body: body("g1")))
 
     #expect(inbox.ends == [Self.callId])
+  }
+}
+
+private final class RecordingRingKeyInbox: GroupRingKeyInbox, @unchecked Sendable {
+  private let lock = NSLock()
+  private var senders: [String] = []
+
+  var filed: [String] { lock.withLock { senders } }
+
+  func applyRingKey(_ body: GroupRingKeyBody, from: String) async throws -> Bool {
+    lock.withLock { senders.append(from) }
+    return true
   }
 }
 

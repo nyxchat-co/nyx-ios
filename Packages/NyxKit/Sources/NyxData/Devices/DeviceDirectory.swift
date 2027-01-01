@@ -64,6 +64,11 @@ public struct DeviceDirectory: Sendable {
     return try await isMain() ? root : nil
   }
 
+  /// Whether a linked device was ever listed under our root `root`.
+  public func hadDevices(_ root: String) async throws -> Bool {
+    try await store.hadDevices(root: root)
+  }
+
   /// Our root this linked device made `did` under, once that root's own signed list names `did`:
   /// from then on the main device holds it. Nil on the main device.
   public func rootNaming(_ did: String) async throws -> String? {
@@ -157,5 +162,10 @@ extension DeviceDirectory? {
   func speakingDid(_ root: String) async throws -> String? {
     if let self { return try await self.speakingDid(root) }
     return root
+  }
+
+  func hadDevices(_ root: String) async throws -> Bool {
+    if let self { return try await self.hadDevices(root) }
+    return false
   }
 }

@@ -23,12 +23,13 @@ struct GroupRingKeyPlanTests {
 
   static let old = Data(repeating: 1, count: 32)
   static let new = Data(repeating: 2, count: 32)
-  static let now: Int64 = 1_000
+  static let hour: Int64 = 60 * 60 * 1_000
+  static let now = 5 * hour + 123
 
   static let rows: [Row] = [
     Row(
       name: "the first reconcile makes a key and queues it to every recipient", own: nil,
-      sent: [:], recipients: ["a", "b"], members: 3, n: now, renewed: true, delete: [],
+      sent: [:], recipients: ["a", "b"], members: 3, n: 5 * hour, renewed: true, delete: [],
       queue: ["a", "b"]),
     Row(
       name: "a newcomer is queued the same key, nobody else", own: 5,
@@ -41,7 +42,7 @@ struct GroupRingKeyPlanTests {
     Row(
       name: "a leaver that held the key gives a new key, a higher n and a re-queue to the rest",
       own: 5_000, sent: ["a": 5_000, "b": 5_000, "c": 5_000], recipients: ["a", "b"], members: 3,
-      n: 5_001, renewed: true, delete: ["c"], queue: ["a", "b"]),
+      n: 5 * hour, renewed: true, delete: ["c"], queue: ["a", "b"]),
     Row(
       name: "a leaver that never got the key only loses its row", own: 5,
       sent: ["a": 5, "c": nil], recipients: ["a"], members: 2, n: 5, renewed: false,
@@ -55,6 +56,35 @@ struct GroupRingKeyPlanTests {
       recipients: ["a", "b", "c", "d", "e", "f", "g"], members: 8, n: 5, renewed: false,
       delete: [], queue: ["a", "b", "c", "d", "e", "f", "g"]),
   ]
+
+  /// The `n` of the key before, if any, and of the one made now.
+  static let numbers: [(Int64?, Int64)] = [
+    // The hour, not the millisecond the clock is at
+    (nil, 5 * hour), (5_000, 5 * hour),
+    // A second key within the hour, and one after an `n` that still had its milliseconds
+    (5 * hour, 5 * hour + 1), (5 * hour + 7, 5 * hour + 8), (9 * hour, 9 * hour + 1),
+  ]
+
+  @Test("the n of a new key is the hour, and above the one before", arguments: numbers)
+  func newNumber(previous: Int64?, n: Int64) {
+    let plan = GroupRingKeyPlan.of(
+      own: previous.map { (key: nil, n: $0) }, sent: ["a": previous], recipients: ["a"],
+      members: 2, now: Self.now, newKey: { Self.new })
+    #expect(plan.renewed)
+    #expect(plan.n == n)
+    #expect(plan.queue == ["a"])
+  }
+
+  @Test("a raise keeps the key, goes a day past the hour and owes everyone again")
+  func raised() {
+    let plan = GroupRingKeyPlan.of(
+      own: (key: Self.old, n: Self.hour), sent: ["a": Self.hour], recipients: ["a"], members: 2,
+      now: Self.now, raise: true, newKey: { Self.new })
+    #expect(!plan.renewed)
+    #expect(plan.key == Self.old)
+    #expect(plan.n == 29 * Self.hour)
+    #expect(plan.queue == ["a"])
+  }
 
   @Test(arguments: rows)
   func reconcile(_ row: Row) {

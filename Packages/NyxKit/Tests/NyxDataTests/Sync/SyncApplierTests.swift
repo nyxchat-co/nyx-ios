@@ -1,4 +1,5 @@
 import Foundation
+import NyxCallProtocol
 import NyxDomain
 import NyxFoundation
 import NyxPersistence
@@ -13,6 +14,7 @@ import os
 /// `SyncApplier`: what each kind of `sync` item changes here (navia's `docs/protocol.md`, 7.7).
 @Suite(.timeLimit(.minutes(1)))
 struct SyncApplierTests {
+  private static let callId = "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c"
   private static let chat = "did:peer:2.EzPeer"
   private static let ours = "did:peer:2.EzOurs"
   private static let peer = "did:peer:2.EzPeer"
@@ -89,7 +91,10 @@ struct SyncApplierTests {
           log.add("attachment \(conv) \(did) \(wireId) \(bytes > 0) \(sentAt ?? 0)")
         },
         readElsewhere: { log.add("readElsewhere") },
-        noteToSelf: { "note-1" }, quietNotice: { log.add("notice \($0)") }),
+        noteToSelf: { "note-1" }, quietNotice: { log.add("notice \($0)") },
+        groupCallStarted: { start, ourDid, conversationId, at in
+          log.add("call \(conversationId) \(ourDid) \(start.callId) \(at)")
+        }),
       relay: relay, clock: clock)
     try await db.deviceStore.putOwnDevice(
       OwnDeviceRecord(
@@ -299,6 +304,30 @@ struct SyncApplierTests {
     try await applier.applySync(
       messageJson: SyncBody.frameOf([item], from: "m-peer", to: "m-ours"))
     #expect(effects.events == ["members"])
+  }
+
+  @Test("a group call another device of ours started is recorded as ours, for its own group only")
+  func sentGroupCallStart() async throws {
+    try await db.insert(
+      conversationRecord(
+        id: "g1", type: .group, name: "Family",
+        participants: [participant("did:g", "Me", isCurrentUser: true)]))
+    try await db.groupMembers.insertMember(
+      GroupMemberRecord(
+        groupId: "g1", groupDid: "did:g", displayName: "Me", isSelf: true, addedAt: 1))
+    func body(_ groupId: String) throws -> String {
+      try #require(
+        GroupCallStartBody(
+          groupId: groupId, callId: Self.callId, secret: GroupCallSecret.random(), video: false
+        ).encoded().serialized())
+    }
+
+    try await apply([
+      .sent(conv: "g1", inner: inner("s1", .gcallStart, try body("g1"))),
+      .sent(conv: "g1", inner: inner("s2", .gcallStart, try body("other"))),
+    ])
+
+    #expect(effects.events == ["call g1 did:g \(Self.callId) 500"])
   }
 
   @Test("a new name of a group we created is adopted, forward only, and of no other group")
