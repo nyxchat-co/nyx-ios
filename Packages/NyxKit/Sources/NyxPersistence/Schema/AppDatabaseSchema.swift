@@ -217,6 +217,12 @@ enum AppDatabaseSchema {
     """
     CREATE UNIQUE INDEX IF NOT EXISTS `index_contacts_did` ON `contacts` (`did`)
     """,
+    // contact_pictures
+    """
+    CREATE TABLE IF NOT EXISTS `contact_pictures` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB \
+    NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) \
+    REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
+    """,
     // inbox_journal
     """
     CREATE TABLE IF NOT EXISTS `inbox_journal` (`frame_digest` TEXT NOT NULL, `sender_did` TEXT \
@@ -425,12 +431,6 @@ enum AppDatabaseSchema {
     """,
     """
     CREATE INDEX IF NOT EXISTS `index_calls_conversation_id` ON `calls` (`conversation_id`)
-    """,
-    // contact_pictures
-    """
-    CREATE TABLE IF NOT EXISTS `contact_pictures` (`conversation_id` TEXT NOT NULL, `jpeg` BLOB \
-    NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) \
-    REFERENCES `conversations`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )
     """,
   ]
 
