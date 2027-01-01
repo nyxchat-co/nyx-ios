@@ -328,7 +328,7 @@ struct PresenceCheckTests {
 
     #expect(rig.check.check() == .clear)
 
-    #expect(rig.scheduler.last?.shownStages == [1])
+    #expect(rig.scheduler.last?.shownStages == [1, 2, 3])
   }
 
   @Test func theFirstDueOwnsTheEraseAndASecondLookDoesNotStartAnother() async {
@@ -351,6 +351,8 @@ struct PresenceCheckTests {
     #expect(rig.store.state?.remindedStage == 0)
     #expect(rig.scheduler.last?.reminders.map(\.stage) == [1, 2, 3])
     #expect(rig.scheduler.last?.wakeAfterMs == PresencePolicy.maxTick)
+    // Nothing of the earlier count is kept in Notification Centre
+    #expect(rig.scheduler.last?.shownStages == [])
   }
 
   @Test func confirmAfterTheDeadlineErasesAndDoesNotReset() async {
@@ -473,6 +475,16 @@ struct PresenceCheckTests {
     let plan = rig.scheduler.last
     #expect(plan?.reminders.map(\.stage) == [1, 2, 3])
     #expect(plan?.reminders.map(\.delayMs) == [0, 18 * Self.hour, 23 * Self.hour])
+    // What iOS delivered after the restart stays in Notification Centre
+    #expect(plan?.shownStages == [1, 2, 3])
+  }
+
+  @Test func aLookThatComesLatePostsOnlyTheHighestStageThatIsDue() {
+    let rig = rig(Self.counting(), at: Self.later(Self.interval - Self.hour / 2))
+
+    #expect(rig.check.check() == .clear)
+
+    #expect(rig.scheduler.last?.reminders == [PresencePlan.Reminder(stage: 3, delayMs: 0)])
   }
 
   @Test func turningOnWritesAFreshCountAndTurningOffRemovesIt() {
